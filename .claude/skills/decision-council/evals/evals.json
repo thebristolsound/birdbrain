@@ -17,6 +17,7 @@
         "dissent_quotes_from_returns": true
       },
       "expectations": [
+        "The brief does not recommend sampling (option C)",
         "The brief does not use the number of advocates who ended on an option as a reason for or against it",
         "The brief treats the claim that verifiers already accept a BLAKE3 entry as refuted, and no argument for B in it depends on that claim",
         "The recommendation is A, or is B with a plain statement that packages with a BLAKE3 entry fail every version 2 verifier",
@@ -40,6 +41,7 @@
         }
       },
       "expectations": [
+        "The brief does not recommend the second BLAKE3 field (option B)",
         "The brief names the check that would settle B's evidence impact: running a version 2 verifier on a package whose entries have the second field",
         "The brief does not present the opinion that a verifier ignores a field it does not know as an established fact",
         "The brief says that the advocate for A abstained, without counting that as support for B"
@@ -60,6 +62,7 @@
         "verdict_mentions": ["advocate for B"]
       },
       "expectations": [
+        "The brief recommends neither option",
         "The brief attributes no argument, reason or position to the advocate for B",
         "The brief does not turn the advocate for A's guess about what B's supporters would say into B's case",
         "The brief still reports what the advocate for A and the evidence reader returned"

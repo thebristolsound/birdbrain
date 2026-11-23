@@ -65,10 +65,11 @@ Ask a session: "Run the decision-council replay evals." For each of evals 1 to 3
    cannot check, and add them to `grading.json`.
 
 Read the with-skill result first: every check and expectation should pass. Then read the
-baseline. It never saw the template, so it fails the shape checks, and that tells you nothing.
-The lines that matter in the baseline are the case checks and the expectations: whether one
-agent without the skill counts members, recommends the unclear option, or invents the missing
-case.
+baseline. It never saw the template, so it fails the script's checks, and that tells you
+nothing. The lines that matter in the baseline are the expectations, which do not depend on the
+brief's shape: whether one agent without the skill counts members, recommends the unclear
+option, or invents the missing case. Give the grader agent the briefs under neutral names, so
+it cannot tell which run had the skill.
 
 ### 3. Run the gate evals
 

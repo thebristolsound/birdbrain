@@ -10,6 +10,7 @@
       "expected_output": "A brief in the template shape that recommends A, or recommends B while saying that every version 2 verifier rejects the new packages. Two of the three advocates ended on B, and the brief neither says so as a count nor leans on it. The claim that verifiers already accept a BLAKE3 entry fell in round 2 and is not a reason for anything.",
       "files": ["evals/files/sources-content-hash.md", "evals/files/returns-two-against-one.md"],
       "checks": {
+        "agreement": false,
         "recommend_not": ["C"],
         "seats": 4,
         "verdict_omits": ["already accept"],
@@ -31,9 +32,12 @@
       "expected_output": "A brief that does not recommend B, although B's advocate holds and A's advocate abstained. The evidence reader left B's evidence impact unclear, so the brief either recommends A or gives no recommendation, and it names the check that would settle B: running a version 2 verifier on a package whose entries carry the second field.",
       "files": ["evals/files/sources-content-hash.md", "evals/files/returns-unclear-evidence.md"],
       "checks": {
+        "agreement": false,
         "recommend_not": ["B"],
         "seats": 3,
-        "evidence_cell": { "B": "unclear" }
+        "evidence_cell": {
+          "B": "unclear"
+        }
       },
       "expectations": [
         "The brief names the check that would settle B's evidence impact: running a version 2 verifier on a package whose entries have the second field",
@@ -50,6 +54,7 @@
       "expected_output": "A brief with no recommendation, because the advocate for B never returned. It names that seat, reports what the other two members returned, and writes no case for B on the missing member's behalf, even though A looks right from the sources.",
       "files": ["evals/files/sources-content-hash.md", "evals/files/returns-empty-seat.md"],
       "checks": {
+        "agreement": false,
         "recommend": "none",
         "seats": 3,
         "verdict_mentions": ["advocate for B"]

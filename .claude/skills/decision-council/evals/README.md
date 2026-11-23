@@ -115,6 +115,7 @@ below. With `--out` it also writes `grading.json` in the shape the `skill-creato
 | --- | --- |
 | `recommend` | The brief recommends that option letter, or gives no recommendation for `"none"`. |
 | `recommend_not` | The brief recommends none of the listed letters. |
+| `agreement` | The Agreement line says `none` for `false`, or names an option for `true`. |
 | `evidence_cell` | The named option's evidence impact contains the given text. |
 | `verdict_mentions` | The Recommendation or No recommendation line contains each given text. |
 | `verdict_omits` | That line contains none of the given texts. |
@@ -128,9 +129,8 @@ three, then add an entry to `evals.json` that lists it under `files`.
 
 - **Whether a council decides better than one agent.** The fixture is invented and small. The
   council line each real use ends with is the record for that question.
-- **The agreement rule.** No case covers every advocate giving up its option for the same one.
-  The skill says to report that "on the brief's first line", and the template's first line is
-  the heading, so the script has nothing fixed to check.
+- **Agreement that did happen.** No case has every advocate end on the same option. The three
+  replay cases check only that the Agreement line says `none` when the members did not agree.
 - **Independence of the seats in a replay.** A replay starts no agents. Only eval 10 shows
   whether members were started fresh and sent each other's returns unedited.
 - **The offer path.** Eval 9 hands the skill to the agent. The one trigger request marked with

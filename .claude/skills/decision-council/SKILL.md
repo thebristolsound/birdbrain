@@ -1,6 +1,6 @@
 ---
 name: decision-council
-description: Prepare a decision brief for a design decision the maintainer must make. Independent agents each argue one option and cross-examine the others, then the session reports the options, each position, the dissent that survived and what would change the recommendation. Use when the maintainer asks for a council, a second opinion or a decision brief on a new dependency, a schema migration, an evidence-path design, a product decision with no precedent, or two documented rules in conflict. Not for reviewing a diff.
+description: Prepare a decision brief for a design decision the maintainer must make. Independent agents each argue one option and cross-examine the others, then the session reports the options, each position, the dissent that survived and what would change the recommendation. Use when the maintainer asks for a council, a second opinion or a decision brief on a new dependency, a schema migration, an evidence-path design, a product decision with no precedent, or two documented rules in conflict. Also load it before asking the maintainer to choose between designs of one of those kinds, to offer the council in one line without starting it. Not for reviewing a diff.
 ---
 
 # decision-council
@@ -87,9 +87,10 @@ Each shape named below is in [template.md](template.md).
   is not recommended. The brief names the check that would settle it.
 - **Dissent stays in.** Every position a member still holds against the recommendation appears
   in that member's own words.
-- **Agreement is a finding.** When every advocate gives up its option for the same one, say so
-  on the brief's first line. The decision may belong to a pre-approved class, or the frame
-  leaned.
+- **Agreement is a finding.** The brief's `**Agreement:**` line, directly under the heading,
+  says `none` unless every advocate ended round 2 on the same option. When they did, the line
+  names that option, because the decision may belong to a pre-approved class, or the frame
+  leaned. An advocate that abstained did not end on an option.
 
 ## A seat that returns nothing
 

@@ -81,6 +81,10 @@ never stands in for one.
 ```
 ## Decision brief: <the question>
 
+**Agreement:** none.
+<or> **Agreement:** every advocate ended round 2 on <option>. <the frame may have leaned, or the
+decision may not have needed a council>
+
 **Recommendation:** <option>, because <one sentence that cites a surviving claim>.
 <or> **No recommendation:** <the empty seat, or the evidence impact that is not settled>.
 
@@ -91,7 +95,7 @@ never stands in for one.
 
 **Dissent**
 - <seat>, still for <option>: "<its own words>"
-<or> None. <and, when every advocate moved to one option, say so here and on the first line>
+<or> None.
 
 **What would change the recommendation**
 - <a fact someone could check> -> <the option it would point to>

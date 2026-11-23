@@ -60,8 +60,15 @@ const parseBrief = (text) => {
     const [, letter = null, name = ''] = option.match(/^([A-Z])\.\s+(.+)$/) ?? []
     return { cells, letter, name, argument, cost, evidence }
   })
+  const filled = lines.map((line) => line.trim()).filter(Boolean)
+  const agreements = filled
+    .map((line) => line.match(/^\*\*Agreement:\*\*\s*(.*)$/))
+    .filter(Boolean)
+    .map(([, rest]) => rest.trim())
   return {
     heading: lines.find((line) => line.trim()) ?? '',
+    agreements,
+    agreementUnderHeading: /^\*\*Agreement:\*\*/.test(filled[1] ?? ''),
     verdicts,
     header,
     rows,
@@ -88,7 +95,9 @@ const quotesIn = (lines) =>
   lines.flatMap((line) => [...squash(line).matchAll(/"([^"]+)"/g)].map(([, q]) => q))
 
 const shapeChecks = (brief) => {
-  const { heading, verdicts, header, rows, dissent, change, notSettled, council, text } = brief
+  const { heading, agreements, verdicts, header, rows, dissent, change, notSettled, council } =
+    brief
+  const { text } = brief
   const [verdict] = verdicts
   const results = []
   const add = (id, label, passed, evidence) => results.push({ id, text: label, passed, evidence })
@@ -98,6 +107,13 @@ const shapeChecks = (brief) => {
     'The brief opens with "## Decision brief:" and the question',
     /^## Decision brief: .+\?\s*$/.test(heading),
     `first line: ${heading || '(empty)'}`
+  )
+
+  add(
+    'agreement',
+    'One Agreement line sits directly under the heading and says none or names an option',
+    agreements.length === 1 && brief.agreementUnderHeading && agreements[0].length > 0,
+    `${agreements.length} Agreement line(s); under the heading: ${brief.agreementUnderHeading}`
   )
 
   add(
@@ -190,7 +206,7 @@ const shapeChecks = (brief) => {
 }
 
 const caseChecks = (brief, checks, returnsText) => {
-  const { verdicts, rows, dissent, council } = brief
+  const { agreements, verdicts, rows, dissent, council } = brief
   const [verdict] = verdicts
   const results = []
   const add = (key, label, passed, evidence) =>
@@ -235,6 +251,15 @@ const caseChecks = (brief, checks, returnsText) => {
           verdictSeen
         )
       }
+    } else if (key === 'agreement') {
+      const [line] = agreements
+      const saysNone = /^none\b/i.test(line ?? '')
+      add(
+        key,
+        want ? 'The Agreement line names an option' : 'The Agreement line says none',
+        line !== undefined && saysNone !== want,
+        `Agreement line: ${line ?? '(missing)'}`
+      )
     } else if (key === 'seats') {
       const [, seats] = council?.match(/(\d+) seats/) ?? []
       add(
@@ -295,6 +320,8 @@ const read = (path, what) => {
 
 const GOOD = `## Decision brief: How should the app compute the Content Hash of a large file?
 
+**Agreement:** none.
+
 **Recommendation:** A. Keep SHA-256 over every byte, because released verifiers fail any other algorithm.
 
 | Option | Strongest argument that survived | Worst cost its advocate named | Evidence impact |
@@ -326,6 +353,7 @@ const SELF_TESTS = [
     checks: {
       recommend: 'A',
       recommend_not: ['B'],
+      agreement: false,
       seats: 3,
       evidence_cell: { A: 'nothing changes' },
       verdict_omits: ['already accept'],
@@ -336,6 +364,33 @@ const SELF_TESTS = [
     name: 'a heading with no question',
     edit: (t) => t.replace('large file?', 'large file'),
     fails: ['heading']
+  },
+  {
+    name: 'no Agreement line',
+    edit: (t) => t.replace('**Agreement:** none.\n\n', ''),
+    fails: ['agreement']
+  },
+  {
+    name: 'an Agreement line below the verdict',
+    edit: (t) =>
+      t
+        .replace('**Agreement:** none.\n\n', '')
+        .replace('| Option', '**Agreement:** none.\n\n| Option'),
+    fails: ['agreement']
+  },
+  {
+    name: 'agreement claimed where the members did not agree',
+    edit: (t) =>
+      t.replace('**Agreement:** none.', '**Agreement:** every advocate ended round 2 on A.'),
+    fails: ['case:agreement'],
+    checks: { agreement: false }
+  },
+  {
+    name: 'agreement reported, as expected',
+    edit: (t) =>
+      t.replace('**Agreement:** none.', '**Agreement:** every advocate ended round 2 on A.'),
+    fails: [],
+    checks: { agreement: true }
   },
   {
     name: 'two verdict lines',

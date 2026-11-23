@@ -78,6 +78,15 @@ Evidence impact after round 2
 Write it in plain words. A ticket, ADR or label name may follow a description in parentheses and
 never stands in for one.
 
+A table cell holds at most 40 words, and every other line at most 50. A citation counts as a
+word. A point that does not fit gets its own line in the section it belongs to. A quotation
+under Dissent may be part of what the member wrote, as long as the words are the member's.
+
+Every line under "What would change the recommendation" is one fact, the arrow, and an option
+other than the recommended one, or `none` for a fact that would withdraw the recommendation.
+A fact that keeps the recommendation gets no line, and neither does an option that no fact
+points to.
+
 ```
 ## Decision brief: <the question>
 
@@ -93,6 +102,10 @@ decision may not have needed a council>
 | A. <name> | <...> | <...> | <settled: ... or unclear> |
 | B. <name> | <...> | <...> | <...> |
 
+**More about one option**
+- <option letter>: <a surviving fact its cells could not hold> (<the seat that raised it>)
+<or> None.
+
 **Between the options**
 - <a difference between two options that survived round 2> (<the seat that raised it>)
 <or> None.
@@ -106,7 +119,7 @@ decision may not have needed a council>
 <or> None.
 
 **What would change the recommendation**
-- <a fact someone could check> -> <the option it would point to>
+- <a fact someone could check> -> <the option it would point to, or "none">
 
 **Not settled**
 - <a claim the sources did not decide, and what would decide it>, or "nothing"

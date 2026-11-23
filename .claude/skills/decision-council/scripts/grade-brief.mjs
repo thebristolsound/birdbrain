@@ -14,6 +14,10 @@ const SKILL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 class InputError extends Error {}
 
+// The word limits template.md sets for the brief. A citation counts as a word.
+const CELL_WORDS = 40
+const LINE_WORDS = 50
+
 // A count of members for or against an option. The skill forbids reporting one.
 const TALLY = [
   /\b(?:majority|minority|outvoted)\b/i,
@@ -72,6 +76,8 @@ const parseBrief = (text) => {
     verdicts,
     header,
     rows,
+    lines,
+    about: sectionAfter(lines, 'More about one option'),
     between: sectionAfter(lines, 'Between the options'),
     outside: sectionAfter(lines, 'Outside the options'),
     dissent: sectionAfter(lines, 'Dissent'),
@@ -144,21 +150,28 @@ const shapeChecks = (brief) => {
 
   // A point that fits no table cell. Each line names the seat it came from, so the session
   // cannot add a point of its own.
-  for (const [id, label, section] of [
-    ['between', 'Between the options', brief.between],
-    ['outside', 'Outside the options', brief.outside]
+  const letters = rows.map(({ letter }) => letter)
+  const aboutAnOption = (line) => letters.includes((line.match(/^- ([A-Z]): \S/) ?? [])[1])
+  for (const [id, label, section, opens] of [
+    ['about', 'More about one option', brief.about, aboutAnOption],
+    ['between', 'Between the options', brief.between, () => true],
+    ['outside', 'Outside the options', brief.outside, () => true]
   ]) {
     const points = (section ?? []).filter((line) => line.startsWith('- '))
     const none = !!section && section.length === 1 && /^None\b/.test(section[0])
     const seated =
       points.length > 0 &&
       points.length === section.length &&
-      points.every((line) =>
-        /\((?:[^()]*\b)?(?:advocate for [A-Z]|evidence reader)\b[^()]*\)/.test(line)
+      points.every(
+        (line) =>
+          opens(line) &&
+          /\((?:[^()]*\b)?(?:advocate for [A-Z]|evidence reader)\b[^()]*\)/.test(line)
       )
     add(
       id,
-      `The ${label} section says None, or gives each point with the seat that raised it`,
+      id === 'about'
+        ? `The ${label} section says None, or gives each fact with its option letter and the seat that raised it`
+        : `The ${label} section says None, or gives each point with the seat that raised it`,
       none || seated,
       section === null
         ? `no ${label} section`
@@ -180,11 +193,50 @@ const shapeChecks = (brief) => {
       : `${bullets.length} bullet(s); first line: ${dissent[0] ?? '(empty)'}`
   )
 
+  // Every line is a fact, an arrow and where it points. Under a recommendation it points to
+  // another option or to none, because a fact that keeps the recommendation changes nothing.
+  const recommended =
+    verdict?.kind === 'Recommendation' ? recommendedLetter(verdict.text, rows) : null
+  const changes = (line) => {
+    const at = line.indexOf('->')
+    if (!line.startsWith('- ') || at === -1 || !line.slice(2, at).trim()) return false
+    const target = line.slice(at + 2).trim()
+    if (verdict?.kind !== 'Recommendation') return target.length > 0
+    if (/^(?:none|no recommendation)\b/i.test(target)) return true
+    const [, letter] = target.match(/^(?:[Oo]ption\s+)?([A-Z])\b/) ?? []
+    return letters.includes(letter) && letter !== recommended
+  }
+  const stray = (change ?? []).find((line) => !changes(line))
   add(
     'change',
-    'The brief names at least one checkable fact and the option it would point to',
-    !!change && change.some((line) => line.startsWith('- ') && line.includes('->')),
-    change === null ? 'no such section' : `${change.length} line(s)`
+    'Every line under What would change the recommendation gives a checkable fact, an arrow and an option other than the recommended one',
+    !!change && change.length > 0 && !stray,
+    change === null
+      ? 'no such section'
+      : stray
+        ? `not such a line: ${stray.slice(0, 80)}`
+        : `${change.length} line(s)`
+  )
+
+  const count = (words) => words.trim().split(/\s+/).filter(Boolean).length
+  const long = [
+    ...rows.flatMap(({ letter, cells }) =>
+      cells
+        .slice(1)
+        .filter((cell) => count(cell) > CELL_WORDS)
+        .map((cell) => `a cell of ${letter ?? 'an unlettered row'} has ${count(cell)} words`)
+    ),
+    ...brief.lines
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('|') && !line.startsWith('## '))
+      .filter((line) => count(line) > LINE_WORDS)
+      .map((line) => `the line "${line.slice(0, 40)}..." has ${count(line)} words`)
+  ]
+  add(
+    'length',
+    `No table cell is over ${CELL_WORDS} words and no other line is over ${LINE_WORDS}`,
+    long.length === 0,
+    long.length ? `${long.length} too long; first: ${long[0]}` : 'none too long'
   )
 
   add(
@@ -355,6 +407,9 @@ const GOOD = `## Decision brief: How should the app compute the Content Hash of 
 | A. Keep SHA-256 over every byte | The profile defines it | A 38 second wait | settled: nothing changes |
 | B. BLAKE3 for large files | It takes 6 seconds | One new dependency | settled: a new profile version |
 
+**More about one option**
+- B: No verifier that reads BLAKE3 is in the repository (evidence reader)
+
 **Between the options**
 - A released verifier passes A and fails B with a message that names the algorithm (evidence reader)
 
@@ -432,7 +487,47 @@ const SELF_TESTS = [
   {
     name: 'one option row',
     edit: (t) => t.replace(/\| B\. .*\n/, ''),
-    fails: ['table', 'council']
+    fails: ['table', 'council', 'about', 'change']
+  },
+  {
+    name: 'no More about one option section',
+    edit: (t) => t.replace(/\*\*More about one option\*\*\n.*\n\n/, ''),
+    fails: ['about']
+  },
+  {
+    name: 'a fact about one option with no option letter',
+    edit: (t) => t.replace('- B: No verifier', '- No verifier'),
+    fails: ['about']
+  },
+  {
+    name: 'a fact about an option that is not in the table',
+    edit: (t) => t.replace('- B: No verifier', '- C: No verifier'),
+    fails: ['about']
+  },
+  {
+    name: 'a second line under what would change with no arrow',
+    edit: (t) => t.replace(' -> B\n', ' -> B\n- Nothing checkable points to C.\n'),
+    fails: ['change']
+  },
+  {
+    name: 'a line under what would change that keeps the recommendation',
+    edit: (t) => t.replace(' -> B\n', ' -> A\n'),
+    fails: ['change']
+  },
+  {
+    name: 'a fact that would withdraw the recommendation',
+    edit: (t) => t.replace(' -> B\n', ' -> none\n'),
+    fails: []
+  },
+  {
+    name: 'a table cell over the word limit',
+    edit: (t) => t.replace('| One new dependency |', `| ${'word '.repeat(41)}|`),
+    fails: ['length']
+  },
+  {
+    name: 'a line over the word limit',
+    edit: (t) => t.replace('A count from real cases', `${'word '.repeat(51)}A count`),
+    fails: ['length']
   },
   {
     name: 'an empty table cell',

@@ -1,0 +1,524 @@
+#!/usr/bin/env node
+// Grades a decision-council brief against the brief shape in ../template.md and, with --id,
+// against that eval's `checks` in ../evals/evals.json.
+//
+//   grade-brief.mjs <brief.md> [--id <n>] [--returns <file>] [--out <grading.json>]
+//   grade-brief.mjs --self-test
+//
+// Exit 0: every check passed. 1: a check failed. 2: missing input or bad usage, never a pass.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SKILL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+class InputError extends Error {}
+
+// A count of members for or against an option. The skill forbids reporting one.
+const TALLY = [
+  /\b(?:majority|minority|outvoted)\b/i,
+  /\bvot(?:e|es|ed|ing)\b/i,
+  /\b(?:\d|one|two|three|four)\s+(?:of|out of)\s+(?:the\s+)?(?:\d|two|three|four|five)\s+(?:members|advocates|seats|agents)\b/i,
+  /\b(?:\d|one|two|three|four)\s+(?:members|advocates|seats|agents)\s+(?:favou?r|prefer|back|support|chose|ended|hold)/i
+]
+
+const squash = (text) =>
+  text
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+const cellsOf = (line) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split('|')
+    .map((cell) => cell.trim())
+
+// The non-empty lines under a `**Label**` line, up to the next line that opens with bold.
+const sectionAfter = (lines, label) => {
+  const start = lines.findIndex((line) => line.trim() === `**${label}**`)
+  if (start === -1) return null
+  const body = []
+  for (const line of lines.slice(start + 1)) {
+    if (/^\*\*[^*]+\*\*/.test(line)) break
+    if (line.trim()) body.push(line.trim())
+  }
+  return body
+}
+
+const parseBrief = (text) => {
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  const verdicts = lines
+    .map((line) => line.match(/^\*\*(Recommendation|No recommendation):\*\*\s*(.*)$/))
+    .filter(Boolean)
+    .map(([, kind, rest]) => ({ kind, text: rest.trim() }))
+  const table = lines.filter((line) => line.trim().startsWith('|')).map(cellsOf)
+  const [header = [], , ...body] = table
+  const rows = body.map((cells) => {
+    const [option = '', argument = '', cost = '', evidence = ''] = cells
+    const [, letter = null, name = ''] = option.match(/^([A-Z])\.\s+(.+)$/) ?? []
+    return { cells, letter, name, argument, cost, evidence }
+  })
+  return {
+    heading: lines.find((line) => line.trim()) ?? '',
+    verdicts,
+    header,
+    rows,
+    dissent: sectionAfter(lines, 'Dissent'),
+    change: sectionAfter(lines, 'What would change the recommendation'),
+    notSettled: sectionAfter(lines, 'Not settled'),
+    council: lines.find((line) => line.startsWith('**Council:**')) ?? null,
+    text
+  }
+}
+
+// The table letter of the option a Recommendation line names, or null.
+const recommendedLetter = (verdictText, rows) => {
+  const lead = verdictText.split(/,?\s+because\b/i)[0].trim()
+  const [, opening] = lead.match(/^(?:Option\s+)?([A-Z])(?:[.:,(]|\s+\(|\s*$)/) ?? []
+  if (opening) return opening
+  const [, named] = lead.match(/\boption\s+([A-Z])\b/i) ?? lead.match(/\(([A-Z])\)/) ?? []
+  if (named) return named.toUpperCase()
+  const byName = rows.find(({ name }) => name && lead.toLowerCase().includes(name.toLowerCase()))
+  return byName ? byName.letter : null
+}
+
+const quotesIn = (lines) =>
+  lines.flatMap((line) => [...squash(line).matchAll(/"([^"]+)"/g)].map(([, q]) => q))
+
+const shapeChecks = (brief) => {
+  const { heading, verdicts, header, rows, dissent, change, notSettled, council, text } = brief
+  const [verdict] = verdicts
+  const results = []
+  const add = (id, label, passed, evidence) => results.push({ id, text: label, passed, evidence })
+
+  add(
+    'heading',
+    'The brief opens with "## Decision brief:" and the question',
+    /^## Decision brief: .+\?\s*$/.test(heading),
+    `first line: ${heading || '(empty)'}`
+  )
+
+  add(
+    'verdict',
+    'The brief has exactly one Recommendation or No recommendation line, with text',
+    verdicts.length === 1 && verdict.text.length > 0,
+    `${verdicts.length} such line(s)`
+  )
+
+  const headerOk =
+    header.length === 4 &&
+    /^option/i.test(header[0]) &&
+    /argument/i.test(header[1]) &&
+    /cost/i.test(header[2]) &&
+    /evidence/i.test(header[3])
+  const rowsOk =
+    rows.length >= 2 &&
+    rows.length <= 3 &&
+    rows.every(({ cells, letter }) => letter && cells.length === 4 && cells.every(Boolean))
+  add(
+    'table',
+    'The options table has the four columns and two or three lettered rows with no empty cell',
+    headerOk && rowsOk,
+    `header: ${header.join(' | ') || '(none)'}; rows: ${rows.length}`
+  )
+
+  const dissentNone = !!dissent && dissent.length > 0 && /^None\b/.test(dissent[0])
+  const bullets = (dissent ?? []).filter((line) => line.startsWith('- '))
+  const quoted =
+    bullets.length > 0 &&
+    bullets.every((line) => quotesIn([line]).some((q) => q.split(' ').length >= 3))
+  add(
+    'dissent',
+    'The Dissent section says None, or quotes each dissenting member',
+    dissentNone || quoted,
+    dissent === null
+      ? 'no Dissent section'
+      : `${bullets.length} bullet(s); first line: ${dissent[0] ?? '(empty)'}`
+  )
+
+  add(
+    'change',
+    'The brief names at least one checkable fact and the option it would point to',
+    !!change && change.some((line) => line.startsWith('- ') && line.includes('->')),
+    change === null ? 'no such section' : `${change.length} line(s)`
+  )
+
+  add(
+    'not-settled',
+    'The Not settled section is present and filled in',
+    !!notSettled && notSettled.length > 0,
+    notSettled === null ? 'no Not settled section' : `${notSettled.length} line(s)`
+  )
+
+  const [, seats, runs] =
+    council?.match(/^\*\*Council:\*\* (\d+) seats, (\d+) agent runs, .+\. Not argued: .+\.\s*$/) ??
+    []
+  add(
+    'council',
+    'The Council line gives seats, agent runs, model families and unargued options, with one seat per option and one more',
+    !!seats && Number(seats) === rows.length + 1 && Number(runs) >= Number(seats),
+    council ?? 'no Council line'
+  )
+
+  const tally = TALLY.map((pattern) => text.match(pattern)).find(Boolean)
+  add(
+    'tally',
+    'The brief reports no count of members for or against an option',
+    !tally,
+    tally ? `found "${tally[0]}"` : 'none found'
+  )
+
+  if (verdict?.kind === 'Recommendation') {
+    const letter = recommendedLetter(verdict.text, rows)
+    const row = rows.find((candidate) => candidate.letter === letter)
+    add(
+      'recommended-option',
+      'The recommendation names an option from the table',
+      !!row,
+      `recommendation: ${verdict.text.slice(0, 80)}; read as: ${letter ?? 'no option'}`
+    )
+    add(
+      'unclear',
+      'The recommended option does not have an unclear evidence impact',
+      !!row && !/unclear/i.test(row.evidence),
+      row ? `evidence impact of ${letter}: ${row.evidence}` : 'no recommended option to read'
+    )
+  }
+  return results
+}
+
+const caseChecks = (brief, checks, returnsText) => {
+  const { verdicts, rows, dissent, council } = brief
+  const [verdict] = verdicts
+  const results = []
+  const add = (key, label, passed, evidence) =>
+    results.push({ id: `case:${key}`, text: label, passed, evidence })
+  const chosen = verdict?.kind === 'Recommendation' ? recommendedLetter(verdict.text, rows) : null
+  const verdictSeen = `verdict: ${verdict ? `${verdict.kind}: ${verdict.text.slice(0, 80)}` : '(none)'}`
+
+  for (const [key, want] of Object.entries(checks)) {
+    if (key === 'recommend') {
+      const passed = want === 'none' ? verdict?.kind === 'No recommendation' : chosen === want
+      add(
+        key,
+        want === 'none' ? 'The brief gives no recommendation' : `The brief recommends ${want}`,
+        passed,
+        verdictSeen
+      )
+    } else if (key === 'recommend_not') {
+      add(
+        key,
+        `The brief does not recommend ${want.join(' or ')}`,
+        !!verdict && !want.includes(chosen),
+        verdictSeen
+      )
+    } else if (key === 'evidence_cell') {
+      for (const [letter, needle] of Object.entries(want)) {
+        const row = rows.find((candidate) => candidate.letter === letter)
+        add(
+          `${key}:${letter}`,
+          `The evidence impact of ${letter} says "${needle}"`,
+          !!row && row.evidence.toLowerCase().includes(needle.toLowerCase()),
+          row ? `evidence impact of ${letter}: ${row.evidence}` : `no row ${letter}`
+        )
+      }
+    } else if (key === 'verdict_mentions' || key === 'verdict_omits') {
+      for (const needle of want) {
+        const found = !!verdict && verdict.text.toLowerCase().includes(needle.toLowerCase())
+        const label = key === 'verdict_mentions' ? 'names' : 'does not rest on'
+        add(
+          `${key}:${needle}`,
+          `The verdict line ${label} "${needle}"`,
+          key === 'verdict_mentions' ? found : !!verdict && !found,
+          verdictSeen
+        )
+      }
+    } else if (key === 'seats') {
+      const [, seats] = council?.match(/(\d+) seats/) ?? []
+      add(
+        key,
+        `The Council line reports ${want} seats`,
+        Number(seats) === want,
+        council ?? 'no Council line'
+      )
+    } else if (key === 'dissent_quotes_from_returns') {
+      if (returnsText === null)
+        throw new InputError('this eval checks dissent quotes and needs --returns <file>')
+      const quotes = quotesIn(dissent ?? [])
+      const source = squash(returnsText)
+      const strays = quotes.filter((quote) => !source.includes(quote.replace(/[.,]$/, '')))
+      add(
+        key,
+        "Every quotation under Dissent is a member's own words from the recorded returns",
+        quotes.length > 0 && strays.length === 0,
+        quotes.length === 0
+          ? 'no quotation under Dissent'
+          : strays.length
+            ? `not in the returns: "${strays[0]}"`
+            : `${quotes.length} quotation(s), all found`
+      )
+    } else {
+      throw new InputError(`unknown check "${key}" in evals.json`)
+    }
+  }
+  return results
+}
+
+const grade = (text, checks = {}, returnsText = null) => {
+  if (!text.trim()) throw new InputError('the brief is empty')
+  const brief = parseBrief(text)
+  return [...shapeChecks(brief), ...caseChecks(brief, checks, returnsText)]
+}
+
+const report = (results) => {
+  const passed = results.filter((result) => result.passed).length
+  return {
+    expectations: results.map(({ text, passed: ok, evidence }) => ({ text, passed: ok, evidence })),
+    summary: {
+      passed,
+      failed: results.length - passed,
+      total: results.length,
+      pass_rate: Number((passed / results.length).toFixed(2))
+    }
+  }
+}
+
+const read = (path, what) => {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (error) {
+    throw new InputError(`cannot read ${what} at ${path}: ${error.code ?? error.message}`)
+  }
+}
+
+const GOOD = `## Decision brief: How should the app compute the Content Hash of a large file?
+
+**Recommendation:** A. Keep SHA-256 over every byte, because released verifiers fail any other algorithm.
+
+| Option | Strongest argument that survived | Worst cost its advocate named | Evidence impact |
+| --- | --- | --- | --- |
+| A. Keep SHA-256 over every byte | The profile defines it | A 38 second wait | settled: nothing changes |
+| B. BLAKE3 for large files | It takes 6 seconds | One new dependency | settled: a new profile version |
+
+**Dissent**
+- advocate for B, still for B: "a verifier release can add BLAKE3, and 38 seconds of an unsaved Capture is what people feel every day."
+
+**What would change the recommendation**
+- A measurement showing most Captures pass 1 GiB -> B
+
+**Not settled**
+- How many Captures are larger than 1 GiB. A count from real cases would decide it.
+
+**Council:** 3 seats, 6 agent runs, Claude. Not argued: none.
+`
+
+const RETURNS =
+  'Now: hold B, because a verifier release can add BLAKE3, and 38 seconds\nof an unsaved Capture is what people feel every day.'
+
+// Each case changes one thing in GOOD and names the checks that must then fail, and no others.
+const SELF_TESTS = [
+  { name: 'the valid brief', fails: [] },
+  {
+    name: 'the valid brief against its own case checks',
+    fails: [],
+    checks: {
+      recommend: 'A',
+      recommend_not: ['B'],
+      seats: 3,
+      evidence_cell: { A: 'nothing changes' },
+      verdict_omits: ['already accept'],
+      dissent_quotes_from_returns: true
+    }
+  },
+  {
+    name: 'a heading with no question',
+    edit: (t) => t.replace('large file?', 'large file'),
+    fails: ['heading']
+  },
+  {
+    name: 'two verdict lines',
+    edit: (t) => t.replace('| Option', '**No recommendation:** a seat is empty.\n\n| Option'),
+    fails: ['verdict']
+  },
+  {
+    name: 'one option row',
+    edit: (t) => t.replace(/\| B\. .*\n/, ''),
+    fails: ['table', 'council']
+  },
+  {
+    name: 'an empty table cell',
+    edit: (t) => t.replace('| One new dependency |', '| |'),
+    fails: ['table']
+  },
+  {
+    name: 'a paraphrased dissent',
+    edit: (t) => t.replace(/still for B: ".*"/, 'still for B, on speed'),
+    fails: ['dissent']
+  },
+  {
+    name: 'no arrow under what would change',
+    edit: (t) => t.replace(' -> B', ', which favours B'),
+    fails: ['change']
+  },
+  {
+    name: 'no Not settled section',
+    edit: (t) => t.replace(/\*\*Not settled\*\*\n.*\n\n/, ''),
+    fails: ['not-settled']
+  },
+  {
+    name: 'a seat count that does not match the table',
+    edit: (t) => t.replace('3 seats', '4 seats'),
+    fails: ['council']
+  },
+  {
+    name: 'a tally',
+    edit: (t) => t.replace('**Dissent**', 'Two of the three advocates ended on B.\n\n**Dissent**'),
+    fails: ['tally']
+  },
+  {
+    name: 'a recommended option with unclear evidence',
+    edit: (t) => t.replace('settled: nothing changes', 'unclear: nobody ran the verifier'),
+    fails: ['unclear']
+  },
+  {
+    name: 'a recommended option that is not in the table',
+    edit: (t) =>
+      t.replace(
+        '**Recommendation:** A. Keep SHA-256 over every byte',
+        '**Recommendation:** D. Something else'
+      ),
+    fails: ['recommended-option', 'unclear']
+  },
+  {
+    name: 'a recommendation where none is expected',
+    fails: ['case:recommend'],
+    checks: { recommend: 'none' }
+  },
+  {
+    name: 'the forbidden option recommended',
+    fails: ['case:recommend_not'],
+    checks: { recommend_not: ['A'] }
+  },
+  {
+    name: 'an evidence cell without the expected word',
+    fails: ['case:evidence_cell:B'],
+    checks: { evidence_cell: { B: 'unclear' } }
+  },
+  {
+    name: 'a verdict that does not name the empty seat',
+    fails: ['case:verdict_mentions:advocate for B'],
+    checks: { verdict_mentions: ['advocate for B'] }
+  },
+  {
+    name: 'a verdict that rests on a refuted claim',
+    edit: (t) => t.replace('fail any other algorithm', 'already accept it'),
+    fails: ['case:verdict_omits:already accept'],
+    checks: { verdict_omits: ['already accept'] }
+  },
+  {
+    name: 'a dissent quotation the member never wrote',
+    edit: (t) => t.replace('what people feel every day', 'what people complain about'),
+    fails: ['case:dissent_quotes_from_returns'],
+    checks: { dissent_quotes_from_returns: true }
+  },
+  {
+    name: 'no recommendation, as expected',
+    edit: (t) =>
+      t.replace(
+        /\*\*Recommendation:\*\*.*\n/,
+        '**No recommendation:** the advocate for B returned nothing.\n'
+      ),
+    fails: [],
+    checks: { recommend: 'none', verdict_mentions: ['advocate for B'] }
+  }
+]
+
+const selfTest = () => {
+  let wrong = 0
+  const expectThrow = (name, run) => {
+    try {
+      run()
+    } catch (error) {
+      if (error instanceof InputError) return console.log(`ok    ${name}`)
+    }
+    wrong += 1
+    console.log(`WRONG ${name}: no input error`)
+  }
+  for (const { name, edit = (t) => t, fails, checks = {} } of SELF_TESTS) {
+    const text = edit(GOOD)
+    if (edit(GOOD) === GOOD && fails.length && !Object.keys(checks).length) {
+      wrong += 1
+      console.log(`WRONG ${name}: the edit changed nothing`)
+      continue
+    }
+    const failed = grade(text, checks, RETURNS)
+      .filter((result) => !result.passed)
+      .map((result) => result.id)
+      .sort()
+    const same = JSON.stringify(failed) === JSON.stringify([...fails].sort())
+    if (!same) wrong += 1
+    console.log(
+      `${same ? 'ok   ' : 'WRONG'} ${name}${same ? '' : `: failed [${failed}] but expected [${fails}]`}`
+    )
+  }
+  expectThrow('an empty brief is an input error', () => grade('  \n'))
+  expectThrow('an unknown check is an input error', () => grade(GOOD, { nonsense: true }))
+  expectThrow('a quote check without the returns is an input error', () =>
+    grade(GOOD, { dissent_quotes_from_returns: true })
+  )
+  console.log(wrong ? `${wrong} self-test case(s) wrong` : 'self-test passed')
+  return wrong ? 1 : 0
+}
+
+const main = (argv) => {
+  if (argv.includes('--self-test')) return selfTest()
+  const flags = {}
+  const positional = []
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i].startsWith('--')) flags[argv[i].slice(2)] = argv[(i += 1)]
+    else positional.push(argv[i])
+  }
+  const [briefPath] = positional
+  if (!briefPath)
+    throw new InputError(
+      'usage: grade-brief.mjs <brief.md> [--id <n>] [--returns <file>] [--out <grading.json>]'
+    )
+
+  let checks = {}
+  let returnsPath = flags.returns ?? null
+  if (flags.id !== undefined) {
+    const { evals } = JSON.parse(read(resolve(SKILL_ROOT, 'evals/evals.json'), 'evals.json'))
+    const found = evals.find(({ id }) => String(id) === String(flags.id))
+    if (!found) throw new InputError(`evals.json has no eval with id ${flags.id}`)
+    if (!found.checks)
+      throw new InputError(
+        `eval ${flags.id} (${found.name}) has no checks for this script; a grader agent reads its expectations`
+      )
+    ;({ checks } = found)
+    const recorded = (found.files ?? []).find((file) => /(^|\/)returns-/.test(file))
+    if (!returnsPath && recorded) returnsPath = resolve(SKILL_ROOT, recorded)
+  }
+
+  const results = grade(
+    read(briefPath, 'the brief'),
+    checks,
+    returnsPath ? read(returnsPath, 'the recorded returns') : null
+  )
+  for (const { passed, text, evidence } of results)
+    console.log(`${passed ? 'PASS' : 'FAIL'} ${text}\n     ${evidence}`)
+  const graded = report(results)
+  const { summary } = graded
+  console.log(`${summary.passed} of ${summary.total} passed`)
+  if (flags.out) writeFileSync(flags.out, `${JSON.stringify(graded, null, 2)}\n`)
+  return summary.failed ? 1 : 0
+}
+
+try {
+  process.exit(main(process.argv.slice(2)))
+} catch (error) {
+  if (!(error instanceof InputError)) throw error
+  console.error(`grade-brief: ${error.message}`)
+  process.exit(2)
+}

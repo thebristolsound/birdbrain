@@ -93,6 +93,14 @@ decision may not have needed a council>
 | A. <name> | <...> | <...> | <settled: ... or unclear> |
 | B. <name> | <...> | <...> | <...> |
 
+**Between the options**
+- <a difference between two options that survived round 2> (<the seat that raised it>)
+<or> None.
+
+**Outside the options**
+- <a route outside the argued options that no member refuted> (<the seat that raised it>)
+<or> None.
+
 **Dissent**
 - <seat>, still for <option>: "<its own words>"
 <or> None.

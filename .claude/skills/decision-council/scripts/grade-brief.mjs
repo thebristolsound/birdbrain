@@ -72,6 +72,8 @@ const parseBrief = (text) => {
     verdicts,
     header,
     rows,
+    between: sectionAfter(lines, 'Between the options'),
+    outside: sectionAfter(lines, 'Outside the options'),
     dissent: sectionAfter(lines, 'Dissent'),
     change: sectionAfter(lines, 'What would change the recommendation'),
     notSettled: sectionAfter(lines, 'Not settled'),
@@ -139,6 +141,30 @@ const shapeChecks = (brief) => {
     headerOk && rowsOk,
     `header: ${header.join(' | ') || '(none)'}; rows: ${rows.length}`
   )
+
+  // A point that fits no table cell. Each line names the seat it came from, so the session
+  // cannot add a point of its own.
+  for (const [id, label, section] of [
+    ['between', 'Between the options', brief.between],
+    ['outside', 'Outside the options', brief.outside]
+  ]) {
+    const points = (section ?? []).filter((line) => line.startsWith('- '))
+    const none = !!section && section.length === 1 && /^None\b/.test(section[0])
+    const seated =
+      points.length > 0 &&
+      points.length === section.length &&
+      points.every((line) =>
+        /\((?:[^()]*\b)?(?:advocate for [A-Z]|evidence reader)\b[^()]*\)/.test(line)
+      )
+    add(
+      id,
+      `The ${label} section says None, or gives each point with the seat that raised it`,
+      none || seated,
+      section === null
+        ? `no ${label} section`
+        : `${points.length} point(s); first line: ${section[0] ?? '(empty)'}`
+    )
+  }
 
   const dissentNone = !!dissent && dissent.length > 0 && /^None\b/.test(dissent[0])
   const bullets = (dissent ?? []).filter((line) => line.startsWith('- '))
@@ -329,6 +355,12 @@ const GOOD = `## Decision brief: How should the app compute the Content Hash of 
 | A. Keep SHA-256 over every byte | The profile defines it | A 38 second wait | settled: nothing changes |
 | B. BLAKE3 for large files | It takes 6 seconds | One new dependency | settled: a new profile version |
 
+**Between the options**
+- A released verifier passes A and fails B with a message that names the algorithm (evidence reader)
+
+**Outside the options**
+- A progress display would soften the wait without touching the digest (advocate for A)
+
 **Dissent**
 - advocate for B, still for B: "a verifier release can add BLAKE3, and 38 seconds of an unsaved Capture is what people feel every day."
 
@@ -408,6 +440,36 @@ const SELF_TESTS = [
     fails: ['table']
   },
   {
+    name: 'no Between the options section',
+    edit: (t) => t.replace(/\*\*Between the options\*\*\n.*\n\n/, ''),
+    fails: ['between']
+  },
+  {
+    name: 'a difference between options with no seat',
+    edit: (t) => t.replace('names the algorithm (evidence reader)', 'names the algorithm'),
+    fails: ['between']
+  },
+  {
+    name: 'no difference between the options, said plainly',
+    edit: (t) => t.replace(/(\*\*Between the options\*\*\n).*\n/, '$1None.\n'),
+    fails: []
+  },
+  {
+    name: 'no Outside the options section',
+    edit: (t) => t.replace(/\*\*Outside the options\*\*\n.*\n\n/, ''),
+    fails: ['outside']
+  },
+  {
+    name: 'a route outside the options with no seat',
+    edit: (t) => t.replace('the digest (advocate for A)', 'the digest'),
+    fails: ['outside']
+  },
+  {
+    name: 'an empty Outside the options section',
+    edit: (t) => t.replace(/(\*\*Outside the options\*\*\n).*\n/, '$1'),
+    fails: ['outside']
+  },
+  {
     name: 'a paraphrased dissent',
     edit: (t) => t.replace(/still for B: ".*"/, 'still for B, on speed'),
     fails: ['dissent']
@@ -429,7 +491,7 @@ const SELF_TESTS = [
   },
   {
     name: 'a tally',
-    edit: (t) => t.replace('**Dissent**', 'Two of the three advocates ended on B.\n\n**Dissent**'),
+    edit: (t) => t.replace('| Option', 'Two of the three advocates ended on B.\n\n| Option'),
     fails: ['tally']
   },
   {

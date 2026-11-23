@@ -87,6 +87,12 @@ Each shape named below is in [template.md](template.md).
   is not recommended. The brief names the check that would settle it.
 - **Dissent stays in.** Every position a member still holds against the recommendation appears
   in that member's own words.
+- **A surviving point is not dropped.** The table holds one argument and one cost for each
+  option, so a point that fits no cell is lost unless the brief gives it a line. A difference
+  between two options that survived round 2 and step 5 goes under "Between the options". A
+  route that is none of the argued options, which a member raised and no member refuted, goes
+  under "Outside the options". Each line names the seat that raised it. The brief reports such
+  a route and does not weigh it, because no member argued for it.
 - **Agreement is a finding.** The brief's `**Agreement:**` line, directly under the heading,
   says `none` unless every advocate ended round 2 on the same option. When they did, the line
   names that option, because the decision may belong to a pre-approved class, or the frame

@@ -1,0 +1,109 @@
+# Decision council shapes
+
+Angle brackets mark what you fill in. Every heading and label stays as written, so a missing
+part shows as an empty section instead of disappearing.
+
+## Frame (sent to every member)
+
+```
+Question: <the decision in one sentence, ending in a question mark>
+
+Options
+A. <name>: <the same number of sentences for each option, in its supporter's words>
+B. <name>: <...>
+
+Constraints
+- <constraint> (<document, ADR or file:line it comes from>)
+
+Hard to reverse
+- A: <what choosing A makes hard to undo, or "nothing">
+- B: <...>
+
+Not yet checked
+- <a fact the decision depends on that nobody has read or run>
+
+Your seat: <advocate for A | advocate for B | evidence reader>
+```
+
+## Round 1 return, advocate
+
+```
+Seat: advocate for <option>
+Position: <one sentence>
+Reasons
+1. <reason> (<citation>, or "opinion")
+2. <...>
+3. <...>
+Worst cost of this option: <one sentence> (<citation>, or "opinion")
+I would give this option up if: <a fact someone could check>
+Could not check: <what, and why>, or "nothing"
+```
+
+## Round 1 return, evidence reader
+
+```
+Seat: evidence reader
+A. <option>
+  Changes what is proved: <what a capture, hash, signature, timestamp, manifest chain, export
+  or verification would prove differently, or "nothing">  (<citation>)
+  Earlier packages still verify: <yes | no | unclear>  (<citation>)
+  Blocking-tier files touched: <paths from the assessment, or "none">
+B. <...>
+Could not check: <what, and why>, or "nothing"
+```
+
+## Round 2 return, advocate
+
+```
+Seat: advocate for <option>
+Claims I checked and found wrong
+- <seat>, "<the claim>": <why it is wrong> (<citation>)
+Claims I concede
+- <seat>, "<the claim>"
+Now: <hold <option> | change to <option> | abstain>, because <one sentence>
+```
+
+## Round 2 return, evidence reader
+
+```
+Seat: evidence reader
+- <seat>, "<the evidence claim>": <confirmed | refuted | unclear> (<citation>)
+Evidence impact after round 2
+- A: <settled: what it is | unclear: the check that would settle it>
+- B: <...>
+```
+
+## Brief (shown to the maintainer)
+
+Write it in plain words. A ticket, ADR or label name may follow a description in parentheses and
+never stands in for one.
+
+```
+## Decision brief: <the question>
+
+**Recommendation:** <option>, because <one sentence that cites a surviving claim>.
+<or> **No recommendation:** <the empty seat, or the evidence impact that is not settled>.
+
+| Option | Strongest argument that survived | Worst cost its advocate named | Evidence impact |
+| --- | --- | --- | --- |
+| A. <name> | <...> | <...> | <settled: ... or unclear> |
+| B. <name> | <...> | <...> | <...> |
+
+**Dissent**
+- <seat>, still for <option>: "<its own words>"
+<or> None. <and, when every advocate moved to one option, say so here and on the first line>
+
+**What would change the recommendation**
+- <a fact someone could check> -> <the option it would point to>
+
+**Not settled**
+- <a claim the sources did not decide, and what would decide it>, or "nothing"
+
+**Council:** <n> seats, <n> agent runs, <model families that sat>. Not argued: <options, or "none">.
+```
+
+## Council line (end of turn)
+
+```
+Council: <the question>. Recommended <option or "none">; the maintainer chose <option>. <n> agent runs.
+```

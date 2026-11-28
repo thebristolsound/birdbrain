@@ -1,177 +1,254 @@
 # OSINT tool adapter
 
-**Status:** Draft for maintainer review
+**Status:** Draft for maintainer review. Nothing is built and nothing is queued.
 
-Investigators can run open source intelligence (OSINT) tools outside Birdbrain. The proposed
-adapter brings their structured results into the relevant Case as leads. An Operator can see
-which tool produced a lead, inspect the original response, and decide whether to acquire the
-underlying source through the normal Capture or Exhibit workflow.
+**Revised:** 2026-11-28, after a pressure test against `CONTEXT.md` and the decision records.
+"Decisions taken" lists what changed from the first draft. Repository facts were read at
+`6fb240894`.
 
-Keep the adapter and Case integration in TypeScript. A tool can use Python, Rust, or any other
-runtime that can produce a supported output format. Start with file import. Add an explicit
-**Run tool** action only for integrations that meet the execution and Egress rules below.
-Birdbrain distributes the adapters. The Operator manages tool and runtime installation.
+Investigators run open source intelligence (OSINT) tools outside Birdbrain. A username
+enumeration tool takes a handle and reports the profile addresses it found on many sites. This
+design lets an Operator read one such tool's output inside a Case, pick the addresses worth
+keeping, and capture them through the existing path.
 
-## First release
+Birdbrain stays TypeScript. The tool can be written in any language, because Birdbrain reads a
+file the tool wrote and never starts the tool.
 
-Support one reviewed tool and one documented JSON output format. The Operator chooses the
-adapter and a local file from an open Case. Birdbrain reads a regular file up to a byte limit,
-validates its contents, and previews the leads and the data it would retain. Saving creates a
-local run record and preserves the same bytes the Operator previewed. Canceling the preview
-keeps the Case as it was. Import works under Direct, Proxy, and Tor because Birdbrain reads a
-local file and makes no network request during import.
+## What an Operator can do today
 
-The first release needs no launcher, plugin installer, generic command field, model, or MCP
-changes. Choose a tool that produces useful leads from public sources and supplies source
-references in stable, machine-readable output. Keep the tool choice open until a real output
-fixture shows that the workflow can preserve those references. The existing MCP interface
-continues to expose Case reads under its own rules. See
-[ADR-0038](../adr/0038-a-read-only-mcp-server-reads-a-case-from-a-separate-process.md).
+Both halves of the workflow exist without this design:
 
-## Adapter interface
+- Upload the tool's output file to the Staging Pool (`uploadToStaging()` in
+  `src/main/services/staging.ts`). The pool hashes the file on arrival and labels it "not
+  anchored".
+- Copy the addresses out of the file and paste them into **Capture -> Paste URLs to capture**,
+  which queues one Background Job per address.
 
-A reviewed adapter declares its ID and revision, the tool and output versions it supports, and
-the input and output shapes it accepts. Its parser takes the bounded output bytes and returns
-normalized leads or a reason it could not interpret them. If the format contains no tool
-version, the import records it as unknown or as supplied by the Operator. The parser uses the
-selected, documented format and rejects ambiguous input. It performs no network access or
-Case writes.
+The design adds the step between them. Birdbrain reads the pooled file, lists each address
+with its site and handle, marks the addresses the Case already holds, and queues the ones the
+Operator picks. That removes the copying out of a JSON file. It adds no new kind of record.
 
-Each lead contains a short description, the value the tool returned, a source reference if the
-tool supplied one, and a pointer into the saved response, such as a JSON array index and field
-path. Birdbrain validates the normalized result. It shows returned text as text. Source
-references appear as text until the Operator explicitly chooses to open or capture an allowed
-HTTP or HTTPS address. Missing source references stay missing. A valid empty result says the
-tool returned zero leads for that input. A failed import or run has a separate outcome.
+## Design
 
-The desktop main process owns the Case binding, validation limits, persistence, and cancellation.
-The renderer requests an import or run by adapter ID and receives a preview or an outcome. For
-app-launched runs, it supplies only adapter-defined input fields. The adapter translates them
-to a fixed invocation. The launcher owns executable selection, environment, process lifetime,
-and Egress checks. Start with a single adapter module and extract a shared adapter interface
-when a second tool demonstrates where the implementations vary.
+### The tool runs outside Birdbrain
 
-## Provenance and Case storage
+The Operator installs and runs the tool. Birdbrain starts no process and sends nothing. The
+first supported tool is Maigret, read from the file `maigret <handle> --json ndjson` writes.
 
-Birdbrain stores a local run record associated with the originating Case and installation.
-For an import, Birdbrain records when it received the file, the adapter revision, and the tool
-version and its source. It labels any query, execution time, or Egress supplied by the
-Operator as reported. Omitted fields remain unknown. The current Egress setting describes
-Birdbrain's activity alone.
+Birdbrain cannot say how the tool ran: which version, when, or which network address the
+checked sites saw. The Egress setting describes Birdbrain's own traffic alone
+([ADR-0032](../adr/0032-route-app-egress-but-do-not-disguise-the-browser.md)). An Operator who
+needs the tool's requests routed sets that in the tool.
 
-For app-launched tools, the record also stores the start and end times from the local clock,
-the execution outcome, the supported tool version observed at launch, the input fields approved
-for retention, and the Egress setting under which Birdbrain authorized the run. The record omits
-full command lines, executable paths, environment variables, credentials, and proxy addresses.
-The confirmation shows what goes to the tool and what stays on disk. An adapter is eligible
-only if its input and output contract lets Birdbrain explain what will be retained.
+### The output file lands in the Staging Pool
 
-Birdbrain keeps the exact JSON bytes it reads from the file or standard output in app-managed
-local storage, under an app-assigned run ID. The review view lets the Operator inspect that
-response as plain text and shows that it may contain sensitive values. Birdbrain keeps the
-response and query out of diagnostic logs. The record stores the response byte count and
-SHA-256 digest. Birdbrain can compare the saved bytes to that digest. A person who can edit
-both can replace them together. The record shows what Birdbrain received and how it parsed those
-bytes. Claims about the source and the collection process still need corroboration. The local
-run times carry no Trusted Time.
+The Operator uploads the file through the existing Staging Pool route. Birdbrain adds no store,
+no table, and no new origin value.
+[ADR-0024](../adr/0024-a-staging-pool-outside-the-chain.md) already settles how the file
+behaves:
 
-The run record and response stay on this installation. The first release excludes them from
-Shared Case sync, Case Archives, Evidence Packages, and MCP reads. The Operator can delete a
-run and its stored response. Case deletion also removes its local runs. A restore or Case
-replacement invalidates pending work and must never attach an old run to the replacement. The
-UI discloses that a Case Archive cannot restore the run history.
+- It is hashed on arrival and stays outside the Manifest until the Operator commits it.
+- It travels in a Case Archive as a staged entry and never in an Evidence Package.
+- It does not sync in a Shared Case (`UNSYNCED_SUBDIRECTORIES` in
+  `src/main/services/sharing/blobAcceptance.ts`).
+- Discarding it writes nothing.
 
-Birdbrain publishes a successful run and its leads only after it has saved the response and
-record. Before a launch, it records the attempt locally. An interrupted attempt becomes a
-failed run on recovery and exposes no leads. A failed or canceled run keeps only a short
-reason and its permitted record fields. Birdbrain cleans up incomplete response files and
-never shows a partial result as a successful run. A retry creates a new run.
+A Maigret file holds more than addresses. Each line carries the site's definition and whatever
+profile fields Maigret scraped, which can include a full name or location. That data sits in
+the pool with the file.
+[ADR-0049](../adr/0049-the-live-store-is-encrypted-at-rest.md) lists the Staging Pool among the
+files it encrypts, but `package.json` does not yet hold the dependency that record names, so a
+pooled file is plaintext on disk today.
 
-## Evidence and Operator review
+The Operator can commit the file as an Exhibit through the existing commit. It then gets an
+Exhibit Number, a Manifest Entry, and a Trusted Time request like any committed file. The
+fitting Source Class is "commercial or aggregator report."
 
-A lead is a suggestion for the Operator to follow. It creates no Joint because Joints need
-support grounded in Exhibit spans. If the Operator acquires a source, the existing Capture or
-Exhibit workflow records that acquisition and attributes it to the Operator. A review or
-acceptance of a lead alone cannot promote it into the evidence chain. The model-free
-investigation flow keeps its existing source requirements. See
-[Birdbrain's domain glossary](../../CONTEXT.md) and
-[ADR-0039](../adr/0039-ai-analysis-is-an-opt-in-layer-over-a-model-free-base.md).
+### Birdbrain reads the pooled file as Leads
 
-Use the local run record for provenance in this design. A new signed Manifest Entry would
-require a separate decision on what Birdbrain attests, verifier compatibility, and release
-order. The first release changes none of those contracts. See
-[the evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md).
+A pooled row gains one action, **Read as Leads**. The adapter takes the file's bytes and returns
+a list of Leads or a reason it refused the file. A Lead has three fields, each copied from one
+line of the file: the site name (`sitename`), the handle (`username`), and the profile address
+(`url_user`). The view shows which line each Lead came from.
 
-## App-launched tools
+Before parsing, Birdbrain hashes the bytes and compares the result with the hash the pool
+recorded on arrival. A mismatch, a missing file, or a missing row is a refusal with its own
+message. An empty file that parses is a valid reading with zero Leads, shown as "the tool
+reported no accounts." The two are never shown the same way.
 
-Before Birdbrain runs a tool, the Operator selects a local executable or interpreter and
-entry point supported by the reviewed adapter. The Operator authorizes each run from the Case
-after seeing the selected values and the expected sites or providers that could receive them.
-Restrict the first launcher to explicitly selected public sources or plain identifiers as
-defined per adapter. Birdbrain passes only those inputs. It never hands the tool a Case
-directory, stored Capture, Persona session, or signing key. The adapter cannot start a
-follow-up run from a result.
+Birdbrain computes Leads each time the view opens and stores none of them. Leads appear only
+in the pool's view of that file. They never enter Case search, Extracted Data, selector
+matches, or the investigation view, which follows the pool's own rule that unanchored material
+never sits beside anchored material.
 
-Launch the approved executable without a shell, with fixed adapter-owned flags, validated
-arguments, a private temporary working directory, and a reduced environment. The same Egress
-and process controls apply to version checks if they execute tool code. Apply limits to run
-time, output bytes, and lead count. Treat a timeout, cancellation, nonzero exit, oversized
-response, or unsupported output as a failure with no leads. Keep standard error out of the
-record and surface a bounded, safe message for the Operator. A separate process handles tool
-crashes, but a process running under the Operator's account can still have that account's
-access. Ship execution only on platforms where Birdbrain can end the whole run, including
-child processes, and give the Operator a clear description of the tool's access.
+The view marks a Lead whose address the Case already holds, using `resolveCaptureForUrl()` in
+`src/shared/urlCanonicalize.ts`. Birdbrain remembers nothing else about a Lead. The record of
+what the Operator did with one is the Capture it led to.
 
-### Egress
+### The Operator picks Leads to capture
 
-Offer networked execution in Direct only for the first launcher. Show Direct before the
-Operator confirms and reuse the existing VPN warning before first contact where it applies.
-The record captures the authorized Egress setting alone. Birdbrain serializes tool starts
-and Egress changes. It checks Egress immediately before any invocation. When the Operator
-requests a change away from Direct, Birdbrain refuses new starts, cancels active runs, and
-finishes cleanup before applying the setting. If Birdbrain cannot establish that the processes
-exited, it reports the failure and leaves the setting at Direct. See
-[ADR-0032](../adr/0032-route-app-egress-but-do-not-disguise-the-browser.md).
+The Operator selects Leads and chooses **Capture**. The view sends the selected addresses to
+the existing `recapture:enqueue` channel, the same call **Paste URLs to capture** makes. Each
+address becomes a Background Job under the current Egress, and each stored Capture writes the
+Manifest Entry a pasted address would write. The entry does not name the tool file.
 
-Under Proxy or Tor, Birdbrain refuses to start the executable, even for a version probe.
-Operators can still import a file they obtained separately. Enable a networked launcher under
-Proxy or Tor only after a platform-specific implementation can prevent direct connections and
-local DNS leaks for the whole process tree, including when the proxy is down. Proxy environment
-variables can request routing. They cannot enforce it.
+## What a Lead shows
 
-## Alternatives considered
+A Lead shows that a Maigret output file contains a line reporting an account for a handle at
+an address. It does not show that the account exists, that it belongs to the person the
+Operator is investigating, or that Maigret wrote the file. Username checks return false
+matches, and anyone can edit a JSON file before uploading it.
 
-- Embed a Python runtime or link tools into the desktop process. This ties Birdbrain releases
-  to external dependencies and platform builds. The file and process interfaces let the
-  Operator update a tool independently.
-- Ship a generic command runner. Free-form arguments make it hard to describe tool behavior,
-  validate what leaves the Case, or maintain an output parser. Review each supported adapter
-  against a known format.
-- Start with a networked tool launcher. That makes process cleanup and Egress enforcement
-  prerequisites for trying the Case workflow. Import exercises parsing, review, and provenance
-  before those platform dependencies enter the release.
+The Capture is the evidence that a page existed at an address at a stated time. A Lead is how
+the Operator found the address. A Lead proposes no Joint and supports none
+([ADR-0039](../adr/0039-ai-analysis-is-an-opt-in-layer-over-a-model-free-base.md)).
+
+## Guarantees and what enforces them
+
+Nothing below is built. Each row names the code that must refuse and the test that tries to
+get past it.
+
+| Guarantee | What refuses | Counterexample the tests try |
+| --- | --- | --- |
+| Reading a file as Leads makes no network request | The adapter is a function from bytes to Leads and receives no network or file handle | Run the adapter with every network call replaced by one that throws |
+| An address from a file reaches the network only through the background Capture queue | The view's one outbound action is `recapture:enqueue`. The view renders an address as text and never as a link | A file whose address is `file:///etc/passwd`, `javascript:alert(1)`, or `http://127.0.0.1:19845/` |
+| A refused address is never fetched | `validateUrl()` in `src/main/services/recapture.ts` admits `http` and `https` alone and asks `refusedAddressClass()` in `src/main/services/localAddressPolicy.ts`. `screenBackground` in `src/main/services/captureLifecycle.ts` applies the Case's exclusion policy as a job is queued, as it starts, and on the address the render ends on | The three addresses above, and one the Case's exclusion policy names |
+| Text from a file is never run or rendered as markup | The view renders site names and handles as text | A site name holding an HTML tag |
+| Reading and picking write no Manifest Entry | The design adds no write to the chain | Read a file and queue nothing; the Manifest head is unchanged |
+
+The design changes no file on the blocking list of the
+[evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md).
+`staging.ts`, `recapture.ts`, `captureLifecycle.ts`, and `localAddressPolicy.ts` are all on it,
+so the adapter and its view call them and edit none of them. If the build finds it must edit
+one, it stops and the pull request carries an Evidence impact section.
+
+## The format Birdbrain depends on
+
+The format belongs to Maigret's maintainers and they can change it. Birdbrain read it at
+Maigret v0.6.7, released 2026-11-21, in `generate_json_report()` in `maigret/report.py`:
+
+- The `ndjson` report writes one JSON object per line, one per site where the account was
+  reported claimed. Sites with no account are left out.
+- Each object carries `sitename`, `username`, `url_user`, and `url_main`, with the site's
+  definition under `site` and the check result under `status`.
+- No field carries Maigret's version.
+
+The adapter recognizes that shape and refuses anything else, including Maigret's `simple`
+report. A line that lacks one of the three fields a Lead needs refuses the whole file, so a
+changed format fails loudly and never yields a shorter list. Birdbrain shows no tool version
+because the file holds none.
 
 ## Acceptance checks
 
-- Import a representative fixture from the supported tool. Confirm every displayed lead
-  resolves to the saved response and the stored digest matches the exact bytes.
-- Exercise a valid empty response, an unknown format, an oversized input, and output containing
-  markup or a disallowed URL. Confirm each yields the expected result with zero network
-  requests. A rejected import saves no leads.
-- Cancel a preview and interrupt a save. Confirm no partial record is visible, temporary bytes
-  are cleaned up, and the run cannot move to another Case during a switch or restore.
-- Confirm deleting a run or its Case removes its local copy. Confirm Shared Case sync, Case
-  Archives, Evidence Packages, and MCP reads omit it.
-- Before enabling the launcher on a platform, exercise timeout, cancellation, shutdown,
-  a child that outlives its parent, and changing Egress during a run. Under Proxy and Tor,
-  assert that neither a version probe nor the run creates a process. Use local fixtures in
-  automated tests so failures cannot send real Case inputs off the machine.
+The thresholds are fixed here, before any code exists. The maintainer owns each measure and
+grades the hand check.
 
-## Open decisions
+- **Known-answer parse.** One fixture in the supported format. Every line becomes exactly one
+  Lead with the same site, handle, and address, and the adapter returns no other Lead.
+  Deterministic, one run.
+- **Refusals.** Six files: empty, not JSON, the `simple` report, a line missing `url_user`,
+  bytes that no longer match the pooled hash, and a pooled row whose file is gone. The empty
+  file reads as zero Leads. The other five each refuse with a distinct message and return no
+  Leads.
+- **Hostile content.** The counterexamples in the table above. None causes a network request,
+  and each refused address reports why.
+- **Hand check.** The maintainer runs Maigret against a handle they own, uploads the file,
+  and compares the Lead count with the file's line count. They then queue 10 Leads and confirm
+  10 Background Jobs. The counts must match exactly.
 
-- Which tool and output format give investigators a useful first import? Select one with a
-  representative fixture and stable source references before implementation.
-- What byte and lead limits fit typical output, and how much local history should Birdbrain
-  retain per Case? Measure with the selected fixture before setting defaults.
-- Does an in-app Direct runner justify its platform-specific lifecycle work after investigators
-  try file import? Proxy and Tor support require a separate design and proof.
+Automated tests use local fixtures alone, so a failing test cannot send a real handle off the
+machine.
+
+## Rollout and removal
+
+The work ships in an ordinary beta release. It adds no schema migration, no Manifest Entry
+type, and no stored data, so reverting the pull request undoes it completely. Files already in
+the pool stay ordinary pooled files.
+
+Remove it on either condition:
+
+- **No fixture by 2027-01-31.** If the first gate below is still open on that date, move this
+  spec to `docs/archive/` and remove the planned glossary entry.
+- **No use within 60 days of release.** The release that ships the view sets a review date 60
+  days later. If the maintainer has not used the view on a real Case by then, one pull request
+  removes the adapter, the view action, and the glossary entry, and a how-to page for
+  upload-and-paste takes its place. If nobody holds the review, treat the view as unused.
+
+## Timeline
+
+Build time is an estimate with no measurement behind it: two to three days for the adapter,
+the view, and their tests.
+
+Calendar time comes from the nearest comparable work. The Staging Pool took 16 days from its
+decision record (#1145, merged 2026-08-30) to the merged feature (#1469, merged 2026-09-15).
+This work is smaller and edits no evidence path, so plan on two weeks from queue to merge.
+
+On 2026-11-28 the dispatch queue held four open issues (#2270, #2070, #2019, #932), and
+`CONTEXT.md` still marks app-side acquisition and Batch as planned. This work waits behind
+those unless the maintainer reorders it.
+
+## Earlier decisions this design relies on
+
+It reverses none.
+
+- [ADR-0024](../adr/0024-a-staging-pool-outside-the-chain.md): the tool file is a pooled file,
+  with the pool's travel, commit, and discard rules.
+- [ADR-0032](../adr/0032-route-app-egress-but-do-not-disguise-the-browser.md): Birdbrain's only
+  traffic is the Captures, which follow the Egress. Birdbrain starts no tool, so no process
+  can bypass it.
+- [ADR-0039](../adr/0039-ai-analysis-is-an-opt-in-layer-over-a-model-free-base.md): the base
+  layer proposes Joints from Exhibit spans. A Lead is neither an Exhibit nor a span.
+- [ADR-0042](../adr/0042-investigation-records-are-case-data-outside-the-manifest.md) and
+  [ADR-0044](../adr/0044-case-search-indexes-are-rebuildable-caches-outside-the-manifest.md):
+  Leads are neither Case data nor a cache. Birdbrain recomputes them from the pooled file.
+- [ADR-0040](../adr/0040-a-link-capture-records-the-capture-it-came-from.md): not used. See the
+  second alternative.
+
+## Alternatives considered
+
+- **Not now: a how-to page alone.** Document upload-and-paste and build nothing. Cost: one
+  docs page. It wins if no investigator asks for the view, and it is what remains if either
+  removal condition fires.
+- **A signed link from each Capture to the tool file,** as link Captures carry under ADR-0040.
+  It lets the chain show that a Capture came from a tool report. Cost: new signed fields, a
+  Manifest schema change, and a verifier change. It wins once someone needs that link in an
+  Evidence Package.
+- **A separate local store for tool runs,** the first draft's design. It duplicated the
+  Staging Pool, and its files did not travel with the Case. It wins only if tool output must
+  stay off a Case Archive.
+- **Run the tool from the app.** Birdbrain would have to stop a tool's whole process tree and
+  prevent direct connections and local DNS lookups while the Egress is Proxy or Tor. Proxy
+  environment variables request routing and cannot enforce it. This needs its own design and
+  a platform proof. It wins once investigators use the import and ask for one fewer step.
+- **Sherlock first.** Sherlock writes text, CSV, and XLSX and has no JSON report. It wins if
+  investigators turn out to use Sherlock more than Maigret.
+- **Embed a Python runtime, or ship a generic command runner.** The first ties Birdbrain
+  releases to another ecosystem's dependencies and platform builds. The second accepts
+  free-form arguments, so Birdbrain cannot describe what leaves the Case.
+
+## Gates before implementation
+
+1. **A real fixture.** The maintainer runs Maigret v0.6.7 or later against a handle they own
+   and replaces every value with a synthetic one. The format facts above come from reading
+   Maigret's source, and no Maigret output file has been examined. Scan the fixture for
+   secrets and personal data before its first push.
+2. **Limits.** Set the largest file and the most Leads the view reads from the fixture's size.
+   Until then the pool's own upload ceiling is the only limit.
+3. **The maintainer calls the spec ready.** Only then is one issue filed.
+
+## Decisions taken
+
+The maintainer made these in a T3 Code design session on 2026-11-28. The maintainer accepted
+items 1 to 4 as each recommendation was put. For items 5 to 9 the maintainer asked for every
+remaining recommendation to be applied without further questions, so each is open to veto.
+
+1. The maintainer alone decides, and the design is settled now with nothing queued.
+2. The first job is username enumeration.
+3. The tool's output file lives in the Staging Pool. The first draft's local run record is
+   dropped.
+4. Running tools from the app is cut from this spec.
+5. The import adds a list and a pick step, and changes nothing a Capture records.
+6. The first tool is Maigret, read from its `ndjson` report alone.
+7. *Lead* joins `CONTEXT.md` as a planned term.
+8. Birdbrain stores no Lead and no Lead state.
+9. The removal dates, the acceptance thresholds, and the two-week calendar estimate above.

@@ -10,8 +10,10 @@ tested against the decision records. The maintainer chose some directly and acce
 recommended answer on the rest; the design's "Decisions taken" says which. The maintainer
 accepted this record in the same session, and
 [#2299](https://github.com/thebristolsound/birdbrain/issues/2299) records the decisions.
-Rulings 1 and 7 were reworded after that acceptance, in answer to two reviews of #2300, and
-the maintainer has not yet ruled on the new wording.
+Rulings 1 and 7 were reworded after that acceptance, in answer to two reviews of #2300.
+The maintainer approved the revised wording on 2026-11-29. The
+[approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7260914998)
+names the author-only anchoring rule and the review corrections.
 Nothing this record describes is built. It is the first use of the `transform:<name>`
 Derivation that [ADR-0023](0023-exhibits-are-the-unit-of-evidence.md) admits.
 

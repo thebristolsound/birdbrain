@@ -12,6 +12,11 @@ durable decisions are in
 [ADR-0061](../adr/0061-tool-reports-are-read-by-adapters-and-anchored-as-transforms.md), which is
 accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
 
+**Approved revision:** 2026-11-29. The maintainer approved the author-only anchoring rule
+after the second review. The
+[approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7260914998)
+records that ruling and the review corrections below.
+
 Investigators run open source intelligence (OSINT) tools outside Birdbrain. Each tool writes a
 report file in its own format. This design gives Birdbrain one module that reads those files
 through one adapter per format. An Operator can list what a tool reported, capture the
@@ -638,8 +643,9 @@ them where a reviewer can read them.
 9. The Derivation is named `transform:<adapter id>.v<version>` (ADR-0061).
 10. A corrected adapter adds a reading only when the Operator asks (ADR-0061).
 11. A committed report is an ordinary Exhibit for analysis (ADR-0061).
-12. In a Shared Case, only the committing installation anchors without being asked
-    (ADR-0061).
+12. In a Shared Case, only the installation that authored the Exhibit may anchor a reading.
+    It anchors at commit without being asked. The maintainer approved this revision on
+    2026-11-29 (ADR-0061).
 13. The Operator can capture from an unanchored preview, and the tab says no record is kept.
 14. The list shows in one **Tool report** tab on the Data screen, and the result of the
     commit names the adapter and the record count.
@@ -663,7 +669,8 @@ each stays open to veto:
 ### Changed after the review
 
 Two reviews of #2300 found defects in the accepted text. The agent made the changes below in
-answer, and the maintainer has not ruled on them:
+answer. The maintainer approved the revised author-only anchoring rule on 2026-11-29, as the
+approval record above records.
 
 - **Only the installation that authored an Exhibit anchors a reading of it.** The accepted
   text let any member of a Shared Case ask for a reading of a received Exhibit. The second

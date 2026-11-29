@@ -10,9 +10,10 @@ tested against the decision records. The maintainer chose some directly and acce
 recommended answer on the rest. The design's "Decisions taken" lists them. The maintainer
 accepted this record in the same session, and
 [#2299](https://github.com/thebristolsound/birdbrain/issues/2299) records the decisions.
-Rulings 1 and 7 were reworded after that acceptance, in answer to two reviews of #2300.
-The maintainer approved the revised wording on 2026-11-29. The
-[approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7260914998)
+Rulings 1 and 7 were clarified during the reviews of #2300. The maintainer approved the
+no-network contract and author-only anchoring rule on 2026-11-29. Later reviews refined the
+static checks and code-review requirements that enforce ruling 1. The
+[approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7261730702)
 names the author-only anchoring rule and the review corrections.
 The reviews also corrected the account of ADR-0024 in ruling 3, the unbuilt analysis rule in
 the considered options, and the Case Archive exposure in the consequences. These corrections
@@ -41,8 +42,9 @@ an interface that supports adapters for third-party tools.
 
 1. **An adapter in this repository reads a tool report.** Adapters live in one package behind
    one entry point. A caller passes a file's bytes and gets records or a refusal. The package
-   may not import Node's network, file, or process modules, or call the global network
-   functions.
+   imports only its own production files and performs no network or file access. Static
+   checks constrain imports and known global network functions. Code review enforces pure
+   parsing, including rejecting computed global access and dynamic code execution.
    Birdbrain loads no adapter at run time and starts no tool.
 2. **A report is read whole or refused.** Exactly one adapter must read every line. A file
    that fits none, fits more than one, or holds one bad line yields no records.

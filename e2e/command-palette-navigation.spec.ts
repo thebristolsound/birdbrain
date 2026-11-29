@@ -1,3 +1,4 @@
+import type { BirdbrainAPI } from '@shared/birdbrainApi'
 import { test, expect } from './fixtures/electronApp'
 import { createCase } from './fixtures/seed'
 
@@ -105,6 +106,56 @@ test.describe('Command palette', () => {
     await expect(palette(page)).toBeHidden()
     await page.waitForURL(new RegExp(`#/cases/${caseId}/settings`))
     await expect(page.getByTestId('not-shared-card')).toBeVisible()
+  })
+
+  // The unit tests stub scrollIntoView and fire mouseenter by hand; this drives the real list
+  // and the events Chromium sends a pointer resting over it (#2019).
+  test('the Case list follows the arrow keys, and a wheel hands the highlight back to the pointer', async ({
+    page
+  }) => {
+    await page.evaluate(async () => {
+      const bb = (window as unknown as { birdbrain: BirdbrainAPI }).birdbrain
+      for (let i = 1; i <= 10; i++) {
+        await bb.cases.create({ name: `Scroll ${String(i).padStart(2, '0')}` })
+      }
+    })
+    await page.reload()
+    await page.waitForSelector('[data-testid="app-ready"]', { timeout: 15000 })
+
+    await page.keyboard.press('Control+k')
+    const input = palette(page).getByPlaceholder('Switch case...')
+    await input.fill('Scroll')
+    const list = palette(page).getByTestId('palette-case-list')
+    const rows = list.getByRole('button')
+    await expect(rows).toHaveCount(10)
+    const listBox = (await list.boundingBox())!
+
+    // Rest the pointer on the first row, where an Operator's hand on the mouse would leave it.
+    const pointerY = listBox.y + 20
+    await page.mouse.move(listBox.x + listBox.width / 2, pointerY)
+    await expect(rows.nth(0)).toHaveClass(/bg-accent-subtle/)
+
+    for (let i = 0; i < 9; i++) await input.press('ArrowDown')
+    await expect(rows.nth(9)).toHaveClass(/bg-accent-subtle/)
+    // Chromium sends the rows the scroll slid under the pointer their mouseenter after the
+    // scroll settles, so give it time to do so before checking the keys kept the highlight.
+    await page.waitForTimeout(500)
+    await expect(rows.nth(9)).toHaveClass(/bg-accent-subtle/)
+    const lastBox = (await rows.nth(9).boundingBox())!
+    expect(lastBox.y).toBeGreaterThanOrEqual(listBox.y)
+    expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(listBox.y + listBox.height + 1)
+
+    // A wheel scroll is the pointer's: the row it slides under the pointer takes the highlight,
+    // so Enter still opens a row the Operator can see.
+    await page.mouse.wheel(0, -120)
+    const highlighted = list.locator('button.bg-accent-subtle')
+    await expect
+      .poll(async () => {
+        const box = await highlighted.boundingBox()
+        return box !== null && box.y <= pointerY && pointerY <= box.y + box.height
+      })
+      .toBe(true)
+    await expect(rows.nth(9)).not.toHaveClass(/bg-accent-subtle/)
   })
 })
 

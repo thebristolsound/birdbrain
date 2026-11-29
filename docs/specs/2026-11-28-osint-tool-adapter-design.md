@@ -13,7 +13,8 @@ accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb24
 **Approved revision:** 2026-11-29. The maintainer approved the author-only anchoring rule
 after the second review. The
 [approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7261730702)
-records that ruling and the review corrections below.
+records that ruling and the corrections listed in that comment. Later review corrections
+appear under "Changed after the review" as agent changes, not additional maintainer approvals.
 
 Investigators run open source intelligence (OSINT) tools outside Birdbrain. Each tool writes a
 report file in its own format. This design gives Birdbrain one module that reads those files
@@ -249,7 +250,12 @@ If one adapter reads the matching bytes, the recorder does two things without be
   Each Exhibit, adapter id, and adapter version gets a distinct output file name as well as
   a distinct storage path. The file name must be unique across every Exhibit and Derived
   File in the output's package directory. All attachment Exhibits and their Derived Files
-  share `attachments/`, so the allocator checks names belonging to other reports too.
+  share `attachments/`. The name is `tool-report-<digest>.records.json`, where `digest` is
+  the lowercase SHA-256 of the UTF-8 JSON array
+  `[authorInstallationId, signedParentId, adapterId, adapterVersion]`, with no whitespace.
+  The first two values identify the verified parent, and the last two identify the adapter.
+  This makes allocation independent of which members' files have arrived. A local collision
+  check remains a backstop and refuses an occupied path belonging to another output.
   `derivedFilePackagePath()` in `src/packages/evidence-package-layout/lib/paths.ts` flattens
   Derived Files to their file names. Once an entry anchors an output, a later version never
   overwrites it.
@@ -297,7 +303,12 @@ These limits apply:
   before its chain and database checks and holds it through recording. `withManifestEntry()`
   supplies append and rollback inside that slot. These requests serialize with other callers
   that take the same slot. Staging currently appends through `withManifestEntry()` without
-  that slot, and thumbnail backfill uses its own queue.
+  that slot, and thumbnail backfill uses its own queue. Complete asynchronous file work,
+  including writing the output, before calling `withManifestEntry()`. Its callback only
+  inserts the Derived File row synchronously. It must not await, return a Promise, or start
+  asynchronous work. A failed insert therefore rolls back before another event-loop task
+  can append. Cleanup after a failed append or insert may remove only the new unanchored
+  output. It must never truncate the Manifest again after the helper returns.
 
 - **Only the installation that authored an Exhibit anchors a reading of it.** In a Shared
   Case the recorder refuses an Exhibit another member authored, and **Read as tool report**
@@ -431,9 +442,10 @@ get past it.
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
 | A file over the size limit is never read into memory | The read function compares the size with `MAX_REPORT_BYTES` before it reads | A pooled file over the limit; the spy sees no read |
 | A reading comes from the bytes its parent entry names | The recorder resolves the parent from the verified chain and hashes the same buffer the module parses | Edit the committed file, or edit the database mirror's hash to match substituted bytes; the recorder refuses both |
-| A corrected adapter preserves earlier readings | Output file names are unique across all Exhibits and Derived Files sharing the export directory | Read two reports with one adapter version, seed cross-Exhibit collisions, add v2, and verify all readings |
+| A corrected adapter preserves earlier readings | Output names hash the verified parent author, signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
 | A reading is anchored once | Chain and database checks run inside `withManifestSlot()`, and recovery reuses a signed entry | Sequential and concurrent reads, and a signed entry with a lost database row, each leave one entry |
+| A failed reading preserves another commit's entry | Output I/O precedes append, and the append callback inserts the row synchronously | Pause the output write, commit another report, fail the reading's row insert, and verify the other entry remains |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
 | Only an Exhibit's author anchors a reading of it | Only the commit path calls the recorder without an Operator action, and the recorder refuses an Exhibit another installation authored | Receive a committed report from another member, then ask the recorder to read it; no entry is appended |
 
@@ -565,8 +577,11 @@ the machine.
   `outputPath` names the actual saved output. The commit result names the expected adapter
   and record count. A second read appends none. Read two attachment Exhibits with the same
   adapter version and seed name collisions with other Exhibits and Derived Files in their
-  shared export directory. Every output gets a unique file name. A raised adapter version
-  adds one more reading, preserves the first output's bytes and hash, and both readings
+  shared export directory. Pin the digest-based name for a known identity tuple. A name
+  occupied by another output refuses without overwriting it. Create reports independently
+  on installations A and B before either receives the other's files. After sync, their output
+  names differ and both readings verify in exports from both members. A raised adapter version
+  adds one more reading, preserves the first output's bytes and hash, and all readings
   verify in packages from the author and a synced member.
 - **Concurrent readings and recovery.** Start two requests for the same Exhibit and adapter
   version together, synchronizing them before the slot. Exactly one entry, output, and row
@@ -579,6 +594,12 @@ the machine.
 - **Commit integration.** Commit a report through `STAGING_COMMIT`, then force recording to
   fail. The outcome remains committed, the Exhibit entry and file remain present, and the
   recording error reaches the caller. This guards placement outside staging's rollback.
+  Separately, pause a reading's output write and start a second handler call. Wait for the
+  second report's Exhibit entry to appear, before its recorder acquires the slot. Resume
+  the first reading and force its synchronous row insert to throw. The recorder's entry is
+  rolled back, while the second report's entry, row, and file remain
+  and its chain verifies. Assert that the append callback returns no Promise. This guards
+  the interval between append and rollback against writers that do not take the slot.
 - **Received preview.** On a report another member authored, an oversized file causes zero
   reads. A permitted file is read once and the parsed buffer hashes to the author's signed
   Content Hash. Missing files, changed bytes, and a database hash edited to match changed
@@ -819,3 +840,9 @@ strict, path-aware recovery and Exhibit reader are owned by the new module. The 
 helpers are private references. Commit-time recording follows successful staging outcomes
 outside the staging rollback path. File names are unique across every file in the shared
 export directory, and tests cover two reports, imported path mappings, and commit failures.
+
+The next review made output names deterministic from the verified parent identity and adapter
+version, so members can create readings before sync without allocating the same name for
+different reports. It also required output I/O before append and a synchronous row-insert
+callback, so a failed reading cannot truncate another commit's entry. Approval statements
+now name only the rulings and corrections that the linked approval comment contains.

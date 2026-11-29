@@ -14,7 +14,9 @@ Rulings 1 and 7 were clarified during the reviews of #2300. The maintainer appro
 no-network contract and author-only anchoring rule on 2026-11-29. Later reviews refined the
 static checks and code-review requirements that enforce ruling 1. The
 [approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7261730702)
-names the author-only anchoring rule and the review corrections.
+names the author-only anchoring rule and the corrections listed in that comment. Later
+recorder requirements in the design are agent review corrections, not additional approvals
+recorded by that comment.
 The reviews also corrected the account of ADR-0024 in ruling 3, the unbuilt analysis rule in
 the considered options, and the Case Archive exposure in the consequences. These corrections
 describe the existing decisions and code the design relies on.

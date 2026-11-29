@@ -4,19 +4,21 @@
 
 ## Checkpoint before the current correction
 
-Published head `394a7c1e5969008ae9bb7bd2c3297f120e3c9da3` passed local preflight. The
+Published head `5ab25bbc0537a98e510e2ec7a03b1decc827bd2c` passed local preflight. The
 [design](../specs/2026-11-28-osint-tool-adapter-design.md), ADR-0061, and five report fixtures
 are under review. The package folder contains fixtures. Implementation starts through
 [issue #2299](https://github.com/thebristolsound/birdbrain/issues/2299) after the design merges.
 
-The fifth review found an incorrect production-pattern grade in the PR description. The
-body now marks the combined recorder locking and recovery strategy as a proposed design.
+The fifth review corrections shipped with that head and received per-finding replies. The
+description marks combined recorder locking and recovery as a proposed design. A later
+file-count finding was already corrected in the live description and its thread is resolved.
 
 ## In flight
 
-- Validate the specification corrections for shared export directories, path-aware recovery,
-  private thumbnail references, commit integration, and the acceptance checks.
-- Publish the corrected head with its preflight block and answer the fifth review findings.
+- Validate the sixth review corrections: deterministic output names across members,
+  synchronous append/rollback, and precise approval attribution.
+- Correct the description's line-ending rule count, publish the corrected head with its
+  preflight block, and answer all eight findings. Fixture tests remain deferred to #2299.
 - Continue watching checks and reviews. Merge remains with the maintainer.
 
 ## Resume

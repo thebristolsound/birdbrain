@@ -20,6 +20,8 @@ recorder requirements in the design are agent review corrections, not additional
 recorded by that comment.
 The maintainer approved rulings 9 and 10 on 2026-11-29 in the
 [product-ruling record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7263596197).
+Ruling 11 is recorded in the later
+[inspection-failure choice](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7264219866).
 The reviews also corrected the account of ADR-0024 in ruling 3, the unbuilt analysis rule in
 the considered options, and the Case Archive exposure in the consequences. These corrections
 describe the existing decisions and code the design relies on.
@@ -79,6 +81,9 @@ an interface that supports adapters for third-party tools.
 10. **A recognized report may have zero kept records.** A valid Sherlock CSV with no claimed
     accounts anchors a zero-record reading. Maigret's blank output remains refused under
     the existing empty-file rule.
+11. **A failure before report classification is visible.** For a missing file, changed bytes,
+    or invalid Case records, the commit result shows "File committed; automatic report reading
+    could not be checked". The file remains committed.
 
 ## Implementation guidance from later reviews
 

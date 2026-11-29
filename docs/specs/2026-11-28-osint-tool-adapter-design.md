@@ -5,8 +5,8 @@
 and records the decisions.
 
 **Revised:** 2026-11-29 to answer the reviews of #2300. Earlier revisions checked both report
-formats against files the tools wrote and recorded the maintainer's acceptance. "Changed
-after the review" lists the corrections. The durable decisions are in
+formats against files the tools wrote and recorded the maintainer's acceptance. "Corrections
+to the initial draft" lists the corrections. The durable decisions are in
 [ADR-0061](../adr/0061-tool-reports-are-read-by-adapters-and-anchored-as-transforms.md), which is
 accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
 
@@ -14,12 +14,16 @@ accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb24
 after the second review. The
 [approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7261730702)
 records that ruling and the corrections listed in that comment. Later review corrections
-appear under "Changed after the review" as agent changes, not additional maintainer approvals.
+appear under "Corrections to the initial draft" as agent changes, not additional maintainer approvals.
 
 On 2026-11-29 the maintainer also chose quiet handling of ordinary files and acceptance of
 recognized zero-record reports. The
 [product rulings](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7263596197)
 record those two choices.
+The maintainer later chose an inspection-failure notice for an attachment that cannot be
+verified before its format is known. The
+[notice ruling](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7264219866)
+records that choice.
 
 Investigators run open source intelligence (OSINT) tools outside Birdbrain. Each tool writes a
 report file in its own format. This design gives Birdbrain one module that reads those files
@@ -131,9 +135,19 @@ export interface ToolReportRefusal {
   line?: number
 }
 
+export interface ToolReportSuccess {
+  ok: true
+  adapter: AdapterDescription
+  records: ToolReportRecord[]
+}
+
 export type ToolReport =
-  | { ok: true; adapter: AdapterDescription; records: ToolReportRecord[] }
+  | ToolReportSuccess
   | { ok: false; refusal: ToolReportRefusal }
+
+export type DecodedRecords =
+  | ToolReportSuccess
+  | { ok: false; error: { kind: 'invalid-stored-records'; message: string } }
 
 export interface Adapter {
   description: AdapterDescription
@@ -147,8 +161,8 @@ export function readToolReport(
   bytes: Uint8Array,
   adapters?: readonly Adapter[]
 ): ToolReport
-export function encodeRecords(report: ToolReport): Uint8Array
-export function decodeRecords(bytes: Uint8Array): ToolReport
+export function encodeRecords(report: ToolReportSuccess): Uint8Array
+export function decodeRecords(bytes: Uint8Array): DecodedRecords
 export function listAdapters(): AdapterDescription[]
 ```
 
@@ -160,8 +174,11 @@ not its format, the file is its format and a line is bad, or the file reads whol
 adapter must claim the file. If none does, or more than one does, the result is a refusal.
 The optional second argument replaces the built-in adapters, which is how a test supplies two
 adapters that claim one file. `encodeRecords()` and `decodeRecords()` keep the
-stored form of a record list inside the package, so the recorder never learns it. The
-identifier kinds use the names the
+stored form of a record list inside the package, so the recorder never learns it.
+The encoder accepts successful readings only. The decoder validates the stored format and returns
+`invalid-stored-records` for malformed saved data. That error is never an input-format refusal
+and never follows automatic inspection's quiet-skip policy.
+The identifier kinds use the names the
 [investigation engine design](2026-10-02-case-investigation-engine-design.md) gives its
 identifiers.
 
@@ -205,8 +222,11 @@ captured.
 | `maigret-ndjson` | Maigret, `--json ndjson` | handle | The first line is a JSON object with a `sitename` field | `sitename`, `username`, and `url_user` | Every line |
 | `sherlock-csv` | Sherlock, `--csv` | handle | The first row is the header `username,name,url_main,url_user,exists,http_status,response_time_s` | Seven fields, and a known status in `exists` | Rows whose `exists` column reads `Claimed` |
 
-Claiming a file and reading it are separate steps, so a Maigret report with one bad line is
-refused for that line and is not reported as an unknown format.
+Claiming a file and reading it are separate steps. Once the first line claims Maigret's
+format, a bad record is refused as `invalid-record` at its physical source line. A first
+line that cannot be parsed as JSON or lacks `sitename` does not claim the format and returns
+`unknown-format`. A parseable first line with `sitename` but missing another required field
+is recognized and refused as `invalid-record` at line 1.
 
 Any other file is refused, including Maigret's `simple` JSON report and Maigret's CSV report,
 whose header differs from Sherlock's in its last column. A line that lacks a field its adapter
@@ -246,6 +266,15 @@ The pool exports no function that reads a pooled file today, so this step adds o
 export to `staging.ts`. It compares the file's size with the package's limit and refuses a
 larger file unread. It then reads the file once, hashes the bytes it read, and returns those
 same bytes only if the hash equals the one recorded on arrival.
+
+Every report-file reader uses one injectable bounded I/O operation for all file bytes.
+It opens one handle, checks that handle's size, and reads from that handle through a buffer
+bounded to `MAX_REPORT_BYTES + 1`. A known oversize file causes no byte read. A file that grows
+or is replaced after the initial check cannot trigger an unbounded read: the extra byte
+detects excess and returns `size-limit`. No parser receives excess bytes. A permitted file
+is consumed once to EOF and the same buffer is hashed and parsed. The injected operation
+covers handle reads and streams as well as convenience reads; callers import no other
+file-byte read path.
 
 ### Committing the file anchors its records
 
@@ -297,11 +326,12 @@ An `unknown-format` or `empty-file` result silently skips automatic anchoring. I
 tool-report warning. A recognized report that cannot be parsed or recorded returns its
 reason alongside the successful commit outcome. This includes a damaged recognized report,
 an ambiguous format, and a failed output write. A failure before recognition, including an
-invalid chain, missing file, or hash mismatch, is an internal failed-inspection diagnostic.
-It records its failure reason, writes no Derived File or Derivation, and produces no
-tool-report message in the commit result or a notification. It is never counted as a pass
-or a recognized ordinary file. This policy controls the new tool-report notices and never
-converts a commit or integrity check into a pass. An explicit
+invalid chain, missing file, or hash mismatch, records its failure reason and shows
+"File committed; automatic report reading could not be checked" in the commit result.
+It leaves the Exhibit committed and writes no Derived File or Derivation. The result is
+an inspection failure with unknown format, never a pass or an ordinary-file classification.
+The diagnostic log retains the cause, and **Read as tool report** remains available for
+retry. An explicit
 preview or **Read as tool report** request always returns its refusal reason, including
 unknown format, an empty file, and the size limit.
 
@@ -356,6 +386,12 @@ These limits apply:
   asynchronous work. A failed insert therefore rolls back before another event-loop task
   can append. Cleanup after a failed append or insert may remove only the new unanchored
   output. It must never truncate the Manifest again after the helper returns.
+- **A new signed reading requires an Operator name.** Every path that would append a
+  Derivation, including **Read as tool report** and a corrected adapter version, checks
+  `trimmedOperatorName()` from `src/main/services/operatorName.ts`. A blank or whitespace-only
+  name refuses before writing a new output or entry, using the existing
+  `operator_name_required` reason. This follows staging's X47 gate and the thumbnail signing
+  branch. Read-only preview and recovery of an existing signed entry do not sign new entries.
 
 - **Only the installation that authored an Exhibit anchors a reading of it.** In a Shared
   Case the recorder refuses an Exhibit another member authored, and **Read as tool report**
@@ -485,11 +521,11 @@ get past it.
 | Text from a report is never run or rendered as markup | The tab renders every field as text | A site name holding an HTML tag |
 | A report is read whole or refused | One bad line refuses the file, the CSV parser refuses a row outside the standard, and a file two adapters can read is refused | A line missing its address field; a CSV row with an unclosed quote; a Sherlock row with an unknown `exists` value; a second adapter that reads the same file |
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
-| Ordinary files commit without tool-report warnings | Automatic skips and pre-recognition failures produce diagnostic-only statuses; recognized-report failures reach the Operator | Commit PDFs, photos, unrecognized/empty/oversized attachments, and an ordinary attachment on an invalid chain; no tool-report message or Derived File appears |
+| Known non-reports commit quietly, while failed inspections remain visible | Successful unknown/empty results skip quietly; verification failures before recognition show the approved inspection notice | Ordinary files on a valid chain stay quiet; a genuine fixture and an ordinary attachment on an invalid chain show inspection failure with no derived output |
 | A recognized report may have no kept records | A successful report preserves its adapter metadata and an empty list | Header-only Sherlock CSV and all-known non-Claimed rows preview and anchor with count zero; blank Maigret remains refused |
 | A pooled file is read only if its bytes still match | The new read function in `staging.ts` reads the file once, hashes the bytes it read, and returns those same bytes | Changed bytes refuse; with an unchanged file the read spy sees one call and the returned bytes equal that call's bytes |
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
-| A file over the size limit is never read into memory | The read function compares the size with `MAX_REPORT_BYTES` before it reads | A pooled file over the limit; the spy sees no read |
+| A known oversized file is not read, and growth cannot cause unbounded memory use | One injected I/O operation checks the opened handle's size and bounds input to limit plus one byte | A known oversized file causes zero byte reads; a growing file returns size-limit within the allocation bound |
 | A reading comes from the bytes its parent entry names | The recorder resolves the parent from the verified chain and hashes the same buffer the module parses | Edit the committed file, or edit the database mirror's hash to match substituted bytes; the recorder refuses both |
 | A corrected adapter preserves earlier readings | Output names hash `parentChainInstallationId`, the confirmed signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
@@ -517,7 +553,7 @@ need the maintainer's approving review.
 - **Advisory-tier files it edits.** `src/shared/ipc.ts`, `src/main/ipcHandlers.ts`, and the
   preload gain the channels the tab calls.
 - **Files it calls and does not edit.** `manifest.ts`, `recapture.ts`, `captureLifecycle.ts`,
-  `localAddressPolicy.ts`, `urlCanonicalize.ts`, and `receivedEvidence.ts`.
+  `localAddressPolicy.ts`, `urlCanonicalize.ts`, `receivedEvidence.ts`, and `operatorName.ts`.
 - **Reference only.** The private, Capture-specific helpers in `exhibitBackfill.ts` explain
   existing checks. The new recorder implements the Exhibit reader and prior-output lookup.
 - **Package compatibility.** Entry shapes stay compatible with the existing verifier. The
@@ -600,6 +636,9 @@ the machine.
   with `kind: 'unknown-format'`. Remove `url_user` from physical line 2 of the Maigret fixture.
   Assert `kind: 'invalid-record'`, `line: 2`, a message naming the missing field, and no
   records. A different kind or a missing/wrong source line must fail the test.
+  Repeat with a recognized first line missing `url_user`; require `invalid-record` at line 1.
+  A first line with truncated JSON or no `sitename` returns `unknown-format`, with no automatic
+  report warning because no adapter claimed it. An explicit read returns that refusal.
 - **Zero records.** A header-only Sherlock CSV and a valid CSV with only known non-Claimed
   statuses return success with the Sherlock adapter and zero records. The result survives
   encoding and decoding, previews without a Capture action, and commits one Derived File
@@ -612,9 +651,14 @@ the machine.
   builds both inputs, because no file a tool wrote holds them. A quoted field with an
   embedded line break starts its record at physical line 2, and the next record starts at
   line 4. Run that check with CRLF and LF line breaks.
-- **Size before read.** With a pooled file over the size limit, the read function refuses and
-  a spy on the file read sees no call. For a file within the limit the spy sees exactly one
-  call.
+- **Bounded read.** Inject the sole file-byte I/O operation in pooled, committed, and received
+  preview readers. A handle whose initial size exceeds the limit causes zero byte reads.
+  Grow the opened file after the initial size check: the reader consumes at most limit
+  plus one byte, refuses as `size-limit`, and never parses it. Replace the path after open
+  and assert that the reader stays on its original handle and never reopens an unbounded
+  read path. Replacement before open is covered by that handle's size check. Assert the
+  allocation/request bounds across every read path. A permitted file is consumed once, and
+  its hashed buffer is the parser's buffer. A spy on just `readFile` does not satisfy this check.
 - **Refusals.** Assert `empty-file` for zero bytes, `unknown-format` for unsupported formats,
   `size-limit` for a file over the byte limit, and `record-limit` for too many kept records.
   A CSV row with an unclosed quote starting on line 2 and a first Sherlock data row with an
@@ -624,6 +668,10 @@ the machine.
   File remain explicit caller-side integrity or I/O failures and return no records.
 - **Absent fields.** A stored list holding one record with no address and no identifier
   decodes, shows in the tab, and offers no Capture for that record.
+- **Stored-list failures.** A refusal cannot be passed to `encodeRecords()` in a typecheck
+  fixture. Invalid JSON and a saved list with invalid fields return
+  `error.kind: 'invalid-stored-records'` from `decodeRecords()`. The anchored tab surfaces the
+  failure and never treats the file as an unrecognized tool report or a successful empty list.
 - **Hostile content.** The counterexamples in the guarantees table. None causes a network
   request, and each refused address reports why.
 - **Held mark.** A fixture holding one address the Case already holds. Exactly that record is
@@ -663,12 +711,18 @@ the machine.
   and throws synchronously when the insert fails. Replacing it with an asynchronous callback
   must fail that check even when the output file was written before append. This is the
   guard against another task appending between the recorder's append and rollback.
+  Also force the insert to fail and let the helper roll back. Pause output cleanup, then
+  commit an ordinary photo through a second handler call. Resume cleanup and require that
+  the photo's entry, row, and file remain and its chain verifies. A cleanup mutation that
+  truncates the Manifest a second time must fail this check.
   A PDF and a photo cause no report read or report-chain check. Unrelated JSON and an empty
   attachment commit without a tool-report warning or Derived File. An oversized attachment
   is skipped with zero reads, no claim of format recognition, and no visible report note.
-  Commit an unrelated attachment on a chain that fails verification. Inspection logs a
-  failed diagnostic and produces no report message, Derived File, or Derivation; it must
-  not count the file as checked or the chain as valid. The explicit read request returns
+  Commit both an unrelated attachment and each genuine report fixture on a chain that fails
+  verification. Each shows the approved inspection-failure notice, preserves the committed
+  Exhibit, and produces no Derived File or Derivation. Repeat with missing and changed bytes.
+  The result must not claim a recognized format or a valid check, and offers explicit retry.
+  The explicit read request returns
   the integrity failure to its caller. A recognized malformed
   report and a forced recording failure each show their reason while preserving the commit.
   Explicit preview/read requests return refusal reasons even for unrecognized files.
@@ -676,6 +730,11 @@ the machine.
   reads. A permitted file is read once and the parsed buffer hashes to the author's signed
   Content Hash. Missing files, changed bytes, and a database hash edited to match changed
   bytes refuse. A valid preview changes no row, file, or Manifest entry.
+- **Operator name.** Commit a report, clear the name in Settings, and request a new reading
+  through **Read as tool report** and through a corrected adapter version. Both refuse with
+  `operator_name_required` and create no new file, row, or entry. A whitespace-only name also
+  refuses. Setting a name and retrying records one reading. Preview still works without a
+  name because it signs nothing.
 - **Parent bytes.** Alter a committed report's bytes before **Read as tool report** or a
   corrected adapter's reading. Each attempt refuses and writes no Derived File or entry.
   Repeat after changing the database mirror's Content Hash to match the altered bytes.
@@ -855,6 +914,9 @@ item 12 was approved on 2026-11-29. ADR-0061 holds the decisions marked with its
     that cannot be recorded. The maintainer chose this on 2026-11-29 (ADR-0061).
 22. Recognized reports with zero kept records are valid and anchor an empty reading.
     Maigret's blank output remains refused. The maintainer chose this on 2026-11-29 (ADR-0061).
+23. If verification fails before a committed attachment's format is known, the commit result
+    shows an inspection-failure notice and the file stays committed. The maintainer chose
+    this on 2026-11-29 (ADR-0061).
 
 The agent proposed the four choices below. The first is a placement, which the repository's
 standing approvals cover. The other three are product choices, which those approvals do not
@@ -866,23 +928,25 @@ each stays open to veto:
 - An empty file is refused.
 - The 60-day removal condition and the acceptance thresholds above.
 
-### Changed after the review
+### Corrections to the initial draft
 
-The reviews of #2300 found defects in the accepted text. The agent made the changes below in
-answer. The maintainer approved the revised author-only anchoring rule on 2026-11-29, as the
+The changes below describe how the design differs from its initial draft. They state the
+current requirements rather than attributing them to particular review passes. The maintainer
+approved the revised author-only anchoring rule on 2026-11-29, as the
 approval record above records.
 
 - **Only the installation that authored an Exhibit anchors a reading of it.** The accepted
-  text let any member of a Shared Case ask for a reading of a received Exhibit. The second
-  review showed that such a reading makes other members' Evidence Packages fail verification.
+  text let any member of a Shared Case ask for a reading of a received Exhibit. Such a reading
+  can make other members' Evidence Packages fail verification.
   The other answer is to change the sync and export code in the second pull request, so a
   reading by any member is recorded on every installation.
 - **A lint rule forbids the package the global network functions,** by name or through
   `globalThis`. The import rule alone cannot stop a call to `fetch`.
 - **The entry point takes an optional list of adapters,** and the adapter type is exported.
   The check for a file that two adapters claim needs a way to supply them.
-- **An adapter claims a file by its first line and then reads every line.** A bad line in a
-  Maigret report is then reported as a bad line and not as an unknown format.
+- **An adapter claims a file by its first line and then reads every line.** After recognition,
+  a damaged record returns `invalid-record` at its physical source line. An unrecognizable
+  first line remains `unknown-format`.
 - **A Sherlock row with an unknown `exists` value refuses the file.**
 - **A caller checks a file's size before reading it, and the pool's read function reads the
   file once and hashes the bytes it returns.**
@@ -895,14 +959,14 @@ the engine's design and not yet in code. A Capture queued from a preview comes b
 report in the chain. The Data screen files the tab edits are blocking-tier. #2299 records
 the decisions.
 
-A third review made the recorder's existing integrity requirements explicit. It must hash
+The recorder's integrity requirements are explicit. It must hash
 the parsed buffer against the verified parent entry and preserve each adapter version at a
 distinct output path. Acceptance checks cover changed parent bytes and database mirrors,
 preservation of earlier outputs, source line numbers, and export on the report author's
 installation. The record count comes from the saved list, and the text now distinguishes the
 entry type's introduction in schema 3 from the current Manifest version 7.
 
-Subsequent review clarified the export file name requirement, chain-backed duplicate recovery,
+The design specifies the export file name requirement, chain-backed duplicate recovery,
 slot ownership, received-report previews, and physical line numbers for CSV rows that span
 multiple lines. Production imports stay inside the package, while code review enforces pure
 parsing beyond the static checks. The parameter map is empty for an unconfigured reader.
@@ -910,32 +974,38 @@ Acceptance checks now distinguish ambiguity, overlap two reading requests, and e
 fixture attribute removal. The approval link now points to the record posted under the
 maintainer account.
 
-Review also clarified that the recorder combines existing primitives in a new design. Its
+The recorder combines existing primitives in a new design. Its
 strict, path-aware recovery and Exhibit reader are owned by the new module. The thumbnail
 helpers are private references. Commit-time recording follows successful staging outcomes
 outside the staging rollback path. File names are unique across every file in the shared
 export directory, and tests cover two reports, imported path mappings, and commit failures.
 
-The next review made output names deterministic from the verified parent identity and adapter
+Output names are deterministic from the verified parent identity and adapter
 version, so members can create readings before sync without allocating the same name for
-different reports. It also required output I/O before append and a synchronous row-insert
+different reports. Output I/O precedes append and uses a synchronous row-insert
 callback, so a failed reading cannot truncate another commit's entry. Approval statements
 now name only the rulings and corrections that the linked approval comment contains.
 
-Further review specified recovery of an orphan written before append and clarified that the
+Recovery covers an orphan written before append, and the
 name uses the verified parent chain's installation identity. The nullable attribution column
 on the Exhibit row is not that identity. Acceptance checks cover a kill before append, a
 partial output, a referenced-path refusal, and local and imported signer identities.
 
-The eighth review aligned the guarantees table with the signing-chain identity and replaced
-the rollback timing check with direct checks of synchronous return and throw behavior. The
+The guarantees table uses the signing-chain identity, and the rollback check includes direct
+checks of synchronous return and throw behavior. The
 timeline no longer infers calendar duration from merge timestamps absent from the supplied
 source contracts.
 
-The maintainer settled the two open product questions from that review: ordinary files
+The maintainer settled two product questions: ordinary files
 commit quietly, and a recognized report may anchor zero records. The selection rules and
 acceptance checks distinguish automatic inspection from explicit reading requests.
 
-The ninth review made automatic size skips and pre-recognition failures diagnostic-only,
-without tool-report notices. It also aligned decision references and approval wording, and
-made refusal checks assert the typed kind and physical source line.
+The draft specified diagnostic-only automatic size skips and pre-recognition failures.
+The maintainer then chose a visible inspection-failure notice for the latter. Automatic
+size skips remain quiet because they do not attempt verification or claim a checked format.
+Decision references and approval wording are aligned. Refusal checks assert the typed kind
+and physical source line.
+
+The design also requires bounded injected I/O, the existing Operator-name signing gate,
+success-only encoding, a separate stored-list decode error, first-line recognition cases,
+and an interleaving check for cleanup after the helper's rollback.

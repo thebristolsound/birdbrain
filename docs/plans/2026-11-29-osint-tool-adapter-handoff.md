@@ -4,23 +4,24 @@
 
 ## Saved checkpoint
 
-Published head `53be8d9acf3be48aefc9fa30b28827e46f8c95e6` passed local preflight. The
+Published head `90aed97c76151249d2fd92d8f6850f86b8010d73` passed local preflight. The
 [design](../specs/2026-11-28-osint-tool-adapter-design.md), ADR-0061, and five report fixtures
 are under review. The package folder contains fixtures. Implementation starts through
 [issue #2299](https://github.com/thebristolsound/birdbrain/issues/2299) after the design merges.
 
-The eighth review corrections shipped with that head and received per-finding replies. The
-maintainer chose quiet ordinary-file handling and acceptance of recognized zero-record
-reports. Automated fixture tests remain in #2299.
+The ninth review corrections shipped with that head and received per-finding replies, linked
+in the PR description's source index. Automated fixture tests remain in #2299.
 
 This file records the authoring checkpoint. Publishing and checks can complete after its
 commit, so read the live PR before treating the remaining actions as current status.
 
 ## Remaining actions at authoring time
 
-- Validate diagnostic-only handling of automatic skips and pre-recognition failures, precise
-  approval/decision references, and typed refusal/source-line assertions.
-- Publish the correction, update #2299, and answer the ninth review's eight findings.
+- Finish the mechanical tenth-review corrections and add the missing review-history sources
+  to the PR description.
+- The maintainer chose a visible inspection-failure notice for verification failures before
+  classification. Validate the completed policy and its real-report acceptance checks.
+- Validate and publish the correction, update #2299, and answer all eleven findings.
 - Continue watching checks and reviews. Merge remains with the maintainer.
 
 ## Resume
@@ -37,7 +38,10 @@ design. Automated fixture tests belong to the first implementation issue.
 
 ## Open questions
 
-Both product questions were answered on 2026-11-29. The
+The first two product questions were answered on 2026-11-29. The
 [approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7263596197)
-names the choices. No product question remains open for this correction.
+names those choices. The later
+[notice ruling](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7264219866)
+records the choice to show an inspection-failure notice for an unclassified verification
+failure while preserving the committed file. No product question remains open here.
 Later implementation work requires its own review of the evidence path.

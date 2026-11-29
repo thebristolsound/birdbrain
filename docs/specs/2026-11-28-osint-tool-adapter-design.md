@@ -237,10 +237,9 @@ same bytes only if the hash equals the one recorded on arrival.
 The Operator commits the file through the existing commit, which writes its `exhibit` entry.
 For every reading, including **Read as tool report** and a corrected adapter's reading, the
 recorder resolves the active `exhibit` entry from the verified Manifest chain. It takes the
-confirmed parent id and Content Hash from that entry, following `verifiedParent()` in
-`src/main/services/exhibitBackfill.ts`. It checks the size before reading the file, reads it
-once, and compares the SHA-256 of those bytes with the signed Content Hash. The module parses
-those same bytes. An absent or invalid chain entry, a missing file, or a hash mismatch refuses
+confirmed parent id and Content Hash from that entry. Its Exhibit-specific reader checks
+size before reading, reads once, and compares the SHA-256 of those bytes with the signed
+Content Hash. The module parses those same bytes. An absent or invalid chain entry, a missing file, or a hash mismatch refuses
 the reading and writes no Derived File or `derivation` entry.
 
 If one adapter reads the matching bytes, the recorder does two things without being asked:
@@ -248,11 +247,12 @@ If one adapter reads the matching bytes, the recorder does two things without be
 - It writes the records as a Derived File beside the Exhibit, in the form `encodeRecords()`
   gives. The same input bytes and adapter version always give the same output bytes.
   Each Exhibit, adapter id, and adapter version gets a distinct output file name as well as
-  a distinct storage path. The file name must differ from the parent file and every other
-  Derived File of that parent. `derivedFilePackagePath()` in
-  `src/packages/evidence-package-layout/lib/paths.ts` flattens Derived Files to their
-  file names, so directory names alone cannot separate versions. Once an entry anchors an
-  output, a later version never overwrites it.
+  a distinct storage path. The file name must be unique across every Exhibit and Derived
+  File in the output's package directory. All attachment Exhibits and their Derived Files
+  share `attachments/`, so the allocator checks names belonging to other reports too.
+  `derivedFilePackagePath()` in `src/packages/evidence-package-layout/lib/paths.ts` flattens
+  Derived Files to their file names. Once an entry anchors an output, a later version never
+  overwrites it.
 - It appends a `derivation` entry named `transform:<adapter id>.v<version>`, for example
   `transform:maigret-ndjson.v1`. The entry carries the parent Exhibit's id and Content Hash,
   the output's hash and path, the time, and the Operator. The adapter id and version fix the
@@ -260,9 +260,22 @@ If one adapter reads the matching bytes, the recorder does two things without be
   is `{}`. The record count comes from the saved list. This preserves the schema rule that
   an absent parameters field identifies older entries.
 
+The `STAGING_COMMIT` handler in `src/main/ipcHandlers.ts` first awaits `commitStagedFiles()`
+and then asks the recorder to read each successfully committed report. The recorder call
+sits outside `commitStagedFiles()` and its rollback catch. Its failure returns a recording
+error alongside the successful commit outcome. The committed Exhibit and its file stay
+committed. The handler's test exercises that result through the normal IPC entry point.
+
 The result of the commit names the adapter and the record count. After that, the **Tool report**
 tab on the Exhibit reads the list from the Derived File and checks it against the hash in the
 entry. Birdbrain never recomputes an anchored list from the Exhibit.
+
+The private helpers in `exhibitBackfill.ts` explain the existing thumbnail behavior.
+`verifiedParent()` reads Capture screenshots, and `priorDerivations()` reads entries
+leniently. Thumbnail recovery can record changed output as an unanchored row. The new
+recorder owns Exhibit-specific checked reads and verified-chain recovery, with refusal on
+changed output. These are proposed recorder requirements. The private thumbnail helpers
+remain reference material for the implementation.
 
 These limits apply:
 
@@ -271,16 +284,21 @@ These limits apply:
   offers the action **Read as tool report**. An attachment Exhibit committed before this
   feature offers the same action.
 - **One Derivation per Exhibit, adapter, and adapter version.** The recorder checks the
-  verified chain as well as `hasDerivation()` in `derivedFileRepo.ts`. The signed parent id
-  and Derivation name identify a reading. A signed entry with a missing database row is
-  still a prior reading. If its output bytes match its signed hash, the recorder restores
-  the row against that entry without appending another. A missing or changed output refuses
-  recovery and preserves the existing entry and bytes, following `priorDerivations()` and
-  the recovery path in `exhibitBackfill.ts`.
-- **One caller owns the Manifest slot.** The caller holds `withManifestSlot()` from before
-  the chain and database checks through recording. `withManifestEntry()` supplies append
-  and rollback inside that slot. A commit path already holding the slot calls the recorder
-  within that acquisition, because a caller cannot reacquire a slot it holds.
+  verified chain as well as `hasDerivation()` in `derivedFileRepo.ts`. Prior-output identity
+  includes the signed parent id, Derivation name, and resolved in-Case output path. The
+  parent hash must match the active signed parent. Resolve imported output paths against
+  the current file using recorded import metadata where available. An unconfirmed or
+  ambiguous mapping refuses recovery and a new append. This prevents an inherited entry
+  under the same parent id from being bound to a different file after a renamed import.
+  A signed entry with a missing database row remains a prior reading. If its output bytes
+  match its signed hash, the recorder restores the row against that entry without appending
+  another. Missing or changed output refuses recovery and preserves the entry and bytes.
+- **Recorder requests share the Manifest slot.** The recorder acquires `withManifestSlot()`
+  before its chain and database checks and holds it through recording. `withManifestEntry()`
+  supplies append and rollback inside that slot. These requests serialize with other callers
+  that take the same slot. Staging currently appends through `withManifestEntry()` without
+  that slot, and thumbnail backfill uses its own queue.
+
 - **Only the installation that authored an Exhibit anchors a reading of it.** In a Shared
   Case the recorder refuses an Exhibit another member authored, and **Read as tool report**
   is not offered on one. The thumbnail backfill already follows this rule (#1811). A
@@ -413,7 +431,7 @@ get past it.
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
 | A file over the size limit is never read into memory | The read function compares the size with `MAX_REPORT_BYTES` before it reads | A pooled file over the limit; the spy sees no read |
 | A reading comes from the bytes its parent entry names | The recorder resolves the parent from the verified chain and hashes the same buffer the module parses | Edit the committed file, or edit the database mirror's hash to match substituted bytes; the recorder refuses both |
-| A corrected adapter preserves earlier readings | Each version has a distinct file name within its parent's export directory, and anchored files are never overwritten | Seed parent and Derived File name collisions, add v2, and verify a package containing both readings |
+| A corrected adapter preserves earlier readings | Output file names are unique across all Exhibits and Derived Files sharing the export directory | Read two reports with one adapter version, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
 | A reading is anchored once | Chain and database checks run inside `withManifestSlot()`, and recovery reuses a signed entry | Sequential and concurrent reads, and a signed entry with a lost database row, each leave one entry |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
@@ -438,9 +456,11 @@ need the maintainer's approving review.
 - **Advisory-tier files it edits.** `src/shared/ipc.ts`, `src/main/ipcHandlers.ts`, and the
   preload gain the channels the tab calls.
 - **Files it calls and does not edit.** `manifest.ts`, `recapture.ts`, `captureLifecycle.ts`,
-  `localAddressPolicy.ts`, `urlCanonicalize.ts`, `exhibitBackfill.ts`, and `receivedEvidence.ts`.
-- **Earlier packages.** No entry shape changes, so a package an earlier version exported keeps
-  verifying. An acceptance check below confirms it.
+  `localAddressPolicy.ts`, `urlCanonicalize.ts`, and `receivedEvidence.ts`.
+- **Reference only.** The private, Capture-specific helpers in `exhibitBackfill.ts` explain
+  existing checks. The new recorder implements the Exhibit reader and prior-output lookup.
+- **Package compatibility.** Entry shapes stay compatible with the existing verifier. The
+  export checks below exercise packages containing the new readings.
 - **An open defect it sits beside.** #2283 tracks writers that sign an unconfirmed Exhibit id.
   The recorder is written to ADR-0059 from its first day and does not wait for that fix.
 
@@ -511,8 +531,9 @@ the machine.
   The package tests pin each fixture's stored-byte SHA-256. A repository integration test
   also requires `git check-attr text` to report `unset` for all five fixtures and compares
   their checkout bytes under `core.autocrlf=true` with their committed bytes. Removing either
-  fixture attribute rule in a temporary checkout must fail that test. These tests ship with
-  #2299.
+  fixture attribute rule in a temporary checkout must fail the attribute assertion. That
+  assertion guards rule removal, including the CSV rule. The byte comparison separately
+  checks the observed checkout bytes. These tests ship with #2299.
 - **Recognition.** Each of the three fixtures the adapters read is claimed by exactly one
   adapter. The fixtures of Maigret's `simple` report and Maigret's CSV report are refused as
   unknown. A copy of the Maigret fixture with `url_user` removed from one line is refused for
@@ -540,18 +561,24 @@ the machine.
   marked.
 - **Known-answer Derivation.** Committing the Maigret fixture appends exactly one `derivation`
   entry. Its name, parent Content Hash, output hash, and empty parameters map equal values
-  pinned in the test. A second read appends none, and a read under a raised adapter version
-  appends exactly one more with a distinct file name. Seed a parent filename and another
-  Derived File name that could collide with a chosen output name. The recorder chooses an
-  unused file name. The
-  first output's bytes and hash stay unchanged, and packages containing both readings pass
-  verification on the author and a synced member.
+  pinned in the test. Its `derivationToolVersion` equals the test's Birdbrain build, and its
+  `outputPath` names the actual saved output. The commit result names the expected adapter
+  and record count. A second read appends none. Read two attachment Exhibits with the same
+  adapter version and seed name collisions with other Exhibits and Derived Files in their
+  shared export directory. Every output gets a unique file name. A raised adapter version
+  adds one more reading, preserves the first output's bytes and hash, and both readings
+  verify in packages from the author and a synced member.
 - **Concurrent readings and recovery.** Start two requests for the same Exhibit and adapter
   version together, synchronizing them before the slot. Exactly one entry, output, and row
   result. Seed a valid signed entry and output with no database row, as after a process kill
   between append and insert. A retry restores the row against that entry and appends none.
   Missing or changed prior output refuses without appending or replacing bytes. An invalid
-  chain refuses before a new reading can be signed.
+  chain refuses before a new reading can be signed. A renamed-import fixture with inherited
+  entries sharing a parent id must resolve the correct output path or refuse without a
+  new entry. Matching the parent id alone must never restore the wrong row.
+- **Commit integration.** Commit a report through `STAGING_COMMIT`, then force recording to
+  fail. The outcome remains committed, the Exhibit entry and file remain present, and the
+  recording error reaches the caller. This guards placement outside staging's rollback.
 - **Received preview.** On a report another member authored, an oversized file causes zero
   reads. A permitted file is read once and the parsed buffer hashes to the author's signed
   Content Hash. Missing files, changed bytes, and a database hash edited to match changed
@@ -568,8 +595,9 @@ the machine.
   refuses, B appends no entry, and B creates no Derived File. Sync B back to A and export an
   Evidence Package on A. It passes the existing verifier. This exercises the author's
   export, where an incorrectly accepted reading from B would leave a required file absent.
-- **Verification.** An Evidence Package exported from that Case passes the existing verifier,
-  and a package exported by the previous release still passes.
+- **Verification.** Export the Case containing the new readings through the normal export
+  entry point and verify the package with the existing verifier. The output paths, file
+  hashes, signed parent bindings, and included Derived Files must agree.
 - **Hand check.** The maintainer runs each tool against a handle they own, uploads the file,
   and compares the record count with the count of kept lines. They then queue 10 records and
   confirm 10 Background Jobs. The counts must match exactly.
@@ -785,3 +813,9 @@ parsing beyond the static checks. The parameter map is empty for an unconfigured
 Acceptance checks now distinguish ambiguity, overlap two reading requests, and exercise
 fixture attribute removal. The approval link now points to the record posted under the
 maintainer account.
+
+Review also clarified that the recorder combines existing primitives in a new design. Its
+strict, path-aware recovery and Exhibit reader are owned by the new module. The thumbnail
+helpers are private references. Commit-time recording follows successful staging outcomes
+outside the staging rollback path. File names are unique across every file in the shared
+export directory, and tests cover two reports, imported path mappings, and commit failures.

@@ -81,7 +81,8 @@ an interface that supports adapters for third-party tools.
 10. **A recognized report may have zero kept records.** A valid Sherlock CSV with no claimed
     accounts anchors a zero-record reading. Maigret's blank output remains refused under
     the existing empty-file rule.
-11. **A failure before report classification is visible.** For a missing file, changed bytes,
+11. **A failure before attachment report classification is visible.** When automatic report
+    inspection of a committed attachment fails because of a missing file, changed bytes,
     or invalid Case records, the commit result shows "File committed; automatic report reading
     could not be checked". The file remains committed.
 

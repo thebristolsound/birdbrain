@@ -6,7 +6,7 @@ and records the decisions.
 
 **Revised:** 2026-11-29 to answer the reviews of #2300. Earlier revisions checked both report
 formats against files the tools wrote and recorded the maintainer's acceptance. "Corrections
-to the initial draft" lists the corrections. The durable decisions are in
+to the accepted 2026-11-28 revision" lists the corrections. The durable decisions are in
 [ADR-0061](../adr/0061-tool-reports-are-read-by-adapters-and-anchored-as-transforms.md), which is
 accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
 
@@ -14,7 +14,8 @@ accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb24
 after the second review. The
 [approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7261730702)
 records that ruling and the corrections listed in that comment. Later review corrections
-appear under "Corrections to the initial draft" as agent changes, not additional maintainer approvals.
+appear under "Corrections to the accepted 2026-11-28 revision" as agent changes, not
+additional maintainer approvals.
 
 On 2026-11-29 the maintainer also chose quiet handling of ordinary files and acceptance of
 recognized zero-record reports. The
@@ -208,6 +209,11 @@ A record is one row a tool wrote. It holds a site. Where the tool gave them, it 
 address and an identifier. `line` is the first physical source line of that row, starting at
 1. A CSV header counts as a line. A quoted field can span physical lines, and each embedded
 line break advances the next row's line number. CRLF counts as one line break.
+One final LF or CRLF terminates the last record; it does not create an extra empty record.
+After format recognition, an empty physical line outside a quoted CSV field is an
+`invalid-record` at that line, including an extra blank line at the end. Line breaks inside
+a quoted CSV field remain part of that field. Omitting the final terminator does not change
+a valid reading.
 
 Both first adapters fill every field. The address and the identifier can still be absent,
 because a real tool's report lacks them: `holehe` reports that an email is registered at a
@@ -273,17 +279,22 @@ bounded to `MAX_REPORT_BYTES + 1`. A known oversize file causes no byte read. A 
 or is replaced after the initial check cannot trigger an unbounded read: the extra byte
 detects excess and returns `size-limit`. No parser receives excess bytes. A permitted file
 is consumed once to EOF and the same buffer is hashed and parsed. The injected operation
-covers handle reads and streams as well as convenience reads; callers import no other
-file-byte read path.
+covers handle reads and streams as well as convenience reads. Each report-reading function
+must obtain all its file bytes through that injected operation. This is a function-call
+requirement, not a module-wide import ban: unrelated upload and commit hashing in `staging.ts`
+may keep their existing file reads. Source review checks the report-reading call paths for
+bypasses. One invocation of the injected operation may make several bounded handle reads.
 
 ### Committing the file anchors its records
 
 The Operator commits the file through the existing commit, which writes its `exhibit` entry.
 For every reading, including **Read as tool report** and a corrected adapter's reading, the
 recorder resolves the active `exhibit` entry from the verified Manifest chain. It takes the
-confirmed parent id and Content Hash from that entry. Its Exhibit-specific reader checks
-size before reading, reads once, and compares the SHA-256 of those bytes with the signed
-Content Hash. The module parses those same bytes. An absent or invalid chain entry, a missing file, or a hash mismatch refuses
+confirmed parent id, Content Hash, and `sizeBytes` from that entry. Its Exhibit-specific reader
+compares the opened handle's size with the signed size before any byte read. A mismatch refuses
+as changed bytes. For a permitted size, it reads once and requires the returned buffer's length
+and SHA-256 to match the signed size and Content Hash. The module parses those same bytes.
+An absent or invalid chain entry, a missing file, or a size/hash mismatch refuses
 the reading and writes no Derived File or `derivation` entry.
 
 If one adapter reads the matching bytes, the recorder does two things without being asked:
@@ -316,11 +327,16 @@ If one adapter reads the matching bytes, the recorder does two things without be
 
 The `STAGING_COMMIT` handler in `src/main/ipcHandlers.ts` first awaits `commitStagedFiles()`.
 Automatic report inspection considers successfully committed `attachment` Exhibits only.
-It skips `document` and `image` kinds without a report read or report-chain check. It skips
-an attachment over `MAX_REPORT_BYTES` before reading. Its size-skip status goes only to the
-diagnostic log, with no commit-result note, notification, or tool-report warning. It is never
-counted as a checked format. Within the limit, the recorder uses
-the verified-parent read above and asks the module to classify the bytes.
+It skips `document` and `image` kinds without a report read or report-chain check. For an
+attachment, it first resolves the parent entry from the verified chain. An absent or invalid
+entry is an inspection failure. Only that entry's signed `sizeBytes` decides the automatic
+size skip, never a database mirror or current file size. If the signed size exceeds
+`MAX_REPORT_BYTES`, it skips the file unread. Its size-skip status goes only to the diagnostic
+log, with no commit-result note, notification, or tool-report warning. This skip checks no
+current file bytes and never counts as a checked format. Within the signed limit, the recorder
+uses the verified-parent read above and asks the module to classify the bytes. A handle-size
+mismatch or a bounded-read `size-limit` on this path is a changed-bytes inspection failure,
+not a quiet size skip. This includes a file that grows past the limit during reading.
 
 An `unknown-format` or `empty-file` result silently skips automatic anchoring. It shows no
 tool-report warning. A recognized report that cannot be parsed or recorded returns its
@@ -336,7 +352,7 @@ preview or **Read as tool report** request always returns its refusal reason, in
 unknown format, an empty file, and the size limit.
 
 The recorder call sits outside `commitStagedFiles()` and its rollback catch. A recording
-failure leaves the Exhibit and its file committed. The handler's test exercises these
+failure leaves the Exhibit and its file committed. The handler's test must exercise these
 outcomes through the normal IPC entry point.
 
 The result of the commit names the adapter and the record count. After that, the **Tool report**
@@ -523,9 +539,10 @@ get past it.
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
 | Known non-reports commit quietly, while failed inspections remain visible | Successful unknown/empty results skip quietly; verification failures before recognition show the approved inspection notice | Ordinary files on a valid chain stay quiet; a genuine fixture and an ordinary attachment on an invalid chain show inspection failure with no derived output |
 | A recognized report may have no kept records | A successful report preserves its adapter metadata and an empty list | Header-only Sherlock CSV and all-known non-Claimed rows preview and anchor with count zero; blank Maigret remains refused |
-| A pooled file is read only if its bytes still match | The new read function in `staging.ts` reads the file once, hashes the bytes it read, and returns those same bytes | Changed bytes refuse; with an unchanged file the read spy sees one call and the returned bytes equal that call's bytes |
+| A pooled file is read only if its bytes still match | The new read function in `staging.ts` invokes the injected bounded I/O operation once and hashes its returned buffer | Changed bytes refuse; for an unchanged file one operation invocation supplies the buffer used for hashing and parsing, even if the operation makes several handle reads |
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
 | A known oversized file is not read, and growth cannot cause unbounded memory use | One injected I/O operation checks the opened handle's size and bounds input to limit plus one byte | A known oversized file causes zero byte reads; a growing file returns size-limit within the allocation bound |
+| Changed committed bytes never become a quiet size skip | Automatic skips use the verified entry's signed size; handle-size mismatch and excess read bytes within that signed limit are inspection failures | Grow or replace a within-limit report beyond the limit, or edit the database size; the commit result shows the inspection-failure notice with no derived output |
 | A reading comes from the bytes its parent entry names | The recorder resolves the parent from the verified chain and hashes the same buffer the module parses | Edit the committed file, or edit the database mirror's hash to match substituted bytes; the recorder refuses both |
 | A corrected adapter preserves earlier readings | Output names hash `parentChainInstallationId`, the confirmed signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
@@ -551,7 +568,9 @@ need the maintainer's approving review.
   [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md) lists
   both in the pull request that adds them.
 - **Advisory-tier files it edits.** `src/shared/ipc.ts`, `src/main/ipcHandlers.ts`, and the
-  preload gain the channels the tab calls.
+  preload gain the channels the tab calls. In the second pull request, `src/shared/types.ts`
+  extends `StagingCommitOutcome` so successful commits can carry report metadata or a reading
+  failure notice without changing their committed status.
 - **Files it calls and does not edit.** `manifest.ts`, `recapture.ts`, `captureLifecycle.ts`,
   `localAddressPolicy.ts`, `urlCanonicalize.ts`, `receivedEvidence.ts`, and `operatorName.ts`.
 - **Reference only.** The private, Capture-specific helpers in `exhibitBackfill.ts` explain
@@ -651,6 +670,11 @@ the machine.
   builds both inputs, because no file a tool wrote holds them. A quoted field with an
   embedded line break starts its record at physical line 2, and the next record starts at
   line 4. Run that check with CRLF and LF line breaks.
+- **Line endings and blank records.** Both adapters accept their valid input with and without
+  one final line terminator. Repeat with LF and CRLF. A blank line between records or a second
+  terminator at EOF returns `invalid-record` at that blank line and no records. A newline inside
+  a quoted CSV field remains valid and preserves the source-line numbering above. A header-only
+  Sherlock CSV with or without a final terminator remains a zero-record success.
 - **Bounded read.** Inject the sole file-byte I/O operation in pooled, committed, and received
   preview readers. A handle whose initial size exceeds the limit causes zero byte reads.
   Grow the opened file after the initial size check: the reader consumes at most limit
@@ -658,7 +682,9 @@ the machine.
   and assert that the reader stays on its original handle and never reopens an unbounded
   read path. Replacement before open is covered by that handle's size check. Assert the
   allocation/request bounds across every read path. A permitted file is consumed once, and
-  its hashed buffer is the parser's buffer. A spy on just `readFile` does not satisfy this check.
+  its hashed buffer is the parser's buffer. Assert one invocation of the injected operation,
+  not one low-level read call. A spy on just `readFile` does not satisfy this check. The
+  function-call requirement leaves staging's unrelated upload and commit reads unchanged.
 - **Refusals.** Assert `empty-file` for zero bytes, `unknown-format` for unsupported formats,
   `size-limit` for a file over the byte limit, and `record-limit` for too many kept records.
   A CSV row with an unclosed quote starting on line 2 and a first Sherlock data row with an
@@ -716,11 +742,18 @@ the machine.
   the photo's entry, row, and file remain and its chain verifies. A cleanup mutation that
   truncates the Manifest a second time must fail this check.
   A PDF and a photo cause no report read or report-chain check. Unrelated JSON and an empty
-  attachment commit without a tool-report warning or Derived File. An oversized attachment
-  is skipped with zero reads, no claim of format recognition, and no visible report note.
+  attachment commit without a tool-report warning or Derived File. An attachment whose
+  verified signed size is over the limit is skipped with zero file-byte reads, no claim of
+  format recognition, and no visible report note.
   Commit both an unrelated attachment and each genuine report fixture on a chain that fails
   verification. Each shows the approved inspection-failure notice, preserves the committed
   Exhibit, and produces no Derived File or Derivation. Repeat with missing and changed bytes.
+  For a fixture signed within the limit, grow or replace the file past the limit before open,
+  then repeat by growing the opened file during its bounded read. Both show the inspection-failure
+  notice and create no derived output. A pre-read size mismatch causes zero byte reads; growth
+  consumes at most limit plus one. Editing the database size to match the larger file must not
+  turn either failure into a quiet skip. An invalid chain remains an inspection failure even
+  when the database claims an oversized attachment.
   The result must not claim a recognized format or a valid check, and offers explicit retry.
   The explicit read request returns
   the integrity failure to its caller. A recognized malformed
@@ -739,7 +772,7 @@ the machine.
   corrected adapter's reading. Each attempt refuses and writes no Derived File or entry.
   Repeat after changing the database mirror's Content Hash to match the altered bytes.
   The verified chain's hash still governs. An invalid or absent parent entry also refuses.
-  A read spy confirms that the parser receives the same buffer the recorder hashes.
+  The injected operation supplies the same buffer the recorder hashes and the parser receives.
 - **Confirmed id.** The recorder writes nothing for an Exhibit whose id no chain holds, and
   the refusal names the cause.
 - **Shared Case.** Installation A holds a committed report with no anchored reading, as for
@@ -928,11 +961,11 @@ each stays open to veto:
 - An empty file is refused.
 - The 60-day removal condition and the acceptance thresholds above.
 
-### Corrections to the initial draft
+### Corrections to the accepted 2026-11-28 revision
 
-The changes below describe how the design differs from its initial draft. They state the
-current requirements rather than attributing them to particular review passes. The maintainer
-approved the revised author-only anchoring rule on 2026-11-29, as the
+The changes below compare against the accepted 2026-11-28 revision at `2ae57c295`.
+They state the current requirements rather than attributing them to particular review passes.
+The maintainer approved the revised author-only anchoring rule on 2026-11-29, as the
 approval record above records.
 
 - **Only the installation that authored an Exhibit anchors a reading of it.** The accepted
@@ -1002,7 +1035,9 @@ acceptance checks distinguish automatic inspection from explicit reading request
 
 The draft specified diagnostic-only automatic size skips and pre-recognition failures.
 The maintainer then chose a visible inspection-failure notice for the latter. Automatic
-size skips remain quiet because they do not attempt verification or claim a checked format.
+size skips use the verified parent's signed size and remain quiet without checking the file's
+current bytes or claiming a checked format. A within-limit signed report whose file grows
+beyond the limit instead shows the inspection-failure notice.
 Decision references and approval wording are aligned. Refusal checks assert the typed kind
 and physical source line.
 

@@ -4,24 +4,24 @@
 
 ## Saved checkpoint
 
-Published head `90aed97c76151249d2fd92d8f6850f86b8010d73` passed local preflight. The
+Published head `6434b80f17f88a06e8e6ee62239a6134a00ab605` passed local preflight. The
 [design](../specs/2026-11-28-osint-tool-adapter-design.md), ADR-0061, and five report fixtures
 are under review. The package folder contains fixtures. Implementation starts through
 [issue #2299](https://github.com/thebristolsound/birdbrain/issues/2299) after the design merges.
 
-The ninth review corrections shipped with that head and received per-finding replies, linked
-in the PR description's source index. Automated fixture tests remain in #2299.
+The corrections at that head received per-finding replies, linked in the PR description's
+source index. Automated fixture tests remain in #2299.
 
 This file records the authoring checkpoint. Publishing and checks can complete after its
 commit, so read the live PR before treating the remaining actions as current status.
 
 ## Remaining actions at authoring time
 
-- Finish the mechanical tenth-review corrections and add the missing review-history sources
-  to the PR description.
-- The maintainer chose a visible inspection-failure notice for verification failures before
-  classification. Validate the completed policy and its real-report acceptance checks.
-- Validate and publish the correction, update #2299, and answer all eleven findings.
+- Complete the signed-size rule: only the verified parent's size permits a quiet automatic
+  skip. A within-limit signed report whose file grows gets the inspection-failure notice.
+- Clarify final line terminators, the accepted revision used as the comparison baseline,
+  the attachment scope of the notice, bounded reader call paths, and the shared result type.
+- Validate and publish the correction, update #2299, and reply to the review findings.
 - Continue watching checks and reviews. Merge remains with the maintainer.
 
 ## Resume

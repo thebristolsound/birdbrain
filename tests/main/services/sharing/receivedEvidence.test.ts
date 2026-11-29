@@ -580,12 +580,13 @@ describe('received evidence (#1811)', () => {
       expect(getCapture(capture.captureId)).toBeUndefined()
     })
 
-    it('waits on one removed between the absence check and its hash, and lands the row once it is back', async () => {
+    it("waits on one removed between the absence check and its hash, lands the session's other rows, and its own once it is back", async () => {
       await activate(A)
       const capture = await addCapture(CASE_ID, A, 1, {
         transactionRecord: invented(2, 'invented warc.gz'),
         pdf: invented(3, '%PDF-1.4 invented')
       })
+      const other = await addCapture(CASE_ID, A, 2)
       const source = recordSource(CASE_ID, A)
 
       await activate(B)
@@ -604,8 +605,9 @@ describe('received evidence (#1811)', () => {
       const vanished = await pull(CASE_ID, source)
       expect(removed).toBe(true)
       expect(vanished.errors).toEqual([])
-      expect(vanished.capturesApplied).toBe(0)
+      expect(vanished.capturesApplied).toBe(1)
       expect(getCapture(capture.captureId)).toBeUndefined()
+      expect(getCapture(other.captureId)).toBeDefined()
 
       // The file step asks for an anchored file that is not on disk again.
       const back = await pull(CASE_ID, source)
@@ -613,6 +615,53 @@ describe('received evidence (#1811)', () => {
       expect(back.capturesApplied).toBe(1)
       expect(existsSync(pdf.abs)).toBe(true)
       expect((await verifyCapture(capture.captureId)).status).toBe('verified')
+    })
+
+    it('names the first wrong file in page, screenshot, text, record and PDF order', async () => {
+      await activate(A)
+      const capture = await addCapture(CASE_ID, A, 1, {
+        transactionRecord: invented(2, 'invented warc.gz'),
+        pdf: invented(3, '%PDF-1.4 invented')
+      })
+      const source = recordSource(CASE_ID, A)
+
+      await activate(B)
+      const { png, text, record, pdf } = pathsOf(capture.captureId)
+      // Every file but the record lands, so no row is written yet.
+      const genuineRecord = source.files.get(record.rel)!
+      source.files.delete(record.rel)
+      expect((await pull(CASE_ID, source)).capturesApplied).toBe(0)
+
+      // Wrong files already at their paths are never fetched again: a streamed one before the
+      // text, the text, which is read whole, and a streamed one after the genuine record.
+      const wrong = {
+        png: 'a screenshot written here, not by the author',
+        txt: 'a text written here, not by the author',
+        pdf: 'a PDF written here, not by the author'
+      }
+      writeFileSync(png.abs, wrong.png)
+      writeFileSync(text.abs, wrong.txt)
+      writeFileSync(pdf.abs, wrong.pdf)
+      source.files.set(record.rel, genuineRecord)
+      const refused = async (rel: string, hash: string | undefined, written: string) =>
+        expect((await pull(CASE_ID, source)).errors).toEqual([
+          expect.objectContaining({
+            kind: 'hash-mismatch',
+            installationId: A.installationId,
+            detail: `${rel}: expected ${hash}, found ${sha(written)}`
+          })
+        ])
+      await refused(png.rel, capture.screenshotHash, wrong.png)
+      writeFileSync(png.abs, source.files.get(png.rel)!)
+      await refused(text.rel, capture.textHash, wrong.txt)
+      writeFileSync(text.abs, source.files.get(text.rel)!)
+      await refused(pdf.rel, capture.pdfHash, wrong.pdf)
+      expect(getCapture(capture.captureId)).toBeUndefined()
+
+      writeFileSync(pdf.abs, source.files.get(pdf.rel)!)
+      const landed = await pull(CASE_ID, source)
+      expect(landed.errors).toEqual([])
+      expect(landed.capturesApplied).toBe(1)
     })
   })
 

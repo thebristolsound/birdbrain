@@ -10,6 +10,8 @@ tested against the decision records. The maintainer chose some directly and acce
 recommended answer on the rest; the design's "Decisions taken" says which. The maintainer
 accepted this record in the same session, and
 [#2299](https://github.com/thebristolsound/birdbrain/issues/2299) records the decisions.
+Rulings 1 and 7 were reworded after that acceptance, in answer to two reviews of #2300, and
+the maintainer has not yet ruled on the new wording.
 Nothing this record describes is built. It is the first use of the `transform:<name>`
 Derivation that [ADR-0023](0023-exhibits-are-the-unit-of-evidence.md) admits.
 
@@ -34,7 +36,8 @@ an interface that supports adapters for third-party tools.
 
 1. **An adapter in this repository reads a tool report.** Adapters live in one package behind
    one entry point. A caller passes a file's bytes and gets records or a refusal. The package
-   may not import Node's network, file, or process modules, or call the global network functions.
+   may not import Node's network, file, or process modules, or call the global network
+   functions.
    Birdbrain loads no adapter at run time and starts no tool.
 2. **A report is read whole or refused.** Exactly one adapter must read every line. A file
    that fits none, fits more than one, or holds one bad line yields no records.
@@ -51,11 +54,13 @@ an interface that supports adapters for third-party tools.
    where it has none.
 6. **A committed report is an ordinary Exhibit.** Analysis may read it. The fitting Source
    Class is "commercial or aggregator report," and the Operator sets it.
-7. **In a Shared Case, only the committing installation anchors without being asked.**
-   Birdbrain never reads a received Exhibit on its own. A member may ask for a reading of a
-   received Exhibit, and each installation anchors a given reading at most once. A reading a
-   member asks for stays on that member's installation, because sync accepts a received
-   `derivation` entry only from the installation that authored the Exhibit.
+7. **In a Shared Case, only the installation that authored an Exhibit anchors a reading of
+   it.** The committing installation anchors without being asked, and that reading syncs to
+   every member. Birdbrain never reads a received Exhibit on its own, and no other member can
+   anchor a reading of it. A `derivation` entry signed by a member who did not author the
+   Exhibit reaches every member with its file and with no Derived File row, and an Evidence
+   Package those members export then fails verification. The thumbnail backfill already
+   follows this rule. A member can still preview a received report, which stores nothing.
 8. **The tool's own version is not recorded.** The reports do not state it, and Birdbrain does
    not ask the Operator for it. The entry's tool version is the Birdbrain build.
 
@@ -88,8 +93,8 @@ an interface that supports adapters for third-party tools.
 - Committing a report widens who can read it. It can ship in an Evidence Package, it syncs to
   every member of a Shared Case, and the read-only MCP server exposes it. A pooled report
   travels only in a Case Archive and, by opt-in, in a Working Copy.
-- In a Shared Case, two members can each hold a reading of one received report, in their own
-  chains.
+- A received report that its author's installation never read, such as one committed before
+  this feature, has no anchored reading until its author asks for one.
 - An adapter's defect cannot be corrected in place. The first reading stays in the chain
   beside the corrected one.
 - `CONTEXT.md` gains no term. When the work ships, the Derived File entry's examples gain a

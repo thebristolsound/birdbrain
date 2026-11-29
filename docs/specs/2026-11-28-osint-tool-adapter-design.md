@@ -7,7 +7,7 @@ and records the decisions.
 **Revised:** 2026-11-28, seven times. The fourth revision added the answers from a second
 review against the decision records. The fifth checked both formats against files the tools
 wrote and added those files as fixtures. The sixth recorded the maintainer's acceptance. This
-one answers the review of #2300, and "Changed after the review" lists what it changed. The
+one answers two reviews of #2300, and "Changed after the review" lists what it changed. The
 durable decisions are in
 [ADR-0061](../adr/0061-tool-reports-are-read-by-adapters-and-anchored-as-transforms.md), which is
 accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
@@ -114,14 +114,28 @@ export type ToolReport =
   | { ok: true; adapter: AdapterDescription; records: ToolReportRecord[] }
   | { ok: false; refusal: ToolReportRefusal }
 
-export function readToolReport(bytes: Uint8Array): ToolReport
+export interface Adapter {
+  description: AdapterDescription
+  // null: the file is not this adapter's format.
+  // A refusal: the file is this adapter's format and a line is bad.
+  read(bytes: Uint8Array): ToolReportRecord[] | ToolReportRefusal | null
+}
+
+export const MAX_REPORT_BYTES: number
+export function readToolReport(
+  bytes: Uint8Array,
+  adapters?: readonly Adapter[]
+): ToolReport
 export function encodeRecords(report: ToolReport): Uint8Array
 export function decodeRecords(bytes: Uint8Array): ToolReport
 export function listAdapters(): AdapterDescription[]
 ```
 
-`readToolReport()` tries every adapter. Exactly one must read the whole file. If none can, or
-more than one can, the result is a refusal. `encodeRecords()` and `decodeRecords()` keep the
+`readToolReport()` asks every adapter. An adapter answers in one of three ways: the file is
+not its format, the file is its format and a line is bad, or the file reads whole. Exactly one
+adapter must claim the file. If none does, or more than one does, the result is a refusal.
+The optional second argument replaces the built-in adapters, which is how a test supplies two
+adapters that claim one file. `encodeRecords()` and `decodeRecords()` keep the
 stored form of a record list inside the package, so the recorder never learns it. The
 identifier kinds use the names the
 [investigation engine design](2026-10-02-case-investigation-engine-design.md) gives its
@@ -129,17 +143,18 @@ identifiers.
 
 The package takes bytes and returns data. A rule in `.dependency-cruiser.cjs`, added with the
 package, forbids its files from importing Node's network, file, and process modules. An
-import rule cannot stop a global function, so a `no-restricted-globals` rule in `eslint.config.js`,
-also added with the package, forbids its files `fetch`, `XMLHttpRequest`, `WebSocket`,
-`EventSource`, and `process`. Together they keep an adapter a function, which is also what a
-later plugin surface would need.
+import rule cannot stop a global function, so a `no-restricted-globals` rule in
+`eslint.config.js`, also added with the package, forbids its files `fetch`, `XMLHttpRequest`,
+`WebSocket`, `EventSource`, and `process`. The rule's `checkGlobalObject` option is on, so a
+call through `globalThis` is refused as well. Together they keep an adapter a function, which
+is also what a later plugin surface would need.
 
 The package parses CSV itself, with a strict parser that refuses anything outside the CSV
 standard. Both tools end every CSV row with a carriage return and a line feed, which is the
 row ending the standard names, and the parser accepts a bare line feed as well.
 The package refuses a file over 32 MB or with more than 25,000 records. The gates section
-says where those numbers come from. The package exports the size limit, so a caller checks a
-file's size before it reads the file into memory.
+says where those numbers come from. The package exports the size limit as
+`MAX_REPORT_BYTES`, so a caller checks a file's size before it reads the file into memory.
 `package.json` holds no CSV parser today, and this design adds no dependency.
 
 ### What a record is
@@ -155,10 +170,13 @@ captured.
 
 ### The first adapters
 
-| Adapter | Tool | Identifier | Recognizes | Keeps |
-| --- | --- | --- | --- | --- |
-| `maigret-ndjson` | Maigret, `--json ndjson` | handle | Every line is a JSON object with `sitename`, `username`, and `url_user` | Every line |
-| `sherlock-csv` | Sherlock, `--csv` | handle | The header `username,name,url_main,url_user,exists,http_status,response_time_s` | Rows whose `exists` column reads `Claimed` |
+| Adapter | Tool | Identifier | Claims a file when | Needs on every line | Keeps |
+| --- | --- | --- | --- | --- | --- |
+| `maigret-ndjson` | Maigret, `--json ndjson` | handle | The first line is a JSON object with a `sitename` field | `sitename`, `username`, and `url_user` | Every line |
+| `sherlock-csv` | Sherlock, `--csv` | handle | The first row is the header `username,name,url_main,url_user,exists,http_status,response_time_s` | Seven fields, and a known status in `exists` | Rows whose `exists` column reads `Claimed` |
+
+Claiming a file and reading it are separate steps, so a Maigret report with one bad line is
+refused for that line and is not reported as an unknown format.
 
 Any other file is refused, including Maigret's `simple` JSON report and Maigret's CSV report,
 whose header differs from Sherlock's in its last column. A line that lacks a field its adapter
@@ -217,9 +235,16 @@ These limits apply:
 - **A failed recording does not undo the commit.** The Operator is told why, and the Exhibit
   offers the action **Read as tool report**. An attachment Exhibit committed before this
   feature offers the same action.
-- **One Derivation per Exhibit, adapter, and adapter version, on one installation.** A second
-  read writes nothing (`hasDerivation()` in `derivedFileRepo.ts`). That check reads the local
-  table, so it does not see a reading another member of a Shared Case made.
+- **One Derivation per Exhibit, adapter, and adapter version.** A second read writes nothing
+  (`hasDerivation()` in `derivedFileRepo.ts`). That check reads the local table, which is
+  enough because of the next rule.
+- **Only the installation that authored an Exhibit anchors a reading of it.** In a Shared
+  Case the recorder refuses an Exhibit another member authored, and **Read as tool report**
+  is not offered on one. The thumbnail backfill already follows this rule (#1811). A
+  `derivation` entry signed by another member would reach every member with its file and
+  with no Derived File row, and an Evidence Package those members export would then fail
+  verification for a missing file. On a received Exhibit with no anchored reading, the tab
+  shows an unanchored preview, as it does for a pooled file.
 - **A corrected adapter can add a reading.** When an adapter's version rises, the Operator can
   ask for a new reading of one Exhibit. Birdbrain never sweeps a Case to re-read its reports.
   The tab shows the newest reading and says an earlier one exists.
@@ -245,7 +270,9 @@ contact, then sends the addresses to `recapture:enqueue`. Each address becomes a
 under the current Egress.
 
 A Capture's entry does not name the report. Once the records are anchored, a reader can match
-a Capture's address against the Derived File, and the chain shows the report came first.
+a Capture's address against the Derived File. For a Capture queued after the commit, the
+chain shows the report came first. A Capture queued from a preview comes before the report in
+the chain.
 
 ### What committing a report exposes
 
@@ -259,14 +286,10 @@ A committed report reaches further:
   carries the site's entry from Maigret's own database, request headers included. The stored
   record list holds none of that. The report file holds all of it.
 - **Shared Cases.** Exhibits, `derivation` entries, and Derived Files sync to every member
-  (`src/main/services/sharing/receivedEvidence.ts`). Only the installation that commits the
-  file anchors its records without being asked, and that reading reaches every member.
-  Birdbrain never reads a received Exhibit on its own. A member can use **Read as tool
-  report** on a received Exhibit, and that reading stays on the member's installation: sync
-  accepts a received `derivation` entry only from the installation that authored the Exhibit
-  (`planDerivation()` in the same file). Two members can therefore each hold a reading of one
-  received report, in their own chains. This design accepts that and leaves the sync code
-  unchanged.
+  (`src/main/services/sharing/receivedEvidence.ts`). The installation that commits the file
+  anchors its records without being asked, and that reading reaches every member. No other
+  installation anchors a reading of that Exhibit. Birdbrain never reads a received Exhibit on
+  its own, and it offers **Read as tool report** to the Exhibit's author alone.
 - **The MCP server.** The read-only server exposes Exhibits and their stored files
   ([ADR-0038](../adr/0038-a-read-only-mcp-server-reads-a-case-from-a-separate-process.md)), so a
   committed report can be read there.
@@ -334,17 +357,18 @@ get past it.
 
 | Guarantee | What refuses | Counterexample the tests try |
 | --- | --- | --- |
-| Reading a report makes no network request and opens no file | The package takes bytes. The dependency rule forbids it Node's network, file, and process modules, and the lint rule forbids it the global network functions and `process` | Add such an import to an adapter and `pnpm lint:boundaries` fails; call `fetch` in an adapter and `pnpm lint` fails |
+| Reading a report makes no network request and opens no file | The package takes bytes. The dependency rule forbids it Node's network, file, and process modules, and the lint rule forbids it the global network functions and `process`, by name or through `globalThis` | Add such an import to an adapter and `pnpm lint:boundaries` fails; call `fetch` or `globalThis.fetch` in an adapter and `pnpm lint` fails |
 | An address reaches the network only through the background Capture queue | The tab's one outbound action is the `enqueue` hook. It renders an address as text, and it does not reuse the Links tab's menu, which offers a Wayback lookup | Addresses `file:///etc/passwd`, `javascript:alert(1)`, and `http://127.0.0.1:19845/`; assert no Wayback channel is called |
 | A refused address is never fetched | `validateUrl()` in `src/main/services/recapture.ts` admits `http` and `https` alone and asks `refusedAddressClass()` in `src/main/services/localAddressPolicy.ts`. `screenBackground` in `src/main/services/captureLifecycle.ts` applies the Case's exclusion policy as a job is queued, as it starts, and on the address the render ends on | The three addresses above, and one the Case's exclusion policy names |
 | Text from a report is never run or rendered as markup | The tab renders every field as text | A site name holding an HTML tag |
 | A report is read whole or refused | One bad line refuses the file, the CSV parser refuses a row outside the standard, and a file two adapters can read is refused | A line missing its address field; a CSV row with an unclosed quote; a Sherlock row with an unknown `exists` value; a second adapter that reads the same file |
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
-| A pooled file is read only if its bytes still match | The new read function in `staging.ts` hashes the bytes it read and returns those same bytes | Change one byte of a pooled file |
+| A pooled file is read only if its bytes still match | The new read function in `staging.ts` reads the file once, hashes the bytes it read, and returns those same bytes | Change one byte of a pooled file; a spy on the file read sees one call |
+| A file over the size limit is never read into memory | The read function compares the size with `MAX_REPORT_BYTES` before it reads | A pooled file over the limit; the spy sees no read |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
-| A reading is anchored once on an installation | `hasDerivation()` is checked before the entry is appended. It reads the local table and does not see another member's reading | Read the same Exhibit twice; one entry exists |
+| A reading is anchored once | `hasDerivation()` is checked before the entry is appended, and only the Exhibit's author may write one | Read the same Exhibit twice; one entry exists |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
-| A received Exhibit is never read on its own | Only the commit path calls the recorder without an Operator action | Receive a committed report from another member; no entry is appended |
+| Only an Exhibit's author anchors a reading of it | Only the commit path calls the recorder without an Operator action, and the recorder refuses an Exhibit another installation authored | Receive a committed report from another member, then ask the recorder to read it; no entry is appended |
 
 ## Evidence impact
 
@@ -354,7 +378,10 @@ need the maintainer's approving review.
 - **What it adds to the chain.** `derivation` entries named `transform:<adapter id>.v<version>`.
   The entry type and its shape are unchanged, and the name is an open string at Manifest
   schema 3, so `MANIFEST_SCHEMA_VERSION` does not change.
-- **Blocking-tier files it edits.** `staging.ts` gains one read-only export.
+- **Blocking-tier files it edits.** `staging.ts` gains one read-only export. The **Tool
+  report** tab is added in `src/renderer/components/dashboard/cases/DataExplorer.tsx` and
+  `src/renderer/components/data/**`. The assessment lists both at blocking tier, because they
+  decide what the Data screen says about anchoring.
 - **Files that join the blocking list.** The package and the recorder decide the bytes a
   `derivation` entry anchors, so the
   [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md) lists
@@ -429,11 +456,18 @@ the machine.
   becomes exactly one record with the same site, address, and identifier, and the module
   returns no other record. Sherlock's `--print-all` fixture yields three records from five
   rows.
-- **Recognition.** Each fixture is read by exactly one adapter. The fixtures of Maigret's
-  `simple` report and Maigret's CSV report are refused as unknown.
-- **Ambiguity.** With a second test adapter that also reads the Sherlock fixture, the module
-  refuses the file. Whoever builds the package chooses how the test supplies that adapter,
-  within the rule that a package's tests reach it through its entry points alone.
+- **Recognition.** Each of the three fixtures the adapters read is claimed by exactly one
+  adapter. The fixtures of Maigret's `simple` report and Maigret's CSV report are refused as
+  unknown. A copy of the Maigret fixture with `url_user` removed from one line is refused for
+  that line, with a message that differs from the one for an unknown format.
+- **Ambiguity.** The test passes `readToolReport()` two adapters that both claim the Sherlock
+  fixture, and the result is a refusal.
+- **CSV forms.** A copy of the Sherlock fixture with bare line feeds reads as the same three
+  records. A row whose site name is quoted and holds a comma reads as one field. The test
+  builds both inputs, because no file a tool wrote holds them.
+- **Size before read.** With a pooled file over the size limit, the read function refuses and
+  a spy on the file read sees no call. For a file within the limit the spy sees exactly one
+  call.
 - **Refusals.** An empty file, an unknown format, a line missing a field, a CSV row outside
   the standard, a Sherlock row with an unknown `exists` value, a file over either limit,
   changed pooled bytes, a pooled row whose file is gone, and a changed Derived File. Each
@@ -450,9 +484,9 @@ the machine.
   more.
 - **Confirmed id.** The recorder writes nothing for an Exhibit whose id no chain holds, and
   the refusal names the cause.
-- **Shared Case.** A member who receives a committed report appends no entry on receipt.
-  When that member asks for a reading, exactly one entry is appended to the member's own
-  chain, and a second ask appends none.
+- **Shared Case.** A member who receives a committed report appends no entry on receipt, and
+  the recorder refuses that member's request to read it. An Evidence Package that member
+  exports passes the existing verifier.
 - **Verification.** An Evidence Package exported from that Case passes the existing verifier,
   and a package exported by the previous release still passes.
 - **Hand check.** The maintainer runs each tool against a handle they own, uploads the file,
@@ -468,8 +502,8 @@ The work ships in ordinary beta releases, in two pull requests:
    Reverting the pull request undoes it.
 2. **Anchoring.** The recorder, the `derivation` entry at commit, **Read as tool report**, the
    tab on an Exhibit, and the Shared Case rule. Reverting removes the code. Entries already
-   written stay in their Cases and keep verifying, because the verifier reads a Derivation by
-   its name and needs no adapter.
+   written stay in their Cases and keep verifying, because the verifier checks a `derivation`
+   entry's output file against the hash in the entry and needs no adapter.
 
 A third adapter is its own pull request when the maintainer names the tool.
 
@@ -502,7 +536,8 @@ It reverses none.
   Derived File named `transform:<name>`, and there are no Entity or Link tables. This design is
   the first to use the first rule, and it keeps the second.
 - [ADR-0024](../adr/0024-a-staging-pool-outside-the-chain.md): the report is a pooled file
-  until the Operator commits it, and nothing is recorded for pooled content.
+  until the Operator commits it. Selector matches and Extracted Data are recorded at commit
+  and never for pooled content.
 - [ADR-0032](../adr/0032-route-app-egress-but-do-not-disguise-the-browser.md): Birdbrain's only
   traffic is the Captures, which follow the Egress and pass the VPN warning. Birdbrain starts
   no external tool, so no process can bypass either.
@@ -627,20 +662,28 @@ each stays open to veto:
 
 ### Changed after the review
 
-The review of #2300 found defects in the accepted text. The agent made the changes below in
+Two reviews of #2300 found defects in the accepted text. The agent made the changes below in
 answer, and the maintainer has not ruled on them:
 
-- **A member's reading of a received Exhibit stays on that member's installation.** The
-  accepted text said the check for an existing Derivation stops a second entry across a
-  Shared Case. The sync code drops such an entry, so the check holds for one installation.
-  The other answer is to change the sync code in the second pull request.
-- **A lint rule forbids the package the global network functions.** The import rule alone
-  cannot stop a call to `fetch`.
+- **Only the installation that authored an Exhibit anchors a reading of it.** The accepted
+  text let any member of a Shared Case ask for a reading of a received Exhibit. The second
+  review showed that such a reading makes other members' Evidence Packages fail verification.
+  The other answer is to change the sync and export code in the second pull request, so a
+  reading by any member is recorded on every installation.
+- **A lint rule forbids the package the global network functions,** by name or through
+  `globalThis`. The import rule alone cannot stop a call to `fetch`.
+- **The entry point takes an optional list of adapters,** and the adapter type is exported.
+  The check for a file that two adapters claim needs a way to supply them.
+- **An adapter claims a file by its first line and then reads every line.** A bad line in a
+  Maigret report is then reported as a bad line and not as an unknown format.
 - **A Sherlock row with an unknown `exists` value refuses the file.**
-- **A caller checks a file's size before reading it, and the pool's read function hashes the
-  bytes it returns.**
-- **An acceptance check covers a file that two adapters can read.**
+- **A caller checks a file's size before reading it, and the pool's read function reads the
+  file once and hashes the bytes it returns.**
+- **Acceptance checks cover** a file two adapters claim, bare line feeds, a quoted CSV field,
+  the size check, and the single read.
 
-The same revision corrected four statements of fact. A pooled report travels in a Case
-Archive. ADR-0024 does not require a preview to store nothing. The rule that marks a Joint
-weak is in the engine's design and not yet in code. #2299 now lists all 20 decisions.
+The same revisions corrected statements of fact. A pooled report travels in a Case Archive.
+ADR-0024 does not require a preview to store nothing. The rule that marks a Joint weak is in
+the engine's design and not yet in code. A Capture queued from a preview comes before the
+report in the chain. The Data screen files the tab edits are blocking-tier. #2299 now lists
+all 20 decisions.

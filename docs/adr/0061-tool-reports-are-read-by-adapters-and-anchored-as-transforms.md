@@ -75,11 +75,10 @@ an interface that supports adapters for third-party tools.
 8. **The tool's own version is not recorded.** The reports do not state it, and Birdbrain does
    not ask the Operator for it. The entry's tool version is the Birdbrain build.
 9. **Ordinary files commit quietly.** Automatic reading skips non-reports, including PDFs
-   and photos. It warns when it recognizes a report but cannot record it. An explicit
-   reading request still reports its refusal reason.
+   and photos. It warns when it recognizes a report but cannot record it.
 10. **A recognized report may have zero kept records.** A valid Sherlock CSV with no claimed
-    accounts anchors a zero-record reading. Maigret's blank output remains refused because
-    it carries no format marker.
+    accounts anchors a zero-record reading. Maigret's blank output remains refused under
+    the existing empty-file rule.
 
 ## Implementation guidance from later reviews
 

@@ -152,6 +152,9 @@ export function decodeRecords(bytes: Uint8Array): ToolReport
 export function listAdapters(): AdapterDescription[]
 ```
 
+An `invalid-record` refusal must carry `line`, the first physical source line of the offending
+record. File-level refusals do not require a source line.
+
 `readToolReport()` asks every adapter. An adapter answers in one of three ways: the file is
 not its format, the file is its format and a line is bad, or the file reads whole. Exactly one
 adapter must claim the file. If none does, or more than one does, the result is a refusal.
@@ -285,15 +288,20 @@ If one adapter reads the matching bytes, the recorder does two things without be
 The `STAGING_COMMIT` handler in `src/main/ipcHandlers.ts` first awaits `commitStagedFiles()`.
 Automatic report inspection considers successfully committed `attachment` Exhibits only.
 It skips `document` and `image` kinds without a report read or report-chain check. It skips
-an attachment over `MAX_REPORT_BYTES` before reading, recording that inspection was skipped
-for size rather than claiming the format was checked. Within the limit, the recorder uses
+an attachment over `MAX_REPORT_BYTES` before reading. Its size-skip status goes only to the
+diagnostic log, with no commit-result note, notification, or tool-report warning. It is never
+counted as a checked format. Within the limit, the recorder uses
 the verified-parent read above and asks the module to classify the bytes.
 
 An `unknown-format` or `empty-file` result silently skips automatic anchoring. It shows no
 tool-report warning. A recognized report that cannot be parsed or recorded returns its
 reason alongside the successful commit outcome. This includes a damaged recognized report,
-an ambiguous format, and a failed output write. Integrity and I/O failures remain explicit
-failures; they are never relabeled as ordinary-file skips or format warnings. An explicit
+an ambiguous format, and a failed output write. A failure before recognition, including an
+invalid chain, missing file, or hash mismatch, is an internal failed-inspection diagnostic.
+It records its failure reason, writes no Derived File or Derivation, and produces no
+tool-report message in the commit result or a notification. It is never counted as a pass
+or a recognized ordinary file. This policy controls the new tool-report notices and never
+converts a commit or integrity check into a pass. An explicit
 preview or **Read as tool report** request always returns its refusal reason, including
 unknown format, an empty file, and the size limit.
 
@@ -477,7 +485,7 @@ get past it.
 | Text from a report is never run or rendered as markup | The tab renders every field as text | A site name holding an HTML tag |
 | A report is read whole or refused | One bad line refuses the file, the CSV parser refuses a row outside the standard, and a file two adapters can read is refused | A line missing its address field; a CSV row with an unclosed quote; a Sherlock row with an unknown `exists` value; a second adapter that reads the same file |
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
-| Ordinary files commit without tool-report warnings | Automatic inspection skips image/document kinds and silently ignores unrecognized or empty attachments | Commit PDFs, photos, unrelated JSON, and an empty attachment; no Derived File or tool-report warning appears |
+| Ordinary files commit without tool-report warnings | Automatic skips and pre-recognition failures produce diagnostic-only statuses; recognized-report failures reach the Operator | Commit PDFs, photos, unrecognized/empty/oversized attachments, and an ordinary attachment on an invalid chain; no tool-report message or Derived File appears |
 | A recognized report may have no kept records | A successful report preserves its adapter metadata and an empty list | Header-only Sherlock CSV and all-known non-Claimed rows preview and anchor with count zero; blank Maigret remains refused |
 | A pooled file is read only if its bytes still match | The new read function in `staging.ts` reads the file once, hashes the bytes it read, and returns those same bytes | Changed bytes refuse; with an unchanged file the read spy sees one call and the returned bytes equal that call's bytes |
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
@@ -588,9 +596,10 @@ the machine.
   assertion guards rule removal, including the CSV rule. The byte comparison separately
   checks the observed checkout bytes. These tests ship with #2299.
 - **Recognition.** Each of the three fixtures the adapters read is claimed by exactly one
-  adapter. The fixtures of Maigret's `simple` report and Maigret's CSV report are refused as
-  unknown. A copy of the Maigret fixture with `url_user` removed from one line is refused for
-  that line, with a message that differs from the one for an unknown format.
+  adapter. The fixtures of Maigret's `simple` report and Maigret's CSV report are refused
+  with `kind: 'unknown-format'`. Remove `url_user` from physical line 2 of the Maigret fixture.
+  Assert `kind: 'invalid-record'`, `line: 2`, a message naming the missing field, and no
+  records. A different kind or a missing/wrong source line must fail the test.
 - **Zero records.** A header-only Sherlock CSV and a valid CSV with only known non-Claimed
   statuses return success with the Sherlock adapter and zero records. The result survives
   encoding and decoding, previews without a Capture action, and commits one Derived File
@@ -606,10 +615,13 @@ the machine.
 - **Size before read.** With a pooled file over the size limit, the read function refuses and
   a spy on the file read sees no call. For a file within the limit the spy sees exactly one
   call.
-- **Refusals.** An empty file, an unknown format, a line missing a field, a CSV row outside
-  the standard, a Sherlock row with an unknown `exists` value, a file over either limit,
-  changed pooled bytes, a pooled row whose file is gone, and a changed Derived File. Each
-  refuses with a distinct message and returns no records.
+- **Refusals.** Assert `empty-file` for zero bytes, `unknown-format` for unsupported formats,
+  `size-limit` for a file over the byte limit, and `record-limit` for too many kept records.
+  A CSV row with an unclosed quote starting on line 2 and a first Sherlock data row with an
+  unknown `exists` value each return `invalid-record` with `line: 2`. Each case returns no
+  records and a message describing its cause. The assertions use the kind and source line
+  as well as the message. Changed pooled bytes, a missing pooled file, and a changed Derived
+  File remain explicit caller-side integrity or I/O failures and return no records.
 - **Absent fields.** A stored list holding one record with no address and no identifier
   decodes, shows in the tab, and offers no Capture for that record.
 - **Hostile content.** The counterexamples in the guarantees table. None causes a network
@@ -653,7 +665,11 @@ the machine.
   guard against another task appending between the recorder's append and rollback.
   A PDF and a photo cause no report read or report-chain check. Unrelated JSON and an empty
   attachment commit without a tool-report warning or Derived File. An oversized attachment
-  is skipped with zero reads and no claim of format recognition. A recognized malformed
+  is skipped with zero reads, no claim of format recognition, and no visible report note.
+  Commit an unrelated attachment on a chain that fails verification. Inspection logs a
+  failed diagnostic and produces no report message, Derived File, or Derivation; it must
+  not count the file as checked or the chain as valid. The explicit read request returns
+  the integrity failure to its caller. A recognized malformed
   report and a forced recording failure each show their reason while preserving the commit.
   Explicit preview/read requests return refusal reasons even for unrecognized files.
 - **Received preview.** On a report another member authored, an oversized file causes zero
@@ -836,9 +852,9 @@ item 12 was approved on 2026-11-29. ADR-0061 holds the decisions marked with its
 19. The package refuses a file over 32 MB or with more than 25,000 records.
 20. ADR-0061 is accepted, and the spec is ready for an issue.
 21. Automatic report reading quietly skips ordinary files. It warns for a recognized report
-    that cannot be recorded. The maintainer chose this on 2026-11-29.
+    that cannot be recorded. The maintainer chose this on 2026-11-29 (ADR-0061).
 22. Recognized reports with zero kept records are valid and anchor an empty reading.
-    Maigret's blank output remains refused. The maintainer chose this on 2026-11-29.
+    Maigret's blank output remains refused. The maintainer chose this on 2026-11-29 (ADR-0061).
 
 The agent proposed the four choices below. The first is a placement, which the repository's
 standing approvals cover. The other three are product choices, which those approvals do not
@@ -876,8 +892,8 @@ approval record above records.
 The same revisions corrected statements of fact. A pooled report travels in a Case Archive.
 ADR-0024 does not require a preview to store nothing. The rule that marks a Joint weak is in
 the engine's design and not yet in code. A Capture queued from a preview comes before the
-report in the chain. The Data screen files the tab edits are blocking-tier. #2299 now lists
-all 20 decisions.
+report in the chain. The Data screen files the tab edits are blocking-tier. #2299 records
+the decisions.
 
 A third review made the recorder's existing integrity requirements explicit. It must hash
 the parsed buffer against the verified parent entry and preserve each adapter version at a
@@ -919,3 +935,7 @@ source contracts.
 The maintainer settled the two open product questions from that review: ordinary files
 commit quietly, and a recognized report may anchor zero records. The selection rules and
 acceptance checks distinguish automatic inspection from explicit reading requests.
+
+The ninth review made automatic size skips and pre-recognition failures diagnostic-only,
+without tool-report notices. It also aligned decision references and approval wording, and
+made refusal checks assert the typed kind and physical source line.

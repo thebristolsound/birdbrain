@@ -219,16 +219,27 @@ same bytes only if the hash equals the one recorded on arrival.
 ### Committing the file anchors its records
 
 The Operator commits the file through the existing commit, which writes its `exhibit` entry.
-Birdbrain then reads the committed bytes through the module, unless the file is over the
-package's size limit, in which case it is not read. If one adapter reads the bytes, the
-recorder does two things without being asked:
+For every reading, including **Read as tool report** and a corrected adapter's reading, the
+recorder resolves the active `exhibit` entry from the verified Manifest chain. It takes the
+confirmed parent id and Content Hash from that entry, following `verifiedParent()` in
+`src/main/services/exhibitBackfill.ts`. It checks the size before reading the file, reads it
+once, and compares the SHA-256 of those bytes with the signed Content Hash. The module parses
+those same bytes. An absent or invalid chain entry, a missing file, or a hash mismatch refuses
+the reading and writes no Derived File or `derivation` entry.
+
+If one adapter reads the matching bytes, the recorder does two things without being asked:
 
 - It writes the records as a Derived File beside the Exhibit, in the form `encodeRecords()`
   gives. The same input bytes and adapter version always give the same output bytes.
+  Each Exhibit, adapter id, and adapter version gets a distinct output path. Once an entry
+  anchors that path, a later version never overwrites it. Duplicate checks and recording
+  share the existing Manifest writer's slot, so concurrent requests cannot replace an
+  anchored output.
 - It appends a `derivation` entry named `transform:<adapter id>.v<version>`, for example
   `transform:maigret-ndjson.v1`. The entry carries the parent Exhibit's id and Content Hash,
-  the output's hash and path, the time, and the Operator. Its parameters hold the record
-  count.
+  the output's hash and path, the time, and the Operator. The adapter id and version fix the
+  parsing behavior. This reading has no configurable inputs, so `derivationParameters`
+  is omitted. The record count comes from the saved list.
 
 The result of the commit names the adapter and the record count. After that, the **Tool report**
 tab on the Exhibit reads the list from the Derived File and checks it against the hash in the
@@ -368,8 +379,10 @@ get past it.
 | Text from a report is never run or rendered as markup | The tab renders every field as text | A site name holding an HTML tag |
 | A report is read whole or refused | One bad line refuses the file, the CSV parser refuses a row outside the standard, and a file two adapters can read is refused | A line missing its address field; a CSV row with an unclosed quote; a Sherlock row with an unknown `exists` value; a second adapter that reads the same file |
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
-| A pooled file is read only if its bytes still match | The new read function in `staging.ts` reads the file once, hashes the bytes it read, and returns those same bytes | Change one byte of a pooled file; a spy on the file read sees one call |
+| A pooled file is read only if its bytes still match | The new read function in `staging.ts` reads the file once, hashes the bytes it read, and returns those same bytes | Changed bytes refuse; with an unchanged file the read spy sees one call and the returned bytes equal that call's bytes |
 | A file over the size limit is never read into memory | The read function compares the size with `MAX_REPORT_BYTES` before it reads | A pooled file over the limit; the spy sees no read |
+| A reading comes from the bytes its parent entry names | The recorder resolves the parent from the verified chain and hashes the same buffer the module parses | Edit the committed file, or edit the database mirror's hash to match substituted bytes; the recorder refuses both |
+| A corrected adapter preserves earlier readings | Each adapter version has a distinct output path, and anchored paths are never overwritten | Add a v2 reading; v1 bytes and hash still match and a package containing both passes verification |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
 | A reading is anchored once | `hasDerivation()` is checked before the entry is appended, and only the Exhibit's author may write one | Read the same Exhibit twice; one entry exists |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
@@ -381,8 +394,8 @@ This design is evidence-affecting. Both pull requests carry the `evidence-affect
 need the maintainer's approving review.
 
 - **What it adds to the chain.** `derivation` entries named `transform:<adapter id>.v<version>`.
-  The entry type and its shape are unchanged, and the name is an open string at Manifest
-  schema 3, so `MANIFEST_SCHEMA_VERSION` does not change.
+  The entry type was introduced in schema 3 and its name remains an open string. The current
+  `MANIFEST_SCHEMA_VERSION` is 7 in `src/shared/constants.ts` and stays at 7.
 - **Blocking-tier files it edits.** `staging.ts` gains one read-only export. The **Tool
   report** tab is added in `src/renderer/components/dashboard/cases/DataExplorer.tsx` and
   `src/renderer/components/data/**`. The assessment lists both at blocking tier, because they
@@ -458,9 +471,14 @@ Automated tests use local fixtures alone, so a failing test cannot send a real i
 the machine.
 
 - **Known-answer read.** One fixture per adapter, from the fixtures folder. Every kept line
-  becomes exactly one record with the same site, address, and identifier, and the module
-  returns no other record. Sherlock's `--print-all` fixture yields three records from five
-  rows.
+  becomes exactly one record with the same site, address, identifier, and source line.
+  Line numbers start at 1 and include the CSV header. The Maigret fixture maps Forum, Code,
+  and Photos to lines 1, 2, and 3. Both Sherlock fixtures map Forum, Photos, and Code to
+  lines 2, 3, and 4. Sherlock's `--print-all` fixture yields three records from five rows.
+  A test input with an `Available` row between kept rows preserves the resulting gaps in
+  source line numbers.
+  The package tests also pin each fixture's stored-byte SHA-256, covering the line endings
+  protected by `.gitattributes`. Those tests ship with #2299.
 - **Recognition.** Each of the three fixtures the adapters read is claimed by exactly one
   adapter. The fixtures of Maigret's `simple` report and Maigret's CSV report are refused as
   unknown. A copy of the Maigret fixture with `url_user` removed from one line is refused for
@@ -486,12 +504,20 @@ the machine.
 - **Known-answer Derivation.** Committing the Maigret fixture appends exactly one `derivation`
   entry. Its name, parent Content Hash, and output hash equal values pinned in the test. A
   second read appends none, and a read under a raised adapter version appends exactly one
-  more.
+  more at a distinct output path. The first output's bytes and hash stay unchanged. Packages
+  containing both readings pass verification on the author and a synced member.
+- **Parent bytes.** Alter a committed report's bytes before **Read as tool report** or a
+  corrected adapter's reading. Each attempt refuses and writes no Derived File or entry.
+  Repeat after changing the database mirror's Content Hash to match the altered bytes.
+  The verified chain's hash still governs. An invalid or absent parent entry also refuses.
+  A read spy confirms that the parser receives the same buffer the recorder hashes.
 - **Confirmed id.** The recorder writes nothing for an Exhibit whose id no chain holds, and
   the refusal names the cause.
-- **Shared Case.** A member who receives a committed report appends no entry on receipt, and
-  the recorder refuses that member's request to read it. An Evidence Package that member
-  exports passes the existing verifier.
+- **Shared Case.** Installation A holds a committed report with no anchored reading, as for
+  a report committed before the feature. B receives it and requests a reading. The recorder
+  refuses, B appends no entry, and B creates no Derived File. Sync B back to A and export an
+  Evidence Package on A. It passes the existing verifier. This exercises the author's
+  export, where an incorrectly accepted reading from B would leave a required file absent.
 - **Verification.** An Evidence Package exported from that Case passes the existing verifier,
   and a package exported by the previous release still passes.
 - **Hand check.** The maintainer runs each tool against a handle they own, uploads the file,
@@ -668,7 +694,7 @@ each stays open to veto:
 
 ### Changed after the review
 
-Two reviews of #2300 found defects in the accepted text. The agent made the changes below in
+The reviews of #2300 found defects in the accepted text. The agent made the changes below in
 answer. The maintainer approved the revised author-only anchoring rule on 2026-11-29, as the
 approval record above records.
 
@@ -694,3 +720,10 @@ ADR-0024 does not require a preview to store nothing. The rule that marks a Join
 the engine's design and not yet in code. A Capture queued from a preview comes before the
 report in the chain. The Data screen files the tab edits are blocking-tier. #2299 now lists
 all 20 decisions.
+
+A third review made the recorder's existing integrity requirements explicit. It must hash
+the parsed buffer against the verified parent entry and preserve each adapter version at a
+distinct output path. Acceptance checks cover changed parent bytes and database mirrors,
+preservation of earlier outputs, source line numbers, and export on the report author's
+installation. The record count comes from the saved list, and the text now distinguishes the
+entry type's introduction in schema 3 from the current Manifest version 7.

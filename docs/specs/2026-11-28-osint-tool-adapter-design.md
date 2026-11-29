@@ -16,6 +16,11 @@ after the second review. The
 records that ruling and the corrections listed in that comment. Later review corrections
 appear under "Changed after the review" as agent changes, not additional maintainer approvals.
 
+On 2026-11-29 the maintainer also chose quiet handling of ordinary files and acceptance of
+recognized zero-record reports. The
+[product rulings](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7263596197)
+record those two choices.
+
 Investigators run open source intelligence (OSINT) tools outside Birdbrain. Each tool writes a
 report file in its own format. This design gives Birdbrain one module that reads those files
 through one adapter per format. An Operator can list what a tool reported, capture the
@@ -208,6 +213,12 @@ Sherlock writes: it refuses the whole file, so a renamed status never yields an 
 An empty file is refused with its own message, because no adapter can tell which tool wrote
 it.
 
+A recognized report with zero kept records is a successful reading. Sherlock's header-only
+CSV, or a valid CSV whose known statuses include no `Claimed` row, yields an empty record
+list with its adapter metadata. Encoding, decoding, preview, and anchoring preserve that
+success and report a count of zero. Capture is unavailable for an empty list. Maigret's
+zero-byte output remains `empty-file`, because it carries no format marker.
+
 A third adapter waits for a tool the maintainer names. `holehe` showed what the record must
 allow, and it is not built: its repository was last pushed on 2024-09-10.
 
@@ -271,11 +282,24 @@ If one adapter reads the matching bytes, the recorder does two things without be
   is `{}`. The record count comes from the saved list. This preserves the schema rule that
   an absent parameters field identifies older entries.
 
-The `STAGING_COMMIT` handler in `src/main/ipcHandlers.ts` first awaits `commitStagedFiles()`
-and then asks the recorder to read each successfully committed report. The recorder call
-sits outside `commitStagedFiles()` and its rollback catch. Its failure returns a recording
-error alongside the successful commit outcome. The committed Exhibit and its file stay
-committed. The handler's test exercises that result through the normal IPC entry point.
+The `STAGING_COMMIT` handler in `src/main/ipcHandlers.ts` first awaits `commitStagedFiles()`.
+Automatic report inspection considers successfully committed `attachment` Exhibits only.
+It skips `document` and `image` kinds without a report read or report-chain check. It skips
+an attachment over `MAX_REPORT_BYTES` before reading, recording that inspection was skipped
+for size rather than claiming the format was checked. Within the limit, the recorder uses
+the verified-parent read above and asks the module to classify the bytes.
+
+An `unknown-format` or `empty-file` result silently skips automatic anchoring. It shows no
+tool-report warning. A recognized report that cannot be parsed or recorded returns its
+reason alongside the successful commit outcome. This includes a damaged recognized report,
+an ambiguous format, and a failed output write. Integrity and I/O failures remain explicit
+failures; they are never relabeled as ordinary-file skips or format warnings. An explicit
+preview or **Read as tool report** request always returns its refusal reason, including
+unknown format, an empty file, and the size limit.
+
+The recorder call sits outside `commitStagedFiles()` and its rollback catch. A recording
+failure leaves the Exhibit and its file committed. The handler's test exercises these
+outcomes through the normal IPC entry point.
 
 The result of the commit names the adapter and the record count. After that, the **Tool report**
 tab on the Exhibit reads the list from the Derived File and checks it against the hash in the
@@ -291,6 +315,8 @@ remain reference material for the implementation.
 These limits apply:
 
 - **A file no adapter reads gets no Derivation.** The commit stands either way.
+- **A recognized empty result is anchored.** A successful read with no kept records still
+  writes the encoded list and one Derivation, and the commit result reports zero.
 - **A failed recording does not undo the commit.** The Operator is told why, and the Exhibit
   offers the action **Read as tool report**. An attachment Exhibit committed before this
   feature offers the same action.
@@ -451,6 +477,8 @@ get past it.
 | Text from a report is never run or rendered as markup | The tab renders every field as text | A site name holding an HTML tag |
 | A report is read whole or refused | One bad line refuses the file, the CSV parser refuses a row outside the standard, and a file two adapters can read is refused | A line missing its address field; a CSV row with an unclosed quote; a Sherlock row with an unknown `exists` value; a second adapter that reads the same file |
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
+| Ordinary files commit without tool-report warnings | Automatic inspection skips image/document kinds and silently ignores unrecognized or empty attachments | Commit PDFs, photos, unrelated JSON, and an empty attachment; no Derived File or tool-report warning appears |
+| A recognized report may have no kept records | A successful report preserves its adapter metadata and an empty list | Header-only Sherlock CSV and all-known non-Claimed rows preview and anchor with count zero; blank Maigret remains refused |
 | A pooled file is read only if its bytes still match | The new read function in `staging.ts` reads the file once, hashes the bytes it read, and returns those same bytes | Changed bytes refuse; with an unchanged file the read spy sees one call and the returned bytes equal that call's bytes |
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
 | A file over the size limit is never read into memory | The read function compares the size with `MAX_REPORT_BYTES` before it reads | A pooled file over the limit; the spy sees no read |
@@ -563,6 +591,10 @@ the machine.
   adapter. The fixtures of Maigret's `simple` report and Maigret's CSV report are refused as
   unknown. A copy of the Maigret fixture with `url_user` removed from one line is refused for
   that line, with a message that differs from the one for an unknown format.
+- **Zero records.** A header-only Sherlock CSV and a valid CSV with only known non-Claimed
+  statuses return success with the Sherlock adapter and zero records. The result survives
+  encoding and decoding, previews without a Capture action, and commits one Derived File
+  and one Derivation with count zero. A zero-byte Maigret input remains `empty-file`.
 - **Ambiguity.** Two test adapters have distinct ids and each returns records when supplied
   alone to `readToolReport()`. Supplying both returns `kind: 'ambiguous-format'` and no
   records. This asserts the ambiguity branch rather than an unrelated refusal.
@@ -619,6 +651,11 @@ the machine.
   and throws synchronously when the insert fails. Replacing it with an asynchronous callback
   must fail that check even when the output file was written before append. This is the
   guard against another task appending between the recorder's append and rollback.
+  A PDF and a photo cause no report read or report-chain check. Unrelated JSON and an empty
+  attachment commit without a tool-report warning or Derived File. An oversized attachment
+  is skipped with zero reads and no claim of format recognition. A recognized malformed
+  report and a forced recording failure each show their reason while preserving the commit.
+  Explicit preview/read requests return refusal reasons even for unrecognized files.
 - **Received preview.** On a report another member authored, an oversized file causes zero
   reads. A permitted file is read once and the parsed buffer hashes to the author's signed
   Content Hash. Missing files, changed bytes, and a database hash edited to match changed
@@ -798,6 +835,10 @@ item 12 was approved on 2026-11-29. ADR-0061 holds the decisions marked with its
 18. The fixtures made by running both tools against a local stand-in satisfy the first gate.
 19. The package refuses a file over 32 MB or with more than 25,000 records.
 20. ADR-0061 is accepted, and the spec is ready for an issue.
+21. Automatic report reading quietly skips ordinary files. It warns for a recognized report
+    that cannot be recorded. The maintainer chose this on 2026-11-29.
+22. Recognized reports with zero kept records are valid and anchor an empty reading.
+    Maigret's blank output remains refused. The maintainer chose this on 2026-11-29.
 
 The agent proposed the four choices below. The first is a placement, which the repository's
 standing approvals cover. The other three are product choices, which those approvals do not
@@ -874,3 +915,7 @@ The eighth review aligned the guarantees table with the signing-chain identity a
 the rollback timing check with direct checks of synchronous return and throw behavior. The
 timeline no longer infers calendar duration from merge timestamps absent from the supplied
 source contracts.
+
+The maintainer settled the two open product questions from that review: ordinary files
+commit quietly, and a recognized report may anchor zero records. The selection rules and
+acceptance checks distinguish automatic inspection from explicit reading requests.

@@ -18,6 +18,8 @@ guidance. Ruling 1 retains its approved wording. The
 names the author-only anchoring rule and the corrections listed in that comment. Later
 recorder requirements in the design are agent review corrections, not additional approvals
 recorded by that comment.
+The maintainer approved rulings 9 and 10 on 2026-11-29 in the
+[product-ruling record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7263596197).
 The reviews also corrected the account of ADR-0024 in ruling 3, the unbuilt analysis rule in
 the considered options, and the Case Archive exposure in the consequences. These corrections
 describe the existing decisions and code the design relies on.
@@ -72,6 +74,12 @@ an interface that supports adapters for third-party tools.
    follows this rule. A member can still preview a received report, which stores nothing.
 8. **The tool's own version is not recorded.** The reports do not state it, and Birdbrain does
    not ask the Operator for it. The entry's tool version is the Birdbrain build.
+9. **Ordinary files commit quietly.** Automatic reading skips non-reports, including PDFs
+   and photos. It warns when it recognizes a report but cannot record it. An explicit
+   reading request still reports its refusal reason.
+10. **A recognized report may have zero kept records.** A valid Sherlock CSV with no claimed
+    accounts anchors a zero-record reading. Maigret's blank output remains refused because
+    it carries no format marker.
 
 ## Implementation guidance from later reviews
 

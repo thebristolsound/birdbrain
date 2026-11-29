@@ -19,9 +19,9 @@ commit, so read the live PR before treating the remaining actions as current sta
 
 ## Remaining actions at authoring time
 
-- Add #1811 to the PR description's source index and keep its completeness claims precise.
-- Resolve two product questions before completing the eighth review correction: warnings for
-  ordinary committed files and acceptance of recognized reports with zero kept records.
+- The source index now includes #1811 and limits its completeness claims to named items.
+- The maintainer chose quiet ordinary-file handling and acceptance of recognized zero-record
+  reports. The spec and ADR record those choices with the approval link.
 - Validate and publish the completed correction, update #2299, and answer all eight findings.
 - Continue watching checks and reviews. Merge remains with the maintainer.
 
@@ -33,17 +33,13 @@ After committing the correction, the next command from the repository root is
 BIRDBRAIN_TEST_SYSTEM_SHARP=1 mise exec -- pnpm preflight
 ```
 
-Resolve the open product questions and finish their sections before running final preflight.
 If a report already exists for the current head, inspect it before repeating verification.
 Read the live PR and issue before changing their bodies. Preserve the scope split in the
 design. Automated fixture tests belong to the first implementation issue.
 
 ## Open questions
 
-- Should automatic report reading silently skip ordinary files and warn only for a
-  recognized report that cannot be recorded? Recommended: skip ordinary files silently.
-- Should a valid Sherlock report with zero claimed accounts anchor a zero-record reading?
-  Recommended: accept it. A blank Maigret file remains refused by the existing empty-file rule.
-
-The asynchronous questions are pending. Do not treat the recommended choices as approved.
+Both product questions were answered on 2026-11-29. The
+[approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7263596197)
+names the choices. No product question remains open for this correction.
 Later implementation work requires its own review of the evidence path.

@@ -33,6 +33,10 @@ export function CommandPalette() {
   // Set when an arrow key moves the highlight and read once by the effect that scrolls the list.
   // The pointer also moves the highlight, but the row under it is already on screen.
   const scrollToHighlight = useRef(false)
+  // Set while an arrow key holds the highlight and the pointer has neither moved nor wheeled
+  // since. Chromium fires mouseenter on the row an arrow-key scroll slides under a resting
+  // pointer, and that row must not take the highlight from the key.
+  const keyHoldsHighlight = useRef(false)
 
   const { data: cases = [] } = useQuery(casesQueryOptions)
   const { data: captureCounts = {} } = useQuery(captureCountsQueryOptions)
@@ -146,6 +150,8 @@ export function CommandPalette() {
     if (open) {
       setQuery('')
       setSelectedIndex(0)
+      // The component stays mounted while closed, so the arrow keys of the last opening linger.
+      keyHoldsHighlight.current = false
     }
   }, [open])
 
@@ -173,7 +179,13 @@ export function CommandPalette() {
   function moveHighlight(next: number) {
     if (next === selectedIndex) return
     scrollToHighlight.current = true
+    keyHoldsHighlight.current = true
     setSelectedIndex(next)
+  }
+
+  function followPointer(index: number) {
+    keyHoldsHighlight.current = false
+    setSelectedIndex(index)
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
@@ -244,6 +256,9 @@ export function CommandPalette() {
               ref={listRef}
               data-testid="palette-case-list"
               className="max-h-72 overflow-y-auto py-1"
+              // A wheel or trackpad scroll is the pointer's, so the row it slides under the
+              // pointer takes the highlight again, as before the arrow keys scrolled.
+              onWheel={() => (keyHoldsHighlight.current = false)}
             >
               {filtered.length === 0 ? (
                 <div className="px-4 py-8 text-center text-sm text-text-faint">
@@ -264,9 +279,10 @@ export function CommandPalette() {
                           ? 'bg-accent-subtle text-text-primary'
                           : 'text-text-secondary hover:bg-elevated'
                       ].join(' ')}
-                      // Not onMouseEnter: Chromium fires it on the row an arrow-key scroll
-                      // slides under a resting pointer, taking the highlight from the key.
-                      onMouseMove={() => setSelectedIndex(i)}
+                      onMouseEnter={() => {
+                        if (!keyHoldsHighlight.current) setSelectedIndex(i)
+                      }}
+                      onMouseMove={() => followPointer(i)}
                       onClick={() => selectCase(c.id)}
                     >
                       <div className="flex h-4 w-4 shrink-0 items-center justify-center">

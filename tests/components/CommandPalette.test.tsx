@@ -369,15 +369,69 @@ describe('the Case list scroll', () => {
     expect(scrollIntoView).not.toHaveBeenCalled()
   })
 
-  // Chromium fires mouseenter, and no mousemove, on the row a scroll slides under a pointer
-  // that has not moved. Taking the highlight there would undo the arrow key that scrolled.
-  it('keeps the highlight when a scroll slides another row under a resting pointer', async () => {
+  // Pins the one-shot reset: a flag left set would scroll on every later hover.
+  it('does not scroll on a hover after an arrow key that moved the highlight', async () => {
     const input = await openWithTenCases()
-    for (let i = 0; i < 9; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    scrollIntoView.mockClear()
 
-    fireEvent.mouseEnter(caseRow('Case 08'))
+    fireEvent.mouseMove(caseRow('Case 08'))
 
-    expect(caseRow('Case 10').className).toContain('bg-accent-subtle')
+    expect(caseRow('Case 08').className).toContain('bg-accent-subtle')
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  // Chromium fires mouseenter, and no mousemove, on the row a scroll slides under a pointer
+  // that has not moved, whether the arrow keys or the wheel scrolled the list.
+  describe('a row arriving under a resting pointer', () => {
+    it('takes the highlight when no arrow key has moved it', async () => {
+      await openWithTenCases()
+
+      fireEvent.mouseEnter(caseRow('Case 08'))
+
+      expect(caseRow('Case 08').className).toContain('bg-accent-subtle')
+    })
+
+    it('leaves the highlight on the row the arrow keys scrolled to', async () => {
+      const input = await openWithTenCases()
+      for (let i = 0; i < 9; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+      fireEvent.mouseEnter(caseRow('Case 08'))
+
+      expect(caseRow('Case 10').className).toContain('bg-accent-subtle')
+    })
+
+    it('takes the highlight after a wheel scroll, as the arrow keys no longer hold it', async () => {
+      const input = await openWithTenCases()
+      for (let i = 0; i < 9; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+      fireEvent.wheel(caseRow('Case 05'))
+      fireEvent.mouseEnter(caseRow('Case 08'))
+
+      expect(caseRow('Case 08').className).toContain('bg-accent-subtle')
+    })
+
+    it('takes the highlight once the pointer has moved since the arrow keys', async () => {
+      const input = await openWithTenCases()
+      for (let i = 0; i < 9; i++) fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+      fireEvent.mouseMove(caseRow('Case 05'))
+      fireEvent.mouseEnter(caseRow('Case 08'))
+
+      expect(caseRow('Case 08').className).toContain('bg-accent-subtle')
+    })
+
+    it('takes the highlight after the palette closes and opens again', async () => {
+      const input = await openWithTenCases()
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+      act(() => useAppStore.setState({ commandPaletteOpen: false }))
+      act(() => useAppStore.setState({ commandPaletteOpen: true }))
+      await screen.findByText('Case 08')
+      fireEvent.mouseEnter(caseRow('Case 08'))
+
+      expect(caseRow('Case 08').className).toContain('bg-accent-subtle')
+    })
   })
 
   it('goes back to the top when the query changes', async () => {

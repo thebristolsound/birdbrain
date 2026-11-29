@@ -1,7 +1,9 @@
 # Stream the hashes of a received Capture's unused files
 
 **Status:** active. The maintainer approved this plan with the recommended answer to each open
-question, in the T3 thread for this branch on 2026-11-22; see "Decisions" at the end.
+question on 2026-11-22, as
+[recorded on pull request 2294](https://github.com/thebristolsound/birdbrain/pull/2294#issuecomment-7249925729);
+see "Decisions" at the end.
 
 **Date:** 2026-11-21
 
@@ -144,19 +146,25 @@ same arguments (`captureStore.ts:405`).
   bytes. Only the index the text is read from changes, from `bytes[files.indexOf(txt)]` to the
   second read buffer.
 
-### A file that disappears after the absence check
+### A streamed file that disappears after the absence check
 
-`hashArtifact` checks for the file itself and returns `null` when it is absent
-(`captureStore.ts:406`). After the absence check, `null` can only mean that the file was
-removed between that check and its hash. Today the same race makes `readFile` reject with
-`ENOENT`: `applyReceivedEvidence` rejects, `session.ts:746` reports a `local` error ("received
-evidence could not be applied"), and none of the session's received rows is written.
+This covers the three streamed files only. `hashArtifact` checks for the file itself and returns
+`null` when it is absent (`captureStore.ts:406`). After the absence check, `null` can only mean
+that the file was removed between that check and `hashArtifact`'s own. Today the same race makes
+`readFile` reject with `ENOENT`: `applyReceivedEvidence` rejects, `session.ts:746` reports a
+`local` error ("received evidence could not be applied"), and none of the session's received rows
+is written.
 
 The plan returns `'absent'`, the outcome the absence check gives for the same files on disk. That
 Capture gets no row and no error, the session's other rows land, and the next session asks for
 the file again, because `missingAnchoredFiles` (`blobAcceptance.ts:180`) requests any anchored
 file not on disk. Either way the Capture gets no row, so nothing that fails today starts
 passing. Keeping today's outcome instead would mean throwing on `null`; decision 2 chose to wait.
+
+Two windows keep today's outcome, a rejection that fails the session's apply step. One is the page
+or the text removed before its `readFile`. The other is a streamed file removed after
+`hashArtifact`'s own check but before its read stream opens, which `hashFile` rejects
+(`captureStore.ts:389-398`). Decision 4 keeps both as they are.
 
 ### The other two callers
 
@@ -267,7 +275,13 @@ All in `tests/main/services/sharing/receivedEvidence.test.ts`, under one new `de
 3. **Waits on a file that disappears mid-check.** The first `hashArtifact` call for the PDF
    removes it from disk before hashing, so the real call returns `null`: no error, no row. The
    next pull fetches the PDF again and lands the row. Fails at `93f4dc9a`, where `hashArtifact` is
-   not called on this path. Its expectation follows decision 2.
+   not called on this path. Its expectation follows decision 2. A second Capture in the same pull
+   lands while the first waits, so a `null` that threw would fail the test (finding F9 of the
+   fleet's first review).
+4. **Names the first wrong file in order.** Added for finding F8 of the same review. A wrong
+   screenshot, text, and PDF sit on B around a genuine Transaction Record; each pull names the
+   first wrong one, page, screenshot, text, record, PDF, until the row lands. Checking the
+   streamed files after the whole-read ones would name the text first and fail it.
 
 The existing `mismatch` helper in the `:382` test and the receiver-written step of `:335` are
 tightened to assert the whole detail, `found ${sha(<written bytes>)}` included, so the reported
@@ -327,15 +341,26 @@ known-answer fixture.
 
 ## Decisions
 
-The maintainer took the recommended answer to each of the three open questions below, in the T3
-thread for this branch on 2026-11-22.
+The maintainer took the recommended answer to each of the three open questions below on
+2026-11-22, and to decision 4 on 2026-11-28, in the agent session that wrote this change. All four
+are [recorded on pull request 2294](https://github.com/thebristolsound/birdbrain/pull/2294#issuecomment-7249925729).
 
 1. Should the screenshot stream too? The issue names only the Transaction Record and the PDF.
    **Decided: yes.** The row uses only its path, it can reach 100 MiB, and `hashArtifact` covers
-   it with no extra code.
-2. If a file disappears between the absence check and its hash, should that Capture wait without
-   an error (as when the file never arrived) or fail the session's whole apply step with a
-   `local` error, as it does today? **Decided: wait.**
+   it with no extra code. The issue's later
+   [Agent Brief](https://github.com/thebristolsound/birdbrain/issues/2250#issuecomment-7214410576),
+   posted 2026-11-27, keeps the change to the Transaction Record and the PDF; on 2026-11-28 the
+   maintainer chose to keep the screenshot in this change.
+2. If a streamed file disappears between the absence check and its hash, should that Capture
+   wait without an error (as when the file never arrived) or fail the session's whole apply step
+   with a `local` error, as it does today? **Decided: wait.**
 3. Should the Exhibit and Derived File checks also stream, which means exporting one of the
    private `hashFile` functions from a second blocking-tier module? **Decided: no.** They stay as
    they are; a later change can stream them if wanted.
+4. The review fleet's
+   [findings F1 to F3](https://github.com/thebristolsound/birdbrain/pull/2294#issuecomment-7249838811)
+   showed that decision 2 holds only for the streamed files, and only before `hashArtifact`'s
+   own check. Should the code extend it to the
+   page, the text, and the window after that check, or should the description name only the
+   three streamed files? **Decided: correct the description.** Neither window is new, so nothing
+   fails that passed before.

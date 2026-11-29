@@ -455,10 +455,10 @@ get past it.
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
 | A file over the size limit is never read into memory | The read function compares the size with `MAX_REPORT_BYTES` before it reads | A pooled file over the limit; the spy sees no read |
 | A reading comes from the bytes its parent entry names | The recorder resolves the parent from the verified chain and hashes the same buffer the module parses | Edit the committed file, or edit the database mirror's hash to match substituted bytes; the recorder refuses both |
-| A corrected adapter preserves earlier readings | Output names hash the verified parent author, signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
+| A corrected adapter preserves earlier readings | Output names hash `parentChainInstallationId`, the confirmed signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
 | A reading is anchored once | Chain and database checks run inside `withManifestSlot()`, and recovery reuses a signed entry | Sequential and concurrent reads, and a signed entry with a lost database row, each leave one entry |
-| A failed reading preserves another commit's entry | Output I/O precedes append, and the append callback inserts the row synchronously | Pause the output write, commit another report, fail the reading's row insert, and verify the other entry remains |
+| A failed reading preserves another commit's entry | Output I/O precedes append, and the append callback inserts the row synchronously | The callback returns no Promise on success and throws synchronously on insert failure; an asynchronous replacement fails the check |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
 | Only an Exhibit's author anchors a reading of it | Only the commit path calls the recorder without an Operator action, and the recorder refuses an Exhibit another installation authored | Receive a committed report from another member, then ask the recorder to read it; no entry is appended |
 
@@ -615,12 +615,10 @@ the machine.
 - **Commit integration.** Commit a report through `STAGING_COMMIT`, then force recording to
   fail. The outcome remains committed, the Exhibit entry and file remain present, and the
   recording error reaches the caller. This guards placement outside staging's rollback.
-  Separately, pause a reading's output write and start a second handler call. Wait for the
-  second report's Exhibit entry to appear, before its recorder acquires the slot. Resume
-  the first reading and force its synchronous row insert to throw. The recorder's entry is
-  rolled back, while the second report's entry, row, and file remain
-  and its chain verifies. Assert that the append callback returns no Promise. This guards
-  the interval between append and rollback against writers that do not take the slot.
+  At the append seam, assert that the callback returns no Promise on a successful insert
+  and throws synchronously when the insert fails. Replacing it with an asynchronous callback
+  must fail that check even when the output file was written before append. This is the
+  guard against another task appending between the recorder's append and rollback.
 - **Received preview.** On a report another member authored, an oversized file causes zero
   reads. A permitted file is read once and the parsed buffer hashes to the author's signed
   Content Hash. Missing files, changed bytes, and a database hash edited to match changed
@@ -670,10 +668,9 @@ maintainer accepted the fixtures on 2026-11-28, so that condition is closed. One
 
 Build time is an estimate with no measurement behind it: three days for each pull request.
 
-Calendar time comes from the one recorded comparable. The Staging Pool took 16 days from its
-decision record (#1145, merged 2026-08-30) to the merged feature (#1469, merged 2026-09-16
-UTC). It was one evidence-affecting change, as each pull request here is. Plan on that for
-each of them.
+Calendar time has no measured estimate here. The Staging Pool's decisions (#1145) and
+implementation (#1469) were separate pull requests. Both implementation steps here must pass
+the evidence-affecting review gates.
 
 On 2026-11-28 the dispatch queue held four open issues (#2270, #2070, #2019, #932), and
 `CONTEXT.md` still marks app-side acquisition and Batch as planned. This work waits behind
@@ -872,3 +869,8 @@ Further review specified recovery of an orphan written before append and clarifi
 name uses the verified parent chain's installation identity. The nullable attribution column
 on the Exhibit row is not that identity. Acceptance checks cover a kill before append, a
 partial output, a referenced-path refusal, and local and imported signer identities.
+
+The eighth review aligned the guarantees table with the signing-chain identity and replaced
+the rollback timing check with direct checks of synchronous return and throw behavior. The
+timeline no longer infers calendar duration from merge timestamps absent from the supplied
+source contracts.

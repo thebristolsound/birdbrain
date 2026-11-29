@@ -12,7 +12,8 @@ accepted this record in the same session, and
 [#2299](https://github.com/thebristolsound/birdbrain/issues/2299) records the decisions.
 Rulings 1 and 7 were clarified during the reviews of #2300. The maintainer approved the
 no-network contract and author-only anchoring rule on 2026-11-29. Later reviews refined the
-static checks and code-review requirements that enforce ruling 1. The
+static checks and code-review requirements, recorded separately below as implementation
+guidance. Ruling 1 retains its approved wording. The
 [approval record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7261730702)
 names the author-only anchoring rule and the corrections listed in that comment. Later
 recorder requirements in the design are agent review corrections, not additional approvals
@@ -44,9 +45,8 @@ an interface that supports adapters for third-party tools.
 
 1. **An adapter in this repository reads a tool report.** Adapters live in one package behind
    one entry point. A caller passes a file's bytes and gets records or a refusal. The package
-   imports only its own production files and performs no network or file access. Static
-   checks constrain imports and known global network functions. Code review enforces pure
-   parsing, including rejecting computed global access and dynamic code execution.
+   may not import Node's network, file, or process modules, or call the global network
+   functions.
    Birdbrain loads no adapter at run time and starts no tool.
 2. **A report is read whole or refused.** Exactly one adapter must read every line. A file
    that fits none, fits more than one, or holds one bad line yields no records.
@@ -72,6 +72,14 @@ an interface that supports adapters for third-party tools.
    follows this rule. A member can still preview a received report, which stores nothing.
 8. **The tool's own version is not recorded.** The reports do not state it, and Birdbrain does
    not ask the Operator for it. The entry's tool version is the Birdbrain build.
+
+## Implementation guidance from later reviews
+
+The agent proposed a narrower import allowlist for the implementation: production files
+import only their own package's production files. Static checks constrain imports and known
+global network functions. Code review rejects computed global access, dynamic code execution,
+and other parsing side effects. This guidance is separate from the accepted rulings above
+and remains open to the maintainer's veto.
 
 ## Considered options
 

@@ -2,10 +2,10 @@
 
 **Status:** Draft for maintainer review. Nothing is built and nothing is queued.
 
-**Revised:** 2026-11-28, three times in one design session. This revision restores the adapter
-interface the first request asked for, designs it as modules, and records what a tool reported
-in the Manifest. "Decisions taken" lists what changed. Repository facts were read at
-`6fb240894`.
+**Revised:** 2026-11-28, four times in one design session. This revision adds the answers from
+a second review against the decision records. The durable decisions are in
+[ADR-0061](../adr/0061-tool-reports-are-read-by-adapters-and-anchored-as-transforms.md), which is
+proposed. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
 
 Investigators run open source intelligence (OSINT) tools outside Birdbrain. Each tool writes a
 report file in its own format. This design gives Birdbrain one module that reads those files
@@ -63,6 +63,10 @@ the only Derivation the code writes is `thumbnail`. This design is the first tra
 | Local Transform | Running a tool from the app. Not in this design |
 | Data Hub items and seed servers | A plugin surface. Not in this design |
 
+The published [architecture page](../../website/content/docs/architecture.mdx) says the same of
+plugins: Birdbrain does not discover or run third-party code at run time, and its extension
+points are source-level adapters. This design adds one of those.
+
 ## Design
 
 ### The modules
@@ -73,8 +77,8 @@ Two modules are new, and the first holds the adapters. Everything they hand on t
   [Packages](../../src/packages/README.md). It has one entry point. A caller passes a file's
   bytes and gets back records or a refusal, and no caller names a tool.
 - **Adapters** sit inside that package, one per report format. An adapter declares its tool
-  and the kind of identifier the tool takes, and turns bytes into records. Three adapters
-  differ across this seam on the first day, which is what makes the seam real.
+  and the kind of identifier the tool takes, and turns bytes into records. Two adapters differ
+  across this seam on the first day, which is what makes the seam real.
 - **The recorder** is a new service in the main process. It writes a tool report's records as
   a Derived File and appends the `derivation` entry.
 
@@ -91,7 +95,7 @@ export interface AdapterDescription {
   id: string // 'maigret-ndjson'
   version: number
   tool: string // 'Maigret'
-  identifierKind: 'handle' | 'email'
+  identifierKind: 'handle' | 'mail-address'
 }
 
 export interface ToolReportRecord {
@@ -113,30 +117,35 @@ export function listAdapters(): AdapterDescription[]
 
 `readToolReport()` tries every adapter. Exactly one must read the whole file. If none can, or
 more than one can, the result is a refusal. `encodeRecords()` and `decodeRecords()` keep the
-stored form of a record list inside the package, so the recorder never learns it.
+stored form of a record list inside the package, so the recorder never learns it. The
+identifier kinds use the names the
+[investigation engine design](2026-10-02-case-investigation-engine-design.md) gives its
+identifiers.
 
 The package takes bytes and returns data. A rule in `.dependency-cruiser.cjs`, added with the
 package, forbids its files from importing Node's network, file, and process modules. That
 keeps an adapter a function, which is also what a later plugin surface would need.
+
+The package parses CSV itself, with a strict parser that refuses anything outside the CSV
+standard. `package.json` holds no CSV parser today, and this design adds no dependency.
 
 ### What a record is
 
 A record is one line a tool wrote. It holds a site. Where the tool gave them, it also holds an
 address and an identifier. `line` is the line of the source file the record came from.
 
-- **The address can be absent.** `holehe` reports that an email is registered at a site and
-  gives no profile address. A record without an address is listed and cannot be captured.
-- **The identifier can be absent.** `holehe`'s file does not hold the email it was run for. The
-  email appears only in the file name, and Birdbrain does not read an identifier out of a file
-  name.
+Both first adapters fill every field. The address and the identifier can still be absent,
+because a real tool's report lacks them: `holehe` reports that an email is registered at a
+site, gives no profile address, and puts the email in the file name alone. Birdbrain does not
+read an identifier out of a file name. A record without an address is listed and cannot be
+captured.
 
-### Three adapters
+### The first adapters
 
 | Adapter | Tool | Identifier | Recognizes | Keeps |
 | --- | --- | --- | --- | --- |
 | `maigret-ndjson` | Maigret, `--json ndjson` | handle | Every line is a JSON object with `sitename`, `username`, and `url_user` | Every line |
 | `sherlock-csv` | Sherlock, `--csv` | handle | The header `username,name,url_main,url_user,exists,http_status,response_time_s` | Rows whose `exists` column says the account is claimed |
-| `holehe-csv` | `holehe`, `--csv` | email | A header holding `name`, `domain`, `rateLimit`, `exists`, `emailrecovery`, `phoneNumber`, and `others` | Rows whose `exists` column is true |
 
 Any other file is refused, including Maigret's `simple` JSON report and Maigret's CSV report,
 whose header differs from Sherlock's in its last column. A line that lacks a field its adapter
@@ -144,17 +153,23 @@ needs refuses the whole file, so a changed format fails loudly and never yields 
 list. An empty file is refused with its own message, because no adapter can tell which tool
 wrote it.
 
+A third adapter waits for a tool the maintainer names. `holehe` showed what the record must
+allow, and it is not built: its repository was last pushed on 2024-09-10.
+
 ### A pooled file gets a preview
 
-A pooled file gains one action, **Read as tool report**. Birdbrain re-hashes the file,
-compares the result with the hash the pool recorded on arrival, and passes the bytes to the
-module. The view lists the records, shows the adapter that read the file, and marks each
-address the Case already holds, using `resolveCaptureForUrl()` in
+The Data screen's detail area gains one tab, **Tool report**. For a pooled file, Birdbrain
+re-hashes the file, compares the result with the hash the pool recorded on arrival, and passes
+the bytes to the module. The tab lists the records, shows the adapter that read the file, and
+marks each address the Case already holds, using `resolveCaptureForUrl()` in
 `src/shared/urlCanonicalize.ts`.
 
 The preview stores nothing. It follows
 [ADR-0024](../adr/0024-a-staging-pool-outside-the-chain.md): pooled content is shown in the
-pool's view alone and nothing is recorded for it. The view labels the list "not anchored."
+pool's view alone and nothing is recorded for it. The tab labels the list "not anchored."
+
+The Operator can capture from a preview. The tab says that a Capture queued from a preview
+carries no record of the report, and that committing the file keeps one.
 
 The pool exports no function that reads a pooled file today, so this step adds one read-only
 export to `staging.ts` that returns the bytes after the hash check.
@@ -163,35 +178,45 @@ export to `staging.ts` that returns the bytes after the hash check.
 
 The Operator commits the file through the existing commit, which writes its `exhibit` entry.
 Birdbrain then reads the committed bytes through the module. If one adapter reads them, the
-recorder does two things:
+recorder does two things without being asked:
 
 - It writes the records as a Derived File beside the Exhibit, in the form `encodeRecords()`
   gives. The same input bytes and adapter version always give the same output bytes.
-- It appends a `derivation` entry named `transform:<adapter id>`. The entry carries the parent
-  Exhibit's id and Content Hash, the output's hash and path, the time, and the Operator. Its
-  parameters hold the adapter version and the record count.
+- It appends a `derivation` entry named `transform:<adapter id>.v<version>`, for example
+  `transform:maigret-ndjson.v1`. The entry carries the parent Exhibit's id and Content Hash,
+  the output's hash and path, the time, and the Operator. Its parameters hold the record
+  count.
 
-After that, the list on the Exhibit is read from the Derived File and checked against the hash
-in the entry. Birdbrain never recomputes it from the Exhibit.
+The result of the commit names the adapter and the record count. After that, the **Tool report**
+tab on the Exhibit reads the list from the Derived File and checks it against the hash in the
+entry. Birdbrain never recomputes an anchored list from the Exhibit.
 
-Four limits apply:
+These limits apply:
 
 - **A file no adapter reads gets no Derivation.** The commit stands either way.
-- **One Derivation per Exhibit and adapter.** A second read writes nothing (`hasDerivation()`
-  in `derivedFileRepo.ts`). An attachment Exhibit committed before this feature gets the same
-  **Read as tool report** action.
-- **The tool's own version is not recorded.** None of the three files states it. The entry's
-  tool version is the Birdbrain build, because the reading runs in the app.
+- **A failed recording does not undo the commit.** The Operator is told why, and the Exhibit
+  offers the action **Read as tool report**. An attachment Exhibit committed before this
+  feature offers the same action.
+- **One Derivation per Exhibit, adapter, and adapter version.** A second read writes nothing
+  (`hasDerivation()` in `derivedFileRepo.ts`).
+- **A corrected adapter can add a reading.** When an adapter's version rises, the Operator can
+  ask for a new reading of one Exhibit. Birdbrain never sweeps a Case to re-read its reports.
+  The tab shows the newest reading and says an earlier one exists.
+- **The Exhibit is named by a confirmed id.**
+  [ADR-0059](../adr/0059-a-signed-entry-names-an-exhibit-only-by-a-confirmed-id.md) binds every
+  writer of a signed entry. A fresh commit has a confirmed id, because the local Manifest
+  holds the `exhibit` entry that acquired it. Where the recorder has none, as for an Exhibit
+  whose rename by an archive import cannot be confirmed, it writes nothing and says why.
+- **The tool's own version is not recorded.** Neither report states it, and Birdbrain does not
+  ask the Operator for it. The entry's tool version is the Birdbrain build, because the
+  reading runs in the app. An Operator who needs the tool's version writes a Note on the
+  Exhibit.
 - **The Derived File holds records alone.** Profile fields a tool scraped, such as a full
   name, stay in the Exhibit.
 
-An Evidence Package encloses a non-Capture Exhibit and its Derived Files
-(`src/packages/evidence-package-contents/`). Committing a tool report therefore makes the whole
-report, scraped profile fields included, part of what an export can ship.
-
 ### Capturing addresses
 
-The Operator selects records and chooses **Capture**. The view calls
+The Operator selects records and chooses **Capture**. The tab calls
 `useRecaptureMutations(caseId).enqueue`, the hook **Paste URLs to capture** uses. The hook
 raises the VPN warning that
 [ADR-0032](../adr/0032-route-app-egress-but-do-not-disguise-the-browser.md) requires before a
@@ -201,25 +226,61 @@ under the current Egress.
 A Capture's entry does not name the report. Once the records are anchored, a reader can match
 a Capture's address against the Derived File, and the chain shows the report came first.
 
+### What committing a report exposes
+
+A pooled report stays on one machine. A committed report does not:
+
+- **Exports.** An Evidence Package encloses a non-Capture Exhibit and its Derived Files
+  (`src/packages/evidence-package-contents/`). The whole report, scraped profile fields
+  included, becomes part of what an export can ship.
+- **Shared Cases.** Exhibits, `derivation` entries, and Derived Files sync to every member
+  (`src/main/services/sharing/receivedEvidence.ts`). Only the installation that commits the
+  file anchors its records without being asked. Birdbrain never reads a received Exhibit on
+  its own. Any member can use **Read as tool report** on one, and the check for an existing
+  Derivation stops a second entry.
+- **The MCP server.** The read-only server exposes Exhibits and their stored files
+  ([ADR-0038](../adr/0038-a-read-only-mcp-server-reads-a-case-from-a-separate-process.md)), so a
+  committed report can be read there.
+- **Analysis.** A committed report is an ordinary Exhibit, so the investigation engine can
+  read it. The next section says what that means.
+
+Every file under the storage root, pooled or committed, is plaintext on disk today.
+[ADR-0049](../adr/0049-the-live-store-is-encrypted-at-rest.md) covers them all, but
+`package.json` does not yet hold the dependency that record names.
+
 ### What this design leaves out
 
 - **Running a tool.** Birdbrain starts no process. The adapter's declaration names the tool
   and its identifier kind, which is what a later run step would start from.
 - **Adapters from outside the repository.** Adapters are files in the package. Nothing loads
   code at run time.
-- **Selectors, search, Subjects, and Joints.** A record creates none of them and is not
-  indexed in Case search.
+- **Selectors, search, and Subjects.** A record creates none of them and is not indexed in
+  Case search.
 
 ## What a record shows
 
 A record shows that a tool's report contains a line reporting an account at a site. It does
 not show that the account exists, that it belongs to the person the Operator is investigating,
-or that the tool wrote the file. Username and email checks return false matches, and anyone
-can edit a report before uploading it.
+or that the tool wrote the file. Username checks return false matches, and anyone can edit a
+report before uploading it.
 
 An anchored record list shows more, and only this: the Case held a file with these bytes at
 the time of its entry, and Birdbrain read these records from it with this adapter. The Capture
 is still the evidence that a page existed at an address at a stated time.
+
+### A committed report and the investigation engine
+
+Reading a report creates no Subject and proposes no Joint. A committed report is still an
+Exhibit, and the engine design reads account handles from profile addresses in any Exhibit it
+may analyze. This design gives a report no special rule:
+
+- **It can support a Joint, weakly.** The engine design marks a Joint weak when all its
+  reviewed support is unclassified or commercial.
+- **The fitting Source Class is "commercial or aggregator report."** The **Tool report** tab
+  says so and points to the existing control that sets a Source Class
+  (`investigation:setSourceClass`). The Operator sets it. Birdbrain does not.
+- **The Operator can keep it out.** Marking the Exhibit Withheld from analysis stops every
+  analysis from reading it.
 
 ### Terms a record is not
 
@@ -231,9 +292,7 @@ already defines:
   text. An Operator who holds the same handle as a Selector sees its Persisted Matches on the
   Signals screen. Capturing an address stores a Capture, and Birdbrain matches that Capture's
   text against the Case's enabled Selectors as it does for any Capture with text.
-- **Not a Subject.** An account is a kind of Subject. Reading a report creates no Subject and
-  proposes no Joint
-  ([ADR-0039](../adr/0039-ai-analysis-is-an-opt-in-layer-over-a-model-free-base.md)).
+- **Not a Subject.** An account is a kind of Subject. Reading a report creates none.
 - **Not a Tag.** Maigret labels each site with its own `tags`, which
   [its documentation](https://maigret.readthedocs.io/en/latest/command-line-options.html)
   describes as site categories and two-letter country codes and warns are not stable. The
@@ -247,34 +306,38 @@ get past it.
 | Guarantee | What refuses | Counterexample the tests try |
 | --- | --- | --- |
 | Reading a report makes no network request and opens no file | The package takes bytes, and the dependency rule forbids it Node's network, file, and process modules | Add such an import to an adapter; `pnpm lint:boundaries` fails |
-| An address reaches the network only through the background Capture queue | The view's one outbound action is the `enqueue` hook. It renders an address as text, and it does not reuse the Links tab's menu, which offers a Wayback lookup | Addresses `file:///etc/passwd`, `javascript:alert(1)`, and `http://127.0.0.1:19845/`; assert no Wayback channel is called |
+| An address reaches the network only through the background Capture queue | The tab's one outbound action is the `enqueue` hook. It renders an address as text, and it does not reuse the Links tab's menu, which offers a Wayback lookup | Addresses `file:///etc/passwd`, `javascript:alert(1)`, and `http://127.0.0.1:19845/`; assert no Wayback channel is called |
 | A refused address is never fetched | `validateUrl()` in `src/main/services/recapture.ts` admits `http` and `https` alone and asks `refusedAddressClass()` in `src/main/services/localAddressPolicy.ts`. `screenBackground` in `src/main/services/captureLifecycle.ts` applies the Case's exclusion policy as a job is queued, as it starts, and on the address the render ends on | The three addresses above, and one the Case's exclusion policy names |
-| Text from a report is never run or rendered as markup | The view renders every field as text | A site name holding an HTML tag |
-| A report is read whole or refused | One bad line refuses the file | A fixture with one line missing its address field |
+| Text from a report is never run or rendered as markup | The tab renders every field as text | A site name holding an HTML tag |
+| A report is read whole or refused | One bad line refuses the file, and the CSV parser refuses a row outside the standard | A line missing its address field; a CSV row with an unclosed quote |
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
 | A pooled file is read only if its bytes still match | The new read function in `staging.ts` re-hashes before it returns bytes | Change one byte of a pooled file |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
-| A report is anchored once | `hasDerivation()` is checked before the entry is appended | Read the same Exhibit twice; one entry exists |
+| A reading is anchored once | `hasDerivation()` is checked before the entry is appended | Read the same Exhibit twice; one entry exists |
+| A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
+| A received Exhibit is never read on its own | Only the commit path calls the recorder without an Operator action | Receive a committed report from another member; no entry is appended |
 
 ## Evidence impact
 
-This design is evidence-affecting. Its pull requests carry the `evidence-affecting` label and
+This design is evidence-affecting. Both pull requests carry the `evidence-affecting` label and
 need the maintainer's approving review.
 
-- **What it adds to the chain.** `derivation` entries named `transform:<adapter id>`. The entry
-  type and its shape are unchanged, and the name is an open string at Manifest schema 3, so
-  `MANIFEST_SCHEMA_VERSION` does not change.
+- **What it adds to the chain.** `derivation` entries named `transform:<adapter id>.v<version>`.
+  The entry type and its shape are unchanged, and the name is an open string at Manifest
+  schema 3, so `MANIFEST_SCHEMA_VERSION` does not change.
 - **Blocking-tier files it edits.** `staging.ts` gains one read-only export.
 - **Files that join the blocking list.** The package and the recorder decide the bytes a
   `derivation` entry anchors, so the
   [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md) lists
   both in the pull request that adds them.
 - **Advisory-tier files it edits.** `src/shared/ipc.ts`, `src/main/ipcHandlers.ts`, and the
-  preload gain the channels the view calls.
+  preload gain the channels the tab calls.
 - **Files it calls and does not edit.** `manifest.ts`, `recapture.ts`, `captureLifecycle.ts`,
-  `localAddressPolicy.ts`, `urlCanonicalize.ts`, and `exhibitBackfill.ts`.
+  `localAddressPolicy.ts`, `urlCanonicalize.ts`, `exhibitBackfill.ts`, and `receivedEvidence.ts`.
 - **Earlier packages.** No entry shape changes, so a package an earlier version exported keeps
   verifying. An acceptance check below confirms it.
+- **An open defect it sits beside.** #2283 tracks writers that sign an unconfirmed Exhibit id.
+  The recorder is written to ADR-0059 from its first day and does not wait for that fix.
 
 ## The formats Birdbrain depends on
 
@@ -289,10 +352,8 @@ tool's source. No report file has been examined.
   above and, by default, one row per claimed site. Sherlock has no JSON report: its `--json`
   flag loads site data. The text its `exists` column holds for a claimed account is not
   verified.
-- **`holehe`, v1.61.** `export_csv()` in `holehe/core.py` takes its header from the first
-  result's keys, so the header's columns can vary with which site answered first. It writes a
-  row for every site it checked, whether or not the account is claimed. The email is in the
-  file name alone.
+
+Nobody is named to watch either tool for a format change. A refusal in the app is the signal.
 
 ## Acceptance checks
 
@@ -305,53 +366,60 @@ the machine.
   with the same site, address, and identifier, and the module returns no other record.
 - **Recognition.** Each fixture is read by exactly one adapter. Maigret's `simple` report and
   Maigret's CSV report are refused as unknown.
-- **Refusals.** An empty file, an unknown format, a line missing a field, changed pooled bytes,
-  a pooled row whose file is gone, and a changed Derived File. Each refuses with a distinct
-  message and returns no records.
+- **Refusals.** An empty file, an unknown format, a line missing a field, a CSV row outside
+  the standard, changed pooled bytes, a pooled row whose file is gone, and a changed Derived
+  File. Each refuses with a distinct message and returns no records.
+- **Absent fields.** A stored list holding one record with no address and no identifier
+  decodes, shows in the tab, and offers no Capture for that record.
 - **Hostile content.** The counterexamples in the guarantees table. None causes a network
   request, and each refused address reports why.
 - **Held mark.** A fixture holding one address the Case already holds. Exactly that record is
   marked.
 - **Known-answer Derivation.** Committing the Maigret fixture appends exactly one `derivation`
   entry. Its name, parent Content Hash, and output hash equal values pinned in the test. A
-  second read appends none.
+  second read appends none, and a read under a raised adapter version appends exactly one
+  more.
+- **Confirmed id.** The recorder writes nothing for an Exhibit whose id no chain holds, and
+  the refusal names the cause.
+- **Shared Case.** A member who receives a committed report appends no entry on receipt.
 - **Verification.** An Evidence Package exported from that Case passes the existing verifier,
   and a package exported by the previous release still passes.
-- **Hand check.** The maintainer runs each tool against an identifier they own, uploads the
-  file, and compares the record count with the count of kept lines. They then queue 10 records
-  and confirm 10 Background Jobs. The counts must match exactly.
+- **Hand check.** The maintainer runs each tool against a handle they own, uploads the file,
+  and compares the record count with the count of kept lines. They then queue 10 records and
+  confirm 10 Background Jobs. The counts must match exactly.
 
 ## Build order, rollout, and removal
 
-The work ships in ordinary beta releases, in three pull requests:
+The work ships in ordinary beta releases, in two pull requests:
 
-1. **The package, two adapters, and the preview.** Maigret and Sherlock, the pooled preview,
-   and Capture. It writes nothing to the chain. Reverting the pull request undoes it.
-2. **Anchoring.** The recorder, the `derivation` entry at commit, and the list read from the
-   Derived File. Reverting removes the code. Entries already written stay in their Cases and
-   keep verifying, because the verifier reads a Derivation by its name and needs no adapter.
-3. **The `holehe` adapter.**
+1. **The package and the preview.** The Maigret and Sherlock adapters, the CSV parser, the
+   **Tool report** tab on a pooled file, and Capture. It writes nothing to the chain.
+   Reverting the pull request undoes it.
+2. **Anchoring.** The recorder, the `derivation` entry at commit, **Read as tool report**, the
+   tab on an Exhibit, and the Shared Case rule. Reverting removes the code. Entries already
+   written stay in their Cases and keep verifying, because the verifier reads a Derivation by
+   its name and needs no adapter.
 
-Remove the work on any of these conditions:
+A third adapter is its own pull request when the maintainer names the tool.
 
-- **No Maigret and Sherlock fixtures by 2027-01-31.** Move this spec to `docs/archive/`. Any
+Remove the work on either condition:
+
+- **No Maigret and Sherlock fixtures by 2027-01-31.** A seam needs two adapters, so one
+  missing fixture is enough. Move this spec to `docs/archive/` and withdraw ADR-0061. Any
   session that opens this spec after that date with the first gate still open does so.
-- **An adapter with no fixture by that date** leaves the design. If fewer than two remain, the
-  seam has no reason to exist, and the condition above applies.
 - **No use within 60 days of the first release.** That release sets a review date 60 days
-  later. If the maintainer has not used the view on a real Case by then, one pull request
-  removes the package and the view, and a how-to page for the text report and the paste box
-  takes their place. If nobody holds the review, treat the view as unused.
+  later. If the maintainer has not used the tab on a real Case by then, one pull request
+  removes the package and the tab, and a how-to page for the text report and the paste box
+  takes their place. If nobody holds the review, treat the tab as unused.
 
 ## Timeline
 
-Build time is an estimate with no measurement behind it: three days each for the first two
-pull requests and one day for the third.
+Build time is an estimate with no measurement behind it: three days for each pull request.
 
 Calendar time comes from the one recorded comparable. The Staging Pool took 16 days from its
 decision record (#1145, merged 2026-08-30) to the merged feature (#1469, merged 2026-09-16
-UTC). It was one evidence-affecting change, as the first two pull requests here each are. Plan
-on that for each of them, and on less for the third, which nothing measures.
+UTC). It was one evidence-affecting change, as each pull request here is. Plan on that for
+each of them.
 
 On 2026-11-28 the dispatch queue held four open issues (#2270, #2070, #2019, #932), and
 `CONTEXT.md` still marks app-side acquisition and Batch as planned. This work waits behind
@@ -369,8 +437,18 @@ It reverses none.
 - [ADR-0032](../adr/0032-route-app-egress-but-do-not-disguise-the-browser.md): Birdbrain's only
   traffic is the Captures, which follow the Egress and pass the VPN warning. Birdbrain starts
   no external tool, so no process can bypass either.
+- [ADR-0038](../adr/0038-a-read-only-mcp-server-reads-a-case-from-a-separate-process.md): the
+  server reads Exhibits and their files, a committed report included.
 - [ADR-0039](../adr/0039-ai-analysis-is-an-opt-in-layer-over-a-model-free-base.md): the base
-  layer proposes Joints from Exhibit spans. This design proposes none.
+  layer proposes Joints from Exhibit spans. A committed report is an Exhibit it can read.
+- [ADR-0044](../adr/0044-case-search-indexes-are-rebuildable-caches-outside-the-manifest.md):
+  search turned down a Derived File per Exhibit for each extractor version, because every
+  reprocess would write entries. A corrected adapter here reads again only when the Operator
+  asks, for the same reason.
+- [ADR-0049](../adr/0049-the-live-store-is-encrypted-at-rest.md): covers pooled files,
+  Exhibits, and Derived Files once it is built.
+- [ADR-0059](../adr/0059-a-signed-entry-names-an-exhibit-only-by-a-confirmed-id.md): the
+  recorder is a new writer of signed entries and follows its first rule.
 - [ADR-0040](../adr/0040-a-link-capture-records-the-capture-it-came-from.md): not used. See the
   alternatives.
 
@@ -389,6 +467,19 @@ It reverses none.
 - **Preview alone, with nothing anchored,** the previous revision. It edits less of the
   evidence path and records nothing about what a tool reported. It wins only if tool reports
   should never be evidence.
+- **Anchor on request.** The Operator chooses when the entry is written. An Operator who never
+  asks leaves no record, which is what anchoring is for. It wins if automatic entries on
+  ordinary CSV files prove a nuisance.
+- **Require a commit before Capture.** Every Capture then has a recorded report. It forces
+  every report, scraped profile fields included, into exportable evidence before the Operator
+  can act.
+- **Withhold a report from analysis by default.** It keeps tool guesses out of every Joint. It
+  adds a rule for one kind of file where the engine's weak-support rule already applies.
+- **A CSV parser dependency.** Less code to own. It adds a dependency to a package on the
+  evidence path, for two formats.
+- **Record the tool's version as the Operator states it,** as ADR-0023 records a Drive file's
+  revision as a claim from Google. It adds a signed field nobody can check. It can be added
+  later without changing an entry already written.
 - **Adapters outside parties install,** as Maltego's Data Hub items are. It needs a sandbox and
   a rule for whose code a Case trusts. It wins once outside contributors ask and the
   bytes-in, records-out contract has held for several adapters.
@@ -401,42 +492,52 @@ It reverses none.
 
 ## Gates before implementation
 
-1. **A real fixture per adapter.** The maintainer runs each tool against an identifier they
-   own and replaces every value with a synthetic one. `holehe` can try password recovery at some
-   sites unless it is run with `--no-password-recovery`. Scan each fixture for secrets and
+1. **A real fixture per adapter.** The maintainer runs Maigret and Sherlock against a handle
+   they own and replaces every value with a synthetic one. Scan each fixture for secrets and
    personal data before its first push.
 2. **Limits.** Set the largest file and the most records the module reads from the fixtures'
    sizes. Until then the pool's 200 MB upload ceiling is the only limit.
-3. **A decision record.** Decisions 5 to 7 and 12 below extend ADR-0023 with its first
-   transform. They go into a decision record when the first pull request is queued.
+3. **The decision record.** ADR-0061 is proposed on this branch. The maintainer accepts it
+   before the first pull request is queued.
 4. **The maintainer calls the spec ready.** Only then is an issue filed for the first pull
    request.
 
 ## Decisions taken
 
-The maintainer made decisions 1 to 8 in a T3 Code design session on 2026-11-28. Decisions 9 to
-15 were taken by the agent under the repository's standing approvals, and each is open to
-veto.
+The maintainer made every decision below in a T3 Code design session on 2026-11-28, either by
+choosing it or by accepting the recommended answer. ADR-0061 holds the ones marked with its
+number.
 
 1. The maintainer alone decides, and the design is settled now with nothing queued.
-2. The first job is username enumeration.
+2. The first job is username enumeration, so the first adapters are Maigret's `ndjson` report
+   and Sherlock's CSV. A third adapter waits for a tool the maintainer names.
 3. The external tool's output file lives in the Staging Pool. The first draft's local run
    record is dropped.
-4. Running external tools from the app is cut from this spec.
+4. Running external tools from the app is cut from this spec (ADR-0061).
 5. The purpose is an interface that supports adapters for third-party tools, designed as
    modules. The maintainer turned down a recommendation to replace it with a change to the
    paste box.
-6. A tool report's records are anchored in the Manifest as a `transform:<name>` Derivation
-   once the file is an Exhibit.
+6. A tool report's records are anchored in the Manifest as a transform Derivation once the
+   file is an Exhibit, and Birdbrain writes it at commit without being asked (ADR-0061).
 7. Adapters live in this repository first, behind one entry point. A plugin surface is later
-   work.
+   work (ADR-0061).
 8. The rows get no glossary term. An earlier revision added *Lead* to `CONTEXT.md`, and the
    maintainer dropped it as confusing beside the Signals screen's Selectors and Tags.
-9. The first three adapters are Maigret's `ndjson` report, Sherlock's CSV, and `holehe`'s CSV.
-10. The Derivation is named `transform:<adapter id>`, and its tool version is the Birdbrain
-    build.
-11. The module is a package at `src/packages/tool-report/`.
-12. The Derivation is written at commit whenever exactly one adapter reads the file.
-13. Birdbrain never reads an identifier out of a file name.
-14. An empty file is refused.
-15. The three pull requests, the removal dates, and the acceptance thresholds above.
+9. The Derivation is named `transform:<adapter id>.v<version>` (ADR-0061).
+10. A corrected adapter adds a reading only when the Operator asks (ADR-0061).
+11. A committed report is an ordinary Exhibit for analysis (ADR-0061).
+12. In a Shared Case, only the committing installation anchors without being asked
+    (ADR-0061).
+13. The Operator can capture from an unanchored preview, and the tab says no record is kept.
+14. The list shows in one **Tool report** tab on the Data screen, and the result of the
+    commit names the adapter and the record count.
+15. The package parses CSV itself and adds no dependency.
+16. The tool's own version is not recorded (ADR-0061).
+17. The work is two pull requests.
+
+The agent took these under the repository's standing approvals, and each is open to veto:
+
+- The module is a package at `src/packages/tool-report/`.
+- Birdbrain never reads an identifier out of a file name.
+- An empty file is refused.
+- The removal dates and the acceptance thresholds above.

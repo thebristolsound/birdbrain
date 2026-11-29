@@ -1,0 +1,88 @@
+# Tool reports are read by adapters in the repository and anchored as transforms
+
+**Status:** Proposed
+
+**Date:** 2026-11-28
+
+This record states rulings the maintainer made in an interactive design session on 2026-11-28,
+while the [OSINT tool adapter design](../specs/2026-11-28-osint-tool-adapter-design.md) was
+tested against the decision records. The maintainer chose some directly and accepted the
+recommended answer on the rest; the design's "Decisions taken" says which. Nothing this record
+describes is built. It is the first use of the `transform:<name>` Derivation that
+[ADR-0023](0023-exhibits-are-the-unit-of-evidence.md) admits.
+
+## Context
+
+Investigators run OSINT tools such as Maigret and Sherlock outside Birdbrain. Each writes a
+report file in its own format. The Operator can pool that file and paste its addresses today,
+but nothing records what the tool reported, and a Capture queued from a pasted list has no tie
+to the report.
+
+The repository's Maltego research found that a Maltego Transform is a module with a declared
+input and output, and that Maltego documents no stored record of what produced a result.
+ADR-0023 answered the second finding in August: a transform's output is a Derived File with its
+own `derivation` Manifest Entry. No transform has used that entry.
+
+Three drafts of the design came before this record. The first kept reports in a store of their
+own. The second read one tool's file and anchored nothing. A review then recommended replacing
+the reader with a change to the paste box, and the maintainer turned that down: the purpose is
+an interface that supports adapters for third-party tools.
+
+## Decision
+
+1. **An adapter in this repository reads a tool report.** Adapters live in one package behind
+   one entry point. A caller passes a file's bytes and gets records or a refusal. The package
+   may not import Node's network, file, or process modules. Birdbrain loads no adapter at run
+   time and starts no tool.
+2. **A report is read whole or refused.** Exactly one adapter must read every line. A file
+   that fits none, fits more than one, or holds one bad line yields no records.
+3. **The records are anchored when the report becomes an Exhibit.** At commit, if one adapter
+   reads the file, Birdbrain writes the records as a Derived File and appends a `derivation`
+   entry, without being asked. A pooled report gets a preview that stores nothing, as
+   [ADR-0024](0024-a-staging-pool-outside-the-chain.md) requires.
+4. **The Derivation is named `transform:<adapter id>.v<version>`.** A corrected adapter can
+   add a reading of one Exhibit under its new version, and only when the Operator asks.
+   Birdbrain never sweeps a Case to re-read its reports.
+5. **The writer names the Exhibit by a confirmed id.** It follows
+   [ADR-0059](0059-a-signed-entry-names-an-exhibit-only-by-a-confirmed-id.md) and writes nothing
+   where it has none.
+6. **A committed report is an ordinary Exhibit.** Analysis may read it. The fitting Source
+   Class is "commercial or aggregator report," and the Operator sets it.
+7. **In a Shared Case, only the committing installation anchors without being asked.**
+   Birdbrain never reads a received Exhibit on its own. Any member may ask for the reading
+   once.
+8. **The tool's own version is not recorded.** The reports do not state it, and Birdbrain does
+   not ask the Operator for it. The entry's tool version is the Birdbrain build.
+
+## Considered options
+
+- **Adapters that outside parties install.** The published architecture page already says
+  Birdbrain runs no third-party code at run time, and that a plugin surface raises signing,
+  sandbox, and evidence questions to settle first. The package's bytes-in contract is shaped
+  so that surface can open later.
+- **Running the tool from the app,** as a Maltego Local Transform does. Nothing enforces the
+  Egress on a child process, so it needs its own design.
+- **A preview with nothing anchored.** It edits less of the evidence path and leaves no record
+  of what a tool reported.
+- **Anchoring on request.** An Operator who never asks leaves no record, which is what
+  anchoring is for.
+- **Withholding a report from analysis by default.** The investigation engine already marks a
+  Joint weak when it rests on commercial or unclassified support alone.
+- **Reading every report again when an adapter changes.**
+  [ADR-0044](0044-case-search-indexes-are-rebuildable-caches-outside-the-manifest.md) turned
+  down the same cost for search: every reprocess would write Manifest Entries.
+
+## Consequences
+
+- The work is evidence-affecting. The package and the writer join the blocking list of the
+  evidence-affecting paths assessment in the pull request that adds them.
+- A `derivation` entry is permanent. Removing the feature later leaves its entries in their
+  Cases, where they keep verifying.
+- Committing a report widens who can read it. It can ship in an Evidence Package, it syncs to
+  every member of a Shared Case, and the read-only MCP server exposes it. A pooled report
+  stays on one machine.
+- An adapter's defect cannot be corrected in place. The first reading stays in the chain
+  beside the corrected one.
+- `CONTEXT.md` gains no term. When the work ships, the Derived File entry's examples gain a
+  tool report's records, and the architecture page names the package among its extension
+  points.

@@ -24,7 +24,7 @@ pushes it into `bytes`, which lives until `planCapture` returns. `planCapture` t
 page, for the title (line 249), and the text, for `textContent` (line 250). At the caps in
 `src/shared/constants.ts` (`MAX_MHTML_SIZE` 200 MiB, `MAX_SCREENSHOT_SIZE` 100 MiB,
 `MAX_PDF_SIZE` 100 MiB, and the Transaction Record budget `TRANSACTION_RECORD_TOTAL_BYTES` of
-50 MB), one received Capture holds about 450 MB in the main process.
+50 MB), the apply step holds about 450 MB of one received Capture in the main process.
 
 Verification hashes the Transaction Record and the PDF as they stream: `verifySidecars` calls
 `store.hashArtifact` for both (`src/main/services/captureLifecycle.ts:862-863`), and its comment
@@ -45,9 +45,10 @@ The screenshot streams too. The row records only its path (`screenshotPath: png?
 screenshot whole (`streamed: false`, `captureLifecycle.ts:847`); this change leaves verification
 alone.
 
-After the change, a received Capture holds its page and its text whole, plus one read-stream
-chunk at a time for each streamed file (64 KiB, the `fs.ReadStream` default). At the caps that
-is about 200 MiB plus the text, down from about 450 MB.
+After the change, the apply step holds a received Capture's page and text whole, plus one
+read-stream chunk at a time for each streamed file (64 KiB, the `fs.ReadStream` default). At the
+caps that is about 200 MiB plus the text, down from about 450 MB. The file step before it still
+holds each arriving file whole once, as the section on what is out of scope says.
 
 The helpers checked before choosing:
 
@@ -248,13 +249,15 @@ A heap measurement in a test would be noisy, so the tests show the mechanism ins
   `vi.fn` (the pattern at `tests/main/services/mhtmlParts.test.ts:20-23`). The test asserts that
   during the pull `readFile` is called with the page and text paths and never with the
   screenshot, record, or PDF paths.
-- **Streamed hash:** `vi.spyOn(defaultCaptureStore, 'hashArtifact')` (the pattern at
-  `tests/main/services/export.test.ts:4952`) shows it was called once for each of `png`,
+- **Streamed hash:** `vi.spyOn(defaultCaptureStore, 'hashArtifact')` (the pattern of the
+  `readArtifact` spy in `tests/main/services/export.test.ts`, at line 5038 on this branch since
+  main was merged in) shows it was called once for each of `png`,
   `warc.gz`, and `pdf` for the Capture. The assertion runs before `verifyCapture`, which calls
   `hashArtifact` too.
 
-Together these show that nothing reads those three files whole on this path; `hashArtifact`
-holds one chunk at a time by construction. Peak memory itself is not measured.
+Together these show that this path no longer reads those three files with `readFile` and hashes
+them through `hashArtifact`, which holds one chunk at a time by construction. They would not catch
+a whole read made some other way, such as `readFileSync`. Peak memory itself is not measured.
 
 ## Test shape
 
@@ -278,10 +281,13 @@ All in `tests/main/services/sharing/receivedEvidence.test.ts`, under one new `de
    not called on this path. Its expectation follows decision 2. A second Capture in the same pull
    lands while the first waits, so a `null` that threw would fail the test (finding F9 of the
    fleet's first review).
-4. **Names the first wrong file in order.** Added for finding F8 of the same review. A wrong
-   screenshot, text, and PDF sit on B around a genuine Transaction Record; each pull names the
-   first wrong one, page, screenshot, text, record, PDF, until the row lands. Checking the
-   streamed files after the whole-read ones would name the text first and fail it.
+4. **Names the first wrong file in order.** Added for finding F8 of the same review, and
+   widened to all five files for findings F3 and F6 of the
+   [second review](https://github.com/thebristolsound/birdbrain/pull/2294#issuecomment-7250123629).
+   A wrong copy of every file sits on B; each pull names the first wrong one, page, screenshot,
+   text, record, PDF, and the test then puts the genuine file back, until the row lands. Any
+   change to that order fails it, such as checking the streamed files after the whole-read
+   ones.
 
 The existing `mismatch` helper in the `:382` test and the receiver-written step of `:335` are
 tightened to assert the whole detail, `found ${sha(<written bytes>)}` included, so the reported

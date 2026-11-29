@@ -676,12 +676,14 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     const picks: Array<[string, string]> = [
       [executable('chromium-wrapper', Buffer.from('#!/bin/sh\nexec chromium "$@"\n')), 'script'],
       [join(userDataPath, 'apps', 'missing', 'chromium'), 'not runnable'],
-      [executable('firefox'), 'unrecognized']
+      [executable('firefox'), 'unrecognized'],
+      [executable('msedge'), 'unsupported']
     ]
     const codes: Record<string, string> = {
       script: 'EXECUTABLE_IS_SCRIPT',
       'not runnable': 'EXECUTABLE_NOT_RUNNABLE',
-      unrecognized: 'EXECUTABLE_UNRECOGNIZED'
+      unrecognized: 'EXECUTABLE_UNRECOGNIZED',
+      unsupported: 'EXECUTABLE_UNSUPPORTED'
     }
     for (const [path, kind] of picks) {
       showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [path] })
@@ -690,6 +692,23 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       expect(res.error).toContain(path)
     }
     expect(settings.getSettings().launchedBrowserExecutable).toBe(chosenPath)
+  })
+
+  it('shows why a saved Microsoft Edge choice is not listed, and nothing for another', async () => {
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBeNull()
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBeNull()
+
+    const edgePath = executable('msedge')
+    settings.setLaunchedBrowserExecutable(edgePath)
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBe(
+      `${edgePath} is Microsoft Edge, which Birdbrain does not support yet. ` +
+        'It runs Google Chrome, Brave and Chromium.'
+    )
+    const listed = expectOk<LaunchedBrowserOption[]>(
+      await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LIST)
+    )
+    expect(listed.map(({ executablePath }) => executablePath)).not.toContain(edgePath)
   })
 
   it('launches a listed browser and returns the status the service reports', async () => {

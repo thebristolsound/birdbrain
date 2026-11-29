@@ -5,6 +5,7 @@ import { Button, SectionLabel } from '@renderer/components/ui'
 import { queryKeys } from '@renderer/lib/api/keys'
 import {
   chooseBrowserExecutable,
+  chosenBrowserRefusalQueryOptions,
   launchedBrowsersQueryOptions
 } from '@renderer/lib/api/launchedBrowser'
 import { InfoTip } from '@renderer/components/launchedBrowser/InfoTip'
@@ -26,13 +27,21 @@ export function FoundBrowsers() {
   const { data: browsers, isError } = useQuery(launchedBrowsersQueryOptions)
   const [choosing, setChoosing] = useState(false)
   const [refusal, setRefusal] = useState('')
+  const { data: savedRefusal } = useQuery(chosenBrowserRefusalQueryOptions)
+  // A refused pick leaves the saved choice in place, so its refusal shows over the saved one.
+  const shownRefusal = refusal || savedRefusal
 
   async function choose() {
     setChoosing(true)
     try {
       const chosen = await chooseBrowserExecutable()
       setRefusal('')
-      if (chosen) await queryClient.invalidateQueries({ queryKey: queryKeys.launchedBrowsers })
+      if (chosen) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: queryKeys.launchedBrowsers }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.chosenBrowserRefusal })
+        ])
+      }
     } catch (error) {
       setRefusal((error as Error).message)
     } finally {
@@ -73,9 +82,9 @@ export function FoundBrowsers() {
         <span className="text-[11px] text-text-muted">For a browser not listed here.</span>
         <InfoTip text="Birdbrain does not look for a browser installed through Snap or Flatpak." />
       </div>
-      {refusal && (
+      {shownRefusal && (
         <p role="alert" className="mt-1 text-[11px] text-danger-fg">
-          {refusal}
+          {shownRefusal}
         </p>
       )}
     </section>

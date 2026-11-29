@@ -626,39 +626,36 @@ describe('received evidence (#1811)', () => {
       const source = recordSource(CASE_ID, A)
 
       await activate(B)
-      const { png, text, record, pdf } = pathsOf(capture.captureId)
+      const { page, png, text, record, pdf } = pathsOf(capture.captureId)
       // Every file but the record lands, so no row is written yet.
       const genuineRecord = source.files.get(record.rel)!
       source.files.delete(record.rel)
       expect((await pull(CASE_ID, source)).capturesApplied).toBe(0)
 
-      // Wrong files already at their paths are never fetched again: a streamed one before the
-      // text, the text, which is read whole, and a streamed one after the genuine record.
-      const wrong = {
-        png: 'a screenshot written here, not by the author',
-        txt: 'a text written here, not by the author',
-        pdf: 'a PDF written here, not by the author'
-      }
-      writeFileSync(png.abs, wrong.png)
-      writeFileSync(text.abs, wrong.txt)
-      writeFileSync(pdf.abs, wrong.pdf)
-      source.files.set(record.rel, genuineRecord)
-      const refused = async (rel: string, hash: string | undefined, written: string) =>
+      // A wrong copy of every file, the record included, written here: a file already at its
+      // path is never fetched again. The page and the text are read whole, the screenshot, the
+      // record and the PDF are streamed, and each pull names only the first wrong one.
+      const order = [
+        { file: page, hash: capture.contentHash, genuine: source.files.get(page.rel)! },
+        { file: png, hash: capture.screenshotHash, genuine: source.files.get(png.rel)! },
+        { file: text, hash: capture.textHash, genuine: source.files.get(text.rel)! },
+        { file: record, hash: capture.transactionRecordHash, genuine: genuineRecord },
+        { file: pdf, hash: capture.pdfHash, genuine: source.files.get(pdf.rel)! }
+      ]
+      const wrongOf = ({ rel }: { rel: string }) => `${rel} written here, not by the author`
+      for (const { file } of order) writeFileSync(file.abs, wrongOf(file))
+      for (const { file, hash, genuine } of order) {
         expect((await pull(CASE_ID, source)).errors).toEqual([
           expect.objectContaining({
             kind: 'hash-mismatch',
             installationId: A.installationId,
-            detail: `${rel}: expected ${hash}, found ${sha(written)}`
+            detail: `${file.rel}: expected ${hash}, found ${sha(wrongOf(file))}`
           })
         ])
-      await refused(png.rel, capture.screenshotHash, wrong.png)
-      writeFileSync(png.abs, source.files.get(png.rel)!)
-      await refused(text.rel, capture.textHash, wrong.txt)
-      writeFileSync(text.abs, source.files.get(text.rel)!)
-      await refused(pdf.rel, capture.pdfHash, wrong.pdf)
-      expect(getCapture(capture.captureId)).toBeUndefined()
+        expect(getCapture(capture.captureId)).toBeUndefined()
+        writeFileSync(file.abs, genuine)
+      }
 
-      writeFileSync(pdf.abs, source.files.get(pdf.rel)!)
       const landed = await pull(CASE_ID, source)
       expect(landed.errors).toEqual([])
       expect(landed.capturesApplied).toBe(1)

@@ -34,14 +34,15 @@ an interface that supports adapters for third-party tools.
 
 1. **An adapter in this repository reads a tool report.** Adapters live in one package behind
    one entry point. A caller passes a file's bytes and gets records or a refusal. The package
-   may not import Node's network, file, or process modules. Birdbrain loads no adapter at run
-   time and starts no tool.
+   may not import Node's network, file, or process modules, or call the global network functions.
+   Birdbrain loads no adapter at run time and starts no tool.
 2. **A report is read whole or refused.** Exactly one adapter must read every line. A file
    that fits none, fits more than one, or holds one bad line yields no records.
 3. **The records are anchored when the report becomes an Exhibit.** At commit, if one adapter
    reads the file, Birdbrain writes the records as a Derived File and appends a `derivation`
-   entry, without being asked. A pooled report gets a preview that stores nothing, as
-   [ADR-0024](0024-a-staging-pool-outside-the-chain.md) requires.
+   entry, without being asked. A pooled report gets a preview that stores nothing.
+   [ADR-0024](0024-a-staging-pool-outside-the-chain.md) would allow a pooled Derived File, and
+   this design does not use one.
 4. **The Derivation is named `transform:<adapter id>.v<version>`.** A corrected adapter can
    add a reading of one Exhibit under its new version, and only when the Operator asks.
    Birdbrain never sweeps a Case to re-read its reports.
@@ -51,8 +52,10 @@ an interface that supports adapters for third-party tools.
 6. **A committed report is an ordinary Exhibit.** Analysis may read it. The fitting Source
    Class is "commercial or aggregator report," and the Operator sets it.
 7. **In a Shared Case, only the committing installation anchors without being asked.**
-   Birdbrain never reads a received Exhibit on its own. Any member may ask for the reading
-   once.
+   Birdbrain never reads a received Exhibit on its own. A member may ask for a reading of a
+   received Exhibit, and each installation anchors a given reading at most once. A reading a
+   member asks for stays on that member's installation, because sync accepts a received
+   `derivation` entry only from the installation that authored the Exhibit.
 8. **The tool's own version is not recorded.** The reports do not state it, and Birdbrain does
    not ask the Operator for it. The entry's tool version is the Birdbrain build.
 
@@ -68,8 +71,10 @@ an interface that supports adapters for third-party tools.
   of what a tool reported.
 - **Anchoring on request.** An Operator who never asks leaves no record, which is what
   anchoring is for.
-- **Withholding a report from analysis by default.** The investigation engine already marks a
-  Joint weak when it rests on commercial or unclassified support alone.
+- **Withholding a report from analysis by default.** The
+  [investigation engine design](../specs/2026-10-02-case-investigation-engine-design.md) marks
+  a Joint weak when it rests on commercial or unclassified support alone. No code applies
+  that rule yet.
 - **Reading every report again when an adapter changes.**
   [ADR-0044](0044-case-search-indexes-are-rebuildable-caches-outside-the-manifest.md) turned
   down the same cost for search: every reprocess would write Manifest Entries.
@@ -82,7 +87,9 @@ an interface that supports adapters for third-party tools.
   Cases, where they keep verifying.
 - Committing a report widens who can read it. It can ship in an Evidence Package, it syncs to
   every member of a Shared Case, and the read-only MCP server exposes it. A pooled report
-  stays on one machine.
+  travels only in a Case Archive and, by opt-in, in a Working Copy.
+- In a Shared Case, two members can each hold a reading of one received report, in their own
+  chains.
 - An adapter's defect cannot be corrected in place. The first reading stays in the chain
   beside the corrected one.
 - `CONTEXT.md` gains no term. When the work ships, the Derived File entry's examples gain a

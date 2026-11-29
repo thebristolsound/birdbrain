@@ -4,10 +4,11 @@
 [#2299](https://github.com/thebristolsound/birdbrain/issues/2299) tracks the first pull request
 and records the decisions.
 
-**Revised:** 2026-11-28, six times in one design session. The fourth revision added the
-answers from a second review against the decision records. The fifth checked both formats
-against files the tools wrote and added those files as fixtures. This one records the
-maintainer's acceptance. The durable decisions are in
+**Revised:** 2026-11-28, seven times. The fourth revision added the answers from a second
+review against the decision records. The fifth checked both formats against files the tools
+wrote and added those files as fixtures. The sixth recorded the maintainer's acceptance. This
+one answers the review of #2300, and "Changed after the review" lists what it changed. The
+durable decisions are in
 [ADR-0061](../adr/0061-tool-reports-are-read-by-adapters-and-anchored-as-transforms.md), which is
 accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
 
@@ -127,14 +128,18 @@ identifier kinds use the names the
 identifiers.
 
 The package takes bytes and returns data. A rule in `.dependency-cruiser.cjs`, added with the
-package, forbids its files from importing Node's network, file, and process modules. That
-keeps an adapter a function, which is also what a later plugin surface would need.
+package, forbids its files from importing Node's network, file, and process modules. An
+import rule cannot stop a global function, so a `no-restricted-globals` rule in `eslint.config.js`,
+also added with the package, forbids its files `fetch`, `XMLHttpRequest`, `WebSocket`,
+`EventSource`, and `process`. Together they keep an adapter a function, which is also what a
+later plugin surface would need.
 
 The package parses CSV itself, with a strict parser that refuses anything outside the CSV
 standard. Both tools end every CSV row with a carriage return and a line feed, which is the
 row ending the standard names, and the parser accepts a bare line feed as well.
 The package refuses a file over 32 MB or with more than 25,000 records. The gates section
-says where those numbers come from.
+says where those numbers come from. The package exports the size limit, so a caller checks a
+file's size before it reads the file into memory.
 `package.json` holds no CSV parser today, and this design adds no dependency.
 
 ### What a record is
@@ -158,8 +163,10 @@ captured.
 Any other file is refused, including Maigret's `simple` JSON report and Maigret's CSV report,
 whose header differs from Sherlock's in its last column. A line that lacks a field its adapter
 needs refuses the whole file, so a changed format fails loudly and never yields a shorter
-list. An empty file is refused with its own message, because no adapter can tell which tool
-wrote it.
+list. The same holds for a Sherlock row whose `exists` value is not one of the five statuses
+Sherlock writes: it refuses the whole file, so a renamed status never yields an empty list.
+An empty file is refused with its own message, because no adapter can tell which tool wrote
+it.
 
 A third adapter waits for a tool the maintainer names. `holehe` showed what the record must
 allow, and it is not built: its repository was last pushed on 2024-09-10.
@@ -172,20 +179,25 @@ the bytes to the module. The tab lists the records, shows the adapter that read 
 marks each address the Case already holds, using `resolveCaptureForUrl()` in
 `src/shared/urlCanonicalize.ts`.
 
-The preview stores nothing. It follows
-[ADR-0024](../adr/0024-a-staging-pool-outside-the-chain.md): pooled content is shown in the
-pool's view alone and nothing is recorded for it. The tab labels the list "not anchored."
+The preview stores nothing, and that is this design's choice.
+[ADR-0024](../adr/0024-a-staging-pool-outside-the-chain.md) lets a Derivation run on a pooled
+file and keeps Selector matches and Extracted Data off pooled content until commit. Nothing
+here needs a stored list before commit, so the preview reads the file each time it opens.
+The tab labels the list "not anchored."
 
 The Operator can capture from a preview. The tab says that a Capture queued from a preview
 carries no record of the report, and that committing the file keeps one.
 
 The pool exports no function that reads a pooled file today, so this step adds one read-only
-export to `staging.ts` that returns the bytes after the hash check.
+export to `staging.ts`. It compares the file's size with the package's limit and refuses a
+larger file unread. It then reads the file once, hashes the bytes it read, and returns those
+same bytes only if the hash equals the one recorded on arrival.
 
 ### Committing the file anchors its records
 
 The Operator commits the file through the existing commit, which writes its `exhibit` entry.
-Birdbrain then reads the committed bytes through the module. If one adapter reads them, the
+Birdbrain then reads the committed bytes through the module, unless the file is over the
+package's size limit, in which case it is not read. If one adapter reads the bytes, the
 recorder does two things without being asked:
 
 - It writes the records as a Derived File beside the Exhibit, in the form `encodeRecords()`
@@ -205,8 +217,9 @@ These limits apply:
 - **A failed recording does not undo the commit.** The Operator is told why, and the Exhibit
   offers the action **Read as tool report**. An attachment Exhibit committed before this
   feature offers the same action.
-- **One Derivation per Exhibit, adapter, and adapter version.** A second read writes nothing
-  (`hasDerivation()` in `derivedFileRepo.ts`).
+- **One Derivation per Exhibit, adapter, and adapter version, on one installation.** A second
+  read writes nothing (`hasDerivation()` in `derivedFileRepo.ts`). That check reads the local
+  table, so it does not see a reading another member of a Shared Case made.
 - **A corrected adapter can add a reading.** When an adapter's version rises, the Operator can
   ask for a new reading of one Exhibit. Birdbrain never sweeps a Case to re-read its reports.
   The tab shows the newest reading and says an earlier one exists.
@@ -236,7 +249,9 @@ a Capture's address against the Derived File, and the chain shows the report cam
 
 ### What committing a report exposes
 
-A pooled report stays on one machine. A committed report does not:
+A pooled report never enters an Evidence Package and does not sync to the members of a Shared
+Case. It does travel in a Case Archive and, by opt-in, in a Working Copy, as ADR-0024 states.
+A committed report reaches further:
 
 - **Exports.** An Evidence Package encloses a non-Capture Exhibit and its Derived Files
   (`src/packages/evidence-package-contents/`). The whole report, scraped profile fields
@@ -245,9 +260,13 @@ A pooled report stays on one machine. A committed report does not:
   record list holds none of that. The report file holds all of it.
 - **Shared Cases.** Exhibits, `derivation` entries, and Derived Files sync to every member
   (`src/main/services/sharing/receivedEvidence.ts`). Only the installation that commits the
-  file anchors its records without being asked. Birdbrain never reads a received Exhibit on
-  its own. Any member can use **Read as tool report** on one, and the check for an existing
-  Derivation stops a second entry.
+  file anchors its records without being asked, and that reading reaches every member.
+  Birdbrain never reads a received Exhibit on its own. A member can use **Read as tool
+  report** on a received Exhibit, and that reading stays on the member's installation: sync
+  accepts a received `derivation` entry only from the installation that authored the Exhibit
+  (`planDerivation()` in the same file). Two members can therefore each hold a reading of one
+  received report, in their own chains. This design accepts that and leaves the sync code
+  unchanged.
 - **The MCP server.** The read-only server exposes Exhibits and their stored files
   ([ADR-0038](../adr/0038-a-read-only-mcp-server-reads-a-case-from-a-separate-process.md)), so a
   committed report can be read there.
@@ -315,15 +334,15 @@ get past it.
 
 | Guarantee | What refuses | Counterexample the tests try |
 | --- | --- | --- |
-| Reading a report makes no network request and opens no file | The package takes bytes, and the dependency rule forbids it Node's network, file, and process modules | Add such an import to an adapter; `pnpm lint:boundaries` fails |
+| Reading a report makes no network request and opens no file | The package takes bytes. The dependency rule forbids it Node's network, file, and process modules, and the lint rule forbids it the global network functions and `process` | Add such an import to an adapter and `pnpm lint:boundaries` fails; call `fetch` in an adapter and `pnpm lint` fails |
 | An address reaches the network only through the background Capture queue | The tab's one outbound action is the `enqueue` hook. It renders an address as text, and it does not reuse the Links tab's menu, which offers a Wayback lookup | Addresses `file:///etc/passwd`, `javascript:alert(1)`, and `http://127.0.0.1:19845/`; assert no Wayback channel is called |
 | A refused address is never fetched | `validateUrl()` in `src/main/services/recapture.ts` admits `http` and `https` alone and asks `refusedAddressClass()` in `src/main/services/localAddressPolicy.ts`. `screenBackground` in `src/main/services/captureLifecycle.ts` applies the Case's exclusion policy as a job is queued, as it starts, and on the address the render ends on | The three addresses above, and one the Case's exclusion policy names |
 | Text from a report is never run or rendered as markup | The tab renders every field as text | A site name holding an HTML tag |
-| A report is read whole or refused | One bad line refuses the file, and the CSV parser refuses a row outside the standard | A line missing its address field; a CSV row with an unclosed quote |
+| A report is read whole or refused | One bad line refuses the file, the CSV parser refuses a row outside the standard, and a file two adapters can read is refused | A line missing its address field; a CSV row with an unclosed quote; a Sherlock row with an unknown `exists` value; a second adapter that reads the same file |
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
-| A pooled file is read only if its bytes still match | The new read function in `staging.ts` re-hashes before it returns bytes | Change one byte of a pooled file |
+| A pooled file is read only if its bytes still match | The new read function in `staging.ts` hashes the bytes it read and returns those same bytes | Change one byte of a pooled file |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
-| A reading is anchored once | `hasDerivation()` is checked before the entry is appended | Read the same Exhibit twice; one entry exists |
+| A reading is anchored once on an installation | `hasDerivation()` is checked before the entry is appended. It reads the local table and does not see another member's reading | Read the same Exhibit twice; one entry exists |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
 | A received Exhibit is never read on its own | Only the commit path calls the recorder without an Operator action | Receive a committed report from another member; no entry is appended |
 
@@ -412,10 +431,13 @@ the machine.
   rows.
 - **Recognition.** Each fixture is read by exactly one adapter. The fixtures of Maigret's
   `simple` report and Maigret's CSV report are refused as unknown.
+- **Ambiguity.** With a second test adapter that also reads the Sherlock fixture, the module
+  refuses the file. Whoever builds the package chooses how the test supplies that adapter,
+  within the rule that a package's tests reach it through its entry points alone.
 - **Refusals.** An empty file, an unknown format, a line missing a field, a CSV row outside
-  the standard, a file over either limit, changed pooled bytes, a pooled row whose file is
-  gone, and a changed Derived File. Each refuses with a distinct message and returns no
-  records.
+  the standard, a Sherlock row with an unknown `exists` value, a file over either limit,
+  changed pooled bytes, a pooled row whose file is gone, and a changed Derived File. Each
+  refuses with a distinct message and returns no records.
 - **Absent fields.** A stored list holding one record with no address and no identifier
   decodes, shows in the tab, and offers no Capture for that record.
 - **Hostile content.** The counterexamples in the guarantees table. None causes a network
@@ -429,6 +451,8 @@ the machine.
 - **Confirmed id.** The recorder writes nothing for an Exhibit whose id no chain holds, and
   the refusal names the cause.
 - **Shared Case.** A member who receives a committed report appends no entry on receipt.
+  When that member asks for a reading, exactly one entry is appended to the member's own
+  chain, and a second ask appends none.
 - **Verification.** An Evidence Package exported from that Case passes the existing verifier,
   and a package exported by the previous release still passes.
 - **Hand check.** The maintainer runs each tool against a handle they own, uploads the file,
@@ -591,9 +615,32 @@ them where a reviewer can read them.
 19. The package refuses a file over 32 MB or with more than 25,000 records.
 20. ADR-0061 is accepted, and the spec is ready for an issue.
 
-The agent took these under the repository's standing approvals, and each is open to veto:
+The agent proposed the four choices below. The first is a placement, which the repository's
+standing approvals cover. The other three are product choices, which those approvals do not
+cover. All four were in the spec when the maintainer called it ready, #2299 lists them, and
+each stays open to veto:
 
 - The module is a package at `src/packages/tool-report/`.
 - Birdbrain never reads an identifier out of a file name.
 - An empty file is refused.
-- The removal date and the acceptance thresholds above.
+- The 60-day removal condition and the acceptance thresholds above.
+
+### Changed after the review
+
+The review of #2300 found defects in the accepted text. The agent made the changes below in
+answer, and the maintainer has not ruled on them:
+
+- **A member's reading of a received Exhibit stays on that member's installation.** The
+  accepted text said the check for an existing Derivation stops a second entry across a
+  Shared Case. The sync code drops such an entry, so the check holds for one installation.
+  The other answer is to change the sync code in the second pull request.
+- **A lint rule forbids the package the global network functions.** The import rule alone
+  cannot stop a call to `fetch`.
+- **A Sherlock row with an unknown `exists` value refuses the file.**
+- **A caller checks a file's size before reading it, and the pool's read function hashes the
+  bytes it returns.**
+- **An acceptance check covers a file that two adapters can read.**
+
+The same revision corrected four statements of fact. A pooled report travels in a Case
+Archive. ADR-0024 does not require a preview to store nothing. The rule that marks a Joint
+weak is in the engine's design and not yet in code. #2299 now lists all 20 decisions.

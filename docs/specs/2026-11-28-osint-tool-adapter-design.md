@@ -228,6 +228,10 @@ captured.
 | `maigret-ndjson` | Maigret, `--json ndjson` | handle | The first line is a JSON object with a `sitename` field | `sitename`, `username`, and `url_user` | Every line |
 | `sherlock-csv` | Sherlock, `--csv` | handle | The first row is the header `username,name,url_main,url_user,exists,http_status,response_time_s` | Seven fields, and a known status in `exists` | Rows whose `exists` column reads `Claimed` |
 
+Maigret maps `sitename` to `site`, `url_user` to `address`, and `username` to `identifier`.
+Sherlock maps `name` to `site`, `url_user` to `address`, and `username` to `identifier`.
+Neither adapter uses `url_main` as the reported address: it is the site's home page.
+
 Claiming a file and reading it are separate steps. Once the first line claims Maigret's
 format, a bad record is refused as `invalid-record` at its physical source line. A first
 line that cannot be parsed as JSON or lacks `sitename` does not claim the format and returns
@@ -326,6 +330,9 @@ If one adapter reads the matching bytes, the recorder does two things without be
   an absent parameters field identifies older entries.
 
 The `STAGING_COMMIT` handler in `src/main/ipcHandlers.ts` first awaits `commitStagedFiles()`.
+The visibility of an automatic size skip is an open product question: show an informational
+notice, or log the skip quietly. The diagnostic-only rule below is the agent's proposal,
+not part of the maintainer's recorded rulings. It awaits that choice before implementation.
 Automatic report inspection considers successfully committed `attachment` Exhibits only.
 It skips `document` and `image` kinds without a report read or report-chain check. For an
 attachment, it first resolves the parent entry from the verified chain. An absent or invalid
@@ -384,6 +391,17 @@ These limits apply:
   A signed entry with a missing database row remains a prior reading. If its output bytes
   match its signed hash, the recorder restores the row against that entry without appending
   another. Missing or changed output refuses recovery and preserves the entry and bytes.
+- **Orphan cleanup preserves signed outputs without database rows.** The second pull request
+  changes `findOrphans()` and `cleanOrphans()` in `src/main/services/db/dbAdmin.ts`.
+  Discovery must protect resolved in-Case output paths named by verified Derivation entries,
+  even when no Derived File row exists. Cleanup must recheck current chain and database
+  references before unlinking, because its report comes back from the renderer and may be
+  stale or edited. It uses the recorder's verified path resolution, including import mappings.
+  An unreadable or invalid chain, or an unresolved output mapping, refuses file cleanup in
+  that Case with the cause; an absent protection list is never permission to delete.
+  Serialize this check and deletion with the recorder through `withManifestSlot()`, so cleanup
+  cannot delete an output while recording holds the slot across its write and append.
+  Existing Shared Case exclusions remain. A genuinely unreferenced file can still be removed.
 - **A kill before append leaves a recoverable output.** Under the same slot, verify the
   chains and check all Exhibit and Derived File references before reusing an occupied path.
   If no signed entry or database row references the reading's reserved path, a file there
@@ -542,11 +560,12 @@ get past it.
 | A pooled file is read only if its bytes still match | The new read function in `staging.ts` invokes the injected bounded I/O operation once and hashes its returned buffer | Changed bytes refuse; for an unchanged file one operation invocation supplies the buffer used for hashing and parsing, even if the operation makes several handle reads |
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
 | A known oversized file is not read, and growth cannot cause unbounded memory use | One injected I/O operation checks the opened handle's size and bounds input to limit plus one byte | A known oversized file causes zero byte reads; a growing file returns size-limit within the allocation bound |
-| Changed committed bytes never become a quiet size skip | Automatic skips use the verified entry's signed size; handle-size mismatch and excess read bytes within that signed limit are inspection failures | Grow or replace a within-limit report beyond the limit, or edit the database size; the commit result shows the inspection-failure notice with no derived output |
+| Changed committed bytes never become a quiet size skip | Automatic skips use the verified entry's signed size; handle-size mismatch and excess read bytes within that signed limit are inspection failures | Grow or replace a within-limit report beyond the limit, also with the database size edited to match; the commit result shows the inspection-failure notice with no derived output. Editing only the database size over unchanged matching bytes does not block the reading |
 | A reading comes from the bytes its parent entry names | The recorder resolves the parent from the verified chain and hashes the same buffer the module parses | Edit the committed file, or edit the database mirror's hash to match substituted bytes; the recorder refuses both |
 | A corrected adapter preserves earlier readings | Output names hash `parentChainInstallationId`, the confirmed signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
 | A reading is anchored once | Chain and database checks run inside `withManifestSlot()`, and recovery reuses a signed entry | Sequential and concurrent reads, and a signed entry with a lost database row, each leave one entry |
+| Orphan cleanup preserves a signed reading's output | Discovery and deletion protect verified output paths even without a row; deletion rechecks under the recorder's slot | A post-append crash leaves a signed output with no row; discovery excludes it and an edited or stale cleanup report cannot delete it; recovery and export still succeed |
 | A failed reading preserves another commit's entry | Output I/O precedes append, and the append callback inserts the row synchronously | The callback returns no Promise on success and throws synchronously on insert failure; an asynchronous replacement fails the check |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
 | Only an Exhibit's author anchors a reading of it | Only the commit path calls the recorder without an Operator action, and the recorder refuses an Exhibit another installation authored | Receive a committed report from another member, then ask the recorder to read it; no entry is appended |
@@ -563,6 +582,8 @@ need the maintainer's approving review.
   report** tab is added in `src/renderer/components/dashboard/cases/DataExplorer.tsx` and
   `src/renderer/components/data/**`. The assessment lists both at blocking tier, because they
   decide what the Data screen says about anchoring.
+  In the second pull request, `src/main/services/db/dbAdmin.ts` protects signed Derivation
+  outputs during orphan discovery and cleanup, including outputs whose database row is missing.
 - **Files that join the blocking list.** The package and the recorder decide the bytes a
   `derivation` entry anchors, so the
   [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md) lists
@@ -572,7 +593,9 @@ need the maintainer's approving review.
   extends `StagingCommitOutcome` so successful commits can carry report metadata or a reading
   failure notice without changing their committed status.
 - **Files it calls and does not edit.** `manifest.ts`, `recapture.ts`, `captureLifecycle.ts`,
-  `localAddressPolicy.ts`, `urlCanonicalize.ts`, `receivedEvidence.ts`, and `operatorName.ts`.
+  `localAddressPolicy.ts`, `urlCanonicalize.ts`, `receivedEvidence.ts`, `operatorName.ts`,
+  `db/derivedFileRepo.ts`, and `installationId.ts`. The last two are blocking-tier dependencies
+  under the evidence-affecting paths assessment.
 - **Reference only.** The private, Capture-specific helpers in `exhibitBackfill.ts` explain
   existing checks. The new recorder implements the Exhibit reader and prior-output lookup.
 - **Package compatibility.** Entry shapes stay compatible with the existing verifier. The
@@ -642,6 +665,19 @@ the machine.
   Line numbers start at 1 and include the CSV header. The Maigret fixture maps Forum, Code,
   and Photos to lines 1, 2, and 3. Both Sherlock fixtures map Forum, Photos, and Code to
   lines 2, 3, and 4. Sherlock's `--print-all` fixture yields three records from five rows.
+  Pin these literal expected records rather than deriving their addresses with the adapter's
+  mapping. Every row below has `identifier: 'fixture_handle_01'`. In particular, substituting
+  any site's `url_main` for `url_user` must fail the test.
+
+  | Adapter fixture | `site` | `address` | `line` |
+  | --- | --- | --- | --- |
+  | Maigret | `ExampleForum` | `https://forum.example/members/fixture_handle_01` | 1 |
+  | Maigret | `ExampleCode` | `https://code.example/fixture_handle_01` | 2 |
+  | Maigret | `ExamplePhotos` | `https://photos.example/u/fixture_handle_01` | 3 |
+  | Both Sherlock fixtures | `ExampleForum` | `https://forum.example/members/fixture_handle_01` | 2 |
+  | Both Sherlock fixtures | `ExamplePhotos` | `https://photos.example/u/fixture_handle_01` | 3 |
+  | Both Sherlock fixtures | `ExampleCode` | `https://code.example/fixture_handle_01` | 4 |
+
   A test input with an `Available` row between kept rows preserves the resulting gaps in
   source line numbers.
   The package tests pin each fixture's stored-byte SHA-256. A repository integration test
@@ -726,6 +762,15 @@ the machine.
   or row, as after a kill before append. Each retry produces one reading and its expected
   bytes. Seed another output's reference to that path and require refusal with its bytes
   unchanged. A signed prior output with changed bytes still refuses.
+- **Orphan cleanup and recovery.** Seed a valid signed reading and its file without a
+  `derived_files` row, as after a kill between append and insert. `findOrphans()` must not list
+  that file. Pass it to `cleanOrphans()` anyway in an edited or stale report; the bytes remain.
+  Recover the row and export an Evidence Package through the normal path; verification passes.
+  Also scan an unreferenced reserved path, let recording acquire the slot and pause during
+  output I/O, then start cleanup from that report. Cleanup must wait for the recorder's slot;
+  after recording appends, it rechecks and leaves the now-signed file alone. Invalid chains
+  and unresolved imported paths refuse file cleanup with a cause, never a successful empty
+  protection list. A genuinely unreferenced file remains removable.
 - **Naming identity.** A local Exhibit's row has `authorInstallationId: null`. Its name still
   uses the nonempty installation id of its verified signing chain. Pin that name. An import
   fixture resolves the original parent signer, and an unresolved signer refuses. Two parent
@@ -754,6 +799,8 @@ the machine.
   consumes at most limit plus one. Editing the database size to match the larger file must not
   turn either failure into a quiet skip. An invalid chain remains an inspection failure even
   when the database claims an oversized attachment.
+  Separately, edit only the database size while the file still matches its within-limit signed
+  size and hash. The reading succeeds; that mirror edit alone must not trigger a notice.
   The result must not claim a recognized format or a valid check, and offers explicit retry.
   The explicit read request returns
   the integrity failure to its caller. A recognized malformed

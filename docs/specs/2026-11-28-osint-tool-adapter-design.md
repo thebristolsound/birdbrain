@@ -2,8 +2,9 @@
 
 **Status:** Draft for maintainer review. Nothing is built and nothing is queued.
 
-**Revised:** 2026-11-28, four times in one design session. This revision adds the answers from
-a second review against the decision records. The durable decisions are in
+**Revised:** 2026-11-28, five times in one design session. The fourth revision added the
+answers from a second review against the decision records. This one checks both formats against
+files the tools wrote and adds those files as candidate fixtures. The durable decisions are in
 [ADR-0061](../adr/0061-tool-reports-are-read-by-adapters-and-anchored-as-transforms.md), which is
 proposed. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
 
@@ -127,7 +128,9 @@ package, forbids its files from importing Node's network, file, and process modu
 keeps an adapter a function, which is also what a later plugin surface would need.
 
 The package parses CSV itself, with a strict parser that refuses anything outside the CSV
-standard. `package.json` holds no CSV parser today, and this design adds no dependency.
+standard. Both tools end every CSV row with a carriage return and a line feed, which is the
+row ending the standard names, and the parser accepts a bare line feed as well.
+`package.json` holds no CSV parser today, and this design adds no dependency.
 
 ### What a record is
 
@@ -145,7 +148,7 @@ captured.
 | Adapter | Tool | Identifier | Recognizes | Keeps |
 | --- | --- | --- | --- | --- |
 | `maigret-ndjson` | Maigret, `--json ndjson` | handle | Every line is a JSON object with `sitename`, `username`, and `url_user` | Every line |
-| `sherlock-csv` | Sherlock, `--csv` | handle | The header `username,name,url_main,url_user,exists,http_status,response_time_s` | Rows whose `exists` column says the account is claimed |
+| `sherlock-csv` | Sherlock, `--csv` | handle | The header `username,name,url_main,url_user,exists,http_status,response_time_s` | Rows whose `exists` column reads `Claimed` |
 
 Any other file is refused, including Maigret's `simple` JSON report and Maigret's CSV report,
 whose header differs from Sherlock's in its last column. A line that lacks a field its adapter
@@ -232,7 +235,9 @@ A pooled report stays on one machine. A committed report does not:
 
 - **Exports.** An Evidence Package encloses a non-Capture Exhibit and its Derived Files
   (`src/packages/evidence-package-contents/`). The whole report, scraped profile fields
-  included, becomes part of what an export can ship.
+  included, becomes part of what an export can ship. Each line of a Maigret report also
+  carries the site's entry from Maigret's own database, request headers included. The stored
+  record list holds none of that. The report file holds all of it.
 - **Shared Cases.** Exhibits, `derivation` entries, and Derived Files sync to every member
   (`src/main/services/sharing/receivedEvidence.ts`). Only the installation that commits the
   file anchors its records without being asked. Birdbrain never reads a received Exhibit on
@@ -341,17 +346,51 @@ need the maintainer's approving review.
 
 ## The formats Birdbrain depends on
 
-Each format belongs to its tool's maintainers and can change. Birdbrain read each one from the
-tool's source. No report file has been examined.
+Each format belongs to its tool's maintainers and can change. Each one was read from the
+tool's source and then checked against files the tool wrote.
 
 - **Maigret, v0.6.7, released 2026-11-21.** `generate_json_report()` in `maigret/report.py`
   writes one JSON object per line for each site where the account was reported claimed, and
   adds `sitename` to each. `username`, `url_user`, and `url_main` come from the check result.
-  No field carries Maigret's version.
-- **Sherlock, `master` on 2026-11-28.** `sherlock_project/sherlock.py` writes the CSV header
-  above and, by default, one row per claimed site. Sherlock has no JSON report: its `--json`
-  flag loads site data. The text its `exists` column holds for a claimed account is not
-  verified.
+  No field carries Maigret's version. Maigret names the file
+  `report_<handle>_ndjson.json`, so the extension does not tell the two JSON reports apart.
+- **Sherlock, 0.16.2 from PyPI.** `sherlock_project/sherlock.py` writes the CSV header above
+  and, by default, one row per claimed site. With `--print-all` it writes a row for every
+  site. The `exists` column holds the text of Sherlock's `QueryStatus`: `Claimed`,
+  `Available`, `Unknown`, `Illegal`, or `WAF`. Sherlock has no JSON report: its `--json` flag
+  loads site data. `master` on 2026-11-28 writes the same header.
+
+### What the check ran
+
+On 2026-11-28 both tools ran on the maintainer's machine inside a network namespace whose
+only interface was loopback. A local server stood in for five sites under the reserved
+`.example` domain. Three answered 200 for the handle `fixture_handle_01` and two answered
+404. Neither tool could reach a real site, and no real handle was used.
+
+The files the tools wrote are in
+[`src/packages/tool-report/tests/fixtures/`](../../src/packages/tool-report/tests/fixtures/README.md).
+They confirm what the source said:
+
+- Maigret's `ndjson` report held three lines, one for each claimed site, and each line held
+  `sitename`, `username`, and `url_user`.
+- Sherlock's CSV held the header above and three rows, each with `Claimed` in `exists`.
+  The `--print-all` file held five rows, two of them `Available`.
+- Maigret's CSV header ends in `error_reason` where Sherlock's ends in `response_time_s`.
+- Neither tool's file states the tool's version.
+
+The run also showed three things the source reading missed:
+
+- **Row endings.** Both tools end CSV rows with a carriage return and a line feed.
+- **Line order.** Maigret writes lines in the order its checks finish, which is not the
+  order of its database.
+- **Site entries.** Each Maigret line carries the site's whole entry from Maigret's database.
+  A second run with a header added to one stub site showed that the entry's request headers
+  are copied into the report. Maigret's bundled database holds 11,071 entries. Of those, 63
+  carry request headers and 2 carry an `Authorization` header. A report from a real run can
+  hold that text, and the repository's secret scan may flag a fixture made from one.
+
+The check did not cover a run against real sites. Blocked requests, redirects, and Maigret's
+extracted profile fields appear only there, and the hand check below is what covers them.
 
 Nobody is named to watch either tool for a format change. A refusal in the app is the signal.
 
@@ -362,10 +401,12 @@ grades the hand check. Tests live in the package's `tests/` folder and beside th
 Automated tests use local fixtures alone, so a failing test cannot send a real identifier off
 the machine.
 
-- **Known-answer read.** One fixture per adapter. Every kept line becomes exactly one record
-  with the same site, address, and identifier, and the module returns no other record.
-- **Recognition.** Each fixture is read by exactly one adapter. Maigret's `simple` report and
-  Maigret's CSV report are refused as unknown.
+- **Known-answer read.** One fixture per adapter, from the fixtures folder. Every kept line
+  becomes exactly one record with the same site, address, and identifier, and the module
+  returns no other record. Sherlock's `--print-all` fixture yields three records from five
+  rows.
+- **Recognition.** Each fixture is read by exactly one adapter. The fixtures of Maigret's
+  `simple` report and Maigret's CSV report are refused as unknown.
 - **Refusals.** An empty file, an unknown format, a line missing a field, a CSV row outside
   the standard, changed pooled bytes, a pooled row whose file is gone, and a changed Derived
   File. Each refuses with a distinct message and returns no records.
@@ -404,8 +445,8 @@ A third adapter is its own pull request when the maintainer names the tool.
 
 Remove the work on either condition:
 
-- **No Maigret and Sherlock fixtures by 2027-01-31.** A seam needs two adapters, so one
-  missing fixture is enough. Move this spec to `docs/archive/` and withdraw ADR-0061. Any
+- **No accepted Maigret and Sherlock fixtures by 2027-01-31.** A seam needs two adapters, so
+  one missing fixture is enough. Move this spec to `docs/archive/` and withdraw ADR-0061. Any
   session that opens this spec after that date with the first gate still open does so.
 - **No use within 60 days of the first release.** That release sets a review date 60 days
   later. If the maintainer has not used the tab on a real Case by then, one pull request
@@ -492,11 +533,17 @@ It reverses none.
 
 ## Gates before implementation
 
-1. **A real fixture per adapter.** The maintainer runs Maigret and Sherlock against a handle
-   they own and replaces every value with a synthetic one. Scan each fixture for secrets and
-   personal data before its first push.
-2. **Limits.** Set the largest file and the most records the module reads from the fixtures'
-   sizes. Until then the pool's 200 MB upload ceiling is the only limit.
+1. **A real fixture per adapter.** Candidate fixtures are on this branch. Each tool wrote
+   them in a run against a local stand-in, so they hold no real handle or site. The
+   maintainer accepts them, or replaces them with files from a run against a handle they own
+   with every value made synthetic. A Maigret file from a real run can hold header text from
+   Maigret's database, so scan it for secrets and personal data before its first push.
+2. **Limits.** Proposed: the module refuses a file over 32 MB or with more than 25,000
+   records. Each tool writes one report per handle with at most one line per site. Maigret
+   0.6.7 bundles 11,071 site entries and Sherlock 0.16.2 bundles 481. Maigret's entries total
+   2.4 MB of text, and a fixture line held 586 bytes beyond its site entry, which puts a
+   report where every site is claimed near 9 MB. The maintainer sets the final values. Until
+   then the pool's 200 MB upload ceiling is the only limit.
 3. **The decision record.** ADR-0061 is proposed on this branch. The maintainer accepts it
    before the first pull request is queued.
 4. **The maintainer calls the spec ready.** Only then is an issue filed for the first pull
@@ -541,3 +588,7 @@ The agent took these under the repository's standing approvals, and each is open
 - Birdbrain never reads an identifier out of a file name.
 - An empty file is refused.
 - The removal dates and the acceptance thresholds above.
+- The candidate fixtures come from a run against a local stand-in, not from a run against
+  real sites. In the T3 Code design session on 2026-11-28, the maintainer asked for the work
+  to continue while the fixtures were still owed.
+- The proposed limits in the second gate.

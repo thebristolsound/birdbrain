@@ -1,15 +1,17 @@
 # Tool reports are read by adapters in the repository and anchored as transforms
 
-**Status:** Proposed
+**Status:** Accepted
 
 **Date:** 2026-11-28
 
 This record states rulings the maintainer made in an interactive design session on 2026-11-28,
 while the [OSINT tool adapter design](../specs/2026-11-28-osint-tool-adapter-design.md) was
 tested against the decision records. The maintainer chose some directly and accepted the
-recommended answer on the rest; the design's "Decisions taken" says which. Nothing this record
-describes is built. It is the first use of the `transform:<name>` Derivation that
-[ADR-0023](0023-exhibits-are-the-unit-of-evidence.md) admits.
+recommended answer on the rest; the design's "Decisions taken" says which. The maintainer
+accepted this record in the same session, and
+[#2299](https://github.com/thebristolsound/birdbrain/issues/2299) records the decisions.
+Nothing this record describes is built. It is the first use of the `transform:<name>`
+Derivation that [ADR-0023](0023-exhibits-are-the-unit-of-evidence.md) admits.
 
 ## Context
 

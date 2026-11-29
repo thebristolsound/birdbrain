@@ -1,12 +1,15 @@
 # OSINT tool adapter
 
-**Status:** Draft for maintainer review. Nothing is built and nothing is queued.
+**Status:** Accepted by the maintainer on 2026-11-28. Nothing is built and nothing is queued.
+[#2299](https://github.com/thebristolsound/birdbrain/issues/2299) tracks the first pull request
+and records the decisions.
 
-**Revised:** 2026-11-28, five times in one design session. The fourth revision added the
-answers from a second review against the decision records. This one checks both formats against
-files the tools wrote and adds those files as candidate fixtures. The durable decisions are in
+**Revised:** 2026-11-28, six times in one design session. The fourth revision added the
+answers from a second review against the decision records. The fifth checked both formats
+against files the tools wrote and added those files as fixtures. This one records the
+maintainer's acceptance. The durable decisions are in
 [ADR-0061](../adr/0061-tool-reports-are-read-by-adapters-and-anchored-as-transforms.md), which is
-proposed. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
+accepted. "Decisions taken" lists the rest. Repository facts were read at `6fb240894`.
 
 Investigators run open source intelligence (OSINT) tools outside Birdbrain. Each tool writes a
 report file in its own format. This design gives Birdbrain one module that reads those files
@@ -130,6 +133,8 @@ keeps an adapter a function, which is also what a later plugin surface would nee
 The package parses CSV itself, with a strict parser that refuses anything outside the CSV
 standard. Both tools end every CSV row with a carriage return and a line feed, which is the
 row ending the standard names, and the parser accepts a bare line feed as well.
+The package refuses a file over 32 MB or with more than 25,000 records. The gates section
+says where those numbers come from.
 `package.json` holds no CSV parser today, and this design adds no dependency.
 
 ### What a record is
@@ -408,8 +413,9 @@ the machine.
 - **Recognition.** Each fixture is read by exactly one adapter. The fixtures of Maigret's
   `simple` report and Maigret's CSV report are refused as unknown.
 - **Refusals.** An empty file, an unknown format, a line missing a field, a CSV row outside
-  the standard, changed pooled bytes, a pooled row whose file is gone, and a changed Derived
-  File. Each refuses with a distinct message and returns no records.
+  the standard, a file over either limit, changed pooled bytes, a pooled row whose file is
+  gone, and a changed Derived File. Each refuses with a distinct message and returns no
+  records.
 - **Absent fields.** A stored list holding one record with no address and no identifier
   decodes, shows in the tab, and offers no Capture for that record.
 - **Hostile content.** The counterexamples in the guarantees table. None causes a network
@@ -443,11 +449,9 @@ The work ships in ordinary beta releases, in two pull requests:
 
 A third adapter is its own pull request when the maintainer names the tool.
 
-Remove the work on either condition:
+An earlier revision also removed the work if no fixtures existed by 2027-01-31. The
+maintainer accepted the fixtures on 2026-11-28, so that condition is closed. One remains:
 
-- **No accepted Maigret and Sherlock fixtures by 2027-01-31.** A seam needs two adapters, so
-  one missing fixture is enough. Move this spec to `docs/archive/` and withdraw ADR-0061. Any
-  session that opens this spec after that date with the first gate still open does so.
 - **No use within 60 days of the first release.** That release sets a review date 60 days
   later. If the maintainer has not used the tab on a real Case by then, one pull request
   removes the package and the tab, and a how-to page for the text report and the paste box
@@ -533,27 +537,29 @@ It reverses none.
 
 ## Gates before implementation
 
-1. **A real fixture per adapter.** Candidate fixtures are on this branch. Each tool wrote
-   them in a run against a local stand-in, so they hold no real handle or site. The
-   maintainer accepts them, or replaces them with files from a run against a handle they own
-   with every value made synthetic. A Maigret file from a real run can hold header text from
-   Maigret's database, so scan it for secrets and personal data before its first push.
-2. **Limits.** Proposed: the module refuses a file over 32 MB or with more than 25,000
-   records. Each tool writes one report per handle with at most one line per site. Maigret
-   0.6.7 bundles 11,071 site entries and Sherlock 0.16.2 bundles 481. Maigret's entries total
+All four gates closed on 2026-11-28. One step remains before work starts: this spec,
+ADR-0061, and the fixtures must be on `main`, because an implementer starts from there.
+
+1. **A real fixture per adapter. Closed.** The maintainer accepted the fixtures on this
+   branch. Each tool wrote them in a run against a local stand-in, so they hold no real
+   handle or site. A later fixture from a real run can hold header text from Maigret's
+   database, so scan it for secrets and personal data before its first push.
+2. **Limits. Closed.** The module refuses a file over 32 MB or with more than 25,000 records.
+   Each tool writes one report per handle with at most one line per site. Maigret 0.6.7
+   bundles 11,071 site entries and Sherlock 0.16.2 bundles 481. Maigret's entries total
    2.4 MB of text, and a fixture line held 586 bytes beyond its site entry, which puts a
-   report where every site is claimed near 9 MB. The maintainer sets the final values. Until
-   then the pool's 200 MB upload ceiling is the only limit.
-3. **The decision record.** ADR-0061 is proposed on this branch. The maintainer accepts it
-   before the first pull request is queued.
-4. **The maintainer calls the spec ready.** Only then is an issue filed for the first pull
-   request.
+   report where every site is claimed near 9 MB.
+3. **The decision record. Closed.** The maintainer accepted ADR-0061.
+4. **The maintainer calls the spec ready. Closed.** [#2299](https://github.com/thebristolsound/birdbrain/issues/2299)
+   is the issue for the first pull request. It carries no `queued` label, which is the
+   maintainer's to apply.
 
 ## Decisions taken
 
 The maintainer made every decision below in a T3 Code design session on 2026-11-28, either by
 choosing it or by accepting the recommended answer. ADR-0061 holds the ones marked with its
-number.
+number, and [#2299](https://github.com/thebristolsound/birdbrain/issues/2299) records
+them where a reviewer can read them.
 
 1. The maintainer alone decides, and the design is settled now with nothing queued.
 2. The first job is username enumeration, so the first adapters are Maigret's `ndjson` report
@@ -581,14 +587,13 @@ number.
 15. The package parses CSV itself and adds no dependency.
 16. The tool's own version is not recorded (ADR-0061).
 17. The work is two pull requests.
+18. The fixtures made by running both tools against a local stand-in satisfy the first gate.
+19. The package refuses a file over 32 MB or with more than 25,000 records.
+20. ADR-0061 is accepted, and the spec is ready for an issue.
 
 The agent took these under the repository's standing approvals, and each is open to veto:
 
 - The module is a package at `src/packages/tool-report/`.
 - Birdbrain never reads an identifier out of a file name.
 - An empty file is refused.
-- The removal dates and the acceptance thresholds above.
-- The candidate fixtures come from a run against a local stand-in, not from a run against
-  real sites. In the T3 Code design session on 2026-11-28, the maintainer asked for the work
-  to continue while the fixtures were still owed.
-- The proposed limits in the second gate.
+- The removal date and the acceptance thresholds above.

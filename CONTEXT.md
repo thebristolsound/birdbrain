@@ -150,10 +150,6 @@ _Avoid_: exhibit id, reference number, label.
 A Case's write-once holding area for files that have arrived but are not yet evidence. A pooled file is hashed but not anchored; only an explicit commit makes it an Exhibit.
 _Avoid_: scratch area, inbox, drafts, uploads folder.
 
-**Lead**:
-_Planned_ ([OSINT tool adapter design](docs/specs/2026-11-28-osint-tool-adapter-design.md)); no build implements it. An address an external tool reported for a handle, read from that tool's output file in the Staging Pool. Something for the Operator to capture or ignore. Never evidence, never a Finding, and never support for a Joint.
-_Avoid_: result, hit, match, finding.
-
 ### Provenance and integrity
 
 **Manifest**:

@@ -252,8 +252,13 @@ If one adapter reads the matching bytes, the recorder does two things without be
   File in the output's package directory. All attachment Exhibits and their Derived Files
   share `attachments/`. The name is `tool-report-<digest>.records.json`, where `digest` is
   the lowercase SHA-256 of the UTF-8 JSON array
-  `[authorInstallationId, signedParentId, adapterId, adapterVersion]`, with no whitespace.
-  The first two values identify the verified parent, and the last two identify the adapter.
+  `[parentChainInstallationId, signedParentId, adapterId, adapterVersion]`, with no whitespace.
+  The first value identifies the installation whose verified chain signed the parent entry.
+  For an entry this installation signed, it is `getInstallationId()`. Resolve an inherited
+  entry through its verified import provenance. An unresolved signer identity refuses the
+  reading. Never use `Exhibit.authorInstallationId` for this value: that row column is null
+  for local Exhibits. The second value is the confirmed signed parent id, and the last two
+  identify the adapter.
   This makes allocation independent of which members' files have arrived. A local collision
   check remains a backstop and refuses an occupied path belonging to another output.
   `derivedFilePackagePath()` in `src/packages/evidence-package-layout/lib/paths.ts` flattens
@@ -299,6 +304,14 @@ These limits apply:
   A signed entry with a missing database row remains a prior reading. If its output bytes
   match its signed hash, the recorder restores the row against that entry without appending
   another. Missing or changed output refuses recovery and preserves the entry and bytes.
+- **A kill before append leaves a recoverable output.** Under the same slot, verify the
+  chains and check all Exhibit and Derived File references before reusing an occupied path.
+  If no signed entry or database row references the reading's reserved path, a file there
+  is an orphan from an interrupted write. Recompute the expected bytes from the checked
+  parent. Reuse an exact match, or replace an incomplete or different orphan before append.
+  A path referenced by another output refuses and its bytes remain unchanged. An invalid
+  chain refuses before any orphan is replaced. A signed prior output follows the recovery
+  rule above and is never treated as an orphan.
 - **Recorder requests share the Manifest slot.** The recorder acquires `withManifestSlot()`
   before its chain and database checks and holds it through recording. `withManifestEntry()`
   supplies append and rollback inside that slot. These requests serialize with other callers
@@ -591,6 +604,14 @@ the machine.
   chain refuses before a new reading can be signed. A renamed-import fixture with inherited
   entries sharing a parent id must resolve the correct output path or refuse without a
   new entry. Matching the parent id alone must never restore the wrong row.
+  Also seed a complete output and then a partial output at the reserved path with no entry
+  or row, as after a kill before append. Each retry produces one reading and its expected
+  bytes. Seed another output's reference to that path and require refusal with its bytes
+  unchanged. A signed prior output with changed bytes still refuses.
+- **Naming identity.** A local Exhibit's row has `authorInstallationId: null`. Its name still
+  uses the nonempty installation id of its verified signing chain. Pin that name. An import
+  fixture resolves the original parent signer, and an unresolved signer refuses. Two parent
+  entries with the same signed id but different signing installations produce different names.
 - **Commit integration.** Commit a report through `STAGING_COMMIT`, then force recording to
   fail. The outcome remains committed, the Exhibit entry and file remain present, and the
   recording error reaches the caller. This guards placement outside staging's rollback.
@@ -846,3 +867,8 @@ version, so members can create readings before sync without allocating the same 
 different reports. It also required output I/O before append and a synchronous row-insert
 callback, so a failed reading cannot truncate another commit's entry. Approval statements
 now name only the rulings and corrections that the linked approval comment contains.
+
+Further review specified recovery of an orphan written before append and clarified that the
+name uses the verified parent chain's installation identity. The nullable attribution column
+on the Exhibit row is not that identity. Acceptance checks cover a kill before append, a
+partial output, a referenced-path refusal, and local and imported signer identities.

@@ -2,23 +2,26 @@
 
 **Status:** active, [pull request #2300](https://github.com/thebristolsound/birdbrain/pull/2300)
 
-## Checkpoint before the current correction
+## Saved checkpoint
 
-Published head `5ab25bbc0537a98e510e2ec7a03b1decc827bd2c` passed local preflight. The
+Published head `652a02372015e27debbcce152dc9dbbb2c2dea6c` passed local preflight. The
 [design](../specs/2026-11-28-osint-tool-adapter-design.md), ADR-0061, and five report fixtures
 are under review. The package folder contains fixtures. Implementation starts through
 [issue #2299](https://github.com/thebristolsound/birdbrain/issues/2299) after the design merges.
 
-The fifth review corrections shipped with that head and received per-finding replies. The
-description marks combined recorder locking and recovery as a proposed design. A later
-file-count finding was already corrected in the live description and its thread is resolved.
+The sixth review corrections shipped with that head and received per-finding replies. They
+cover deterministic names, synchronous append/rollback, and precise approval attribution.
+The description counts two line-ending rules. Automated fixture tests remain in #2299.
 
-## In flight
+This file records the authoring checkpoint. Publishing and checks can complete after its
+commit, so read the live PR before treating the remaining actions as current status.
 
-- Validate the sixth review corrections: deterministic output names across members,
-  synchronous append/rollback, and precise approval attribution.
-- Correct the description's line-ending rule count, publish the corrected head with its
-  preflight block, and answer all eight findings. Fixture tests remain deferred to #2299.
+## Remaining actions at authoring time
+
+- Validate recovery of outputs written before append and resolution of the parent chain's
+  installation identity, then publish the correction and its preflight block.
+- Answer the seventh review's four findings. The old fleet failed because its claims pass
+  left cited sources unread. A push starts a fresh review at the new head.
 - Continue watching checks and reviews. Merge remains with the maintainer.
 
 ## Resume

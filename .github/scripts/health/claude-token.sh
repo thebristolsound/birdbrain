@@ -12,7 +12,7 @@
 #         has the same variable and identity.sh fails on it the same way.
 #         CLAUDE_TOKEN_SOURCE (optional): token, the default, or login. The local
 #         dispatch host (scripts/dispatch-workflow/phase.sh) sets login to probe the account
-#         the CLI holds in its config directory; the token variable may then be
+#         the CLI holds in its config directory; the token variable must then be
 #         unset, and the expiry variable, which describes the token, is not read.
 # Exit 1 on any failure, with the reason on stderr and the credential redacted.
 set -euo pipefail
@@ -26,8 +26,11 @@ expires=""
 case "$source" in
   login)
     subject="the CLI's stored login"
-    [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] \
-      || echo "::notice::CLAUDE_TOKEN_SOURCE=login, but CLAUDE_CODE_OAUTH_TOKEN is set and the CLI prefers it"
+    # The CLI would be handed both, so a pass would not say which one it proved.
+    if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+      echo "CLAUDE_TOKEN_SOURCE=login, but CLAUDE_CODE_OAUTH_TOKEN is set too, so the probe cannot tell which credential the CLI used; unset one of them" >&2
+      exit 1
+    fi
     ;;
   token)
     : "${CLAUDE_CODE_OAUTH_TOKEN:?CLAUDE_CODE_OAUTH_TOKEN secret is not set}"

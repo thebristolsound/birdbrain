@@ -154,13 +154,16 @@ describe.skipIf(!HAS_JQ)('claude-token.sh', () => {
       expect(result.stderr).toContain("the CLI's stored login probe failed (exit 3)")
     })
 
-    it('says so when a token is set as well, since the CLI then uses the token', () => {
+    it('fails without a request when a token is set as well', () => {
       const result = probe({ CLAUDE_TOKEN_SOURCE: 'login', CLAUDE_CODE_OAUTH_TOKEN: TOKEN })
 
-      expect(result.status, result.stderr).toBe(0)
-      expect(result.stdout).toContain(
-        '::notice::CLAUDE_TOKEN_SOURCE=login, but CLAUDE_CODE_OAUTH_TOKEN is set'
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain(
+        'CLAUDE_TOKEN_SOURCE=login, but CLAUDE_CODE_OAUTH_TOKEN is set too'
       )
+      expect(result.stdout).toBe('')
+      expect(result.stderr).not.toContain(TOKEN)
+      expect(calls()).toBe(0)
     })
   })
 

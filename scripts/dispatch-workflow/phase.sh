@@ -15,7 +15,8 @@
 #      DISPATCH_STATE_DIR (default $XDG_STATE_HOME/birdbrain-dispatch),
 #      BIRDBRAIN_AGENT_ENV_FILE, CLAUDE_BIN, CLAUDE_CONFIG_DIR (default ~/.claude),
 #      DISPATCH_MODEL, DISPATCH_EFFORT, DISPATCH_TIMEOUT_MINUTES (default 110),
-#      DISPATCH_KEEP_DAYS (default 7).
+#      DISPATCH_KEEP_DAYS (default 7), DISPATCH_STOP_SECONDS (default 90: how long finish
+#      waits after SIGTERM before it sends SIGKILL).
 # Stdout: one line, the phase's result. pregate prints `run` or `idle: <reason>`, and
 #         cycle-check prints `running` while the cycle has not ended.
 # Exit: 0 when the phase passed; 2 on a usage error; 1 otherwise, with the reason as the last
@@ -47,6 +48,7 @@ ledger="$state/ledger.jsonl"
 pid_file="$run_dir/cycle.pid"
 exit_file="$run_dir/cycle.exit"
 timeout_minutes="${DISPATCH_TIMEOUT_MINUTES:-110}"
+stop_seconds="${DISPATCH_STOP_SECONDS:-90}"
 # Every later step measures from the first phase of the run, so a phase that runs twice
 # keeps the first start.
 [ -s "$run_dir/started" ] || date -u +%FT%TZ > "$run_dir/started"
@@ -107,19 +109,45 @@ session_pids() {
   done
 }
 
-# True while the cycle launched by the run whose directory is $1 is still running. The boot
-# id tells a live session from a process id a reboot handed to something else.
-cycle_alive() {
-  local pid pid_boot
-  [ -s "$1/cycle.pid" ] && [ ! -s "$1/cycle.exit" ] || return 1
-  read -r pid pid_boot _ < "$1/cycle.pid"
-  [ "$pid_boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] && [ -n "$(session_pids "$pid")" ]
+# When the process whose /proc stat line is $1 started, in clock ticks since boot: the 22nd
+# field, the 20th after the command name.
+start_time() {
+  # shellcheck disable=SC2086 # split into fields
+  set -- ${1##*) }
+  echo "${20:-}"
 }
 
-# Sends signal $1 to every process of the cycle's session, $2.
+# The running processes of the cycle that the run in directory $1 launched: the session
+# cycle-start made, read whether or not its launcher has written an exit status. `timeout`
+# stops waiting when its own child ends, so a cycle past its limit can leave processes behind
+# an exit status of 124. The boot id and the launcher's start time tell that session from one
+# another program was later given the same number: prints nothing for a record of an earlier
+# boot, and nothing while the number is held by a process that started at another time.
+cycle_pids() {
+  local pid boot start line
+  [ -s "$1/cycle.pid" ] || return 0
+  read -r pid boot _ start < "$1/cycle.pid"
+  [ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] || return 0
+  if [ -n "$start" ] && { read -r line < "/proc/$pid/stat"; } 2> /dev/null; then
+    [ "$(start_time "$line")" = "$start" ] || return 0
+  fi
+  session_pids "$pid"
+}
+
+# True while the cycle of the run in directory $1 has a running process. The first time it
+# has none, cycle.gone records that and later calls look no further: an empty session gains
+# no member, and its number can go to another program.
+cycle_alive() {
+  [ -s "$1/cycle.pid" ] && [ ! -e "$1/cycle.gone" ] || return 1
+  if [ -n "$(cycle_pids "$1")" ]; then return 0; fi
+  : > "$1/cycle.gone"
+  return 1
+}
+
+# Sends signal $1 to every running process of the cycle of the run in directory $2.
 signal_cycle() {
   local -a pids
-  mapfile -t pids < <(session_pids "$2")
+  mapfile -t pids < <(cycle_pids "$2")
   [ "${#pids[@]}" -eq 0 ] || kill "-$1" "${pids[@]}" 2> /dev/null || true
 }
 
@@ -314,15 +342,17 @@ case "$phase" in
     # shellcheck disable=SC2016 # the inner shell expands its own arguments
     setsid bash -c 'timeout -k 60 "$1" bash "$2" "$3" > "$4/run.log" 2>&1; echo $? > "$4/cycle.exit"' \
       _ "${timeout_minutes}m" "$steps/run.sh" "$mode" "$run_dir" < /dev/null > /dev/null 2>&1 &
-    echo "$! $(cat /proc/sys/kernel/random/boot_id) $(date +%s)" > "$pid_file"
-    echo "Cycle: launched as session $!"
+    launcher=$!
+    { read -r launcher_stat < "/proc/$launcher/stat"; } 2> /dev/null || launcher_stat=""
+    echo "$launcher $(cat /proc/sys/kernel/random/boot_id) $(date +%s) $(start_time "$launcher_stat")" > "$pid_file"
+    echo "Cycle: launched as session $launcher"
     ;;
 
   cycle-check)
     [ -s "$pid_file" ] || fail "no cycle was launched for run $RUN_ID"
     if [ ! -s "$exit_file" ]; then
       if cycle_alive "$run_dir"; then
-        read -r _ _ launched < "$pid_file"
+        read -r _ _ launched _ < "$pid_file"
         if [ "$(date +%s)" -ge $((launched + timeout_minutes * 60 + 180)) ]; then
           fail "the cycle is still running $((timeout_minutes + 3)) minutes after its launch; see $run_dir/run.log"
         fi
@@ -335,15 +365,19 @@ case "$phase" in
         || fail "the cycle's process is gone and left no exit status (a kill or a reboot); it is not run again. See $run_dir/run.log"
     fi
     run_status="$(cat "$exit_file")"
+    # An exit status does not say the session is empty: at the limit `timeout` sends one
+    # SIGTERM and exits as soon as its own child has.
+    left=""
+    ! cycle_alive "$run_dir" || left=" and part of it is still running, which the finish phase stops"
     case "$run_status" in
       0) echo "Cycle: finished; see $run_dir/run.log" ;;
       124)
         tail -n 20 "$run_dir/run.log" >&2
-        fail "the cycle ran past $timeout_minutes minutes and was stopped; see $run_dir/run.log"
+        fail "the cycle ran past $timeout_minutes minutes${left:- and was stopped}; see $run_dir/run.log"
         ;;
       *)
         tail -n 20 "$run_dir/run.log" >&2
-        fail "the cycle exited $run_status; see $run_dir/run.log"
+        fail "the cycle exited $run_status$left; see $run_dir/run.log"
         ;;
     esac
     ;;
@@ -367,12 +401,12 @@ case "$phase" in
     if cycle_alive "$run_dir"; then
       read -r pid _ < "$pid_file"
       note "Stopping the cycle still running in session $pid"
-      signal_cycle TERM "$pid"
-      for _ in $(seq 1 90); do
+      signal_cycle TERM "$run_dir"
+      for _ in $(seq 1 "$stop_seconds"); do
         cycle_alive "$run_dir" || break
         sleep 1
       done
-      ! cycle_alive "$run_dir" || signal_cycle KILL "$pid"
+      ! cycle_alive "$run_dir" || signal_cycle KILL "$run_dir"
     fi
     if [ -s "$run_dir/identity" ]; then
       if ! (load_identity && JOB_STATUS="$status" bash "$steps/cleanup.sh") > "$run_dir/cleanup.log" 2>&1; then

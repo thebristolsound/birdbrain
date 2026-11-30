@@ -1,6 +1,6 @@
 # One shape per posting surface, checked before the write
 
-**Status:** Accepted, amended 2026-09-19 (two layers per post), 2026-11-26 (work template layout, screenshots in the body) and 2026-11-27 (Review findings section, ADR-0060)
+**Status:** Accepted, amended 2026-09-19 (two layers per post), 2026-11-26 (work template layout, screenshots in the body), and 2026-11-27 (source correction, description edits withdraw merge requests; Review findings section, ADR-0060)
 
 **Date:** 2026-08-29
 
@@ -75,9 +75,18 @@ that section.
 **Source correction 2026-11-27.** The original request asked for the template update, not
 separately for screenshot enforcement. After the agent described both changes, the maintainer
 authorized pushing the branch and opening the PR. The
-[source record on PR #2278](https://github.com/thebristolsound/birdbrain/pull/2278#issuecomment-7230715790)
+[source record on PR #2278](https://github.com/thebristolsound/birdbrain/pull/2278#issuecomment-7232849640)
 quotes the request, the implementation summary, and the publication approval from the original
 session. Screenshot enforcement is an implementation choice of this PR.
+
+**Description edits, 2026-11-27.** On an open PR, a body edit schedules withdrawal of the merge
+request and disables auto-merge. The sign-off and review override stay bound to the unchanged
+commit; a push still withdraws both under ADR-0041 and ADR-0057. Closed PRs keep their labels
+when someone ticks an After merge checkbox. The label workflow serializes its runs with
+`queue: max`, re-reads the body before arming auto-merge, and explains a description withdrawal
+in a comment. The maintainer waits for that run to finish before applying `merge` again.
+These checks are asynchronous: the final body read and GitHub's merge operation are separate
+calls, so this is not an atomic body-version condition on the merge.
 
 **Amended 2026-11-27 by [ADR-0060](0060-agents-fix-only-must-fix-review-findings-and-list-the-rest.md).**
 A Review findings section follows the Summary: a counts line and one collapsed row per review

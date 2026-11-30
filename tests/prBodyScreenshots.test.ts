@@ -5,6 +5,8 @@ import { join, resolve } from 'path'
 import { spawnSync } from 'child_process'
 // @ts-expect-error - skill script with no type declarations
 import { lintBody } from '../.claude/skills/post-pr-body/scripts/lint-body.mjs'
+// @ts-expect-error - skill script with no type declarations
+import { summaryOf } from '../.claude/skills/merge-pr/scripts/compose.mjs'
 
 const scripts = resolve(__dirname, '../.claude/skills/post-pr-body/scripts')
 const filled = readFileSync(join(scripts, 'fixtures/pass-filled.md'), 'utf8')
@@ -27,6 +29,338 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 describe('PR screenshot evidence', () => {
+  it.each([
+    '<span title="`">![x](https://example.com/p.png)<span title="`">',
+    "<span title='`'>![x](https://example.com/p.png)<span title='`'>",
+    '<span title="> `">![x](https://example.com/p.png)<span title="> `">',
+    '<https://example.com/`> ![x](https://example.com/p.png) <https://example.com/`>',
+    '<foo`bar@example.com> ![x](https://example.com/p.png) <foo`bar@example.com>'
+  ])('does not use backticks inside HTML or autolinks as code openers: %s', (snippet) => {
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([
+      expect.stringContaining('images go in the Screenshots section')
+    ])
+    expect(
+      lint(
+        `${noVisualChange}\n\n<details>\n<summary>Example</summary>\n\n${snippet}\n\n</details>`,
+        true
+      )
+    ).toEqual([
+      expect.stringContaining('Visual changes is No but Screenshots contains screenshot images')
+    ])
+  })
+
+  it('keeps HTML literal when a code span opens first', () => {
+    const snippet = '`<span>![x](https://example.com/p.png)</span>`'
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([])
+  })
+
+  it('treats escaped angle brackets as text before matching code spans', () => {
+    const snippet = '\\<span title="`">![x](https://example.com/p.png)\\<span title="`">'
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([])
+  })
+
+  it.each(['pre', 'div', 'span', 'table', 'textarea'])(
+    'rejects screenshot rows in an HTML wrapper: %s',
+    (tag) => {
+      const pair = rows(attachment('before'), attachment('after'))
+      expect(lint(`- Visual changes: Yes\n\n<${tag}>\n${pair}\n</${tag}>`, true)).toEqual([
+        expect.stringContaining('raw HTML wrapper')
+      ])
+    }
+  )
+
+  it.each(['pre', 'script', 'style', 'textarea'])(
+    'rejects a %s block opened above the Screenshots heading',
+    (tag) => {
+      const pair = rows(attachment('before'), attachment('after'))
+      const body = bodyWith(`- Visual changes: Yes\n\n${pair}`).replace(
+        'Merge gate: pending.\n',
+        `Merge gate: pending.\n\n<${tag}>\n`
+      )
+      expect(lintBody(body, { posted: true })).toEqual([
+        expect.stringContaining('raw HTML wrapper')
+      ])
+    }
+  )
+
+  it('accepts a pre block closed above the Screenshots heading', () => {
+    const pair = rows(attachment('before'), attachment('after'))
+    const body = bodyWith(`- Visual changes: Yes\n\n${pair}`).replace(
+      'Merge gate: pending.\n',
+      'Merge gate: pending.\n\n<pre>\nexample\n</pre>\n'
+    )
+    expect(lintBody(body, { posted: true })).toEqual([])
+  })
+
+  it('accepts screenshot rows in the supported collapsed layout', () => {
+    const pair = rows(attachment('before'), attachment('after'))
+    expect(
+      lint(
+        `- Visual changes: Yes\n\n<details>\n<summary>Images</summary>\n\n${pair}\n\n</details>`,
+        true
+      )
+    ).toEqual([])
+  })
+
+  it.each(['<!-->', '<!--->'])('does not hide rendered content after %s', (marker) => {
+    const snippet = `${marker}\n![x](https://example.com/x.png)\n<!-- end -->`
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([
+      expect.stringContaining('images go in the Screenshots section')
+    ])
+    expect(
+      lint(
+        `${noVisualChange}\n\n<details>\n<summary>Example</summary>\n\n${snippet}\n\n</details>`,
+        true
+      )
+    ).toEqual([
+      expect.stringContaining('Visual changes is No but Screenshots contains screenshot images')
+    ])
+    expect(
+      summaryOf(
+        `## Summary\n\nA sentence.\n\n${marker}\nA visible second sentence.\n<!-- end -->\n\n## Proof\n`
+      )
+    ).toContain('A visible second sentence.')
+  })
+
+  it.each([
+    'Note `a\n` ![x](https://example.com/x.png) `',
+    '| Note `a\n| ` ![x](https://example.com/x.png) `',
+    '- Note `a\n  ` ![x](https://example.com/x.png) `',
+    '> Note `a\n> ` ![x](https://example.com/x.png) `',
+    '> > Note `a\n> ` ![x](https://example.com/x.png) `'
+  ])('finds an image after a code span that closes on the next line: %s', (snippet) => {
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([
+      expect.stringContaining('images go in the Screenshots section')
+    ])
+    expect(
+      lint(
+        `${noVisualChange}\n\n<details>\n<summary>Example</summary>\n\n${snippet}\n\n</details>`,
+        true
+      )
+    ).toEqual([
+      expect.stringContaining('Visual changes is No but Screenshots contains screenshot images')
+    ])
+  })
+
+  it('accepts image syntax quoted across a paragraph line break', () => {
+    const snippet = 'Note `a\n![x](https://example.com/x.png) `'
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([])
+    expect(
+      lint(
+        `${noVisualChange}\n\n<details>\n<summary>Example</summary>\n\n${snippet}\n\n</details>`,
+        true
+      )
+    ).toEqual([])
+  })
+
+  it('does not pair code spans across a blank paragraph boundary', () => {
+    const snippet = '`a\n\n` ![x](https://example.com/x.png) `'
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([])
+  })
+
+  it.each(['# ', '- ', '> '])('does not pair spans across a new block: %s', (prefix) => {
+    const snippet = `\`a\n${prefix}\` ![x](https://example.com/x.png) \``
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual(
+      prefix === '# ' ? [expect.stringContaining('no top-level heading')] : []
+    )
+  })
+
+  it.each(['***', '___', '- - -'])('does not pair spans across a thematic break: %s', (divider) => {
+    const snippet = `\`a\n${divider}\n\` ![x](https://example.com/x.png) \``
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([])
+  })
+
+  it.each([
+    '> Note `a\n>> ` ![x](https://example.com/x.png) `',
+    '| Column |\n| --- |\n| `a |\n| ` ![x](https://example.com/x.png) ` |',
+    'Note `a\n```text\nliteral\n```\n` ![x](https://example.com/x.png) `'
+  ])('keeps quoted images quoted across container and fence boundaries: %s', (snippet) => {
+    const body = filled.replace('`pnpm preflight` at', `${snippet}\n\n\`pnpm preflight\` at`)
+    expect(lintBody(body, { posted: true })).toEqual([])
+    expect(
+      lint(
+        `${noVisualChange}\n\n<details>\n<summary>Example</summary>\n\n${snippet}\n\n</details>`,
+        true
+      )
+    ).toEqual([])
+  })
+
+  it.each(['| :-- | :-- | :-- |', '| :-- | :-- | :--', ':-- | :-- | :-- |', ':-- | :-- | :--'])(
+    'rejects empty required tables with optional outer pipes: %s',
+    (rule) => {
+      const body = filled
+        .replace(
+          /(\| Acceptance criterion \| Proof \| Result \|\n)[^\n]+\n(?:\|[^\n]+\n)+/,
+          `$1${rule}\n`
+        )
+        .replace(/(\| Area \| What changed \| Why \|\n)[^\n]+\n(?:\|[^\n]+\n)+/, `$1${rule}\n`)
+      expect(lintBody(body, { posted: true })).toEqual([
+        expect.stringContaining('Proof has no filled row'),
+        expect.stringContaining('Changes lists no file group')
+      ])
+    }
+  )
+
+  it.each(['| :-- | :-- | :-- |', '| :-- | :-- | :--', ':-- | :-- | :-- |', ':-- | :-- | :--'])(
+    'accepts filled tables with optional outer pipes on the divider: %s',
+    (rule) => {
+      expect(lintBody(filled.replaceAll('| :-- | :-- | :-- |', rule), { posted: true })).toEqual([])
+    }
+  )
+
+  it.each(['| :-- | :-- | :-- |', '| :-- | :-- | :--', ':-- | :-- | :-- |', ':-- | :-- | :--'])(
+    'rejects an empty Decisions table with optional outer pipes: %s',
+    (rule) => {
+      const body = readFileSync(
+        join(scripts, 'fixtures/fail-header-only-decisions.md'),
+        'utf8'
+      ).replaceAll('| :-- | :-- | :-- |', rule)
+      expect(lintBody(body, { posted: true })).toEqual([
+        expect.stringContaining('the "Decisions" block in Changes is empty')
+      ])
+      expect(
+        lintBody(body.replace('| Decision | Grade | Source |\n', ''), { posted: true })
+      ).toEqual([expect.stringContaining('the "Decisions" block in Changes is empty')])
+    }
+  )
+
+  it.each([' ```', '  ```', '   ```', ' ~~~', '  ~~~', '   ~~~'])(
+    'rejects ambiguous indented fence openers: %j',
+    (fence) => {
+      const body = filled.replace(
+        /(- `pnpm coverage:diff`[^\n]*\n)/,
+        `$1${fence}\n![tracker](https://example.com/pixel.png)\n`
+      )
+      expect(lintBody(body, { posted: true })).toEqual([
+        expect.stringContaining('fence openers must start in the first column'),
+        expect.stringContaining('images go in the Screenshots section')
+      ])
+    }
+  )
+
+  it('accepts an unindented fence with an indented closing fence', () => {
+    const body = filled.replace(
+      '`pnpm preflight` at',
+      '```text\n![quoted](image.png)\n  ```\n\n`pnpm preflight` at'
+    )
+    expect(lintBody(body, { posted: true })).toEqual([])
+  })
+
+  it.each(['    ', '        ', '\t', ' \t'])(
+    'rejects screenshot evidence with code-block indentation: %j',
+    (indent) => {
+      const pair = rows(attachment('before'), attachment('after'))
+        .split('\n')
+        .map((line) => indent + line)
+        .join('\n')
+      expect(lint(`- Visual changes: Yes\n\n${pair}`, true)).toEqual([
+        expect.stringContaining('screenshot rows cannot use code-block indentation')
+      ])
+    }
+  )
+
+  it('accepts a rendered pair with up to three leading spaces', () => {
+    const pair = rows(attachment('before'), attachment('after'))
+      .split('\n')
+      .map((line) => '   ' + line)
+      .join('\n')
+    expect(lint(`- Visual changes: Yes\n\n${pair}`, true)).toEqual([])
+  })
+
+  it.each(['Yes', 'No. No screen changed.'])(
+    'rejects an indented visual declaration: %s',
+    (decision) => {
+      const pair = decision === 'Yes' ? rows(attachment('before'), attachment('after')) : ''
+      expect(lint(`        - Visual changes: ${decision}\n\n${pair}`, true)).toEqual([
+        expect.stringContaining('screenshot rows cannot use code-block indentation')
+      ])
+    }
+  )
+
+  it.each([
+    '---',
+    'Existing matches are never cleared',
+    '| Existing matches are never cleared',
+    'Existing matches are never cleared | | pending'
+  ])('checks every continuation of the acceptance table: %s', (row) => {
+    const body = filled.replace(
+      '| Existing matches are never cleared | `selectorLifecycle.test.ts` insert-or-ignore case | pass |',
+      row
+    )
+    expect(lintBody(body, { posted: true })).toEqual([
+      expect.stringContaining('lacks a proof or result')
+    ])
+  })
+
+  it.each([1, 3])('does not hide images behind %i escape backslashes', (count) => {
+    const quote = '\\'.repeat(count) + '`'
+    const body = filled.replace(
+      '`pnpm preflight` at',
+      `${quote}![shot](/tmp/after.png)${quote}\n\n\`pnpm preflight\` at`
+    )
+    expect(lintBody(body, { posted: true })).toEqual([
+      expect.stringContaining('images go in the Screenshots section')
+    ])
+  })
+
+  it.each([0, 2, 4])('accepts code spans preceded by %i literal backslashes', (count) => {
+    const quote = '\\'.repeat(count) + '`'
+    const body = filled.replace(
+      '`pnpm preflight` at',
+      `${quote}![shot](/tmp/after.png)\`\n\n\`pnpm preflight\` at`
+    )
+    expect(lintBody(body, { posted: true })).toEqual([])
+  })
+
+  it('detects multiline image text outside Screenshots and with a No declaration', () => {
+    const image = `![local\nshot](${attachment('wrapped')})`
+    expect(
+      lintBody(filled.replace('`pnpm preflight` at', `${image}\n\n\`pnpm preflight\` at`), {
+        posted: true
+      })
+    ).toEqual([expect.stringContaining('images go in the Screenshots section')])
+    expect(lint(`${noVisualChange}\n${image}`, true)).toEqual([
+      expect.stringContaining('Visual changes is No but Screenshots contains screenshot images')
+    ])
+    expect(
+      lint(
+        `- Visual changes: Yes\n${rows(attachment('before'), attachment('after'))}\n${image}`,
+        true
+      )
+    ).toEqual([expect.stringContaining('each screenshot image is written on one line')])
+  })
+
+  it.each([7, 12])(
+    'accepts a matching %i-character proof head and rejects a different prefix',
+    (length) => {
+      const head = '2c8c60c22a9dc92a778ef74653b7d5aa8be2ee4c'
+      const body = filled.replace(`Head: \`${head}\`.`, `Head: \`${head.slice(0, length)}\`.`)
+      expect(lintBody(body, { posted: true })).toEqual([])
+      expect(
+        lintBody(
+          body.replace(`Head: \`${head.slice(0, length)}\`.`, `Head: \`${'f'.repeat(length)}\`.`),
+          { posted: true }
+        )
+      ).toEqual([expect.stringContaining('but Verification ran at')])
+    }
+  )
+
+  it('isolates the HTML image refusal from every other rule', () => {
+    const body = readFileSync(join(scripts, 'fixtures/fail-html-image-outside.md'), 'utf8')
+    expect(lintBody(body, { posted: true })).toEqual([
+      expect.stringContaining('images go in the Screenshots section')
+    ])
+  })
+
   it.each(['    ```', '\t```', '```invalid`info'])(
     'does not hide images after a false fence: %j',
     (fence) => {

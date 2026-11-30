@@ -70,10 +70,10 @@ const ATTACHMENT = /^https:\/\/github\.com\/user-attachments\/assets\/[\w-]+$/
 // inserts for an upload.
 const IMAGE = /!\[[^\]]*\]|<img\b/i
 // Image syntax quoted in a code span is text, not an image.
-const hasImage = (line) => IMAGE.test(line.replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, ''))
+const hasImage = (text) => IMAGE.test(stripCodeSpans(text))
 const PROOF_HEADER = /^\|\s*Acceptance criterion\s*\|\s*Proof\s*\|\s*Result\s*\|$/
 const TABLE_ROW = /^\s*\|.*\|.*$/
-const TABLE_RULE = /^\s*\|(\s*:?-+:?\s*\|)+\s*$/
+const TABLE_RULE = /^\s*(?=.*\|)\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 const IMPACT_FIELDS = [
   'Evidentiary result',
   'What verification proves',
@@ -93,7 +93,7 @@ const FORBIDDEN = [
 
 // Template prompts are HTML comments and do not count; the preflight marker is one too and does.
 function stripComments(text) {
-  return text.replace(/<!--[\s\S]*?-->/g, (m) =>
+  return text.replace(/<!--(?:>|->|[\s\S]*?-->)/g, (m) =>
     /^<!-- preflight /.test(m) ? m : m.split('\n').map(() => '').join('\n')
   )
 }
@@ -119,6 +119,81 @@ function countSentences(text) {
   return (prose.match(/[.!?](?=\s|$)/g) || []).length
 }
 
+function stripCodeSpans(text) {
+  const html = /<(?:[A-Za-z][A-Za-z\d-]*(?:[ \t\n]+[A-Za-z_:][\w.:-]*(?:[ \t\n]*=[ \t\n]*(?:"[^"]*"|'[^']*'|[^ \t\n"'=<>`]+))?)*[ \t\n]*\/?|\/[A-Za-z][A-Za-z\d-]*[ \t\n]*)>/
+  const uri = /<[A-Za-z][A-Za-z\d+.-]{1,31}:[^\x00-\x20\x7f<>]*>/
+  const email = /<[A-Za-z\d.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z\d](?:[A-Za-z\d-]{0,61}[A-Za-z\d])?(?:\.[A-Za-z\d](?:[A-Za-z\d-]{0,61}[A-Za-z\d])?)*>/
+  const other = /<!--(?:>|->|[\s\S]*?-->)|<\?[\s\S]*?\?>|<![A-Za-z][^>]*>|<!\[CDATA\[[\s\S]*?\]\]>/
+  const tokens = new RegExp([html.source, uri.source, email.source, other.source, '`+'].join('|'), 'g')
+  const closers = /`+/g
+  let result = ''
+  let from = 0
+  let token
+  while ((token = tokens.exec(text))) {
+    const slashes = text.slice(0, token.index).match(/\\+$/)?.[0].length ?? 0
+    // HTML and autolinks consume their backticks before a code span can open there.
+    if (token[0][0] === '<') {
+      if (slashes % 2) tokens.lastIndex = token.index + 1
+      continue
+    }
+    let start = token.index
+    let size = token[0].length
+    if (slashes % 2) {
+      start++
+      size--
+    }
+    if (!size) continue
+    closers.lastIndex = tokens.lastIndex
+    let end
+    while ((end = closers.exec(text)) && end[0].length !== size) {}
+    if (!end) continue
+    const after = end.index + size
+    // Preserve line numbers for diagnostics; backslashes inside a code span are literal.
+    result += text.slice(from, start) + text.slice(start, after).replace(/[^\n]/g, '')
+    from = after
+    tokens.lastIndex = after
+  }
+  return result + text.slice(from)
+}
+
+function stripCodeParagraphs(lines) {
+  const result = []
+  const paragraph = []
+  let paragraphDepth = 0
+  let tableDepth = -1
+  const quoteDepth = (line) => line.match(/^ {0,3}(?:> ?)+/)?.[0].match(/>/g).length ?? 0
+  const flush = () => {
+    if (paragraph.length) result.push(stripCodeSpans(paragraph.join('\n')))
+    paragraph.length = 0
+    paragraphDepth = 0
+  }
+  for (const [index, line] of lines.entries()) {
+    const content = line.replace(/^ {0,3}(?:> ?)+/, '')
+    const depth = quoteDepth(line)
+    const list = /^\s*(?:[-+*]|\d+[.)])\s/.test(content)
+    // Block boundaries stop inline spans; a line break within a paragraph does not.
+    const block =
+      /^\s*(`{3,}|~{3,}|#{1,6}(?:\s|$)|<\/?(?:details|summary)\b)/.test(content) ||
+      /^\s*(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})\s*$/.test(content)
+    if (!line.trim() || block || list || depth !== tableDepth) tableDepth = -1
+    const next = lines[index + 1]?.replace(/^ {0,3}(?:> ?)+/, '')
+    if (
+      next && TABLE_RULE.test(next) && cells(content).length === cells(next).length &&
+      depth === quoteDepth(lines[index + 1])
+    ) tableDepth = depth
+    if (!line.trim() || block || tableDepth >= 0) {
+      flush()
+      result.push(stripCodeSpans(line))
+    } else {
+      if (list || depth > paragraphDepth) flush()
+      if (!paragraph.length) paragraphDepth = depth
+      paragraph.push(line)
+    }
+  }
+  flush()
+  return result.join('\n')
+}
+
 function imageSources(tag) {
   const attributes = tag.slice(4, -1)
   const attribute = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gy
@@ -136,21 +211,41 @@ function imageSources(tag) {
 }
 
 function screenshotFindings(lines, posted) {
+  const indentedRow = /^(?: {4}| {0,3}\t)[ \t]*- (?:Visual changes:|(?:Before|After),)/i
+  if (lines.some((line) => indentedRow.test(line))) {
+    return ['screenshot rows cannot use code-block indentation; use at most three leading spaces']
+  }
   const declarations = lines.filter((line) => /^\s*- Visual changes:/i.test(line))
   if (declarations.length !== 1) {
     return ['Screenshots needs one "- Visual changes: Yes" or "- Visual changes: No. <reason>" declaration']
   }
   const declaration = declarations[0].trim()
   const no = declaration.match(/^- Visual changes: No\.\s+(\S.*)$/i)
-  const images = lines.filter(hasImage)
+  const imageText = stripCodeParagraphs(lines)
   if (no) {
-    return images.length ? ['Visual changes is No but Screenshots contains screenshot images'] : []
+    return IMAGE.test(imageText)
+      ? ['Visual changes is No but Screenshots contains screenshot images']
+      : []
   }
   if (!/^- Visual changes: Yes\s*$/i.test(declaration)) {
     return ['Visual changes must say Yes, or No followed by a reason']
   }
 
+  const wrapper = lines.find((line) => {
+    const t = line.trim()
+    return (
+      t.startsWith('<') && !/^<\/?details(\s[^>]*)?>$/i.test(t) &&
+      !/^<summary>.*<\/summary>$/i.test(t)
+    )
+  })
+  if (wrapper) {
+    return ['screenshot rows cannot use a raw HTML wrapper; use Markdown rows or the supported collapsed layout']
+  }
+
   const findings = []
+  if (/!\[[^\]]*\n[^\]]*\]/.test(imageText)) {
+    findings.push('each screenshot image is written on one line in its Before or After row')
+  }
   const screens = new Map()
   for (const line of lines) {
     if (hasImage(line) && !/^\s*- (Before|After),/i.test(line)) {
@@ -224,7 +319,7 @@ function tableRows(lines) {
   const rows = []
   let header = true
   for (const l of lines) {
-    if (!TABLE_ROW.test(l)) {
+    if (!TABLE_ROW.test(l) && !TABLE_RULE.test(l)) {
       header = true
       continue
     }
@@ -405,11 +500,14 @@ export function lintBody(raw, { anyAuthor = false, posted = false } = {}) {
     if (!body.some((l) => PROOF_HEADER.test(l.trim()))) {
       findings.push('Proof holds the "| Acceptance criterion | Proof | Result |" table')
     } else {
-      // Only the acceptance table's own rows, up to the first line that is not a table row.
+      // GFM pads missing cells even when a continuation row has no pipes at all.
       const headerAt = body.findIndex((l) => PROOF_HEADER.test(l.trim()))
       const tail = body.slice(headerAt)
-      const endAt = tail.findIndex((l) => !TABLE_ROW.test(l))
-      const rows = tableRows(endAt < 0 ? tail : tail.slice(0, endAt))
+      const endAt = tail.findIndex((l) => l.trim() === '')
+      const rows = (endAt < 0 ? tail : tail.slice(0, endAt))
+        .slice(1)
+        .filter((l) => !TABLE_RULE.test(l))
+        .map(cells)
       const open = rows.find((r) => r.length !== 3 || r.some((c) => c === ''))
       if (!rows.length) findings.push('Proof has no filled row; a criterion nothing proves goes under Not done')
       else if (open) {
@@ -424,21 +522,49 @@ export function lintBody(raw, { anyAuthor = false, posted = false } = {}) {
   const inFence = visibleText.map((l) => {
     const m = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
     if (!open) {
-      if (m && (m[1][0] !== '`' || !m[2].includes('`'))) open = m[1]
+      if (m && (m[1][0] !== '`' || !m[2].includes('`'))) {
+        if (l.startsWith(' ')) {
+          findings.push('fence openers must start in the first column; indented openers can change containers')
+          return false
+        }
+        open = m[1]
+      }
       return Boolean(open)
     }
     if (m && m[1][0] === open[0] && m[1].length >= open.length && l.trim() === m[1]) open = null
     return true
   })
   const shots = section('## Screenshots')
-  if (shots) {
-    const rendered = shots.indexes.filter((i) => !inFence[i]).map((i) => visibleText[i])
+  // A <pre>, <script>, <style> or <textarea> block runs across blank lines to its closing tag,
+  // so one left open above the Screenshots heading swallows the whole section.
+  let rawCloser = null
+  for (let i = 0; shots && i < shots.start; i++) {
+    const l = visibleText[i]
+    if (!rawCloser) {
+      const m = inFence[i] ? null : l.match(/^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i)
+      if (!m) continue
+      rawCloser = new RegExp(`</${m[1]}>`, 'i')
+    }
+    if (rawCloser.test(l)) rawCloser = null
+  }
+  if (rawCloser) {
+    findings.push(
+      'screenshot rows cannot use a raw HTML wrapper; use Markdown rows or the supported collapsed layout'
+    )
+  } else if (shots) {
+    const rendered = shots.indexes.map((i) => (inFence[i] ? '' : visibleText[i]))
     findings.push(...screenshotFindings(rendered, posted))
   }
-  const stray = visibleText.findIndex(
-    (l, i) => hasImage(l) && !inFence[i] && !(shots && i > shots.start && i < shots.end)
+  const outside = stripCodeParagraphs(
+    visibleText.map((l, i) =>
+      inFence[i] || (shots && i > shots.start && i < shots.end) ? '' : l
+    )
   )
-  if (stray >= 0) findings.push(`line ${stray + 1}: images go in the Screenshots section, never elsewhere in the body`)
+  const stray = outside.search(IMAGE)
+  if (stray >= 0) {
+    const line = outside.slice(0, stray).split('\n').length
+    findings.push(`line ${line}: images go in the Screenshots section, never elsewhere in the body`)
+  }
 
   const notDone = section('## Not done')
   if (notDone) {
@@ -477,7 +603,7 @@ export function lintBody(raw, { anyAuthor = false, posted = false } = {}) {
       findings.push('Changes has no <details> block; the file groups are collapsed under a plain <summary>')
     } else {
       const body = blocks.flatMap(blockBody)
-      const bad = body.filter((l) => l.trim() !== '' && !/^\s*- /.test(l) && !TABLE_ROW.test(l))
+      const bad = body.filter((l) => l.trim() !== '' && !/^\s*- /.test(l) && !TABLE_ROW.test(l) && !TABLE_RULE.test(l))
       if (bad.length) findings.push(`Changes holds only bullets or table rows; found prose: "${bad[0].trim().slice(0, 60)}"`)
       const files = blockBody(blocks[0])
       const filled = files.some((l) => /^\s*- \S/.test(l)) || tableRows(files).some((r) => r.some((c) => c !== ''))
@@ -490,7 +616,7 @@ export function lintBody(raw, { anyAuthor = false, posted = false } = {}) {
         const rows = tableRows(lines)
         // A header with no rows, or a row of blank cells, is a template left unfilled.
         const blank = lines.every((l) => l.trim() === '')
-        if (blank || (lines.some((l) => TABLE_ROW.test(l)) && (!rows.length || rows.some((r) => r.every((c) => c === ''))))) {
+        if (blank || (lines.some((l) => TABLE_ROW.test(l) || TABLE_RULE.test(l)) && (!rows.length || rows.some((r) => r.every((c) => c === ''))))) {
           findings.push(`the "${b.summary}" block in Changes is empty; delete it when there is nothing to list`)
         }
       }
@@ -559,8 +685,7 @@ export function lintBody(raw, { anyAuthor = false, posted = false } = {}) {
     findings.push(`the last line must be exactly "${ATTRIBUTION}" or a "Created with <model name> in <harness> (<app>)" byline`)
   }
 
-  // The top layer is plain language. Protocol lines are exempt: line 1, the section
-  // headings, the Yes/No answer, the preflight marker and the attribution line.
+  // Required metadata uses fixed spelling that the prose rules would reject.
   const exempt = (i, l) => {
     const t = l.trim()
     return (

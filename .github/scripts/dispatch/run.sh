@@ -56,6 +56,13 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
     for entry in "${inc[@]}"; do git config --local --unset-all "${entry%% *}"; done
     git config --local include.path "$file"
   fi
+
+  # The implementer works in this checkout, and preflight refuses its dirty tree over this
+  # folder. Excluded here and not in .gitignore, so a branch cut earlier is covered too.
+  if exclude="$(git rev-parse --git-path info/exclude 2>/dev/null)"; then
+    mkdir -p "${exclude%/*}"
+    grep -qxF '/.dispatch/' "$exclude" 2>/dev/null || echo '/.dispatch/' >> "$exclude"
+  fi
 fi
 
 context="You are running unattended from GitHub Actions run ${RUN_URL:-<unknown>} (ADR-0026).

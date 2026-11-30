@@ -308,4 +308,20 @@ describe('dispatch run.sh', () => {
     const config = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'))
     expect(Object.values(config.projects)).toEqual([{ hasTrustDialogAccepted: true }])
   })
+
+  it('on Actions, keeps its scratch folder out of git status, adding one line however often it runs', () => {
+    respond(result(REPORT, 1), result(REPORT, 1))
+    const home = join(root, 'home')
+    mkdirSync(home)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8' })
+    git('init', '-q')
+
+    const runs = [1, 2].map(() => run({ GITHUB_ACTIONS: 'true', HOME: home }))
+
+    for (const { status, stderr } of runs) expect(status, stderr).toBe(0)
+    expect(existsSync(join(work, '.dispatch', 'prompt.txt'))).toBe(true)
+    expect(git('status', '--porcelain')).not.toContain('.dispatch')
+    const exclude = readFileSync(join(work, '.git', 'info', 'exclude'), 'utf8')
+    expect(exclude.split('\n').filter((line) => line === '/.dispatch/')).toHaveLength(1)
+  })
 })

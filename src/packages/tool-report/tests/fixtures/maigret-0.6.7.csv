@@ -1,0 +1,6 @@
+username,name,url_main,url_user,exists,http_status,error_reason
+fixture_handle_01,ExampleForum,https://forum.example/,https://forum.example/members/fixture_handle_01,Claimed,200,
+fixture_handle_01,ExamplePhotos,https://photos.example/,https://photos.example/u/fixture_handle_01,Claimed,200,
+fixture_handle_01,ExampleCode,https://code.example/,https://code.example/fixture_handle_01,Claimed,200,
+fixture_handle_01,ExampleVideo,https://video.example/,https://video.example/channel/fixture_handle_01,Available,404,
+fixture_handle_01,ExampleNotes,https://notes.example/,https://notes.example/@fixture_handle_01,Available,404,

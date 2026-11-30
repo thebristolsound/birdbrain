@@ -227,8 +227,10 @@ if [ "$cmd" = close ]; then
     [ -n "$rec" ] || fail "$want is not a registered worktree"
     IFS=$'\t' read -r path head br lock prunable <<<"$rec"
     # An artefact pass keeps the tree, and on the Actions host the implementer's only tree is
-    # the main checkout.
-    [ "$path" != "$main_wt" ] || [ "$artefacts" -eq 1 ] || fail "$path is the main checkout"
+    # the main checkout. On a workstation that checkout's dist/ can hold packaged builds.
+    if [ "$path" = "$main_wt" ]; then
+      [ "$artefacts" -eq 1 ] && [ "${GITHUB_ACTIONS:-}" = true ] || fail "$path is the main checkout"
+    fi
     if under "$path" "$t3_root" && [ "$t3" -eq 0 ]; then
       say "refused $path: a t3code thread tree; pass --t3code to close it"; rc=1; continue
     fi

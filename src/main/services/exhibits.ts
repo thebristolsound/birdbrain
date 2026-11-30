@@ -56,14 +56,18 @@ import type {
 // discriminator (X16, ADR-0024). Two lists would let a consumer render the
 // anchored half and silently omit the pool, which is the exact confusion the
 // "not anchored" label exists to prevent.
+//
+// `operatorName` is the trimmed name the backfill would sign under. The MCP server never loads
+// settings, so it passes the name it reads from the data folder itself (`readOperatorName`).
 export function getCaseInventory(
   caseId: string,
-  store: CaptureStore = defaultCaptureStore
+  store: CaptureStore = defaultCaptureStore,
+  operatorName: string = trimmedOperatorName()
 ): CaseInventory {
   const rows: InventoryRow[] = []
   const cite = exhibitCitationResolver(caseId, 'app')
   const exhibits = listExhibits(caseId)
-  const unsignable = unsignableNumbers(exhibits, store.caseDir(caseId))
+  const unsignable = unsignableNumbers(exhibits, store.caseDir(caseId), operatorName)
 
   for (const exhibit of exhibits) {
     const row: InventoryExhibitRow = {
@@ -136,8 +140,12 @@ export function getCaseInventory(
 // The Exhibits still waiting on the `renumber` entry while no operator name is
 // set, so the backfill cannot sign it (X47). Derived from the chain and the
 // setting at read time, so nothing records the skip.
-function unsignableNumbers(exhibits: Exhibit[], caseDir: string): Set<string> {
-  if (trimmedOperatorName() || exhibits.length === 0) return new Set()
+function unsignableNumbers(
+  exhibits: Exhibit[],
+  caseDir: string,
+  operatorName: string
+): Set<string> {
+  if (operatorName || exhibits.length === 0) return new Set()
   const { entries } = readManifestSnapshot(caseDir)
   if (hasRenumberEntry(entries)) return new Set()
   return new Set(awaitingRenumber(exhibits, entries).map(({ id }) => id))

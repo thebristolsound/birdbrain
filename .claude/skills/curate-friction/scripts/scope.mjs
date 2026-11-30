@@ -6,8 +6,9 @@ import { execFileSync } from 'child_process'
 
 const MAX_FILES = 20
 
-// Left out: the list itself, the label guard, the settings, and what decides a merge
-// (merge-on-label.yml runs the post-pr-body scripts). The allowed files are read by jobs that hold
+// Left out: the list itself, the label guard, the settings, the merge script, and the post-pr-body
+// scripts that merge-on-label.yml runs. The instructions dispatch and its reviewer follow, which
+// bear on a merge too, are allowed: that is where most notes point. The allowed files are read by jobs that hold
 // a credential too, so this bounds which files change and the maintainer's review bounds the rest.
 const DENIED = [
   /^\.claude\/skills\/(curate-friction|merge-pr)\//,

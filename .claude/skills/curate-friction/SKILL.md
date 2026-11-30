@@ -29,16 +29,15 @@ did not finish. Do not delete its file. Every run that took the lock and reaches
 end included, runs `node <scratch file>.mjs finish` just before the report. Then read the open pull requests:
 
 ```shell
-gh pr list --repo thebristolsound/birdbrain --state open --limit 200 --json number,headRefName,url \
-  --jq '[.[] | select(.headRefName | startswith("friction/"))]'
+gh api --paginate 'repos/thebristolsound/birdbrain/pulls?state=all&per_page=100' --jq '.[]
+  | select(.head.ref | startswith("friction/")) | {number, state, merged_at, url: .html_url}'
 ```
 
 - A command that fails ends the run: report its output.
-- An open pull request on a `friction/` branch ends the run: report its link and state, and change
-  nothing on it. The notes stay for the next run, because the marker moves only at a merge.
-- The same list with `--state closed` and `mergedAt` added to the fields shows the ones the
-  maintainer closed without merging. A fix such a pull request carried was declined: report its
-  theme as open, with the link, and do not draft it again.
+- An open one ends the run: report its link and state, and change nothing on it. The notes stay for
+  the next run, because the marker moves only at a merge.
+- One closed with no `merged_at` was declined: report the theme of each fix it carried as open, with
+  the link, and do not draft it again.
 
 Otherwise make a scratch worktree on a new branch `friction/<YYYY-MM-DD>` from `origin/main`, the
 way "Creating a scratch tree" in the `teardown` skill says, and run `scripts/setup-worktree.sh`.
@@ -113,5 +112,8 @@ past 200.
 must-fix findings. If the new head fails as well, stop and leave the pull request open.
 
 The hand-over is your report, not `AskUserQuestion`: nobody is watching a scheduled run. Give the
-link, the head, the state of every check, each theme and its outcome, what you left open and why,
+link, the head, the state of every check, the two `merge-gate` conditions that do not apply to a pull
+request under the maintainer's account (no reviewer pre-pass ran, and no sign-off at head was asked
+for a file under `.github/workflows/` or `.github/scripts/release/`), each such file it changes or
+that it changes none, each theme and its outcome, what you left open and why,
 and what only the maintainer can do. Do not schedule or start another run.

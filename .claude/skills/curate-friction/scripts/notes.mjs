@@ -77,12 +77,14 @@ for (const { user, created_at: at, body, html_url: url } of comments) {
     continue
   }
   const lines = body.split(/\r?\n/)
-  const rows = lines.filter((line) => /^\| *\d+ *\|/.test(line)).map(cells)
+  const rows = lines.filter((line) => /^\s*\| *`?\d+`? *\|/.test(line)).map(cells)
   const sentences = lines.filter((line) => /^\d+\. /.test(line))
   const run = body.match(/^Run: (https:\/\/\S+)/m)?.[1]
   const complete = rows.every(
     (row) => row.length === 6 && row.every((cell) => cell !== '') && KINDS.includes(plain(row[2]))
   )
+  if (rows.length !== sentences.length)
+    fail(`${rows.length} rows and ${sentences.length} sentences in ${url}`)
   if (rows.length === 0 || !complete) fail(`cannot read the rows of ${url}`)
   if (!run) fail(`no run link in ${url}`)
   for (const [i, [, from, kind, anchor, cost, fix]] of rows.entries()) {

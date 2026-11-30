@@ -26,7 +26,9 @@ them, and a curation that waits for the maintainer to start it leaves them in pl
    hand.
 3. **Notes are still never work for the dispatcher.** No note becomes an issue or queued work. The
    change to ADR-0050 rule 4 is that a scheduled session, and not only an interactive one, may
-   write the fix.
+   write the fix. The change to rule 5 is that notes are grouped by cause, and a theme is fixed,
+   already fixed or left open: the task writes no `docs/agents/crib-notes.md` entry, and rule 5's
+   limits on that file apply to one the maintainer starts by hand.
 4. **The scope is a list a script checks.** `scope.mjs` allows agent files, skills, hooks,
    `docs/agents/`, two setup scripts and two named test files, at most 20 files. It refuses
    everything under `.github/`, the merge skill, the scripts of `post-pr-body` (the label merge runs
@@ -39,8 +41,8 @@ them, and a curation that waits for the maintainer to start it leaves them in pl
    scheduled run, so `run-lock.mjs` holds every later run after one that did not finish, until the
    maintainer deletes its file. No cap in money is set on the task. ADR-0029 asks for verified
    spending limits, so merging this decision accepts counts in their place.
-6. **The ledger is the marker.** `docs/agents/friction-curations.md` records what each curation
-   fixed and left open, and the time through which it read. The marker moves in the pull request
+6. **The ledger is the marker.** `docs/agents/friction-curations.md` records what each merged
+   curation fixed and left open, and the time through which it read. The marker moves in the pull request
    that carries the fixes.
 
 ## Consequences
@@ -48,7 +50,8 @@ them, and a curation that waits for the maintainer to start it leaves them in pl
 - The maintainer reviews one more pull request in a week that has a recurring cause. It costs a
   session, a preflight and at least one review fleet run.
 - The task runs under the maintainer's account, for which `merge-gate` asks for no reviewer
-  pre-pass. `review/fleet` reads every head (ADR-0057), and the maintainer merges.
+  pre-pass and, for release-credential files, no sign-off at head. The hand-over names both.
+  `review/fleet` reads every head (ADR-0057), and the maintainer merges.
 - Agents that read untrusted text write the notes. `notes.mjs` takes only the machine account's
   comments, and the skill treats a note's fix as a suggestion to confirm.
 - The session holds the maintainer's own GitHub rights, and nothing outside it enforces these rules.

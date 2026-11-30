@@ -84,7 +84,7 @@ describe('curate-friction notes.mjs', () => {
   })
 
   it('reads a kind in backticks, and sentences that are all numbered 1', () => {
-    const rows = ['| 1 | reviewer | `re-derived` | a | b | c |', ROW.replace('| 1 |', '| 2 |')]
+    const rows = ['| 1 | reviewer | `re-derived` | a | b | c |', ROW.replace('| 1 |', '  | `2` |')]
     const { status, stdout, stderr } = notes([
       comment('2026-11-02T00:00:00Z', body(...rows).replace('2. Sentence 2.', '1. Sentence 2.'))
     ])
@@ -113,7 +113,8 @@ describe('curate-friction notes.mjs', () => {
   it('leaves out a comment from another account, names it, and does not move past it', () => {
     const { status, stdout } = notes([
       comment('2026-11-02T00:00:00Z', body(ROW)),
-      comment('2026-11-03T00:00:00Z', body(ROW), 'someone')
+      comment('2026-11-03T00:00:00Z', body(ROW), 'someone'),
+      comment('2026-11-04T00:00:00Z', 'Another comment by the machine account.')
     ])
 
     expect(status).toBe(0)
@@ -121,7 +122,8 @@ describe('curate-friction notes.mjs', () => {
     expect(read.notes).toHaveLength(1)
     expect(read.through).toBe('2026-11-02T00:00:00Z')
     expect(read.skipped).toEqual([
-      { url: 'https://example.test/2026-11-03T00:00:00Z', author: 'someone' }
+      { url: 'https://example.test/2026-11-03T00:00:00Z', author: 'someone' },
+      { url: 'https://example.test/2026-11-04T00:00:00Z', author: 'birdbrain-agent' }
     ])
   })
 
@@ -160,6 +162,12 @@ describe('curate-friction notes.mjs', () => {
       'cannot read'
     ],
     [
+      'a row it cannot see beside one it can',
+      [comment('2026-11-02T00:00:00Z', body(ROW, '| two | reviewer | friction | a | b | c |'))],
+      undefined,
+      '1 rows and 2 sentences'
+    ],
+    [
       'a comment with no run link',
       [comment('2026-11-02T00:00:00Z', body(ROW).replace(/^Run: .*$/m, ''))],
       undefined,
@@ -169,7 +177,7 @@ describe('curate-friction notes.mjs', () => {
       'a note with no sentence',
       [comment('2026-11-02T00:00:00Z', body(ROW).replace(/^1\. .*$/m, ''))],
       undefined,
-      'no sentence'
+      'sentences'
     ]
   ])('fails on %s', (_, comments, ledger, message) => {
     const { status, stdout, stderr } = notes(comments, ledger)
@@ -277,6 +285,7 @@ describe('curate-friction scope.mjs', () => {
     '.claude/skills/post-pr-body/scripts/lint-body.mjs',
     '.claude/settings.json',
     '.claude/hooks/guard-maintainer-labels.sh',
+    '.claude/hooks/test-guard-maintainer-labels.sh',
     '.claude/skills/curate-friction/scripts/scope.mjs',
     'docs/adr/0001-a.md',
     'src/main/index.ts',
@@ -336,9 +345,11 @@ describe('curate-friction scope.mjs', () => {
     expect(stderr).toContain('.claude/skills/merge-pr/SKILL.md')
   })
 
-  it('refuses more than twenty files', () => {
-    for (let i = 0; i < 21; i++) write(`docs/agents/page-${i}.md`, 'a')
+  it('accepts twenty files and refuses one more', () => {
+    for (let i = 0; i < 20; i++) write(`docs/agents/page-${i}.md`, 'a')
+    expect(scope('--base', 'main').status).toBe(0)
 
+    write('docs/agents/page-20.md', 'a')
     expect(scope('--base', 'main').status).toBe(1)
   })
 

@@ -117,13 +117,13 @@ start_time() {
   echo "${20:-}"
 }
 
-# The running processes of the cycle that the run in directory $1 launched: the session
-# cycle-start made, read whether or not its launcher has written an exit status. `timeout`
-# stops waiting when its own child ends, so a cycle past its limit can leave processes behind
-# an exit status of 124. The boot id and the launcher's start time tell that session from one
-# another program was later given the same number: prints nothing for a record of an earlier
-# boot, and nothing while the number is held by a process that started at another time.
-cycle_pids() {
+# The running processes of the session cycle-start made for the run in directory $1, read
+# whether or not its launcher has written an exit status. `timeout` stops waiting when its
+# own child ends, so a cycle past its limit can leave processes behind an exit status of 124.
+# The boot id and the launcher's start time tell that session from one another program was
+# later given the same number: prints nothing for a record of an earlier boot, and nothing
+# while the number is held by a process that started at another time.
+recorded_session_pids() {
   local pid boot start line
   [ -s "$1/cycle.pid" ] || return 0
   read -r pid boot _ start < "$1/cycle.pid"
@@ -134,11 +134,29 @@ cycle_pids() {
   session_pids "$pid"
 }
 
+# The running processes that were started with DISPATCH_RUN_DIR naming run directory $1.
+# cycle-start exports it to the cycle, so a process of the cycle carries it into a session of
+# its own, and it is there when the launch left no cycle.pid. A process started with another
+# environment, or one whose environment this user cannot read, is not found this way.
+marked_pids() {
+  grep -lzxFs -- "DISPATCH_RUN_DIR=$1" /proc/[0-9]*/environ 2> /dev/null \
+    | sed -E 's|^/proc/([0-9]+)/environ$|\1|' || true
+}
+
+# The running processes of the cycle that the run in directory $1 launched, found both ways.
+cycle_pids() {
+  {
+    recorded_session_pids "$1"
+    marked_pids "$1"
+  } | sort -un
+}
+
 # True while the cycle of the run in directory $1 has a running process. The first time it
 # has none, cycle.gone records that and later calls look no further: an empty session gains
-# no member, and its number can go to another program.
+# no member, and its number can go to another program. cycle.launched, not cycle.pid, says
+# there may be a cycle: it is written before the launch, and cycle.pid after it.
 cycle_alive() {
-  [ -s "$1/cycle.pid" ] && [ ! -e "$1/cycle.gone" ] || return 1
+  [ -e "$1/cycle.launched" ] && [ ! -e "$1/cycle.gone" ] || return 1
   if [ -n "$(cycle_pids "$1")" ]; then return 0; fi
   : > "$1/cycle.gone"
   return 1
@@ -349,7 +367,11 @@ case "$phase" in
     ;;
 
   cycle-check)
-    [ -s "$pid_file" ] || fail "no cycle was launched for run $RUN_ID"
+    if [ ! -s "$pid_file" ]; then
+      [ ! -e "$run_dir/cycle.launched" ] \
+        || fail "the launch of run $RUN_ID's cycle left no record of its session, so it is not checked; the finish phase stops what it finds of it"
+      fail "no cycle was launched for run $RUN_ID"
+    fi
     if [ ! -s "$exit_file" ]; then
       if cycle_alive "$run_dir"; then
         read -r _ _ launched _ < "$pid_file"
@@ -400,8 +422,7 @@ case "$phase" in
     code=0
     not_stopped=""
     if cycle_alive "$run_dir"; then
-      read -r pid _ < "$pid_file"
-      note "Stopping the cycle still running in session $pid"
+      note "Stopping the cycle, still running as processes $(cycle_pids "$run_dir" | tr '\n' ' ')"
       signal_cycle TERM "$run_dir"
       for _ in $(seq 1 "$stop_seconds"); do
         cycle_alive "$run_dir" || break

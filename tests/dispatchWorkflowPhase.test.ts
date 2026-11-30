@@ -33,7 +33,8 @@ const RUN = 'run-1'
 // What each stand-in does besides recording its call, environment and process id. The cycle
 // stand-in holds while plan/run.hold exists and plan/run.release does not, so a test decides
 // when it ends. With plan/run.deaf it waits on a child that ignores SIGTERM, as run.sh waits
-// on the CLI, and with plan/run.leave it ends and leaves a child behind in its session.
+// on the CLI, and with plan/run.leave it ends and leaves a child behind in its session, or
+// with plan/run.apart in a session of that child's own.
 const STEP_BODIES: Record<string, string> = {
   '.github/scripts/dispatch/pregate.sh': `if [ -f "$plan/targets" ]; then echo "::notice title=Dispatch target::$(cat "$plan/targets")"; fi
 if [ -f "$plan/gate.out" ]; then cat "$plan/gate.out" >> "$GITHUB_OUTPUT"; fi`,
@@ -41,6 +42,7 @@ if [ -f "$plan/gate.out" ]; then cat "$plan/gate.out" >> "$GITHUB_OUTPUT"; fi`,
 echo report > .dispatch/report.md
 if [ -f "$plan/run.deaf" ]; then bash -c 'trap "" TERM; echo $$ > "$1/pid-deaf"; while :; do sleep 0.2; done' _ "$plan"; fi
 if [ -f "$plan/run.leave" ]; then (while :; do sleep 0.2; done) > /dev/null 2>&1 & echo $! > "$plan/pid-left"; fi
+if [ -f "$plan/run.apart" ]; then setsid bash -c 'echo $$ > "$1/pid-apart"; while :; do sleep 0.2; done' _ "$plan" > /dev/null 2>&1 & fi
 if [ -f "$plan/run.hold" ]; then while [ ! -f "$plan/run.release" ]; do sleep 0.1; done; fi`,
   '.github/scripts/dispatch/cleanup.sh':
     'echo "Cleanup: done (job status $JOB_STATUS)" >> "$GITHUB_STEP_SUMMARY"',
@@ -214,6 +216,14 @@ const kill = (pid: number) => {
   } catch {
     // already gone
   }
+}
+// A session leader the test starts outside any cycle, as a program is that was later given
+// the number of a cycle's launcher. Its working directory puts it in strays().
+const unrelatedLeader = async () => {
+  const other = spawn('sleep', ['60'], { cwd: root, detached: true, stdio: 'ignore' })
+  other.unref()
+  await until(() => sessionPids(other.pid!).includes(other.pid!))
+  return other.pid!
 }
 const until = async (condition: () => boolean, seconds = 5) => {
   for (let i = 0; i < seconds * 40 && !condition(); i++) {
@@ -732,17 +742,20 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
       })
 
       it('reads a process id recorded before a reboot as a cycle that is gone', async () => {
-        hold()
-        counted()
-        pass(['cycle-start'])
-        await until(() => calls().includes('run report'))
-        const [pid, , launched] = left('cycle.pid').trim().split(' ')
-        writeFileSync(join(runDir(), 'cycle.pid'), `${pid} an-earlier-boot ${launched}\n`)
+        // After a reboot none of the cycle is left, and its number can be another program's.
+        const other = await unrelatedLeader()
+        pass(['identity'])
+        writeFileSync(join(runDir(), 'cycle.launched'), '')
+        writeFileSync(
+          join(runDir(), 'cycle.pid'),
+          `${other} an-earlier-boot 1 ${startTime(other)}\n`
+        )
 
         const result = phase('cycle-check')
 
         expect(result.status).toBe(1)
         expect(result.stderr).toContain("the cycle's process is gone and left no exit status")
+        expect(running(other)).toBe(true)
       })
 
       it('fails the check once the cycle has outlived its limit', async () => {
@@ -784,8 +797,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         const result = phase('finish', RUN, { JOB_STATUS: 'failure', DISPATCH_STOP_SECONDS: '1' })
 
         expect(result.status, result.stderr).toBe(0)
-        expect(left('summary.md')).toContain(
-          `Stopping the cycle still running in session ${session}`
+        expect(left('summary.md')).toMatch(
+          new RegExp(`^Stopping the cycle, still running as processes .*\\b${deaf}\\b`, 'm')
         )
         expect(running(deaf)).toBe(false)
         expect(sessionPids(session)).toEqual([])
@@ -817,32 +830,84 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
       })
 
       it("does not take another program under a cycle's old number for the cycle", async () => {
-        // A session leader of this boot that the test started, as a program is that was
-        // later given the number of a cycle's launcher.
-        const other = spawn('sleep', ['60'], { cwd: root, detached: true, stdio: 'ignore' })
-        other.unref()
-        await until(() => sessionPids(other.pid!).includes(other.pid!))
+        const other = await unrelatedLeader()
         const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
         pass(['identity'])
         const record = (start: string) => {
           rmSync(join(runDir(), 'cycle.gone'), { force: true })
-          writeFileSync(join(runDir(), 'cycle.pid'), `${other.pid} ${boot} 1 ${start}\n`)
+          writeFileSync(join(runDir(), 'cycle.launched'), '')
+          writeFileSync(join(runDir(), 'cycle.pid'), `${other} ${boot} 1 ${start}\n`)
         }
 
         // With the start time of that process the record is its session, and it is read.
-        record(startTime(other.pid!))
+        record(startTime(other))
         expect(phase('toolchain', 'run-2').status).toBe(1)
         // Unless the cycle was already seen to have ended.
         writeFileSync(join(runDir(), 'cycle.gone'), '')
         expect(phase('toolchain', 'run-2').status).toBe(0)
 
-        const earlier = String(Number(startTime(other.pid!)) - 1)
+        // A record with no start time cannot be told apart, so its session is read.
+        record('')
+        expect(phase('toolchain', 'run-2').status).toBe(1)
+
+        const earlier = String(Number(startTime(other)) - 1)
         record(earlier)
         expect(phase('toolchain', 'run-2').status).toBe(0)
         record(earlier)
         pass(['finish'], RUN, { JOB_STATUS: 'cancelled', DISPATCH_STOP_SECONDS: '1' })
-        expect(running(other.pid!)).toBe(true)
+        expect(running(other)).toBe(true)
         expect(left('summary.md')).not.toContain('Stopping the cycle')
+      })
+
+      it('finds a process the cycle started in a session of its own, and finish stops it', async () => {
+        writeFileSync(join(plan, 'run.apart'), '')
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        await until(() => existsSync(join(plan, 'pid-apart')))
+        const apart = planPid('pid-apart')
+        expect(running(apart)).toBe(true)
+        expect(sessionPids(cyclePid())).not.toContain(apart)
+
+        const second = phase('toolchain', 'run-2')
+        expect(second.status).toBe(1)
+        expect(second.stderr).toContain(`run ${RUN} still has a cycle running`)
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'success' })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(left('summary.md')).toMatch(
+          new RegExp(`^Stopping the cycle, still running as processes .*\\b${apart}\\b`, 'm')
+        )
+        expect(running(apart)).toBe(false)
+        expect(strays()).toEqual([])
+        expect(phase('toolchain', 'run-2').status).toBe(0)
+      })
+
+      it('finds a cycle whose launch left no record of its session, and finish stops it', async () => {
+        hold()
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => calls().includes('run report'))
+        const standIn = standInPid()
+        // As after a phase that died, or could not write, between the launch and the record.
+        rmSync(join(runDir(), 'cycle.pid'))
+
+        const checked = phase('cycle-check')
+        expect(checked.status).toBe(1)
+        expect(checked.stderr).toContain(
+          "the launch of run run-1's cycle left no record of its session"
+        )
+        const second = phase('toolchain', 'run-2')
+        expect(second.status).toBe(1)
+        expect(second.stderr).toContain(`run ${RUN} still has a cycle running`)
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'failure' })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(running(standIn)).toBe(false)
+        expect(strays()).toEqual([])
+        expect(phase('toolchain', 'run-2').status).toBe(0)
       })
 
       it('refuses to launch a cycle whose earlier launch was interrupted', () => {

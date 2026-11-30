@@ -57,7 +57,7 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
     git config --local include.path "$file"
   fi
 
-  # The implementer works in this checkout, and preflight refuses its dirty tree over this
+  # An implementer can work in this checkout, and preflight refuses its dirty tree over this
   # folder. Excluded here and not in .gitignore, so a branch cut earlier is covered too.
   if exclude="$(git rev-parse --git-path info/exclude 2>/dev/null)"; then
     mkdir -p "${exclude%/*}"

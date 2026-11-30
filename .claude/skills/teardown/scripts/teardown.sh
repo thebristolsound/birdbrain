@@ -226,7 +226,7 @@ if [ "$cmd" = close ]; then
     rec="$(trees | awk -F'\t' -v p="$want" '$1==p')"
     [ -n "$rec" ] || fail "$want is not a registered worktree"
     IFS=$'\t' read -r path head br lock prunable <<<"$rec"
-    # An artefact pass keeps the tree, and on the Actions host the implementer's only tree is
+    # An artefact pass keeps the tree, and on the Actions host an implementer can be working in
     # the main checkout. On a workstation that checkout's dist/ can hold packaged builds.
     if [ "$path" = "$main_wt" ]; then
       [ "$artefacts" -eq 1 ] && [ "${GITHUB_ACTIONS:-}" = true ] || fail "$path is the main checkout"

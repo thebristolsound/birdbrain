@@ -145,7 +145,19 @@ expect 0 "$(hook "gh api repos/o/r/pulls/12/reviews -X POST -f event=APPROVE")" 
 expect 0 "$(hook "gh pr edit 12 --body-file pass-filled.md; echo done")" "hook ends an unquoted path at a semicolon"
 expect 0 "$(hook 'gh pr edit 12 --body-file "pass-filled.md"; echo done')" "hook ends a quoted path at its quote"
 expect 0 "$(hook "gh api repos/o/r/pulls/12 -X PATCH --input pass-filled.json&& echo done")" "hook ends a payload path at &&"
-expect 2 "$(hook "gh pr edit 12 --body-file fail-1117-walkthrough.md; echo done")" "hook blocks a failing body before a semicolon"
+if node -e 'process.stdout.write(JSON.stringify({cwd:process.argv[1],agent_type:"birdbrain-implementer",tool_input:{command:process.argv[2]}}))' "$fx" "gh pr edit 12 --body-file fail-1117-walkthrough.md; echo done" \
+  | "$check" 2>&1 | grep -qF "does not match the PR body shape"; then
+  echo "ok   hook lints a failing body before a semicolon"
+else
+  echo "FAIL hook lints a failing body before a semicolon (the file was not linted)"
+  fails=$((fails + 1))
+fi
+expect 0 "$(hook "gh pr edit 12 --body-file pass-filled.md| cat")" "hook ends an unquoted path at a pipe"
+expect 0 "$(hook 'out="$(gh pr edit 12 --body-file pass-filled.md)"')" "hook ends an unquoted path at a closing parenthesis"
+bracketed="$(mktemp -d)"
+cp "$fx/pass-filled.md" "$bracketed/body (2)"
+expect 0 "$(hook "gh pr edit 12 --body-file \"$bracketed/body (2)\"; echo done")" "hook keeps a bracket inside quotes"
+rm -rf "$bracketed"
 expect 2 "$(hook 'gh pr edit 12 --body-file `ls fail-1117-walkthrough.md`')" "hook blocks a body path it cannot read"
 expect 2 "$(hook 'gh api repos/o/r/pulls/12 -X PATCH --input `ls fail-payload.json`')" "hook blocks a payload path it cannot read"
 expect 2 "$(hook 'gh pr edit 12 --body-file pass-filled.md --body-file `ls x`')" "hook blocks a second body path it cannot read"

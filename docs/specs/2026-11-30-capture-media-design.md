@@ -2,7 +2,8 @@
 
 **Date:** 2026-11-30
 
-**Status:** Draft, awaiting maintainer review. Nothing here is implemented.
+**Status:** Draft. The maintainer accepted the recommendations on its open questions on
+2026-11-30 and has not yet reviewed the text. Nothing here is implemented.
 
 **Frame of reference:** `origin/main` at `763a883ef`. This spec cites code by symbol, per
 [`docs/README.md`](../README.md).
@@ -37,9 +38,11 @@ Two separate gaps produce this:
 
 ## Decisions already made
 
-The maintainer gave these in a chat session on 2026-11-30. Issue #2309 and
-[its follow-up comment](https://github.com/thebristolsound/birdbrain/issues/2309#issuecomment-7291062693)
-record them.
+The maintainer gave these in a chat session on 2026-11-30. Issue #2309 records them, in its
+body, its
+[first follow-up comment](https://github.com/thebristolsound/birdbrain/issues/2309#issuecomment-7291062693),
+and its
+[second follow-up comment](https://github.com/thebristolsound/birdbrain/issues/2309#issuecomment-7292451739).
 
 - Video, images, audio, and similar files are in scope.
 - A video on a page such as a YouTube watch page is collected in a second step that the Operator
@@ -51,6 +54,13 @@ record them.
 - External tools are allowed, yt-dlp and `ffmpeg` included.
 - An external downloader receives no Persona cookies in the first version. It fetches public
   video only, through the Egress, and Birdbrain refuses video that needs a sign-in.
+- A file the Operator picks commits to the chain as an Exhibit when it arrives. It does not wait
+  in the Staging Pool, which amends
+  [ADR-0024](../adr/0024-a-staging-pool-outside-the-chain.md).
+- The first release of the downloader route collects only formats that arrive as one file with
+  both picture and sound. Two-track formats come in a later release.
+- The picker shows a file's size, asks the Operator to confirm above 200 MB, and refuses above
+  2 GB.
 
 ## Goals
 
@@ -161,6 +171,13 @@ the first version may be that small. This design did not test yt-dlp against any
 - **The Exhibit.** The collected file is an Exhibit of kind `video`, `audio`, or `image`. Its
   origin is `media-session` or `media-downloader`. Its Content Hash covers the file as Birdbrain
   received it from the session or from the tool.
+- **Commit on arrival.** A collected file commits as an Exhibit when the collection succeeds,
+  with no stop in the Staging Pool. ADR-0024 pools every new file except a Capture, because a
+  Capture's value is that it was taken at a stated moment. A Rich capture file is also a
+  retrieval at a stated moment, and the Operator picked it by hand.
+- **Size.** The picker asks the Operator to confirm a file over 200 MB and refuses one over
+  2 GB. The downloader route passes the ceiling to yt-dlp as `--max-filesize`, and the session
+  route stops reading at it. A collection that hits the ceiling keeps nothing.
 - **Companion files.** Each collection writes one retrieval record beside the media file. For
   the session route Birdbrain writes it: the URL, the request headers, the response status and
   headers, and the times. For the downloader route it is yt-dlp's own metadata file, which the
@@ -262,7 +279,8 @@ can change the design:
 1. **Media budget in the recorder.** Part 1 for both engines, with the known-answer tests and
    the memory measurement. Updates the Limits text on the features page.
 2. **Decision records.** Amend ADR-0023 with the `video` and `audio` kinds, the two origins, and
-   the retrieval block. Add the Rich capture term to `CONTEXT.md`.
+   the retrieval block. Amend ADR-0024 so that a Rich capture file commits on arrival. Add the
+   Rich capture term to `CONTEXT.md`.
 3. **Verifier first.** The standalone verifier learns the retrieval block, in a release before
    slice 4.
 4. **Rich capture, session route.** The picker, built from the Transaction Record alone, and
@@ -278,17 +296,7 @@ Slices 1 and 4 to 7 each ship with screenshots where they change the screen.
 
 ## Open questions
 
-1. **Straight to the chain, or the Staging Pool first.**
-   [ADR-0024](../adr/0024-a-staging-pool-outside-the-chain.md) says
-   everything new arrives in the Staging Pool and only Captures commit directly, because a
-   Capture's value is that it was taken at a stated moment. A Rich capture file is also a
-   retrieval at a stated moment, and the Operator picked it by hand. This spec recommends that
-   it commits directly, which amends ADR-0024.
-2. **The largest file Rich capture may collect.** This spec recommends that the picker shows the
-   size, asks for confirmation above 200 MB, and refuses above 2 GB.
-3. **One-file formats first.** For YouTube the first version may collect a 360p file until
-   slice 7 ships. The alternative is to build slice 7 before releasing slice 5.
-4. **The name.** "Rich capture" is a working name. `CONTEXT.md` reserves Capture for an
+1. **The name.** "Rich capture" is a working name. `CONTEXT.md` reserves Capture for an
    observation of a page, and this step observes nothing, so the glossary entry may need a
    different word.
 

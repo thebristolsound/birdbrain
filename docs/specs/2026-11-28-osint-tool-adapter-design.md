@@ -25,6 +25,9 @@ The maintainer later chose an inspection-failure notice for an attachment that c
 verified before its format is known. The
 [notice ruling](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7264219866)
 records that choice.
+The later
+[size-skip ruling](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7265114356)
+records the choice to show a notice when an attachment exceeds the report-reading limit.
 
 Investigators run open source intelligence (OSINT) tools outside Birdbrain. Each tool writes a
 report file in its own format. This design gives Birdbrain one module that reads those files
@@ -330,20 +333,20 @@ If one adapter reads the matching bytes, the recorder does two things without be
   an absent parameters field identifies older entries.
 
 The `STAGING_COMMIT` handler in `src/main/ipcHandlers.ts` first awaits `commitStagedFiles()`.
-The visibility of an automatic size skip is an open product question: show an informational
-notice, or log the skip quietly. The diagnostic-only rule below is the agent's proposal,
-not part of the maintainer's recorded rulings. It awaits that choice before implementation.
 Automatic report inspection considers successfully committed `attachment` Exhibits only.
 It skips `document` and `image` kinds without a report read or report-chain check. For an
 attachment, it first resolves the parent entry from the verified chain. An absent or invalid
 entry is an inspection failure. Only that entry's signed `sizeBytes` decides the automatic
 size skip, never a database mirror or current file size. If the signed size exceeds
-`MAX_REPORT_BYTES`, it skips the file unread. Its size-skip status goes only to the diagnostic
-log, with no commit-result note, notification, or tool-report warning. This skip checks no
-current file bytes and never counts as a checked format. Within the signed limit, the recorder
+`MAX_REPORT_BYTES`, it skips the file unread and shows
+"File committed; too large for automatic report reading" in the successful commit result.
+It preserves the Exhibit, writes no Derived File or Derivation, and records the size-skip
+reason in the diagnostic log. This skip checks no current file bytes and never counts as a
+checked format. Within the signed limit, the recorder
 uses the verified-parent read above and asks the module to classify the bytes. A handle-size
-mismatch or a bounded-read `size-limit` on this path is a changed-bytes inspection failure,
-not a quiet size skip. This includes a file that grows past the limit during reading.
+mismatch or a bounded-read `size-limit` on this path is a changed-bytes inspection failure
+and shows the inspection-failure notice. This includes a file that grows past the limit
+during reading.
 
 An `unknown-format` or `empty-file` result silently skips automatic anchoring. It shows no
 tool-report warning. A recognized report that cannot be parsed or recorded returns its
@@ -560,7 +563,8 @@ get past it.
 | A pooled file is read only if its bytes still match | The new read function in `staging.ts` invokes the injected bounded I/O operation once and hashes its returned buffer | Changed bytes refuse; for an unchanged file one operation invocation supplies the buffer used for hashing and parsing, even if the operation makes several handle reads |
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
 | A known oversized file is not read, and growth cannot cause unbounded memory use | One injected I/O operation checks the opened handle's size and bounds input to limit plus one byte | A known oversized file causes zero byte reads; a growing file returns size-limit within the allocation bound |
-| Changed committed bytes never become a quiet size skip | Automatic skips use the verified entry's signed size; handle-size mismatch and excess read bytes within that signed limit are inspection failures | Grow or replace a within-limit report beyond the limit, also with the database size edited to match; the commit result shows the inspection-failure notice with no derived output. Editing only the database size over unchanged matching bytes does not block the reading |
+| A committed attachment over the report limit shows a size-skip notice | The verified parent's signed size selects an unread skip that preserves the committed file | A signed size over the limit returns the approved size-skip notice with zero file-byte reads, no derived output, and no claim of recognition |
+| Changed committed bytes show an inspection-failure notice | Automatic skips use the verified entry's signed size; handle-size mismatch and excess read bytes within that signed limit are inspection failures | Grow or replace a within-limit report beyond the limit, also with the database size edited to match; the commit result shows the inspection-failure notice with no derived output. Editing only the database size over unchanged matching bytes does not block the reading |
 | A reading comes from the bytes its parent entry names | The recorder resolves the parent from the verified chain and hashes the same buffer the module parses | Edit the committed file, or edit the database mirror's hash to match substituted bytes; the recorder refuses both |
 | A corrected adapter preserves earlier readings | Output names hash `parentChainInstallationId`, the confirmed signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
@@ -789,19 +793,21 @@ the machine.
   A PDF and a photo cause no report read or report-chain check. Unrelated JSON and an empty
   attachment commit without a tool-report warning or Derived File. An attachment whose
   verified signed size is over the limit is skipped with zero file-byte reads, no claim of
-  format recognition, and no visible report note.
+  format recognition, no derived output, and the exact notice
+  "File committed; too large for automatic report reading". The outcome remains committed.
   Commit both an unrelated attachment and each genuine report fixture on a chain that fails
   verification. Each shows the approved inspection-failure notice, preserves the committed
   Exhibit, and produces no Derived File or Derivation. Repeat with missing and changed bytes.
   For a fixture signed within the limit, grow or replace the file past the limit before open,
   then repeat by growing the opened file during its bounded read. Both show the inspection-failure
   notice and create no derived output. A pre-read size mismatch causes zero byte reads; growth
-  consumes at most limit plus one. Editing the database size to match the larger file must not
-  turn either failure into a quiet skip. An invalid chain remains an inspection failure even
+  consumes at most limit plus one. Editing the database size to match the larger file still
+  returns the inspection-failure notice. An invalid chain remains an inspection failure even
   when the database claims an oversized attachment.
   Separately, edit only the database size while the file still matches its within-limit signed
   size and hash. The reading succeeds; that mirror edit alone must not trigger a notice.
-  The result must not claim a recognized format or a valid check, and offers explicit retry.
+  A failed-inspection result must not claim a recognized format or a valid check, and offers
+  explicit retry.
   The explicit read request returns
   the integrity failure to its caller. A recognized malformed
   report and a forced recording failure each show their reason while preserving the commit.
@@ -997,6 +1003,8 @@ item 12 was approved on 2026-11-29. ADR-0061 holds the decisions marked with its
 23. If verification fails before a committed attachment's format is known, the commit result
     shows an inspection-failure notice and the file stays committed. The maintainer chose
     this on 2026-11-29 (ADR-0061).
+24. An attachment over the 32 MB report-reading limit stays committed and shows the size-skip
+    notice. The maintainer chose this on 2026-11-29 (ADR-0061).
 
 The agent proposed the four choices below. The first is a placement, which the repository's
 standing approvals cover. The other three are product choices, which those approvals do not
@@ -1081,10 +1089,11 @@ commit quietly, and a recognized report may anchor zero records. The selection r
 acceptance checks distinguish automatic inspection from explicit reading requests.
 
 The draft specified diagnostic-only automatic size skips and pre-recognition failures.
-The maintainer then chose a visible inspection-failure notice for the latter. Automatic
-size skips use the verified parent's signed size and remain quiet without checking the file's
-current bytes or claiming a checked format. A within-limit signed report whose file grows
-beyond the limit instead shows the inspection-failure notice.
+The maintainer then chose a visible inspection-failure notice for the latter and later chose
+a visible size-skip notice for the former. Automatic size skips use the verified parent's
+signed size without checking the file's current bytes or claiming a checked format. A
+within-limit signed report whose file grows beyond the limit shows the inspection-failure
+notice.
 Decision references and approval wording are aligned. Refusal checks assert the typed kind
 and physical source line.
 

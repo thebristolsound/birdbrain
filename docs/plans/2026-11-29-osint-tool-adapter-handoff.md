@@ -22,18 +22,18 @@ commit, so read the live PR before treating the remaining actions as current sta
 - The draft distinguishes a database-size-only edit from real file growth, names the recorder's
   read-only dependencies, requires orphan cleanup to protect signed outputs, and pins profile
   addresses in the known-answer checks.
+- The maintainer chose a visible size-skip notice. The draft records the ruling and its
+  acceptance check; no product question remains open.
 
 ## Remaining actions at authoring time
 
-- Resolve the size-skip product question below and record the ruling.
 - Run full verification at the corrected head, then publish it, update #2299, and reply to the
   review findings. Read back the live bodies before treating those writes as complete.
 - Continue watching checks and reviews. Merge remains with the maintainer.
 
 ## Resume
 
-After recording the product ruling and committing the correction, the next command from the
-repository root is
+After committing the correction, the next command from the repository root is
 
 ```bash
 BIRDBRAIN_TEST_SYSTEM_SHARP=1 mise exec -- pnpm preflight
@@ -52,7 +52,7 @@ names those choices. The later
 records the choice to show an inspection-failure notice for an unclassified verification
 failure while preserving the committed file.
 
-One question remains: when an attachment's verified signed size exceeds the 32 MB report limit,
-should the successful commit show "File committed; too large for automatic report reading",
-or stay quiet and log the skip? The earlier rulings do not decide this case.
+The [size-skip ruling](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7265114356)
+records the later choice to show "File committed; too large for automatic report reading"
+when an attachment exceeds the report limit. No product question remains open here.
 Later implementation work requires its own review of the evidence path.

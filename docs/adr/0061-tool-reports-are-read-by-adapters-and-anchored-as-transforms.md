@@ -22,6 +22,8 @@ The maintainer approved rulings 9 and 10 on 2026-11-29 in the
 [product-ruling record](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7263596197).
 Ruling 11 is recorded in the later
 [inspection-failure choice](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7264219866).
+Ruling 12 is recorded in the
+[size-skip choice](https://github.com/thebristolsound/birdbrain/issues/2299#issuecomment-7265114356).
 The reviews also corrected the account of ADR-0024 in ruling 3, the unbuilt analysis rule in
 the considered options, and the Case Archive exposure in the consequences. These corrections
 describe the existing decisions and code the design relies on.
@@ -85,6 +87,9 @@ an interface that supports adapters for third-party tools.
     inspection of a committed attachment fails because of a missing file, changed bytes,
     or invalid Case records, the commit result shows "File committed; automatic report reading
     could not be checked". The file remains committed.
+12. **An attachment over the report limit shows a size-skip notice.** If a committed attachment
+    exceeds the 32 MB report-reading limit, its successful commit shows "File committed; too
+    large for automatic report reading". The attachment remains committed.
 
 ## Implementation guidance from later reviews
 

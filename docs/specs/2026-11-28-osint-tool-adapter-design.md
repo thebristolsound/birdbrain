@@ -40,8 +40,9 @@ reads a file the tool wrote and never starts the tool.
 
 ## What an Operator can do today
 
-- **Upload the report.** Any file can go to the Staging Pool (`uploadToStaging()` in
-  `src/main/services/staging.ts`). The pool hashes it on arrival and labels it "not anchored."
+- **Upload the report.** The Staging Pool accepts files within its current 200 MiB upload
+  ceiling (`uploadToStaging()` in `src/main/services/staging.ts`). The pool hashes a file on
+  arrival and labels it "not anchored."
 - **Paste addresses.** **Capture -> Paste URLs to capture** queues one Background Job per
   line. Maigret and Sherlock each write a text report of one profile address per line and a
   final total line, so that report pastes as it is and the total line is the one rejection.
@@ -227,6 +228,13 @@ site, gives no profile address, and puts the email in the file name alone. Birdb
 read an identifier out of a file name. A record without an address is listed and cannot be
 captured.
 
+For these first adapters, a kept record's mapped site, address and identifier must be strings
+with at least one non-whitespace character. A missing, null, wrong-type, empty or whitespace-only
+value refuses the whole report as `invalid-record` at that line; accepted strings retain
+their original text. Sherlock's non-kept rows still need seven fields and a known status,
+but they need no mapped output values. Nullable output fields support later adapters whose
+formats omit those values, not missing values in a Maigret or Claimed Sherlock record.
+
 ### The first adapters
 
 | Adapter | Tool | Identifier | Claims a file when | Needs on every line | Keeps |
@@ -410,24 +418,31 @@ These limits apply:
   The naming tuple still uses X's original parent signer. That naming identity does not
   decide recording authority. A B-chain Derivation of A's received Exhibit fails ownership
   binding even with matching bytes. Missing or ambiguous ownership refuses recovery.
-- **Export uses captured chains and rows.** `generateReport()` in
-  `src/main/services/export.ts` completes capture/Exhibit verification and screenshot burn-in
-  outside the Manifest slot. It then takes `withManifestSlot()` only for a synchronous capture
-  of the local and Shared Case Manifest snapshots, import mappings, and Derived File rows.
-  No file hashing, recovery, awaited operation, or screenshot work runs in that capture.
-  Rows and snapshots are read with no event-loop yield between them. The slot also serves
+- **Export finishes asynchronous work before its final snapshot.** `generateReport()` in
+  `src/main/services/export.ts` completes capture/Exhibit verification, screenshot burn-in,
+  and unsigned missing-row recovery before its final local and Shared Case snapshots.
+  Recovery may use preliminary chains to find readings, but those chains are not the bundled
+  snapshots. After the final snapshot, row selection, tool-report binding and output checks,
+  package construction, and the signed `export` append stay synchronous, as in today's export.
+  The slot also serves
   capture ingest, deletion, duplication and Trusted Time stamps, so keeping it through the
   earlier preparation would pause those operations for the whole export. It must not do so.
   Sharing sync and staging do not take this slot; thumbnail backfill has its own queue.
-- **Export recovers readings against that captured state.** Before deciding package contents,
-  it must await unsigned recovery of included parents' readings from the captured chains.
+- **Recovery precedes the synchronous export section.** Before the final snapshot,
+  it must await unsigned recovery of included parents' readings from verified chains.
   Each recovery uses the recorder's normal slot for its checked file and row work, not for
   the earlier export preparation. It validates owning-chain bindings, paths and output hashes,
-  restores valid missing rows, and returns the rows and verification results for this export's
-  captured entries. New report rows or entries that arrive later, locally or through sync,
-  cannot enter that export's report-reading set. Assembly and tool-report verification use
-  the captured chains and those returned results, never a later live-chain read or an
-  unfiltered second row listing. Other Derived Files retain their existing export path.
+  and restores valid missing rows. Then a synchronous section collects final Derived File
+  rows and takes the local/Shared Case snapshots, with no event-loop yield between them.
+  Tool-report binding and hash checks use those final snapshots and the same synchronous
+  byte source that supplies package contents. They must not reuse stale preliminary results.
+  A complete reading that arrives during recovery is therefore included in the final state.
+  The section continues without yielding through package construction and the existing signed
+  export append. Its entry must have `prevHash` equal to the bundled Manifest head and the
+  next index. No signed field or verifier rule changes. Other Derived Files retain their
+  existing export path. The Case slot may cover this synchronous section, never the earlier
+  Capture verification or burn-in. It is not the only protection: staging and sync can append
+  without it, so a slot alone cannot replace the no-yield requirement.
   Recovery never re-parses a report, signs another reading, or requires a separate read action.
   It covers Evidence Packages and Working Copies; excluded parents do not enter its set.
   Invalid chains, missing/altered output, an ownership mismatch, or an ambiguous mapping
@@ -624,7 +639,7 @@ get past it.
 | Text from a report is never run or rendered as markup | The tab renders every field as text | A site name holding an HTML tag |
 | A report is read whole or refused | One bad line refuses the file, the CSV parser refuses a row outside the standard, and a file two adapters can read is refused | A line missing its address field; a CSV row with an unclosed quote; a Sherlock row with an unknown `exists` value; a second adapter that reads the same file |
 | A pooled preview writes nothing | The preview path has no write | Read a pooled file; the Manifest head and every table are unchanged |
-| Known non-reports commit quietly, while failed inspections remain visible | Successful unknown/empty results skip quietly; verification failures before recognition show the approved inspection notice | Ordinary files on a valid chain stay quiet; a genuine fixture and an ordinary attachment on an invalid chain show inspection failure with no derived output |
+| Known non-reports commit quietly, while failed inspections remain visible | Successful unknown/empty results skip quietly; verification failures before recognition show the approved inspection notice | Ordinary attachments within the report limit on a valid chain stay quiet; a genuine fixture and an ordinary attachment on an invalid chain show inspection failure with no derived output |
 | A recognized report may have no kept records | A successful report preserves its adapter metadata and an empty list | Header-only Sherlock CSV and all-known non-Claimed rows preview and anchor with count zero; blank Maigret remains refused |
 | A pooled file is read only if its bytes still match | The new read function in `staging.ts` invokes the injected bounded I/O operation once and hashes its returned buffer | Changed bytes refuse; for an unchanged file one operation invocation supplies the buffer used for hashing and parsing, even if the operation makes several handle reads |
 | A received-report preview reads the signed bytes and writes nothing | The recorder's read-only preview checks the author's verified chain, size, and exact parsed buffer | Oversized, missing, or altered received files refuse; a valid preview changes no table or Manifest |
@@ -637,7 +652,7 @@ get past it.
 | A reading is anchored once | Chain and database checks run inside `withManifestSlot()`, and recovery reuses a signed entry | Sequential and concurrent reads, and a signed entry with a lost database row, each leave one entry |
 | A new signed reading follows its platform persistence sequence | POSIX synchronizes the file and directory; Windows synchronizes the final file without a directory operation | Cut-point and reordered-operation checks fail when append precedes the required persistence; real Linux, macOS and Windows checks must anchor before the second step merges |
 | A missing row does not silently omit a valid signed reading from export | Export recovers verified bytes bound to the parent's owning chain, including valid post-import readings | Kill after append and before insert, restart, then export directly; recovery restores the row without signing. Failures retain existing form-specific refusal and reporting |
-| Export does not mix report-reading states from different times | Report-reading recovery, verification and selection use one captured set of chains and rows | Complete local and received readings before capture travel together; readings after capture stay out of both sets. Incomplete sync retains missing-evidence reporting |
+| Export's signed entry continues the bundled chain | All asynchronous recovery ends before the final synchronous rows/snapshots-to-export-append section | Append a timestamp and a corrected reading during recovery; the final package includes them and its export entry has the bundled head as prevHash and the next index |
 | Orphan cleanup preserves a signed reading's output | Discovery and deletion protect verified output paths even without a row; deletion rechecks under the recorder's slot | A post-append crash leaves a signed output with no row; discovery excludes it and an edited or stale cleanup report cannot delete it; recovery and export still succeed |
 | A failed reading preserves another commit's entry | Output I/O precedes append, and the append callback inserts the row synchronously | The callback returns no Promise on success and throws synchronously on insert failure; an asynchronous replacement fails the check |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
@@ -657,8 +672,9 @@ need the maintainer's approving review.
   decide what the Data screen says about anchoring.
   In the second pull request, `src/main/services/db/dbAdmin.ts` protects signed Derivation
   outputs during orphan discovery and cleanup, including outputs whose database row is missing.
-  `src/main/services/export.ts` captures chains and rows synchronously after heavy preparation,
-  then recovers and verifies tool-report outputs against that captured state. It must not hold
+  `src/main/services/export.ts` finishes asynchronous recovery before its final synchronous
+  rows/snapshots-to-export-append section. Tool-report verification uses that final state.
+  It must not hold
   the shared Manifest slot across all Capture verification or screenshot burn-in, which would
   stall capture ingest, deletion, duplication and Trusted Time stamps. Per-reading recovery
   can still delay other slot users while it checks that output. Unrecoverable readings retain
@@ -817,6 +833,13 @@ the machine.
   a string, and replace the value with `Available` or an unknown string. Each mutation on
   physical line 1 and then line 2 returns `invalid-record` at that line with no records.
   Keeping the other required fields must not make a non-claimed site an accepted account.
+  Remove `sitename` and `username` separately from Maigret line 2. Each must refuse that
+  recognized report at line 2. Replace each mapped Maigret value with null, a non-string,
+  an empty string and whitespace only, and each Claimed Sherlock mapped cell with empty or
+  whitespace text; each refuses at its physical line with no records. A CSV cell containing
+  the literal text `null` is a string, not JSON null. Give Sherlock rows six and eight fields
+  under the valid header; both refuse as `invalid-record` rather than ignoring missing/excess
+  cells. Preserve the header and known status while testing each damaged mapped value.
   A CSV row with an unclosed quote starting on line 2 and a first Sherlock data row with an
   unknown `exists` value each return `invalid-record` with `line: 2`. Each case returns no
   records and a message describing its cause. The assertions use the kind and source line
@@ -900,15 +923,19 @@ the machine.
   Case later shared with a third member. A missing or ambiguous owning-chain binding refuses.
 - **Export while recording or syncing.** Pause during capture verification or screenshot
   burn-in. Capture ingest, deletion, duplication, a Trusted Time append and a report reading
-  must not wait on an export-held slot. Finish a reading before the synchronous capture:
-  its entry, row and file must travel together. Then pause after the captured chains/rows
-  and complete a corrected local reading. It must finish without waiting for export assembly,
-  remain absent from both that export's chain and report-reading set, and appear in the next
-  export. Repeat with an author's reading received through sync, once during preparation,
-  once after capture, and once during asynchronous recovery of another captured reading.
-  No later live snapshot or row list may pull it into the first export. Evidence Packages
-  pass the normal verifier; Working Copies retain their marking and matching contents.
-  Also capture after a received entry but before its output arrives. Recovery reports the
+  must not wait on an export-held slot. Pause asynchronous recovery, append a Trusted Time
+  entry and a corrected local reading, then resume. The final snapshot and contents must
+  include both, and `export-entry.json` must continue the bundled head with the next index.
+  Repeat with a completed received reading during preparation and recovery. A reading queued
+  after the final synchronous section starts runs only after its export append and is absent
+  from that export. Evidence Packages pass the normal verifier; Working Copies retain their
+  marking and matching contents.
+  Assert that the complete final helper, including row collection, snapshots, report-output
+  checks, construction and export append, returns synchronously with no Promise or deferred
+  work. Scheduling an append at either the row/snapshot or snapshot/export-append boundary
+  must not run it until that helper returns. Replacing either boundary with an await must
+  fail the check. Holding the Manifest slot alone does not satisfy it, since sync bypasses it.
+  Also start recovery after a received entry but before its output arrives. It reports the
   missing file and adds no row unless matching bytes become available; the existing export
   policy governs. It must never count that incomplete reading as verified.
 - **Orphan cleanup and recovery.** Seed a valid signed reading and its file without a
@@ -1272,8 +1299,10 @@ the maintainer separately approved these technical requirements:
   protects signed paths; export automatically restores missing rows from verified entries
   and matching output bytes only when parent and Derivation bind to the same verified owning
   chain and import lineage. A historical parent signer remains the naming identity, not the
-  authority check. Export captures chains and rows without yielding after heavy preparation,
-  then recovers only readings in that state. It does not lock out capture ingest, deletion,
+  authority check. Export completes asynchronous recovery before its final synchronous
+  row collection, snapshots, report-output checks and signed export append. The export entry
+  must continue the bundled head at the next index, even when another write occurred during
+  recovery. It does not lock out capture ingest, deletion,
   duplication or Trusted Time stamps for the whole preparation. Per-reading recovery still
   shares their slot. Failed recovery preserves existing form-specific refusals and reporting.
   Rollback and the 60-day removal retain both guards and their path resolution for existing

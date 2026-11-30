@@ -4,12 +4,12 @@
 
 ## Saved checkpoint
 
-Published head `6065bf5ee5ada85773dae5f1214ea44482f5acd2` passed local preflight. The
+Published head `a2b2824b8f4852839af9d5f93245f166c7022b1f` passed local preflight. The
 [design](../specs/2026-11-28-osint-tool-adapter-design.md), ADR-0061, and five report fixtures
 are under review. The package folder contains fixtures. Implementation starts through
 [issue #2299](https://github.com/thebristolsound/birdbrain/issues/2299) after the design merges.
 
-The [per-finding replies](https://github.com/thebristolsound/birdbrain/pull/2300#issuecomment-7266385188)
+The [per-finding replies](https://github.com/thebristolsound/birdbrain/pull/2300#issuecomment-7266694766)
 record the corrections at that head. Automated fixture tests remain in #2299.
 
 This file records the authoring checkpoint. Publishing and checks can complete after its
@@ -32,14 +32,18 @@ commit, so read the live PR before treating the remaining actions as current sta
   collection, and rollback/removal retain that unsigned recovery and cleanup protection.
   The corrections summary lists these agent choices separately from maintainer approvals.
 - Recovery binds parent and Derivation to the same owning chain and import lineage, including
-  valid post-import readings with a different historical signer. Export captures chains and
-  rows after heavy preparation and recovers only that state, covering local and sync arrivals.
+  valid post-import readings with a different historical signer. Export completes asynchronous
+  recovery before its final synchronous rows, snapshots, report-output checks and export
+  append. Planned checks require export-entry continuity across intervening writes and reject
+  an await at either final boundary, including sync writers that bypass the slot.
   Existing form-specific export refusals and failure reporting remain. The shared slot is
   not held through all capture verification or burn-in; per-reading recovery still shares it.
 - Maigret requires nested Claimed status. Platform integration must pass before the second
   step merges, and cut-point tests check synchronization order before append.
 - Planned mapping tests use distinct decoy fields and conflicting HTTP status codes.
   Sherlock checks pin each of its five statuses and case-sensitive near-miss refusals.
+- Mapped values in kept records must be nonblank strings; planned refusals cover damaged
+  values, missing fields and wrong CSV widths. The upload description names the 200 MiB cap.
 
 ## Remaining actions at authoring time
 

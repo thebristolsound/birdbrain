@@ -106,8 +106,10 @@ must bind to the same verified owning chain and import lineage. A local Case Arc
 allows this installation to sign and recover a reading of a historical parent's entry.
 The original signer remains the output-name identity, not the authority check. Matching
 bytes cannot restore another member's rejected reading across that ownership boundary.
-Export captures chains and rows synchronously after heavy preparation, then recovers only
-that captured set. It must not hold the shared write slot through all Capture verification
+Export finishes asynchronous recovery before its final synchronous row collection, chain
+snapshots, tool-report checks, package construction and signed export append. The export entry
+must continue the bundled head at the next index. It must not hold the shared write slot
+through all Capture verification
 or screenshot burn-in. Recovery failures retain existing form-specific refusals and failure
 reporting; an Evidence Package can still refuse an unreadable anchored file.
 

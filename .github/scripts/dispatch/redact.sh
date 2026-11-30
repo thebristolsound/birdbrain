@@ -22,11 +22,13 @@
 # base64 of x-access-token:<token>, which shows no token prefix. A session that printed the
 # configuration put that form in its transcript (run 43754161723), so the header is matched by
 # its name, and the encoded user name wherever it stands.
+# These two use # as the delimiter: an escaped / inside a bracket also matches a backslash, which
+# would take the escape that follows a value in a JSON transcript.
 redact() {
   sed -E \
     -e 's/(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_-]{6}[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*/\1<REDACTED>/g' \
-    -e 's/([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]: *[Bb][Aa][Ss][Ii][Cc] +)[A-Za-z0-9+\/_-]{8,}=*/\1<REDACTED>/g' \
-    -e 's/(eC1hY2Nlc3MtdG9rZW46)[A-Za-z0-9+\/_-]+=*/\1<REDACTED>/g'
+    -e 's#([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]: *[Bb][Aa][Ss][Ii][Cc] +)[A-Za-z0-9+/_-]{8,}=*#\1<REDACTED>#g' \
+    -e 's#(eC1hY2Nlc3MtdG9rZW46)[A-Za-z0-9+/_-]+=*#\1<REDACTED>#g'
 }
 
 scrub() { redact < "$1" > "$1.redacted" && mv "$1.redacted" "$1"; }

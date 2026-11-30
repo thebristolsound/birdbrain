@@ -75,6 +75,25 @@ describe('dispatch redact.sh', () => {
     expect(redact(`value ${encoded}.\n`).stdout).toBe(`value ${user}<REDACTED>.\n`)
   })
 
+  it('leaves a JSON line parseable when an escape follows an unpadded value', () => {
+    const header = `Authorization: Basic ${Buffer.from('abc:def+/?>~').toString('base64')}`
+    const token = Buffer.from(`x-access-token:ghp_${fill(38, 'Ab3')}`).toString('base64')
+    expect(header).not.toMatch(/=$/)
+    expect(token).not.toMatch(/=$/)
+    const line = {
+      command: `-c "${header}" and "${token}"`,
+      output: `${header}\nnext ${token}\nend`
+    }
+
+    const { stdout } = redact(`${JSON.stringify(line)}\n`)
+
+    const user = Buffer.from('x-access-token:').toString('base64')
+    expect(JSON.parse(stdout)).toEqual({
+      command: `-c "Authorization: Basic <REDACTED>" and "${user}<REDACTED>"`,
+      output: `Authorization: Basic <REDACTED>\nnext ${user}<REDACTED>\nend`
+    })
+  })
+
   it('passes prose that names basic authorization through unchanged', () => {
     const prose =
       'Authorization: basic is the scheme; basic authentication/authorization differs.\n'

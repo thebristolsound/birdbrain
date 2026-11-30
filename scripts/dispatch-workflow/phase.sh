@@ -49,6 +49,8 @@ pid_file="$run_dir/cycle.pid"
 exit_file="$run_dir/cycle.exit"
 timeout_minutes="${DISPATCH_TIMEOUT_MINUTES:-110}"
 stop_seconds="${DISPATCH_STOP_SECONDS:-90}"
+# How long after cycle.launched a launch with no process yet is not read as a cycle that ended.
+settle_seconds=10
 # Every later step measures from the first phase of the run, so a phase that runs twice
 # keeps the first start.
 [ -s "$run_dir/started" ] || date -u +%FT%TZ > "$run_dir/started"
@@ -122,14 +124,18 @@ start_time() {
 # own child ends, so a cycle past its limit can leave processes behind an exit status of 124.
 # The boot id and the launcher's start time tell that session from one another program was
 # later given the same number: prints nothing for a record of an earlier boot, and nothing
-# while the number is held by a process that started at another time.
+# while the number is held by a process that started at another time. The launcher itself
+# counts while it runs with the recorded start time, whatever its session: between its fork
+# and its setsid call it is still in the session of the phase that forked it.
 recorded_session_pids() {
-  local pid boot start line
+  local pid boot start line state
   [ -s "$1/cycle.pid" ] || return 0
   read -r pid boot _ start < "$1/cycle.pid"
   [ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] || return 0
   if [ -n "$start" ] && { read -r line < "/proc/$pid/stat"; } 2> /dev/null; then
     [ "$(start_time "$line")" = "$start" ] || return 0
+    read -r state _ <<< "${line##*) }"
+    [ "$state" = Z ] || echo "$pid"
   fi
   session_pids "$pid"
 }
@@ -151,14 +157,30 @@ cycle_pids() {
   } | sort -un
 }
 
-# True while the cycle of the run in directory $1 has a running process. The first time it
-# has none, cycle.gone records that and later calls look no further: an empty session gains
-# no member, and its number can go to another program. cycle.launched, not cycle.pid, says
-# there may be a cycle: it is written before the launch, and cycle.pid after it.
+# How many seconds ago the run in directory $1 wrote cycle.launched.
+launch_age() {
+  echo $(($(date +%s) - $(stat -c %Y "$1/cycle.launched")))
+}
+
+# True while a launch may not show yet: cycle.launched is written before the launcher is
+# forked, and the launcher carries the run's environment only once it has started setsid. A
+# launcher that has written its exit status got past that.
+launch_unsettled() {
+  [ -e "$1/cycle.launched" ] && [ ! -e "$1/cycle.gone" ] && [ ! -s "$1/cycle.exit" ] \
+    && [ "$(launch_age "$1")" -lt "$settle_seconds" ]
+}
+
+# True while the cycle of the run in directory $1 has a running process. cycle.launched, not
+# cycle.pid, says there may be a cycle: it is written before the launch, and cycle.pid after
+# it. Once a settled launch has no process, cycle.gone records that and later calls look no
+# further: an empty session gains no member, and its number can go to another program. One
+# empty read of a launch that has not settled is not recorded.
 cycle_alive() {
   [ -e "$1/cycle.launched" ] && [ ! -e "$1/cycle.gone" ] || return 1
   if [ -n "$(cycle_pids "$1")" ]; then return 0; fi
-  : > "$1/cycle.gone"
+  if [ -s "$1/cycle.exit" ] || [ "$(launch_age "$1")" -ge "$settle_seconds" ]; then
+    : > "$1/cycle.gone"
+  fi
   return 1
 }
 
@@ -433,6 +455,10 @@ case "$phase" in
     status="${JOB_STATUS:-failure}"
     code=0
     not_stopped=""
+    # A run cancelled while its cycle was being launched can reach here before the cycle shows.
+    while launch_unsettled "$run_dir" && ! cycle_alive "$run_dir"; do
+      sleep 1
+    done
     if cycle_alive "$run_dir"; then
       note "Stopping the cycle, still running as processes $(cycle_pids "$run_dir" | tr '\n' ' ')"
       signal_cycle TERM "$run_dir"

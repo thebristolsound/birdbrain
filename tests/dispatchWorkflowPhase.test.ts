@@ -225,6 +225,17 @@ const unrelatedLeader = async () => {
   await until(() => sessionPids(other.pid!).includes(other.pid!))
   return other.pid!
 }
+// A launch whose record is older than the few seconds phase.sh gives a launch to show.
+const settle = (run = RUN) => {
+  const before = new Date(Date.now() - 60_000)
+  utimesSync(join(runDir(run), 'cycle.launched'), before, before)
+}
+// For cycle-start: the launcher spins for four seconds before it calls setsid, without a
+// child, so until then it is in the phase's session and carries no environment of the cycle.
+const SLOW_SETSID = {
+  'BASH_FUNC_setsid%%':
+    '() { local until=$((SECONDS + 4)); while [ "$SECONDS" -lt "$until" ]; do :; done; exec setsid "$@"; }'
+}
 const until = async (condition: () => boolean, seconds = 5) => {
   for (let i = 0; i < seconds * 40 && !condition(); i++) {
     await new Promise((r) => setTimeout(r, 25))
@@ -836,6 +847,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         const record = (start: string) => {
           rmSync(join(runDir(), 'cycle.gone'), { force: true })
           writeFileSync(join(runDir(), 'cycle.launched'), '')
+          settle()
           writeFileSync(join(runDir(), 'cycle.pid'), `${other} ${boot} 1 ${start}\n`)
           // A run that ended: only its record of a cycle is left.
           writeFileSync(join(runDir(), 'status'), 'success\n')
@@ -910,6 +922,38 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(running(standIn)).toBe(false)
         expect(strays()).toEqual([])
         expect(phase('toolchain', 'run-2').status).toBe(0)
+      })
+
+      it('counts the launcher as the cycle before it has a session of its own', async () => {
+        counted()
+        pass(['cycle-start'], RUN, SLOW_SETSID)
+        const launcher = cyclePid()
+        // Old enough that an empty read would be recorded as the end of the cycle.
+        settle()
+        expect(sessionPids(launcher)).toEqual([])
+        expect(running(launcher)).toBe(true)
+
+        const checked = phase('cycle-check')
+
+        expect(checked.stdout.trim()).toBe('running')
+        expect(existsSync(join(runDir(), 'cycle.gone'))).toBe(false)
+        await until(() => existsSync(join(runDir(), 'cycle.exit')), 20)
+        expect(cycleCalls()).toEqual(['run report'])
+      })
+
+      it('waits in finish for a launch that does not show yet, and then stops its cycle', async () => {
+        hold()
+        counted()
+        pass(['cycle-start'], RUN, SLOW_SETSID)
+        // No record of the launcher, as when the run is cancelled while cycle-start runs.
+        rmSync(join(runDir(), 'cycle.pid'))
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'cancelled', DISPATCH_STOP_SECONDS: '2' })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(left('summary.md')).toContain('Stopping the cycle, still running as processes')
+        await until(() => strays().length === 0)
+        expect(cycleCalls()).toEqual(['run report'])
       })
 
       it('refuses to launch a cycle whose earlier launch was interrupted', () => {

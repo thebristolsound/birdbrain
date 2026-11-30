@@ -488,3 +488,9 @@ ZIPs
 ; Added 2026-11-03 for the launched-browser probe, which names its second host's desktop
 Hyprland
 Omarchy
+
+; Added 2026-11-28 so the glossary passes Vale.Spelling: the built-in dictionary accepts
+; these words and rejects their possessives
+[Ss]creenshot's
+URL's
+[Ll]ifecycle's

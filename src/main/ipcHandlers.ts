@@ -120,6 +120,7 @@ import { EgressUnavailableError } from '@main/services/egress'
 import {
   checkChosenExecutable,
   listLaunchableBrowsers,
+  savedChoiceRefusal,
   type ChosenExecutableCheck
 } from '@main/services/launchedBrowser/discovery'
 import {
@@ -248,7 +249,8 @@ const CHOSEN_EXECUTABLE_REFUSALS: Readonly<
 > = {
   'not-executable': 'EXECUTABLE_NOT_RUNNABLE',
   script: 'EXECUTABLE_IS_SCRIPT',
-  unrecognized: 'EXECUTABLE_UNRECOGNIZED'
+  unrecognized: 'EXECUTABLE_UNRECOGNIZED',
+  unsupported: 'EXECUTABLE_UNSUPPORTED'
 }
 
 // The Capture Session panel's own window (`1g`), which index.ts creates and closes.
@@ -498,6 +500,10 @@ export function registerIpcHandlers(deps: {
   }
 
   handle(IPC_CHANNELS.LAUNCHED_BROWSER_LIST, () => launchableBrowsers())
+
+  handle(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL, () =>
+    savedChoiceRefusal(settings.getSettings().launchedBrowserExecutable)
+  )
 
   handle(IPC_CHANNELS.LAUNCHED_BROWSER_CHOOSE_EXECUTABLE, async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
@@ -1403,7 +1409,12 @@ export function registerIpcHandlers(deps: {
     updaterService.applySettingsChange(partial)
     // Await the backfill attempt before answering so refetches see its completed writes.
     // Trusted-time retries start in the background and may finish after the answer.
-    if (!hadOperatorName && trimmedOperatorName() !== '') await deps.onOperatorNameSet?.()
+    if (!hadOperatorName && trimmedOperatorName() !== '') {
+      await deps.onOperatorNameSet?.()
+      // The renderer writes each answer over its whole settings cache, so a save that landed
+      // during the wait must not be undone by values read before it (#2264).
+      return settings.getSettings()
+    }
     return updated
   })
   handle(IPC_CHANNELS.SETTINGS_RESET, () => {

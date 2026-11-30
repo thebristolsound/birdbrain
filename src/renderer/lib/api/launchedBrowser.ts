@@ -39,6 +39,12 @@ export const launchedBrowsersQueryOptions = queryOptions({
   queryFn: () => birdbrain.launchedBrowser.list()
 })
 
+// Why the executable saved in Settings is not listed, when Birdbrain does not support it.
+export const chosenBrowserRefusalQueryOptions = queryOptions({
+  queryKey: queryKeys.chosenBrowserRefusal,
+  queryFn: () => birdbrain.launchedBrowser.chosenRefusal()
+})
+
 // Browsers left running from an earlier run (state 13). Read once at startup; Check again
 // refetches it.
 export const leftoverBrowsersQueryOptions = queryOptions({

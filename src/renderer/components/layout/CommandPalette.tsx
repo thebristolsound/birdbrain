@@ -29,6 +29,14 @@ export function CommandPalette() {
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
   const panelRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  // Set when an arrow key moves the highlight and read once by the effect that scrolls the list.
+  // The pointer also moves the highlight, but the row under it is already on screen.
+  const scrollToHighlight = useRef(false)
+  // Set while an arrow key holds the highlight and the pointer has neither moved nor wheeled
+  // since. Chromium fires mouseenter on the row an arrow-key scroll slides under a resting
+  // pointer, and that row must not take the highlight from the key.
+  const keyHoldsHighlight = useRef(false)
 
   const { data: cases = [] } = useQuery(casesQueryOptions)
   const { data: captureCounts = {} } = useQuery(captureCountsQueryOptions)
@@ -142,6 +150,8 @@ export function CommandPalette() {
     if (open) {
       setQuery('')
       setSelectedIndex(0)
+      // The component stays mounted while closed, so the arrow keys of the last opening linger.
+      keyHoldsHighlight.current = false
     }
   }, [open])
 
@@ -150,18 +160,41 @@ export function CommandPalette() {
     setSelectedIndex((i) => Math.min(i, rowCount - 1))
   }, [rowCount])
 
+  // The action rows sit outside the scrolling list, so only a Case row has a match here.
+  useEffect(() => {
+    if (!scrollToHighlight.current) return
+    scrollToHighlight.current = false
+    // jsdom has no layout, so it has no scrollIntoView either.
+    listRef.current
+      ?.querySelector(`[data-case-index="${selectedIndex}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' })
+  }, [selectedIndex])
+
   function selectCase(caseId: string) {
     navigate({ to: '/cases/$caseId/captures', params: { caseId } })
     setOpen(false)
   }
 
+  // A move that leaves the highlight where it is would leave the flag set for the next hover.
+  function moveHighlight(next: number) {
+    if (next === selectedIndex) return
+    scrollToHighlight.current = true
+    keyHoldsHighlight.current = true
+    setSelectedIndex(next)
+  }
+
+  function followPointer(index: number) {
+    keyHoldsHighlight.current = false
+    setSelectedIndex(index)
+  }
+
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setSelectedIndex((i) => Math.min(i + 1, rowCount - 1))
+      moveHighlight(Math.min(selectedIndex + 1, rowCount - 1))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setSelectedIndex((i) => Math.max(i - 1, 0))
+      moveHighlight(Math.max(selectedIndex - 1, 0))
     } else if (e.key === 'Enter') {
       e.preventDefault()
       const target = filtered[selectedIndex]
@@ -206,6 +239,8 @@ export function CommandPalette() {
                 onChange={(e) => {
                   setQuery(e.target.value)
                   setSelectedIndex(0)
+                  // The highlight goes back to the first row, so the list goes back to the top.
+                  if (listRef.current) listRef.current.scrollTop = 0
                 }}
                 onKeyDown={handleKeyDown}
                 placeholder="Switch case..."
@@ -217,7 +252,14 @@ export function CommandPalette() {
             </div>
 
             {/* Case list */}
-            <div className="max-h-72 overflow-y-auto py-1">
+            <div
+              ref={listRef}
+              data-testid="palette-case-list"
+              className="max-h-72 overflow-y-auto py-1"
+              // A wheel or trackpad scroll is the pointer's, so the row it slides under the
+              // pointer takes the highlight again, as before the arrow keys scrolled.
+              onWheel={() => (keyHoldsHighlight.current = false)}
+            >
               {filtered.length === 0 ? (
                 <div className="px-4 py-8 text-center text-sm text-text-faint">
                   No cases match &ldquo;{query}&rdquo;
@@ -230,13 +272,17 @@ export function CommandPalette() {
                   return (
                     <button
                       key={c.id}
+                      data-case-index={i}
                       className={[
                         'flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors',
                         isSelected
                           ? 'bg-accent-subtle text-text-primary'
                           : 'text-text-secondary hover:bg-elevated'
                       ].join(' ')}
-                      onMouseEnter={() => setSelectedIndex(i)}
+                      onMouseEnter={() => {
+                        if (!keyHoldsHighlight.current) setSelectedIndex(i)
+                      }}
+                      onMouseMove={() => followPointer(i)}
                       onClick={() => selectCase(c.id)}
                     >
                       <div className="flex h-4 w-4 shrink-0 items-center justify-center">

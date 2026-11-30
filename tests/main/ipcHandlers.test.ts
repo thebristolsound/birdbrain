@@ -166,6 +166,7 @@ import { MANIFEST_FILENAME, MAX_BATCH_CAPTURE_IDS } from '@shared/constants'
 import type { BatchCountResult, BatchDeleteResult, SelfTestResult } from '@shared/ipc'
 import { registerIpcHandlers, type PopOutWindowControls } from '@main/ipcHandlers'
 import type {
+  BirdbrainSettings,
   BugReportResult,
   Capture,
   Case,
@@ -675,12 +676,14 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     const picks: Array<[string, string]> = [
       [executable('chromium-wrapper', Buffer.from('#!/bin/sh\nexec chromium "$@"\n')), 'script'],
       [join(userDataPath, 'apps', 'missing', 'chromium'), 'not runnable'],
-      [executable('firefox'), 'unrecognized']
+      [executable('firefox'), 'unrecognized'],
+      [executable('msedge'), 'unsupported']
     ]
     const codes: Record<string, string> = {
       script: 'EXECUTABLE_IS_SCRIPT',
       'not runnable': 'EXECUTABLE_NOT_RUNNABLE',
-      unrecognized: 'EXECUTABLE_UNRECOGNIZED'
+      unrecognized: 'EXECUTABLE_UNRECOGNIZED',
+      unsupported: 'EXECUTABLE_UNSUPPORTED'
     }
     for (const [path, kind] of picks) {
       showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [path] })
@@ -689,6 +692,23 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       expect(res.error).toContain(path)
     }
     expect(settings.getSettings().launchedBrowserExecutable).toBe(chosenPath)
+  })
+
+  it('shows why a saved Microsoft Edge choice is not listed, and nothing for another', async () => {
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBeNull()
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBeNull()
+
+    const edgePath = executable('msedge')
+    settings.setLaunchedBrowserExecutable(edgePath)
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBe(
+      `${edgePath} is Microsoft Edge, which Birdbrain does not support yet. ` +
+        'It runs Google Chrome, Brave and Chromium.'
+    )
+    const listed = expectOk<LaunchedBrowserOption[]>(
+      await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LIST)
+    )
+    expect(listed.map(({ executablePath }) => executablePath)).not.toContain(edgePath)
   })
 
   it('launches a listed browser and returns the status the service reports', async () => {
@@ -2443,6 +2463,40 @@ describe('ipcHandlers — settings', () => {
 
     expectOk(await invoke(IPC_CHANNELS.SETTINGS_UPDATE, { operatorName: 'Agent Jones' }))
     expect(onOperatorNameSet).toHaveBeenCalledTimes(1)
+  })
+
+  // #2264: the renderer writes each answer over its whole settings cache, so the first name
+  // save, answering after the held work, must not carry values from before a later save.
+  it('answers the first operator name save with settings saved during the held work', async () => {
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    registerIpcHandlers({
+      selectorLifecycle,
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      recaptureService,
+      updaterService,
+      sessionService,
+      sharingService,
+      onOperatorNameSet: () => held
+    })
+    settings.updateSettings({ operatorName: '', tsaEnabled: false })
+
+    const first = invoke<{ ok: boolean; data?: BirdbrainSettings }>(IPC_CHANNELS.SETTINGS_UPDATE, {
+      operatorName: 'Agent Smith'
+    })
+    const second = expectOk<BirdbrainSettings>(
+      await invoke(IPC_CHANNELS.SETTINGS_UPDATE, { tsaEnabled: true })
+    )
+    expect(second.tsaEnabled).toBe(true)
+    release()
+    const answer = expectOk(await first)
+
+    expect(settings.getSettings().tsaEnabled).toBe(true)
+    expect(answer.tsaEnabled).toBe(true)
+    expect(answer.operatorName).toBe('Agent Smith')
   })
 
   // The same save through the hook the app wires, with the real backfill behind it: the seeded

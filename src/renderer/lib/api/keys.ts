@@ -45,6 +45,7 @@ export const queryKeys = {
   // The launched browser (#1831).
   launchedBrowserStatus: ['launchedBrowser', 'status'] as const,
   launchedBrowsers: ['launchedBrowser', 'list'] as const,
+  chosenBrowserRefusal: ['launchedBrowser', 'chosenRefusal'] as const,
   leftoverBrowsers: ['launchedBrowser', 'leftovers'] as const,
   launchedBrowserPopOut: ['launchedBrowser', 'popOut'] as const,
   selectors: (caseId: string) => ['selectors', caseId] as const,

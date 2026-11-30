@@ -6,6 +6,7 @@ import {
   discoverBrowsers,
   INSTALL_LOCATIONS,
   listLaunchableBrowsers,
+  savedChoiceRefusal,
   type DiscoveryFs
 } from '@main/services/launchedBrowser/discovery'
 import { BROWSER_FAMILIES } from '@shared/types'
@@ -111,12 +112,6 @@ describe('discoverBrowsers', () => {
         chosen: false
       },
       {
-        family: 'edge',
-        label: 'Microsoft Edge',
-        executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-        chosen: false
-      },
-      {
         family: 'brave',
         label: 'Brave',
         executablePath:
@@ -136,15 +131,35 @@ describe('discoverBrowsers', () => {
   })
 
   it('lists the macOS applications that are installed', () => {
-    const fs = fakeFs(['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'])
+    const fs = fakeFs([
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium'
+    ])
     expect(discoverBrowsers({ platform: 'darwin', env: {}, fs })).toEqual([
       {
-        family: 'edge',
-        label: 'Microsoft Edge',
-        executablePath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+        family: 'chromium',
+        label: 'Chromium',
+        executablePath: '/Applications/Chromium.app/Contents/MacOS/Chromium',
         chosen: false
       }
     ])
+  })
+
+  it('finds no Microsoft Edge install on any platform', () => {
+    const env = { PROGRAMFILES: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\op\\AppData\\Local' }
+    const installs = {
+      linux: '/opt/microsoft/msedge/msedge',
+      darwin: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      win32: 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'
+    } as const
+    for (const [platform, path] of Object.entries(installs)) {
+      const fs = fakeFs([path])
+      expect(
+        discoverBrowsers({ platform: platform as NodeJS.Platform, env, fs }),
+        platform
+      ).toEqual([])
+      expect(fs.checked, platform).not.toContain(path)
+    }
   })
 
   it('finds nothing, and checks nothing, on a platform with no table', () => {
@@ -153,10 +168,10 @@ describe('discoverBrowsers', () => {
     expect(fs.checked).toEqual([])
   })
 
-  it('has a row for each of the four products on each platform', () => {
+  it('has a row for each of the three products it runs on each platform', () => {
     for (const rows of Object.values(INSTALL_LOCATIONS)) {
       expect(new Set(rows.map(({ family }) => family))).toEqual(
-        new Set(['chrome', 'edge', 'brave', 'chromium'])
+        new Set(['chrome', 'brave', 'chromium'])
       )
     }
   })
@@ -186,10 +201,6 @@ describe('checkChosenExecutable', () => {
     expect(linux('/opt/brave-origin-bin/brave')).toMatchObject({
       ok: true,
       browser: { family: 'brave', label: 'Brave' }
-    })
-    expect(linux('/home/op/apps/msedge')).toMatchObject({
-      ok: true,
-      browser: { family: 'edge', label: 'Microsoft Edge' }
     })
     expect(linux('/usr/lib/chromium-browser/chromium-browser')).toMatchObject({
       ok: true,
@@ -273,11 +284,61 @@ describe('checkChosenExecutable', () => {
       code: 'unrecognized',
       message:
         'Birdbrain cannot tell which browser /usr/bin/firefox is from its name. It runs ' +
-        'Google Chrome, Microsoft Edge, Brave and Chromium.'
+        'Google Chrome, Brave and Chromium.'
     })
     for (const path of ['/usr/bin/google-chrome-stable', '/tmp/constructor', '/tmp/__proto__']) {
       expect(linux(path)).toMatchObject({ ok: false, code: 'unrecognized' })
     }
+  })
+
+  it('refuses Microsoft Edge by its name or install folder, with its own message', () => {
+    expect(linux('/opt/microsoft/msedge/msedge')).toEqual({
+      ok: false,
+      code: 'unsupported',
+      message:
+        '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not support yet. ' +
+        'It runs Google Chrome, Brave and Chromium.'
+    })
+    const edge: Array<[NodeJS.Platform, string]> = [
+      ['linux', '/home/op/apps/msedge'],
+      ['linux', '/opt/microsoft/msedge-beta/msedge'],
+      ['linux', '/opt/microsoft/msedge-dev/chrome'],
+      ['darwin', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
+      ['darwin', '/Users/op/Microsoft Edge Canary.app/Contents/MacOS/Microsoft Edge Canary'],
+      ['darwin', '/Users/op/Microsoft Edge Beta.app/Contents/MacOS/renamed'],
+      ['win32', 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'],
+      ['win32', 'D:\\Tools\\MSEDGE.EXE'],
+      ['win32', 'C:/Users/op/AppData/Local/Microsoft/Edge SxS/Application/chrome.exe'],
+      ['win32', 'C:\\Program Files\\Microsoft\\Edge Dev\\Application\\renamed.exe']
+    ]
+    for (const [platform, path] of edge) {
+      expect(checkChosenExecutable(path, { platform, fs: fakeFs([path]) }), path).toMatchObject({
+        ok: false,
+        code: 'unsupported'
+      })
+    }
+  })
+
+  it('names Edge before reading the file, so a launcher script or a gone install is still Edge', () => {
+    const script = '/usr/bin/microsoft-edge-stable'
+    expect(linux(script, fakeFs({ [script]: SCRIPT }))).toMatchObject({ code: 'unsupported' })
+    expect(linux('/opt/microsoft/msedge/msedge', fakeFs([]))).toMatchObject({
+      code: 'unsupported'
+    })
+  })
+
+  it('does not read a Microsoft folder without Edge, or a name that only contains msedge, as Edge', () => {
+    expect(
+      checkChosenExecutable('C:\\Program Files\\Microsoft\\Tools\\chrome.exe', {
+        platform: 'win32',
+        fs: fakeFs(['C:\\Program Files\\Microsoft\\Tools\\chrome.exe'])
+      })
+    ).toMatchObject({ ok: true, browser: { family: 'chromium' } })
+    expect(linux('/opt/notmsedge/chromium')).toMatchObject({
+      ok: true,
+      browser: { family: 'chromium' }
+    })
+    expect(linux('/home/op/msedgewebview')).toMatchObject({ ok: false, code: 'unrecognized' })
   })
 
   it('refuses a program whose first bytes cannot be read', () => {
@@ -326,6 +387,15 @@ describe('listLaunchableBrowsers', () => {
     ])
   })
 
+  it('leaves out a Microsoft Edge executable chosen before Birdbrain stopped running it', () => {
+    const fs = fakeFs(['/usr/lib/chromium/chromium', '/opt/microsoft/msedge/msedge'])
+    expect(
+      listLaunchableBrowsers('/opt/microsoft/msedge/msedge', {}, linux(fs)).map(
+        ({ executablePath }) => executablePath
+      )
+    ).toEqual(['/usr/lib/chromium/chromium'])
+  })
+
   it('leaves out a chosen executable that no longer passes its checks', () => {
     const fs = fakeFs({ '/usr/lib/chromium/chromium': ELF, '/home/op/apps/chromium': SCRIPT })
     const listed = (chosen: string) =>
@@ -333,6 +403,28 @@ describe('listLaunchableBrowsers', () => {
     expect(listed('/home/op/apps/chromium')).toEqual(['/usr/lib/chromium/chromium'])
     expect(listed('/home/op/gone/chromium')).toEqual(['/usr/lib/chromium/chromium'])
     expect(listed('')).toEqual(['/usr/lib/chromium/chromium'])
+  })
+})
+
+describe('savedChoiceRefusal', () => {
+  const linux = (path: string, fs: DiscoveryFs) =>
+    savedChoiceRefusal(path, { platform: 'linux', fs })
+
+  it('gives the refusal of a saved Microsoft Edge choice', () => {
+    const path = '/opt/microsoft/msedge/msedge'
+    expect(linux(path, fakeFs([path]))).toBe(
+      '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not support yet. ' +
+        'It runs Google Chrome, Brave and Chromium.'
+    )
+  })
+
+  it('gives nothing for no saved choice, a launchable one, or one refused for another reason', () => {
+    const fs = fakeFs({ '/usr/lib/chromium/chromium': ELF, '/home/op/apps/chromium': SCRIPT })
+    expect(linux('', fs)).toBeNull()
+    expect(linux('/usr/lib/chromium/chromium', fs)).toBeNull()
+    expect(linux('/home/op/apps/chromium', fs)).toBeNull()
+    expect(linux('/home/op/gone/chromium', fs)).toBeNull()
+    expect(linux('/usr/bin/firefox', fakeFs(['/usr/bin/firefox']))).toBeNull()
   })
 })
 

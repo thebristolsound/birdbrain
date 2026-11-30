@@ -94,13 +94,33 @@ load_identity() {
   export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 }
 
+# The ids of the running processes in session $1. cycle-start launches the cycle in a session
+# of its own, and `timeout` moves itself and the cycle into a second process group there, so
+# the launcher's process group alone does not hold the cycle.
+session_pids() {
+  local stat line state sid
+  for stat in /proc/[0-9]*/stat; do
+    { read -r line < "$stat"; } 2> /dev/null || continue
+    # After the command name, which can hold spaces: state, parent, process group, session.
+    read -r state _ _ sid _ <<< "${line##*) }"
+    [ "$state" = Z ] || [ "$sid" != "$1" ] || echo "${stat//[!0-9]/}"
+  done
+}
+
 # True while the cycle launched by the run whose directory is $1 is still running. The boot
-# id tells a live process group from a process id a reboot handed to something else.
+# id tells a live session from a process id a reboot handed to something else.
 cycle_alive() {
   local pid pid_boot
   [ -s "$1/cycle.pid" ] && [ ! -s "$1/cycle.exit" ] || return 1
   read -r pid pid_boot _ < "$1/cycle.pid"
-  [ "$pid_boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] && kill -0 -- "-$pid" 2> /dev/null
+  [ "$pid_boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] && [ -n "$(session_pids "$pid")" ]
+}
+
+# Sends signal $1 to every process of the cycle's session, $2.
+signal_cycle() {
+  local -a pids
+  mapfile -t pids < <(session_pids "$2")
+  [ "${#pids[@]}" -eq 0 ] || kill "-$1" "${pids[@]}" 2> /dev/null || true
 }
 
 case "$phase" in
@@ -255,7 +275,7 @@ case "$phase" in
   cycle-start)
     load_identity
     if [ -s "$pid_file" ]; then
-      echo "Cycle: already launched as process group $(cut -d' ' -f1 "$pid_file")"
+      echo "Cycle: already launched as session $(cut -d' ' -f1 "$pid_file")"
       exit 0
     fi
     # The marker goes down before the launch, so a phase that died between the two reads as a
@@ -285,7 +305,7 @@ case "$phase" in
     setsid bash -c 'timeout -k 60 "$1" bash "$2" "$3" > "$4/run.log" 2>&1; echo $? > "$4/cycle.exit"' \
       _ "${timeout_minutes}m" "$steps/run.sh" "$mode" "$run_dir" < /dev/null > /dev/null 2>&1 &
     echo "$! $(cat /proc/sys/kernel/random/boot_id) $(date +%s)" > "$pid_file"
-    echo "Cycle: launched as process group $!"
+    echo "Cycle: launched as session $!"
     ;;
 
   cycle-check)
@@ -299,7 +319,7 @@ case "$phase" in
         echo running
         exit 0
       fi
-      # The exit status is written as the process group ends.
+      # The exit status is written as the session's launcher ends.
       sleep 1
       [ -s "$exit_file" ] \
         || fail "the cycle's process is gone and left no exit status (a kill or a reboot); it is not run again. See $run_dir/run.log"
@@ -336,13 +356,13 @@ case "$phase" in
     code=0
     if cycle_alive "$run_dir"; then
       read -r pid _ < "$pid_file"
-      note "Stopping the cycle still running as process group $pid"
-      kill -TERM -- "-$pid" 2> /dev/null || true
+      note "Stopping the cycle still running in session $pid"
+      signal_cycle TERM "$pid"
       for _ in $(seq 1 90); do
         cycle_alive "$run_dir" || break
         sleep 1
       done
-      ! cycle_alive "$run_dir" || kill -KILL -- "-$pid" 2> /dev/null || true
+      ! cycle_alive "$run_dir" || signal_cycle KILL "$pid"
     fi
     if [ -s "$run_dir/identity" ]; then
       if ! (load_identity && JOB_STATUS="$status" bash "$steps/cleanup.sh") > "$run_dir/cleanup.log" 2>&1; then

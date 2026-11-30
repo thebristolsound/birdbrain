@@ -30,9 +30,9 @@ const MAINTAINER = readFileSync(join(SOURCE, LIB), 'utf8').match(/^MAINTAINER='(
 const TOKEN = `ghp_${'Ab3'.repeat(12)}`
 const RUN = 'run-1'
 
-// What each stand-in does besides recording its call and environment. The cycle stand-in
-// holds while plan/run.hold exists and plan/run.release does not, so a test decides when it
-// ends.
+// What each stand-in does besides recording its call, environment and process id. The cycle
+// stand-in holds while plan/run.hold exists and plan/run.release does not, so a test decides
+// when it ends.
 const STEP_BODIES: Record<string, string> = {
   '.github/scripts/dispatch/pregate.sh': `if [ -f "$plan/targets" ]; then echo "::notice title=Dispatch target::$(cat "$plan/targets")"; fi
 if [ -f "$plan/gate.out" ]; then cat "$plan/gate.out" >> "$GITHUB_OUTPUT"; fi`,
@@ -73,6 +73,7 @@ ${marker && MARKERS[rel] ? `# Reads ${MARKERS[rel]}.` : '# A stand-in.'}
 name="$(basename "$0" .sh)"
 plan='${plan}'
 env > "$plan/env-$name"
+echo $$ > "$plan/pid-$name"
 echo "$name $*" >> "$plan/calls"
 ${STEP_BODIES[rel]}
 if [ -f "$plan/$name.exit" ]; then exit "$(cat "$plan/$name.exit")"; fi
@@ -159,12 +160,38 @@ const stepEnv = (name: string): Record<string, string> =>
 const gate = (decision: string) => writeFileSync(join(plan, 'gate.out'), decision)
 const hold = () => writeFileSync(join(plan, 'run.hold'), '')
 const cyclePid = (run = RUN) => Number(left('cycle.pid', run).split(' ')[0])
-const groupAlive = (pid: number) => {
+const standInPid = () => Number(readFileSync(join(plan, 'pid-run'), 'utf8'))
+const processIds = () =>
+  readdirSync('/proc')
+    .filter((name) => /^\d+$/.test(name))
+    .map(Number)
+// The running processes of one session, zombies left out. The cycle is launched in a session
+// of its own, and `timeout` puts the cycle in a second process group inside it.
+const sessionPids = (session: number) =>
+  processIds().filter((pid) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      const [state, , , sid] = stat.slice(stat.lastIndexOf(') ') + 2).split(' ')
+      return state !== 'Z' && Number(sid) === session
+    } catch {
+      return false
+    }
+  })
+// Every process still working inside this test's throwaway tree, whatever session it is in.
+const strays = () =>
+  processIds().filter((pid) => {
+    try {
+      return readlinkSync(`/proc/${pid}/cwd`).startsWith(root)
+    } catch {
+      return false
+    }
+  })
+// The cycle stand-in starts a new `sleep` ten times a second, so a listed process can be gone.
+const kill = (pid: number) => {
   try {
-    process.kill(-pid, 0)
-    return true
+    process.kill(pid, 'SIGKILL')
   } catch {
-    return false
+    // already gone
   }
 }
 const until = async (condition: () => boolean) => {
@@ -212,18 +239,13 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => {
-  // A test that left a cycle running must not leave its process group behind.
-  if (existsSync(join(state, 'runs'))) {
-    for (const run of readdirSync(join(state, 'runs'))) {
-      if (!existsSync(join(runDir(run), 'cycle.pid'))) continue
-      try {
-        process.kill(-cyclePid(run), 'SIGKILL')
-      } catch {
-        // already gone
-      }
-    }
+afterEach(async () => {
+  // A test that left a cycle running must not leave any of its processes behind.
+  for (let i = 0; i < 200 && strays().length > 0; i++) {
+    for (const pid of strays()) kill(pid)
+    await new Promise((r) => setTimeout(r, 25))
   }
+  expect(strays()).toEqual([])
   gh?.cleanup()
   gh = undefined
   rmSync(root, { recursive: true, force: true })
@@ -530,7 +552,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         const started = phase('cycle-start')
 
         expect(started.status, started.stderr).toBe(0)
-        expect(started.stdout.trim()).toBe(`Cycle: launched as process group ${cyclePid()}`)
+        expect(started.stdout.trim()).toBe(`Cycle: launched as session ${cyclePid()}`)
         await until(() => calls().includes('run report'))
         expect(phase('cycle-check').stdout.trim()).toBe('running')
         const seen = stepEnv('run')
@@ -582,7 +604,12 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         hold()
         pass(['identity', 'cycle-start'])
         await until(() => calls().includes('run report'))
-        process.kill(-cyclePid(), 'SIGKILL')
+        const session = cyclePid()
+        // Until none is left: the stand-in can start a `sleep` after the listing.
+        await until(() => {
+          for (const pid of sessionPids(session)) kill(pid)
+          return sessionPids(session).length === 0
+        })
 
         const result = phase('cycle-check')
 
@@ -590,6 +617,21 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(result.stderr).toContain("the cycle's process is gone and left no exit status")
         expect(phase('cycle-start').stdout).toContain('already launched')
         expect(calls().filter((call) => call.startsWith('run '))).toHaveLength(1)
+      })
+
+      it('reports the cycle as running while its processes outlive the launcher', async () => {
+        hold()
+        pass(['identity', 'toolchain', 'cycle-start'])
+        await until(() => calls().includes('run report'))
+        const launcher = cyclePid()
+        process.kill(launcher, 'SIGKILL')
+        await until(() => !sessionPids(launcher).includes(launcher))
+        expect(sessionPids(launcher)).toContain(standInPid())
+
+        expect(phase('cycle-check').stdout.trim()).toBe('running')
+        const second = phase('toolchain', 'run-2')
+        expect(second.status).toBe(1)
+        expect(second.stderr).toContain(`run ${RUN} still has a cycle running`)
       })
 
       it('reads a process id recorded before a reboot as a cycle that is gone', async () => {
@@ -603,7 +645,6 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         expect(result.status).toBe(1)
         expect(result.stderr).toContain("the cycle's process is gone and left no exit status")
-        process.kill(-Number(pid), 'SIGKILL')
       })
 
       it('fails the check once the cycle has outlived its limit', async () => {
@@ -710,7 +751,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         hold()
         pass(['identity', 'toolchain', 'cycle-start'])
         await until(() => calls().includes('run report'))
-        const pid = cyclePid()
+        const session = cyclePid()
+        // The launcher, and the stand-in for the paid session that `timeout` holds.
+        expect(sessionPids(session)).toEqual(expect.arrayContaining([session, standInPid()]))
 
         const second = phase('toolchain', 'run-2')
         expect(second.status).toBe(1)
@@ -722,7 +765,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         const result = phase('finish', RUN, { JOB_STATUS: 'cancelled' })
 
         expect(result.status, result.stderr).toBe(0)
-        expect(groupAlive(pid)).toBe(false)
+        expect(sessionPids(session)).toEqual([])
+        expect(strays()).toEqual([])
         expect(stepEnv('cleanup').JOB_STATUS).toBe('cancelled')
         expect(left('status').trim()).toBe('cancelled')
         expect(phase('toolchain', 'run-2').status).toBe(0)

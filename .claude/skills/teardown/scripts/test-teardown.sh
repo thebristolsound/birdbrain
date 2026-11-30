@@ -110,6 +110,8 @@ check "close refuses the main checkout" '[ "$rc" -eq 1 ]'
 mkdir -p "$m/.preflight"; echo c > "$m/.preflight/check.md"
 GITHUB_ACTIONS= run close "$m" --artefacts >/dev/null 2>&1; rc=$?
 check "--artefacts refuses the main checkout off Actions" '[ "$rc" -eq 1 ] && [ -e "$m/.preflight/check.md" ]'
+GITHUB_ACTIONS=true run close "$m" >/dev/null 2>&1; rc=$?
+check "close refuses the main checkout on Actions without --artefacts" '[ "$rc" -eq 1 ] && [ -e "$m/.preflight/check.md" ] && has_tree "$m"'
 GITHUB_ACTIONS=true run close "$m" --artefacts >/dev/null 2>&1; rc=$?
 check "--artefacts on Actions clears the main checkout and keeps it" '[ "$rc" -eq 0 ] && [ ! -e "$m/.preflight/check.md" ] && has_tree "$m" && [ -f "$m/a.txt" ]'
 run close "$fx/t3/birdbrain/t3tree" >/dev/null 2>&1; rc=$?

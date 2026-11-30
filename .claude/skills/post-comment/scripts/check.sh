@@ -79,8 +79,10 @@ if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(-b|--body)([[:space:]=]|$)'; t
   exit 2
 fi
 
-files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file|--input)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
-  | sed -E 's/^[[:space:]]*(-F|--body-file|--input)([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+# An unquoted path ends at a shell separator, so `--body-file x.md; echo` names x.md. `gh api`
+# reads `-F body=@x.md` as a file too, so the body=@ comes off and the file behind it is linted.
+files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file|--input)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|(body=@)?("[^"]+"|'"'"'[^'"'"']+'"'"')|[^[:space:];&|)`]+)' \
+  | sed -E 's/^[[:space:]]*(-F|--body-file|--input)([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/; s/^body=@//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
 
 if [ -z "$files" ]; then
   echo "post-comment: no comment file. Write the comment to a file and pass --body-file <file>." >&2

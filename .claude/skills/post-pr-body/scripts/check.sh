@@ -78,6 +78,10 @@ case " $bound " in *" $agent "*) ;; *) [ "${BIRDBRAIN_DISPATCH:-}" = 1 ] || exit
 
 has() { printf '%s' "$cmd" | grep -Eq "$1"; }
 
+# The REST test below needs the endpoint and the write in one command: a read of pulls/12 chained
+# with a comment post is not a body write. A failed split falls back to the whole command.
+segments="$(printf '%s' "$cmd" | node "$here/segments.mjs")" || segments="$(printf '%s' "$cmd" | tr '\n' ' ')"
+
 # Which write is this: pr create, pr edit, or a REST call on a pulls endpoint. A REST call is a
 # write when it names a writing method or carries fields (gh api POSTs implicitly with fields).
 mode=""
@@ -85,10 +89,13 @@ if has '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$
   mode=create
 elif has '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+pr[[:space:]]+edit([[:space:]]|$)'; then
   mode=edit
-elif has '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+api[[:space:]].*/pulls(/[0-9]+)?([[:space:]]|$)'; then
-  if has '(-X|--method)[[:space:]=]+(POST|PATCH|PUT)([[:space:]]|$)' \
-    || has '(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=]|$)'; then
+else
+  api="$(printf '%s\n' "$segments" \
+    | grep -E '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+api[[:space:]].*/pulls(/[0-9]+)?([[:space:]]|$)' \
+    | grep -E '(-X|--method)[[:space:]=]+(POST|PATCH|PUT)([[:space:]]|$)|(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=]|$)')"
+  if [ -n "$api" ]; then
     mode=api
+    cmd="$api"
   fi
 fi
 [ -n "$mode" ] || exit 0
@@ -99,7 +106,7 @@ if [ "$mode" = "api" ]; then
     echo "post-pr-body: pass the PR body as JSON via --input <file> (a \"body\" field on the command line cannot be linted first)." >&2
     exit 2
   fi
-  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
+  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:];&|)`]+)' \
     | sed -E 's/^[[:space:]]*--input([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   # A write with no payload file (a PATCH of labels or state) carries no body.
   [ -n "$files" ] || exit 0
@@ -108,7 +115,7 @@ else
     echo "post-pr-body: write the body to a file and pass --body-file <file>. An inline --body cannot be linted before it lands." >&2
     exit 2
   fi
-  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
+  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:];&|)`]+)' \
     | sed -E 's/^[[:space:]]*(-F|--body-file)([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   if [ "$mode" = "create" ] && [ -z "$files" ]; then
     # Without --body-file, gh fills the body from commits (--fill), a template, an editor, or the

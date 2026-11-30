@@ -1045,6 +1045,32 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
     expect(result.outputs).toEqual({ run: 'true', reason: RAN })
   })
 
+  // The body check accepts one spelling of the line at write time (ANSWERED_MARKER in
+  // lint-body.mjs). A line in any other form is no record here, so the head stays the cutoff.
+  const spelt = (time: string) => `<!-- review findings answered through ${time} -->`
+  it.each([
+    ['a numeric zone', spelt('2026-09-20T13:00:00+00:00')],
+    ['no zone', spelt('2026-09-20T13:00:00')],
+    ['a lowercase zone', spelt('2026-09-20T13:00:00z')],
+    ['no seconds', spelt('2026-09-20T13:00Z')],
+    ['fractional seconds', spelt('2026-09-20T13:00:00.000Z')],
+    ['a space for the T', spelt('2026-09-20 13:00:00Z')],
+    ['no space inside the comment', `<!--review findings answered through ${ANSWERED}-->`],
+    ['a capital letter', `<!-- Review findings answered through ${ANSWERED} -->`],
+    ['other words', `<!-- review findings read through ${ANSWERED} -->`]
+  ])('does not read an answered-through line with %s', (_form, line) => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body: `## Review findings\n\n${line}\n`,
+        ...botActivity('chatgpt-codex-connector[bot]', 'comments')
+      })
+    )
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'true', reason: RAN })
+  })
+
   it('runs once for a review/fleet failure posted after the last answer', () => {
     const statuses: Status[] = [
       { state: 'success', by: PIPELINE, at: VERDICT_AT, description: 'Approved for human review.' },

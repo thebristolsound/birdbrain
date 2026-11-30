@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'fs'
 import { join, resolve } from 'path'
+import type { z } from 'zod'
 import { PartialBirdbrainSettingsSchema } from '@shared/schemas'
 
 export interface McpConfig {
@@ -33,17 +34,30 @@ export function resolveConfig(argv: string[], env: NodeJS.ProcessEnv): McpConfig
 
 // Reads settings.json directly: initSettings would rewrite the file (#404's
 // fresh-install latch, the retired-key cleanup), and this process never writes.
-// A file the app would reject, unparseable or failing the settings schema,
-// gives the default folder, as the app's own fallback does.
-function readStoragePath(userDataPath: string): string {
+// A file the app would reject, unparseable or failing the settings schema, reads
+// as no saved settings, as the app's own fallback to its defaults does.
+function readSavedSettings(
+  userDataPath: string
+): z.infer<typeof PartialBirdbrainSettingsSchema> | null {
   const settingsPath = join(userDataPath, 'settings.json')
-  if (!existsSync(settingsPath)) return ''
+  if (!existsSync(settingsPath)) return null
   let saved: unknown
   try {
     saved = JSON.parse(readFileSync(settingsPath, 'utf-8'))
   } catch {
-    return ''
+    return null
   }
   const parsed = PartialBirdbrainSettingsSchema.safeParse(saved)
-  return parsed.success ? (parsed.data.storagePath ?? '') : ''
+  return parsed.success ? parsed.data : null
+}
+
+function readStoragePath(userDataPath: string): string {
+  return readSavedSettings(userDataPath)?.storagePath ?? ''
+}
+
+// The name `trimmedOperatorName` gives the app for the same file, read at each call
+// because the operator can save one while the server runs. With no saved settings it
+// is blank, the app's default.
+export function readOperatorName(userDataPath: string): string {
+  return readSavedSettings(userDataPath)?.operatorName?.trim() ?? ''
 }

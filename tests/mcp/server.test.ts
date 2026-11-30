@@ -26,10 +26,13 @@ import { createBirdbrainServer } from '../../src/mcp/server'
 import { MAX_IMAGE_BYTES, page, storedFilePath } from '../../src/mcp/results'
 import { startReadOnly, withReadConnection } from '../../src/mcp/session'
 import { readCaseRevision } from '@main/services/caseRevision'
+import { getCaseInventory } from '@main/services/exhibits'
+import type { CaseInventory, InventoryExhibitRow } from '@shared/types'
 import {
   MCP_MHTML_BODY,
   MCP_PAGE_TEXT,
   MCP_TEXT_FILE,
+  seedCaseAwaitingRenumber,
   seedMcpUserData,
   type McpCase
 } from '../helpers/mcpCase'
@@ -75,12 +78,13 @@ interface JsonRpcResponse {
 
 // A JSON-RPC client over the SDK's in-memory transport, so the tools are
 // exercised through the protocol without a client package.
-async function connect(dbPath: string): Promise<{
+async function connect(tempDir: string): Promise<{
   request: (method: string, params: Record<string, unknown>) => Promise<JsonRpcResponse>
   close: () => Promise<void>
 }> {
   const [client, serverSide] = InMemoryTransport.createLinkedPair()
-  await createBirdbrainServer('test', dbPath).connect(serverSide)
+  const dbPath = join(tempDir, 'birdbrain.db')
+  await createBirdbrainServer('test', { dbPath, userDataPath: tempDir }).connect(serverSide)
   const pending = new Map<number, (response: JsonRpcResponse) => void>()
   client.onmessage = (message) => {
     const response = message as unknown as JsonRpcResponse
@@ -149,7 +153,7 @@ function mcpClient() {
     resetInstallationId()
     const dbPath = join(tempDir, 'birdbrain.db')
     startReadOnly({ dbPath, storageRoot: join(tempDir, 'captures'), userDataPath: tempDir })
-    rpc = await connect(dbPath)
+    rpc = await connect(tempDir)
     return rpc
   }
 
@@ -489,4 +493,56 @@ describe('Birdbrain MCP server over a changed data folder (ADR-0038)', () => {
     const result = await call('get_case_revision', { caseId: fixture.caseId })
     expect(result.isError).toBe(true)
   })
+})
+
+// The inventory marks an Exhibit still waiting on its `renumber` entry as unnumbered while no
+// operator name is saved (X47). The server reads that name from the data folder's settings
+// file at each call, so one server sees every state below, and each answer is the app's.
+describe('Birdbrain MCP server inventory and the operator name (#2270)', () => {
+  let tempDir: string
+  let awaiting: { caseId: string; captureId: string }
+  const { data, start, stop } = mcpClient()
+
+  beforeAll(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-mcp-operator-'))
+    await seedMcpUserData(tempDir)
+    awaiting = await seedCaseAwaitingRenumber(tempDir)
+    await start(tempDir)
+  })
+
+  afterAll(async () => {
+    await stop()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  const states: Array<[string, string | null, string | undefined]> = [
+    ['a saved name', JSON.stringify({ operatorName: 'Saved Operator' }), undefined],
+    ['a blank name', JSON.stringify({ operatorName: '   ' }), 'operator_name_required'],
+    ['no settings file', null, 'operator_name_required'],
+    [
+      'a settings file the app rejects',
+      JSON.stringify({ operatorName: 'Saved Operator', theme: 'neon' }),
+      'operator_name_required'
+    ],
+    ['a settings file that does not parse', '{"operatorName": "Saved', 'operator_name_required']
+  ]
+
+  for (const [label, file, reason] of states) {
+    it(`answers the app's inventory with ${label}`, async () => {
+      const { caseId, captureId } = awaiting
+      const settingsPath = join(tempDir, 'settings.json')
+      if (file === null) rmSync(settingsPath, { force: true })
+      else writeFileSync(settingsPath, file)
+
+      const served = await data<CaseInventory>('list_exhibits', { caseId })
+      const app = await withReadConnection(join(tempDir, 'birdbrain.db'), () =>
+        getCaseInventory(caseId)
+      )
+
+      expect(served).toEqual(app)
+      const row = served.rows.find((r): r is InventoryExhibitRow => r.id === captureId)
+      expect(row).toBeDefined()
+      expect(row?.unnumberedReason).toBe(reason)
+    })
+  }
 })

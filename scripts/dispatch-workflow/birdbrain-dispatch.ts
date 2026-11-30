@@ -99,7 +99,7 @@ const cycle = (fire, runId) =>
 const dispatch = workflow(
   'birdbrain-dispatch',
   {
-    version: 2,
+    version: 3,
     payload: Fire,
     // dispatch.yml's concurrency group: one fire at a time, and a later one queues.
     concurrency: 1,
@@ -112,7 +112,14 @@ const dispatch = workflow(
     yield* title(`Dispatch ${fire.mode}${fire.issue === undefined ? '' : ` #${fire.issue}`}`)
     yield* gate('identity', fire, run.id)
     const decision = yield* gate('pregate', fire, run.id)
-    if (decision !== 'run') return yield* skip(decision)
+    // phase.sh's pregate prints `run` or `idle: <reason>`. Any other line, an empty one
+    // included, is not a decision to skip.
+    if (decision !== 'run') {
+      if (!decision.startsWith('idle: ')) {
+        return yield* stop(`pregate: unexpected result '${decision}'`)
+      }
+      return yield* skip(decision)
+    }
     yield* gate('toolchain', fire, run.id)
     yield* gate('ledger', fire, run.id)
     yield* gate('credential', fire, run.id)

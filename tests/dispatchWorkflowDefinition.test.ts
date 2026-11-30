@@ -236,7 +236,7 @@ exit "$(cat "$answer.exit" 2>/dev/null || echo 0)"
       const { options } = definition('birdbrain-dispatch')
       expect(options.concurrency).toBe(1)
       expect(options.triggers).toBeUndefined()
-      expect(options.version).toBe(2)
+      expect(options.version).toBe(3)
     })
 
     it('defines the schedule with an hourly trigger', () => {
@@ -343,6 +343,21 @@ exit "$(cat "$answer.exit" 2>/dev/null || echo 0)"
       expect(run.reason).toBe('idle: the slot is free but the queue is empty')
       expect(phases()).toEqual(['identity', 'pregate', 'finish'])
       expect(finish()?.jobStatus).toBe('success')
+    })
+
+    it.each([
+      ['an empty line', ''],
+      ['a line that is neither decision', 'Identity: birdbrain-agent\n'],
+      ['a reason with no idle in front', 'the queue is empty\n']
+    ])('stops when the pre-gate passed and printed %s', async (_what, out) => {
+      answer('pregate', { out })
+
+      const run = await fire('birdbrain-dispatch', { mode: 'cycle', checkout })
+
+      expect(run.outcome).toBe('stopped')
+      expect(run.reason).toBe(`pregate: unexpected result '${out.trim()}'`)
+      expect(phases()).toEqual(['identity', 'pregate', 'finish'])
+      expect(finish()?.jobStatus).toBe('failure')
     })
 
     it('reads the last line a phase printed as its result', async () => {

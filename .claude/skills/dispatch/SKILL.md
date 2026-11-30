@@ -1037,9 +1037,7 @@ round, both or neither.
   so the pre-gate starts a cycle for it. A body write that fails is
   named in the report and never undoes the ready step. An evidence-affecting PR then waits for
   the human back gate; a non-evidence PR proceeds to section 2a. Report and stop.
-- **request changes** → when this pre-pass was the cycle's paid action (section 1), post it and
-  stop: the pre-gate starts a cycle for the failure verdict, and that cycle runs the fix round.
-  In the fix round, hand the PR back to `birdbrain-implementer` (pointer, not paraphrase)
+- **request changes** → hand the PR back to `birdbrain-implementer` (pointer, not paraphrase)
   for **one** fix round, post its replies and update the Review findings section from its
   dispositions as section 2 says, then re-run the pre-pass. If the second pre-pass still requests
   changes, stop there: add the second verdict's findings to the Review findings section as

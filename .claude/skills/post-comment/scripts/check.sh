@@ -75,8 +75,8 @@ else
     || segments="$(printf '%s' "$cmd" | tr '\n' ' ')"
   api="$(printf '%s\n' "$segments" \
     | grep -E '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+api[[:space:]].*/(comments|replies)([[:space:]]|$)')"
-  posts="$(printf '%s\n' "$api" | grep -E '(-X|--method)[[:space:]=]+POST'
-    printf '%s\n' "$api" | grep -vE '(^|[[:space:]])(-X|--method)([[:space:]=]|[A-Z])' \
+  posts="$(printf '%s\n' "$api" | grep -E '(-X|--method)[[:space:]=]*POST'
+    printf '%s\n' "$api" | grep -vE '(^|[[:space:]])(-X|--method)[[:space:]=]*GET' \
       | grep -E '(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=]|$)')"
   if [ -n "$posts" ]; then
     is_comment_write=1
@@ -90,10 +90,12 @@ if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(-b|--body)([[:space:]=]|$)'; t
   exit 2
 fi
 
-# An unquoted path ends at a shell separator, so `--body-file x.md; echo` names x.md. `gh api`
-# reads `-F body=@x.md` as a file too, so the body=@ comes off and the file behind it is linted.
-files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file|--input)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|(body=@)?("[^"]+"|'"'"'[^'"'"']+'"'"')|[^[:space:];&|)`]+)' \
-  | sed -E 's/^[[:space:]]*(-F|--body-file|--input)([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/; s/^body=@//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+# A shell separator at the end of an unquoted path is not part of it, so `--body-file x.md; echo`
+# names x.md. One inside the word stays, and so does a substitution: the hook then finds no such
+# file and blocks the command. `gh api` reads `-F body=@x.md` as a file too, so the body=@ comes
+# off and the file behind it is linted.
+files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file|--input)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|body=@("[^"]+"|'"'"'[^'"'"']+'"'"')|[^[:space:]]+)' \
+  | sed -E 's/^[[:space:]]*(-F|--body-file|--input)([[:space:]]+|=)//; s/^(.*[^;&|)])[;&|)]+"?$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/; s/^body=@(.)/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
 
 if [ -z "$files" ]; then
   echo "post-comment: no comment file. Write the comment to a file and pass --body-file <file>." >&2

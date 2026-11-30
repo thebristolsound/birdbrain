@@ -100,26 +100,17 @@ else
 fi
 [ -n "$mode" ] || exit 0
 
-# A flag whose path did not parse is not an absent flag: block it, so a body is never posted
-# because the hook could not read its name.
-require_paths() {
-  local flags paths
-  flags="$(printf '%s\n' "$cmd" | grep -oE "$1" | wc -l)"
-  paths="$(printf '%s' "$files" | grep -c .)"
-  [ "$flags" -le "$paths" ] && return 0
-  echo "post-pr-body: cannot read the file name after a body flag. Pass a literal path." >&2
-  exit 2
-}
-
+# A shell separator at the end of an unquoted path is not part of it, so `--body-file x.md; echo`
+# names x.md. One inside the word stays, and so does a substitution: the hook then finds no such
+# file and blocks the command.
 if [ "$mode" = "api" ]; then
   # A body given as a field cannot be linted. The payload goes in a JSON file via --input.
   if has '(^|[[:space:]])(-f|-F|--field|--raw-field)([[:space:]]+|=)["'"'"']?body(\[|=)'; then
     echo "post-pr-body: pass the PR body as JSON via --input <file> (a \"body\" field on the command line cannot be linted first)." >&2
     exit 2
   fi
-  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:];&|)`]+)' \
-    | sed -E 's/^[[:space:]]*--input([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
-  require_paths '(^|[[:space:]])--input([[:space:]]+|=|$)'
+  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
+    | sed -E 's/^[[:space:]]*--input([[:space:]]+|=)//; s/^(.*[^;&|)])[;&|)]+"?$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   # A write with no payload file (a PATCH of labels or state) carries no body.
   [ -n "$files" ] || exit 0
 else
@@ -127,15 +118,14 @@ else
     echo "post-pr-body: write the body to a file and pass --body-file <file>. An inline --body cannot be linted before it lands." >&2
     exit 2
   fi
-  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:];&|)`]+)' \
-    | sed -E 's/^[[:space:]]*(-F|--body-file)([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
+    | sed -E 's/^[[:space:]]*(-F|--body-file)([[:space:]]+|=)//; s/^(.*[^;&|)])[;&|)]+"?$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   if [ "$mode" = "create" ] && [ -z "$files" ]; then
     # Without --body-file, gh fills the body from commits (--fill), a template, an editor, or the
     # browser; none of those can be linted first.
     echo "post-pr-body: gh pr create needs --body-file <file>; --fill, --template, --web and an editor body cannot be linted first." >&2
     exit 2
   fi
-  require_paths '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=|$)'
   # An edit with no body flag (labels, title, reviewers) is not a body write.
   [ -n "$files" ] || exit 0
 fi

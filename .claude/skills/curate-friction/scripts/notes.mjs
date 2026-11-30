@@ -64,6 +64,9 @@ const cells = (line) =>
     .split(/(?<!\\)\|/)
     .map((cell) => cell.trim().replaceAll('\\|', '|'))
 
+// The comment linter reads a cell past its backticks, so a posted kind may carry them.
+const plain = (cell) => cell.replace(/^`(.*)`$/, '$1')
+
 const skipped = []
 const notes = []
 let through = since
@@ -78,14 +81,15 @@ for (const { user, created_at: at, body, html_url: url } of comments) {
   const sentences = lines.filter((line) => /^\d+\. /.test(line))
   const run = body.match(/^Run: (https:\/\/\S+)/m)?.[1]
   const complete = rows.every(
-    (row) => row.length === 6 && row.every((cell) => cell !== '') && KINDS.includes(row[2])
+    (row) => row.length === 6 && row.every((cell) => cell !== '') && KINDS.includes(plain(row[2]))
   )
   if (rows.length === 0 || !complete) fail(`cannot read the rows of ${url}`)
   if (!run) fail(`no run link in ${url}`)
-  for (const [index, from, kind, anchor, cost, fix] of rows) {
-    const what = sentences.find((line) => line.startsWith(`${index}. `))?.slice(index.length + 2)
-    if (!what?.trim()) fail(`no sentence for note ${index} of ${url}`)
-    notes.push({ at, url, run, from, kind, anchor, what, cost, fix })
+  for (const [i, [, from, kind, anchor, cost, fix]] of rows.entries()) {
+    // By position: Markdown lets every item be numbered 1, and the linter counts them only.
+    const what = sentences[i]?.replace(/^\d+\. /, '')
+    if (!what?.trim()) fail(`no sentence for note ${i + 1} of ${url}`)
+    notes.push({ at, url, run, from: plain(from), kind: plain(kind), anchor, what, cost, fix })
   }
   if (at > through) through = at
 }

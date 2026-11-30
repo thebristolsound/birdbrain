@@ -11,10 +11,9 @@ asked for it on 2026-11-30
 
 ## Context
 
-ADR-0050 has the maintainer run a curation each week. Capture began on 2026-10-12, and the one
-curation the ledger records before this decision is of 2026-11-03. From then to 2026-11-29 the
-scheduled runs left 173 notes. Many name a one-line defect that each run paid for again, such as a
-hook that read `--body-file x.md;` as a file named `x.md;`, which more than ten notes report.
+ADR-0050 has the maintainer run a curation each week. The first one is issue #2057, fixed in #2058.
+Many of the causes it lists are one-line defects that every run pays for again until someone fixes
+them, and a curation that waits for the maintainer to start it leaves them in place.
 
 ## Decision
 
@@ -29,12 +28,13 @@ hook that read `--body-file x.md;` as a file named `x.md;`, which more than ten 
    change to ADR-0050 rule 4 is that a scheduled session, and not only an interactive one, may
    write the fix.
 4. **The scope is a list a script checks.** `scope.mjs` allows agent files, skills, hooks,
-   `docs/agents/`, and two setup scripts with the tests of one, at most 20 files. It refuses
+   `docs/agents/`, two setup scripts and two named test files, at most 20 files. It refuses
    everything under `.github/`, the merge skill, the scripts of `post-pr-body` (the label merge runs
    them), the label guard, the settings file, `src/`, ADRs, and the skill itself. A theme outside
    the scope is reported and left open.
 5. **The limits are counts.** One run a week, one open curation pull request at a time, no
-   subagent, and one fix round. A run that finds a curation pull request open changes nothing.
+   subagent, and one fix round. A run that finds a curation pull request open changes nothing,
+   and a fix the maintainer declined by closing one is not drafted again.
    ADR-0029 says an exhausted budget must not give the same task a fresh allocation on the next
    scheduled run, so `run-lock.mjs` holds every later run after one that did not finish, until the
    maintainer deletes its file. No cap in money is set on the task. ADR-0029 asks for verified

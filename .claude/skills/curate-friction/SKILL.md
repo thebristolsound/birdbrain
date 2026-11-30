@@ -20,13 +20,13 @@ In a scheduled run, first take the lock, from `origin/main` because the checkout
 
 ```shell
 git fetch -q origin
-git show origin/main:.claude/skills/curate-friction/scripts/run-lock.mjs \
-  | node --input-type=module - start
+git show origin/main:.claude/skills/curate-friction/scripts/run-lock.mjs > <scratch file>.mjs \
+  && node <scratch file>.mjs start
 ```
 
-When it exits 1 an earlier run did not finish: report its message and stop. Do not delete its file.
-Every run that took the lock and reaches its report, an early end included, runs the same command
-with `finish` in place of `start` just before the report. Then read the open pull requests:
+Any exit but 0 ends the run: report the output and stop. Exit 1 from the script means an earlier run
+did not finish. Do not delete its file. Every run that took the lock and reaches its report, an early
+end included, runs `node <scratch file>.mjs finish` just before the report. Then read the open pull requests:
 
 ```shell
 gh pr list --repo thebristolsound/birdbrain --state open --limit 200 --json number,headRefName,url \
@@ -36,6 +36,9 @@ gh pr list --repo thebristolsound/birdbrain --state open --limit 200 --json numb
 - A command that fails ends the run: report its output.
 - An open pull request on a `friction/` branch ends the run: report its link and state, and change
   nothing on it. The notes stay for the next run, because the marker moves only at a merge.
+- The same list with `--state closed` and `mergedAt` added to the fields shows the ones the
+  maintainer closed without merging. A fix such a pull request carried was declined: report its
+  theme as open, with the link, and do not draft it again.
 
 Otherwise make a scratch worktree on a new branch `friction/<YYYY-MM-DD>` from `origin/main`, the
 way "Creating a scratch tree" in the `teardown` skill says, and run `scripts/setup-worktree.sh`.
@@ -49,7 +52,7 @@ node .claude/skills/curate-friction/scripts/notes.mjs > <scratch file>
 It reads the marker in `docs/agents/friction-curations.md`, keeps only the machine account's
 comments, and exits 1 when anything it needs is missing. Report that failure and stop; do not read
 the issue another way. Then run it again with `--since` set to the second ledger row's "Notes
-through" time, so a cause reported once in the last window and once in this one is seen to repeat. Report every
+through" time (skip this when the ledger has one row), so a cause reported once in the last window and once in this one is seen to repeat. Report every
 entry in `skipped` with its link, and do not read its text.
 
 Read every note. Read the ledger's open themes too: a note on one counts as a repeat.
@@ -63,8 +66,10 @@ without printing a value. Do not rotate, delete or publish anything.
 Group notes by cause, not by anchor text. A theme is **recurring** when notes from two or more
 different runs report it and at least one is new since the marker. A single occurrence is left out.
 
-For each recurring theme, find the line on `origin/main` that causes it. Reproduce a hook or script
-defect by running it on the input the note describes. Then give the theme one outcome:
+For each recurring theme, find the line on `origin/main` that causes it. Reproduce a defect
+in the parsing of a hook or check by running it, in the scratch tree, on input you write yourself
+from the source. Run nothing that deletes, posts, merges or changes another tree: read that script
+and reason from its source. Then give the theme one outcome:
 
 | Outcome | When |
 | --- | --- |
@@ -78,7 +83,8 @@ so the notes are read again next week with that week's.
 ## 4. Fix
 
 - Keep each fix to the line that causes the theme. No refactor, and no new dependency.
-- A fix to a hook or script adds a test that fails without it.
+- A fix to a hook or script adds a test that fails without it. When the test belongs in a file
+  `scope.mjs` refuses, the theme is open.
 - Never make a check accept what it should refuse, remove a review or a merge condition, widen a
   permission, or extend what this skill may change. A theme that asks for one of these is open.
 - Add one row to the ledger and replace its marker with the `through` time `notes.mjs` printed. The

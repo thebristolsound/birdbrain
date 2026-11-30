@@ -6,9 +6,9 @@ import { execFileSync } from 'child_process'
 
 const MAX_FILES = 20
 
-// Left out: the list itself, what decides a merge (merge-on-label.yml runs the post-pr-body
-// scripts), the label guard and the settings. Nothing under .github is allowed, because those
-// scripts run in jobs that hold a credential.
+// Left out: the list itself, the label guard, the settings, and what decides a merge
+// (merge-on-label.yml runs the post-pr-body scripts). The allowed files are read by jobs that hold
+// a credential too, so this bounds which files change and the maintainer's review bounds the rest.
 const DENIED = [
   /^\.claude\/skills\/(curate-friction|merge-pr)\//,
   /^\.claude\/skills\/post-pr-body\/scripts\//,

@@ -83,6 +83,33 @@ describe('curate-friction notes.mjs', () => {
     })
   })
 
+  it('reads a kind in backticks, and sentences that are all numbered 1', () => {
+    const rows = ['| 1 | reviewer | `re-derived` | a | b | c |', ROW.replace('| 1 |', '| 2 |')]
+    const { status, stdout, stderr } = notes([
+      comment('2026-11-02T00:00:00Z', body(...rows).replace('2. Sentence 2.', '1. Sentence 2.'))
+    ])
+
+    expect(status, stderr).toBe(0)
+    const read = JSON.parse(stdout)
+    expect(read.notes.map(({ kind }: { kind: string }) => kind)).toEqual(['re-derived', 'friction'])
+    expect(read.notes[1].what).toBe('Sentence 2.')
+  })
+
+  it('reads from --since in place of the marker, and refuses an option it does not know', () => {
+    const saved = write('c.json', JSON.stringify([[comment('2026-10-02T00:00:00Z', body(ROW))]]))
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [join(SKILL, 'notes.mjs'), '--comments', saved, ...args], {
+        encoding: 'utf8'
+      })
+    const ledger = write('ledger.md', '<!-- notes through 2026-11-01T00:00:00Z -->\n')
+
+    expect(JSON.parse(run('--ledger', ledger).stdout).notes).toHaveLength(0)
+    const earlier = run('--ledger', ledger, '--since', '2026-10-01T00:00:00Z')
+    expect(JSON.parse(earlier.stdout).notes).toHaveLength(1)
+    expect(run('--from', 'x').status).toBe(1)
+    expect(run('--since').status).toBe(1)
+  })
+
   it('leaves out a comment from another account, names it, and does not move past it', () => {
     const { status, stdout } = notes([
       comment('2026-11-02T00:00:00Z', body(ROW)),
@@ -117,6 +144,12 @@ describe('curate-friction notes.mjs', () => {
     [
       'a row with a missing cell',
       [comment('2026-11-02T00:00:00Z', body('| 1 | reviewer | friction | a | b |'))],
+      undefined,
+      'cannot read'
+    ],
+    [
+      'a row of an unknown kind',
+      [comment('2026-11-02T00:00:00Z', body(ROW.replace('friction', 'other')))],
       undefined,
       'cannot read'
     ],
@@ -194,7 +227,9 @@ describe('curate-friction run-lock.mjs', () => {
   })
 
   it('fails to finish a run that did not start, and on an unknown action', () => {
-    expect(lock('finish').status).toBe(1)
+    const unstarted = lock('finish')
+    expect(unstarted.status).toBe(1)
+    expect(unstarted.stderr).toContain('no run to finish')
     expect(lock().status).toBe(1)
   })
 })
@@ -268,6 +303,16 @@ describe('curate-friction scope.mjs', () => {
 
     expect(status).toBe(1)
     expect(stderr).toContain('package.json')
+  })
+
+  it('refuses an unstaged edit to a tracked file', () => {
+    write('.claude/skills/merge-pr/SKILL.md', 'changed')
+    write('docs/agents/testing.md', 'a')
+
+    const { status, stderr } = scope('--base', 'main')
+
+    expect(status).toBe(1)
+    expect(stderr).toContain('.claude/skills/merge-pr/SKILL.md')
   })
 
   it('refuses a file the index changes and the working tree restores', () => {

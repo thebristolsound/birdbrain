@@ -2,8 +2,8 @@
 //   notes.mjs [--since <ISO time>] [--comments <file>] [--ledger <file>]
 // --since replaces the ledger's marker. --comments reads a saved `gh api --paginate --slurp`
 // answer in place of GitHub. A comment counts only when the machine account posted it. Anything
-// missing (no marker, no comments at all, a notes comment with no readable row) exits 1: an
-// empty answer here would read as a quiet week.
+// missing (no marker, no comments at all, a notes comment without a run link, a complete row or
+// its sentence) exits 1: an empty answer here would read as a quiet week.
 import { execFileSync } from 'child_process'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
@@ -76,21 +76,24 @@ for (const { user, created_at: at, body, html_url: url } of comments) {
   const lines = body.split(/\r?\n/)
   const rows = lines.filter((line) => /^\| *\d+ *\|/.test(line)).map(cells)
   const sentences = lines.filter((line) => /^\d+\. /.test(line))
-  if (rows.length === 0 || rows.some((row) => row.length !== 6 || !KINDS.includes(row[2])))
-    fail(`cannot read the rows of ${url}`)
-  for (const [index, from, kind, anchor, cost, fix] of rows)
-    notes.push({
-      at,
-      url,
-      run: body.match(/^Run: (\S+)/m)?.[1] ?? null,
-      from,
-      kind,
-      anchor,
-      what: sentences.find((line) => line.startsWith(`${index}. `))?.slice(`${index}. `.length) ?? null,
-      cost,
-      fix
-    })
+  const run = body.match(/^Run: (https:\/\/\S+)/m)?.[1]
+  const complete = rows.every(
+    (row) => row.length === 6 && row.every((cell) => cell !== '') && KINDS.includes(row[2])
+  )
+  if (rows.length === 0 || !complete) fail(`cannot read the rows of ${url}`)
+  if (!run) fail(`no run link in ${url}`)
+  for (const [index, from, kind, anchor, cost, fix] of rows) {
+    const what = sentences.find((line) => line.startsWith(`${index}. `))?.slice(index.length + 2)
+    if (!what?.trim()) fail(`no sentence for note ${index} of ${url}`)
+    notes.push({ at, url, run, from, kind, anchor, what, cost, fix })
+  }
   if (at > through) through = at
 }
 
-console.log(JSON.stringify({ since, through, comments: new Set(notes.map((n) => n.url)).size, skipped, notes }, null, 2))
+console.log(
+  JSON.stringify(
+    { since, through, comments: new Set(notes.map((n) => n.url)).size, skipped, notes },
+    null,
+    2
+  )
+)

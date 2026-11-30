@@ -11,11 +11,10 @@ asked for it on 2026-11-30
 
 ## Context
 
-ADR-0050 has the maintainer run a curation each week. Between its first capture on 2026-10-12 and
-2026-11-30 one curation pull request merged, on 2026-11-04. In the 25 days after it the scheduled
-runs left 173 notes, and the most frequent causes were one-line defects that each run paid for
-again. One cause, a hook that read `--body-file x.md;` as a file named `x.md;`, was reported in 16
-notes.
+ADR-0050 has the maintainer run a curation each week. Capture began on 2026-10-12, and the one
+curation the ledger records before this decision is of 2026-11-03. From then to 2026-11-29 the
+scheduled runs left 173 notes. Many name a one-line defect that each run paid for again, such as a
+hook that read `--body-file x.md;` as a file named `x.md;`, which more than ten notes report.
 
 ## Decision
 
@@ -30,13 +29,16 @@ notes.
    change to ADR-0050 rule 4 is that a scheduled session, and not only an interactive one, may
    write the fix.
 4. **The scope is a list a script checks.** `scope.mjs` allows agent files, skills, hooks,
-   `docs/agents/` and named dispatch and setup scripts with their tests, at most 20 files. It
-   refuses workflows, merge and label guards, the settings file, `src/`, ADRs and the skill itself.
-   A theme outside the scope is reported and left open.
+   `docs/agents/`, and two setup scripts with the tests of one, at most 20 files. It refuses
+   everything under `.github/`, the merge skill, the scripts of `post-pr-body` (the label merge runs
+   them), the label guard, the settings file, `src/`, ADRs, and the skill itself. A theme outside
+   the scope is reported and left open.
 5. **The limits are counts.** One run a week, one open curation pull request at a time, no
-   subagent, and one fix round. A run that finds a curation pull request open changes nothing, and
-   a failed run is not retried before the next week, which is what ADR-0029 asks of an exhausted
-   budget. T3 Code offers no spend cap for a task, so there is none in money.
+   subagent, and one fix round. A run that finds a curation pull request open changes nothing.
+   ADR-0029 says an exhausted budget must not give the same task a fresh allocation on the next
+   scheduled run, so `run-lock.mjs` holds every later run after one that did not finish, until the
+   maintainer deletes its file. No cap in money is set on the task. ADR-0029 asks for verified
+   spending limits, so merging this decision accepts counts in their place.
 6. **The ledger is the marker.** `docs/agents/friction-curations.md` records what each curation
    fixed and left open, and the time through which it read. The marker moves in the pull request
    that carries the fixes.
@@ -47,9 +49,11 @@ notes.
   session, a preflight and at least one review fleet run.
 - The task runs under the maintainer's account, for which `merge-gate` asks for no reviewer
   pre-pass. `review/fleet` reads every head (ADR-0057), and the maintainer merges.
-- Notes are written by agents that read untrusted text. `notes.mjs` takes only the machine
-  account's comments, the skill treats a note's fix as a suggestion to confirm, and a note cannot
-  widen the scope list.
+- Agents that read untrusted text write the notes. `notes.mjs` takes only the machine account's
+  comments, and the skill treats a note's fix as a suggestion to confirm.
+- The session holds the maintainer's own GitHub rights, and nothing outside it enforces these rules.
+  The instructions, the lock and `scope.mjs` bind a session that follows them. They are no barrier
+  to one that does not: no required check runs `scope.mjs`. The maintainer accepts that by merging.
 - The scope list bounds files, not meaning. A change inside an allowed skill could still weaken a
   rule. The skill forbids it, and the maintainer's review is what catches it.
 - The machine must be on at the scheduled time for a run to start.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync, spawnSync } from 'child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join, resolve } from 'path'
 
@@ -119,6 +119,24 @@ describe('curate-friction notes.mjs', () => {
       [comment('2026-11-02T00:00:00Z', body('| 1 | reviewer | friction | a | b |'))],
       undefined,
       'cannot read'
+    ],
+    [
+      'a row with an empty cell',
+      [comment('2026-11-02T00:00:00Z', body('| 1 | reviewer | friction | a | | c |'))],
+      undefined,
+      'cannot read'
+    ],
+    [
+      'a comment with no run link',
+      [comment('2026-11-02T00:00:00Z', body(ROW).replace(/^Run: .*$/m, ''))],
+      undefined,
+      'no run link'
+    ],
+    [
+      'a note with no sentence',
+      [comment('2026-11-02T00:00:00Z', body(ROW).replace(/^1\. .*$/m, ''))],
+      undefined,
+      'no sentence'
     ]
   ])('fails on %s', (_, comments, ledger, message) => {
     const { status, stdout, stderr } = notes(comments, ledger)
@@ -156,15 +174,44 @@ describe('curate-friction notes.mjs', () => {
   })
 })
 
+describe('curate-friction run-lock.mjs', () => {
+  const file = () => join(root, 'state', 'run.lock')
+  const lock = (...args: string[]) =>
+    spawnSync(process.execPath, [join(SKILL, 'run-lock.mjs'), ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, FRICTION_RUN_LOCK: file() }
+    })
+
+  it('holds a run after one that did not finish, and allows one after one that did', () => {
+    expect(lock('start').status).toBe(0)
+    const held = lock('start')
+    expect(held.status).toBe(1)
+    expect(held.stderr).toContain(file())
+    expect(existsSync(file())).toBe(true)
+
+    expect(lock('finish').status).toBe(0)
+    expect(lock('start').status).toBe(0)
+  })
+
+  it('fails to finish a run that did not start, and on an unknown action', () => {
+    expect(lock('finish').status).toBe(1)
+    expect(lock().status).toBe(1)
+  })
+})
+
 describe('curate-friction scope.mjs', () => {
+  // The machine's own git settings (signing, a global excludes file) must not reach these.
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {
       cwd: root,
+      env: gitEnv,
       encoding: 'utf8'
     })
   const scope = (...args: string[]) =>
     spawnSync(process.execPath, [join(SKILL, 'scope.mjs'), ...args], {
       cwd: root,
+      env: gitEnv,
       encoding: 'utf8'
     })
 
@@ -191,6 +238,8 @@ describe('curate-friction scope.mjs', () => {
   it.each([
     '.github/workflows/dispatch.yml',
     '.github/scripts/merge/gate.mjs',
+    '.github/scripts/dispatch/redact.sh',
+    '.claude/skills/post-pr-body/scripts/lint-body.mjs',
     '.claude/settings.json',
     '.claude/hooks/guard-maintainer-labels.sh',
     '.claude/skills/curate-friction/scripts/scope.mjs',
@@ -206,6 +255,31 @@ describe('curate-friction scope.mjs', () => {
     expect(status).toBe(1)
     expect(stderr).toContain(path)
     expect(stderr).not.toContain('docs/agents/testing.md')
+  })
+
+  it('refuses a file the commits change and the working tree restores', () => {
+    write('package.json', 'a')
+    git('add', 'package.json')
+    git('commit', '-qm', 'change')
+    git('rm', '-q', 'package.json')
+    write('docs/agents/testing.md', 'a')
+
+    const { status, stderr } = scope('--base', 'main')
+
+    expect(status).toBe(1)
+    expect(stderr).toContain('package.json')
+  })
+
+  it('refuses a file the index changes and the working tree restores', () => {
+    write('package.json', 'a')
+    git('add', 'package.json')
+    rmSync(join(root, 'package.json'))
+    write('docs/agents/testing.md', 'a')
+
+    const { status, stderr } = scope('--base', 'main')
+
+    expect(status).toBe(1)
+    expect(stderr).toContain('package.json')
   })
 
   it('refuses a move out of a refused folder', () => {

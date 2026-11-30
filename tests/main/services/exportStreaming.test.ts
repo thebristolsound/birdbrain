@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createHash } from 'crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -57,7 +58,10 @@ describe('streamed export', () => {
       PAGE_BYTES,
       PAGE_BYTES
     ])
-    expect(enclosedPages.every(([, bytes]) => pages.some((page) => page.equals(bytes)))).toBe(true)
+    // Each source page is enclosed once, whatever order the zip holds them in.
+    const digests = (all: Buffer[]): string[] =>
+      all.map((bytes) => createHash('sha256').update(bytes).digest('hex')).sort()
+    expect(digests(enclosedPages.map(([, bytes]) => bytes))).toEqual(digests(pages))
     const rebuilt = createStoredZip([...members].map(([name, data]) => ({ name, data })))
     expect(written.equals(rebuilt)).toBe(true)
   })

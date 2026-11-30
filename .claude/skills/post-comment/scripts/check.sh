@@ -80,10 +80,10 @@ if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(-b|--body)([[:space:]=]|$)'; t
 fi
 
 # A shell separator at the end of a path is not part of it, so `--body-file x.md; echo` names x.md.
-# One inside the word or inside quotes stays, and so does a substitution: the hook then finds no
+# The rest of the word stays, quotes, backslashes and substitutions included: the hook then finds no
 # such file and blocks the command.
 files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file|--input)([[:space:]]+|=)(("[^"]+"|'"'"'[^'"'"']+'"'"')[^[:space:]]*|[^[:space:]]+)' \
-  | sed -E 's/^[[:space:]]*(-F|--body-file|--input)([[:space:]]+|=)//; s/^("[^"]*"|'"'"'[^'"'"']*'"'"')[;&|)]+"?$/\1/; /^["'"'"']/!s/^(.*[^;&|)])[;&|)]+"?$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  | sed -E 's/^[[:space:]]*(-F|--body-file|--input)([[:space:]]+|=)//; s/^("[^"]*"|'"'"'[^'"'"']*'"'"')[;&|)]+"?$/\1/; s/^([^"'"'"'\\]*[^"'"'"'\\;&|)])([;&|)]+|[;&|)]*\)")$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
 
 if [ -z "$files" ]; then
   echo "post-comment: no comment file. Write the comment to a file and pass --body-file <file>." >&2

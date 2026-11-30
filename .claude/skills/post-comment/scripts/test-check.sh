@@ -91,14 +91,20 @@ expect 2 "$(hook "agh issue comment 12 --body-file '$spaced/a b.md'.v2")" "hook 
 expect 0 "$(hook "agh issue comment 12 --body-file \"$spaced/a b.md\"; echo done")" "hook ends a quoted path with a space at its quote"
 expect 0 "$(hook "agh issue comment 12 --body-file \"$spaced/verdict (2)\"; echo done")" "hook keeps a bracket inside quotes"
 for form in "-F body=@pass-claim.md" '-F body=@"pass-claim.md"' '-F "body=@pass-claim.md"' "-F body=@-"; do
-  if node -e 'process.stdout.write(JSON.stringify({cwd:process.argv[1],agent_type:"birdbrain-implementer",tool_input:{command:process.argv[2]}}))' "$fx" "agh api repos/o/r/issues/12/comments -X POST $form" \
-    | "$check" 2>&1 | grep -qF -- "--input <json>"; then
-    echo "ok   hook names the accepted form for $form"
-  else
-    echo "FAIL hook names the accepted form for $form"
-    fails=$((fails + 1))
-  fi
+  said="$(node -e 'process.stdout.write(JSON.stringify({cwd:process.argv[1],agent_type:"birdbrain-implementer",tool_input:{command:process.argv[2]}}))' "$fx" "agh api repos/o/r/issues/12/comments -X POST $form" | "$check" 2>&1)"
+  expect 2 $? "hook refuses $form"
+  case "$said" in
+    *"--input <json>"*) echo "ok   hook names the accepted form for $form" ;;
+    *) echo "FAIL hook names the accepted form for $form"; fails=$((fails + 1)) ;;
+  esac
 done
+cp "$fx/pass-claim.md" "$spaced/body.md\""
+cp "$fx/pass-claim.md" "$spaced/body.md\\"
+in_spaced() { node -e 'process.stdout.write(JSON.stringify({cwd:process.argv[1],agent_type:"birdbrain-implementer",tool_input:{command:process.argv[2]}}))' "$spaced" "$1" | "$check" >/dev/null 2>&1; echo $?; }
+expect 2 "$(in_spaced 'agh issue comment 12 --body-file body.md";"')" "hook keeps a quoted separator in a name"
+expect 2 "$(in_spaced 'agh issue comment 12 --body-file body.md\;')" "hook keeps an escaped separator in a name"
+expect 0 "$(in_spaced "agh issue comment 12 --body-file 'a b.md'; echo done")" "hook ends a single-quoted path at its quote"
+expect 0 "$(in_spaced 'url="$(agh issue comment 12 --body-file "a b.md")"')" "hook ends a quoted path inside a substitution"
 rm -rf "$spaced"
 expect 0 "$(hook "agh issue comment 12 --body-file pass-claim.md| cat")" "hook ends an unquoted path at a pipe"
 expect 0 "$(hook "agh issue comment 12 --body-file pass-claim.md|| true")" "hook ends an unquoted path at ||"

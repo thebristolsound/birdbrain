@@ -79,8 +79,11 @@ if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])(-b|--body)([[:space:]=]|$)'; t
   exit 2
 fi
 
-files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file|--input)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
-  | sed -E 's/^[[:space:]]*(-F|--body-file|--input)([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+# A shell separator at the end of a path is not part of it, so `--body-file x.md; echo` names x.md.
+# The rest of the word stays, quotes, backslashes and substitutions included: the hook then finds no
+# such file and blocks the command.
+files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file|--input)([[:space:]]+|=)(("[^"]+"|'"'"'[^'"'"']+'"'"')[^[:space:]]*|[^[:space:]]+)' \
+  | sed -E 's/^[[:space:]]*(-F|--body-file|--input)([[:space:]]+|=)//; s/^("[^"]*"|'"'"'[^'"'"']*'"'"')[;&|)]+"?$/\1/; s/^([^"'"'"'\\]*[^"'"'"'\\;&|)])([;&|)]+|[;&|)]*\)")$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
 
 if [ -z "$files" ]; then
   echo "post-comment: no comment file. Write the comment to a file and pass --body-file <file>." >&2
@@ -94,6 +97,12 @@ while IFS= read -r f; do
     echo "post-comment: a comment on stdin cannot be linted first. Write it to a file and pass its path." >&2
     exit 2
   fi
+  case "$f" in
+    body=@*)
+      echo "post-comment: a body=@<file> field is not read here. Pass --body-file <file> to gh issue comment or gh pr comment, or --input <json> to gh api." >&2
+      exit 2
+      ;;
+  esac
   case "$f" in /*) path="$f" ;; *) path="$cwd/$f" ;; esac
   lint "$path" || status=2
 done <<< "$files"

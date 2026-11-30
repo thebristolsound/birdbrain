@@ -93,14 +93,17 @@ elif has '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+api[[:space:]].*/pulls(/[0-9]+)?
 fi
 [ -n "$mode" ] || exit 0
 
+# A shell separator at the end of a path is not part of it, so `--body-file x.md; echo` names x.md.
+# The rest of the word stays, quotes, backslashes and substitutions included: the hook then finds no
+# such file and blocks the command.
 if [ "$mode" = "api" ]; then
   # A body given as a field cannot be linted. The payload goes in a JSON file via --input.
   if has '(^|[[:space:]])(-f|-F|--field|--raw-field)([[:space:]]+|=)["'"'"']?body(\[|=)'; then
     echo "post-pr-body: pass the PR body as JSON via --input <file> (a \"body\" field on the command line cannot be linted first)." >&2
     exit 2
   fi
-  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
-    | sed -E 's/^[[:space:]]*--input([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)(("[^"]+"|'"'"'[^'"'"']+'"'"')[^[:space:]]*|[^[:space:]]+)' \
+    | sed -E 's/^[[:space:]]*--input([[:space:]]+|=)//; s/^("[^"]*"|'"'"'[^'"'"']*'"'"')[;&|)]+"?$/\1/; s/^([^"'"'"'\\]*[^"'"'"'\\;&|)])([;&|)]+|[;&|)]*\)")$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   # A write with no payload file (a PATCH of labels or state) carries no body.
   [ -n "$files" ] || exit 0
 else
@@ -108,8 +111,8 @@ else
     echo "post-pr-body: write the body to a file and pass --body-file <file>. An inline --body cannot be linted before it lands." >&2
     exit 2
   fi
-  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
-    | sed -E 's/^[[:space:]]*(-F|--body-file)([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=)(("[^"]+"|'"'"'[^'"'"']+'"'"')[^[:space:]]*|[^[:space:]]+)' \
+    | sed -E 's/^[[:space:]]*(-F|--body-file)([[:space:]]+|=)//; s/^("[^"]*"|'"'"'[^'"'"']*'"'"')[;&|)]+"?$/\1/; s/^([^"'"'"'\\]*[^"'"'"'\\;&|)])([;&|)]+|[;&|)]*\)")$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   if [ "$mode" = "create" ] && [ -z "$files" ]; then
     # Without --body-file, gh fills the body from commits (--fill), a template, an editor, or the
     # browser; none of those can be linted first.

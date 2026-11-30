@@ -53,6 +53,54 @@ describe('dispatch redact.sh', () => {
     )
   })
 
+  it('redacts a basic-auth header, whatever its case and whatever user it encodes', () => {
+    const encoded = Buffer.from(`someone:${fill(36, 'Kp2')}`).toString('base64')
+
+    for (const header of [
+      'AUTHORIZATION: basic ',
+      'Authorization: Basic ',
+      'authorization:basic '
+    ]) {
+      const { status, stdout, stderr } = redact(`{"text":"${header}${encoded}\\nnext"}\n`)
+
+      expect(status, stderr).toBe(0)
+      expect(stdout).toBe(`{"text":"${header}<REDACTED>\\nnext"}\n`)
+    }
+  })
+
+  it('redacts an encoded machine token that stands without its header', () => {
+    const user = Buffer.from('x-access-token:').toString('base64')
+    const encoded = Buffer.from(`x-access-token:ghp_${fill(37, 'Ab3')}`).toString('base64')
+
+    expect(redact(`value ${encoded}.\n`).stdout).toBe(`value ${user}<REDACTED>.\n`)
+  })
+
+  it('leaves a JSON line parseable when an escape follows an unpadded value', () => {
+    const header = `Authorization: Basic ${Buffer.from('abc:def+/?>~').toString('base64')}`
+    const token = Buffer.from(`x-access-token:ghp_${fill(38, 'Ab3')}`).toString('base64')
+    expect(header).not.toMatch(/=$/)
+    expect(token).not.toMatch(/=$/)
+    const line = {
+      command: `-c "${header}" and "${token}"`,
+      output: `${header}\nnext ${token}\nend`
+    }
+
+    const { stdout } = redact(`${JSON.stringify(line)}\n`)
+
+    const user = Buffer.from('x-access-token:').toString('base64')
+    expect(JSON.parse(stdout)).toEqual({
+      command: `-c "Authorization: Basic <REDACTED>" and "${user}<REDACTED>"`,
+      output: `Authorization: Basic <REDACTED>\nnext ${user}<REDACTED>\nend`
+    })
+  })
+
+  it('passes prose that names basic authorization through unchanged', () => {
+    const prose =
+      'Authorization: basic is the scheme; basic authentication/authorization differs.\n'
+
+    expect(redact(prose).stdout).toBe(prose)
+  })
+
   it('passes text that only names a prefix through unchanged', () => {
     const prose =
       'The prefixes are sk-ant- ghp_ gho_ ghs_ ghu_ and github_pat_; ghp_short is too short.\n'

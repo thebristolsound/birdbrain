@@ -65,7 +65,7 @@ export function settings(env) {
   }
 }
 
-// The same pattern as .github/scripts/dispatch/redact.sh: anything posted from a job whose
+// The token-prefix pattern of .github/scripts/dispatch/redact.sh: anything posted from a job whose
 // environment holds a credential passes through it first.
 export function redact(text) {
   return String(text).replace(

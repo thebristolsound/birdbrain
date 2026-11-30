@@ -6,6 +6,12 @@
 // It injects T3, Effect, Schema and Option as globals; importing effect here loads a second
 // runtime the engine cannot run. Raise `version` whenever a body changes.
 //
+// No phase starts the ledger of paid cycles: a fire whose ledger is missing fails at the
+// pre-gate. On a machine that has started no cycle, create it empty once, under
+// DISPATCH_STATE_DIR when the server sets that:
+//   mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/birdbrain-dispatch"
+//   touch "${XDG_STATE_HOME:-$HOME/.local/state}/birdbrain-dispatch/ledger.jsonl"
+//
 // One fire by hand:
 //   t3 workflow start birdbrain-dispatch --key report-1 \
 //     --input '{"mode":"report","checkout":"<absolute path of a checkout>"}'

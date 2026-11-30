@@ -171,9 +171,11 @@ case "$phase" in
     load_identity
     gate_out="$run_dir/gate.out"
     : > "$gate_out"
-    # The pre-gate holds on a ledger it is given and cannot find, so the first fire on this
-    # machine starts an empty one.
-    [ -e "$ledger" ] || : > "$ledger" || fail "could not start the ledger $ledger"
+    # An empty ledger says this machine has started no cycle, which no phase can know: a
+    # ledger that is absent may have been deleted, or the state directory may have moved. So
+    # no phase starts one, and whoever installs the host does (birdbrain-dispatch.ts).
+    [ -f "$ledger" ] \
+      || fail "the ledger $ledger does not exist, so the spend cap cannot count this machine's cycles. If this machine has started none, create it empty"
     if ! GITHUB_OUTPUT="$gate_out" bash "$steps/pregate.sh" "$mode" > "$run_dir/pregate.log" 2>&1; then
       tail -n 20 "$run_dir/pregate.log" >&2
       fail "pre-gate exited non-zero; see $run_dir/pregate.log"
@@ -246,6 +248,8 @@ case "$phase" in
     # pregate.sh). That step is next, so the record goes in now, before anything can fail,
     # and once per run however often this phase runs. No target line reads as null, which
     # the cap counts against every target. The title is CAP_TARGET_TITLE in pregate.sh.
+    # A ledger gone since the pre-gate read it is not started again with this one line.
+    [ -f "$ledger" ] || fail "the ledger $ledger is gone since the pre-gate read it; the cycle is not recorded and does not run"
     if [ -s "$ledger" ] && jq -e -s --arg run "$RUN_ID" 'any(.[]; .run == $run)' "$ledger" > /dev/null 2>&1; then
       echo "Ledger: run $RUN_ID is already recorded"
       exit 0
@@ -278,6 +282,12 @@ case "$phase" in
       echo "Cycle: already launched as session $(cut -d' ' -f1 "$pid_file")"
       exit 0
     fi
+    # The spend cap is the pre-gate's decision and this run's line in the ledger. Without
+    # both, the cycle is one the cap did not allow or would not count, whoever runs this phase.
+    [ "$(sed -n 's/^run=//p' "$run_dir/gate.out" 2> /dev/null | tail -n 1)" = true ] \
+      || fail "the pre-gate has not decided that run $RUN_ID runs, so no cycle is launched"
+    jq -e -s --arg run "$RUN_ID" 'any(.[]; .run == $run)' "$ledger" > /dev/null 2>&1 \
+      || fail "run $RUN_ID has no line in the ledger $ledger, so the spend cap would not count its cycle"
     # The marker goes down before the launch, so a phase that died between the two reads as a
     # cycle that may have started, and a paid cycle is never started twice.
     if [ -e "$run_dir/cycle.launched" ]; then
@@ -377,7 +387,9 @@ case "$phase" in
         fi
       fi
     fi
-    if [ -d .dispatch ]; then
+    # Only the run that launched a cycle made the .dispatch in the checkout. A fire the
+    # toolchain phase refused while another run's cycle was running must leave that one alone.
+    if [ -e "$run_dir/cycle.launched" ] && [ -d .dispatch ]; then
       bash "$steps/scrub.sh" || note "Scrub failed; check $run_dir/dispatch before sharing it"
       rm -rf "$run_dir/dispatch"
       mv .dispatch "$run_dir/dispatch"

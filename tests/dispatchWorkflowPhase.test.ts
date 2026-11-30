@@ -161,6 +161,12 @@ const gate = (decision: string) => writeFileSync(join(plan, 'gate.out'), decisio
 const hold = () => writeFileSync(join(plan, 'run.hold'), '')
 const cyclePid = (run = RUN) => Number(left('cycle.pid', run).split(' ')[0])
 const standInPid = () => Number(readFileSync(join(plan, 'pid-run'), 'utf8'))
+const cycleCalls = () => calls().filter((call) => call.startsWith('run '))
+// What a cycle needs before it launches: the pre-gate's decision to run and its ledger line.
+const counted = (run = RUN, extra: NodeJS.ProcessEnv = {}) => {
+  gate('run=true\nreason=report mode always runs\n')
+  pass(['identity', 'pregate', 'ledger'], run, extra)
+}
 const processIds = () =>
   readdirSync('/proc')
     .filter((name) => /^\d+$/.test(name))
@@ -207,6 +213,9 @@ beforeEach(() => {
   plan = join(root, 'plan')
   claudeBin = join(root, 'claude')
   mkdirSync(plan)
+  // No phase starts the ledger; whoever installs the host does.
+  mkdirSync(state)
+  writeFileSync(join(state, 'ledger.jsonl'), '')
   mkdirSync(join(home, '.config', 'birdbrain-agent'), { recursive: true })
   mkdirSync(join(home, '.claude'), { recursive: true })
   identityFile({
@@ -390,17 +399,37 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(seen.STARTED).toBe('2026-01-01T00:00:00Z')
       })
 
-      it('starts an empty ledger for the pre-gate on the first fire, and keeps one that exists', () => {
+      it.each([
+        [
+          'its ledger was deleted',
+          () => {
+            rmSync(join(state, 'ledger.jsonl'))
+            return state
+          }
+        ],
+        ['its state directory moved and the ledger stayed behind', () => join(root, 'moved')]
+      ])('fails when %s, starts no ledger and does not ask the pre-gate', (_title, lose) => {
+        const dir = lose()
+        const there = { DISPATCH_STATE_DIR: dir }
+        pass(['identity'], RUN, there)
+        gate('run=true\nreason=a PR needs a pre-pass\n')
+
+        const result = phase('pregate', RUN, there)
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain(`the ledger ${join(dir, 'ledger.jsonl')} does not exist`)
+        expect(result.stdout).toBe('')
+        expect(existsSync(join(dir, 'ledger.jsonl'))).toBe(false)
+        expect(calls()).toEqual([])
+      })
+
+      it('leaves the lines of the ledger as they are', () => {
         pass(['identity'])
         gate('run=true\nreason=a PR needs a pre-pass\n')
         const ledger = join(state, 'ledger.jsonl')
-        expect(existsSync(ledger)).toBe(false)
-
-        expect(phase('pregate').status).toBe(0)
-        expect(readFileSync(ledger, 'utf8')).toBe('')
-
         const line = '{"at":"2026-01-01T00:00:00Z","targets":null,"mode":"report","run":"r"}\n'
         writeFileSync(ledger, line)
+
         expect(phase('pregate').status).toBe(0)
         expect(readFileSync(ledger, 'utf8')).toBe(line)
       })
@@ -517,6 +546,19 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
           { run: 'run-2', targets: null }
         ])
       })
+
+      it('does not start a ledger that went missing after the pre-gate read it', () => {
+        pass(['identity'])
+        gate('run=true\nreason=report mode always runs\n')
+        pass(['pregate'])
+        rmSync(join(state, 'ledger.jsonl'))
+
+        const result = phase('ledger')
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('is gone since the pre-gate read it')
+        expect(existsSync(join(state, 'ledger.jsonl'))).toBe(false)
+      })
     })
 
     describe('credential', () => {
@@ -546,7 +588,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
     describe('cycle-start and cycle-check', () => {
       it('launches the cycle once as the machine account and reports it until it ends', async () => {
-        pass(['identity', 'toolchain'])
+        counted()
+        pass(['toolchain'])
         hold()
 
         const started = phase('cycle-start')
@@ -572,13 +615,47 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         const ended = phase('cycle-check')
         expect(ended.status, ended.stderr).toBe(0)
         expect(ended.stdout).toMatch(/^Cycle: finished/)
-        expect(calls().filter((call) => call.startsWith('run '))).toEqual(['run report'])
+        expect(cycleCalls()).toEqual(['run report'])
+      })
+
+      it.each([
+        [
+          'the pre-gate decided nothing for the run',
+          () => pass(['identity']),
+          /the pre-gate has not decided/
+        ],
+        [
+          'the pre-gate held the run',
+          () => {
+            gate('run=false\nreason=the spend cap holds this one\n')
+            pass(['identity', 'pregate'])
+          },
+          /the pre-gate has not decided that run run-1 runs/
+        ],
+        [
+          'the ledger has a line for another run only',
+          () => {
+            counted('run-2')
+            pass(['identity', 'pregate'])
+          },
+          /run run-1 has no line in the ledger/
+        ]
+      ])('launches no cycle when %s', (_title, arrange, reason) => {
+        arrange()
+
+        const result = phase('cycle-start')
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toMatch(reason)
+        expect(cycleCalls()).toEqual([])
+        expect(existsSync(join(runDir(), 'cycle.launched'))).toBe(false)
       })
 
       it('trusts the workspace in the CLI configuration without touching other entries', async () => {
         const config = join(home, '.claude', '.claude.json')
         writeFileSync(config, JSON.stringify({ projects: { '/elsewhere': { kept: true } } }))
-        pass(['identity', 'cycle-start'])
+        counted()
+        pass(['cycle-start'])
         await until(() => existsSync(join(runDir(), 'cycle.exit')))
 
         const { projects } = JSON.parse(readFileSync(config, 'utf8'))
@@ -591,7 +668,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         ['124', /the cycle ran past 110 minutes and was stopped/]
       ])('fails the check when the cycle exits %s', async (code, reason) => {
         writeFileSync(join(plan, 'run.exit'), code)
-        pass(['identity', 'cycle-start'])
+        counted()
+        pass(['cycle-start'])
         await until(() => existsSync(join(runDir(), 'cycle.exit')))
 
         const result = phase('cycle-check')
@@ -602,7 +680,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
       it('fails the check, and launches nothing again, when the cycle died with no exit status', async () => {
         hold()
-        pass(['identity', 'cycle-start'])
+        counted()
+        pass(['cycle-start'])
         await until(() => calls().includes('run report'))
         const session = cyclePid()
         // Until none is left: the stand-in can start a `sleep` after the listing.
@@ -616,12 +695,13 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(result.status).toBe(1)
         expect(result.stderr).toContain("the cycle's process is gone and left no exit status")
         expect(phase('cycle-start').stdout).toContain('already launched')
-        expect(calls().filter((call) => call.startsWith('run '))).toHaveLength(1)
+        expect(cycleCalls()).toHaveLength(1)
       })
 
       it('reports the cycle as running while its processes outlive the launcher', async () => {
         hold()
-        pass(['identity', 'toolchain', 'cycle-start'])
+        counted()
+        pass(['toolchain', 'cycle-start'])
         await until(() => calls().includes('run report'))
         const launcher = cyclePid()
         process.kill(launcher, 'SIGKILL')
@@ -636,7 +716,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
       it('reads a process id recorded before a reboot as a cycle that is gone', async () => {
         hold()
-        pass(['identity', 'cycle-start'])
+        counted()
+        pass(['cycle-start'])
         await until(() => calls().includes('run report'))
         const [pid, , launched] = left('cycle.pid').trim().split(' ')
         writeFileSync(join(runDir(), 'cycle.pid'), `${pid} an-earlier-boot ${launched}\n`)
@@ -649,7 +730,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
       it('fails the check once the cycle has outlived its limit', async () => {
         hold()
-        pass(['identity', 'cycle-start'])
+        counted()
+        pass(['cycle-start'])
         await until(() => calls().includes('run report'))
         const [pid, boot] = left('cycle.pid').split(' ')
         writeFileSync(join(runDir(), 'cycle.pid'), `${pid} ${boot} 1\n`)
@@ -661,7 +743,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
       })
 
       it('refuses to launch a cycle whose earlier launch was interrupted', () => {
-        pass(['identity'])
+        counted()
         writeFileSync(join(runDir(), 'cycle.launched'), '')
 
         const result = phase('cycle-start')
@@ -670,7 +752,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(result.stderr).toContain(
           'interrupted while launching the cycle; it is not run again'
         )
-        expect(calls()).toEqual([])
+        expect(cycleCalls()).toEqual([])
       })
 
       it('fails the check when no cycle was launched', () => {
@@ -697,22 +779,22 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
     })
 
     describe('finish', () => {
-      it('cleans up with the job status, scrubs, and keeps the run', () => {
-        pass(['identity'])
-        mkdirSync(join(repo, '.dispatch'))
-        writeFileSync(join(repo, '.dispatch', 'report.md'), 'report')
+      it('cleans up with the job status, scrubs, and keeps the run', async () => {
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
 
         const result = phase('finish', RUN, { JOB_STATUS: 'success' })
 
         expect(result.status, result.stderr).toBe(0)
-        expect(calls()).toEqual(['cleanup ', 'scrub '])
+        expect(calls().slice(-2)).toEqual(['cleanup ', 'scrub '])
         const seen = stepEnv('cleanup')
         expect(seen.JOB_STATUS).toBe('success')
         expect(seen.GH_TOKEN).toBe(TOKEN)
         expect(seen.LOGIN).toBe(PIPELINE)
         expect(seen.STARTED).toBe(left('started').trim())
         expect(existsSync(join(repo, '.dispatch'))).toBe(false)
-        expect(left('dispatch/report.md')).toBe('report')
+        expect(left('dispatch/report.md')).toBe('report\n')
         expect(left('dispatch/scrubbed')).toBe('scrubbed\n')
         expect(left('status').trim()).toBe('success')
         expect(readlinkSync(join(state, 'latest'))).toBe(`runs/${RUN}`)
@@ -734,9 +816,10 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(left('status').trim()).toBe('failure')
       })
 
-      it('exits non-zero when cleanup fails, after it has still scrubbed and kept the run', () => {
-        pass(['identity'])
-        mkdirSync(join(repo, '.dispatch'))
+      it('exits non-zero when cleanup fails, after it has still scrubbed and kept the run', async () => {
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
         writeFileSync(join(plan, 'cleanup.exit'), '1')
 
         const result = phase('finish', RUN, { JOB_STATUS: 'success' })
@@ -749,7 +832,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
       it('stops a cycle that is still running, and no other run starts one meanwhile', async () => {
         hold()
-        pass(['identity', 'toolchain', 'cycle-start'])
+        counted()
+        pass(['toolchain', 'cycle-start'])
         await until(() => calls().includes('run report'))
         const session = cyclePid()
         // The launcher, and the stand-in for the paid session that `timeout` holds.
@@ -772,9 +856,26 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(phase('toolchain', 'run-2').status).toBe(0)
       })
 
+      it('leaves the .dispatch of another run whose cycle is still running', async () => {
+        hold()
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => existsSync(join(repo, '.dispatch', 'report.md')))
+        expect(phase('toolchain', 'run-2').status).toBe(1)
+
+        const result = phase('finish', 'run-2', { JOB_STATUS: 'failure' })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(left('status', 'run-2').trim()).toBe('failure')
+        expect(existsSync(join(repo, '.dispatch', 'report.md'))).toBe(true)
+        expect(existsSync(join(repo, '.dispatch', 'scrubbed'))).toBe(false)
+        expect(existsSync(join(runDir('run-2'), 'dispatch'))).toBe(false)
+      })
+
       it('posts friction notes once, for a cycle-mode run that launched a cycle', async () => {
         const cycle = { MODE: 'cycle' }
-        pass(['identity', 'cycle-start'], RUN, cycle)
+        counted(RUN, cycle)
+        pass(['cycle-start'], RUN, cycle)
         await until(() => existsSync(join(runDir(), 'cycle.exit')))
         pass(['finish', 'finish'], RUN, { ...cycle, JOB_STATUS: 'success' })
 
@@ -784,11 +885,12 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
       })
 
       it.each([
-        ['a report-mode run', {}, ['identity', 'cycle-start']],
-        ['a cycle-mode run that launched no cycle', { MODE: 'cycle' }, ['identity']]
-      ])('posts no friction notes for %s', async (_title, mode, phases) => {
-        pass(phases, RUN, mode)
-        if (phases.includes('cycle-start')) {
+        ['a report-mode run', {}, true],
+        ['a cycle-mode run that launched no cycle', { MODE: 'cycle' }, false]
+      ])('posts no friction notes for %s', async (_title, mode, launches) => {
+        counted(RUN, mode)
+        if (launches) {
+          pass(['cycle-start'], RUN, mode)
           await until(() => existsSync(join(runDir(), 'cycle.exit')))
         }
         pass(['finish'], RUN, { ...mode, JOB_STATUS: 'success' })

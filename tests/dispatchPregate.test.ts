@@ -1071,6 +1071,32 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
     expect(result.outputs).toEqual({ run: 'true', reason: RAN })
   })
 
+  // The section starts at a heading on a line of its own from the first column and ends at the
+  // next line that starts with "## ". The body check refuses each body at write time
+  // (fail-review-findings-indented.md, -heading-tail.md and -comment-heading.md).
+  it.each([
+    ['under an indented heading', ` ${marker(ANSWERED)}`],
+    [
+      'under a heading with a comment after it',
+      `## Review findings <!-- round 2 -->\n\n${spelt(ANSWERED)}\n`
+    ],
+    [
+      'after a comment line that starts like a heading',
+      `## Review findings\n\n<!-- kept\n## old notes\n-->\n\n${spelt(ANSWERED)}\n`
+    ]
+  ])('reads no answered-through time %s', (_where, body) => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body,
+        ...botActivity('chatgpt-codex-connector[bot]', 'comments')
+      })
+    )
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'true', reason: RAN })
+  })
+
   it('runs once for a review/fleet failure posted after the last answer', () => {
     const statuses: Status[] = [
       { state: 'success', by: PIPELINE, at: VERDICT_AT, description: 'Approved for human review.' },

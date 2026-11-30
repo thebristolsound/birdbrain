@@ -433,6 +433,16 @@ export function lintBody(raw, { anyAuthor = false, posted = false } = {}) {
     } else if (markers.length > 1) {
       findings.push('Review findings holds more than one answered-through line; keep only the latest')
     }
+    // The pre-gate finds the section in the raw text (answered_through in pregate.sh): a heading
+    // line from the first column, ended by the next line that starts with "## ", a comment's
+    // included. A body it reads differently loses its answered-through line.
+    if (!/^## Review findings[ \t]*$/.test(lines[reviewed.start])) {
+      findings.push('the Review findings heading is a line of its own that starts in the first column; the dispatch pre-gate finds the section no other way')
+    }
+    const endsEarly = reviewed.indexes.find((i) => /^## /.test(lines[i]))
+    if (endsEarly !== undefined) {
+      findings.push(`line ${endsEarly + 1}: a line that starts with "## " ends Review findings for the dispatch pre-gate, inside a comment too; reword it`)
+    }
     const shown = topText(reviewed).map((i) => visibleText[i].trim())
     const counts = (shown[0] || '').match(FINDING_COUNTS)
     const blocks = blocksWithin(reviewed)

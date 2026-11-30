@@ -959,6 +959,48 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(phase('toolchain', 'run-2').status).toBe(0)
       })
 
+      it('kills a cycle that ignores the stop signal, and says that it had to', async () => {
+        writeFileSync(join(plan, 'run.deaf'), '')
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => existsSync(join(plan, 'pid-deaf')))
+        const session = cyclePid()
+        const deaf = planPid('pid-deaf')
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'cancelled', DISPATCH_STOP_SECONDS: '1' })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(left('summary.md')).toContain(
+          'The cycle did not end within 1 seconds of SIGTERM; sending SIGKILL'
+        )
+        expect(running(deaf)).toBe(false)
+        expect(sessionPids(session)).toEqual([])
+      })
+
+      it('fails when the cycle is still running after the kill, and still cleans up', async () => {
+        hold()
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => calls().includes('run report'))
+
+        // bash takes an exported function of this name ahead of its builtin, so no signal of
+        // the phase reaches the cycle: a process that neither signal ends.
+        const result = phase('finish', RUN, {
+          JOB_STATUS: 'cancelled',
+          DISPATCH_STOP_SECONDS: '1',
+          'BASH_FUNC_kill%%': '() { :; }'
+        })
+
+        expect(result.status).toBe(1)
+        expect(result.stderr.trim().split('\n').at(-1)).toMatch(
+          /^the cycle of run run-1 still has running processes after SIGKILL: \d+/
+        )
+        expect(left('summary.md')).toMatch(/^Failed: the cycle of run run-1 still has running/m)
+        expect(running(standInPid())).toBe(true)
+        expect(calls()).toContain('cleanup ')
+        expect(left('status').trim()).toBe('cancelled')
+      })
+
       it('leaves the .dispatch of another run whose cycle is still running', async () => {
         hold()
         counted()

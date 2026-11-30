@@ -398,6 +398,7 @@ case "$phase" in
     # run again after a failure.
     status="${JOB_STATUS:-failure}"
     code=0
+    not_stopped=""
     if cycle_alive "$run_dir"; then
       read -r pid _ < "$pid_file"
       note "Stopping the cycle still running in session $pid"
@@ -406,7 +407,21 @@ case "$phase" in
         cycle_alive "$run_dir" || break
         sleep 1
       done
-      ! cycle_alive "$run_dir" || signal_cycle KILL "$run_dir"
+      if cycle_alive "$run_dir"; then
+        note "The cycle did not end within $stop_seconds seconds of SIGTERM; sending SIGKILL"
+        signal_cycle KILL "$run_dir"
+        # Give the signal a moment to land before the cycle is read again.
+        for _ in 1 2 3 4 5; do
+          cycle_alive "$run_dir" || break
+          sleep 1
+        done
+      fi
+      # A stop is reported only when it was seen. The rest of the phase still runs.
+      if cycle_alive "$run_dir"; then
+        not_stopped="the cycle of run $RUN_ID still has running processes after SIGKILL: $(cycle_pids "$run_dir" | tr '\n' ' ')"
+        echo "Failed: $not_stopped" >> "$summary"
+        code=1
+      fi
     fi
     if [ -s "$run_dir/identity" ]; then
       if ! (load_identity && JOB_STATUS="$status" bash "$steps/cleanup.sh") > "$run_dir/cleanup.log" 2>&1; then
@@ -435,6 +450,8 @@ case "$phase" in
     result="Run $RUN_ID ended: $status. Files: $run_dir"
     echo "$result" >> "$summary"
     echo "$result"
+    # Last on stderr, where the workflow reads a failed phase's reason.
+    [ -z "$not_stopped" ] || echo "$not_stopped" >&2
     exit "$code"
     ;;
 

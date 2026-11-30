@@ -204,6 +204,9 @@ row ending the standard names, and the parser accepts a bare line feed as well.
 The package refuses a file over 32 MB or with more than 25,000 records. The gates section
 says where those numbers come from. The package exports the size limit as
 `MAX_REPORT_BYTES`, so a caller checks a file's size before it reads the file into memory.
+Here 32 MB means exactly 33,554,432 bytes (`32 * 1024 * 1024`), following the file-size caps
+in `src/shared/constants.ts`. The record limit counts kept output records, not every input
+row. Exactly 33,554,432 bytes and exactly 25,000 kept records are allowed.
 `package.json` holds no CSV parser today, and this design adds no dependency.
 
 ### What a record is
@@ -418,7 +421,14 @@ These limits apply:
   supplies append and rollback inside that slot. These requests serialize with other callers
   that take the same slot. Staging currently appends through `withManifestEntry()` without
   that slot, and thumbnail backfill uses its own queue. Complete asynchronous file work,
-  including writing the output, before calling `withManifestEntry()`. Its callback only
+  including writing the output, before calling `withManifestEntry()`. Before append, the
+  recorder must successfully flush the complete output file and its containing directory
+  entry to storage. Reused pre-append orphans need the same flushes. A completed write or
+  file-only flush is insufficient. The implementation must demonstrate the persistence
+  operation on each supported platform; an unavailable or failed file/directory flush returns
+  a recording failure before signing, preserving the committed Exhibit. It must not ignore
+  an unsupported flush or use the thumbnail writer's unflushed write as a durability precedent.
+  The append callback only
   inserts the Derived File row synchronously. It must not await, return a Promise, or start
   asynchronous work. A failed insert therefore rolls back before another event-loop task
   can append. Cleanup after a failed append or insert may remove only the new unanchored
@@ -569,6 +579,7 @@ get past it.
 | A corrected adapter preserves earlier readings | Output names hash `parentChainInstallationId`, the confirmed signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
 | A reading is anchored once | Chain and database checks run inside `withManifestSlot()`, and recovery reuses a signed entry | Sequential and concurrent reads, and a signed entry with a lost database row, each leave one entry |
+| A new signed reading follows persistence of its output | File data and the directory entry are flushed successfully before the Manifest append | A fault-injected storage model loses unflushed writes at every cut point; no surviving new Derivation lacks its complete output. Either flush failure leaves no new entry or row |
 | Orphan cleanup preserves a signed reading's output | Discovery and deletion protect verified output paths even without a row; deletion rechecks under the recorder's slot | A post-append crash leaves a signed output with no row; discovery excludes it and an edited or stale cleanup report cannot delete it; recovery and export still succeed |
 | A failed reading preserves another commit's entry | Output I/O precedes append, and the append callback inserts the row synchronously | The callback returns no Promise on success and throws synchronously on insert failure; an asynchronous replacement fails the check |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
@@ -595,11 +606,12 @@ need the maintainer's approving review.
 - **Advisory-tier files it edits.** `src/shared/ipc.ts`, `src/main/ipcHandlers.ts`, and the
   preload gain the channels the tab calls. In the second pull request, `src/shared/types.ts`
   extends `StagingCommitOutcome` so successful commits can carry report metadata or a reading
-  failure notice without changing their committed status.
+  failure notice or size-skip notice without changing their committed status.
 - **Files it calls and does not edit.** `manifest.ts`, `recapture.ts`, `captureLifecycle.ts`,
   `localAddressPolicy.ts`, `urlCanonicalize.ts`, `receivedEvidence.ts`, `operatorName.ts`,
-  `db/derivedFileRepo.ts`, and `installationId.ts`. The last two are blocking-tier dependencies
-  under the evidence-affecting paths assessment.
+  `db/derivedFileRepo.ts`, and `installationId.ts`. All nine are blocking-tier paths under the
+  evidence-affecting paths assessment. The list describes files this work does not edit;
+  the recorder still writes through services such as the Manifest writer and Derived File store.
 - **Reference only.** The private, Capture-specific helpers in `exhibitBackfill.ts` explain
   existing checks. The new recorder implements the Exhibit reader and prior-output lookup.
 - **Package compatibility.** Entry shapes stay compatible with the existing verifier. The
@@ -732,6 +744,14 @@ the machine.
   records and a message describing its cause. The assertions use the kind and source line
   as well as the message. Changed pooled bytes, a missing pooled file, and a changed Derived
   File remain explicit caller-side integrity or I/O failures and return no records.
+- **Literal limits.** Assert `MAX_REPORT_BYTES === 33_554_432` independently of the generated
+  inputs. Valid reports of 33,554,431 and 33,554,432 bytes read successfully; 33,554,433 bytes
+  return `size-limit`. A reader may use generated valid padding to reach those literal byte
+  counts. At commit, the exact-limit signed size reaches classification; one byte more gives
+  the size-skip notice without reading. Read 24,999 and 25,000 kept records successfully and
+  refuse 25,001 with `record-limit`. A Sherlock input with 25,000 Claimed rows and 25,000
+  Available rows still succeeds with 25,000 records; adding one Claimed row refuses, while
+  adding an Available row does not change the count. Keep these inputs below the byte limit.
 - **Absent fields.** A stored list holding one record with no address and no identifier
   decodes, shows in the tab, and offers no Capture for that record.
 - **Stored-list failures.** A refusal cannot be passed to `encodeRecords()` in a typecheck
@@ -766,6 +786,15 @@ the machine.
   or row, as after a kill before append. Each retry produces one reading and its expected
   bytes. Seed another output's reference to that path and require refusal with its bytes
   unchanged. A signed prior output with changed bytes still refuses.
+- **Output persistence before signing.** Inject storage that distinguishes volatile writes
+  from persisted file data and directory entries. Cut execution after each write/flush/append
+  stage and discard volatile state. Any surviving new signed entry must have its complete
+  output with the signed hash. Removing either the file flush or directory flush must make
+  this check fail. Force each flush to fail or be unavailable: no entry or Derived File row
+  is added, and the successful Exhibit commit remains with a recording-failure reason.
+  A signed prior output that is missing or truncated still refuses recovery without changing
+  its entry or bytes. This tests the durability precondition and does not authorize rewriting
+  an altered signed output. Verify the platform persistence operation during implementation.
 - **Orphan cleanup and recovery.** Seed a valid signed reading and its file without a
   `derived_files` row, as after a kill between append and insert. `findOrphans()` must not list
   that file. Pass it to `cleanOrphans()` anyway in an edited or stale report; the bytes remain.
@@ -848,9 +877,13 @@ The work ships in ordinary beta releases, in two pull requests:
    **Tool report** tab on a pooled file, and Capture. It writes nothing to the chain.
    Reverting the pull request undoes it.
 2. **Anchoring.** The recorder, the `derivation` entry at commit, **Read as tool report**, the
-   tab on an Exhibit, and the Shared Case rule. Reverting removes the code. Entries already
-   written stay in their Cases and keep verifying, because the verifier checks a `derivation`
-   entry's output file against the hash in the entry and needs no adapter.
+   tab on an Exhibit, the Shared Case rule, output persistence before append, signed-output
+   protection in Database Admin orphan cleanup, and the extended commit-result contract.
+   Rollback removes new recording and its UI but must retain the cleanup protection and its
+   path resolution for Cases holding signed readings, including those with missing rows.
+   Removing that protection would let cleanup delete their outputs.
+   Entries already written stay in their Cases and keep
+   verifying while their output files remain, because the verifier needs no adapter.
 
 A third adapter is its own pull request when the maintainer names the tool.
 
@@ -996,8 +1029,9 @@ item 12 was approved on 2026-11-29. ADR-0061 holds the decisions marked with its
 18. The fixtures made by running both tools against a local stand-in satisfy the first gate.
 19. The package refuses a file over 32 MB or with more than 25,000 records.
 20. ADR-0061 is accepted, and the spec is ready for an issue.
-21. Automatic report reading quietly skips ordinary files. It warns for a recognized report
-    that cannot be recorded. The maintainer chose this on 2026-11-29 (ADR-0061).
+21. Automatic report reading quietly skips known non-reports. It warns for a recognized report
+    that cannot be recorded. The maintainer chose this on 2026-11-29 (ADR-0061). Decision 24
+    governs attachments over the limit before their format is known, including ordinary files.
 22. Recognized reports with zero kept records are valid and anchor an empty reading.
     Maigret's blank output remains refused. The maintainer chose this on 2026-11-29 (ADR-0061).
 23. If verification fails before a committed attachment's format is known, the commit result

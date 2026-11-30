@@ -4,12 +4,12 @@
 
 ## Saved checkpoint
 
-Published head `a41ff9b85e60fc3c3653742d56811475a845e9d1` passed local preflight. The
+Published head `c441c91b0e9da3babbce860aecf6c86d80ff3cf7` passed local preflight. The
 [design](../specs/2026-11-28-osint-tool-adapter-design.md), ADR-0061, and five report fixtures
 are under review. The package folder contains fixtures. Implementation starts through
 [issue #2299](https://github.com/thebristolsound/birdbrain/issues/2299) after the design merges.
 
-The [per-finding replies](https://github.com/thebristolsound/birdbrain/pull/2300#issuecomment-7264676113)
+The [per-finding replies](https://github.com/thebristolsound/birdbrain/pull/2300#issuecomment-7265285621)
 record the corrections at that head. Automated fixture tests remain in #2299.
 
 This file records the authoring checkpoint. Publishing and checks can complete after its
@@ -19,11 +19,14 @@ commit, so read the live PR before treating the remaining actions as current sta
 
 - The draft defines the signed-size rule, final line terminators, the accepted baseline,
   the attachment scope of the notice, bounded reader call paths, and the shared result type.
-- The draft distinguishes a database-size-only edit from real file growth, names the recorder's
-  read-only dependencies, requires orphan cleanup to protect signed outputs, and pins profile
-  addresses in the known-answer checks.
+- The draft distinguishes a database-size-only edit from real file growth, lists the files
+  the recorder calls without editing, requires orphan cleanup to protect signed outputs,
+  and pins profile addresses in the known-answer checks.
 - The maintainer chose a visible size-skip notice. The draft records the ruling and its
   acceptance check; no product question remains open.
+- The draft requires output and directory persistence before signing, qualifies the quiet
+  non-report rule, names every listed dependency as blocking-tier, includes size-skip results
+  and cleanup in the second step, and pins literal byte/kept-record boundaries.
 
 ## Remaining actions at authoring time
 

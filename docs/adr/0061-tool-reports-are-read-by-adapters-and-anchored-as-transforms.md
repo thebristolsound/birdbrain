@@ -78,8 +78,10 @@ an interface that supports adapters for third-party tools.
    follows this rule. A member can still preview a received report, which stores nothing.
 8. **The tool's own version is not recorded.** The reports do not state it, and Birdbrain does
    not ask the Operator for it. The entry's tool version is the Birdbrain build.
-9. **Ordinary files commit quietly.** Automatic reading skips non-reports, including PDFs
-   and photos. It warns when it recognizes a report but cannot record it.
+9. **Known non-reports commit quietly, subject to ruling 12.** Automatic reading skips
+   non-reports, including PDFs and photos. It warns when it recognizes a report but cannot
+   record it. Ruling 12 governs attachment Exhibits over the limit before format recognition,
+   including ordinary large files. It does not change the kind-based skip for PDFs and photos.
 10. **A recognized report may have zero kept records.** A valid Sherlock CSV with no claimed
     accounts anchors a zero-record reading. Maigret's blank output remains refused under
     the existing empty-file rule.

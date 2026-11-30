@@ -4,12 +4,12 @@
 
 ## Saved checkpoint
 
-Published head `abe3b6b3a46a7c4ac83425309bca6854a4fee514` passed local preflight. The
+Published head `ef79ff1b24b8d2b38807ef48e9b25d78e2474121` passed local preflight. The
 [design](../specs/2026-11-28-osint-tool-adapter-design.md), ADR-0061, and five report fixtures
 are under review. The package folder contains fixtures. Implementation starts through
 [issue #2299](https://github.com/thebristolsound/birdbrain/issues/2299) after the design merges.
 
-The [per-finding replies](https://github.com/thebristolsound/birdbrain/pull/2300#issuecomment-7265613987)
+The [per-finding replies](https://github.com/thebristolsound/birdbrain/pull/2300#issuecomment-7266026415)
 record the corrections at that head. Automated fixture tests remain in #2299.
 
 This file records the authoring checkpoint. Publishing and checks can complete after its
@@ -31,6 +31,11 @@ commit, so read the live PR before treating the remaining actions as current sta
   must pass on all shipped platforms. Export automatically restores missing rows before file
   collection, and rollback/removal retain that unsigned recovery and cleanup protection.
   The corrections summary lists these agent choices separately from maintainer approvals.
+- Recovery checks the Derivation and parent authors, reports failure without adding an
+  export refusal, and export holds the recorder's slot through its rows and snapshots.
+  Planned tests isolate wrong-author recovery and overlap export with a corrected reading.
+- Maigret requires nested Claimed status. Platform integration must pass before the second
+  step merges, and cut-point tests check synchronization order before append.
 
 ## Remaining actions at authoring time
 

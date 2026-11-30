@@ -101,6 +101,12 @@ global network functions. Code review rejects computed global access, dynamic co
 and other parsing side effects. This guidance is separate from the accepted rulings above
 and remains open to the maintainer's veto.
 
+Unsigned row recovery must preserve ruling 7's author check: the Derivation signer must
+match the verified parent entry's author. Matching output bytes alone cannot restore another
+member's rejected reading. Export holds the recorder's slot through row collection and
+Manifest snapshots. A recovery failure restores no row and retains export's existing
+integrity-failure reporting; it does not add an export refusal.
+
 ## Considered options
 
 - **Adapters that outside parties install.** The published architecture page already says

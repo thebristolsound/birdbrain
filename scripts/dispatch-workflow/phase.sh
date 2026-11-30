@@ -39,6 +39,9 @@ case "$mode" in
 esac
 target="${TARGET_ISSUE:-}"
 [ -z "$target" ] || [[ "$target" =~ ^[0-9]+$ ]] || { echo "TARGET_ISSUE takes an issue number" >&2; exit 2; }
+# seq prints nothing for another value, and finish would then kill without waiting.
+stop_seconds="${DISPATCH_STOP_SECONDS:-90}"
+[[ "$stop_seconds" =~ ^[0-9]+$ ]] || { echo "DISPATCH_STOP_SECONDS takes a whole number of seconds" >&2; exit 2; }
 
 state="${DISPATCH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/birdbrain-dispatch}"
 run_dir="$state/runs/$RUN_ID"
@@ -48,7 +51,6 @@ ledger="$state/ledger.jsonl"
 pid_file="$run_dir/cycle.pid"
 exit_file="$run_dir/cycle.exit"
 timeout_minutes="${DISPATCH_TIMEOUT_MINUTES:-110}"
-stop_seconds="${DISPATCH_STOP_SECONDS:-90}"
 # How long after cycle.launched a launch with no process yet is not read as a cycle that ended.
 settle_seconds=10
 # Every later step measures from the first phase of the run, so a phase that runs twice
@@ -97,6 +99,13 @@ load_identity() {
   export GIT_AUTHOR_EMAIL="${id}+${login}@users.noreply.github.com"
   export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 }
+
+# True when this phase can read the process table: its own stat line and environment, and
+# the boot id. Where it cannot, finding no process of a cycle says nothing about the cycle.
+proc_readable() {
+  cat "/proc/$$/stat" "/proc/$$/environ" /proc/sys/kernel/random/boot_id > /dev/null 2>&1
+}
+no_proc="this phase cannot read /proc, so it cannot tell whether a cycle is running"
 
 # The ids of the running processes in session $1. cycle-start launches the cycle in a session
 # of its own, and `timeout` moves itself and the cycle into a second process group there, so
@@ -262,6 +271,7 @@ case "$phase" in
     # cycles would share .dispatch in one checkout, and that finish runs cleanup.sh, which
     # takes every write of the machine account since its own run started for its own. So no
     # run gets past here while another that launched a cycle has not ended its finish phase.
+    proc_readable || fail "$no_proc; this fire does not start one"
     for other in "$state"/runs/*/; do
       other="${other%/}"
       [ "$other" != "$run_dir" ] || continue
@@ -355,6 +365,7 @@ case "$phase" in
 
   cycle-start)
     load_identity
+    proc_readable || fail "$no_proc; no cycle is launched"
     if [ -s "$pid_file" ]; then
       echo "Cycle: already launched as session $(cut -d' ' -f1 "$pid_file")"
       exit 0
@@ -401,6 +412,7 @@ case "$phase" in
     ;;
 
   cycle-check)
+    proc_readable || fail "$no_proc; the finish phase will not be able to either"
     if [ ! -s "$pid_file" ]; then
       [ ! -e "$run_dir/cycle.launched" ] \
         || fail "the launch of run $RUN_ID's cycle left no record of its session, so it is not checked; the finish phase stops what it finds of it"
@@ -455,11 +467,16 @@ case "$phase" in
     status="${JOB_STATUS:-failure}"
     code=0
     not_stopped=""
+    if ! proc_readable; then
+      not_stopped="$no_proc; nothing of run $RUN_ID was stopped"
+      echo "Failed: $not_stopped" >> "$summary"
+      code=1
+    fi
     # A run cancelled while its cycle was being launched can reach here before the cycle shows.
-    while launch_unsettled "$run_dir" && ! cycle_alive "$run_dir"; do
+    while [ -z "$not_stopped" ] && launch_unsettled "$run_dir" && ! cycle_alive "$run_dir"; do
       sleep 1
     done
-    if cycle_alive "$run_dir"; then
+    if [ -z "$not_stopped" ] && cycle_alive "$run_dir"; then
       note "Stopping the cycle, still running as processes $(cycle_pids "$run_dir" | tr '\n' ' ')"
       signal_cycle TERM "$run_dir"
       for _ in $(seq 1 "$stop_seconds"); do

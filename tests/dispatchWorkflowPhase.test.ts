@@ -236,6 +236,11 @@ const settle = (run = RUN) => {
   const before = new Date(Date.now() - 60_000)
   utimesSync(join(runDir(run), 'cycle.launched'), before, before)
 }
+// bash takes an exported function ahead of the program of its name: every read of /proc
+// through cat fails, as on a host where the process table is hidden.
+const NO_PROC = {
+  'BASH_FUNC_cat%%': '() { case "$*" in */proc/*) return 1 ;; esac; command cat "$@"; }'
+}
 // For cycle-start: the launcher spins for four seconds before it calls setsid, without a
 // child, so until then it is in the phase's session and carries no environment of the cycle.
 const SLOW_SETSID = {
@@ -312,7 +317,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         ['an unknown phase', 'deploy', {}],
         ['a run id that is not a file name', 'identity', { RUN_ID: '../escape' }],
         ['an unknown mode', 'identity', { MODE: 'fast' }],
-        ['a target that is not a number', 'identity', { TARGET_ISSUE: '12; rm' }]
+        ['a target that is not a number', 'identity', { TARGET_ISSUE: '12; rm' }],
+        ['a stop wait that is not a number of seconds', 'finish', { DISPATCH_STOP_SECONDS: 'soon' }]
       ])('exits 2 on %s and reads nothing', (_title, name, extra) => {
         const result = phase(name, RUN, extra)
 
@@ -535,6 +541,30 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(result.stderr).toContain('this repository pins Node 1')
       })
 
+      it('notes a checkout it cannot compare with the default branch, and uncommitted changes', () => {
+        // The throwaway repository has no remote, and now a staged file.
+        spawnSync('git', ['add', '.nvmrc'], { cwd: repo, env: env() })
+
+        pass(['toolchain'])
+
+        expect(left('summary.md')).toContain(
+          'Checkout: could not fetch origin/main; freshness unknown'
+        )
+        expect(left('summary.md')).toContain(
+          'Checkout has uncommitted changes; the cycle runs them as they are'
+        )
+      })
+
+      it('fails when it cannot read the process table, where no cycle found would say nothing', () => {
+        const result = phase('toolchain', RUN, NO_PROC)
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain(
+          'this phase cannot read /proc, so it cannot tell whether a cycle is running; this fire does not start one'
+        )
+        expect(existsSync(join(runDir(), 'bin', 'claude'))).toBe(false)
+      })
+
       it('fails when no Claude Code CLI is found', () => {
         const result = phase('toolchain', RUN, { CLAUDE_BIN: join(root, 'absent') })
 
@@ -620,6 +650,12 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(stepEnv('claude-token').CLAUDE_TOKEN_SOURCE).toBe('token')
       })
 
+      it('keeps the source the server already names', () => {
+        pass(['credential'], RUN, { CLAUDE_TOKEN_SOURCE: 'token' })
+
+        expect(stepEnv('claude-token').CLAUDE_TOKEN_SOURCE).toBe('token')
+      })
+
       it('fails with the first line of the probe that is not an annotation', () => {
         writeFileSync(join(plan, 'claude-token.exit'), '1')
 
@@ -640,6 +676,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         expect(started.status, started.stderr).toBe(0)
         expect(started.stdout.trim()).toBe(`Cycle: launched as session ${cyclePid()}`)
+        // The record holds when the launcher started, which tells its number from a reused one.
+        expect(left('cycle.pid').trim().split(' ')[3]).toBe(startTime(cyclePid()))
         await until(() => calls().includes('run report'))
         expect(phase('cycle-check').stdout.trim()).toBe('running')
         const seen = stepEnv('run')
@@ -1225,6 +1263,24 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(readFileSync(join(repo, '.dispatch', 'owner'), 'utf8').trim()).toBe('run-2')
         expect(existsSync(join(repo, '.dispatch', 'scrubbed'))).toBe(false)
         expect(left('dispatch/report.md')).toBe('the report of run-1\n')
+      })
+
+      it('fails without stopping or recording anything when it cannot read the process table', async () => {
+        hold()
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => calls().includes('run report'))
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'cancelled', ...NO_PROC })
+
+        expect(result.status).toBe(1)
+        expect(result.stderr.trim().split('\n').at(-1)).toContain(
+          `this phase cannot read /proc, so it cannot tell whether a cycle is running; nothing of run ${RUN} was stopped`
+        )
+        expect(left('summary.md')).toMatch(/^Failed: this phase cannot read \/proc/m)
+        expect(running(standInPid())).toBe(true)
+        expect(existsSync(join(runDir(), 'cycle.gone'))).toBe(false)
+        expect(phase('cycle-check', RUN, NO_PROC).status).toBe(1)
       })
 
       it('leaves the .dispatch of another run whose cycle is still running', async () => {

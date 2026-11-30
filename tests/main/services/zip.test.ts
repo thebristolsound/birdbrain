@@ -8,13 +8,20 @@ import {
   rmSync,
   statSync,
   unlinkSync,
-  writeFileSync
+  writeFileSync,
+  writeSync
 } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createStoredZip, writeStoredZip, type ZipEntrySource } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import { seededBytes } from '../../helpers/seededBytes'
+
+// writeSync writes as fs does, unless a test makes it take fewer bytes than it was handed.
+vi.mock('fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs')>()
+  return { ...actual, writeSync: vi.fn(actual.writeSync) }
+})
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 
@@ -64,6 +71,7 @@ describe('stored zip', () => {
   })
 
   afterEach(() => {
+    vi.mocked(writeSync).mockReset()
     vi.useRealTimers()
     rmSync(dir, { recursive: true, force: true })
   })
@@ -181,6 +189,35 @@ describe('stored zip', () => {
       `EIO: read failed (the temporary file ${partial} could not be removed: ${removal?.message})`
     )
     expect(reported?.cause).toMatchObject({ message: removal?.message })
+  })
+
+  it('writes every byte when a write takes fewer bytes than it was handed', async () => {
+    const { writeSync: write } = await vi.importActual<typeof import('fs')>('fs')
+    // At most three bytes a call, so each header, chunk and four-byte CRC takes two or more.
+    vi.mocked(writeSync).mockImplementation(((
+      fd: number,
+      bytes: Buffer,
+      offset: number,
+      length: number,
+      position: number
+    ) => write(fd, bytes, offset, Math.min(length, 3), position)) as typeof writeSync)
+    const large = seededBytes(CHUNK + 7)
+    const out = join(dir, 'out.zip')
+
+    writeStoredZip(out, [
+      { name: 'a.txt', data: 'a' },
+      { name: 'pages/large.mhtml', data: chunkedSource(large) }
+    ])
+
+    expect(vi.mocked(writeSync).mock.results.every(({ value }) => value <= 3)).toBe(true)
+    expect(
+      readFileSync(out).equals(
+        createStoredZip([
+          { name: 'a.txt', data: 'a' },
+          { name: 'pages/large.mhtml', data: large }
+        ])
+      )
+    ).toBe(true)
   })
 
   it('leaves a file already at the output path as it was when the write fails', () => {

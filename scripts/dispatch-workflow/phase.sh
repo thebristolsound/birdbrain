@@ -236,11 +236,20 @@ case "$phase" in
 
   toolchain)
     # The workflow's own limit of one run at a time ends when a run is cancelled, while that
-    # run's cycle can still be stopping. Two cycles would share .dispatch in one checkout.
+    # run's cycle can still be stopping and its finish phase can still be minutes away. Two
+    # cycles would share .dispatch in one checkout, and that finish runs cleanup.sh, which
+    # takes every write of the machine account since its own run started for its own. So no
+    # run gets past here while another that launched a cycle has not ended its finish phase.
     for other in "$state"/runs/*/; do
       other="${other%/}"
-      if [ "$other" != "$run_dir" ] && cycle_alive "$other"; then
-        fail "run $(basename "$other") still has a cycle running; this fire does not start a second one"
+      [ "$other" != "$run_dir" ] || continue
+      name="$(basename "$other")"
+      by_hand="If that run's finish phase never ran, run it: RUN_ID=$name bash $0 finish"
+      if cycle_alive "$other"; then
+        fail "run $name still has a cycle running; this fire does not start a second one. $by_hand"
+      fi
+      if [ -e "$other/cycle.launched" ] && [ ! -e "$other/status" ]; then
+        fail "run $name launched a cycle and its finish phase has not ended; this fire does not start a cycle beside it. $by_hand"
       fi
     done
     want="$(sed -E 's/^v?([0-9]+).*/\1/' .nvmrc)"
@@ -351,6 +360,9 @@ case "$phase" in
         && mv "$cfg.dispatch-local" "$cfg"
     fi
 
+    # finish archives .dispatch only for the run named here.
+    mkdir -p .dispatch
+    echo "$RUN_ID" > .dispatch/owner
     export DISPATCH_HOST=local DISPATCH_RUN_DIR="$run_dir"
     export DISPATCH_MODEL="${DISPATCH_MODEL:-claude-opus-5-5}" DISPATCH_EFFORT="${DISPATCH_EFFORT:-high}"
     : > "$run_dir/cycle.launched"
@@ -444,12 +456,32 @@ case "$phase" in
         code=1
       fi
     fi
-    if [ -s "$run_dir/identity" ]; then
-      if ! (load_identity && JOB_STATUS="$status" bash "$steps/cleanup.sh") > "$run_dir/cleanup.log" 2>&1; then
+    # Whether the .dispatch in the checkout is this run's: cycle-start names its run in it.
+    owns_dispatch=""
+    [ "$(cat .dispatch/owner 2> /dev/null || true)" != "$RUN_ID" ] || owns_dispatch=1
+    # cleanup.sh takes every pending status, claim and label the machine account wrote since
+    # this run started for this run's. Only a cycle writes those, so a run that launched none
+    # has nothing to clean; a cleanup that passed is not run again; and once another run has
+    # launched a cycle after this one, its writes fall in that window, so cleanup is not run.
+    if [ -s "$run_dir/identity" ] && [ -e "$run_dir/cycle.launched" ]; then
+      later=""
+      for other in "$state"/runs/*/; do
+        other="${other%/}"
+        [ ! "$other/cycle.launched" -nt "$run_dir/cycle.launched" ] || later="$(basename "$other")"
+      done
+      if [ -e "$run_dir/cleanup.done" ]; then
+        :
+      elif [ -n "$later" ]; then
+        echo "Failed: cleanup is not run for run $RUN_ID: run $later launched a cycle after it, and cleanup would undo that run's writes. See what run $RUN_ID left on GitHub by hand" >> "$summary"
+        echo "cleanup is not run for run $RUN_ID: run $later launched a cycle after it" >&2
+        code=1
+      elif (load_identity && JOB_STATUS="$status" bash "$steps/cleanup.sh") > "$run_dir/cleanup.log" 2>&1; then
+        : > "$run_dir/cleanup.done"
+      else
         note "Cleanup step failed; see $run_dir/cleanup.log"
         code=1
       fi
-      if [ "$mode" = cycle ] && [ -e "$run_dir/cycle.launched" ] && [ ! -e "$run_dir/friction.done" ]; then
+      if [ "$mode" = cycle ] && [ -n "$owns_dispatch" ] && [ ! -e "$run_dir/friction.done" ]; then
         if (load_identity && GITHUB_SHA="$(git rev-parse HEAD)" bash "$steps/friction.sh") > "$run_dir/friction.log" 2>&1; then
           : > "$run_dir/friction.done"
         else
@@ -457,11 +489,11 @@ case "$phase" in
         fi
       fi
     fi
-    # Only the run that launched a cycle made the .dispatch in the checkout. A fire the
-    # toolchain phase refused while another run's cycle was running must leave that one alone.
-    if [ -e "$run_dir/cycle.launched" ] && [ -d .dispatch ]; then
+    # A fire the toolchain phase refused, and a finish that runs again after another run has
+    # launched, find a .dispatch that is not theirs and leave it. The copy this run kept the
+    # first time is never replaced.
+    if [ -n "$owns_dispatch" ] && [ ! -e "$run_dir/dispatch" ]; then
       bash "$steps/scrub.sh" || note "Scrub failed; check $run_dir/dispatch before sharing it"
-      rm -rf "$run_dir/dispatch"
       mv .dispatch "$run_dir/dispatch"
     fi
     echo "$status" > "$run_dir/status"

@@ -837,6 +837,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
           rmSync(join(runDir(), 'cycle.gone'), { force: true })
           writeFileSync(join(runDir(), 'cycle.launched'), '')
           writeFileSync(join(runDir(), 'cycle.pid'), `${other} ${boot} 1 ${start}\n`)
+          // A run that ended: only its record of a cycle is left.
+          writeFileSync(join(runDir(), 'status'), 'success\n')
         }
 
         // With the start time of that process the record is its session, and it is read.
@@ -969,11 +971,35 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(left('summary.md')).toContain(`Run ${RUN} ended: success`)
       })
 
-      it('reads a missing job status as failure', () => {
-        pass(['identity', 'finish'])
+      it('reads a missing job status as failure', async () => {
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        pass(['finish'])
 
         expect(stepEnv('cleanup').JOB_STATUS).toBe('failure')
         expect(left('status').trim()).toBe('failure')
+      })
+
+      it('runs no cleanup for a run that launched no cycle, which wrote nothing to clean', () => {
+        counted()
+        pass(['toolchain', 'credential'])
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'failure' })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(calls()).not.toContain('cleanup ')
+        expect(left('status').trim()).toBe('failure')
+      })
+
+      it('runs a cleanup that passed once, however often the phase runs', async () => {
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+
+        pass(['finish', 'finish'], RUN, { JOB_STATUS: 'success' })
+
+        expect(calls().filter((call) => call === 'cleanup ')).toHaveLength(1)
       })
 
       it('runs no cleanup for a run that never held an identity', () => {
@@ -1064,6 +1090,64 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(running(standInPid())).toBe(true)
         expect(calls()).toContain('cleanup ')
         expect(left('status').trim()).toBe('cancelled')
+      })
+
+      it('holds a new run until an earlier run that launched a cycle has ended its finish phase', async () => {
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        await until(() => strays().length === 0)
+        counted('run-2')
+
+        // The cycle is over, and the engine has not run the earlier run's last step yet.
+        const early = phase('toolchain', 'run-2')
+
+        expect(early.status).toBe(1)
+        expect(early.stderr).toContain(
+          `run ${RUN} launched a cycle and its finish phase has not ended; this fire does not start a cycle beside it`
+        )
+        expect(early.stderr).toContain(`RUN_ID=${RUN} bash ${join(repo, PHASE)} finish`)
+        // The earlier run's reports are still where its finish phase will look for them.
+        expect(readFileSync(join(repo, '.dispatch', 'report.md'), 'utf8')).toBe('report\n')
+
+        pass(['finish'], 'run-2', { JOB_STATUS: 'failure' })
+        expect(calls()).not.toContain('cleanup ')
+        pass(['finish'], RUN, { JOB_STATUS: 'cancelled' })
+        expect(left('dispatch/report.md')).toBe('report\n')
+        expect(left('dispatch/owner').trim()).toBe(RUN)
+        expect(phase('toolchain', 'run-2').status).toBe(0)
+      })
+
+      it("leaves a later run's writes and .dispatch alone when an earlier run's finish runs again", async () => {
+        // The earlier run ends with a cleanup that failed, so its finish phase is owed a repeat.
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        writeFileSync(join(plan, 'cleanup.exit'), '1')
+        expect(phase('finish', RUN, { JOB_STATUS: 'cancelled' }).status).toBe(1)
+        rmSync(join(plan, 'cleanup.exit'))
+        writeFileSync(join(runDir(), 'dispatch', 'report.md'), 'the report of run-1\n')
+        const cleanups = () => calls().filter((call) => call === 'cleanup ').length
+        expect(cleanups()).toBe(1)
+        // A later run launches a cycle that is still working.
+        hold()
+        counted('run-2')
+        pass(['toolchain', 'cycle-start'], 'run-2')
+        await until(() => cycleCalls().length === 2)
+        const later = standInPid()
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'cancelled' })
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain(
+          `cleanup is not run for run ${RUN}: run run-2 launched a cycle after it`
+        )
+        expect(cleanups()).toBe(1)
+        expect(left('summary.md')).toMatch(/^Failed: cleanup is not run for run run-1/m)
+        expect(running(later)).toBe(true)
+        expect(readFileSync(join(repo, '.dispatch', 'owner'), 'utf8').trim()).toBe('run-2')
+        expect(existsSync(join(repo, '.dispatch', 'scrubbed'))).toBe(false)
+        expect(left('dispatch/report.md')).toBe('the report of run-1\n')
       })
 
       it('leaves the .dispatch of another run whose cycle is still running', async () => {

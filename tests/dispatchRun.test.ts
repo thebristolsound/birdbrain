@@ -337,6 +337,17 @@ describe('dispatch run.sh', () => {
     expect(existsSync(join(work, '.dispatch'))).toBe(false)
   })
 
+  it('refuses the local host without its run directory before touching anything', () => {
+    respond(result(REPORT, 1))
+
+    const { status, stderr } = run({ DISPATCH_HOST: 'local', DISPATCH_RUN_DIR: '' })
+
+    expect(status).toBe(2)
+    expect(stderr).toContain('DISPATCH_HOST=local needs DISPATCH_RUN_DIR')
+    expect(calls()).toBe(0)
+    expect(existsSync(join(work, '.dispatch'))).toBe(false)
+  })
+
   it('on Actions, trusts the workspace and swaps includeIf credentials for a plain include', () => {
     respond(result(REPORT, 1))
     const home = join(root, 'home')

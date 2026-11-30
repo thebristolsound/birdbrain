@@ -43,9 +43,13 @@ case "${DISPATCH_HOST:-actions}" in
     reports="Copy each reviewer full report to .dispatch/reports/pr-<number>-<short sha>.md, which is uploaded as the dispatch-run artifact of this run, and make the link read: ${RUN_URL:-<unknown>} (artifact dispatch-run, reports/pr-<number>-<short sha>.md). The runner filesystem is gone once the job ends, so a bare path is not a link."
     ;;
   local)
+    if [ -z "${DISPATCH_RUN_DIR:-}" ]; then
+      echo "DISPATCH_HOST=local needs DISPATCH_RUN_DIR, the directory the report links name" >&2
+      exit 2
+    fi
     where="You are running unattended on the maintainer's machine as ${RUN_URL:-<unknown>}, started by T3 Code's birdbrain-dispatch workflow through scripts/dispatch-workflow/phase.sh."
     credential="GH_TOKEN for this process is the machine token and gh is the git credential helper, so bare gh and agh are the same identity, and the implementer pushes as the machine account over HTTPS."
-    reports="Copy each reviewer full report to .dispatch/reports/pr-<number>-<short sha>.md, which this run keeps on the maintainer's machine, and make the link read: ${DISPATCH_RUN_DIR:-<run directory>}/dispatch/reports/pr-<number>-<short sha>.md (on the maintainer's machine). The path outlives the process; nothing on GitHub can open it."
+    reports="Copy each reviewer full report to .dispatch/reports/pr-<number>-<short sha>.md, which this run keeps on the maintainer's machine, and make the link read: $DISPATCH_RUN_DIR/dispatch/reports/pr-<number>-<short sha>.md (on the maintainer's machine). The path outlives the process; nothing on GitHub can open it."
     ;;
   *)
     echo "Unknown DISPATCH_HOST '${DISPATCH_HOST}'; actions or local" >&2

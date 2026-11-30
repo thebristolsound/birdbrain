@@ -77,6 +77,8 @@ const gate = (name, fire, runId, as = name) =>
 // phase.sh stops a cycle at DISPATCH_TIMEOUT_MINUTES, 110 by default, long before this many
 // one-minute checks.
 const CYCLE_CHECKS = 300
+// How the line starts that phase.sh's cycle-check prints for a cycle that ended well.
+const CYCLE_FINISHED = 'Cycle: finished'
 
 // The cycle runs outside any step and the body polls it. On 2026-11-26 T3 Code 0.1.13 left a
 // step's process running after its run was cancelled and ran onEnd three minutes later; a
@@ -86,7 +88,9 @@ const cycle = (fire, runId) =>
     yield* gate('cycle-start', fire, runId)
     for (let n = 1; n <= CYCLE_CHECKS; n++) {
       const seen = yield* gate('cycle-check', fire, runId, `cycle-check-${n}`)
-      if (seen !== 'running') return seen
+      if (seen.startsWith(CYCLE_FINISHED)) return seen
+      // Any other line, an empty one included, is not a cycle that ended.
+      if (seen !== 'running') return yield* stop(`cycle-check: unexpected result '${seen}'`)
       yield* sleep(`cycle-wait-${n}`, '1 minute')
     }
     return yield* stop(`cycle-check: still running after ${CYCLE_CHECKS} checks`)
@@ -95,7 +99,7 @@ const cycle = (fire, runId) =>
 const dispatch = workflow(
   'birdbrain-dispatch',
   {
-    version: 1,
+    version: 2,
     payload: Fire,
     // dispatch.yml's concurrency group: one fire at a time, and a later one queues.
     concurrency: 1,

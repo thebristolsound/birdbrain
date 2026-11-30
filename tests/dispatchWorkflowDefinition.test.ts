@@ -236,7 +236,7 @@ exit "$(cat "$answer.exit" 2>/dev/null || echo 0)"
       const { options } = definition('birdbrain-dispatch')
       expect(options.concurrency).toBe(1)
       expect(options.triggers).toBeUndefined()
-      expect(options.version).toBe(1)
+      expect(options.version).toBe(2)
     })
 
     it('defines the schedule with an hourly trigger', () => {
@@ -413,6 +413,23 @@ exit "$(cat "$answer.exit" 2>/dev/null || echo 0)"
       expect(run.outcome).toBe('stopped')
       expect(run.reason).toBe('cycle-check: the cycle exited 3')
       expect(run.journal.filter((entry) => entry.kind === 'slept')).toHaveLength(1)
+      expect(phases()).not.toContain('postcheck')
+      expect(finish()?.jobStatus).toBe('failure')
+    })
+
+    it.each([
+      ['an empty line', ''],
+      ['a line of another phase', 'Cycle: launched as session 1\n'],
+      ['a line that only contains the word', 'not running\n']
+    ])('stops when a check that passed printed %s', async (_what, out) => {
+      answer('cycle-check', { out: 'running\n' }, 1)
+      answer('cycle-check', { out }, 2)
+
+      const run = await fire('birdbrain-dispatch', { mode: 'cycle', checkout })
+
+      expect(run.outcome).toBe('stopped')
+      expect(run.reason).toBe(`cycle-check: unexpected result '${out.trim()}'`)
+      expect(phases().filter((phase) => phase === 'cycle-check')).toHaveLength(2)
       expect(phases()).not.toContain('postcheck')
       expect(finish()?.jobStatus).toBe('failure')
     })

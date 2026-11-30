@@ -206,6 +206,10 @@ export function createStoredZip(entries: ZipEntryInput[]): Buffer {
   return Buffer.concat(parts)
 }
 
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
 function writeAt(fd: number, bytes: Buffer, position: number): void {
   let done = 0
   while (done < bytes.length) {
@@ -217,7 +221,8 @@ function writeAt(fd: number, bytes: Buffer, position: number): void {
  * The bytes `createStoredZip` returns for the same entries, written to
  * `outputPath` one chunk at a time. They are written under a temporary name
  * beside it and renamed onto it once the last byte is written; a write that
- * fails removes the temporary file and leaves `outputPath` as it was.
+ * fails removes the temporary file, or names it in its error when it cannot,
+ * and leaves `outputPath` as it was.
  */
 export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): void {
   const partialPath = join(
@@ -242,8 +247,13 @@ export function writeStoredZip(outputPath: string, entries: ZipEntryInput[]): vo
   } catch (err) {
     try {
       rmSync(partialPath, { force: true })
-    } catch {
-      // A temporary file that cannot be removed does not replace the write's error.
+    } catch (cleanupErr) {
+      // The write's message still leads; it now names the file that could not be removed.
+      throw new Error(
+        `${messageOf(err)} (the temporary file ${partialPath} could not be removed: ` +
+          `${messageOf(cleanupErr)})`,
+        { cause: cleanupErr }
+      )
     }
     throw err
   }

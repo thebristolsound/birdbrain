@@ -148,7 +148,7 @@ describe('stored zip', () => {
     expect(readdirSync(dir)).toEqual([])
   })
 
-  it('reports the read error when the temporary file cannot be removed either', () => {
+  it('reports the read error, and names the temporary file it could not remove', () => {
     const out = join(dir, 'out.zip')
     let partial = ''
     const failing: ZipEntrySource = {
@@ -165,11 +165,22 @@ describe('stored zip', () => {
         throw new Error('EIO: read failed')
       }
     }
+    const errorFrom = (act: () => void): Error | undefined => {
+      try {
+        act()
+      } catch (err) {
+        return err as Error
+      }
+    }
 
-    expect(() => writeStoredZip(out, [{ name: 'b.bin', data: failing }])).toThrow(
-      'EIO: read failed'
+    const reported = errorFrom(() => writeStoredZip(out, [{ name: 'b.bin', data: failing }]))
+    const removal = errorFrom(() => rmSync(partial, { force: true }))
+
+    expect(removal?.message).toContain(partial)
+    expect(reported?.message).toBe(
+      `EIO: read failed (the temporary file ${partial} could not be removed: ${removal?.message})`
     )
-    expect(() => rmSync(partial, { force: true })).toThrow()
+    expect(reported?.cause).toMatchObject({ message: removal?.message })
   })
 
   it('leaves a file already at the output path as it was when the write fails', () => {

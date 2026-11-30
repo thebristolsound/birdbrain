@@ -157,6 +157,8 @@ expect 0 "$(hook 'out="$(gh pr edit 12 --body-file pass-filled.md)"')" "hook end
 bracketed="$(mktemp -d)"
 cp "$fx/pass-filled.md" "$bracketed/body (2)"
 expect 0 "$(hook "gh pr edit 12 --body-file \"$bracketed/body (2)\"; echo done")" "hook keeps a bracket inside quotes"
+expect 2 "$(hook "gh pr edit 12 --body-file \"$bracketed/body (2)\"\`echo .v2\`")" "hook blocks a suffix joined to a quoted body path with a space"
+expect 2 "$(hook "gh api repos/o/r/pulls/12 -X PATCH --input \"$bracketed/body (2)\".v2")" "hook blocks a suffix joined to a quoted payload path"
 rm -rf "$bracketed"
 expect 2 "$(hook 'gh pr edit 12 --body-file `ls fail-1117-walkthrough.md`')" "hook blocks a body path it cannot read"
 expect 2 "$(hook 'gh api repos/o/r/pulls/12 -X PATCH --input `ls fail-payload.json`')" "hook blocks a payload path it cannot read"

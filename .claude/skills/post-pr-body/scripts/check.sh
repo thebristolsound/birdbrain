@@ -100,6 +100,17 @@ else
 fi
 [ -n "$mode" ] || exit 0
 
+# A flag whose path did not parse is not an absent flag: block it, so a body is never posted
+# because the hook could not read its name.
+require_paths() {
+  local flags paths
+  flags="$(printf '%s\n' "$cmd" | grep -oE "$1" | wc -l)"
+  paths="$(printf '%s' "$files" | grep -c .)"
+  [ "$flags" -le "$paths" ] && return 0
+  echo "post-pr-body: cannot read the file name after a body flag. Pass a literal path." >&2
+  exit 2
+}
+
 if [ "$mode" = "api" ]; then
   # A body given as a field cannot be linted. The payload goes in a JSON file via --input.
   if has '(^|[[:space:]])(-f|-F|--field|--raw-field)([[:space:]]+|=)["'"'"']?body(\[|=)'; then
@@ -108,6 +119,7 @@ if [ "$mode" = "api" ]; then
   fi
   files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:];&|)`]+)' \
     | sed -E 's/^[[:space:]]*--input([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  require_paths '(^|[[:space:]])--input([[:space:]]+|=|$)'
   # A write with no payload file (a PATCH of labels or state) carries no body.
   [ -n "$files" ] || exit 0
 else
@@ -123,6 +135,7 @@ else
     echo "post-pr-body: gh pr create needs --body-file <file>; --fill, --template, --web and an editor body cannot be linted first." >&2
     exit 2
   fi
+  require_paths '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=|$)'
   # An edit with no body flag (labels, title, reviewers) is not a body write.
   [ -n "$files" ] || exit 0
 fi

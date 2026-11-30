@@ -62,13 +62,32 @@ expect 2 "$(hook "gh api repos/o/r/issues/12/comments -X POST --input fail-reply
 expect 0 "$(hook "gh issue comment 12 --body 'inline'" "")" "hook passes through an interactive session"
 expect 0 "$(hook "gh issue comment 12 --body 'inline'" "birdbrain-reviewer")" "hook passes through an unbound agent"
 expect 2 "$(BIRDBRAIN_DISPATCH=1 hook "gh issue comment 12 --body 'inline'" "")" "hook binds a headless dispatch session"
+says() {
+  # $1 command, $2 label: the hook must lint the named file, not report it missing
+  if node -e 'process.stdout.write(JSON.stringify({cwd:process.argv[1],agent_type:"birdbrain-implementer",tool_input:{command:process.argv[2]}}))' "$fx" "$1" \
+    | "$check" 2>&1 | grep -qF "does not match a comment shape"; then
+    echo "ok   $2"
+  else
+    echo "FAIL $2 (the file was not linted)"
+    fails=$((fails + 1))
+  fi
+}
+
 expect 0 "$(hook "agh issue comment 12 --body-file pass-claim.md; echo done")" "hook ends an unquoted path at a semicolon"
 expect 0 "$(hook "agh issue comment 12 --body-file pass-claim.md&& echo done")" "hook ends an unquoted path at &&"
 expect 0 "$(hook 'url="$(agh issue comment 12 --body-file pass-claim.md)"')" "hook ends an unquoted path at a closing parenthesis"
-expect 2 "$(hook "gh pr comment 12 --body-file fail-verdict-top-overflow.md; echo done")" "hook still blocks a failing file before a semicolon"
+says "gh pr comment 12 --body-file fail-verdict-top-overflow.md; echo done" "hook lints a failing file before a semicolon"
 expect 0 "$(hook "agh api repos/o/r/issues/12/comments -X POST -F body=@pass-claim.md")" "hook lints the file behind -F body=@"
 expect 0 "$(hook 'agh api repos/o/r/issues/12/comments -X POST -F body=@"pass-claim.md"; echo done')" "hook lints a quoted file behind -F body=@"
-expect 2 "$(hook "agh api repos/o/r/issues/12/comments -X POST -F body=@fail-verdict-top-overflow.md")" "hook blocks a failing file behind -F body=@"
+says "agh api repos/o/r/issues/12/comments -X POST -F body=@fail-verdict-top-overflow.md" "hook lints a failing file behind -F body=@"
+says "agh api repos/o/r/issues/12/comments -F body=@fail-verdict-top-overflow.md" "hook lints an implicit POST"
+expect 0 "$(hook "gh api repos/o/r/issues/12/comments --method GET -f per_page=5")" "hook ignores a read that carries a field"
+expect 0 "$(hook "gh api repos/o/r/issues/12/comments --paginate; gh api repos/o/r/statuses/abc -X POST -f state=success")" "hook ignores a comments read chained with another post"
+expect 2 "$(hook 'agh issue comment 12 --body-file `ls pass-claim.md`')" "hook blocks a path it cannot read"
+spaced="$(mktemp -d)"
+cp "$fx/pass-claim.md" "$spaced/a b.md"
+expect 0 "$(hook "agh api repos/o/r/issues/12/comments -X POST -F body=@\"$spaced/a b.md\"")" "hook lints a quoted path with a space behind -F body=@"
+rm -rf "$spaced"
 expect 2 "$(hook "agh api repos/o/r/issues/12/comments -X POST -F body=inline")" "hook blocks an inline -F body value"
 expect 2 "$(BIRDBRAIN_DISPATCH=1 hook "gh issue comment 12 --body-file /nonexistent/claim.md" "")" "hook blocks a dispatch comment whose file does not exist yet"
 

@@ -152,11 +152,15 @@ expect 2 "$(hook "gh api repos/o/r/pulls/12 -X PATCH \\
   --input fail-payload.json")" "hook reads past a line continuation"
 expect 2 "$(hook 'out="$(gh api repos/o/r/pulls/12 -X PATCH --input fail-payload.json)"')" "hook reads inside a substitution"
 expect 2 "$(hook "# don't stop
-gh api repos/o/r/pulls/12 -X PATCH --jq '.a | .b' --input fail-payload.json")" "hook skips an apostrophe in a comment"
-expect 2 "$(hook "cat <<'E' > f
+gh api repos/o/r/pulls/12 -X PATCH --jq '.a | .b' --input fail-payload.json; echo it's")" "hook skips an apostrophe in a comment"
+expect 2 "$(hook "cat <<E > f
 it's
 E
-gh api repos/o/r/pulls/12 -X PATCH --input fail-payload.json")" "hook keeps a command with a heredoc whole"
+gh api repos/o/r/pulls/12 -X PATCH --jq '.a | .b' --input fail-payload.json; echo it's")" "hook keeps a command with a heredoc whole"
+expect 2 "$(hook 'gh api repos/o/r/pulls/12 -X PATCH --jq `echo a; echo b` --input fail-payload.json')" "hook keeps a command with a backtick whole"
+expect 2 "$(hook 'gh pr edit 12 --body-file `ls fail-1117-walkthrough.md`')" "hook blocks a body path it cannot read"
+expect 2 "$(hook 'gh api repos/o/r/pulls/12 -X PATCH --input `ls fail-payload.json`')" "hook blocks a payload path it cannot read"
+expect 2 "$(hook 'gh pr edit 12 --body-file pass-filled.md --body-file `ls x`')" "hook blocks a second body path it cannot read"
 expect 0 "$(hook "gh pr edit 12 --body-file pass-filled.md; echo done")" "hook ends an unquoted path at a semicolon"
 expect 0 "$(hook "gh pr create --draft --title t --body 'inline'" "")" "hook passes through an interactive session"
 expect 0 "$(hook "gh pr create --draft --title t --body 'inline'" "birdbrain-reviewer")" "hook passes through an unbound agent"

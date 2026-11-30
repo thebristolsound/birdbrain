@@ -1,0 +1,4 @@
+username,name,url_main,url_user,exists,http_status,response_time_s
+fixture_handle_01,ExampleForum,https://forum.example/,https://forum.example/members/fixture_handle_01,Claimed,200,0.009204443078488111
+fixture_handle_01,ExamplePhotos,https://photos.example/,https://photos.example/u/fixture_handle_01,Claimed,200,0.00708277802914381
+fixture_handle_01,ExampleCode,https://code.example/,https://code.example/fixture_handle_01,Claimed,200,0.010357067920267582

@@ -22,8 +22,13 @@ export interface FoundBrowser {
   chosen: boolean
 }
 
+// Every family but Microsoft Edge, which Birdbrain does not run yet (#2070): its launch needs
+// its own product name, its restart under a compatibility setting and its built-in extensions.
+// `edge` stays in BrowserFamily, since the manifest schema's family list is built from it.
+type LaunchableFamily = Exclude<BrowserFamily, 'edge'>
+
 interface InstallRow {
-  family: Exclude<BrowserFamily, 'chrome-for-testing'>
+  family: Exclude<LaunchableFamily, 'chrome-for-testing'>
   label: string
   path: string
 }
@@ -33,13 +38,12 @@ type DiscoveryPlatform = 'linux' | 'darwin' | 'win32'
 // Each product's browser program itself, never the wrapper script a package puts on PATH: a
 // wrapper can add switches to the list Birdbrain owns. Stable channels only; another channel
 // is an executable the Operator chooses. Sources: playwright-core 1.64.1's channel table for
-// Chrome and Edge, brave-core's installer and branding files for Brave, and Debian's and
-// Fedora's packages and Chromium's install constants for Chromium. Windows rows are relative to
-// the per-user and Program Files folders.
+// Chrome, brave-core's installer and branding files for Brave, and Debian's and Fedora's
+// packages and Chromium's install constants for Chromium. Windows rows are relative to the
+// per-user and Program Files folders.
 export const INSTALL_LOCATIONS: Readonly<Record<DiscoveryPlatform, readonly InstallRow[]>> = {
   linux: [
     { family: 'chrome', label: 'Google Chrome', path: '/opt/google/chrome/chrome' },
-    { family: 'edge', label: 'Microsoft Edge', path: '/opt/microsoft/msedge/msedge' },
     { family: 'brave', label: 'Brave', path: '/opt/brave.com/brave/brave' },
     { family: 'brave', label: 'Brave Origin', path: '/opt/brave.com/brave-origin/brave' },
     { family: 'chromium', label: 'Chromium', path: '/usr/lib/chromium/chromium' },
@@ -50,11 +54,6 @@ export const INSTALL_LOCATIONS: Readonly<Record<DiscoveryPlatform, readonly Inst
       family: 'chrome',
       label: 'Google Chrome',
       path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-    },
-    {
-      family: 'edge',
-      label: 'Microsoft Edge',
-      path: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
     },
     {
       family: 'brave',
@@ -69,7 +68,6 @@ export const INSTALL_LOCATIONS: Readonly<Record<DiscoveryPlatform, readonly Inst
   ],
   win32: [
     { family: 'chrome', label: 'Google Chrome', path: 'Google\\Chrome\\Application\\chrome.exe' },
-    { family: 'edge', label: 'Microsoft Edge', path: 'Microsoft\\Edge\\Application\\msedge.exe' },
     {
       family: 'brave',
       label: 'Brave',
@@ -152,10 +150,7 @@ export function discoverBrowsers(options: DiscoveryOptions = {}): FoundBrowser[]
 
 // File names that name one family. `chrome` and `chrome.exe` do not: Google Chrome, Chromium and
 // Chrome for Testing all use them.
-const FAMILY_BY_FILE_NAME: ReadonlyMap<string, BrowserFamily> = new Map([
-  ['msedge', 'edge'],
-  ['msedge.exe', 'edge'],
-  ['microsoft edge', 'edge'],
+const FAMILY_BY_FILE_NAME: ReadonlyMap<string, LaunchableFamily> = new Map([
   ['brave', 'brave'],
   ['brave.exe', 'brave'],
   ['brave browser', 'brave'],
@@ -168,7 +163,7 @@ const FAMILY_BY_FILE_NAME: ReadonlyMap<string, BrowserFamily> = new Map([
 // The folder a Chrome for Testing archive unpacks to (`chrome-<platform>.zip`).
 const TESTING_FOLDER = /^chrome-(linux64|win32|win64)$/
 
-function familyOfChrome(folders: string[]): BrowserFamily {
+function familyOfChrome(folders: string[]): LaunchableFamily {
   if (folders.some((folder) => TESTING_FOLDER.test(folder))) return 'chrome-for-testing'
   // Google's installers put Chrome in /opt/google/chrome* on Linux and Google\Chrome* on Windows.
   const google = folders.indexOf('google')
@@ -176,16 +171,45 @@ function familyOfChrome(folders: string[]): BrowserFamily {
   return 'chromium'
 }
 
-function familyFromPath(path: string, platform: NodeJS.Platform): BrowserFamily | undefined {
+function pathParts(path: string, platform: NodeJS.Platform) {
   const parts = path.split(platform === 'win32' ? /[\\/]/ : '/').map((part) => part.toLowerCase())
-  const name = parts[parts.length - 1]
-  if (name === 'chrome' || name === 'chrome.exe') return familyOfChrome(parts.slice(0, -1))
+  return { name: parts[parts.length - 1], folders: parts.slice(0, -1) }
+}
+
+function familyFromPath(path: string, platform: NodeJS.Platform): LaunchableFamily | undefined {
+  const { name, folders } = pathParts(path, platform)
+  if (name === 'chrome' || name === 'chrome.exe') return familyOfChrome(folders)
   return FAMILY_BY_FILE_NAME.get(name)
 }
 
+// What reads as Edge: a file named msedge, msedge.exe, microsoft-edge* or Microsoft Edge*, or one
+// in a folder named msedge*, Microsoft Edge*.app, or Edge, Edge Beta, Edge Dev or Edge SxS under
+// Microsoft.
+const EDGE_NAME = /^(msedge(\.exe)?$|microsoft[ -]edge)/
+const EDGE_FOLDER = /^(msedge(-.*)?|microsoft edge.*\.app)$/
+const EDGE_WINDOWS_FOLDER = /^edge( beta| dev| sxs)?$/
+
+function isEdge(path: string, platform: NodeJS.Platform): boolean {
+  const { name, folders } = pathParts(path, platform)
+  return (
+    EDGE_NAME.test(name) ||
+    folders.some(
+      (folder, i) =>
+        EDGE_FOLDER.test(folder) ||
+        (folder === 'microsoft' && EDGE_WINDOWS_FOLDER.test(folders[i + 1] ?? ''))
+    )
+  )
+}
+
+const BROWSERS_IT_RUNS = 'It runs Google Chrome, Brave and Chromium.'
+
 export type ChosenExecutableCheck =
   | { ok: true; browser: FoundBrowser }
-  | { ok: false; code: 'not-executable' | 'script' | 'unrecognized'; message: string }
+  | {
+      ok: false
+      code: 'unsupported' | 'not-executable' | 'script' | 'unrecognized'
+      message: string
+    }
 
 // The executable the Operator chose. Its family comes from the table row it matches, or from its
 // name, since the browser's own answer does not tell the families apart.
@@ -194,6 +218,16 @@ export function checkChosenExecutable(
   options: Omit<DiscoveryOptions, 'env'> = {}
 ): ChosenExecutableCheck {
   const { platform = process.platform, fs = realFs } = options
+  // Read from the path alone, so an Edge program behind a launcher script is named as Edge.
+  if (isEdge(executablePath, platform)) {
+    return {
+      ok: false,
+      code: 'unsupported',
+      message:
+        `${executablePath} is Microsoft Edge, which Birdbrain does not support yet. ` +
+        BROWSERS_IT_RUNS
+    }
+  }
   const start = fs.isExecutableFile(executablePath) ? fs.readStart(executablePath, 2) : null
   if (start === null) {
     return {
@@ -224,8 +258,8 @@ export function checkChosenExecutable(
       ok: false,
       code: 'unrecognized',
       message:
-        `Birdbrain cannot tell which browser ${executablePath} is from its name. It runs ` +
-        'Google Chrome, Microsoft Edge, Brave and Chromium.'
+        `Birdbrain cannot tell which browser ${executablePath} is from its name. ` +
+        BROWSERS_IT_RUNS
     }
   }
   return {
@@ -260,4 +294,16 @@ export function listLaunchableBrowsers(
       ? versions[browser.executablePath]
       : null
   }))
+}
+
+// The refusal Settings shows on load for a saved choice Birdbrain does not support, such as an
+// Edge program chosen before Birdbrain stopped running Edge. Any other refusal of the saved choice
+// only leaves it out of the list, as listLaunchableBrowsers does.
+export function savedChoiceRefusal(
+  chosenPath: string,
+  options: Omit<DiscoveryOptions, 'env'> = {}
+): string | null {
+  if (!chosenPath) return null
+  const check = checkChosenExecutable(chosenPath, options)
+  return !check.ok && check.code === 'unsupported' ? check.message : null
 }

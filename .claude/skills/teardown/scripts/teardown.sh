@@ -226,7 +226,9 @@ if [ "$cmd" = close ]; then
     rec="$(trees | awk -F'\t' -v p="$want" '$1==p')"
     [ -n "$rec" ] || fail "$want is not a registered worktree"
     IFS=$'\t' read -r path head br lock prunable <<<"$rec"
-    [ "$path" != "$main_wt" ] || fail "$path is the main checkout"
+    # An artefact pass keeps the tree, and on the Actions host the implementer's only tree is
+    # the main checkout.
+    [ "$path" != "$main_wt" ] || [ "$artefacts" -eq 1 ] || fail "$path is the main checkout"
     if under "$path" "$t3_root" && [ "$t3" -eq 0 ]; then
       say "refused $path: a t3code thread tree; pass --t3code to close it"; rc=1; continue
     fi

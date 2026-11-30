@@ -26,7 +26,7 @@ in `.preflight/`: `verification.md`, which the implementer's stop hook
 goes when its PR merges, through `merge.sh`. `--merged <sha>` states the merged head instead
 of asking GitHub, which can lag a merge by seconds.
 
-Close refuses the main checkout, the tree your shell stands in, and a tree under
+Close refuses the main checkout (except with `--artefacts`, which removes no tree), the tree your shell stands in, and a tree under
 `~/.t3/worktrees/` unless `--t3code` is passed. It exits 1 on any refusal and prints why.
 
 ## Sweep everything
@@ -81,6 +81,10 @@ git worktree lock ~/worktrees/birdbrain/scratch/<purpose>-<n> \
 When the work is pushed, `teardown.sh close <path>` removes it, detached or not: a clean
 tree your session locked loses nothing. Trees under `/tmp/birdbrain-wt/` from before this
 rule are still swept. t3code and Agent-tool trees keep their own roots and locks.
+
+A new tree has no `node_modules`. Run `scripts/setup-worktree.sh` in it before the first test,
+lint or commit there. Do not link another tree's `node_modules`: the lockfiles can differ, and
+the link makes `git worktree remove` refuse.
 
 ## Tests
 

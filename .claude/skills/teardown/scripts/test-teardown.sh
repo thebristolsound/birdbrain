@@ -107,6 +107,9 @@ check "--older-than demotes fresh trees" 'run sweep --older-than 30 | grep -E "r
 # Close refusals and the artefact pass.
 run close "$m" >/dev/null 2>&1; rc=$?
 check "close refuses the main checkout" '[ "$rc" -eq 1 ]'
+mkdir -p "$m/.preflight"; echo c > "$m/.preflight/check.md"
+run close "$m" --artefacts >/dev/null 2>&1; rc=$?
+check "--artefacts clears the main checkout and keeps it" '[ "$rc" -eq 0 ] && [ ! -e "$m/.preflight/check.md" ] && has_tree "$m" && [ -f "$m/a.txt" ]'
 run close "$fx/t3/birdbrain/t3tree" >/dev/null 2>&1; rc=$?
 check "close refuses a t3code tree without --t3code" '[ "$rc" -eq 1 ] && has_tree "$fx/t3/birdbrain/t3tree"'
 (cd "$fx/trees/merged" && PATH="$fx/bin:$PATH" TEARDOWN_T3_ROOT="$fx/t3" TEARDOWN_TMP_ROOT="$fx/tmp" bash "$td" close) >/dev/null 2>&1; rc=$?

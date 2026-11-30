@@ -1,7 +1,10 @@
+import { createHash } from 'crypto'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { Readable } from 'stream'
 import { ingestMhtmlCapture } from '@main/services/captureLifecycle'
+import { insertCapture } from '@main/services/db/captureRepo'
+import { createCase } from '@main/services/db/caseRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import { addTagToCapture, createTag } from '@main/services/db/tagRepo'
 import { createSelector, matchSelectorsForCapture } from '@main/services/db/selectorRepo'
@@ -10,7 +13,8 @@ import { insertExtractedData } from '@main/services/db/extractedDataRepo'
 import { createWaybackRef } from '@main/services/db/waybackRefRepo'
 import { saveAnnotations } from '@main/services/annotations'
 import { closeDatabase, initDatabase } from '@main/services/db/core'
-import { initStorage } from '@main/services/storage'
+import { ensureCaseDir, initStorage } from '@main/services/storage'
+import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { initSigningKey, resetSigningKey } from '@main/services/signingKey'
@@ -155,4 +159,46 @@ export async function seedMcpUserData(tempDir: string): Promise<McpCase> {
   closeDatabase()
   resetSigningKey()
   return fixture
+}
+
+// A second Case in a data folder `seedMcpUserData` laid out, holding one Capture as a build
+// before X46 left it: its `capture` entry carries no Exhibit Number and the Case has no
+// `renumber` entry, so the inventory marks it unnumbered while no operator name is saved
+// (X47). The folder is reopened for the write and closed again.
+export async function seedCaseAwaitingRenumber(
+  tempDir: string
+): Promise<{ caseId: string; captureId: string }> {
+  await initDatabase(join(tempDir, 'birdbrain.db'))
+  initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+  const { id: caseId } = createCase({ name: 'Awaiting renumber' })
+  const caseDir = ensureCaseDir(caseId)
+  initManifest(caseDir)
+  const captureId = 'pre-x46-capture'
+  const url = 'https://example.com/pre-x46'
+  const timestamp = '2026-04-05T12:30:00.000Z'
+  const hash = createHash('sha256').update(captureId).digest('hex')
+  const { index } = appendManifestEntry(caseDir, {
+    type: 'capture',
+    captureId,
+    caseId,
+    url,
+    timestamp,
+    contentHash: hash,
+    sizeBytes: 1,
+    operatorId: 'op',
+    operatorName: 'Test Operator',
+    toolVersion: '0.1.0'
+  })
+  insertCapture({
+    id: captureId,
+    caseId,
+    url,
+    title: 'Pre-X46',
+    hash,
+    timestamp,
+    manifestIndex: index
+  })
+  closeDatabase()
+  resetSigningKey()
+  return { caseId, captureId }
 }

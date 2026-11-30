@@ -7,6 +7,7 @@ import { defaultCaptureStore } from '@main/services/captureStore'
 import { getCase } from '@main/services/db/caseRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import { getCaseInventory, getManifestSnapshot, verifyExhibit } from '@main/services/exhibits'
+import { readOperatorName } from '../config'
 import {
   MAX_IMAGE_BYTES,
   READ_ONLY,
@@ -26,7 +27,7 @@ const IMAGE_TYPES: Record<string, string> = {
 }
 const TEXT_TYPES = new Set(['.txt', '.md', '.csv', '.json', '.html', '.htm', '.xml', '.eml'])
 
-export function registerCustodyTools(server: McpServer): void {
+export function registerCustodyTools(server: McpServer, userDataPath: string): void {
   server.registerTool(
     'list_exhibits',
     {
@@ -37,7 +38,8 @@ export function registerCustodyTools(server: McpServer): void {
       inputSchema: z.object({ caseId: z.string() }),
       annotations: READ_ONLY
     },
-    ({ caseId }) => json(getCaseInventory(caseId))
+    ({ caseId }) =>
+      json(getCaseInventory(caseId, defaultCaptureStore, readOperatorName(userDataPath)))
   )
 
   server.registerTool(

@@ -11,7 +11,7 @@ import { startReadOnly } from './session'
 try {
   const config = resolveConfig(process.argv.slice(2), process.env)
   startReadOnly(config)
-  serveStdio(() => createBirdbrainServer(resolveToolVersion(), config.dbPath), {
+  serveStdio(() => createBirdbrainServer(resolveToolVersion(), config), {
     onerror: (err) => console.error('birdbrain-mcp:', err)
   })
 } catch (err) {

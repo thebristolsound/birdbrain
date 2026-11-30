@@ -191,6 +191,7 @@ export const IPC_CHANNELS = {
   // Operator's pick never arrives as a path from the renderer.
   LAUNCHED_BROWSER_LIST: 'launchedBrowser:list',
   LAUNCHED_BROWSER_CHOOSE_EXECUTABLE: 'launchedBrowser:chooseExecutable',
+  LAUNCHED_BROWSER_CHOSEN_REFUSAL: 'launchedBrowser:chosenRefusal',
   LAUNCHED_BROWSER_STATUS: 'launchedBrowser:status',
   LAUNCHED_BROWSER_LAUNCH: 'launchedBrowser:launch',
   LAUNCHED_BROWSER_CANCEL_LAUNCH: 'launchedBrowser:cancelLaunch',
@@ -1270,6 +1271,9 @@ export interface IpcInvokeContract {
   'launchedBrowser:list': { args: []; result: LaunchedBrowserOption[] }
   // null when the Operator cancelled the file dialog.
   'launchedBrowser:chooseExecutable': { args: []; result: LaunchedBrowserOption | null }
+  // Why the executable saved in Settings is not listed, when it is a browser Birdbrain does not
+  // support; null otherwise.
+  'launchedBrowser:chosenRefusal': { args: []; result: string | null }
   'launchedBrowser:status': { args: []; result: LaunchedBrowserStatus }
   'launchedBrowser:launch': { args: [executablePath: string]; result: LaunchedBrowserStatus }
   // Stops a launch that is still starting; the launch then fails as BROWSER_LAUNCH_CANCELLED.

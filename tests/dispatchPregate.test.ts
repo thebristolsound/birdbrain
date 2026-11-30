@@ -438,7 +438,7 @@ const woken = (at = LABEL_AFTER_PARK) =>
 describe.skipIf(!HAS_JQ)('pregate.sh on a PR parked for the maintainer', () => {
   it.each([
     ['the pipeline', PIPELINE, 'User'],
-    ['a review bot', 'coderabbitai[bot]', 'Bot'],
+    ['a review bot', 'chatgpt-codex-connector[bot]', 'Bot'],
     ['another collaborator', COLLABORATOR, 'User'],
     ['the maintainer', MAINTAINER, 'User']
   ] as const)('stays parked when %s comments after the label', (_, login, type) => {
@@ -855,7 +855,6 @@ type Surface = 'comments' | 'reviewComments' | 'reviews'
 
 // Each bot where it posts: REST shows the Copilot reviewer's inline comments as `Copilot`.
 const REVIEW_BOTS: [string, Surface][] = [
-  ['coderabbitai[bot]', 'comments'],
   ['chatgpt-codex-connector[bot]', 'reviews'],
   ['Copilot', 'reviewComments'],
   ['copilot-pull-request-reviewer[bot]', 'reviews']
@@ -983,7 +982,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
         labels: UNPARKED,
         state: 'success',
         body: marker(read),
-        comments: [{ login: 'coderabbitai[bot]', at: during, type: 'Bot' }]
+        comments: [{ login: 'chatgpt-codex-connector[bot]', at: during, type: 'Bot' }]
       })
     )
     expect(result.outputs).toEqual({
@@ -998,7 +997,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
         labels: UNPARKED,
         state: 'success',
         comments: [
-          { login: 'coderabbitai[bot]', at: AFTER_HEAD, type: 'Bot' },
+          { login: 'chatgpt-codex-connector[bot]', at: AFTER_HEAD, type: 'Bot' },
           { login: PIPELINE, at: ANSWERED }
         ]
       })
@@ -1012,7 +1011,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
         labels: UNPARKED,
         state: 'success',
         body: `## Review findings  \n\n<!-- review findings answered through ${ANSWERED} -->\n`,
-        ...botActivity('coderabbitai[bot]', 'comments')
+        ...botActivity('chatgpt-codex-connector[bot]', 'comments')
       })
     )
     expect(result.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
@@ -1025,7 +1024,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
         labels: UNPARKED,
         state: 'success',
         body: `${marker(ANSWERED)}\n## Proof\n\n<!-- review findings answered through ${quoted} -->\n`,
-        comments: [{ login: 'coderabbitai[bot]', at: LATER, type: 'Bot' }]
+        comments: [{ login: 'chatgpt-codex-connector[bot]', at: LATER, type: 'Bot' }]
       })
     )
     expect(result.outputs).toEqual({
@@ -1040,7 +1039,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
         labels: UNPARKED,
         state: 'success',
         body: marker('2099-01-01T00:00:00Z'),
-        ...botActivity('coderabbitai[bot]', 'comments')
+        ...botActivity('chatgpt-codex-connector[bot]', 'comments')
       })
     )
     expect(result.outputs).toEqual({ run: 'true', reason: RAN })
@@ -1074,6 +1073,19 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
       fixtures({ labels: UNPARKED, statuses, body: marker(ANSWERED), comments: [] })
     )
     expect(result.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+  })
+
+  // CodeRabbit left the trust list on 2026-11-27 (#1112), so its comment starts no cycle.
+  it('does not run for a review bot that left the trust list', () => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        ...botActivity('coderabbitai[bot]', 'comments')
+      })
+    )
+    expect(result.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+    expect(result.summary).toContain(`not counted: coderabbitai[bot] at ${AFTER_HEAD}`)
   })
 
   it.each(REVIEW_BOTS)(

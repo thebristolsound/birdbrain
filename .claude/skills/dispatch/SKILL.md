@@ -118,9 +118,9 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
   his spend rulings (#1310) decide whose comments, labels and pushes this routine acts on:
   - **Comments and reviews on a PR:** the maintainer (the repository owner), the machine
     account, and, on a PR the machine account opened, the named review bots
-    `coderabbitai[bot]`, `chatgpt-codex-connector[bot]`, `Copilot` and
-    `copilot-pull-request-reviewer[bot]`. `.github/scripts/dispatch/pregate.sh` holds the same
-    list, and `.github/workflows/claude.yml` a third copy under GraphQL names; change all three.
+    `chatgpt-codex-connector[bot]`, `Copilot` and `copilot-pull-request-reviewer[bot]`.
+    `.github/scripts/dispatch/pregate.sh` holds the same list, and
+    `.github/workflows/claude.yml` a third copy under GraphQL names; change all three.
   - **Comments on an issue:** the maintainer and the machine account. Only their comments raise
     or answer a question (section 3), and only theirs hold, release or withdraw a claim
     (sections 1 to 3).
@@ -233,8 +233,8 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
   kinds (cycle claim and release, pre-pass verdict, review reply, give-up, anything else),
   their line caps, and the rule that a comment names only what you did and saw. Every kind
   has two layers: a plain-language top layer with no paths, commit ids, code spans or
-  repository terms, and the detail collapsed in `<details>` blocks, the way CodeRabbit nests
-  its review. Write the comment to a file, run
+  repository terms, and the detail collapsed in `<details>` blocks. Write the comment to a
+  file, run
   `.claude/skills/post-comment/scripts/check.sh <file>`, then post it with `--body-file` or
   `--input`; never `--body`. The same skill's template is the one the reviewer's verdict and
   the implementer's replies are written against.
@@ -358,7 +358,7 @@ comments. Classify:
   pre-gate starts the next cycle only for activity, or a `review/fleet` failure, newer than that
   time. Feedback the round read is not started again; feedback posted while it ran is, and so
   is a review bot's reaction to the round's own thread replies, which arrives after the time
-  ("Do not re-trigger CodeRabbit with a reply storm", below). Run that skill's `scripts/check.sh` on the body
+  ("Do not re-trigger a review bot with a reply storm", below). Run that skill's `scripts/check.sh` on the body
   file and write it with the REST body write. A body edit starts no review fleet round.
   Then run the reviewer pre-pass (section 4).
 (Closed and merged PRs never reach this section — an open-PR query cannot return them; their
@@ -381,7 +381,7 @@ either: GitHub serialises the merge, a second merge call against an already-merg
 rather than repeating it, and neither a reviewer nor an implementer is spawned.
 
 **The claim lives on the linked issue, not on the PR.** Two reasons, both load-bearing. A comment
-on the PR lands in the timeline a human reads and can wake CodeRabbit, which is what section 4's
+on the PR lands in the timeline a human reads and can wake a review bot, which is what section 4's
 reply storm rule exists to prevent. And a commit status is not an option at all: a status binds to
 a sha, and the claimed cycle's central act is a push that moves the sha, so the claim would
 evaporate in exactly the post-push, pre-verdict window where the race bites hardest.
@@ -818,9 +818,8 @@ Three rules that matter more than the mechanics:
   minutes because nothing indicated whether more was coming.
 - **`pending` means work is genuinely in flight.** Do not post it speculatively and do not
   leave it up after you stop.
-- **The pre-pass is the only draft-phase reporter (ADR-0025).** CodeRabbit reviews once the PR
-  is marked ready, which the approve verdict below does, so it reports after you and to the
-  human. Do not wait for it, do not count it, and put no reporter tally on the verdict line.
+- **The pre-pass is the only draft-phase reporter (ADR-0025).** Put no reporter tally on the
+  verdict line.
 
 `.github/workflows/pre-pass-gate.yml` seeds the status so non-agent PRs pass automatically and
 agent PRs start `pending`. It never overwrites a verdict you posted.
@@ -962,13 +961,13 @@ If it errors, times out or returns no report, post the reviewer's verdict alone,
 `Test pass: not run` line inside the collapsed block naming what happened, and name it in the
 section 5 report. A missing test pass does not hold the verdict.
 
-### Do not re-trigger CodeRabbit with a reply storm
+### Do not re-trigger a review bot with a reply storm
 
-Post the implementer's inline replies **after** the pre-pass report, in one batch, and expect
-CodeRabbit to react to them. On #423 six inline replies at 23:57:33–38 produced seven
-CodeRabbit reviews in the following 34 seconds — reacting to the replies, not to code — and
-some became findings the next round had to disposition. That PR also tripped CodeRabbit's
-"Review rate limited". Batching costs nothing and keeps the next round's surface honest.
+Post the implementer's inline replies **after** the pre-pass report, in one batch. A review bot
+can react to replies as it does to code. On #423 six inline replies at 23:57:33–38 produced
+seven reviews in the following 34 seconds from CodeRabbit, a bot since removed from this
+repository, and some became findings the next round had to disposition. Batching costs nothing
+and keeps the next round's surface honest.
 
 ### Watch the latency curve
 
@@ -1017,7 +1016,7 @@ round, both or neither.
 
 - **approve for human review** → mark the PR ready for review via the write path
   (`agh pr ready <n>`), evidence-affecting or not (ADR-0025). Ready means a human should now
-  look, and it is what wakes CodeRabbit. Then add the verdict's non-blocking findings to the
+  look. Then add the verdict's non-blocking findings to the
   description's `## Review findings` section as rows, sorted by the table in
   `.claude/skills/ship-unit/SKILL.md`, "Sorting a finding", with the REST body write; an
   approving verdict starts no fix round, so none of them is taken. Leave the answered-through

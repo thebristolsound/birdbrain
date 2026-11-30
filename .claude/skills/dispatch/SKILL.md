@@ -308,10 +308,12 @@ comments. Classify:
 
 - **Mergeable without a human** — see section 2a. Merge it, release the slot, and carry on to the
   next PR.
-- **Awaiting review** — no actionable feedback newer than the head commit, and section 2a does not
-  apply. Report "#N awaiting human review" and move to the next PR. Do not nudge, rebase, or
-  re-run anything. Never the class of a PR the maintainer has just woken, which is owed a
-  write ("Park a PR for the maintainer").
+- **Awaiting review** — no actionable feedback newer than the cutoff "Feedback to address" gives
+  (the description's answered-through line, or the head commit when it has none), and section 2a
+  does not apply. Feedback newer than that line is never this class, even when a later push
+  made it older than the head: no round read it. Report "#N awaiting human review" and move to
+  the next PR. Do not nudge, rebase, or re-run anything. Never the class of a PR the maintainer
+  has just woken, which is owed a write ("Park a PR for the maintainer").
 - **Feedback to address** — review threads or PR comments newer than the description's
   answered-through line (below), or than the head commit when it has none (on a PR the
   maintainer has just woken, newer than the pipeline's last comment), from a

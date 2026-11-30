@@ -2161,6 +2161,30 @@ describe.skipIf(!HAS_JQ)('pregate.sh spend cap', () => {
   )
 })
 
+// The pre-gate starts a cycle for activity newer than the answered-through time though a later
+// push made it older than the head ("runs for feedback posted while a fix round ran", above). A
+// skill class that measured from the head alone would call that PR waiting and write nothing,
+// so the same activity would start a cycle on every fire.
+describe('the dispatch skill sorts an open PR by the cutoff the pre-gate uses', () => {
+  const SKILL = resolve(__dirname, '..', '.claude', 'skills', 'dispatch', 'SKILL.md')
+  const occupied =
+    readFileSync(SKILL, 'utf8')
+      .split(/^## /m)
+      .find((section) => section.startsWith('2. Occupied slot')) ?? ''
+  const classOf = (name: string) =>
+    (occupied.split(/^- \*\*/m).find((entry) => entry.startsWith(`${name}**`)) ?? '').replace(
+      /\s+/g,
+      ' '
+    )
+
+  it.each(['Awaiting review', 'Feedback to address'])(
+    'measures "%s" from the answered-through line',
+    (name) => {
+      expect(classOf(name)).toContain("the description's answered-through line")
+    }
+  )
+})
+
 // The spend cap binds every way dispatch.yml reaches Claude only while the pre-gate runs in the
 // same job before every step that reads the Claude credential, each such step waits on its
 // answer, and the step the cap counts is the first of them.

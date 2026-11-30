@@ -10,4 +10,4 @@ merge leaves the notes to be read again. `notes.mjs` reads the marker; keep its 
 
 | Curated | Notes through | Pull request | Fixed | Left open |
 | :-- | :-- | :-- | :-- | :-- |
-| 2026-11-03 | 2026-11-04T05:44:04Z, when issue 2057 was written | 2058 | Nine themes in issue 2057 | Single occurrences listed in issue 2057 |
+| 2026-11-03 | 2026-11-04T05:44:04Z | 2058 | Nine themes in issue 2057 | Single occurrences listed in issue 2057 |

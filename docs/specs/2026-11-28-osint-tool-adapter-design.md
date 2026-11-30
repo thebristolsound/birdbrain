@@ -400,32 +400,47 @@ These limits apply:
   A signed entry with a missing database row remains a prior reading. If its output bytes
   match its signed hash, the recorder restores the row against that entry without appending
   another. Missing or changed output refuses recovery and preserves the entry and bytes.
-  Every row-recovery path requires the Derivation signer to be the verified parent entry's
-  author, following `planDerivation()` in `receivedEvidence.ts`. Another member's signature
-  cannot authorize a restored row, even when the file hash matches. Recovery never promotes
-  such an entry into an accepted reading.
-- **Export recovers missing rows automatically.** Before `generateReport()` in
-  `src/main/services/export.ts` collects Derived Files for included Exhibits, it must await
-  unsigned recovery of their signed tool-report readings. Under `withManifestSlot()`, the
-  recorder resolves verified entries and output paths, checks existing bytes against their
-  signed hashes, and restores missing Derived File rows. It never re-parses a report, signs
-  another reading, or requires a separate **Read as tool report** action. This applies to
-  Evidence Packages and Working Copies through that export entry point. Unrelated excluded
-  Exhibits do not affect a selected export. If the chain is invalid, the output is missing
-  or altered, the signer differs from the parent's author, or a path is ambiguous, recovery
-  reports the cause and restores no row for that reading. It must not substitute bytes or
-  report recovery as successful. Export continues through its existing integrity-failure
-  reporting, including for Cases with no tool reports; this design adds no export refusal.
-  The package retains the original chain and the existing verifier reports its defects.
-- **Export holds the slot through its snapshots.** `generateReport()` acquires the same
-  `withManifestSlot()` before recovery and retains it through Derived File collection,
-  awaited preparation, and the existing local and Shared Case Manifest snapshots. It releases
-  the slot only after those snapshots are captured. Recovery uses that held slot without
-  acquiring it again. A new tool-report reading therefore
-  finishes before recovery starts or waits until after the snapshots; it cannot appear only
-  in the exported chain. Report and package assembly use those captured snapshots and rows.
-  This serializes the new recorder and cleanup paths; it does not claim to serialize existing
-  staging or thumbnail writers that use other queues.
+  Recovery binds the parent and Derivation to the same verified owning chain and its import
+  lineage, not necessarily the same historical signing key. The owning chain is the local
+  Case chain for a local or Case Archive-imported Exhibit, or the received member chain for
+  a shared Exhibit. Resolve that ownership from verified entries and import mappings.
+  `planDerivation()` in `receivedEvidence.ts` supplies the received-member precedent, not a
+  universal comparison of entry signers. If X's parent was imported into Y's local Case,
+  Y may sign and recover its own later reading; a carried X reading also remains recoverable.
+  The naming tuple still uses X's original parent signer. That naming identity does not
+  decide recording authority. A B-chain Derivation of A's received Exhibit fails ownership
+  binding even with matching bytes. Missing or ambiguous ownership refuses recovery.
+- **Export uses captured chains and rows.** `generateReport()` in
+  `src/main/services/export.ts` completes capture/Exhibit verification and screenshot burn-in
+  outside the Manifest slot. It then takes `withManifestSlot()` only for a synchronous capture
+  of the local and Shared Case Manifest snapshots, import mappings, and Derived File rows.
+  No file hashing, recovery, awaited operation, or screenshot work runs in that capture.
+  Rows and snapshots are read with no event-loop yield between them. The slot also serves
+  capture ingest, deletion, duplication and Trusted Time stamps, so keeping it through the
+  earlier preparation would pause those operations for the whole export. It must not do so.
+  Sharing sync and staging do not take this slot; thumbnail backfill has its own queue.
+- **Export recovers readings against that captured state.** Before deciding package contents,
+  it must await unsigned recovery of included parents' readings from the captured chains.
+  Each recovery uses the recorder's normal slot for its checked file and row work, not for
+  the earlier export preparation. It validates owning-chain bindings, paths and output hashes,
+  restores valid missing rows, and returns the rows and verification results for this export's
+  captured entries. New report rows or entries that arrive later, locally or through sync,
+  cannot enter that export's report-reading set. Assembly and tool-report verification use
+  the captured chains and those returned results, never a later live-chain read or an
+  unfiltered second row listing. Other Derived Files retain their existing export path.
+  Recovery never re-parses a report, signs another reading, or requires a separate read action.
+  It covers Evidence Packages and Working Copies; excluded parents do not enter its set.
+  Invalid chains, missing/altered output, an ownership mismatch, or an ambiguous mapping
+  restore no row for that reading and report the cause. No substituted bytes or successful
+  recovery is reported. Export then follows its existing form-specific policy. In
+  `decidePackageContents()` an Evidence Package refuses an unreadable anchored file with an
+  existing row; Working Copy may omit it and report the failure. A missing row is not replaced
+  with a fabricated row to force that refusal. An invalid chain adds no blanket refusal.
+  This preserves existing refusal and failure reporting, rather than promising every failed
+  recovery produces a package. Any package written retains its captured chain for verification.
+  A snapshot taken while sync has received an entry but not its file can still report a
+  missing output. That is incomplete received evidence at the captured state, not permission
+  to import a later chain into the export or to mark the reading valid.
 - **Orphan cleanup preserves signed outputs without database rows.** The second pull request
   changes `findOrphans()` and `cleanOrphans()` in `src/main/services/db/dbAdmin.ts`.
   Discovery must protect resolved in-Case output paths named by verified Derivation entries,
@@ -621,8 +636,8 @@ get past it.
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
 | A reading is anchored once | Chain and database checks run inside `withManifestSlot()`, and recovery reuses a signed entry | Sequential and concurrent reads, and a signed entry with a lost database row, each leave one entry |
 | A new signed reading follows its platform persistence sequence | POSIX synchronizes the file and directory; Windows synchronizes the final file without a directory operation | Cut-point and reordered-operation checks fail when append precedes the required persistence; real Linux, macOS and Windows checks must anchor before the second step merges |
-| A missing row does not silently omit a valid signed reading from export | Export awaits unsigned recovery with verified bytes and matching parent/Derivation authors | Kill after append and before insert, restart, then export directly; recovery restores the row without signing. Unrecoverable readings restore no row and retain existing export integrity-failure reporting |
-| A concurrent tool-report reading cannot enter only the exported chain | Export holds the recorder's Manifest slot from recovery through row collection and Manifest snapshots | Pause an export after collecting rows, request a v2 reading, then resume. The export verifies without v2, which anchors only after the snapshot |
+| A missing row does not silently omit a valid signed reading from export | Export recovers verified bytes bound to the parent's owning chain, including valid post-import readings | Kill after append and before insert, restart, then export directly; recovery restores the row without signing. Failures retain existing form-specific refusal and reporting |
+| Export does not mix report-reading states from different times | Report-reading recovery, verification and selection use one captured set of chains and rows | Complete local and received readings before capture travel together; readings after capture stay out of both sets. Incomplete sync retains missing-evidence reporting |
 | Orphan cleanup preserves a signed reading's output | Discovery and deletion protect verified output paths even without a row; deletion rechecks under the recorder's slot | A post-append crash leaves a signed output with no row; discovery excludes it and an edited or stale cleanup report cannot delete it; recovery and export still succeed |
 | A failed reading preserves another commit's entry | Output I/O precedes append, and the append callback inserts the row synchronously | The callback returns no Promise on success and throws synchronously on insert failure; an asynchronous replacement fails the check |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
@@ -642,9 +657,12 @@ need the maintainer's approving review.
   decide what the Data screen says about anchoring.
   In the second pull request, `src/main/services/db/dbAdmin.ts` protects signed Derivation
   outputs during orphan discovery and cleanup, including outputs whose database row is missing.
-  `src/main/services/export.ts` awaits author-checked missing-row recovery and holds the
-  recorder's slot through row collection and Manifest snapshots. Unrecoverable readings
-  retain existing export integrity-failure reporting; they do not introduce export refusals.
+  `src/main/services/export.ts` captures chains and rows synchronously after heavy preparation,
+  then recovers and verifies tool-report outputs against that captured state. It must not hold
+  the shared Manifest slot across all Capture verification or screenshot burn-in, which would
+  stall capture ingest, deletion, duplication and Trusted Time stamps. Per-reading recovery
+  can still delay other slot users while it checks that output. Unrecoverable readings retain
+  the existing form-specific refusal and failure-reporting policies.
 - **Files that join the blocking list.** The package and the recorder decide the bytes a
   `derivation` entry anchors, so the
   [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md) lists
@@ -730,6 +748,12 @@ the machine.
   Pin these literal expected records rather than deriving their addresses with the adapter's
   mapping. Every row below has `identifier: 'fixture_handle_01'`. In particular, substituting
   any site's `url_main` for `url_user` must fail the test.
+  Mutate copies of the Maigret fixture so `url_probe`, `status.url`, `status.site_name`,
+  `status.username`, and `site.usernameClaimed` each contain distinct decoy values while
+  the mapped fields remain unchanged. Expected records must still use `sitename`, `url_user`,
+  and `username`. Requiring one field but reading a decoy must fail the check. In Sherlock,
+  use a Claimed row with `http_status` 404 and an Available row with `http_status` 200;
+  keep only the Claimed row. Stored genuine fixture bytes remain unchanged.
 
   | Adapter fixture | `site` | `address` | `line` |
   | --- | --- | --- | --- |
@@ -760,6 +784,10 @@ the machine.
   statuses return success with the Sherlock adapter and zero records. The result survives
   encoding and decoding, previews without a Capture action, and commits one Derived File
   and one Derivation with count zero. A zero-byte Maigret input remains `empty-file`.
+  Pin all five Sherlock statuses separately: `Claimed` succeeds with one record; `Available`,
+  `Unknown`, `Illegal`, and `WAF` each succeed with zero. Repeat with all five in one file and
+  require one kept record. Lowercase `claimed` and mixed-case `Waf` each refuse as
+  `invalid-record` on their physical source line, with no partial records.
 - **Ambiguity.** Two test adapters have distinct ids and each returns records when supplied
   alone to `readToolReport()`. Supplying both returns `kind: 'ambiguous-format'` and no
   records. This asserts the ambiguity branch rather than an unrelated refusal.
@@ -858,17 +886,31 @@ the machine.
   its row is inserted. Restart and export an Evidence Package directly through `generateReport()`
   without requesting a reading. The row is restored from the existing signed entry and
   matching output, the entry count is unchanged, and the normal verifier passes. Repeat for
-  Working Copy and an imported path mapping. Missing/changed outputs, an invalid chain,
-  an author mismatch, and ambiguous mappings restore no row and report recovery failure;
-  export still produces the existing integrity-failure report rather than refusing. Include
-  an invalid-chain Case with no tool reports. An excluded parent does not affect a selected
-  export. Recovery does not require an installed parser for the old adapter version.
-- **Export while recording.** Pause a full export after Derived File collection and before
-  its Manifest snapshots. Request a corrected adapter reading on an included Exhibit and
-  assert that it waits for the export's slot. Resume export: its captured chain and contents
-  omit the later reading and the normal verifier passes. The reading then completes once.
-  Reverse the order so recording holds the slot first; export waits, then includes the entry,
-  file, and row. Repeat for Working Copy. Removing the export's slot must fail this check.
+  an imported path mapping. Working Copy must carry the restored output and its existing
+  unverifiable marking. Missing/changed outputs, invalid chains, ownership mismatches and
+  ambiguous mappings restore no row and report recovery failure. An existing anchored row
+  with missing bytes still refuses Evidence Package export under the current contents policy;
+  Working Copy reports the omitted file. An invalid-chain Case with no tool reports adds no
+  new refusal. An excluded parent does not affect a selected export. Recovery requires no
+  installed parser for the old adapter version.
+- **Imported-parent recovery.** Import X's report into Y through a Case Archive, with no
+  prior reading. Y signs a reading, then is killed before row insertion. Both retry and
+  direct export must restore Y's reading without appending, despite the different historical
+  parent signer X. Repeat for an X-signed reading carried by the import, and for an imported
+  Case later shared with a third member. A missing or ambiguous owning-chain binding refuses.
+- **Export while recording or syncing.** Pause during capture verification or screenshot
+  burn-in. Capture ingest, deletion, duplication, a Trusted Time append and a report reading
+  must not wait on an export-held slot. Finish a reading before the synchronous capture:
+  its entry, row and file must travel together. Then pause after the captured chains/rows
+  and complete a corrected local reading. It must finish without waiting for export assembly,
+  remain absent from both that export's chain and report-reading set, and appear in the next
+  export. Repeat with an author's reading received through sync, once during preparation,
+  once after capture, and once during asynchronous recovery of another captured reading.
+  No later live snapshot or row list may pull it into the first export. Evidence Packages
+  pass the normal verifier; Working Copies retain their marking and matching contents.
+  Also capture after a received entry but before its output arrives. Recovery reports the
+  missing file and adds no row unless matching bytes become available; the existing export
+  policy governs. It must never count that incomplete reading as verified.
 - **Orphan cleanup and recovery.** Seed a valid signed reading and its file without a
   `derived_files` row, as after a kill between append and insert. `findOrphans()` must not list
   that file. Pass it to `cleanOrphans()` anyway in an edited or stale report; the bytes remain.
@@ -936,8 +978,9 @@ the machine.
   refuses, B appends no entry, and B creates no Derived File. Sync B back to A and export an
   Evidence Package on A. It passes the existing verifier. This exercises the author's
   export. Separately inject a B-signed tool-report Derivation of A's Exhibit and matching
-  output, with no row, as the defective-recorder case. Recovery on A must reject the author
-  mismatch and restore no row; export must expose the defect through its existing verifier.
+  output, with no row, as the defective-recorder case. Recovery on A must reject the
+  owning-chain mismatch and restore no row; any written package must expose the defect
+  through its existing verifier.
   Assert B's original refusal, zero entries, and zero Derived Files independently, so recovery
   cannot hide a recorder that wrongly accepts another member's report.
 - **Verification.** Export the Case containing the new readings through the normal export
@@ -1227,12 +1270,17 @@ the maintainer separately approved these technical requirements:
   persistence-before-signing requirement without claiming physical power-loss proof.
 - The second step edits Database Admin orphan cleanup and export orchestration. Cleanup
   protects signed paths; export automatically restores missing rows from verified entries
-  and matching output bytes only when the Derivation and parent authors match. Export holds
-  the recorder's slot through row collection and Manifest snapshots. Failed recovery restores
-  no row and preserves existing export integrity-failure reporting, with no new refusal.
+  and matching output bytes only when parent and Derivation bind to the same verified owning
+  chain and import lineage. A historical parent signer remains the naming identity, not the
+  authority check. Export captures chains and rows without yielding after heavy preparation,
+  then recovers only readings in that state. It does not lock out capture ingest, deletion,
+  duplication or Trusted Time stamps for the whole preparation. Per-reading recovery still
+  shares their slot. Failed recovery preserves existing form-specific refusals and reporting.
   Rollback and the 60-day removal retain both guards and their path resolution for existing
   readings.
 - The 32 MB byte limit is 33,554,432 bytes, following the repository's file-size convention.
   The 25,000 limit counts kept records. Literal boundary checks pin both interpretations.
 - Maigret requires nested `status.status` to equal `Claimed` on every recognized line;
   unexpected statuses refuse the whole report rather than becoming reported accounts.
+  Decoy-field checks distinguish the mapped fields. Sherlock checks pin every known status
+  and make its keep rule independent of HTTP response codes.

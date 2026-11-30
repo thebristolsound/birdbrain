@@ -101,11 +101,15 @@ global network functions. Code review rejects computed global access, dynamic co
 and other parsing side effects. This guidance is separate from the accepted rulings above
 and remains open to the maintainer's veto.
 
-Unsigned row recovery must preserve ruling 7's author check: the Derivation signer must
-match the verified parent entry's author. Matching output bytes alone cannot restore another
-member's rejected reading. Export holds the recorder's slot through row collection and
-Manifest snapshots. A recovery failure restores no row and retains export's existing
-integrity-failure reporting; it does not add an export refusal.
+Unsigned row recovery must preserve ruling 7's owning-chain boundary. Parent and Derivation
+must bind to the same verified owning chain and import lineage. A local Case Archive import
+allows this installation to sign and recover a reading of a historical parent's entry.
+The original signer remains the output-name identity, not the authority check. Matching
+bytes cannot restore another member's rejected reading across that ownership boundary.
+Export captures chains and rows synchronously after heavy preparation, then recovers only
+that captured set. It must not hold the shared write slot through all Capture verification
+or screenshot burn-in. Recovery failures retain existing form-specific refusals and failure
+reporting; an Evidence Package can still refuse an unreadable anchored file.
 
 ## Considered options
 

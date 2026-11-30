@@ -34,7 +34,8 @@ them, and a curation that waits for the maintainer to start it leaves them in pl
    everything under `.github/`, the merge skill, the scripts of `post-pr-body` (the label merge runs
    them), the label guard, the settings file, `src/`, ADRs, and the skill itself. A theme outside
    the scope is reported and left open.
-5. **The limits are counts.** One run a week, one open curation pull request at a time, no
+5. **The limits are counts.** One run a week, one open curation pull request of the
+   maintainer account in this repository at a time, no
    subagent, and one fix round. A run that finds a curation pull request open changes nothing,
    and a fix the maintainer declined by closing one is not drafted again.
    ADR-0029 says an exhausted budget must not give the same task a fresh allocation on the next

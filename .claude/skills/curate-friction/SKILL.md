@@ -26,12 +26,16 @@ git show origin/main:.claude/skills/curate-friction/scripts/run-lock.mjs > <scra
 
 Any exit but 0 ends the run: report the output and stop. Exit 1 from the script means an earlier run
 did not finish. Do not delete its file. Every run that took the lock and reaches its report, an early
-end included, runs `node <scratch file>.mjs finish` just before the report. Then read the open pull requests:
+end included, runs `node <scratch file>.mjs finish` just before the report. Then read the curation pull requests:
 
 ```shell
 gh api --paginate 'repos/thebristolsound/birdbrain/pulls?state=all&per_page=100' --jq '.[]
+  | select(.user.login == "thebristolsound" and .head.repo.full_name == .base.repo.full_name)
   | select(.head.ref | startswith("friction/")) | {number, state, merged_at, url: .html_url}'
 ```
+
+The filter keeps branches of this repository that the maintainer's account opened, so a pull request
+from a fork is never one of them.
 
 - A command that fails ends the run: report its output.
 - An open one ends the run: report its link and state, and change nothing on it. The notes stay for
@@ -104,7 +108,8 @@ Follow steps 4 and 5 of `.claude/skills/ship-unit/SKILL.md` and none after them:
 `pnpm preflight` that passes, a description in the `post-pr-body` shape, non-draft, labelled
 `agent-authored`. A finding its table would file as an issue goes in your report. When preflight
 fails, open nothing: commit, push nothing, and report the failure. Each theme is a row in Changes with
-links to at most two of the comments that report it, 30 links in all. Do not name the tracking issue
+links to at most two of the comments that report it, 30 links in all, leaving out a comment that
+holds an issue, pull request or comment link of its own. Do not name the tracking issue
 by number or link: the review fleet loads every comment on an issue a description names, and fails
 past 200.
 

@@ -7,11 +7,13 @@
 import { execFileSync } from 'child_process'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
+import { parseLayers } from '../../post-pr-body/scripts/layers.mjs'
 
 const REPO = 'thebristolsound/birdbrain'
 const ISSUE = 1822
 const AUTHOR = 'birdbrain-agent'
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
+const HEADER = '| # | from | kind | anchor | cost | fix |'
 const KINDS = ['friction', 're-derived', 'confusing']
 
 const fail = (message) => {
@@ -60,7 +62,8 @@ if (comments.length === 0) fail('the tracking issue returned no comments')
 const cells = (line) =>
   line
     .trim()
-    .replace(/^\||\|$/g, '')
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '')
     .split(/(?<!\\)\|/)
     .map((cell) => cell.trim().replaceAll('\\|', '|'))
 
@@ -76,9 +79,16 @@ for (const { user, created_at: at, body, html_url: url } of comments) {
     skipped.push({ url, author: user?.login ?? null })
     continue
   }
+  // Rows and sentences are the ones the comment linter counts, so a comment it passed reads here:
+  // numbered lines outside every block, and the table under the header in the notes block.
   const lines = body.split(/\r?\n/)
-  const rows = lines.filter((line) => /^\s*\| *`?\d+`? *\|/.test(line)).map(cells)
-  const sentences = lines.filter((line) => /^\d+\. /.test(line))
+  const { blocks, visible } = parseLayers(lines)
+  const sentences = lines.filter((line, i) => visible[i] && /^\d+\. \S/.test(line))
+  const table = blocks.find(({ summary }) => /^Each note in full$/i.test(summary))?.lines ?? []
+  const header = table.findIndex((line) => line.trim() === HEADER)
+  const under = header < 0 ? [] : table.slice(header + 2)
+  const end = under.findIndex((line) => !line.trim().startsWith('|'))
+  const rows = (end < 0 ? under : under.slice(0, end)).map(cells)
   const run = body.match(/^Run: (https:\/\/\S+)/m)?.[1]
   const complete = rows.every(
     (row) => row.length === 6 && row.every((cell) => cell !== '') && KINDS.includes(plain(row[2]))
@@ -89,8 +99,7 @@ for (const { user, created_at: at, body, html_url: url } of comments) {
   if (!run) fail(`no run link in ${url}`)
   for (const [i, [, from, kind, anchor, cost, fix]] of rows.entries()) {
     // By position: Markdown lets every item be numbered 1, and the linter counts them only.
-    const what = sentences[i]?.replace(/^\d+\. /, '')
-    if (!what?.trim()) fail(`no sentence for note ${i + 1} of ${url}`)
+    const what = sentences[i].replace(/^\d+\. /, '')
     notes.push({ at, url, run, from: plain(from), kind: plain(kind), anchor, what, cost, fix })
   }
   if (at > through) through = at

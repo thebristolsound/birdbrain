@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync, spawnSync } from 'child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join, resolve } from 'path'
 
 const SKILL = resolve(__dirname, '..', '.claude', 'skills', 'curate-friction', 'scripts')
+const FIXTURES = resolve(SKILL, '..', '..', 'post-comment', 'scripts', 'fixtures')
 const LEDGER = resolve(__dirname, '..', 'docs', 'agents', 'friction-curations.md')
 
 let root: string
@@ -30,11 +31,21 @@ const body = (...rows: string[]) =>
     '',
     ...rows.map((_, i) => `${i + 1}. Sentence ${i + 1}.`),
     '',
+    '<details>',
+    '<summary>Each note in full</summary>',
+    '',
     '| # | from | kind | anchor | cost | fix |',
     '|---|---|---|---|---|---|',
     ...rows,
     '',
-    'Run: https://example.test/run/1'
+    '</details>',
+    '',
+    '<details>',
+    '<summary>Where these came from</summary>',
+    '',
+    'Run: https://example.test/run/1',
+    '',
+    '</details>'
   ].join('\n')
 
 const comment = (created_at: string, text: string, login = 'birdbrain-agent') => ({
@@ -53,8 +64,8 @@ describe('curate-friction notes.mjs', () => {
       [
         join(SKILL, 'notes.mjs'),
         '--comments',
-        // gh --slurp wraps each page in an outer array.
-        write('comments.json', JSON.stringify([comments])),
+        // gh --slurp wraps each page in an outer array; one comment a page reads them all.
+        write('comments.json', JSON.stringify(comments.map((one) => [one]))),
         '--ledger',
         write('ledger.md', ledger)
       ],
@@ -93,6 +104,33 @@ describe('curate-friction notes.mjs', () => {
     const read = JSON.parse(stdout)
     expect(read.notes.map(({ kind }: { kind: string }) => kind)).toEqual(['re-derived', 'friction'])
     expect(read.notes[1].what).toBe('Sentence 2.')
+  })
+
+  it.each(['pass-friction.md', 'pass-friction-review.md'])(
+    'reads the comment the linter passes as %s',
+    (name) => {
+      const text = readFileSync(join(FIXTURES, name), 'utf8')
+      const { status, stdout, stderr } = notes([
+        comment(
+          '2026-11-02T00:00:00Z',
+          /^Run: /m.test(text) ? text : `${text}\nRun: https://x.test\n`
+        )
+      ])
+
+      expect(status, stderr).toBe(0)
+      expect(JSON.parse(stdout).notes.length).toBeGreaterThan(0)
+    }
+  )
+
+  it('leaves out numbered lines and rows that the linter does not count', () => {
+    const text = body(ROW).replace(
+      'Run: ',
+      '1. A step.\n2. Another.\n| 9 | not | a | note | at | all |\nRun: '
+    )
+    const { status, stdout, stderr } = notes([comment('2026-11-02T00:00:00Z', text)])
+
+    expect(status, stderr).toBe(0)
+    expect(JSON.parse(stdout).notes).toHaveLength(1)
   })
 
   it('reads from --since in place of the marker, and refuses an option it does not know', () => {
@@ -163,7 +201,7 @@ describe('curate-friction notes.mjs', () => {
     ],
     [
       'a row it cannot see beside one it can',
-      [comment('2026-11-02T00:00:00Z', body(ROW, '| two | reviewer | friction | a | b | c |'))],
+      [comment('2026-11-02T00:00:00Z', body(ROW).replace('1. Sentence', '1. One.\n2. Sentence'))],
       undefined,
       '1 rows and 2 sentences'
     ],
@@ -266,6 +304,21 @@ describe('curate-friction scope.mjs', () => {
     git('checkout', '-q', '-b', 'friction/2026-12-07')
   })
 
+  it.each([
+    '.claude/agents/birdbrain-implementer.md',
+    '.claude/hooks/vale-prose.sh',
+    'scripts/setup-worktree.sh',
+    'scripts/install-tools.sh',
+    'tests/installTools.test.ts',
+    'tests/verifyBeforeStopHook.test.ts'
+  ])('accepts %s', (path) => {
+    write(path, 'a')
+
+    const { status, stderr } = scope('--base', 'main')
+
+    expect(status, stderr).toBe(0)
+  })
+
   it('accepts committed and uncommitted changes inside the list', () => {
     write('.claude/skills/dispatch/SKILL.md', 'a')
     git('add', '.claude')
@@ -287,6 +340,8 @@ describe('curate-friction scope.mjs', () => {
     '.claude/hooks/guard-maintainer-labels.sh',
     '.claude/hooks/test-guard-maintainer-labels.sh',
     '.claude/skills/curate-friction/scripts/scope.mjs',
+    'scripts/diff-coverage.mjs',
+    'tests/frictionCuration.test.ts',
     'docs/adr/0001-a.md',
     'src/main/index.ts',
     'package.json'

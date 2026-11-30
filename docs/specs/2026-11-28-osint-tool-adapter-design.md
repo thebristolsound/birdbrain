@@ -397,6 +397,15 @@ These limits apply:
   A signed entry with a missing database row remains a prior reading. If its output bytes
   match its signed hash, the recorder restores the row against that entry without appending
   another. Missing or changed output refuses recovery and preserves the entry and bytes.
+- **Export recovers missing rows automatically.** Before `generateReport()` in
+  `src/main/services/export.ts` collects Derived Files for included Exhibits, it must await
+  unsigned recovery of their signed tool-report readings. Under `withManifestSlot()`, the
+  recorder resolves verified entries and output paths, checks existing bytes against their
+  signed hashes, and restores missing Derived File rows. It never re-parses a report, signs
+  another reading, or requires a separate **Read as tool report** action. This applies to
+  Evidence Packages and Working Copies through that export entry point. Unrelated excluded
+  Exhibits do not block a selected export. A missing or altered required output, invalid
+  chain, or ambiguous path refuses the export with its cause before a package is written.
 - **Orphan cleanup preserves signed outputs without database rows.** The second pull request
   changes `findOrphans()` and `cleanOrphans()` in `src/main/services/db/dbAdmin.ts`.
   Discovery must protect resolved in-Case output paths named by verified Derivation entries,
@@ -422,17 +431,29 @@ These limits apply:
   that take the same slot. Staging currently appends through `withManifestEntry()` without
   that slot, and thumbnail backfill uses its own queue. Complete asynchronous file work,
   including writing the output, before calling `withManifestEntry()`. Before append, the
-  recorder must successfully flush the complete output file and its containing directory
-  entry to storage. Reused pre-append orphans need the same flushes. A completed write or
-  file-only flush is insufficient. The implementation must demonstrate the persistence
-  operation on each supported platform; an unavailable or failed file/directory flush returns
-  a recording failure before signing, preserving the committed Exhibit. It must not ignore
-  an unsupported flush or use the thumbnail writer's unflushed write as a durability precedent.
+  recorder must complete the platform persistence sequence below, including for a reused
+  pre-append orphan. A required operation that fails returns a recording failure before
+  signing and preserves the committed Exhibit. Windows does not attempt a directory flush.
   The append callback only
   inserts the Derived File row synchronously. It must not await, return a Promise, or start
   asynchronous work. A failed insert therefore rolls back before another event-loop task
   can append. Cleanup after a failed append or insert may remove only the new unanchored
   output. It must never truncate the Manifest again after the helper returns.
+
+  | Platform | Required before append |
+  | --- | --- |
+  | Linux and macOS | Write the final output, synchronize its file handle, then synchronize the containing directory handle |
+  | Windows | Finish writes and any rename to the final path, then synchronize a writable handle to that final file; close it before append. No directory handle is opened or synchronized |
+
+  Node's [`FileHandle.sync()`](https://nodejs.org/docs/latest-v24.x/api/fs.html#filehandlesync)
+  is the file operation. Its
+  [Windows implementation](https://raw.githubusercontent.com/nodejs/node/v24.22.3/deps/uv/src/win/fs.c)
+  calls `FlushFileBuffers`. Microsoft's
+  [file-cache guidance](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew#caching-behavior)
+  describes flushing cached file metadata. The Windows sequence is an agent implementation
+  choice based on those APIs, not a claim that a directory fsync works there or that NTFS
+  journaling alone proves durability. The tests below check the required OS requests and
+  real platform support; a simulated storage model cannot prove physical power-loss behavior.
 - **A new signed reading requires an Operator name.** Every path that would append a
   Derivation, including **Read as tool report** and a corrected adapter version, checks
   `trimmedOperatorName()` from `src/main/services/operatorName.ts`. A blank or whitespace-only
@@ -579,7 +600,8 @@ get past it.
 | A corrected adapter preserves earlier readings | Output names hash `parentChainInstallationId`, the confirmed signed parent id, adapter id, and version; a local collision check refuses another output's path | Read reports independently on two members before sync, seed cross-Exhibit collisions, add v2, and verify all readings |
 | An anchored list is the one the chain names | The list on an Exhibit is decoded from the Derived File after its hash matches the entry's `outputHash` | Change one byte of the Derived File |
 | A reading is anchored once | Chain and database checks run inside `withManifestSlot()`, and recovery reuses a signed entry | Sequential and concurrent reads, and a signed entry with a lost database row, each leave one entry |
-| A new signed reading follows persistence of its output | File data and the directory entry are flushed successfully before the Manifest append | A fault-injected storage model loses unflushed writes at every cut point; no surviving new Derivation lacks its complete output. Either flush failure leaves no new entry or row |
+| A new signed reading follows its platform persistence sequence | POSIX synchronizes the file and directory; Windows synchronizes the final file without a directory operation | Required-operation failures leave no new entry or row; real Linux, macOS and Windows tests must reach successful anchoring, and Windows must never attempt a directory fsync |
+| A missing row does not silently omit a signed reading from export | Export awaits verified unsigned row recovery for included parents before collecting Derived Files | Kill after append and before insert, restart, then export directly without a read action; recovery restores the row, adds no entry, and the normal package verifier passes |
 | Orphan cleanup preserves a signed reading's output | Discovery and deletion protect verified output paths even without a row; deletion rechecks under the recorder's slot | A post-append crash leaves a signed output with no row; discovery excludes it and an edited or stale cleanup report cannot delete it; recovery and export still succeed |
 | A failed reading preserves another commit's entry | Output I/O precedes append, and the append callback inserts the row synchronously | The callback returns no Promise on success and throws synchronously on insert failure; an asynchronous replacement fails the check |
 | A signed entry names the Exhibit by a confirmed id | The recorder checks for a confirmed id and writes nothing without one | An Exhibit whose row id no chain holds |
@@ -599,6 +621,7 @@ need the maintainer's approving review.
   decide what the Data screen says about anchoring.
   In the second pull request, `src/main/services/db/dbAdmin.ts` protects signed Derivation
   outputs during orphan discovery and cleanup, including outputs whose database row is missing.
+  `src/main/services/export.ts` awaits missing-row recovery before collecting Derived Files.
 - **Files that join the blocking list.** The package and the recorder decide the bytes a
   `derivation` entry anchors, so the
   [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md) lists
@@ -787,14 +810,23 @@ the machine.
   bytes. Seed another output's reference to that path and require refusal with its bytes
   unchanged. A signed prior output with changed bytes still refuses.
 - **Output persistence before signing.** Inject storage that distinguishes volatile writes
-  from persisted file data and directory entries. Cut execution after each write/flush/append
-  stage and discard volatile state. Any surviving new signed entry must have its complete
-  output with the signed hash. Removing either the file flush or directory flush must make
-  this check fail. Force each flush to fail or be unavailable: no entry or Derived File row
-  is added, and the successful Exhibit commit remains with a recording-failure reason.
+  from completed persistence requests. POSIX requires both file and directory synchronization;
+  Windows requires final-file synchronization and makes no directory call. Force each required
+  operation to fail: no entry or Derived File row is added, and the successful Exhibit commit
+  remains with a recording-failure reason. Removing a required operation fails its platform's
+  check. Run a real write/sync/anchor/restart/export integration check under the shipped
+  Electron runtime on Linux, macOS and Windows before the second step merges. Each must
+  successfully anchor a genuine fixture; a Windows run that refuses every reading fails.
   A signed prior output that is missing or truncated still refuses recovery without changing
-  its entry or bytes. This tests the durability precondition and does not authorize rewriting
-  an altered signed output. Verify the platform persistence operation during implementation.
+  its entry or bytes. These checks do not authorize rewriting an altered signed output or
+  claim a simulated storage model reproduces physical power loss.
+- **Automatic export recovery.** Kill after a valid signed reading is appended but before
+  its row is inserted. Restart and export an Evidence Package directly through `generateReport()`
+  without requesting a reading. The row is restored from the existing signed entry and
+  matching output, the entry count is unchanged, and the normal verifier passes. Repeat for
+  Working Copy and an imported path mapping. Required missing/changed outputs and an invalid
+  chain refuse before package writing with a cause. An excluded parent does not block a
+  selected export. Recovery does not require an installed parser for the old adapter version.
 - **Orphan cleanup and recovery.** Seed a valid signed reading and its file without a
   `derived_files` row, as after a kill between append and insert. `findOrphans()` must not list
   that file. Pass it to `cleanOrphans()` anyway in an edited or stale report; the bytes remain.
@@ -878,9 +910,10 @@ The work ships in ordinary beta releases, in two pull requests:
    Reverting the pull request undoes it.
 2. **Anchoring.** The recorder, the `derivation` entry at commit, **Read as tool report**, the
    tab on an Exhibit, the Shared Case rule, output persistence before append, signed-output
-   protection in Database Admin orphan cleanup, and the extended commit-result contract.
-   Rollback removes new recording and its UI but must retain the cleanup protection and its
-   path resolution for Cases holding signed readings, including those with missing rows.
+   protection in Database Admin orphan cleanup, unsigned recovery before export, and the
+   extended commit-result contract. Rollback removes new recording and its UI but must retain
+   cleanup protection, unsigned export recovery, and their path resolution for Cases holding
+   signed readings, including those with missing rows.
    Removing that protection would let cleanup delete their outputs.
    Entries already written stay in their Cases and keep
    verifying while their output files remain, because the verifier needs no adapter.
@@ -893,7 +926,9 @@ maintainer accepted the fixtures on 2026-11-28, so that condition is closed. One
 - **No use within 60 days of the first release.** That release sets a review date 60 days
   later. If the maintainer has not used the tab on a real Case by then, one pull request
   removes the package and the tab, and a how-to page for the text report and the paste box
-  takes their place. If nobody holds the review, treat the tab as unused.
+  takes their place. It retains cleanup protection, unsigned export recovery, and their
+  path resolution for existing signed readings. If nobody holds the review, treat the tab
+  as unused.
 
 ## Timeline
 
@@ -1118,9 +1153,11 @@ checks of synchronous return and throw behavior. The
 timeline no longer infers calendar duration from merge timestamps absent from the supplied
 source contracts.
 
-The maintainer settled two product questions: ordinary files
-commit quietly, and a recognized report may anchor zero records. The selection rules and
-acceptance checks distinguish automatic inspection from explicit reading requests.
+The maintainer settled two product questions: known non-reports
+commit quietly, and a recognized report may anchor zero records. The later size-skip ruling
+governs attachments over the limit before classification, including ordinary files.
+The selection rules and acceptance checks distinguish automatic inspection from explicit
+reading requests.
 
 The draft specified diagnostic-only automatic size skips and pre-recognition failures.
 The maintainer then chose a visible inspection-failure notice for the latter and later chose
@@ -1134,3 +1171,15 @@ and physical source line.
 The design also requires bounded injected I/O, the existing Operator-name signing gate,
 success-only encoding, a separate stored-list decode error, first-line recognition cases,
 and an interleaving check for cleanup after the helper's rollback.
+
+Later agent implementation choices remain open to veto; the approval records do not claim
+the maintainer separately approved these technical requirements:
+
+- Output persistence uses the platform table above. It replaces the earlier universal
+  directory-flush requirement. Real Windows anchoring is a release check for the second step.
+- The second step edits Database Admin orphan cleanup and export orchestration. Cleanup
+  protects signed paths; export automatically restores missing rows from verified entries
+  and matching output bytes. Rollback and the 60-day removal retain both guards and their
+  path resolution for existing readings.
+- The 32 MB byte limit is 33,554,432 bytes, following the repository's file-size convention.
+  The 25,000 limit counts kept records. Literal boundary checks pin both interpretations.

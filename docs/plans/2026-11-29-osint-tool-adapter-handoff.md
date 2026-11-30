@@ -4,12 +4,12 @@
 
 ## Saved checkpoint
 
-Published head `c441c91b0e9da3babbce860aecf6c86d80ff3cf7` passed local preflight. The
+Published head `abe3b6b3a46a7c4ac83425309bca6854a4fee514` passed local preflight. The
 [design](../specs/2026-11-28-osint-tool-adapter-design.md), ADR-0061, and five report fixtures
 are under review. The package folder contains fixtures. Implementation starts through
 [issue #2299](https://github.com/thebristolsound/birdbrain/issues/2299) after the design merges.
 
-The [per-finding replies](https://github.com/thebristolsound/birdbrain/pull/2300#issuecomment-7265285621)
+The [per-finding replies](https://github.com/thebristolsound/birdbrain/pull/2300#issuecomment-7265613987)
 record the corrections at that head. Automated fixture tests remain in #2299.
 
 This file records the authoring checkpoint. Publishing and checks can complete after its
@@ -24,9 +24,13 @@ commit, so read the live PR before treating the remaining actions as current sta
   and pins profile addresses in the known-answer checks.
 - The maintainer chose a visible size-skip notice. The draft records the ruling and its
   acceptance check; no product question remains open.
-- The draft requires output and directory persistence before signing, qualifies the quiet
+- The draft requires platform-specific persistence before signing, qualifies the quiet
   non-report rule, names every listed dependency as blocking-tier, includes size-skip results
   and cleanup in the second step, and pins literal byte/kept-record boundaries.
+- Windows synchronizes the final file without attempting a directory fsync. Real anchoring
+  must pass on all shipped platforms. Export automatically restores missing rows before file
+  collection, and rollback/removal retain that unsigned recovery and cleanup protection.
+  The corrections summary lists these agent choices separately from maintainer approvals.
 
 ## Remaining actions at authoring time
 

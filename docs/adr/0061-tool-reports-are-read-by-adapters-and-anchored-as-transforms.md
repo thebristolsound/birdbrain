@@ -126,7 +126,10 @@ and remains open to the maintainer's veto.
 - The work is evidence-affecting. The package and the writer join the blocking list of the
   evidence-affecting paths assessment in the pull request that adds them.
 - A `derivation` entry is permanent. Removing the feature later leaves its entries in their
-  Cases, where they keep verifying.
+  Cases. Their packages keep verifying while the signed output files remain available.
+  Rollback or removal must retain signed-output cleanup protection, unsigned missing-row
+  recovery before export, and their path resolution. These preserve existing readings without
+  needing an adapter or signing a new entry.
 - Committing a report widens who can read it. It can ship in an Evidence Package, it syncs to
   every member of a Shared Case, and the read-only MCP server exposes it. A pooled report
   travels only in a Case Archive and, by opt-in, in a Working Copy.

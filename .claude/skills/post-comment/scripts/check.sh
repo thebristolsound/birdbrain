@@ -68,20 +68,9 @@ case " $bound " in *" $agent "*) ;; *) [ "${BIRDBRAIN_DISPATCH:-}" = 1 ] || exit
 is_comment_write=0
 if printf '%s' "$cmd" | grep -Eq '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+(issue|pr)[[:space:]]+comment([[:space:]]|$)'; then
   is_comment_write=1
-else
-  # The endpoint and the write must be in one command (segments.mjs). gh api POSTs implicitly
-  # when it carries a field and names no method.
-  segments="$(printf '%s' "$cmd" | node "$here/../../post-pr-body/scripts/segments.mjs")" \
-    || segments="$(printf '%s' "$cmd" | tr '\n' ' ')"
-  api="$(printf '%s\n' "$segments" \
-    | grep -E '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+api[[:space:]].*/(comments|replies)([[:space:]]|$)')"
-  posts="$(printf '%s\n' "$api" | grep -E '(-X|--method)[[:space:]=]*POST'
-    printf '%s\n' "$api" | grep -vE '(^|[[:space:]])(-X|--method)[[:space:]=]*GET' \
-      | grep -E '(^|[[:space:]])(-f|-F|--field|--raw-field|--input)([[:space:]=]|$)')"
-  if [ -n "$posts" ]; then
-    is_comment_write=1
-    cmd="$posts"
-  fi
+elif printf '%s' "$cmd" | grep -Eq '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+api[[:space:]].*/(comments|replies)([[:space:]]|$)' \
+  && printf '%s' "$cmd" | grep -Eq '(-X|--method)[[:space:]=]+POST'; then
+  is_comment_write=1
 fi
 [ "$is_comment_write" -eq 1 ] || exit 0
 

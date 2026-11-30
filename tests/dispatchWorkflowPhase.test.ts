@@ -34,7 +34,9 @@ const RUN = 'run-1'
 // stand-in holds while plan/run.hold exists and plan/run.release does not, so a test decides
 // when it ends. With plan/run.deaf it waits on a child that ignores SIGTERM, as run.sh waits
 // on the CLI, and with plan/run.leave it ends and leaves a child behind in its session, or
-// with plan/run.apart in a session of that child's own.
+// with plan/run.apart in a session of that child's own. With plan/run.bare the child it leaves
+// stays in the session, in a process group of its own (`timeout` makes one), and is started
+// without the cycle's environment, so only the session read can find it.
 const STEP_BODIES: Record<string, string> = {
   '.github/scripts/dispatch/pregate.sh': `if [ -f "$plan/targets" ]; then echo "::notice title=Dispatch target::$(cat "$plan/targets")"; fi
 if [ -f "$plan/gate.out" ]; then cat "$plan/gate.out" >> "$GITHUB_OUTPUT"; fi`,
@@ -43,6 +45,7 @@ echo report > .dispatch/report.md
 if [ -f "$plan/run.deaf" ]; then bash -c 'trap "" TERM; echo $$ > "$1/pid-deaf"; while :; do sleep 0.2; done' _ "$plan"; fi
 if [ -f "$plan/run.leave" ]; then (while :; do sleep 0.2; done) > /dev/null 2>&1 & echo $! > "$plan/pid-left"; fi
 if [ -f "$plan/run.apart" ]; then setsid bash -c 'echo $$ > "$1/pid-apart"; while :; do sleep 0.2; done' _ "$plan" > /dev/null 2>&1 & fi
+if [ -f "$plan/run.bare" ]; then env -u DISPATCH_RUN_DIR timeout 600 bash -c 'echo $$ > "$1/pid-bare"; while :; do sleep 0.2; done' _ "$plan" > /dev/null 2>&1 & fi
 if [ -f "$plan/run.hold" ]; then while [ ! -f "$plan/run.release" ]; do sleep 0.1; done; fi`,
   '.github/scripts/dispatch/cleanup.sh':
     'echo "Cleanup: done (job status $JOB_STATUS)" >> "$GITHUB_STEP_SUMMARY"',
@@ -175,6 +178,9 @@ const running = (pid: number) => {
     return false
   }
 }
+// Field 5 of a stat line: the process group.
+const groupOf = (pid: number) =>
+  Number(readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')[2])
 // Field 22 of a stat line, which phase.sh records for the launcher.
 const startTime = (pid: number) =>
   readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')[19]
@@ -871,6 +877,33 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         pass(['finish'], RUN, { JOB_STATUS: 'cancelled', DISPATCH_STOP_SECONDS: '1' })
         expect(running(other)).toBe(true)
         expect(left('summary.md')).not.toContain('Stopping the cycle')
+      })
+
+      it("finds a process of the cycle's session that does not carry the run's environment", async () => {
+        writeFileSync(join(plan, 'run.bare'), '')
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        await until(() => existsSync(join(plan, 'pid-bare')))
+        const session = cyclePid()
+        const bare = planPid('pid-bare')
+        // In the launcher's session, outside its process group, and without the mark.
+        expect(sessionPids(session)).toContain(bare)
+        expect(groupOf(bare)).not.toBe(session)
+        expect(readFileSync(`/proc/${bare}/environ`, 'utf8')).not.toContain('DISPATCH_RUN_DIR=')
+
+        const second = phase('toolchain', 'run-2')
+        expect(second.status).toBe(1)
+        expect(second.stderr).toContain(`run ${RUN} still has a cycle running`)
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'success' })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(left('summary.md')).toMatch(
+          new RegExp(`^Stopping the cycle, still running as processes .*\\b${bare}\\b`, 'm')
+        )
+        expect(running(bare)).toBe(false)
+        expect(strays()).toEqual([])
       })
 
       it('finds a process the cycle started in a session of its own, and finish stops it', async () => {

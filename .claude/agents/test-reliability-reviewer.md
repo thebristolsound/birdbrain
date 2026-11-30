@@ -17,7 +17,8 @@ empty when you finish, and you never commit.
 ## 1. Pin the commit and read the diff
 
 Read the head sha (`gh api repos/{owner}/{repo}/pulls/<n> --jq .head.sha`) and check out that
-commit in a scratch worktree (the `teardown` skill's "Creating a scratch tree"), or work in the
+commit in a scratch worktree (the `teardown` skill's "Creating a scratch tree", its dependency
+step included; the main checkout is usually on `main`, not at that commit), or work in the
 tree you were given if it is already at that commit and clean. Read the full diff with
 `git diff origin/main...HEAD`. Sort the changed files into source, unit tests (`tests/**`,
 `src/packages/**/tests/**`) and end-to-end specs (`e2e/**`).

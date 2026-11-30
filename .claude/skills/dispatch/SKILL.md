@@ -528,8 +528,15 @@ squash subject (`<PR title> (#<n>)`) and body (the PR's `## Summary`), merges ag
 sha you reviewed, and reads back the merge commit, branch deletion and issue closure:
 
 ```shell
-.claude/skills/merge-pr/scripts/merge.sh <n> --cli agh
+. ~/.config/birdbrain-agent/env && BIRDBRAIN_AGENT_GH_TOKEN="$BIRDBRAIN_AGENT_GH_TOKEN" \
+  BIRDBRAIN_AGENT_GH_LOGIN="$BIRDBRAIN_AGENT_GH_LOGIN" \
+  .claude/skills/merge-pr/scripts/merge.sh <n> --cli agh --wait 8
 ```
+
+The script reads both variables from its environment, and the env file exports neither, so pass
+them on that one command as shown. `--wait 8` waits for the `merge-gate` runs the script re-runs,
+inside the Bash tool's ten-minute cap; without it the script reads the result from before the
+verdict and refuses.
 
 It re-checks conditions 3 and 4 mechanically and refuses an evidence-affecting PR under `agh`;
 conditions 1 and 2 remain yours. Never call `pr merge` directly.
@@ -668,7 +675,11 @@ Only after the claim settles in your favour, dispatch `birdbrain-implementer` wi
 number and worktree isolation. **Say in the prompt that it is dispatched.** Its PR-opening
 contract branches on that word and fails closed to hand-off without it, so an implementer told
 nothing will return handoff data rather than open its own PR — correct, but it will also flag
-the mode as unstated in its report.
+the mode as unstated in its report. **Name a path under `/tmp/` for every file it hands back**
+(the PR body, replies, screenshots), in a fix round too. The worktree isolation guard refuses a
+`Write` to `.dispatch/`, which sits in the shared checkout. In a fix round, add that an earlier
+worktree may still hold the head branch, so `git checkout -B <branch>` can fail: check out
+`origin/<branch>` under a local name and push with `HEAD:refs/heads/<branch>`.
 
 The implementer owns everything downstream of intake: the ready-for-agent bar check, the
 implementation, the verify loop, and the evidence gate (label determination, Evidence impact
@@ -1026,7 +1037,9 @@ round, both or neither.
   so the pre-gate starts a cycle for it. A body write that fails is
   named in the report and never undoes the ready step. An evidence-affecting PR then waits for
   the human back gate; a non-evidence PR proceeds to section 2a. Report and stop.
-- **request changes** → hand the PR back to `birdbrain-implementer` (pointer, not paraphrase)
+- **request changes** → when this pre-pass was the cycle's paid action (section 1), post it and
+  stop: the pre-gate starts a cycle for the failure verdict, and that cycle runs the fix round.
+  In the fix round, hand the PR back to `birdbrain-implementer` (pointer, not paraphrase)
   for **one** fix round, post its replies and update the Review findings section from its
   dispositions as section 2 says, then re-run the pre-pass. If the second pre-pass still requests
   changes, stop there: add the second verdict's findings to the Review findings section as

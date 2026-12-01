@@ -9,6 +9,10 @@ the passes read a PR description's Review findings rows as a record of review hi
 check, so none of it goes in `not_checked`; only a row's fixing commit, its filed issue and the
 section's counts are checked.
 
+**Amended 2026-12-01:** decision 3 asks for each ruling in an inline comment. It asked for closing
+lines, and Codex publishes its inline comments and a fixed summary, so those lines did not arrive
+([measurement and test](https://github.com/thebristolsound/birdbrain/pull/2326#issuecomment-7329810044)).
+
 Amends [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), whose hourly schedule this
 replaces, and [ADR-0041](0041-merges-are-requested-by-label.md), whose merge rule gains a
 requirement. Supersedes
@@ -52,8 +56,8 @@ Three facts shaped the design:
    `git diff --no-index` can print the job's credentials; the diff, the commit history and the
    sources come in as files, which decision 5 lists.
 3. **Codex finds, and checks Claude.** A relay comment asks `@codex review` at the head and
-   lists Claude's blocking findings, asking for one `F<n>: CONFIRMED` or `F<n>: REFUTED` line
-   each. Codex's inline findings at the head, with their P0 to P3 badges, are its findings.
+   lists Claude's blocking findings, asking for one inline comment each whose text starts with
+   `F<n>: CONFIRMED` or `F<n>: REFUTED`, at P2 when it refutes. Codex's inline findings at the head, with their P0 to P3 badges, are its findings.
 4. **Claude checks Codex.** When Codex answers, a fifth Claude pass rules on each Codex finding:
    confirmed, refuted or unclear. A pass that rules twice on one finding keeps the ruling
    that blocks: confirmed over unclear over refuted, in any order. The plan job writes the

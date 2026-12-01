@@ -315,6 +315,19 @@ describe.skipIf(!HAS_JQ)('checks.sh counts only the jobs of this PR and trusted 
     ])
   })
 
+  it('leaves the merge-gate status out, whoever posted it', () => {
+    for (const by of [PIPELINE, 'github-actions[bot]']) {
+      const { status, stderr, out } = checks(
+        routes({
+          statuses: [{ context: 'merge-gate', state: 'pending', by, at: '2026-09-20T11:00:00Z' }]
+        })
+      )
+      expect(status, stderr).toBe(0)
+      expect(out.pending).toEqual([])
+      expect(JSON.stringify(out)).not.toContain('merge-gate')
+    }
+  })
+
   it('does not wait on a running check run that is no job', () => {
     const { out } = checks(
       routes({ checkRuns: [...JOBS, { id: 50, name: 'e2e', status: 'in_progress' }] })

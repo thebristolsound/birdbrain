@@ -34,7 +34,12 @@ const run = (name: string, conclusion: string) => ({
 const routes = (
   rules: unknown,
   checkRuns: ReturnType<typeof run>[],
-  { author = 'someone-else', prePass = [] as { by: string; state: string }[], body = BODY } = {}
+  {
+    author = 'someone-else',
+    prePass = [] as { by: string; state: string }[],
+    gate = [] as { by: string; state: string }[],
+    body = BODY
+  } = {}
 ) => ({
   user: { login: 'maintainer' },
   [`${API}/pulls/7`]: {
@@ -53,13 +58,24 @@ const routes = (
     total_count: checkRuns.length,
     check_runs: checkRuns
   },
-  [`${API}/commits/${SHA}/status?per_page=100`]: { statuses: [] },
+  // The combined status keeps the newest of each context and names no creator.
+  [`${API}/commits/${SHA}/status?per_page=100`]: {
+    statuses: gate.slice(0, 1).map(({ state }) => ({ context: 'merge-gate', state }))
+  },
   // Newest first, as the statuses list endpoint returns them.
-  [`${API}/commits/${SHA}/statuses?per_page=100`]: prePass.map(({ by, state }) => ({
-    context: 'agent/pre-pass',
-    state,
-    creator: { login: by }
-  })),
+  [`${API}/commits/${SHA}/statuses?per_page=100`]: [
+    ...gate.map(({ by, state }, i) => ({
+      id: 100 - i,
+      context: 'merge-gate',
+      state,
+      creator: { login: by }
+    })),
+    ...prePass.map(({ by, state }) => ({
+      context: 'agent/pre-pass',
+      state,
+      creator: { login: by }
+    }))
+  ],
   [`${API}/issues/829/labels`]: []
 })
 
@@ -200,6 +216,78 @@ describe.skipIf(!HAS_JQ)('merge.sh takes the admin bypass only when asked', () =
     const reruns = gate.calls.filter((call) => call.startsWith('run rerun'))
     expect(reruns).toEqual(['run rerun 4242', 'run rerun 4343'])
     expect(mergeCall(gate.calls)).toBeUndefined()
+  })
+
+  const gateRules = requiredRules(['lint', 'merge-gate'])
+  const BOT = 'github-actions[bot]'
+  const asked = `workflow run merge-gate-status.yml -f sha=${SHA}`
+
+  it('merges on a merge-gate status the workflow token posted', () => {
+    const gate = invoke(routes(gateRules, green, { gate: [{ by: BOT, state: 'success' }] }), [])
+    expect(mergeCall(gate.calls)).toBeDefined()
+    expect(gate.calls).not.toContain(asked)
+  })
+
+  it('refuses a merge-gate status anyone else posted, even with --admin', () => {
+    for (const by of ['birdbrain-agent', 'maintainer']) {
+      const gate = invoke(routes(gateRules, green, { gate: [{ by, state: 'success' }] }), [
+        '--admin'
+      ])
+      expect(gate.status).toBe(1)
+      expect(gate.stderr).toContain('required checks not green at head: merge-gate=missing')
+      expect(mergeCall(gate.calls)).toBeUndefined()
+      stub?.cleanup()
+    }
+  })
+
+  it('reads the newest workflow-token verdict, not an older one', () => {
+    const r = routes(gateRules, green, {
+      gate: [
+        { by: 'birdbrain-agent', state: 'success' },
+        { by: BOT, state: 'pending' },
+        { by: BOT, state: 'success' }
+      ]
+    })
+    const gate = invoke(r, [])
+    expect(gate.stderr).toContain('merge-gate=pending')
+    expect(mergeCall(gate.calls)).toBeUndefined()
+  })
+
+  it('merges on a newest success over the placeholder posted before it', () => {
+    const gate = invoke(
+      routes(gateRules, green, {
+        gate: [
+          { by: BOT, state: 'success' },
+          { by: BOT, state: 'pending' }
+        ]
+      }),
+      []
+    )
+    expect(mergeCall(gate.calls)).toBeDefined()
+  })
+
+  it('asks for a fresh verdict when the status is what is not green', () => {
+    const gate = invoke(routes(gateRules, green, { gate: [{ by: BOT, state: 'pending' }] }), [])
+    expect(gate.status).toBe(1)
+    expect(gate.calls).toContain(asked)
+    expect(gate.calls.some((call) => call.startsWith('run rerun'))).toBe(false)
+  })
+
+  it('prints no reason from the status, which can hold file names the PR chose', () => {
+    const r = routes(gateRules, green, { gate: [{ by: BOT, state: 'pending' }] })
+    const statuses = r[`${API}/commits/${SHA}/statuses?per_page=100`] as Record<string, unknown>[]
+    statuses[0].description = 'Blocked: changes .github/workflows/run-with-admin.yml'
+    const gate = invoke(r, [])
+    expect(gate.stderr).toContain('merge-gate=pending')
+    expect(gate.stdout + gate.stderr).not.toContain('run-with-admin')
+  })
+
+  it('refuses when who posted the status cannot be read', () => {
+    const r: Record<string, unknown> = routes(gateRules, green)
+    r[`${API}/commits/${SHA}/statuses?per_page=100`] = null
+    const gate = invoke(r as ReturnType<typeof routes>, ['--admin'])
+    expect(gate.status).toBe(1)
+    expect(gate.stderr).toContain('cannot read who posted the merge-gate status')
   })
 })
 

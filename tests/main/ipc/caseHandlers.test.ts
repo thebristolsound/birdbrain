@@ -3,10 +3,16 @@ import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 
 // The Case handlers that use a port (a dialog, the session, the reveal list or
-// the calling window), called from their table with fakes. The services they
+// the calling window) or check what they are given, called from their table with fakes. The services they
 // call are replaced: what is under test is what a handler does around them.
 // tests/main/ipcHandlers.test.ts runs every Case channel against the real ones.
-const caseRepo = vi.hoisted(() => ({ getCase: vi.fn(), deleteCase: vi.fn() }))
+const caseRepo = vi.hoisted(() => ({
+  getCase: vi.fn(),
+  deleteCase: vi.fn(),
+  getAutoCapturePolicy: vi.fn(),
+  setAutoCapturePolicy: vi.fn()
+}))
+const listRecentActivity = vi.hoisted(() => vi.fn())
 const archive = vi.hoisted(() => ({
   exportCaseArchive: vi.fn(),
   inspectCaseArchive: vi.fn(),
@@ -15,6 +21,7 @@ const archive = vi.hoisted(() => ({
 const deleteDemoCase = vi.hoisted(() => vi.fn())
 const ensureCaseFields = vi.hoisted(() => vi.fn())
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
+vi.mock('@main/services/db/activityRepo', () => ({ listRecentActivity }))
 vi.mock('@main/services/caseArchive', () => archive)
 vi.mock('@main/services/demoCase', () => ({ deleteDemoCase }))
 vi.mock('@main/services/search/fieldIndex', () => ({ ensureCaseFields }))
@@ -144,6 +151,61 @@ describe('caseHandlers', () => {
       )
       expect(send).toHaveBeenCalledWith('event:archiveProgress', { step: 'Verifying', percent: 20 })
       expect(ensureCaseFields).toHaveBeenCalledWith('case-2')
+    })
+  })
+
+  describe('cases:recentActivity', () => {
+    it('reads as many rows as the caller asked for', () => {
+      const { caller, handlers } = setup()
+      listRecentActivity.mockReturnValue([{ id: 'event-1' }])
+
+      expect(handlers['cases:recentActivity'](caller, 5)).toEqual([{ id: 'event-1' }])
+      expect(listRecentActivity).toHaveBeenCalledWith(5)
+    })
+  })
+
+  describe('the automatic capture policy', () => {
+    const BAD_PATTERN = '/[unclosed/'
+    const policy = { exclusions: ['example.com/private/*'], mode: 'stack' as const }
+
+    it('reads the policy of the Case it is given', () => {
+      const { caller, handlers } = setup()
+      caseRepo.getAutoCapturePolicy.mockReturnValue(policy)
+
+      expect(handlers['cases:getAutoCapturePolicy'](caller, 'case-1')).toBe(policy)
+      expect(caseRepo.getAutoCapturePolicy).toHaveBeenCalledWith('case-1')
+    })
+
+    it('saves a policy whose exclusions all compile', () => {
+      const { caller, handlers } = setup()
+      caseRepo.setAutoCapturePolicy.mockReturnValue(policy)
+
+      expect(handlers['cases:setAutoCapturePolicy'](caller, { caseId: 'case-1', ...policy })).toBe(
+        policy
+      )
+      expect(caseRepo.setAutoCapturePolicy).toHaveBeenCalledWith('case-1', policy)
+    })
+
+    it('refuses an exclusion that does not compile, naming it, and saves nothing', () => {
+      const { caller, handlers } = setup()
+
+      expect(() =>
+        handlers['cases:setAutoCapturePolicy'](caller, {
+          caseId: 'case-1',
+          ...policy,
+          exclusions: ['example.com', BAD_PATTERN]
+        })
+      ).toThrow(`Invalid exclusion pattern "${BAD_PATTERN}"`)
+      expect(caseRepo.setAutoCapturePolicy).not.toHaveBeenCalled()
+    })
+
+    it('refuses a Case that does not exist', () => {
+      const { caller, handlers } = setup()
+      caseRepo.setAutoCapturePolicy.mockReturnValue(undefined)
+
+      expect(() =>
+        handlers['cases:setAutoCapturePolicy'](caller, { caseId: 'gone', ...policy })
+      ).toThrow('Case not found')
     })
   })
 

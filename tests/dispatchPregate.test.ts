@@ -1942,6 +1942,17 @@ describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refus
     expect(result.outputs).toEqual({ run: 'true', reason: MERGE })
   })
 
+  it('runs section 2a on a newest success over the placeholder posted before it', () => {
+    const result = run(
+      withGate([
+        { by: 'github-actions[bot]', state: 'success' },
+        { by: 'github-actions[bot]', state: 'pending' }
+      ])
+    )
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'true', reason: MERGE })
+  })
+
   it.each([
     ['a pending verdict', [{ by: 'github-actions[bot]', state: 'pending' }]],
     ['no verdict', []],
@@ -1952,6 +1963,22 @@ describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refus
     expect(result.writes).toContain(`${DISPATCH} ref=main inputs[sha]=${SHA}`)
     expect(result.summary).toContain('merge-gate was not green, so it is judged again')
     expect(result.outputs.run).not.toBe('true')
+  })
+
+  it('judges the status again rather than re-running a merge-gate run still in progress', () => {
+    const fx = withGate([{ by: 'github-actions[bot]', state: 'pending' }])
+    const runs = fx[`repos/${REPO}/commits/${SHA}/check-runs?per_page=100`] as {
+      check_runs: Array<Record<string, unknown>>
+    }
+    runs.check_runs.push({
+      name: 'merge-gate',
+      status: 'in_progress',
+      conclusion: null,
+      details_url: `https://github.com/${REPO}/actions/runs/4242/job/1`
+    })
+    const result = run({ ...fx, [DISPATCH]: {} })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.writes).toEqual([`${DISPATCH} ref=main inputs[sha]=${SHA}`])
   })
 
   it('runs section 2a when every required check is green at the head', () => {

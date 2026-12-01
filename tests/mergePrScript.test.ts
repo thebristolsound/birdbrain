@@ -253,6 +253,19 @@ describe.skipIf(!HAS_JQ)('merge.sh takes the admin bypass only when asked', () =
     expect(mergeCall(gate.calls)).toBeUndefined()
   })
 
+  it('merges on a newest success over the placeholder posted before it', () => {
+    const gate = invoke(
+      routes(gateRules, green, {
+        gate: [
+          { by: BOT, state: 'success' },
+          { by: BOT, state: 'pending' }
+        ]
+      }),
+      []
+    )
+    expect(mergeCall(gate.calls)).toBeDefined()
+  })
+
   it('asks for a fresh verdict when the status is what is not green', () => {
     const gate = invoke(routes(gateRules, green, { gate: [{ by: BOT, state: 'pending' }] }), [])
     expect(gate.status).toBe(1)

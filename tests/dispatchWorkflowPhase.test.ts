@@ -186,9 +186,9 @@ const startTime = (pid: number) =>
   readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')[19]
 const cycleCalls = () => calls().filter((call) => call.startsWith('run '))
 // What a cycle needs before it launches: the pre-gate's decision to run and its ledger line.
-const counted = (run = RUN, extra: NodeJS.ProcessEnv = {}) => {
+const counted = (run = RUN) => {
   gate('run=true\nreason=report mode always runs\n')
-  pass(['identity', 'pregate', 'ledger'], run, extra)
+  pass(['identity', 'pregate', 'ledger'], run)
 }
 const processIds = () =>
   readdirSync('/proc')
@@ -247,6 +247,43 @@ const SLOW_SETSID = {
   'BASH_FUNC_setsid%%':
     '() { local until=$((SECONDS + 4)); while [ "$SECONDS" -lt "$until" ]; do :; done; exec setsid "$@"; }'
 }
+// What finish leaves of a run whose cycle it could not see end, for the cycle and for a rerun.
+const notEnded = (run = RUN) => {
+  expect(calls()).not.toContain('cleanup ')
+  expect(existsSync(join(runDir(run), 'status'))).toBe(false)
+  expect(existsSync(join(runDir(run), 'dispatch'))).toBe(false)
+  expect(readFileSync(join(repo, '.dispatch', 'owner'), 'utf8').trim()).toBe(run)
+  expect(left('summary.md', run)).toContain(
+    `Not ended: run ${run} is not cleaned up, and no other run starts a cycle until this passes: RUN_ID=${run} DISPATCH_STATE_DIR=${state} MODE=report bash ${join(repo, PHASE)} finish`
+  )
+  expect(phase('toolchain', 'run-2').status).toBe(1)
+}
+// What holds the launch lock until the returned function is called, as another phase does.
+const lockFree = () => spawnSync('flock', ['-n', join(state, 'launch.lock'), 'true']).status === 0
+const holdLock = async () => {
+  const holder = spawn('flock', [join(state, 'launch.lock'), 'sleep', '60'], {
+    cwd: root,
+    detached: true,
+    stdio: 'ignore'
+  })
+  await until(() => !lockFree())
+  return () => process.kill(-holder.pid!, 'SIGKILL')
+}
+const waiting = (name: string, extra: NodeJS.ProcessEnv = {}) =>
+  spawn('bash', [join(repo, PHASE), name], {
+    cwd: root,
+    stdio: 'ignore',
+    env: env({ RUN_ID: RUN, ...extra })
+  })
+// The phases waiting for the lock: each runs this command in the repository.
+const blocked = () =>
+  strays().filter((pid) => {
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, 'utf8') === 'flock\0' + '9\0'
+    } catch {
+      return false
+    }
+  })
 const until = async (condition: () => boolean, seconds = 5) => {
   for (let i = 0; i < seconds * 40 && !condition(); i++) {
     await new Promise((r) => setTimeout(r, 25))
@@ -329,6 +366,16 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
     })
 
     describe('identity', () => {
+      it('refuses a cycle run before it reads the machine token', () => {
+        const result = phase('identity', RUN, { MODE: 'cycle' })
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('cycle mode is off on this host until ADR-0027 rule 4')
+        expect(existsSync(join(runDir(), 'identity'))).toBe(false)
+        expect(left('summary.md')).toContain('Failed: cycle mode is off on this host')
+        expect(gh!.calls()).toEqual([])
+      })
+
       it('records the machine login and keeps the token out of everything it writes', () => {
         const result = phase('identity')
 
@@ -517,7 +564,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
     })
 
     describe('toolchain', () => {
-      it('gives later phases the named CLI as the only claude and clears a stale .dispatch', () => {
+      it('gives later phases the named CLI as the only claude and leaves .dispatch alone', () => {
         mkdirSync(join(repo, '.dispatch'))
         writeFileSync(join(repo, '.dispatch', 'stale.md'), 'from an earlier run')
 
@@ -525,7 +572,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         expect(result.status, result.stderr).toBe(0)
         expect(result.stdout).toContain(`claude 9.9.9 (stub) at ${claudeBin}`)
-        expect(existsSync(join(repo, '.dispatch'))).toBe(false)
+        // It may be a later run's: a cancelled run's phase keeps working (cycle-start clears it).
+        expect(existsSync(join(repo, '.dispatch', 'stale.md'))).toBe(true)
         const shim = spawnSync(join(runDir(), 'bin', 'claude'), ['--version'], { encoding: 'utf8' })
         expect(shim.stdout.trim()).toBe('9.9.9 (stub)')
         pass(['credential'])
@@ -686,6 +734,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(seen.GIT_COMMITTER_EMAIL).toBe('42+birdbrain-agent@users.noreply.github.com')
         expect(seen.DISPATCH_HOST).toBe('local')
         expect(seen.DISPATCH_RUN_DIR).toBe(runDir())
+        // Comments the cycle posts carry this, so it holds no machine name and no path.
+        expect(seen.RUN_URL).toBe(`local dispatch run ${RUN}`)
         expect(seen.PWD).toBe(repo)
 
         const again = phase('cycle-start')
@@ -698,6 +748,77 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(ended.status, ended.stderr).toBe(0)
         expect(ended.stdout).toMatch(/^Cycle: finished/)
         expect(cycleCalls()).toEqual(['run report'])
+      })
+
+      it('clears a stale .dispatch before it launches', async () => {
+        mkdirSync(join(repo, '.dispatch'))
+        writeFileSync(join(repo, '.dispatch', 'stale.md'), 'from an earlier run')
+        counted()
+
+        pass(['cycle-start'])
+
+        expect(existsSync(join(repo, '.dispatch', 'stale.md'))).toBe(false)
+        expect(readFileSync(join(repo, '.dispatch', 'owner'), 'utf8').trim()).toBe(RUN)
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+      })
+
+      it('launches nothing, and clears nothing, beside a run that launched after its toolchain phase', async () => {
+        counted('run-2')
+        pass(['toolchain'], 'run-2')
+        hold()
+        counted()
+        pass(['toolchain', 'cycle-start'])
+        await until(() => existsSync(join(repo, '.dispatch', 'report.md')))
+
+        const late = phase('cycle-start', 'run-2')
+
+        expect(late.status).toBe(1)
+        expect(late.stderr).toContain(`run ${RUN} still has a cycle running`)
+        expect(readFileSync(join(repo, '.dispatch', 'owner'), 'utf8').trim()).toBe(RUN)
+        expect(existsSync(join(repo, '.dispatch', 'report.md'))).toBe(true)
+        expect(existsSync(join(runDir('run-2'), 'cycle.launched'))).toBe(false)
+        expect(cycleCalls()).toHaveLength(1)
+      })
+
+      it('launches once however many copies of the phase wait for the lock, and the cycle does not keep it', async () => {
+        hold()
+        counted()
+        const release = await holdLock()
+        const copies = [waiting('cycle-start'), waiting('cycle-start')]
+        await until(() => blocked().length === 2)
+        expect(existsSync(join(runDir(), 'cycle.launched'))).toBe(false)
+
+        release()
+        await until(() => copies.every((copy) => copy.exitCode === 0))
+        await until(() => calls().includes('run report'))
+
+        expect(cycleCalls()).toEqual(['run report'])
+        expect(running(standInPid())).toBe(true)
+        expect(lockFree()).toBe(true)
+      })
+
+      it('launches no cycle for a run whose finish phase has ended', () => {
+        counted()
+        pass(['toolchain'])
+        pass(['finish'], RUN, { JOB_STATUS: 'cancelled' })
+
+        const late = phase('cycle-start')
+
+        expect(late.status).toBe(1)
+        expect(late.stderr).toContain(`run ${RUN} has already ended; it launches no cycle`)
+        expect(cycleCalls()).toEqual([])
+      })
+
+      it('launches no cycle run, whatever its earlier phases decided', () => {
+        counted()
+        pass(['toolchain'])
+
+        const result = phase('cycle-start', RUN, { MODE: 'cycle' })
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('cycle mode is off on this host until ADR-0027 rule 4')
+        expect(existsSync(join(runDir(), 'cycle.launched'))).toBe(false)
+        expect(cycleCalls()).toEqual([])
       })
 
       it.each([
@@ -1078,6 +1199,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(seen.GH_TOKEN).toBe(TOKEN)
         expect(seen.LOGIN).toBe(PIPELINE)
         expect(seen.STARTED).toBe(left('started').trim())
+        // The cycle and the cleanup after it name the same run.
+        expect(seen.DISPATCH_RUN_ID).toBe(RUN)
+        expect(stepEnv('run').DISPATCH_RUN_ID).toBe(RUN)
         expect(existsSync(join(repo, '.dispatch'))).toBe(false)
         expect(left('dispatch/report.md')).toBe('report\n')
         expect(left('dispatch/scrubbed')).toBe('scrubbed\n')
@@ -1094,6 +1218,20 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         expect(stepEnv('cleanup').JOB_STATUS).toBe('failure')
         expect(left('status').trim()).toBe('failure')
+      })
+
+      it('waits for a phase that is launching, so a run never ends between the look and the launch', async () => {
+        counted()
+        const release = await holdLock()
+        const ending = waiting('finish', { JOB_STATUS: 'cancelled' })
+        await until(() => blocked().length === 1)
+        expect(existsSync(join(runDir(), 'status'))).toBe(false)
+
+        release()
+        await until(() => ending.exitCode === 0)
+
+        expect(left('status').trim()).toBe('cancelled')
+        expect(lockFree()).toBe(true)
       })
 
       it('runs no cleanup for a run that launched no cycle, which wrote nothing to clean', () => {
@@ -1183,7 +1321,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(sessionPids(session)).toEqual([])
       })
 
-      it('fails when the cycle is still running after the kill, and still cleans up', async () => {
+      it('ends nothing while the cycle is still running after the kill, and ends the run once it is gone', async () => {
         hold()
         counted()
         pass(['toolchain', 'cycle-start'])
@@ -1203,8 +1341,24 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         )
         expect(left('summary.md')).toMatch(/^Failed: the cycle of run run-1 still has running/m)
         expect(running(standInPid())).toBe(true)
+        notEnded()
+
+        expect(phase('finish', RUN, { JOB_STATUS: 'cancelled' }).status).toBe(0)
+        expect(running(standInPid())).toBe(false)
         expect(calls()).toContain('cleanup ')
         expect(left('status').trim()).toBe('cancelled')
+        expect(left('dispatch/owner').trim()).toBe(RUN)
+        expect(phase('toolchain', 'run-2').status).toBe(0)
+      })
+
+      it('ends a run that launched no cycle without the process table', () => {
+        counted()
+        pass(['toolchain'])
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'failure', ...NO_PROC })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(left('status').trim()).toBe('failure')
       })
 
       it('holds a new run until an earlier run that launched a cycle has ended its finish phase', async () => {
@@ -1221,19 +1375,45 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(early.stderr).toContain(
           `run ${RUN} launched a cycle and its finish phase has not ended; this fire does not start a cycle beside it`
         )
-        expect(early.stderr).toContain(`RUN_ID=${RUN} bash ${join(repo, PHASE)} finish`)
+        const [command] = early.stderr.match(/RUN_ID=.* finish$/m)!
         // The earlier run's reports are still where its finish phase will look for them.
         expect(readFileSync(join(repo, '.dispatch', 'report.md'), 'utf8')).toBe('report\n')
 
         pass(['finish'], 'run-2', { JOB_STATUS: 'failure' })
         expect(calls()).not.toContain('cleanup ')
-        pass(['finish'], RUN, { JOB_STATUS: 'cancelled' })
+        // As a person runs it: in a shell that does not know the server's state folder.
+        const bare = env({ JOB_STATUS: 'cancelled' })
+        delete bare.DISPATCH_STATE_DIR
+        const byHand = spawnSync('bash', ['-c', command], {
+          cwd: root,
+          encoding: 'utf8',
+          env: bare
+        })
+        expect(byHand.status, byHand.stderr).toBe(0)
+        expect(left('status').trim()).toBe('cancelled')
         expect(left('dispatch/report.md')).toBe('report\n')
         expect(left('dispatch/owner').trim()).toBe(RUN)
         expect(phase('toolchain', 'run-2').status).toBe(0)
       })
 
-      it("leaves a later run's writes and .dispatch alone when an earlier run's finish runs again", async () => {
+      it('prints a by-hand command that carries the settings the run had', async () => {
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        await until(() => strays().length === 0)
+        expect(left('mode').trim()).toBe('report')
+        // No phase launches a cycle-mode run here, so its record stands in for one.
+        writeFileSync(join(runDir(), 'mode'), 'cycle\n')
+        const agent = join(root, 'agent env')
+
+        const held = phase('toolchain', 'run-2', { BIRDBRAIN_AGENT_ENV_FILE: agent })
+
+        expect(held.stderr).toContain(
+          `RUN_ID=${RUN} DISPATCH_STATE_DIR=${state} MODE=cycle BIRDBRAIN_AGENT_ENV_FILE=${root}/agent\\ env bash ${join(repo, PHASE)} finish`
+        )
+      })
+
+      it("cleans up for its own run and leaves a later run's cycle and .dispatch alone when an earlier run's finish runs again", async () => {
         // The earlier run ends with a cleanup that failed, so its finish phase is owed a repeat.
         counted()
         pass(['toolchain', 'cycle-start'])
@@ -1253,12 +1433,10 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         const result = phase('finish', RUN, { JOB_STATUS: 'cancelled' })
 
-        expect(result.status).toBe(1)
-        expect(result.stderr).toContain(
-          `cleanup is not run for run ${RUN}: run run-2 launched a cycle after it`
-        )
-        expect(cleanups()).toBe(1)
-        expect(left('summary.md')).toMatch(/^Failed: cleanup is not run for run run-1/m)
+        expect(result.status, result.stderr).toBe(0)
+        expect(cleanups()).toBe(2)
+        expect(stepEnv('cleanup').DISPATCH_RUN_ID).toBe(RUN)
+        expect(stepEnv('run').DISPATCH_RUN_ID).toBe('run-2')
         expect(running(later)).toBe(true)
         expect(readFileSync(join(repo, '.dispatch', 'owner'), 'utf8').trim()).toBe('run-2')
         expect(existsSync(join(repo, '.dispatch', 'scrubbed'))).toBe(false)
@@ -1280,6 +1458,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(left('summary.md')).toMatch(/^Failed: this phase cannot read \/proc/m)
         expect(running(standInPid())).toBe(true)
         expect(existsSync(join(runDir(), 'cycle.gone'))).toBe(false)
+        notEnded()
         expect(phase('cycle-check', RUN, NO_PROC).status).toBe(1)
       })
 
@@ -1300,11 +1479,12 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
       })
 
       it('posts friction notes once, for a cycle-mode run that launched a cycle', async () => {
-        const cycle = { MODE: 'cycle' }
-        counted(RUN, cycle)
-        pass(['cycle-start'], RUN, cycle)
+        // The phases that start a cycle refuse cycle mode, so a report launch stands in for
+        // the run that finish is told was a cycle.
+        counted()
+        pass(['cycle-start'])
         await until(() => existsSync(join(runDir(), 'cycle.exit')))
-        pass(['finish', 'finish'], RUN, { ...cycle, JOB_STATUS: 'success' })
+        pass(['finish', 'finish'], RUN, { MODE: 'cycle', JOB_STATUS: 'success' })
 
         expect(calls().filter((call) => call.startsWith('friction'))).toEqual(['friction '])
         expect(stepEnv('friction').GITHUB_SHA).toMatch(/^[0-9a-f]{40}$/)
@@ -1315,9 +1495,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         ['a report-mode run', {}, true],
         ['a cycle-mode run that launched no cycle', { MODE: 'cycle' }, false]
       ])('posts no friction notes for %s', async (_title, mode, launches) => {
-        counted(RUN, mode)
+        counted()
         if (launches) {
-          pass(['cycle-start'], RUN, mode)
+          pass(['cycle-start'])
           await until(() => existsSync(join(runDir(), 'cycle.exit')))
         }
         pass(['finish'], RUN, { ...mode, JOB_STATUS: 'success' })
@@ -1338,6 +1518,37 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         pass(['finish'], RUN, { JOB_STATUS: 'success' })
 
         expect(readdirSync(join(state, 'runs')).sort()).toEqual(['recent', RUN].sort())
+      })
+
+      it('keeps an old run that launched a cycle until the run has ended and the cycle is gone', async () => {
+        const old = (run: string) => {
+          const before = new Date(Date.now() - 9 * 86_400_000)
+          utimesSync(runDir(run), before, before)
+        }
+        // run-2 ended its finish phase with its cycle still there; run-3 never ran one.
+        hold()
+        counted('run-2')
+        pass(['cycle-start'], 'run-2')
+        await until(() => calls().includes('run report'))
+        writeFileSync(join(runDir('run-2'), 'status'), 'cancelled\n')
+        mkdirSync(runDir('run-3'))
+        writeFileSync(join(runDir('run-3'), 'cycle.launched'), '')
+        writeFileSync(join(runDir('run-3'), 'cycle.gone'), '')
+        const kept = () => readdirSync(join(state, 'runs')).sort()
+        for (const run of ['run-2', 'run-3']) old(run)
+
+        pass(['finish'], RUN, { JOB_STATUS: 'success' })
+        expect(kept()).toEqual([RUN, 'run-2', 'run-3'])
+
+        for (const pid of strays()) kill(pid)
+        await until(() => strays().length === 0)
+        writeFileSync(join(runDir('run-3'), 'status'), 'failure\n')
+        for (const run of ['run-2', 'run-3']) old(run)
+        pass(['finish'], RUN, { JOB_STATUS: 'success', ...NO_PROC })
+        expect(kept()).toEqual([RUN, 'run-2', 'run-3'])
+
+        pass(['finish'], RUN, { JOB_STATUS: 'success' })
+        expect(kept()).toEqual([RUN])
       })
     })
   }

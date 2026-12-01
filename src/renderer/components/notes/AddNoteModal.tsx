@@ -39,7 +39,7 @@ export function AddNoteModal({
   const { create, update } = useNotesMutations(caseId)
   const [title, setTitle] = useState('')
   const readBody = useRef<(() => string) | null>(null)
-  // See CreateNoteCard: the Tag action writes the draft out early, and from
+  // The Tag action writes the draft out early, and from
   // then on Save updates that note instead of creating a second one (#391).
   const { draftNoteId, resetDraftNoteId, bindCreated } = useDraftNoteId()
   const editor = useNoteEditor({

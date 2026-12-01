@@ -66,8 +66,8 @@ describe('QuickNotesBlock', () => {
     expect(screen.getByText('No notes yet.')).toBeTruthy()
   })
 
-  // Same shape CreateNoteCard writes: a title plus an empty body document, so a
-  // quick note is an ordinary note rather than a second kind of record.
+  // A title plus an empty body document, so a quick note is an ordinary note rather than a
+  // second kind of record.
   it('creates a note with an empty body document and clears the field', async () => {
     const create = vi.fn(async () => note({}))
     fakeBridge({ notes: { create } })

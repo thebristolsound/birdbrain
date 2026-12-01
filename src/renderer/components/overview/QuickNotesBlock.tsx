@@ -12,9 +12,9 @@ interface QuickNotesBlockProps {
 }
 
 /**
- * A one-line note capture and the two most recent notes. The input writes the
- * same shape CreateNoteCard does — a title with an empty body document — so a
- * quick note is an ordinary note, not a second kind of record.
+ * A one-line note capture and the two most recent notes. The input writes a
+ * title with an empty body document, so a quick note is an ordinary note, not a
+ * second kind of record.
  */
 export function QuickNotesBlock({ caseId, notes }: QuickNotesBlockProps) {
   const { create } = useNotesMutations(caseId)

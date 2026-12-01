@@ -10,7 +10,6 @@ vi.mock('@renderer/lib/notify', () => ({
   notify: { error: vi.fn(), warn: vi.fn(), success: vi.fn(), info: vi.fn() }
 }))
 
-import { CreateNoteCard } from '@renderer/components/notes/CreateNoteCard'
 import { AddNoteModal } from '@renderer/components/notes/AddNoteModal'
 import { fakeBridge } from '../renderer/fakeBridge'
 
@@ -90,138 +89,11 @@ async function tagTheSelection(): Promise<void> {
   })
 }
 
-/**
- * NotesOverview renders the card whether it is open or not, so closing it is a
- * prop flip rather than an unmount — which is the state the draft lifecycle has
- * to survive.
- */
-function ToggleHarness() {
-  const [open, setOpen] = useState(true)
-  return (
-    <CreateNoteCard
-      caseId={CASE_ID}
-      isOpen={open}
-      onToggle={() => setOpen((v) => !v)}
-      onCreated={() => setOpen(false)}
-    />
-  )
-}
-
 beforeEach(() => {
   vi.restoreAllMocks()
 })
 
 afterEach(cleanup)
-
-describe('CreateNoteCard close control (#1537)', () => {
-  it('names the close button and closes through it', () => {
-    const onToggle = vi.fn()
-    wrap(<CreateNoteCard caseId={CASE_ID} isOpen onToggle={onToggle} onCreated={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Close new note' }))
-    expect(onToggle).toHaveBeenCalled()
-  })
-})
-
-describe('CreateNoteCard draft tagging (#391)', () => {
-  it('writes the draft out so the tag has a note to attach to, then updates on Save', async () => {
-    const { create, update, applyToNote } = stubBridge()
-    wrap(<CreateNoteCard caseId={CASE_ID} isOpen onToggle={vi.fn()} onCreated={vi.fn()} />)
-    fireEvent.change(screen.getByTestId('create-note-title'), {
-      target: { value: 'Wire transfer' }
-    })
-
-    selectInEditor('wire transfer')
-    await tagTheSelection()
-
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
-    expect(applyToNote).toHaveBeenCalledWith({ noteId: 'note-1', name: 'wire-transfer' })
-
-    // Saving must not create a second note — the card is editing a real one now.
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('create-note-submit'))
-    })
-    expect(create).toHaveBeenCalledTimes(1)
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'note-1', title: 'Wire transfer' })
-    )
-  })
-
-  it('cancelling the draft does not leave Save pointed at the note it wrote out', async () => {
-    const { create, update } = stubBridge()
-    wrap(<ToggleHarness />)
-    fireEvent.change(screen.getByTestId('create-note-title'), {
-      target: { value: 'Wire transfer' }
-    })
-
-    selectInEditor('wire transfer')
-    await tagTheSelection()
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
-
-    fireEvent.click(screen.getByText('Cancel'))
-    fireEvent.click(screen.getByTestId('notes-new-button'))
-    fireEvent.change(screen.getByTestId('create-note-title'), { target: { value: 'Second' } })
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('create-note-submit'))
-    })
-
-    // The tagged note keeps the body it was saved with; this is a new note.
-    expect(update).not.toHaveBeenCalled()
-    expect(create).toHaveBeenCalledTimes(2)
-    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Second' }))
-  })
-
-  it('a create still in flight at Cancel does not rebind the reopened card (#873)', async () => {
-    const { create, update } = stubBridge()
-    const pending = deferred<Note>()
-    create.mockImplementationOnce(() => pending.promise)
-    wrap(<ToggleHarness />)
-    fireEvent.change(screen.getByTestId('create-note-title'), {
-      target: { value: 'Wire transfer' }
-    })
-
-    selectInEditor('wire transfer')
-    await tagTheSelection()
-    expect(create).toHaveBeenCalledTimes(1)
-
-    fireEvent.click(screen.getByText('Cancel'))
-    await act(async () => {
-      pending.resolve(noteRow('note-1'))
-    })
-
-    fireEvent.click(screen.getByTestId('notes-new-button'))
-    fireEvent.change(screen.getByTestId('create-note-title'), { target: { value: 'Second' } })
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('create-note-submit'))
-    })
-
-    expect(update).not.toHaveBeenCalled()
-    expect(create).toHaveBeenCalledTimes(2)
-    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Second' }))
-  })
-
-  it('abandons the cancelled draft rather than resuming it on reopen', async () => {
-    stubBridge()
-    wrap(<ToggleHarness />)
-    fireEvent.change(screen.getByTestId('create-note-title'), { target: { value: 'Abandoned' } })
-
-    fireEvent.click(screen.getByText('Cancel'))
-    fireEvent.click(screen.getByTestId('notes-new-button'))
-
-    expect((screen.getByTestId('create-note-title') as HTMLInputElement).value).toBe('')
-  })
-
-  it('still creates on Save when nothing was tagged', async () => {
-    const { create, update } = stubBridge()
-    wrap(<CreateNoteCard caseId={CASE_ID} isOpen onToggle={vi.fn()} onCreated={vi.fn()} />)
-    fireEvent.change(screen.getByTestId('create-note-title'), { target: { value: 'Plain' } })
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('create-note-submit'))
-    })
-    expect(create).toHaveBeenCalledTimes(1)
-    expect(update).not.toHaveBeenCalled()
-  })
-})
 
 describe('AddNoteModal draft tagging (#391)', () => {
   function renderModal() {

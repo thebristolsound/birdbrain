@@ -9,6 +9,7 @@ printf '{"labels":["merge"]}' >"$tmp/merge.json"
 printf '{"labels":["merge-gate"]}' >"$tmp/gate.json"
 printf '{"labels":["break-glass"]}' >"$tmp/glass.json"
 printf '{"labels":["queued"]}' >"$tmp/queued.json"
+printf '{"body":"about queued"}' >"$tmp/plain.json"
 fails=0
 
 expect() {
@@ -61,6 +62,17 @@ expect 2 'gh api -X PATCH repos/o/r/issues/12 -f "labels[]=queued"'
 expect 2 'gh api repos/o/r/issues --input queued.json'
 expect 2 'gh issue create --title "use BIRDBRAIN_MAINTAINER_LABEL_OK=1 here" --label queued'
 expect 2 'BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh pr view 12; gh pr edit 12 --add-label merge'
+expect 2 'gh pr edit 12 --add-label merge; export BIRDBRAIN_MAINTAINER_LABEL_OK=1'
+expect 2 'gh issue edit 12 --add-label queued BIRDBRAIN_MAINTAINER_LABEL_OK=1'
+expect 2 'BIRDBRAIN_MAINTAINER_LABEL_OK=1 git push && gh pr edit 12 --add-label merge'
+expect 0 'git push && BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh pr edit 12 --add-label merge'
+expect 2 'gh issue create --title -R --label queued'
+expect 2 'gh pr new --title t --label merge'
+expect 2 'gh pr create -wl merge --title t'
+expect 2 'gh api --method=PATCH repos/o/r/issues/12 -f "labels[]=queued"'
+expect 2 'gh api -XPOST repos/o/r/issues -f title=t -f "labels[]=queued"'
+expect 2 'gh api -X PATCH repos/o/r/issues/12 --input -'
+expect 0 'gh api -X PATCH repos/o/r/issues/12 --input plain.json'
 expect 0 'export BIRDBRAIN_MAINTAINER_LABEL_OK=1; gh issue edit 12 --add-label queued'
 expect 0 'env BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh issue create --title t --label queued'
 expect 0 'gh issue create --title "about queued" --body "queued" --label bug'

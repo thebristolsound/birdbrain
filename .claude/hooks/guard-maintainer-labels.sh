@@ -4,8 +4,8 @@
 # ADR-0028, ADR-0041, ADR-0057); an agent applied `merge` by mistake during the 2026-10-08 sweep
 # (#1775). The dispatch pre-gate takes off a `queued` another account added, but an agent on the
 # maintainer's machine uses the maintainer's account.
-# Override, only when the maintainer asked for the label in this session: prefix the command
-# with BIRDBRAIN_MAINTAINER_LABEL_OK=1.
+# Override, only when the maintainer asked for the label in this session: put
+# BIRDBRAIN_MAINTAINER_LABEL_OK=1 directly before each gh or agh command that adds it.
 # Hook exit codes: 0 allows the command, 2 blocks it and feeds stderr back to the agent.
 set -u
 
@@ -66,14 +66,15 @@ const hits = []
 // inside a title or a body is not an override.
 let exported = false
 
-// The command words of a gh call: -R and --repo are accepted before any of them.
+// gh accepts -R and --repo before its command words. Past those words the tokens stay as they are.
 function withoutRepoFlag(args) {
-  const out = []
-  for (let i = 0; i < args.length; i++) {
+  const words = []
+  let i = 0
+  for (; i < args.length && words.length < 2; i++) {
     if (args[i] === "-R" || args[i] === "--repo") i++
-    else if (!/^(-R.|--repo=)/.test(args[i])) out.push(args[i])
+    else if (!/^(-R.|--repo=)/.test(args[i])) words.push(args[i])
   }
-  return out
+  return [...words, ...args.slice(i)]
 }
 
 for (let seg of segments) {
@@ -143,11 +144,13 @@ for (let seg of segments) {
 if (hits.length) {
   const list = [...new Set(hits)].join(", ")
   process.stderr.write(
-    "guard-maintainer-labels: this command adds a maintainer-only label (" + list + "). " +
+    "guard-maintainer-labels: this command adds, or may add, a maintainer-only label (" + list + "). " +
     "Only the maintainer applies `merge`, `approved`, `break-glass` and `queued` " +
     "(docs/agents/triage-labels.md, ADR-0028, ADR-0041, ADR-0057). " +
-    "If the maintainer asked you to apply it in this session, re-run the same command prefixed " +
-    "with BIRDBRAIN_MAINTAINER_LABEL_OK=1. Otherwise leave the label for the maintainer.\n"
+    "For an unchecked --input body, write the body to a file and pass its path. " +
+    "If the maintainer asked you to apply the label in this session, put " +
+    "BIRDBRAIN_MAINTAINER_LABEL_OK=1 directly before each gh or agh command that adds it. " +
+    "Otherwise leave the label for the maintainer.\n"
   )
   process.exit(2)
 }

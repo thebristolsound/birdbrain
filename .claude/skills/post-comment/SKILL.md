@@ -59,6 +59,12 @@ The two cycle first lines and the override record's first line are read back by 
 (`cleanup.sh`, the override hygiene check), so they are exempt from the plain-language check.
 A bot trigger is read back by the review bot it names, so it is exempt the same way.
 
+In a scheduled cycle, where `BIRDBRAIN_DISPATCH=1`, a claim also names its run, because
+`cleanup.sh` undoes no claim that does not name its own. A claim is a cycle claim, or a comment
+whose first line is `Dispatch slot claimed for this issue; a cycle is starting.` The linter then
+requires the line `<!-- dispatch run: <id> -->`, with the id from `DISPATCH_RUN_ID`, on the top
+layer. A claim made anywhere else carries none.
+
 Rules for every kind:
 
 - No `Co-authored-by` and no platform footer. You author the comment; the

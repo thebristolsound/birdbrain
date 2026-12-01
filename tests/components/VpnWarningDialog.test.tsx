@@ -37,7 +37,7 @@ describe('VpnWarningDialog', () => {
     const dialog = screen.getByTestId('vpn-warning-dialog')
     expect(screen.getByRole('heading', { name: 'Birdbrain did not see a VPN' })).toBeDefined()
     expect(dialog.querySelector('p')?.textContent).toBe(
-      'Sites will see this computer’s own connection. A VPN on your router or network does ' +
+      'Sites may see this computer’s own connection. A VPN on your router or network does ' +
         'not show here.'
     )
     expect(dialog.textContent).not.toMatch(/no VPN/i)

@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import type { InventoryRow } from '@shared/types'
 import type {
   EntityMenuTarget,
@@ -12,7 +12,7 @@ import {
   type DataNodeKey,
   type DataTreeNode
 } from '@renderer/components/data/dataTreeModel'
-import { rowsForNode } from '@renderer/components/data/dataTableModel'
+import { filterRows, rowsForNode, toArtifactRow } from '@renderer/components/data/dataTableModel'
 import { copyCaptureHash } from '@renderer/components/captures/useCopyCaptureHash'
 import { copyDigest, copyValue } from '@renderer/components/data/copy'
 
@@ -23,6 +23,9 @@ interface DataContextMenuOptions {
   // What the table knows beyond the inventory, so a node's Verify covers the
   // rows the node actually shows (this session's buckets, a Selector's hits).
   context: RowContext
+  // The typed search, which hides rows from the table. A node's Verify leaves
+  // those out, so a row the search hid is not verified unseen.
+  query: string
   /** Which Exhibits a Capture-only action can open: the ids with a viewer. */
   captureIds: ReadonlySet<string>
   onOpenCapture: (captureId: string) => void
@@ -48,6 +51,7 @@ export function useDataContextMenu({
   rows,
   indicatorCategories,
   context,
+  query,
   captureIds,
   onOpenCapture,
   onVerify,
@@ -93,6 +97,17 @@ export function useDataContextMenu({
     [captureIds, onOpenCapture, onVerify, onCommit, onDiscard]
   )
 
+  const matchedIds = useMemo(
+    () =>
+      new Set(
+        filterRows(
+          rows.map((row) => toArtifactRow(row, rows, context.captures)),
+          query
+        ).map((row) => row.id)
+      ),
+    [rows, context.captures, query]
+  )
+
   const nodeTarget = useCallback(
     (node: DataTreeNode): EntityMenuTarget | null => {
       // Group heads render as eyebrows, not rows.
@@ -104,7 +119,7 @@ export function useDataContextMenu({
         node.key === 'manifest-ledger'
           ? []
           : rowsForNode(rows, node.key, captures, extras)
-              .filter((row) => row.entity === 'exhibit')
+              .filter((row) => row.entity === 'exhibit' && matchedIds.has(row.id))
               .map((row) => row.id)
       if (!node.hasChildren && exhibitIds.length === 0) return null
       const target: NodeMenuTarget = {
@@ -127,7 +142,7 @@ export function useDataContextMenu({
       }
       return target
     },
-    [rows, indicatorCategories, context, onSelectNode, onSetExpanded, onVerify]
+    [rows, indicatorCategories, context, matchedIds, onSelectNode, onSetExpanded, onVerify]
   )
 
   return { rowTarget, nodeTarget }

@@ -57,6 +57,8 @@ settle_seconds=10
 # keeps the first start.
 [ -s "$run_dir/started" ] || date -u +%FT%TZ > "$run_dir/started"
 export GITHUB_STEP_SUMMARY="$summary" TARGET_ISSUE="$target" DISPATCH_LOCAL_LEDGER="$ledger"
+# What this run's writes on GitHub name it by; its cleanup undoes no other.
+export DISPATCH_RUN_ID="$RUN_ID"
 # Public comments carry it, so it names the run and not the machine.
 export RUN_URL="local dispatch run $RUN_ID"
 
@@ -275,9 +277,8 @@ case "$phase" in
   toolchain)
     # The workflow's own limit of one run at a time ends when a run is cancelled, while that
     # run's cycle can still be stopping and its finish phase can still be minutes away. Two
-    # cycles would share .dispatch in one checkout, and that finish runs cleanup.sh, which
-    # takes every write of the machine account since its own run started for its own. So no
-    # run gets past here while another that launched a cycle has not ended its finish phase.
+    # cycles would share .dispatch in one checkout, and that finish moves it. So no run gets
+    # past here while another that launched a cycle has not ended its finish phase.
     proc_readable || fail "$no_proc; this fire does not start one"
     for other in "$state"/runs/*/; do
       other="${other%/}"
@@ -510,22 +511,12 @@ case "$phase" in
     # Whether the .dispatch in the checkout is this run's: cycle-start names its run in it.
     owns_dispatch=""
     [ "$(cat .dispatch/owner 2> /dev/null || true)" != "$RUN_ID" ] || owns_dispatch=1
-    # cleanup.sh takes every pending status, claim and label the machine account wrote since
-    # this run started for this run's. Only a cycle writes those, so a run that launched none
-    # has nothing to clean; a cleanup that passed is not run again; and once another run has
-    # launched a cycle after this one, its writes fall in that window, so cleanup is not run.
+    # Only a cycle writes what cleanup.sh undoes, so a run that launched none has nothing to
+    # clean, and a cleanup that passed is not run again. It undoes only writes that name this
+    # run, so another run's cycle may be working meanwhile, here or on GitHub Actions.
     if [ -s "$run_dir/identity" ] && [ -e "$run_dir/cycle.launched" ]; then
-      later=""
-      for other in "$state"/runs/*/; do
-        other="${other%/}"
-        [ ! "$other/cycle.launched" -nt "$run_dir/cycle.launched" ] || later="$(basename "$other")"
-      done
       if [ -e "$run_dir/cleanup.done" ]; then
         :
-      elif [ -n "$later" ]; then
-        echo "Failed: cleanup is not run for run $RUN_ID: run $later launched a cycle after it, and cleanup would undo that run's writes. See what run $RUN_ID left on GitHub by hand" >> "$summary"
-        echo "cleanup is not run for run $RUN_ID: run $later launched a cycle after it" >&2
-        code=1
       elif (load_identity && JOB_STATUS="$status" bash "$steps/cleanup.sh") > "$run_dir/cleanup.log" 2>&1; then
         : > "$run_dir/cleanup.done"
       else

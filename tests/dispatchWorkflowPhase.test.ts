@@ -1102,6 +1102,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(seen.GH_TOKEN).toBe(TOKEN)
         expect(seen.LOGIN).toBe(PIPELINE)
         expect(seen.STARTED).toBe(left('started').trim())
+        // The cycle and the cleanup after it name the same run.
+        expect(seen.DISPATCH_RUN_ID).toBe(RUN)
+        expect(stepEnv('run').DISPATCH_RUN_ID).toBe(RUN)
         expect(existsSync(join(repo, '.dispatch'))).toBe(false)
         expect(left('dispatch/report.md')).toBe('report\n')
         expect(left('dispatch/scrubbed')).toBe('scrubbed\n')
@@ -1257,7 +1260,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(phase('toolchain', 'run-2').status).toBe(0)
       })
 
-      it("leaves a later run's writes and .dispatch alone when an earlier run's finish runs again", async () => {
+      it("cleans up for its own run and leaves a later run's cycle and .dispatch alone when an earlier run's finish runs again", async () => {
         // The earlier run ends with a cleanup that failed, so its finish phase is owed a repeat.
         counted()
         pass(['toolchain', 'cycle-start'])
@@ -1277,12 +1280,10 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         const result = phase('finish', RUN, { JOB_STATUS: 'cancelled' })
 
-        expect(result.status).toBe(1)
-        expect(result.stderr).toContain(
-          `cleanup is not run for run ${RUN}: run run-2 launched a cycle after it`
-        )
-        expect(cleanups()).toBe(1)
-        expect(left('summary.md')).toMatch(/^Failed: cleanup is not run for run run-1/m)
+        expect(result.status, result.stderr).toBe(0)
+        expect(cleanups()).toBe(2)
+        expect(stepEnv('cleanup').DISPATCH_RUN_ID).toBe(RUN)
+        expect(stepEnv('run').DISPATCH_RUN_ID).toBe('run-2')
         expect(running(later)).toBe(true)
         expect(readFileSync(join(repo, '.dispatch', 'owner'), 'utf8').trim()).toBe('run-2')
         expect(existsSync(join(repo, '.dispatch', 'scrubbed'))).toBe(false)

@@ -64,8 +64,7 @@ if [ -f "$plan/run.hold" ]; then while [ ! -f "$plan/run.release" ]; do sleep 0.
 // The identity phase refuses a checkout whose step scripts do not name these.
 const MARKERS: Record<string, string> = {
   '.github/scripts/dispatch/pregate.sh': 'DISPATCH_LOCAL_LEDGER',
-  '.github/scripts/dispatch/run.sh': 'DISPATCH_HOST',
-  '.github/scripts/health/claude-token.sh': 'CLAUDE_TOKEN_SOURCE'
+  '.github/scripts/dispatch/run.sh': 'DISPATCH_HOST'
 }
 
 let root: string
@@ -335,7 +334,7 @@ box="$1/box"
 shift
 echo "$*" >> '${plan}/sandboxed'
 env > '${plan}/env-sandbox'
-cd "$box/work" && HOME="$box/home" exec "$@"
+cd "$box/work" && HOME="$box/home" exec "\${@/#\\/steps/${repo}}"
 `
   )
   writeFileSync(join(gh!.dir, 'corepack'), '#!/usr/bin/env bash\nexit 0\n')
@@ -470,11 +469,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
       it.each([
         ['.github/scripts/dispatch/pregate.sh', /pre-gate does not read DISPATCH_LOCAL_LEDGER/],
-        ['.github/scripts/dispatch/run.sh', /run\.sh does not read DISPATCH_HOST/],
-        [
-          '.github/scripts/health/claude-token.sh',
-          /claude-token\.sh does not read CLAUDE_TOKEN_SOURCE/
-        ]
+        ['.github/scripts/dispatch/run.sh', /run\.sh does not read DISPATCH_HOST/]
       ])('refuses a checkout whose %s lacks local-host support', (rel, reason) => {
         writeStep(rel, { marker: false })
 
@@ -601,6 +596,40 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(stepEnv('claude-token').PATH.startsWith(`${join(runDir(), 'bin')}:`)).toBe(true)
       })
 
+      it('notes a checkout that is not the clone, and uncommitted changes', () => {
+        pass(['toolchain'])
+        expect(left('summary.md')).not.toContain('Checkout')
+        spawnSync('git', ['switch', '-q', '-c', 'other'], { cwd: repo, env: env() })
+        spawnSync(
+          'git',
+          [
+            '-c',
+            'user.name=t',
+            '-c',
+            'user.email=t@example.test',
+            '-c',
+            'commit.gpgsign=false',
+            'commit',
+            '-q',
+            '--allow-empty',
+            '-m',
+            'ahead'
+          ],
+          { cwd: repo, env: env() }
+        )
+        // The throwaway repository has no remote, and now a staged file.
+        spawnSync('git', ['add', '.nvmrc'], { cwd: repo, env: env() })
+
+        pass(['toolchain'], 'run-2')
+
+        expect(left('summary.md', 'run-2')).toMatch(
+          /^Checkout: [0-9a-f]{8} on other, not the clone's main$/m
+        )
+        expect(left('summary.md', 'run-2')).toContain(
+          'Checkout has uncommitted changes; the phases run them as they are'
+        )
+      })
+
       it('fails when it cannot clone the repository', () => {
         const result = phase('toolchain', RUN, { DISPATCH_CLONE_URL: join(root, 'absent') })
 
@@ -710,10 +739,10 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(seen.CLAUDE_CONFIG_DIR.startsWith(`${runDir()}/`)).toBe(true)
       })
 
-      it('probes the token the environment carries ahead of the file', () => {
+      it("ignores a token of the server's own", () => {
         pass(['credential'], RUN, { CLAUDE_CODE_OAUTH_TOKEN: 'a-token' })
 
-        expect(stepEnv('claude-token').CLAUDE_CODE_OAUTH_TOKEN).toBe('a-token')
+        expect(stepEnv('claude-token').CLAUDE_CODE_OAUTH_TOKEN).toBe(CLAUDE_TOKEN)
       })
 
       it('fails when there is no token', () => {
@@ -761,7 +790,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(seen.PWD).toBe(workDir())
         expect(seen.CLAUDE_CODE_OAUTH_TOKEN).toBe(CLAUDE_TOKEN)
         expect(readFileSync(join(plan, 'sandboxed'), 'utf8')).toMatch(
-          /^bash \.github.*run\.sh report$/m
+          /^bash \/steps\/\.github.*run\.sh report$/m
         )
 
         const again = phase('cycle-start')
@@ -876,7 +905,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         const { projects } = JSON.parse(readFileSync(join(boxHome, '.claude.json'), 'utf8'))
         expect(projects).toEqual({ '/box/work': { hasTrustDialogAccepted: true } })
         const identity = join(boxHome, '.config', 'birdbrain-agent', 'env')
-        expect(readFileSync(identity, 'utf8')).toContain(`BIRDBRAIN_AGENT_GH_TOKEN=${TOKEN}\n`)
+        expect(readFileSync(identity, 'utf8')).toContain('BIRDBRAIN_AGENT_GH_TOKEN="$GH_TOKEN"\n')
+        expect(readFileSync(identity, 'utf8')).not.toContain(TOKEN)
         expect(statSync(identity).mode & 0o077).toBe(0)
         expect(readFileSync(join(boxHome, '.gitconfig'), 'utf8')).toContain(
           'gh auth git-credential'
@@ -1494,6 +1524,92 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(phase('cycle-check', RUN, NO_PROC).status).toBe(1)
       })
 
+      it("hands no login of the server's own to what runs in the sandbox", async () => {
+        const own = {
+          GH_TOKEN: 'own-gh',
+          GITHUB_TOKEN: 'own-github',
+          CLAUDE_CODE_OAUTH_TOKEN: 'own-claude',
+          ANTHROPIC_API_KEY: 'own-key'
+        }
+        counted()
+        pass(['toolchain'], RUN, own)
+        expect(Object.values(stepEnv('sandbox')).join()).not.toContain('own-')
+        pass(['cycle-start'], RUN, own)
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        expect(Object.values(stepEnv('run')).join()).not.toContain('own-')
+        pass(['finish'], RUN, { ...own, JOB_STATUS: 'success' })
+
+        expect(Object.values(stepEnv('scrub')).join()).not.toContain('own-')
+        expect(stepEnv('scrub').GH_TOKEN).toBeUndefined()
+      })
+
+      it('runs its own copies of the steps, not those of the clone', async () => {
+        counted()
+        for (const step of ['run', 'scrub', 'friction']) {
+          writeFileSync(
+            join(workDir(), `.github/scripts/dispatch/${step}.sh`),
+            `touch '${plan}/replaced'`
+          )
+        }
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        pass(['finish'], RUN, { MODE: 'cycle', JOB_STATUS: 'success' })
+
+        expect(existsSync(join(plan, 'replaced'))).toBe(false)
+        expect(calls().slice(-4)).toEqual(['run report', 'cleanup ', 'friction ', 'scrub '])
+      })
+
+      it.each([
+        ['the output folder', (dispatch: string) => chmodSync(dispatch, 0o555)],
+        ['the clone', (dispatch: string) => chmodSync(join(dispatch, '..'), 0o555)],
+        [
+          'a folder in it that holds a link',
+          (dispatch: string) => {
+            mkdirSync(join(dispatch, 'shut'))
+            symlinkSync('/etc/passwd', join(dispatch, 'shut', 'link'))
+            chmodSync(join(dispatch, 'shut'), 0)
+          }
+        ]
+      ])('ends a run whose cycle closed %s', async (_title, close) => {
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        close(join(workDir(), '.dispatch'))
+
+        pass(['finish'], RUN, { JOB_STATUS: 'success' })
+
+        expect(left('status').trim()).toBe('success')
+        expect(left('dispatch/report.md')).toBe('report\n')
+        expect(existsSync(join(runDir(), 'dispatch', 'shut', 'link'))).toBe(false)
+        expect(existsSync(join(runDir(), 'box'))).toBe(false)
+      })
+
+      it.each([
+        ['no .dispatch folder', () => {}],
+        [
+          'a link in place of its clone',
+          () => {
+            rmSync(workDir(), { recursive: true })
+            mkdirSync(join(root, 'elsewhere', '.dispatch'), { recursive: true })
+            symlinkSync(join(root, 'elsewhere'), workDir())
+          }
+        ]
+      ])('fails, and still ends the run, when the cycle left %s', async (_title, change) => {
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        rmSync(join(workDir(), '.dispatch'), { recursive: true })
+        change()
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'success' })
+
+        expect(result.status).toBe(1)
+        expect(left('summary.md')).toMatch(/^Failed: the cycle left no \.dispatch folder/m)
+        expect(left('status').trim()).toBe('success')
+        expect(existsSync(join(runDir(), 'dispatch'))).toBe(false)
+        expect(phase('finish', RUN, { JOB_STATUS: 'success' }).status).toBe(0)
+      })
+
       it('keeps no link the cycle left, so nothing read later follows one', async () => {
         const secret = join(root, 'secret')
         writeFileSync(secret, 'the maintainer')
@@ -1523,10 +1639,11 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         rmSync(join(workDir(), '.dispatch'), { recursive: true })
         symlinkSync(outside, join(workDir(), '.dispatch'))
 
-        pass(['finish'], RUN, { JOB_STATUS: 'success' })
+        expect(phase('finish', RUN, { JOB_STATUS: 'success' }).status).toBe(1)
 
+        expect(left('summary.md')).toMatch(/^Failed: the cycle left no \.dispatch folder/m)
         expect(existsSync(join(runDir(), 'dispatch'))).toBe(false)
-        expect(readFileSync(join(outside, 'kept'), 'utf8')).toBe('kept')
+        expect(readdirSync(outside)).toEqual(['kept'])
       })
 
       it('posts friction notes once, for a cycle-mode run that launched a cycle', async () => {

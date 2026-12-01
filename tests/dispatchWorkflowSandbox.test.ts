@@ -3,7 +3,7 @@ import { spawnSync } from 'child_process'
 import { createServer as createHttpServer, request } from 'http'
 import { connect, createServer, type AddressInfo, type Server } from 'net'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { tmpdir, userInfo } from 'os'
 import { join, resolve } from 'path'
 import {
   ALLOWED_HOSTS,
@@ -122,14 +122,14 @@ const canSandbox =
     'true'
   ]).status === 0
 
-// Hosts that forbid unprivileged user namespaces, GitHub's runners among them, skip these; the
-// sandbox refuses to start there, so no cycle runs without it.
+// Skipped off Linux, where a process cannot make a user namespace, and without socat or gh. The
+// sandbox refuses to start there too, so no cycle runs without it.
 describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
   let root: string
   let runDir: string
 
-  const run = (script: string, env: NodeJS.ProcessEnv = {}) =>
-    spawnSync('bash', [SANDBOX, runDir, 'bash', '-c', script], {
+  const run = (script: string, env: NodeJS.ProcessEnv = {}, args: string[] = []) =>
+    spawnSync('bash', [SANDBOX, runDir, 'bash', '-c', script, '_', ...args], {
       encoding: 'utf8',
       env: { ...process.env, ...env }
     })
@@ -141,13 +141,15 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-  it('hides the user, the files and the sockets outside the box', () => {
+  it('hides the files and the sockets outside the box', () => {
     const secret = join(root, 'secret')
     writeFileSync(secret, 'the maintainer')
 
     const result = run(
-      `cat '${secret}' '${process.env.HOME}/.config/gh/hosts.yml' 2> /dev/null
-       ls -A /home /run /root 2> /dev/null; ls -d /box/* /run/user /var/run /mnt 2> /dev/null; echo "$HOME"`
+      `cat "$1" "$2/.config/gh/hosts.yml" 2> /dev/null
+       ls -A /home /run /root 2> /dev/null; ls -d /box/* /run/user /var/run /mnt 2> /dev/null; echo "$HOME"`,
+      {},
+      [secret, process.env.HOME ?? '']
     )
 
     expect(result.status, result.stderr).toBe(0)
@@ -203,18 +205,70 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
     const port = await listen(server)
 
     const result = run(
-      `(exec 3<> /dev/tcp/127.0.0.1/${port}) 2> /dev/null && echo reached
-       for i in 1 2 3 4 5; do curl -s -o /dev/null https://example.invalid/ ; [ $? = 56 ] && break; sleep 0.3; done
-       curl -s --noproxy '*' -m 3 https://github.com/ > /dev/null; echo "direct $?"`
+      `(exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null && echo reached
+       curl -sS -o /dev/null https://example.invalid/ 2>&1
+       curl -s --noproxy '*' -m 3 https://github.com/ > /dev/null; echo "direct $?"`,
+      {},
+      [String(port)]
     )
 
     server.close()
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).not.toContain('reached')
     expect(result.stdout).not.toContain('direct 0')
+    // The relay was ready for the first command, and the proxy answered it.
+    expect(result.stdout).toContain('response 403')
     expect(readFileSync(join(runDir, 'net', 'refused.log'), 'utf8')).toContain(
       'example.invalid:443'
     )
+  })
+
+  it('gives the account and the machine names of its own', () => {
+    const result = run(
+      'id -un; getent passwd; cat /etc/hostname /etc/hosts; uname -n; echo "$DISPATCH_RUN_DIR"',
+      {
+        DISPATCH_RUN_DIR: runDir
+      }
+    )
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toMatch(
+      /^dispatch\ndispatch:x:\d+:\d+::\/box\/home:\/bin\/bash\ndispatch\n/
+    )
+    expect(result.stdout).toMatch(/\ndispatch\n\/runs\/run\n$/)
+    expect(result.stdout).not.toContain(userInfo().homedir)
+    expect(result.stdout).not.toContain(root)
+    expect(userInfo().username === 'dispatch' || !result.stdout.includes(userInfo().username)).toBe(
+      true
+    )
+  })
+
+  it('brings in the tools one file at a time, and the steps of this checkout read-only', () => {
+    const result = run(
+      'ls /tools /tools/bin /tools/lib; corepack --version > /dev/null && npm --version > /dev/null && echo managers; touch /steps/.github/scripts/x /tools/bin/x 2> /dev/null || echo read-only; ls /steps/.github/scripts/dispatch/run.sh; ls -A /steps /steps/.claude'
+    )
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toMatch(/^\/tools:\nbin\nlib\n/)
+    const names = result.stdout.split('/tools/bin:\n')[1].split('\n\n')[0].split('\n')
+    const known = ['corepack', 'gh', 'jq', 'node', 'npm', 'npx', 'socat', 'vale']
+    expect(names.filter((name) => !known.includes(name))).toEqual([])
+    expect(names).toEqual(expect.arrayContaining(['corepack', 'gh', 'node', 'socat']))
+    expect(result.stdout).toContain('managers\nread-only\n/steps/.github/scripts/dispatch/run.sh')
+    expect(result.stdout).toContain('/steps:\n.claude\n.github\n')
+  })
+
+  it('finds a tool that lives outside the usual folders, and shows nothing beside it', () => {
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'claude'), '#!/bin/bash\necho found\n', { mode: 0o755 })
+    writeFileSync(join(bin, 'secret'), 'the maintainer')
+
+    const result = run('claude; ls /tools/bin', { SANDBOX_CLAUDE_BIN: join(bin, 'claude') })
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toMatch(/^found\n/)
+    expect(result.stdout).not.toContain('secret')
   })
 
   it('makes no nested user namespace', () => {

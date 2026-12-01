@@ -3,13 +3,14 @@
 # cycle reads public comments and runs with permission prompts off, so whatever its user can
 # read, a comment can ask it for.
 #
-# The command sees the system's programs, the few tools named below, and three folders of its
-# run: box/work (its clone), box/home and tmp. The maintainer's home folder, the desktop session, the
+# The command sees the system's programs, the few tools named below, the steps of this checkout
+# at /steps, and three folders of its run: box/work (its clone), box/home and tmp. The maintainer's home folder, the desktop session, the
 # keyring, SSH keys and agents, other checkouts and every local socket are not there. Its
 # network holds only the proxy in egress-proxy.mjs. Its processes end when this script does.
 #
 # Usage: sandbox.sh <run directory> <command> [argument...]
-# Env: only the variables in `pass` below reach the command.
+# Env: only the variables in `pass` below reach the command, and DISPATCH_RUN_DIR keeps its
+#      last part only: the rest is a path of the maintainer's.
 # Exit: the command's status, or 1 with a reason when the sandbox cannot start.
 set -euo pipefail
 
@@ -22,9 +23,7 @@ run_dir="$(realpath "${1:?run directory}")"
 shift
 [ $# -gt 0 ] || die "no command"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-for tool in bwrap socat node; do
-  command -v "$tool" > /dev/null 2>&1 || die "$tool is not on PATH"
-done
+repo="$(cd "$here/../.." && pwd)"
 # One bind for work and home, so that pnpm can link from its store in home into work.
 box="$run_dir/box"
 # An earlier command of this run may have put a link here, and a folder made through it would
@@ -33,43 +32,62 @@ for dir in work home; do
   [ ! -L "$box/$dir" ] || die "$box/$dir is a link"
 done
 mkdir -p "$box/work" "$box/home" "$run_dir/tmp" "$run_dir/net"
+# The account's real name and home folder stay out, and so does this machine's name.
+printf 'dispatch:x:%s:%s::/box/home:/bin/bash\n' "$(id -u)" "$(id -g)" > "$run_dir/net/passwd"
+printf 'dispatch:x:%s:\n' "$(id -g)" > "$run_dir/net/group"
+echo dispatch > "$run_dir/net/hostname"
+printf '127.0.0.1 localhost dispatch\n::1 localhost\n' > "$run_dir/net/hosts"
 
-# A launcher that picks an account or checks for updates is not the tool: the binary is.
+# A launcher that picks an account or checks for updates is not the tool: the binary is. mise's
+# own shims resolve to mise, which has no tools in the sandbox.
 tool_path() {
   local found=""
   ! command -v mise > /dev/null 2>&1 || found="$(mise which "$1" 2> /dev/null || true)"
   [ -n "$found" ] || found="$(command -v "$1" 2> /dev/null || true)"
-  [ -z "$found" ] || realpath "$found"
+  [ -n "$found" ] || return 0
+  found="$(realpath "$found")"
+  [ "${found##*/}" = mise ] || echo "$found"
 }
 binds=()
 path=""
-# Binds the folder that holds tool $1 at /tools/$1, when it is outside the system's folders.
+# Puts the one file $2 on the sandbox's PATH as $1. Nothing else of its folder comes with it: a
+# folder found from where a program lives could be the maintainer's home.
 add_tool() {
   local name=$1 file=$2
   [ -n "$file" ] && [ -x "$file" ] || die "no $name to run in the sandbox"
   case "$file" in
-    /usr/*) return 0 ;;
+    /usr/*) binds+=(--symlink "$file" "/tools/bin/$name") ;;
+    *) binds+=(--ro-bind "$file" "/tools/bin/$name") ;;
   esac
-  # Node's folder also holds corepack and npm, in lib beside bin.
-  if [ "$name" = node ]; then
-    binds+=(--ro-bind "$(dirname "$(dirname "$file")")" /tools/node)
-    path+="/tools/node/bin:"
-  else
-    binds+=(--ro-bind "$file" "/tools/$name/$name")
-    path+="/tools/$name:"
-  fi
+  path="/tools/bin:"
 }
-add_tool node "$(tool_path node)"
+bwrap="$(tool_path bwrap)"
+node="$(tool_path node)"
+[ -n "$bwrap" ] || die "bwrap is not on PATH"
+add_tool node "$node"
+add_tool socat "$(tool_path socat)"
 add_tool gh "$(tool_path gh)"
 for optional in vale jq; do
   file="$(tool_path "$optional")"
   [ -z "$file" ] || add_tool "$optional" "$file"
 done
 [ -z "${SANDBOX_CLAUDE_BIN:-}" ] || add_tool claude "$(realpath "$SANDBOX_CLAUDE_BIN")"
+# The package managers Node ships beside itself, each its own folder.
+modules="$(dirname "$(dirname "$node")")/lib/node_modules"
+[ -f "$modules/corepack/dist/corepack.js" ] || die "no corepack beside $node"
+binds+=(--ro-bind "$modules/corepack" /tools/lib/corepack --symlink /tools/lib/corepack/dist/corepack.js /tools/bin/corepack)
+if [ -f "$modules/npm/bin/npm-cli.js" ]; then
+  binds+=(--ro-bind "$modules/npm" /tools/lib/npm
+    --symlink /tools/lib/npm/bin/npm-cli.js /tools/bin/npm --symlink /tools/lib/npm/bin/npx-cli.js /tools/bin/npx)
+fi
+# The steps of this checkout, for the phases to run where the cycle cannot change them.
+for dir in .github/scripts .claude/skills/post-comment .claude/skills/post-pr-body; do
+  [ ! -d "$repo/$dir" ] || binds+=(--ro-bind "$repo/$dir" "/steps/$dir")
+done
 
 socket="$run_dir/net/egress.sock"
 rm -f "$socket"
-exec {keep}> >(exec node "$here/egress-proxy.mjs" "$socket" 2>> "$run_dir/net/refused.log")
+exec {keep}> >(exec "$node" "$here/egress-proxy.mjs" "$socket" 2>> "$run_dir/net/refused.log")
 for _ in $(seq 1 100); do
   [ ! -S "$socket" ] || break
   sleep 0.1
@@ -109,6 +127,11 @@ done
 # Exported functions are not variables, and bash would take one ahead of a program.
 while IFS= read -r name; do export -nf "${name?}"; done < <(declare -Fx | sed 's/.* //')
 
+names=()
+for file in passwd group hostname hosts; do
+  [ ! -e "/etc/$file" ] || names+=(--ro-bind "$run_dir/net/$file" "/etc/$file")
+done
+
 set +e
 # Nothing the caller has open reaches the command: an open folder is a way past every bind.
 (
@@ -117,13 +140,16 @@ set +e
     [ "$fd" -le 2 ] || eval "exec $fd>&-"
   done
   # shellcheck disable=SC2016 # the inner shell expands its own arguments
-  exec /usr/bin/bwrap \
+  exec "$bwrap" \
     --unshare-user --unshare-all --disable-userns --die-with-parent --new-session --cap-drop ALL --hostname dispatch \
     --ro-bind /usr /usr "${mask[@]}" "${links[@]}" --ro-bind /etc /etc \
+    "${names[@]}" --setenv DISPATCH_RUN_DIR "/runs/${run_dir##*/}" \
     --proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /run --dir /var \
     --bind "$box" /box --bind "$run_dir/tmp" /tmp \
     --ro-bind "$socket" /run/egress.sock "${binds[@]}" --chdir /box/work \
-    -- /bin/bash -c 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress.sock 2> /dev/null & exec "$@"' _ "$@"
+    -- /bin/bash -c 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress.sock 2> /dev/null &
+      for _ in $(seq 1 100); do (: < /dev/tcp/127.0.0.1/3128) 2> /dev/null && exec "$@"; sleep 0.05; done
+      echo "sandbox: the network relay did not start" >&2; exit 1' _ "$@"
 )
 status=$?
 exec {keep}>&-

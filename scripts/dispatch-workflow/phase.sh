@@ -13,14 +13,14 @@
 #      MODE (report, the default, or cycle), TARGET_ISSUE (optional issue number),
 #      JOB_STATUS (finish only: success, failure or cancelled),
 #      DISPATCH_STATE_DIR (default $XDG_STATE_HOME/birdbrain-dispatch),
-#      BIRDBRAIN_AGENT_ENV_FILE, CLAUDE_BIN, CLAUDE_CODE_OAUTH_TOKEN or
-#      DISPATCH_CLAUDE_TOKEN_FILE (default claude-token beside the machine identity file),
+#      BIRDBRAIN_AGENT_ENV_FILE, CLAUDE_BIN, DISPATCH_CLAUDE_TOKEN_FILE (default
+#      claude-token beside the machine identity file),
 #      DISPATCH_MODEL, DISPATCH_EFFORT, DISPATCH_TIMEOUT_MINUTES (default 110),
 #      DISPATCH_KEEP_DAYS (default 7), DISPATCH_STOP_SECONDS (default 90: how long finish
 #      waits after SIGTERM before it sends SIGKILL).
-# The cycle and every script of its clone run in sandbox.sh. This file and the steps it calls
-# directly come from its own checkout, which the sandbox cannot see, so no cycle can change
-# what a later phase runs.
+# The cycle and the setup of its clone run in sandbox.sh. This file and every step it calls come
+# from its own checkout, which the sandbox sees read-only at /steps or not at all, so no cycle
+# can change what a later phase runs.
 # Stdout: one line, the phase's result. pregate prints `run` or `idle: <reason>`, and
 #         cycle-check prints `running` while the cycle has not ended.
 # Exit: 0 when the phase passed; 2 on a usage error; 1 otherwise, with the reason as the last
@@ -32,6 +32,10 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo"
 steps=.github/scripts/dispatch
 sandbox="$repo/scripts/dispatch-workflow/sandbox.sh"
+# The same steps where the sandbox sees them.
+boxed_steps="/steps/$steps"
+# The server's own logins reach no phase: each loads the one it uses.
+unset GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 # shellcheck source=.github/scripts/dispatch/lib.sh
 . "$steps/lib.sh"
 
@@ -95,10 +99,8 @@ fi
 load_claude_token() {
   local file
   file="${DISPATCH_CLAUDE_TOKEN_FILE:-$(dirname "${BIRDBRAIN_AGENT_ENV_FILE:-$HOME/.config/birdbrain-agent/env}")/claude-token}"
-  if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    [ -s "$file" ] || fail "no Claude token for the cycle: run claude setup-token and save the token as $file, mode 600"
-    CLAUDE_CODE_OAUTH_TOKEN="$(cat "$file")"
-  fi
+  [ -s "$file" ] || fail "no Claude token for the cycle: run claude setup-token and save the token as $file, mode 600"
+  CLAUDE_CODE_OAUTH_TOKEN="$(cat "$file")"
   export CLAUDE_CODE_OAUTH_TOKEN
 }
 # Runs a command in the cycle's clone, inside the sandbox.
@@ -280,8 +282,6 @@ case "$phase" in
       || fail "this checkout's pre-gate does not read DISPATCH_LOCAL_LEDGER, so its spend cap would not count this host's cycles"
     grep -q DISPATCH_HOST "$steps/run.sh" \
       || fail "this checkout's run.sh does not read DISPATCH_HOST, so the cycle would be told it runs on GitHub Actions"
-    grep -q CLAUDE_TOKEN_SOURCE .github/scripts/health/claude-token.sh \
-      || fail "this checkout's claude-token.sh does not read CLAUDE_TOKEN_SOURCE, so it cannot probe the CLI's stored login"
 
     env_file="${BIRDBRAIN_AGENT_ENV_FILE:-$HOME/.config/birdbrain-agent/env}"
     if [ ! -r "$env_file" ]; then
@@ -375,6 +375,13 @@ case "$phase" in
       git -C "$work" rev-parse HEAD > "$run_dir/base"
       note "Clone: main at $(cut -c1-8 "$run_dir/base")"
     fi
+    # The steps and the pre-gate's rules come from this checkout, whatever it is, so say so.
+    if [ "$(git rev-parse HEAD)" != "$(cat "$run_dir/base")" ]; then
+      note "Checkout: $(git rev-parse --short=8 HEAD) on $(git symbolic-ref --short -q HEAD || echo detached), not the clone's main"
+    fi
+    if [ -n "$(git status --porcelain --untracked-files=no 2> /dev/null)" ]; then
+      note "Checkout has uncommitted changes; the phases run them as they are"
+    fi
     # The variable is for corepack's and Electron's downloads, which stay in the box's caches.
     # shellcheck disable=SC2016 # expanded in the sandbox
     sandboxed bash -c 'mkdir -p "$HOME/bin" && export NODE_USE_ENV_PROXY=1 && corepack enable --install-directory "$HOME/bin" pnpm && bash scripts/setup-worktree.sh' \
@@ -448,14 +455,15 @@ case "$phase" in
     # The cycle's own home: the trust record that makes the clone's hooks apply, the machine
     # identity the dispatch skill sources, and git's way to the machine token. Written in the
     # sandbox, because the setup that ran there may have left a link in place of any of them.
+    # The token itself is in no file: every command of the cycle has it as GH_TOKEN.
     # shellcheck disable=SC2016 # expanded in the sandbox
     BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES="${BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES:-}" sandboxed bash -c '
       set -eu
       umask 077
-      mkdir -p "$HOME/.config/birdbrain-agent"
+      mkdir -p .dispatch "$HOME/.config/birdbrain-agent"
       echo "{\"projects\":{\"/box/work\":{\"hasTrustDialogAccepted\":true}}}" > "$HOME/.claude.json"
-      printf "BIRDBRAIN_AGENT_GH_LOGIN=%q\nBIRDBRAIN_AGENT_GH_TOKEN=%q\nBIRDBRAIN_AGENT_GH_TOKEN_EXPIRES=%q\n" \
-        "$LOGIN" "$GH_TOKEN" "$BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES" > "$HOME/.config/birdbrain-agent/env"
+      printf "BIRDBRAIN_AGENT_GH_LOGIN=%q\nBIRDBRAIN_AGENT_GH_TOKEN=\"\$GH_TOKEN\"\nBIRDBRAIN_AGENT_GH_TOKEN_EXPIRES=%q\n" \
+        "$LOGIN" "$BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES" > "$HOME/.config/birdbrain-agent/env"
       printf "[credential \"https://github.com\"]\n\thelper =\n\thelper = !gh auth git-credential\n" > "$HOME/.gitconfig"
     ' > "$run_dir/home.log" 2>&1 < /dev/null || fail "could not prepare the home of the cycle; see $run_dir/home.log"
     export DISPATCH_HOST=local DISPATCH_RUN_DIR="$run_dir"
@@ -467,7 +475,7 @@ case "$phase" in
     # shellcheck disable=SC2016 # the inner shell expands its own arguments
     SANDBOX_CLAUDE_BIN="$(cat "$run_dir/claude-bin" 2> /dev/null || true)" \
       setsid bash -c 'timeout -k 60 "$1" bash "$2" "$4" bash "$5" "$3" > "$4/run.log" 2>&1; echo $? > "$4/cycle.exit"' \
-      _ "${timeout_minutes}m" "$sandbox" "$mode" "$run_dir" "$steps/run.sh" < /dev/null > /dev/null 2>&1 9>&- &
+      _ "${timeout_minutes}m" "$sandbox" "$mode" "$run_dir" "$boxed_steps/run.sh" < /dev/null > /dev/null 2>&1 9>&- &
     launcher=$!
     { read -r launcher_stat < "/proc/$launcher/stat"; } 2> /dev/null || launcher_stat=""
     echo "$launcher $(cat /proc/sys/kernel/random/boot_id) $(date +%s) $(start_time "$launcher_stat")" > "$pid_file"
@@ -583,7 +591,7 @@ case "$phase" in
         code=1
       fi
       if [ "$mode" = cycle ] && [ -d "$work" ] && [ ! -e "$run_dir/friction.done" ]; then
-        if (load_identity && GITHUB_SHA="$(cat "$run_dir/base")" sandboxed bash "$steps/friction.sh") > "$run_dir/friction.log" 2>&1; then
+        if (load_identity && GITHUB_SHA="$(cat "$run_dir/base")" sandboxed bash "$boxed_steps/friction.sh") > "$run_dir/friction.log" 2>&1; then
           : > "$run_dir/friction.done"
         else
           note "Friction notes step failed; see $run_dir/friction.log"
@@ -591,19 +599,28 @@ case "$phase" in
       fi
     fi
     # What the cycle left is its own, so it is scrubbed in the sandbox and kept as plain files:
-    # a link could name any file here. Then the clone and the home, which holds the machine
-    # token, go. The copy this run kept the first time is never replaced.
-    if [ -e "$run_dir/cycle.launched" ] && [ ! -e "$run_dir/dispatch" ]; then
-      (sandboxed bash "$steps/scrub.sh") > "$run_dir/scrub.log" 2>&1 < /dev/null \
-        || note "Scrub failed; check $run_dir/dispatch before sharing it"
-      if [ -d "$work/.dispatch" ] && [ ! -L "$work/.dispatch" ] && [ ! -L "$work" ]; then
-        mv "$work/.dispatch" "$run_dir/dispatch"
-        find -P "$run_dir/dispatch" ! -type f ! -type d -delete
-        [ ! -f "$run_dir/dispatch/summary.md" ] || cat "$run_dir/dispatch/summary.md" >> "$summary"
+    # a link could name any file here. The cycle set its folders' permissions too, and one it
+    # closed would end this phase at the same place every time, so they are opened first. Then
+    # the clone and the home go.
+    chmod -R u+rwX "$run_dir/box" "$run_dir/tmp" "$run_dir/dispatch" 2> /dev/null || true
+    if [ -e "$run_dir/cycle.launched" ] && [ -e "$run_dir/box" ] && [ ! -e "$run_dir/dispatch" ]; then
+      if [ -L "$work" ] || [ -L "$work/.dispatch" ] || [ ! -d "$work/.dispatch" ]; then
+        note "Failed: the cycle left no .dispatch folder, or a link in its place, so nothing of it is kept"
+        code=1
+      else
+        (sandboxed bash "$boxed_steps/scrub.sh") > "$run_dir/scrub.log" 2>&1 < /dev/null \
+          || note "Scrub failed; check $run_dir/dispatch before sharing it"
+        mv "$work/.dispatch" "$run_dir/dispatch" || code=1
       fi
     fi
-    chmod -R u+rwX "$run_dir/box" "$run_dir/tmp" 2> /dev/null || true
-    rm -rf "${run_dir:?}/box" "${run_dir:?}/tmp" || note "Could not remove $run_dir/box, which holds the machine token"
+    if [ -d "$run_dir/dispatch" ]; then
+      find -P "$run_dir/dispatch" ! -type f ! -type d -delete || code=1
+      if [ -f "$run_dir/dispatch/summary.md" ] && [ ! -e "$run_dir/summary.kept" ]; then
+        cat "$run_dir/dispatch/summary.md" >> "$summary" || code=1
+        : > "$run_dir/summary.kept"
+      fi
+    fi
+    rm -rf "${run_dir:?}/box" "${run_dir:?}/tmp" || note "Could not remove $run_dir/box"
     echo "$status" > "$run_dir/status"
     ln -sfn "runs/$RUN_ID" "$state/latest"
     # A run that launched a cycle and has not ended keeps its record, which is all that holds

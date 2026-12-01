@@ -1,5 +1,7 @@
 import { execFile, spawnSync } from 'node:child_process'
-import { delimiter, join, resolve } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
@@ -50,12 +52,20 @@ async function server({ directory, worktree, client }) {
     'chat.message': async ({ sessionID }, { message }) => {
       agents.set(sessionID, message.agent)
       if (message.agent !== implementer) return
-      const { data } = await client.command.list({ throwOnError: true })
-      const skills = ['post-commit-message', 'post-pr-body', 'teardown', 'unslop'].map((name) => {
-        const skill = data.find((item) => item.name === name && item.source === 'skill')
-        if (!skill?.template) throw new Error('Kilo could not preload the required skill: ' + name)
-        return skill.template
-      })
+      const dirs = [
+        ...['post-commit-message', 'post-pr-body', 'teardown'].map((name) =>
+          join(worktree, '.claude/skills', name)
+        ),
+        join(homedir(), '.agents/skills/unslop')
+      ]
+      const skills = await Promise.all(
+        dirs.map(async (dir) => {
+          const file = join(dir, 'SKILL.md')
+          const body = (await readFile(file, 'utf8')).trim()
+          if (!body) throw new Error('Empty required skill: ' + file)
+          return body + '\n\nBase directory for this skill: ' + dir
+        })
+      )
       message.system = [message.system, ...skills].filter(Boolean).join('\n\n')
     },
     'chat.params': ({ sessionID, agent }) => {
@@ -77,14 +87,27 @@ async function server({ directory, worktree, client }) {
       }
       for (const script of checks) check(script, payload)
     },
-    'tool.execute.after': ({ tool, args }, output) => {
+    'tool.execute.after': async ({ tool, args }, output) => {
       if (tool === 'task' && args.subagent_type === implementer) {
         // ACP exposes this agent only as a subagent. Gate its result before the parent receives it.
+        const id = output.metadata?.sessionId
+        if (!id) throw new Error('Missing implementer session ID')
         try {
-          check('.claude/hooks/verify-before-stop.sh', { cwd: worktree, agent_type: implementer })
+          const { data } = await client.session.get({ path: { id }, throwOnError: true })
+          if (!data?.directory || !isAbsolute(data.directory)) {
+            throw new Error('Missing implementer checkout')
+          }
+          // The shared stop hook assumes a checkout with both refs. Check that premise first.
+          await execute('git', ['rev-list', '--count', 'origin/main..HEAD'], {
+            cwd: data.directory
+          })
+          check('.claude/hooks/verify-before-stop.sh', {
+            cwd: data.directory,
+            agent_type: implementer
+          })
         } catch (error) {
           throw new Error(
-            `${error.message}\nResume task_id ${output.metadata.sessionId} to continue.`
+            `${error.message}\nResume task_id ${id} to continue.`
           )
         }
       }

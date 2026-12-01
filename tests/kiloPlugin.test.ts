@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -11,14 +11,35 @@ const implementer = 'birdbrain-implementer'
 const skills = ['post-commit-message', 'post-pr-body', 'teardown', 'unslop']
 let tree: string
 
-async function hooks() {
-  const commands = skills.map((name) => ({ name, source: 'skill', template: name + ' contents' }))
-  const client = { command: { list: async () => ({ data: commands }) } }
+async function hooks(childDirectory = tree) {
+  const client = {
+    session: {
+      get: async ({ path }: { path: { id: string } }) => ({
+        data: { directory: path.id === 'child' ? childDirectory : undefined }
+      })
+    },
+    command: {
+      list: async () => ({
+        data: skills.map((name) => ({ name, source: 'skill', template: 'registry override' }))
+      })
+    }
+  }
   return plugin.server({ worktree: tree, directory: tree, client })
 }
 
 beforeEach(() => {
   tree = mkdtempSync(join(tmpdir(), 'birdbrain-kilo-'))
+  const userHome = join(tree, 'home')
+  vi.stubEnv('HOME', userHome)
+  vi.stubEnv('USERPROFILE', userHome)
+  for (const name of skills) {
+    const dir =
+      name === 'unslop'
+        ? join(userHome, '.agents/skills', name)
+        : join(tree, '.claude/skills', name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'SKILL.md'), name + ' contents')
+  }
   mkdirSync(join(tree, 'scripts'))
   writeFileSync(join(tree, 'scripts/install-tools.sh'), 'echo /pinned/tools')
   const scripts = [
@@ -34,7 +55,10 @@ beforeEach(() => {
   }
 })
 
-afterEach(() => rmSync(tree, { recursive: true, force: true }))
+afterEach(() => {
+  vi.unstubAllEnvs()
+  rmSync(tree, { recursive: true, force: true })
+})
 
 it('prepends the toolchain while preserving the shell environment', async () => {
   const output = { env: { PATH: '/user/bin' } }
@@ -47,7 +71,9 @@ it('preloads the implementer skills and routes bash checks by session', async ()
   const h = await hooks()
   const message = { agent: implementer, system: 'existing' }
   await h['chat.message']({ sessionID: 'child' }, { message })
-  expect(message.system.split('\n\n')).toEqual(['existing', ...skills.map((s) => s + ' contents')])
+  expect(message.system).toContain('existing')
+  for (const skill of skills) expect(message.system).toContain(skill + ' contents')
+  expect(message.system).not.toContain('registry override')
   const bash = (sessionID: string, command: string) =>
     h['tool.execute.before']({ tool: 'bash', sessionID }, { args: { command } })
   await expect(bash('parent', 'gh pr edit 0 --add-label merge')).rejects.toThrow('maintainer-only')
@@ -62,7 +88,7 @@ it('returns changed-file prose findings alongside the edit result', async () => 
   )
   const h = await hooks()
   const output = { output: 'Edited' }
-  h['tool.execute.after']({ tool: 'edit', args: { filePath: 'guide.md' } }, output)
+  await h['tool.execute.after']({ tool: 'edit', args: { filePath: 'guide.md' } }, output)
   expect(output.output).toBe('Edited\n' + join(tree, 'guide.md'))
 })
 
@@ -73,21 +99,23 @@ it('withholds implementer results until verification covers the commit', async (
       encoding: 'utf8'
     }).trim()
   git('init', '-q')
-  writeFileSync(join(tree, '.gitignore'), '.preflight/\n')
+  writeFileSync(join(tree, '.gitignore'), '.preflight/\nchild/\nhome/\n')
   git('add', '.gitignore', '.claude', 'scripts')
   git('commit', '-qm', 'base')
   git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-  git('commit', '--allow-empty', '-qm', 'work')
-  const h = await hooks()
+  const child = join(tree, 'child')
+  git('worktree', 'add', '--detach', child)
+  git('-C', child, 'commit', '--allow-empty', '-qm', 'work')
+  const h = await hooks(child)
   const input = { tool: 'task', args: { subagent_type: implementer } }
   const finish = () => h['tool.execute.after'](input, { metadata: { sessionId: 'child' } })
-  expect(finish).toThrow(/no verification block[\s\S]*Resume task_id child/)
-  mkdirSync(join(tree, '.preflight'))
+  await expect(finish).rejects.toThrow(/no verification block[\s\S]*Resume task_id child/)
+  mkdirSync(join(child, '.preflight'))
   writeFileSync(
-    join(tree, '.preflight/verification.md'),
-    '<!-- preflight v1 sha=' + git('rev-parse', 'HEAD') + ' status=pass -->'
+    join(child, '.preflight/verification.md'),
+    '<!-- preflight v1 sha=' + git('-C', child, 'rev-parse', 'HEAD') + ' status=pass -->'
   )
-  expect(finish).not.toThrow()
+  await expect(finish()).resolves.toBeUndefined()
   await expect(
     h['tool.execute.before']({ tool: 'task' }, { args: { ...input.args, background: true } })
   ).rejects.toThrow('foreground')

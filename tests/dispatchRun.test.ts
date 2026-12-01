@@ -303,15 +303,16 @@ describe('dispatch run.sh', () => {
 
     const local = run({
       DISPATCH_HOST: 'local',
-      DISPATCH_RUN_DIR: '/state/runs/1',
-      RUN_URL: 'local dispatch run 1 on box'
+      DISPATCH_RUN_DIR: '/home/someone/state/runs/1',
+      RUN_URL: 'local dispatch run 1'
     })
     expect(local.status, local.stderr).toBe(0)
     const prompt = argsOf(2)[argsOf(2).indexOf('-p') + 1]
-    expect(prompt).toContain("on the maintainer's machine as local dispatch run 1 on box")
+    expect(prompt).toContain("on the maintainer's machine as local dispatch run 1,")
     expect(prompt).toContain(
-      "/state/runs/1/dispatch/reports/pr-<number>-<short sha>.md (on the maintainer's machine)"
+      "make the link read: 1/dispatch/reports/pr-<number>-<short sha>.md (under the dispatch runs folder on the maintainer's machine)"
     )
+    expect(prompt).not.toContain('/home/someone')
     expect(prompt).toContain('gh is the git credential helper')
     expect(prompt).not.toContain('artifact dispatch-run')
     expect(prompt).not.toContain('GitHub Actions run')

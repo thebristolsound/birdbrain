@@ -732,11 +732,12 @@ export function exhibitMenuEntries(target: ExhibitMenuTarget): MenuEntry[] {
 /**
  * Tree nodes on the Data screen. Show only this is the click; Expand and
  * Collapse below are Shift+click on the twist; Verify is the pane header's
- * Verify over the same rows, except on Integrity Exceptions, where the
- * header's Verify all covers every anchored Exhibit and this covers only the
- * exceptions shown. An item the node cannot take is left out rather than
- * greyed, and a node with nothing beyond Show only this gets no menu at all
- * (`useDataContextMenu`): a menu that only repeats the click is noise.
+ * Verify listed over the rows the node would list, so a typed search narrows
+ * both. On Integrity Exceptions the header's Verify all covers every anchored
+ * Exhibit and this covers only the exceptions listed. An item the node cannot
+ * take is left out rather than greyed, and a node with nothing beyond Show only
+ * this gets no menu at all (`useDataContextMenu`): a menu that only repeats the
+ * click is noise.
  */
 export function nodeMenuEntries(target: NodeMenuTarget): MenuEntry[] {
   const { actions, hasChildren, hasExhibits } = target

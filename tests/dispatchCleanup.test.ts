@@ -357,6 +357,16 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
     expect(result.writes).toEqual([RELEASED])
   })
 
+  it('releases its cycle claim when the release after it is for another PR', () => {
+    const comments = [
+      { by: PIPELINE, at: DURING, body: cycleClaim(RUN) },
+      { by: PIPELINE, at: LATER, body: 'Cycle release: PR #70' }
+    ]
+    const result = cleanup(routes({ comments }))
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.writes).toEqual([RELEASED])
+  })
+
   it('releases the cycle claim it took after another run released its own', () => {
     const comments = [
       { by: PIPELINE, at: BEFORE, body: cycleClaim(OTHER) },
@@ -446,17 +456,23 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
   })
 
   // The pre-gate puts a label an untrusted account took off back on as the machine account.
-  it('keeps the agent-wip of another run that its own pre-gate restored', () => {
-    const wipEvents: LabelEvent[] = [
-      { event: 'labeled', by: PIPELINE, at: BEFORE },
-      { event: 'unlabeled', by: COLLABORATOR, at: clock('09:30:00') },
-      { event: 'labeled', by: PIPELINE, at: DURING }
-    ]
-    const wipComments = [{ by: PIPELINE, at: BEFORE, body: dispatchClaim(OTHER) }]
-    const result = cleanup(routes({ wipEvents, wipComments }), 'failure')
-    expect(result.status, result.stderr).toBe(0)
-    expect(result.writes).toEqual([])
-  })
+  it.each([
+    ['took no claim', []],
+    ['lost the claim', [{ by: PIPELINE, at: DURING, body: dispatchClaim(RUN) }]]
+  ])(
+    'keeps the agent-wip of another run that its own pre-gate restored, when it %s',
+    (_label, own) => {
+      const wipEvents: LabelEvent[] = [
+        { event: 'labeled', by: PIPELINE, at: BEFORE },
+        { event: 'unlabeled', by: COLLABORATOR, at: clock('09:30:00') },
+        { event: 'labeled', by: PIPELINE, at: DURING }
+      ]
+      const wipComments = [{ by: PIPELINE, at: BEFORE, body: dispatchClaim(OTHER) }, ...own]
+      const result = cleanup(routes({ wipEvents, wipComments }), 'failure')
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.writes).toEqual([])
+    }
+  )
 })
 
 // The cycle writes these texts and cleanup.sh reads them back, so one side changing alone would
@@ -467,12 +483,15 @@ describe.skipIf(!HAS_JQ)('what a cycle is told to write is what cleanup.sh reads
     BIRDBRAIN_DISPATCH: '1',
     DISPATCH_RUN_ID: run
   })
-  const check = (body: string, run: string) => {
+  const check = (body: string, run: string, env: NodeJS.ProcessEnv = {}) => {
     stub?.cleanup()
     stub = makeGhStub({})
     const file = join(stub.dir, 'comment.md')
     writeFileSync(file, body)
-    return spawnSync('bash', [COMMENT_CHECK, file], { encoding: 'utf8', env: inCycle(run) })
+    return spawnSync('bash', [COMMENT_CHECK, file], {
+      encoding: 'utf8',
+      env: { ...inCycle(run), ...env }
+    })
   }
   const skill = readFileSync(SKILL, 'utf8')
 
@@ -504,6 +523,21 @@ describe.skipIf(!HAS_JQ)('what a cycle is told to write is what cleanup.sh reads
         expect(result.stderr).toContain(mark(run))
       }
     }
+  })
+
+  it.each([
+    ['cycle claim', cycleClaim],
+    ['dispatch claim', dispatchClaim]
+  ])('a %s outside a scheduled cycle names no run', (_label, claim) => {
+    const result = check(claim(), RUN, { BIRDBRAIN_DISPATCH: undefined })
+    expect(result.status, result.stderr).toBe(0)
+  })
+
+  it('a claim that names its run only in a collapsed block is refused', () => {
+    const block = `<details>\n<summary>The run</summary>\n\n${mark(RUN)}\n\n</details>`
+    const result = check(`${cycleClaim()}\n\n${block}`, RUN)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('outside any <details> block')
   })
 
   it('a claim is refused in a cycle that has no run id to name', () => {

@@ -8,7 +8,8 @@
 // gate.mjs --status <owner/repo> <head-sha> [pr-number]
 //   Posts the verdict as the `merge-gate` commit status: `success` when every open PR with that
 //   head may merge, `pending` otherwise, so a PR that is only waiting fails no workflow run. Exits
-//   0 on either, and 2, with the status left pending, when the facts cannot be read.
+//   0 on either, and 2 when the facts cannot be read, with the status left pending, or when the
+//   status cannot be posted. A fork PR may not count; see candidates.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -170,11 +171,15 @@ const JUDGING = 'Judging this commit'
 
 // A status belongs to a commit, not a PR, so it may say success only when every open PR with
 // that head passes: otherwise a second PR on the same commit would unlock the first. The event's
-// own PR is added because the open list can lag a PR that was just opened.
-export function candidates(open, sha, extra) {
+// own PR is added because the open list can lag a PR that was just opened. Anyone can open a fork
+// PR on a commit, so forks do not count beside a PR into main from this repository: that PR
+// is judged on the change a fork PR into main would merge, and only main requires the gate.
+export function candidates(open, sha, extra, repo) {
   const byNumber = new Map(open.map((pr) => [pr.number, pr]))
   if (extra) byNumber.set(extra.number, extra)
-  return [...byNumber.values()].filter((pr) => pr.state === 'open' && pr.head?.sha === sha)
+  const here = [...byNumber.values()].filter((pr) => pr.state === 'open' && pr.head?.sha === sha)
+  const own = here.filter((pr) => pr.head.repo?.full_name === repo)
+  return own.some((pr) => pr.base?.ref === 'main') ? own : here
 }
 
 // The status the verdicts add up to. No verdict is not a pass: nothing was judged.
@@ -270,7 +275,7 @@ function postVerdict(repo, sha, n) {
   postGate(repo, sha, { state: 'pending', description: JUDGING })
   const open = api(`repos/${repo}/pulls?state=open&per_page=100`)
   const extra = n ? api(`repos/${repo}/pulls/${n}`)[0] : null
-  const judged = candidates(open, sha, extra).map((pr) => judge(repo, pr.number))
+  const judged = candidates(open, sha, extra, repo).map((pr) => judge(repo, pr.number))
   // A PR that moved between the list and its own read was judged on another commit, and its own
   // event judges it there. The PRs still on this one need the verdict.
   postGate(repo, sha, gateStatus(judged.filter((j) => j.headSha === sha)))
@@ -295,7 +300,8 @@ function main(argv) {
     if (status) return postVerdict(repo, target, n)
     process.exitCode = judge(repo, target).verdict.pass ? 0 : 1
   } catch (err) {
-    console.error(`merge-gate: cannot read the facts: ${err.message}`)
+    const what = status ? 'cannot read the facts or post the status' : 'cannot read the facts'
+    console.error(`merge-gate: ${what}: ${err.message}`)
     process.exitCode = 2
   }
 }

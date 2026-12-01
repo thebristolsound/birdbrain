@@ -12,10 +12,11 @@ name: Merge gate status
 # out the PR's tree, holds no stored secret, and passes no PR text to a script.
 #
 # - pull_request_target: the PR, its labels or its description changed. A close counts, because the
-#   closed PR may be all that held another open PR on the same commit.
+#   closed PR may be all that held another open PR on the same commit. A push leaves the old head
+#   for the same reason, and the `left` job has that commit judged again.
 # - status: the machine account posted a `review/fleet` or `agent/pre-pass` verdict.
 # - workflow_run: the maintainer reviewed (review-signal.yml).
-# - workflow_dispatch: merge-on-label.yml after it posts a stamp, whose own label event may have
+# - workflow_dispatch: the `left` job; merge-on-label.yml after it posts a stamp, whose own label event may have
 #   been judged before the stamp existed and whose status starts no workflow; merge.sh and
 #   pregate.sh when the verdict looks stale.
 
@@ -75,3 +76,24 @@ jobs:
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           REVIEW_FLEET_ENABLED: ${{ vars.REVIEW_FLEET_ENABLED }}
         run: node .github/scripts/merge/gate.mjs --status "$GITHUB_REPOSITORY" "$SHA" ${PR:+"$PR"}
+
+  # The old head is another commit, so its verdict comes from a run in that commit's own group.
+  left:
+    if: github.event_name == 'pull_request_target' && github.event.action == 'synchronize'
+    permissions:
+      actions: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Judge the commit the PR left, when another open PR has it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          others="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" | jq -r --arg sha "$BEFORE" --arg pr "$PR" '
+            .[] | select(.head.sha == $sha and (.number | tostring) != $pr) | .number')"
+          [ -n "$others" ] || { echo "no other open PR has ${BEFORE:0:12}"; exit 0; }
+          gh workflow run merge-gate-status.yml --repo "$GITHUB_REPOSITORY" -f sha="$BEFORE"

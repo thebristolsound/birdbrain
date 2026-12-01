@@ -31,7 +31,10 @@ is now `pending` with its reason until the pull request may merge. Four rules ho
   leaves no earlier `success` standing. A run that fails before that post, or still waits in the
   queue, does.
 - A status belongs to a commit, so it is `success` only when every open pull request with that
-  head may merge. Closing one judges the commit again for the others.
+  head that counts may merge. Closing one, or pushing it off the commit, judges the commit again
+  for the others. Anyone can open a fork pull request on a commit, so a fork does not count beside
+  a pull request into `main` from this repository, which lands the same change. The fork then shows
+  that verdict, and only the maintainer can request its merge. A fork can still hold another fork.
 - A `merge-gate` status counts only from `github-actions[bot]`. The ruleset takes the check from
   that app, and `merge.sh` and `pregate.sh` make the same test, because `--admin` skips the ruleset.
 - A `review/fleet` or `agent/pre-pass` status starts the gate. The stamps of decision 1 start it

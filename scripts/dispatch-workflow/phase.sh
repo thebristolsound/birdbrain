@@ -18,9 +18,10 @@
 #      DISPATCH_MODEL, DISPATCH_EFFORT, DISPATCH_TIMEOUT_MINUTES (default 110),
 #      DISPATCH_KEEP_DAYS (default 7), DISPATCH_STOP_SECONDS (default 90: how long finish
 #      waits after SIGTERM before it sends SIGKILL).
-# The cycle and the setup of its clone run in sandbox.sh. This file and every step it calls come
-# from its own checkout, which the sandbox sees read-only at /steps or not at all, so no cycle
-# can change what a later phase runs.
+# The cycle and the setup of its clone run in sandbox.sh. The setup script is the clone's, before
+# any cycle has run in it. This file and the steps it calls come from its own checkout, which a
+# sandbox sees read-only at /steps or not at all, and what runs after the cycle runs in a sandbox
+# of its own that holds only the plain files the cycle left.
 # Stdout: one line, the phase's result. pregate prints `run` or `idle: <reason>`, and
 #         cycle-check prints `running` while the cycle has not ended.
 # Exit: 0 when the phase passed; 2 on a usage error; 1 otherwise, with the reason as the last
@@ -34,8 +35,6 @@ steps=.github/scripts/dispatch
 sandbox="$repo/scripts/dispatch-workflow/sandbox.sh"
 # The same steps where the sandbox sees them.
 boxed_steps="/steps/$steps"
-# The server's own logins reach no phase: each loads the one it uses.
-unset GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 # shellcheck source=.github/scripts/dispatch/lib.sh
 . "$steps/lib.sh"
 
@@ -91,6 +90,8 @@ fail() {
 if command -v mise > /dev/null 2>&1; then
   eval "$(mise env -s bash 2> /dev/null || true)"
 fi
+# The server's own logins, and any mise sets, reach no phase: each loads the one it uses.
+unset GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 # The only `claude` the step scripts see, once the toolchain phase has written it.
 [ ! -d "$run_dir/bin" ] || export PATH="$run_dir/bin:$PATH"
 
@@ -103,9 +104,9 @@ load_claude_token() {
   CLAUDE_CODE_OAUTH_TOKEN="$(cat "$file")"
   export CLAUDE_CODE_OAUTH_TOKEN
 }
-# Runs a command in the cycle's clone, inside the sandbox.
+# Runs a command in the sandbox whose folders are in $1: the run's own directory for the cycle.
 sandboxed() {
-  SANDBOX_CLAUDE_BIN="$(cat "$run_dir/claude-bin" 2> /dev/null || true)" bash "$sandbox" "$run_dir" "$@"
+  SANDBOX_CLAUDE_BIN="$(cat "$run_dir/claude-bin" 2> /dev/null || true)" bash "$sandbox" "$@"
 }
 
 # The machine identity for a phase that reads or writes GitHub (ADR-0027). The file is
@@ -183,10 +184,10 @@ recorded_session_pids() {
   session_pids "$pid"
 }
 
-# The running processes that were started with DISPATCH_RUN_DIR naming run directory $1.
-# cycle-start exports it to the cycle, so a process of the cycle carries it into a session of
-# its own, and it is there when the launch left no cycle.pid. A process started with another
-# environment, or one whose environment this user cannot read, is not found this way.
+# The running processes that were started with DISPATCH_RUN_DIR naming run directory $1:
+# sandbox.sh, its proxy and the outer bwrap. Inside the sandbox the variable is a short name, so
+# no process of the cycle itself is found this way. They are in a process namespace that ends
+# with the outer bwrap, and that bwrap ends with sandbox.sh.
 marked_pids() {
   grep -lzxFs -- "DISPATCH_RUN_DIR=$1" /proc/[0-9]*/environ 2> /dev/null \
     | sed -E 's|^/proc/([0-9]+)/environ$|\1|' || true
@@ -384,7 +385,7 @@ case "$phase" in
     fi
     # The variable is for corepack's and Electron's downloads, which stay in the box's caches.
     # shellcheck disable=SC2016 # expanded in the sandbox
-    sandboxed bash -c 'mkdir -p "$HOME/bin" && export NODE_USE_ENV_PROXY=1 && corepack enable --install-directory "$HOME/bin" pnpm && bash scripts/setup-worktree.sh' \
+    sandboxed "$run_dir" bash -c 'export NODE_USE_ENV_PROXY=1 && bash scripts/setup-worktree.sh' \
       > "$run_dir/setup.log" 2>&1 < /dev/null || fail "setup in the sandbox failed; see $run_dir/setup.log"
     result="Toolchain: node $(node --version), claude ${claude_version:-unknown} at $claude_bin, sandboxed"
     note "$result"
@@ -457,7 +458,7 @@ case "$phase" in
     # sandbox, because the setup that ran there may have left a link in place of any of them.
     # The token itself is in no file: every command of the cycle has it as GH_TOKEN.
     # shellcheck disable=SC2016 # expanded in the sandbox
-    BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES="${BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES:-}" sandboxed bash -c '
+    BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES="${BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES:-}" sandboxed "$run_dir" bash -c '
       set -eu
       umask 077
       mkdir -p .dispatch "$HOME/.config/birdbrain-agent"
@@ -578,6 +579,28 @@ case "$phase" in
       echo "$not_stopped" >&2
       exit 1
     fi
+    # What the cycle left is its own. It moves out of the cycle's box before anything else runs,
+    # as plain files: a link could name any file here, and a program left in the box's home would
+    # run in place of a step's. The cycle set its folders' permissions too, and one it closed
+    # would end this phase at the same place every time, so they are opened first. Then the box
+    # goes.
+    after="$run_dir/after"
+    kept="$after/box/work/.dispatch"
+    chmod -R u+rwX "$run_dir/box" "$run_dir/tmp" "$after" 2> /dev/null || true
+    if [ -e "$run_dir/cycle.launched" ] && [ ! -e "$run_dir/dispatch" ] && [ ! -e "$kept" ]; then
+      if [ -L "$work" ] || [ -L "$work/.dispatch" ] || [ ! -d "$work/.dispatch" ]; then
+        : > "$run_dir/keep.failed"
+      elif ! { mkdir -p "$after/box/work" && mv "$work/.dispatch" "$kept" \
+        && find -P "$kept" ! -type f ! -type d -delete; }; then
+        rm -rf "$kept" || true
+        : > "$run_dir/keep.failed"
+      fi
+    fi
+    rm -rf "${run_dir:?}/box" "${run_dir:?}/tmp" || note "Could not remove $run_dir/box"
+    if [ -e "$run_dir/keep.failed" ]; then
+      note "Failed: the cycle left no .dispatch folder that can be kept, so nothing of it is kept"
+      code=1
+    fi
     # Only a cycle writes what cleanup.sh undoes, so a run that launched none has nothing to
     # clean, and a cleanup that passed is not run again. It undoes only writes that name this
     # run, so another run's cycle may be working meanwhile, here or on GitHub Actions.
@@ -590,37 +613,24 @@ case "$phase" in
         note "Cleanup step failed; see $run_dir/cleanup.log"
         code=1
       fi
-      if [ "$mode" = cycle ] && [ -d "$work" ] && [ ! -e "$run_dir/friction.done" ]; then
-        if (load_identity && GITHUB_SHA="$(cat "$run_dir/base")" sandboxed bash "$boxed_steps/friction.sh") > "$run_dir/friction.log" 2>&1; then
+      if [ "$mode" = cycle ] && [ -d "$kept" ] && [ ! -e "$run_dir/friction.done" ]; then
+        if (load_identity && GITHUB_SHA="$(cat "$run_dir/base")" sandboxed "$after" bash "$boxed_steps/friction.sh") > "$run_dir/friction.log" 2>&1; then
           : > "$run_dir/friction.done"
         else
           note "Friction notes step failed; see $run_dir/friction.log"
         fi
       fi
     fi
-    # What the cycle left is its own, so it is scrubbed in the sandbox and kept as plain files:
-    # a link could name any file here. The cycle set its folders' permissions too, and one it
-    # closed would end this phase at the same place every time, so they are opened first. Then
-    # the clone and the home go.
-    chmod -R u+rwX "$run_dir/box" "$run_dir/tmp" "$run_dir/dispatch" 2> /dev/null || true
-    if [ -e "$run_dir/cycle.launched" ] && [ -e "$run_dir/box" ] && [ ! -e "$run_dir/dispatch" ]; then
-      if [ -L "$work" ] || [ -L "$work/.dispatch" ] || [ ! -d "$work/.dispatch" ]; then
-        note "Failed: the cycle left no .dispatch folder, or a link in its place, so nothing of it is kept"
-        code=1
+    if [ -d "$kept" ]; then
+      (sandboxed "$after" bash "$boxed_steps/scrub.sh") > "$run_dir/scrub.log" 2>&1 < /dev/null \
+        || note "Scrub failed; check $run_dir/dispatch before sharing it"
+      if mv "$kept" "$run_dir/dispatch"; then
+        [ ! -f "$run_dir/dispatch/summary.md" ] || cat "$run_dir/dispatch/summary.md" >> "$summary"
+        rm -rf "$after" || true
       else
-        (sandboxed bash "$boxed_steps/scrub.sh") > "$run_dir/scrub.log" 2>&1 < /dev/null \
-          || note "Scrub failed; check $run_dir/dispatch before sharing it"
-        mv "$work/.dispatch" "$run_dir/dispatch" || code=1
+        code=1
       fi
     fi
-    if [ -d "$run_dir/dispatch" ]; then
-      find -P "$run_dir/dispatch" ! -type f ! -type d -delete || code=1
-      if [ -f "$run_dir/dispatch/summary.md" ] && [ ! -e "$run_dir/summary.kept" ]; then
-        cat "$run_dir/dispatch/summary.md" >> "$summary" || code=1
-        : > "$run_dir/summary.kept"
-      fi
-    fi
-    rm -rf "${run_dir:?}/box" "${run_dir:?}/tmp" || note "Could not remove $run_dir/box"
     echo "$status" > "$run_dir/status"
     ln -sfn "runs/$RUN_ID" "$state/latest"
     # A run that launched a cycle and has not ended keeps its record, which is all that holds

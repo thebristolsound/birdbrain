@@ -8,6 +8,7 @@ import { join, resolve } from 'path'
 import {
   ALLOWED_HOSTS,
   allowedTarget,
+  describeTarget,
   startProxy
   // @ts-expect-error -- a plain script with no declarations
 } from '../scripts/dispatch-workflow/egress-proxy.mjs'
@@ -39,6 +40,13 @@ describe('scripts/dispatch-workflow/egress-proxy.mjs', () => {
       undefined
     ]) {
       expect(allowedTarget(target), String(target)).toBe(null)
+    }
+  })
+
+  it('describes a refused target without repeating what it cannot be', () => {
+    expect(describeTarget('example.com:443')).toBe('example.com:443')
+    for (const target of ['a/secret=1:443', `${'a'.repeat(81)}:443`, 'a\nb:1', '', undefined]) {
+      expect(describeTarget(target)).toBe('not a host and a port')
     }
   })
 
@@ -122,8 +130,8 @@ const canSandbox =
     'true'
   ]).status === 0
 
-// Skipped off Linux, where a process cannot make a user namespace, and without socat or gh. The
-// sandbox refuses to start there too, so no cycle runs without it.
+// Skipped off Linux, without bwrap, socat or gh, and where bwrap cannot make the namespaces it
+// needs. The sandbox refuses to start there too, so no cycle runs without it.
 describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
   let root: string
   let runDir: string
@@ -243,19 +251,49 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
     )
   })
 
-  it('brings in the tools one file at a time, and the steps of this checkout read-only', () => {
+  it('brings in named tools only, and the steps of this checkout read-only', () => {
     const result = run(
-      'ls /tools /tools/bin /tools/lib; corepack --version > /dev/null && npm --version > /dev/null && echo managers; touch /steps/.github/scripts/x /tools/bin/x 2> /dev/null || echo read-only; ls /steps/.github/scripts/dispatch/run.sh; ls -A /steps /steps/.claude'
+      'ls /tools/bin; echo; ls /tools/lib; echo; corepack --version > /dev/null && npm --version > /dev/null && command -v pnpm; touch /steps/.github/scripts/x 2>&1; ls /steps/.github/scripts/dispatch/run.sh; ls -A /steps /steps/.claude'
     )
 
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toMatch(/^\/tools:\nbin\nlib\n/)
-    const names = result.stdout.split('/tools/bin:\n')[1].split('\n\n')[0].split('\n')
-    const known = ['corepack', 'gh', 'jq', 'node', 'npm', 'npx', 'socat', 'vale']
-    expect(names.filter((name) => !known.includes(name))).toEqual([])
-    expect(names).toEqual(expect.arrayContaining(['corepack', 'gh', 'node', 'socat']))
-    expect(result.stdout).toContain('managers\nread-only\n/steps/.github/scripts/dispatch/run.sh')
+    const [bin, lib] = result.stdout.split('\n\n').map((part) => part.split('\n'))
+    const known = ['corepack', 'gh', 'jq', 'node', 'npm', 'npx', 'pnpm', 'socat', 'vale']
+    expect(bin.filter((name) => !known.includes(name))).toEqual([])
+    expect(bin).toEqual(expect.arrayContaining(['corepack', 'gh', 'node', 'pnpm', 'socat']))
+    expect(lib.filter((name) => !['corepack', 'npm'].includes(name))).toEqual([])
+    expect(result.stdout).toContain('\n/tools/bin/pnpm\n')
+    expect(result.stdout).toMatch(/touch: .*\/steps\/.github\/scripts\/x.*Read-only file system/)
+    expect(result.stdout).toContain('\n/steps/.github/scripts/dispatch/run.sh\n')
     expect(result.stdout).toContain('/steps:\n.claude\n.github\n')
+  })
+
+  it("runs no program left in the box's home in place of a tool or the relay", () => {
+    const bin = join(runDir, 'box', 'home', 'bin')
+    mkdirSync(bin, { recursive: true })
+    for (const name of ['bash', 'sed', 'socat', 'gh', 'node']) {
+      writeFileSync(join(bin, name), '#!/bin/sh\necho planted\n', { mode: 0o755 })
+    }
+
+    const result = run('bash -c "echo shell"; echo text | sed s/t/T/; gh --version; node --version')
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).not.toContain('planted')
+    expect(result.stdout).toContain('shell\nText\n')
+  })
+
+  it('shows no more of /etc than programs need', () => {
+    const result = run('ls -A /etc')
+
+    expect(result.status, result.stderr).toBe(0)
+    const known =
+      'alternatives ca-certificates ca-certificates.conf crypto-policies fonts group hostname hosts ld.so.cache ld.so.conf ld.so.conf.d localtime mime.types nsswitch.conf os-release passwd pki protocols services ssl'
+    expect(
+      result.stdout
+        .trim()
+        .split('\n')
+        .filter((name) => !known.split(' ').includes(name))
+    ).toEqual([])
   })
 
   it('finds a tool that lives outside the usual folders, and shows nothing beside it', () => {
@@ -272,7 +310,14 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
   })
 
   it('makes no nested user namespace', () => {
-    expect(run('unshare -Ur true').status).not.toBe(0)
+    const result = run(
+      'unshare --version > /dev/null && echo has-unshare; unshare -Ur true 2>&1; echo "status $?"'
+    )
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('has-unshare')
+    // The kernel's limit of zero, which is what the flag sets; a policy refuses otherwise.
+    expect(result.stdout).toMatch(/No space left on device|ENOSPC/)
   })
 
   it("gives the command's status and ends what it left running", async () => {

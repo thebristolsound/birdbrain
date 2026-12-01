@@ -332,13 +332,13 @@ beforeEach(() => {
     `#!/usr/bin/env bash
 box="$1/box"
 shift
-echo "$*" >> '${plan}/sandboxed'
+echo "\${SANDBOX_CLAUDE_BIN:-none} $*" >> '${plan}/sandboxed'
+echo "$box" >> '${plan}/boxes'
+case "$box" in */after/box) [ ! -e "\${box%/after/box}/box" ] || touch '${plan}/box-seen' ;; esac
 env > '${plan}/env-sandbox'
 cd "$box/work" && HOME="$box/home" exec "\${@/#\\/steps/${repo}}"
 `
   )
-  writeFileSync(join(gh!.dir, 'corepack'), '#!/usr/bin/env bash\nexit 0\n')
-  chmodSync(join(gh!.dir, 'corepack'), 0o755)
   writeFileSync(join(home, '.config', 'birdbrain-agent', 'claude-token'), `${CLAUDE_TOKEN}\n`)
   // The toolchain phase compares the Node on PATH with the pin, so the pin is that Node.
   const node = spawnSync('node', ['--version'], { encoding: 'utf8', env: env() }).stdout
@@ -790,7 +790,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(seen.PWD).toBe(workDir())
         expect(seen.CLAUDE_CODE_OAUTH_TOKEN).toBe(CLAUDE_TOKEN)
         expect(readFileSync(join(plan, 'sandboxed'), 'utf8')).toMatch(
-          /^bash \/steps\/\.github.*run\.sh report$/m
+          /^\S+\/claude bash \/steps\/\.github\/scripts\/dispatch\/run\.sh report$/m
         )
 
         const again = phase('cycle-start')
@@ -1097,6 +1097,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         record(earlier)
         expect(phase('toolchain', 'run-2').status).toBe(0)
         record(earlier)
+        mkdirSync(join(workDir(), '.dispatch'), { recursive: true })
         pass(['finish'], RUN, { JOB_STATUS: 'cancelled', DISPATCH_STOP_SECONDS: '1' })
         expect(running(other)).toBe(true)
         expect(left('summary.md')).not.toContain('Stopping the cycle')
@@ -1258,7 +1259,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         expect(result.status, result.stderr).toBe(0)
         expect(calls().slice(-2)).toEqual(['cleanup ', 'scrub '])
-        expect(readFileSync(join(plan, 'sandboxed'), 'utf8')).toMatch(/scrub\.sh$/m)
+        expect(readFileSync(join(plan, 'sandboxed'), 'utf8')).toMatch(
+          /^\S+ bash \/steps\/\.github\/scripts\/dispatch\/scrub\.sh$/m
+        )
         const seen = stepEnv('cleanup')
         expect(seen.JOB_STATUS).toBe('success')
         expect(seen.GH_TOKEN).toBe(TOKEN)
@@ -1531,6 +1534,11 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
           CLAUDE_CODE_OAUTH_TOKEN: 'own-claude',
           ANTHROPIC_API_KEY: 'own-key'
         }
+        // mise sets what a maintainer put in its configuration.
+        writeFileSync(
+          join(gh!.dir, 'mise'),
+          '#!/usr/bin/env bash\n[ "$1" = env ] && echo "export GH_TOKEN=own-mise"\nexit 0\n'
+        )
         counted()
         pass(['toolchain'], RUN, own)
         expect(Object.values(stepEnv('sandbox')).join()).not.toContain('own-')
@@ -1557,6 +1565,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         expect(existsSync(join(plan, 'replaced'))).toBe(false)
         expect(calls().slice(-4)).toEqual(['run report', 'cleanup ', 'friction ', 'scrub '])
+        expect(readFileSync(join(plan, 'sandboxed'), 'utf8')).toMatch(
+          /^\S+ bash \/steps\/\.github\/scripts\/dispatch\/friction\.sh$/m
+        )
       })
 
       it.each([
@@ -1607,7 +1618,35 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(left('summary.md')).toMatch(/^Failed: the cycle left no \.dispatch folder/m)
         expect(left('status').trim()).toBe('success')
         expect(existsSync(join(runDir(), 'dispatch'))).toBe(false)
-        expect(phase('finish', RUN, { JOB_STATUS: 'success' }).status).toBe(0)
+        // A repeat has nothing to keep either, and says so again.
+        const repeat = phase('finish', RUN, { JOB_STATUS: 'success' })
+        expect(repeat.status).toBe(1)
+        expect(repeat.stderr).toContain('Failed: the cycle left no .dispatch folder')
+      })
+
+      it('runs what follows the cycle in a box the cycle never had', async () => {
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        const boxes = () => readFileSync(join(plan, 'boxes'), 'utf8').trim().split('\n')
+        const before = boxes().length
+        expect(new Set(boxes())).toEqual(new Set([join(runDir(), 'box')]))
+        const planted = join(runDir(), 'box', 'home', 'bin')
+        mkdirSync(planted, { recursive: true })
+        writeFileSync(join(planted, 'bash'), `#!/bin/sh\ntouch '${plan}/planted'\n`, {
+          mode: 0o755
+        })
+
+        pass(['finish'], RUN, { MODE: 'cycle', JOB_STATUS: 'success' })
+
+        expect(boxes().slice(before)).toEqual([
+          join(runDir(), 'after', 'box'),
+          join(runDir(), 'after', 'box')
+        ])
+        // The cycle's box was gone by then.
+        expect(stepEnv('scrub').HOME).toBe(join(runDir(), 'after', 'box', 'home'))
+        expect(existsSync(join(plan, 'box-seen'))).toBe(false)
+        expect(existsSync(join(runDir(), 'after'))).toBe(false)
       })
 
       it('keeps no link the cycle left, so nothing read later follows one', async () => {

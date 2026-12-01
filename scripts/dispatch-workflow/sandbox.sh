@@ -32,7 +32,8 @@ for dir in work home; do
   [ ! -L "$box/$dir" ] || die "$box/$dir is a link"
 done
 mkdir -p "$box/work" "$box/home" "$run_dir/tmp" "$run_dir/net"
-# The account's real name and home folder stay out, and so does this machine's name.
+# The account and the machine get names of their own. The mount table in /proc still shows where
+# the run's folders are on this machine.
 printf 'dispatch:x:%s:%s::/box/home:/bin/bash\n' "$(id -u)" "$(id -g)" > "$run_dir/net/passwd"
 printf 'dispatch:x:%s:\n' "$(id -g)" > "$run_dir/net/group"
 echo dispatch > "$run_dir/net/hostname"
@@ -75,12 +76,14 @@ done
 # The package managers Node ships beside itself, each its own folder.
 modules="$(dirname "$(dirname "$node")")/lib/node_modules"
 [ -f "$modules/corepack/dist/corepack.js" ] || die "no corepack beside $node"
-binds+=(--ro-bind "$modules/corepack" /tools/lib/corepack --symlink /tools/lib/corepack/dist/corepack.js /tools/bin/corepack)
+binds+=(--ro-bind "$modules/corepack" /tools/lib/corepack
+  --symlink /tools/lib/corepack/dist/corepack.js /tools/bin/corepack
+  --symlink /tools/lib/corepack/dist/pnpm.js /tools/bin/pnpm)
 if [ -f "$modules/npm/bin/npm-cli.js" ]; then
   binds+=(--ro-bind "$modules/npm" /tools/lib/npm
     --symlink /tools/lib/npm/bin/npm-cli.js /tools/bin/npm --symlink /tools/lib/npm/bin/npx-cli.js /tools/bin/npx)
 fi
-# The steps of this checkout, for the phases to run where the cycle cannot change them.
+# The steps of this checkout, read-only.
 for dir in .github/scripts .claude/skills/post-comment .claude/skills/post-pr-body; do
   [ ! -d "$repo/$dir" ] || binds+=(--ro-bind "$repo/$dir" "/steps/$dir")
 done
@@ -103,7 +106,8 @@ while IFS= read -r name; do
 done < <(compgen -e)
 [ -z "${GITHUB_STEP_SUMMARY:-}" ] || export GITHUB_STEP_SUMMARY=/box/work/.dispatch/summary.md
 export HOME=/box/home USER=dispatch LOGNAME=dispatch LANG=C.UTF-8 SHELL=/bin/bash TMPDIR=/tmp
-export PATH="/box/home/bin:$path/usr/bin:/bin"
+# The box's own folder last, so that nothing left there runs in place of a tool.
+export PATH="$path/usr/bin:/bin:/box/home/bin"
 export GIT_CONFIG_GLOBAL=/box/home/.gitconfig GIT_TERMINAL_PROMPT=0
 export HTTPS_PROXY=http://127.0.0.1:3128 HTTP_PROXY=http://127.0.0.1:3128
 export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
@@ -127,9 +131,14 @@ done
 # Exported functions are not variables, and bash would take one ahead of a program.
 while IFS= read -r name; do export -nf "${name?}"; done < <(declare -Fx | sed 's/.* //')
 
-names=()
-for file in passwd group hostname hosts; do
-  [ ! -e "/etc/$file" ] || names+=(--ro-bind "$run_dir/net/$file" "/etc/$file")
+# What programs read to run, and no more of /etc: other files name the account and its home.
+etc=()
+for entry in ssl ca-certificates ca-certificates.conf pki crypto-policies ld.so.cache ld.so.conf \
+  ld.so.conf.d alternatives nsswitch.conf localtime fonts mime.types protocols services os-release; do
+  [ ! -e "/etc/$entry" ] || etc+=(--ro-bind "/etc/$entry" "/etc/$entry")
+done
+for entry in passwd group hostname hosts; do
+  etc+=(--ro-bind "$run_dir/net/$entry" "/etc/$entry")
 done
 
 set +e
@@ -142,12 +151,12 @@ set +e
   # shellcheck disable=SC2016 # the inner shell expands its own arguments
   exec "$bwrap" \
     --unshare-user --unshare-all --disable-userns --die-with-parent --new-session --cap-drop ALL --hostname dispatch \
-    --ro-bind /usr /usr "${mask[@]}" "${links[@]}" --ro-bind /etc /etc \
-    "${names[@]}" --setenv DISPATCH_RUN_DIR "/runs/${run_dir##*/}" \
+    --ro-bind /usr /usr "${mask[@]}" "${links[@]}" "${etc[@]}" \
+    --setenv DISPATCH_RUN_DIR "/runs/${run_dir##*/}" \
     --proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /run --dir /var \
     --bind "$box" /box --bind "$run_dir/tmp" /tmp \
     --ro-bind "$socket" /run/egress.sock "${binds[@]}" --chdir /box/work \
-    -- /bin/bash -c 'socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress.sock 2> /dev/null &
+    -- /bin/bash -c '/tools/bin/socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress.sock 2> /dev/null &
       for _ in $(seq 1 100); do (: < /dev/tcp/127.0.0.1/3128) 2> /dev/null && exec "$@"; sleep 0.05; done
       echo "sandbox: the network relay did not start" >&2; exit 1' _ "$@"
 )

@@ -30,6 +30,11 @@ export function allowedTarget(target) {
   return { host: host.toLowerCase(), port: 443 }
 }
 
+// What the log of refusals says of a target, which the command in the sandbox chose.
+export function describeTarget(target) {
+  return /^[A-Za-z0-9.-]{1,80}:\d{1,5}$/.test(target ?? '') ? target : 'not a host and a port'
+}
+
 // A connection that never answers is closed, so that the client tries another: on 2026-12-01
 // three of a package install's connections to the registry sent their first bytes, got nothing
 // back and held it for ten minutes.
@@ -43,7 +48,7 @@ export function startProxy(dial = connect, answerWithin = ANSWER_WITHIN_MS) {
     client.on('error', () => client.destroy())
     const target = allowedTarget(request.url)
     if (target === null) {
-      console.error(`refused: ${JSON.stringify(request.url)}`)
+      console.error(`refused: ${describeTarget(request.url)}`)
       client.end('HTTP/1.1 403 Forbidden\r\n\r\n')
       return
     }

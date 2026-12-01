@@ -233,6 +233,13 @@ refuse_beside_another() {
   done
 }
 
+# Waits until no other phase is launching or ending a run, and keeps others waiting until this
+# phase ends. What says whether a run has a cycle is read and written under it.
+take_launch_lock() {
+  exec 9> "$state/launch.lock"
+  flock 9
+}
+
 # Sends signal $1 to every running process of the cycle of the run in directory $2.
 signal_cycle() {
   local -a pids
@@ -394,6 +401,8 @@ case "$phase" in
   cycle-start)
     refuse_cycle
     load_identity
+    # The lock ends with this phase: the launcher below closes it.
+    take_launch_lock
     proc_readable || fail "$no_proc; no cycle is launched"
     if [ -s "$pid_file" ]; then
       echo "Cycle: already launched as session $(cut -d' ' -f1 "$pid_file")"
@@ -423,11 +432,8 @@ case "$phase" in
     fi
 
     # A cancelled run's phase can still be working while a later run starts, so .dispatch is
-    # cleared here, behind a lock and a second look at the other runs, and in no phase that
-    # could reach it after another run's launch. The lock ends with this phase: the launcher
-    # below closes it.
-    exec 9> "$state/launch.lock"
-    flock 9
+    # cleared here, under the lock and after a second look at the other runs, and in no phase
+    # that could reach it after another run's launch.
     refuse_beside_another
     [ ! -e "$run_dir/status" ] || fail "run $RUN_ID has already ended; it launches no cycle"
     rm -rf .dispatch
@@ -499,6 +505,9 @@ case "$phase" in
     ;;
 
   finish)
+    # A cancelled run's cycle-start can still be working. It launches before this phase looks
+    # for a cycle, or it finds the status this phase wrote and launches none.
+    take_launch_lock
     # dispatch.yml's always() steps: cleanup, friction notes, scrub, then the artifact, here a
     # move into the run directory. Once the cycle has ended, each part runs however the others
     # end, and the phase can run again after a failure.

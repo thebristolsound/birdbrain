@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from '@tanstack/react-router'
 import {
   Button,
@@ -37,7 +38,9 @@ export function VpnWarningDialog() {
     settleVpnWarning('dismiss')
   }
 
-  return (
+  // At the end of the document, so the warning lies over a dialog already open there, as the
+  // top bar's paste-URLs box is.
+  return createPortal(
     <Dialog open={open} onOpenChange={(next) => !next && settleVpnWarning('dismiss')}>
       <DialogContent
         onClose={() => settleVpnWarning('dismiss')}
@@ -80,6 +83,7 @@ export function VpnWarningDialog() {
           </Button>
         </DialogFooter>
       </DialogContent>
-    </Dialog>
+    </Dialog>,
+    document.body
   )
 }

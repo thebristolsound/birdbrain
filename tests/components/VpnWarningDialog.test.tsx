@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { createPortal } from 'react-dom'
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import {
   useVpnWarningStore,
   type VpnWarningOutcome,
@@ -11,6 +12,7 @@ const navigate = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
 
 import { VpnWarningDialog } from '@renderer/components/status/VpnWarningDialog'
+import { Dialog, DialogContent } from '@renderer/components/ui'
 
 let settle: ReturnType<typeof vi.fn<(outcome: VpnWarningOutcome) => void>>
 
@@ -41,6 +43,35 @@ describe('VpnWarningDialog', () => {
     expect(dialog.textContent).not.toMatch(/no VPN/i)
     expect(screen.queryByTestId('vpn-warning-session')).toBeNull()
     expect(screen.queryByTestId('vpn-warning-no-network')).toBeNull()
+  })
+
+  // The top bar's paste-URLs box renders at the end of the document and is open before the
+  // warning. Dialogs share a z-index, so the later one in the document is the one on top.
+  it('comes after a dialog at the end of the document that was open before it', () => {
+    render(
+      <>
+        {createPortal(
+          <Dialog open onOpenChange={() => {}}>
+            <DialogContent onClose={() => {}} data-testid="paste-box">
+              Paste
+            </DialogContent>
+          </Dialog>,
+          document.body
+        )}
+        <VpnWarningDialog />
+      </>
+    )
+    act(() =>
+      useVpnWarningStore.setState({
+        open: true,
+        request: { occasion: 'site', canMute: true },
+        settle
+      })
+    )
+    const order = screen
+      .getByTestId('paste-box')
+      .compareDocumentPosition(screen.getByTestId('vpn-warning-dialog'))
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it("says at a Capture Session's start that the browser's route is not seen", () => {

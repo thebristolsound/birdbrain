@@ -42,7 +42,7 @@ with this stage.
 1. No extension code decides which bytes become evidence. The app takes the page.
 2. A Companion Capture never carries a Transaction Record or Bound TLS Details, because the page
    loaded before the pipe opened.
-3. The Companion keeps the Active Case, Tags, Selectors, highlights and Notes.
+3. The Companion keeps the Active Case, Tags, Selectors and highlights.
 4. While a Capture runs, Chrome shows a bar of its own with the extension's name, saying it started
    debugging this browser, and a **Cancel** button. The maintainer accepted that. Birdbrain cannot
    restyle it.
@@ -57,6 +57,8 @@ with this stage.
 - One screenshot or a recorded absence. Nothing falls back to a lesser one. A very tall page is cut
   short and the record says so.
 - A Companion Capture records no HTTP status or response headers.
+- Notes stay too. ADR-0034 does not name them. The design keeps the route that
+  creates one from a Quote (D10).
 - Capture details label "Companion". Old Captures keep no label.
 - A declared Persona reads "persona declared by operator".
 - Chrome's install warning gains a line about the page debugger. It cannot be asked for later.

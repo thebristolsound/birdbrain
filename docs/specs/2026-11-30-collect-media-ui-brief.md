@@ -38,7 +38,9 @@ capture, a rich capture, or a download as a term. The on-screen action is **Coll
 
 ## Decided by the maintainer
 
-From #2309's body and its first two comments:
+From #2309's body and its
+[first](https://github.com/thebristolsound/birdbrain/issues/2309#issuecomment-7291062693) and
+[second](https://github.com/thebristolsound/birdbrain/issues/2309#issuecomment-7292451739) comments:
 
 1. The Operator starts the step after the Capture and picks the file.
 2. The file becomes an Exhibit of its own, linked to the Capture, as soon as it arrives. It does not
@@ -52,13 +54,16 @@ From #2309's body and its first two comments:
 
 ## Answered for the maintainer, open to a veto
 
+From #2309's
+[third comment](https://github.com/thebristolsound/birdbrain/issues/2309#issuecomment-7295063893):
+
 6. Opening the picker contacts no site. A tool's listing of the page's formats runs only when the
    Operator presses a button.
 7. Birdbrain's own request for a plain media file uses the Persona the Capture records.
 8. A tool follows the Egress or does not start. Birdbrain bundles no tool, and runs one only from
    the path shown in Settings.
-9. Birdbrain offers retrieval only on a Capture this installation authored, and only where it can
-   name that Capture safely in the new Exhibit's record.
+9. In a Shared Case, Birdbrain offers retrieval only on a Capture this installation authored. In any
+   Case it offers retrieval only where it can name that Capture safely in the new Exhibit's record.
 10. A failed retrieval stores nothing.
 11. The timestamp on the new Exhibit dates the retrieval, and no screen shows it as the Capture's.
 12. One line in the picker says a site's terms may forbid downloading and that the Operator decides.
@@ -75,9 +80,9 @@ From #2309's body and its first two comments:
 
 ## Surfaces and states
 
-**Where it starts.** Collect media, on the Capture. Draw one placement. A Capture another member
-authored; a Capture with nothing to list, such as one taken by the extension; a Capture whose record
-cannot be named.
+**Where it starts.** Collect media, on the Capture. Draw one placement. In a Shared Case, a Capture
+another member authored; a Capture with nothing to list, such as one taken by the extension; a
+Capture whose record cannot be named.
 
 **The picker.** Opening; rows of the first two kinds; none; the tool's listing not yet run, running,
 listed, refused, failed with the tool's own message; no tool installed, with what to install; a

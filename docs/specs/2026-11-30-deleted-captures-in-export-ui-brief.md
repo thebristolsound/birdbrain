@@ -3,9 +3,9 @@
 Date: 2026-11-30
 Audience: the designer working in the "Birdbrain UI" design project. Engineering contact: the
 maintainer.
-Status: not approved. Four presentation decisions wait for the maintainer, with no recommendation
-recorded, and one fact in the issue no longer holds (see "Settle first"). These come before any
-build. Draw the options so that they can be decided.
+Status: not approved. Four presentation decisions wait for the maintainer, with none ruled on,
+and two facts in the issue no longer hold (see "Settle first" and the fourth decision). These come
+before any build. Draw the options so that they can be decided.
 Source: [#608](https://github.com/thebristolsound/birdbrain/issues/608), its
 [brief of 2026-08-23](https://github.com/thebristolsound/birdbrain/issues/608#issuecomment-5385316933)
 and [ADR-0009](../adr/0009-selection-exports-ship-the-full-manifest.md). Code was read at `4fb2a2ef1`.
@@ -29,8 +29,8 @@ to notice.
 
 ## Already drawn: do not redraw
 
-Frame G of `docs/design-handoff/2026-11-17-one-row-chrome/` draws the dialog, its three choices and
-the two notices. Add to it.
+Frame G of `docs/design-handoff/2026-11-17-one-row-chrome/` is the export dialog. The
+dialog is built. Add to what is there.
 
 ## Settle first
 
@@ -48,6 +48,9 @@ the dialog counts recorded deletions, and the existing number stays separate.
 | How the addresses are revealed | Nowhere. Origins only, such as `ferrylog.example`. Full addresses behind one more press |
 | What the Operator can do | Nothing, said plainly. Cancel. Nothing in the app removes an address today; [#583](https://github.com/thebristolsound/birdbrain/issues/583) proposes it |
 | Whether it shows when the Manifest is not going out | For a Working Copy, which holds no Manifest: say nothing, or say that this choice leaves them out |
+
+On the second: the triage brief says that origins only may be the better trade, because the Operator
+may be sharing a screen.
 
 On the fourth: the issue was written when the audit trail could be left out. An Evidence Package now
 always holds the full Manifest, and **Integrity verification** only decides whether the export

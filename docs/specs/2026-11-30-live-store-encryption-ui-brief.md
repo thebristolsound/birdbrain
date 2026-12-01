@@ -3,8 +3,8 @@
 Date: 2026-11-30
 Audience: the designer working in the "Birdbrain UI" design project. Engineering contact: the
 maintainer.
-Status: draft for the designer. The direction is approved and nothing is built. The setup window and
-six technical choices are proposals the maintainer has not ruled on, and four measurements are owed
+Status: draft for the designer. The direction is approved and nothing is built. The design lists six
+choices the maintainer has not ruled on, the setup window among them, and four spike questions come
 first ([#2319](https://github.com/thebristolsound/birdbrain/issues/2319)). Each part below says
 which is which.
 Source: the [live-store encryption design](2026-10-11-live-store-encryption-design.md) and
@@ -23,8 +23,9 @@ live store, and one who thinks encryption covers more than it does takes a risk 
 ## What exists today
 
 - The app opens its database before any window. Nothing asks the Operator anything on the way in,
-  except on a Linux machine with no credential store. There a native box titled "Signing key cannot
-  be protected at rest" offers **Continue unprotected** or **Quit Birdbrain** (`signingKey.ts`).
+  except when Birdbrain creates its signing key, on a first run or with a wiped data folder, and the
+  credential store cannot protect it. A native box titled "Signing key cannot be protected at rest"
+  then offers **Continue unprotected** or **Quit Birdbrain** (`signingKey.ts`).
 - Settings, Diagnostics has a "Key protection at rest" section with one value, the signing key's:
   "Protected" or "Unprotected" (`DiagnosticsPanel.tsx`).
 - **Restore from File** accepts a plain database file (`DbUtilities.tsx`).
@@ -63,7 +64,9 @@ Approved in the design, and not in the ADR:
 
 ## Proposed, not ruled
 
-Draw these as proposals. A ruling can move them.
+Draw these as proposals. A ruling can move them. Where setup happens, where the recovery file lives
+and when files convert are three of the design's six choices. The other three describe no
+screen. The remaining rows are design text marked proposed.
 
 | Choice | Proposal |
 | --- | --- |
@@ -132,7 +135,7 @@ a passphrase, or turn encryption off. Draw none of them.
 2. How does typing back prove the Operator kept the code, and not that they copied it a second ago?
 3. How is the code told apart from the Linux passphrase, which the same Operator may also have?
 4. On Linux with no credential store an Operator could meet the signing key box and the passphrase
-   prompt at one launch. What order, and what words keep the two apart?
+   setup together on a first launch. What order, and what words keep the two apart?
 5. A long conversion keeps the app closed. What does an Operator with a deadline see before
    accepting?
 6. The [database recovery brief](2026-11-30-database-recovery-ui-brief.md) draws another small

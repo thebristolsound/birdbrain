@@ -30,14 +30,15 @@ offers either.
 
 ## Already drawn: do not redraw
 
-Frame G of `docs/design-handoff/2026-11-17-one-row-chrome/` draws the dialog, built as drawn: title,
-scope row, three choices as radio cards, options below the chosen card, and a footer with
-**Export**. It draws no fourth choice.
+Frame G of `docs/design-handoff/2026-11-17-one-row-chrome/` is the export dialog. The
+[plan it was drawn from](../plans/2026-11-15-consolidation-phase-0-design-bundle.md) asks for a scope
+line, three choices and a footer, and keeps loose files out.
 
 ## Fixed decisions
 
 1. The dialog's three choices and their words stay as they are.
-2. The quick controls stay until the maintainer rules
+2. The maintainer ruled that loose files do not join the export dialog now. The quick controls stay
+   where they are, and #830 decides the rest
    ([decision 6](../plans/2026-11-15-chrome-capture-export-consolidation.md)).
 3. Per-item export of a Note, Selector or Tag makes an Evidence Package from the Captures it points
    to. A Capture needs none of its own, because selecting one already exports it
@@ -75,9 +76,14 @@ Draw each in dark and light.
 
 - Does each loose file say that it is not an Evidence Package? The plan recommends a first line or a
   note beside it. Show where the dialog says so in either case.
-- Which outputs ship for each kind of item?
 - Is "PDF report" the right name, when the report inside an Evidence Package is a different
   document? Propose a name. A background Capture's stored page PDF is a third.
+
+The plan also asks which items ship for each kind. That is settled for #830: each kind exports the
+signed package for its Captures, and a later
+[correction](https://github.com/thebristolsound/birdbrain/issues/830#issuecomment-5474221815) puts the
+PDF report, the CSV and copy as markdown outside it. Listing them under Files needs a ruling of its
+own.
 
 ## Questions for the designer
 

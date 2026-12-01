@@ -52,7 +52,7 @@ like "Imported 12 cookies just now, 2 skipped (1 expired, 1 malformed)."
 
 **Persona row, after an import**
 
-- Every store filled, with one browser set up and with three.
+- Every store filled, with one browser set up and with several.
 - Some cookies refused by one store only.
 - No supported browser set up.
 - Browser profile not filled because another launched browser is running.
@@ -77,8 +77,9 @@ Draw each in dark and light.
 
 ## Questions for the designer
 
-1. How does a row show up to four stores, the in-app session and three browsers, without a table in
-   each row? Is one line with detail on demand enough?
+1. How does a row show the in-app session and each browser set up, without a table in each row?
+   No source says how many browsers that is, and Settings holds one chosen browser today. Is one
+   line with detail on demand enough?
 2. What wording does the fixed-key store warning take? The
    [stage 2 plan](../plans/2026-10-31-capture-engine-stage-2.md) gives the measured fact. Propose one sentence that names this machine and this profile,
    and keeps it apart from the screen's existing warning.
@@ -89,7 +90,8 @@ Draw each in dark and light.
 ## Order
 
 The background Capture work (#1499) builds first and changes the same row. Draw the row once, for
-both. This step may not add a warning or wording beyond ruling 6 without the maintainer.
+both. Ruling 6 allows one new warning, the fixed-key store line. This step adds no other warning
+about unprotected cookies without the maintainer.
 
 ## Out of scope
 

@@ -51,12 +51,13 @@ States to draw: database unreadable with several snapshots; with one; with none;
 awaiting confirmation; restoring; restored and starting; the chosen snapshot refused, with the rest
 still offered; the damaged file could not be copied, so nothing was replaced; restore failed.
 
-Open choices, each with the recommendation already recorded:
+Open choices. Only the second has a recommendation on record:
 
 - **A file picker as well as the snapshot list.** The plan leaves it open. Draw the dialog with and
   without it.
-- **Opening the snapshot folder.** The triage on #1739 recommended offering this and then quitting,
-  before the list was planned. Say whether it earns a place beside the list.
+- **Opening the snapshot folder.** The triage on #1739 recommended offering this and then quitting.
+  Ruling 3 of the plan offers the list and does not mention the folder. Say whether it earns a place
+  beside the list.
 - **Starting with an empty database on purpose.** Nobody has ruled on it. Draw no such button. Say
   whether the no-snapshot state is a dead end without one.
 
@@ -73,12 +74,8 @@ and the published guides stop saying that no copy is kept.
 a restore whose copy cannot be saved does not go ahead. The plan says so for the startup restore and
 is silent for the two in Settings.
 
-Two choices are open, with the triage recommendation on #1740:
-
-| Choice | Recommendation |
-| --- | --- |
-| Which restores take a copy | Both. Ruling 2 of the plan says every restore. |
-| How the copies share the three snapshot slots | Keep one, the most recent, in a slot of its own, so it never pushes out an upgrade snapshot. |
+One choice is open: how the copies share the three snapshot slots. The triage on #1740 recommends
+keeping one, the most recent, in a slot of its own, so it never pushes out an upgrade snapshot.
 
 Surfaces to draw:
 

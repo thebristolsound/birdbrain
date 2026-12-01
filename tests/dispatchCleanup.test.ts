@@ -123,7 +123,7 @@ const cleanup = (r: GhRoutes, jobStatus = 'cancelled', env: NodeJS.ProcessEnv = 
 }
 
 const POSTED_FAILURE = `${API}/statuses/${SHA} -f state=failure -f context=agent/pre-pass`
-const RELEASED = `${API}/issues/5/comments -X POST -F body=@.dispatch-release.md`
+const RELEASED = `${API}/issues/5/comments -X POST -f body=Cycle release: PR #7`
 const CLEARED = `${API}/issues/6/labels/agent-wip -X DELETE`
 
 const pendingBy = (by: string | null, at = DURING, description = pendingText(RUN)): Status => ({

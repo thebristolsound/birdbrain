@@ -99,10 +99,9 @@ for n in $prs; do
           | select(.body | split("\n")[0] | sub("\\s+$"; "") == $first) | .created_at] | max // empty' <<<"$comments")"
   claim="$(held_claim "$comments" "Cycle claim: PR #$n" "$released")"
   if [ -n "$claim" ]; then
-    printf 'Cycle release: PR #%s\nReleased by the dispatch run cleanup step; the run ended (%s) before the cycle did. %s\n' \
-      "$n" "$job_status" "$run_url" > .dispatch-release.md
-    gh api "repos/$R/issues/$issue/comments" -X POST -F body=@.dispatch-release.md >/dev/null
-    rm -f .dispatch-release.md
+    body="$(printf 'Cycle release: PR #%s\nReleased by the dispatch run cleanup step; the run ended (%s) before the cycle did. %s' \
+      "$n" "$job_status" "$run_url")"
+    gh api "repos/$R/issues/$issue/comments" -X POST -f body="$body" >/dev/null
     note "issue #$issue: released cycle claim on PR #$n taken at $claim"
   fi
 done
@@ -123,11 +122,10 @@ if [ "$job_status" != success ]; then
     comments="$(gh api --paginate "repos/$R/issues/$n/comments?per_page=100" | jq -s 'add // []')"
     claim="$(held_claim "$comments" "$DISPATCH_CLAIM_TEXT" "$removed_at")"
     if [ -n "$claim" ]; then
-      printf 'Claim cleared: the dispatch run that took it ended (%s) before opening a PR. %s\n' \
-        "$job_status" "$run_url" > .dispatch-clear.md
-      gh api "repos/$R/issues/$n/comments" -X POST -F body=@.dispatch-clear.md >/dev/null
+      body="$(printf 'Claim cleared: the dispatch run that took it ended (%s) before opening a PR. %s' \
+        "$job_status" "$run_url")"
+      gh api "repos/$R/issues/$n/comments" -X POST -f body="$body" >/dev/null
       gh api "repos/$R/issues/$n/labels/agent-wip" -X DELETE >/dev/null
-      rm -f .dispatch-clear.md
       note "issue #$n: cleared dispatch claim taken at $claim"
     fi
   done

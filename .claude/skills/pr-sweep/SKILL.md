@@ -41,7 +41,11 @@ has a commit date in the last two hours. Ask the maintainer whether another sess
 working each held PR. A held PR keeps its lane but gets no fixer, conflict push or merge until
 they answer.
 
-Done with this step when every open PR sits in a lane.
+Read `~/.local/state/birdbrain/pr-sweep-parked`, the list of PRs a sweep parked ("Parking",
+below), one number per line; no file means none. A listed PR that is still a draft is one you
+parked, so it counts as such after a session restart too. Drop the line of any other.
+
+Done with this step when every open PR sits in a lane and the list holds only parked drafts.
 
 ## 2. Run the lanes
 
@@ -57,29 +61,31 @@ the last round's agent sends its whole transcript again.
   (`.claude/skills/pr-sweep/scripts/post-status.sh <n> pending 'Reviewer pre-pass running.'`),
   then spawn
   `birdbrain-reviewer` with the review prompt in [prompts.md](prompts.md).
-- **fix**: park the PR as a draft first, as "Parking" below states, then spawn
-  `birdbrain-implementer` with the fix prompt in [prompts.md](prompts.md). If it returns
-  having pushed nothing because the head moved, post nothing from it and hold the PR.
+- **fix**: re-read the head as "Before every write" below states, park the PR as "Parking"
+  states, then spawn `birdbrain-implementer` with the fix prompt in [prompts.md](prompts.md). If
+  it returns having pushed nothing because the head moved, post nothing from it and hold the PR.
   Otherwise post its replies and body, record its new head, and send the PR back to
   **review** as a delta round against the previous reviewed sha.
 - **merge**: section 4.
 
 **Parking.** The review fleet reads every push to a non-draft PR that the maintainer or the
 machine account opened from this repository, and skips drafts, so a parked PR gets one fleet
-review per batch of fixes. Park only a PR the fleet reads, with `gh pr ready <n> --undo`, record
-that this sweep did it, and leave a PR that was already a draft as it is. Mark each PR you parked
-ready again (`gh pr ready <n>`) at one point:
+review per batch of fixes. Park only a PR the fleet reads, that is not held, and whose head you
+just re-read: add its number to `~/.local/state/birdbrain/pr-sweep-parked`, then run
+`gh pr ready <n> --undo`. Leave a PR that was already a draft as it is. Mark each PR you parked
+ready again (`gh pr ready <n>`, then drop its line) at the first of these:
 
 - **`agent-authored` or `agent-pr`**: after the delta review approves. CI runs on its drafts.
 - **Any other PR**: when the fixer has returned and its body is posted. CI skips its drafts, so
   the delta review has no required checks to read until then.
+- **Any PR you hold after parking it**: at once, so the other writer's pushes are read again.
 
 The fleet reads the new head once the PR is ready. A `review/fleet` failure there sends the PR
 back to **fix**, whatever the delta review said.
 
 A PR the sweep parked is ready again, or named as a draft in the report, before the sweep ends.
 
-Before every write to a PR branch (spawning a fixer, pushing a conflict resolution,
+Before every write to a PR branch (parking it, spawning a fixer, pushing a conflict resolution,
 merging), re-read the remote head and compare it with the head you recorded at the survey,
 from an agent's return or from your own push. When dependabot alone moved it, record the new
 head and go on. A failed read, or any other change, holds the PR: ask the maintainer.
@@ -111,10 +117,20 @@ maintainer in plain words and keep going.
 
 ## 4. Merge
 
-Before each merge: start `gh pr checks <n> --required --watch --interval 60` as a background
-command and refill agent slots while it runs. When it exits green, confirm `mergeable`
-settled to `MERGEABLE` (it reads `UNKNOWN` for a few seconds after any merge; poll) and a
-`success` pre-pass on head.
+Before merging a PR the fleet reads, wait for `review/fleet` at its head, because merge-gate is
+red until then. Run this as a background command and refill agent slots while it runs:
+
+```shell
+timeout 5400 bash -c 'until s=$(gh api "repos/thebristolsound/birdbrain/commits/$1/status?per_page=100" --jq "[.statuses[]|select(.context==\"review/fleet\")][0].state") && [[ $s =~ ^(success|failure|error)$ ]]; do sleep 60; done; echo "$s"' -- <head sha>
+```
+
+`success` goes on; `failure` or `error` sends the PR back to **fix**. Exit 124 means the fleet
+never reported, so put the status description (the daily cap can hold a head) to the maintainer.
+
+Then start `gh pr checks <n> --required --watch --interval 60` as a background command the same
+way. When it exits green, or red on merge-gate alone (`--wait` below re-runs it), confirm
+`mergeable` settled to `MERGEABLE` (it reads `UNKNOWN` for a few seconds after any merge; poll)
+and a `success` pre-pass on head.
 
 An evidence-affecting PR also needs the sign-off merge-gate reads: apply the label at the
 reviewed head with `BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh pr edit <n> --add-label approved`. An

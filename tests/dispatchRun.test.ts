@@ -106,9 +106,10 @@ const run = (env: Record<string, string> = {}) =>
       PATH: `${bin}:${process.env.PATH}`,
       GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
       RUN_URL: 'https://example.test/run/1',
-      // What the hosted runner sets. A cycle that runs this suite has an id of its own set.
+      // What the hosted runner sets. A cycle that runs this suite has an id of its own set, and
+      // a variable that is set at all would reach the cycle without run.sh exporting it.
       GITHUB_RUN_ID: '45906750654',
-      DISPATCH_RUN_ID: '',
+      DISPATCH_RUN_ID: undefined,
       ...env
     }
   })

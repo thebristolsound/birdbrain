@@ -31,14 +31,14 @@ const dispatchClaim = (run?: string) =>
   `Dispatch slot claimed for this issue; a cycle is starting.${run === undefined ? '' : `\n${mark(run)}`}`
 
 type Status = { state: string; by: string | null; at: string; description?: string }
-type Comment = { by: string; at: string; body: string }
+type Comment = { by: string; at: string; body: string; id?: number }
 type LabelEvent = { event: 'labeled' | 'unlabeled'; by: string; at: string }
 
 // Agent PR #7, which closes issue #5, with its head's agent/pre-pass statuses newest first,
 // the comments on #5, and issue #6 claimed under agent-wip with its label events and comments.
 const toComments = (comments: Comment[]) =>
-  comments.map(({ by, at, body }, i) => ({
-    id: i + 1,
+  comments.map(({ by, at, body, id }, i) => ({
+    id: id ?? i + 1,
     user: { login: by },
     created_at: at,
     body
@@ -215,9 +215,10 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
   it.each([
     ['names the run of another host', cycleClaim(OTHER)],
     ['names a run whose id starts with this one', cycleClaim(`${RUN}1`)],
-    ['names no run, as an interactive session posts it', cycleClaim()]
-  ])('leaves a cycle claim that %s', (_label, body) => {
-    const result = cleanup(routes({ comments: [{ by: PIPELINE, at: DURING, body }] }))
+    ['names no run, as an interactive session posts it', cycleClaim()],
+    ['another account posted with its run in it', cycleClaim(RUN), MAINTAINER]
+  ])('leaves a cycle claim that %s', (_label, body, by = PIPELINE) => {
+    const result = cleanup(routes({ comments: [{ by, at: DURING, body }] }))
     expect(result.status, result.stderr).toBe(0)
     expect(result.writes).toEqual([])
   })
@@ -283,11 +284,12 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
   it.each([
     ['an earlier claim of another run', BEFORE, cycleClaim(OTHER)],
     ['an earlier claim of a session that names no run', BEFORE, cycleClaim()],
+    ['an earlier claim of the maintainer', BEFORE, cycleClaim(), MAINTAINER],
     ['a claim of the same second with a lower id', DURING, cycleClaim(OTHER)]
-  ])('does not release a cycle claim that lost to %s', (_label, at, body) => {
+  ])('does not release a cycle claim that lost to %s', (_label, at, body, by = PIPELINE) => {
     const comments = [
-      { by: PIPELINE, at, body },
-      { by: PIPELINE, at: DURING, body: cycleClaim(RUN) }
+      { id: 2, by: PIPELINE, at: DURING, body: cycleClaim(RUN) },
+      { id: 1, by, at, body }
     ]
     const result = cleanup(routes({ comments }))
     expect(result.status, result.stderr).toBe(0)
@@ -323,16 +325,20 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
   it.each([
     ['an earlier claim of another run', BEFORE, dispatchClaim(OTHER)],
     ['an earlier claim that names no run', BEFORE, dispatchClaim()],
+    ['an earlier claim of the maintainer', BEFORE, dispatchClaim(), MAINTAINER],
     ['a claim of the same second with a lower id', DURING, dispatchClaim(OTHER)]
-  ])("keeps the winner's agent-wip when its own claim lost to %s", (_label, at, body) => {
-    const wipComments = [
-      { by: PIPELINE, at, body },
-      { by: PIPELINE, at: DURING, body: dispatchClaim(RUN) }
-    ]
-    const result = cleanup(routes({ wipEvents: labelled(LATER), wipComments }), 'failure')
-    expect(result.status, result.stderr).toBe(0)
-    expect(result.writes).toEqual([])
-  })
+  ])(
+    "keeps the winner's agent-wip when its own claim lost to %s",
+    (_label, at, body, by = PIPELINE) => {
+      const wipComments = [
+        { id: 2, by: PIPELINE, at: DURING, body: dispatchClaim(RUN) },
+        { id: 1, by, at, body }
+      ]
+      const result = cleanup(routes({ wipEvents: labelled(LATER), wipComments }), 'failure')
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.writes).toEqual([])
+    }
+  )
 
   it.each([
     ['lost to it', LATER, dispatchClaim(OTHER), PIPELINE],

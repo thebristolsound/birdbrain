@@ -11,6 +11,14 @@ machine has 4 cores and several agents run at once. Work in a scratch worktree m
 teardown skill's creation rule and close it with its teardown.sh when done; never touch
 <other worktrees holding this branch>. Node 24 via
 `mise exec --`. Post nothing to GitHub: return files and text, the coordinator posts them.
+Keep every tool call under four minutes so your prompt cache stays warm. Run anything longer
+(preflight, a mutation run, a slow test file) with `run_in_background` and a new log path:
+`bash -c 'echo $$ > "$1.pid"; <command> > "$1" 2>&1; echo $? > "$1.status"' -- "<log>"`
+Wait for it in repeated calls, with the tool timeout at 240000:
+`timeout 210 bash -c 'until [ -s "$1.status" ]; do kill -0 "$(cat "$1.pid")" || { sleep 2; [ -s "$1.status" ] || exit 3; }; sleep 5; done; cat "$1.status"' -- "<log>"`
+Exit 0 prints the command's own status, and anything but 0 there is a failed run. Exit 3 means
+the command died or never started: report it as failed. Exit 124 means it is still running:
+call again, and after an hour of 124 stop it and report it as hung.
 ```
 
 ## Review
@@ -18,7 +26,8 @@ teardown skill's creation rule and close it with its teardown.sh when done; neve
 ```
 Pre-pass review of PR #<n> in thebristolsound/birdbrain (branch <branch>, head <sha>,
 closes #<issue>, labels <labels>). <First review | Round <k>: previous reviewed sha <sha>;
-your earlier verdict and the replies are on the PR; since then: <commits and what each does>.>
+the earlier verdict is comment <id> and the replies are on the PR; since then:
+<commits and what each does>.>
 
 Enumerate the review surface yourself with --paginate (pulls/<n>/reviews,
 pulls/<n>/comments, issues/<n>/comments) and judge every bot finding. <For a delta round:
@@ -52,8 +61,9 @@ bump.>
 Merge origin/main into the branch (no rebase) and list each conflict and how both sides were
 kept. If a migration conflicts, renumber this PR's migration after main's and never edit
 main's. Verify with `pnpm preflight`, capturing exit codes. Commit per the
-post-commit-message skill (run its check.sh). Push only as a fast-forward of <sha>: re-read
-the remote head just before pushing, and if it moved, push nothing and return what you have.
+post-commit-message skill (run its check.sh). Commit every fix, then push once, only as a
+fast-forward of <sha>: re-read the remote head just before pushing, and if it moved, push
+nothing and return what you have.
 
 Return: the new head sha, what changed per finding, conflicts resolved, verification output
 with exit codes, a corrected full body file that passes

@@ -5,7 +5,8 @@
 # RUN_URL, GH_TOKEN (machine token, the identity every gh call carries here),
 # TARGET_ISSUE (optional, narrows section 3 to one issue), DISPATCH_HOST (actions, the
 # default, or local for scripts/dispatch-workflow/phase.sh), DISPATCH_RUN_DIR (the local
-# host's run directory, where its reports stay).
+# host's run directory, where its reports stay), DISPATCH_RUN_ID (the local host's run id;
+# GITHUB_RUN_ID on the runner). The cycle gets the id as DISPATCH_RUN_ID on both.
 #
 # TARGET_ISSUE exists for a supervised fire. Section 3 walks the frontier in
 # ascending order and takes the first eligible issue, which is the right rule
@@ -25,6 +26,8 @@ set -euo pipefail
 
 # shellcheck source=.github/scripts/dispatch/redact.sh
 . "$(dirname "${BASH_SOURCE[0]}")/redact.sh"
+# shellcheck source=.github/scripts/dispatch/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # Listed in full first: each scrub writes a .redacted file that a find still walking
 # the folder could return.
 scrub_reports() {
@@ -35,6 +38,8 @@ scrub_reports() {
 
 mode="${1:-cycle}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+DISPATCH_RUN_ID="$(run_id)"
+export DISPATCH_RUN_ID
 
 case "${DISPATCH_HOST:-actions}" in
   actions)
@@ -93,6 +98,7 @@ fi
 context="$where
 The environment probe reads LOCAL here: nothing sits between gh and GitHub.
 $credential
+This run's id is $DISPATCH_RUN_ID, which every command has as DISPATCH_RUN_ID. Put the line $(claim_mark "$DISPATCH_RUN_ID") in each cycle claim and dispatch claim comment you post. The skill's pending command adds the id itself. The cleanup step after this cycle undoes only writes that name this run.
 Node 24 and pnpm are already on PATH; no mise prefix is needed.
 The machine token carries repo scope and not gist scope, so a pre-pass 'Full report:' link cannot be a gist here. $reports
 This process exits when your turn ends, and anything left running in the background dies with it. Run every subagent (Agent tool) call in the foreground with run_in_background: false, start no background shells or monitors, and wait for CI with bash .github/scripts/dispatch/checks.sh --wait 540 <pr>, repeated while it exits 124 (the Bash tool caps a command at ten minutes). End your turn only with the section 5 report, and start it with a heading line containing 'Dispatch cycle report': this runner treats a result without one as an unfinished cycle."

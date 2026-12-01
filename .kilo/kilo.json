@@ -1,0 +1,69 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "instructions": [".claude/output-styles/plain-technical.md"],
+  "agent": {
+    "birdbrain-implementer": {
+      "description": "Senior Electron/React/TypeScript engineer for birdbrain. Implements one ready-for-agent GitHub issue end-to-end in an isolated worktree and finishes with a draft PR. Use for any queued implementation work dispatched by the autonomy routine or run ad hoc as a background job.",
+      "mode": "subagent",
+      "prompt": "{file:../.claude/agents/birdbrain-implementer.md}"
+    },
+    "birdbrain-reviewer": {
+      "description": "Adversarial code reviewer for birdbrain agent PRs. Verifies correctness, repo conventions, the verify loop, and the evidence gate \u2014 including the path-list backstop. Read-only toward the diff; use before any agent PR is handed to human review.",
+      "mode": "subagent",
+      "prompt": "{file:../.claude/agents/birdbrain-reviewer.md}",
+      "permission": {
+        "edit": "deny"
+      }
+    },
+    "test-reliability-reviewer": {
+      "description": "Reviews whether a PR's unit tests and end-to-end specs would fail if the behaviour they claim to cover broke. Reads each added or changed test against its title and the code it names, runs the test reliability probe, and reports tests that cannot fail, claims no assertion checks, and changed lines no test depends on. Read-only toward the branch; use on any PR that adds or changes tests, or that claims behaviour is tested.",
+      "mode": "subagent",
+      "prompt": "{file:../.claude/agents/test-reliability-reviewer.md}",
+      "permission": {
+        "edit": "deny"
+      }
+    }
+  },
+  "permission": {
+    "bash": {
+      "pnpm install": "allow",
+      "pnpm rebuild:electron": "allow",
+      "pnpm lint": "allow",
+      "pnpm test": "allow",
+      "pnpm test:coverage": "allow",
+      "pnpm test:e2e": "allow",
+      "pnpm build": "allow",
+      "pnpm build *": "allow",
+      "pnpm build:extension": "allow",
+      "pnpm build:verifier": "allow",
+      "npx tsc --noEmit -p tsconfig.node.json": "allow",
+      "npx tsc --noEmit -p tsconfig.web.json": "allow",
+      "npx tsc --noEmit -p extension/tsconfig.json": "allow",
+      "git status": "allow",
+      "git status *": "allow",
+      "git diff": "allow",
+      "git diff --stat": "allow",
+      "git diff --cached": "allow",
+      "git diff --name-only": "allow",
+      "git log --oneline": "allow",
+      "git log --oneline -20": "allow",
+      "git log -5": "allow",
+      "git show": "allow",
+      "git show --stat": "allow",
+      "git show HEAD": "allow",
+      "git blame": "allow",
+      "git blame *": "allow",
+      "gh api repos/thebristolsound/birdbrain/": "allow",
+      "gh api repos/thebristolsound/birdbrain/ *": "allow",
+      "gh api /user": "allow",
+      "gh api /user *": "allow",
+      "pnpm typecheck": "allow",
+      "pnpm typecheck *": "allow",
+      "pnpm coverage:diff": "allow",
+      "pnpm coverage:diff *": "allow",
+      "pnpm test tests/*": "allow",
+      "vale *": "allow",
+      "npx prettier --check *": "allow"
+    }
+  }
+}

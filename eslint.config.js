@@ -29,6 +29,7 @@ export default tseslint.config(
       '.claude/',
       '.agents/',
       '.codex/',
+      '.kilo/',
       // sharp built for the test runner by scripts/build-test-sharp.mjs.
       '.cache/test-sharp/',
       // The Chrome for Testing build from scripts/fetch-chrome-for-testing.mjs ships .js files.

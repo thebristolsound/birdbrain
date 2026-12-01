@@ -160,6 +160,29 @@ describe('AddNoteModal draft tagging (#391)', () => {
     )
   }
 
+  it('closing a tagged draft does not leave Save pointed at the note it wrote out', async () => {
+    const { create, update } = stubBridge()
+    create.mockImplementationOnce(async () => noteRow('note-1'))
+    create.mockImplementationOnce(async () => noteRow('note-2'))
+    wrap(<ReopenHarness />)
+
+    selectInEditor('wire transfer')
+    await tagTheSelection()
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByText('Cancel'))
+    fireEvent.click(screen.getByTestId('reopen-on-cap-2'))
+    fireEvent.change(screen.getByTestId('add-note-title'), { target: { value: 'Note B' } })
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('add-note-submit'))
+    })
+
+    expect(update).not.toHaveBeenCalled()
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ captureId: 'cap-2', title: 'Note B' })
+    )
+  })
+
   it('a create still in flight at close does not rebind the modal reopened on another capture (#890)', async () => {
     const { create, update } = stubBridge()
     const pending = deferred<Note>()

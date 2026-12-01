@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How a Capture was taken</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--bad:#b91c1c;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--bad:#f47a7a;--mark:#e5a84b;--sh-card:none;color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.pan{width:320px;background:var(--surface);border:1px solid var(--bd);border-radius:6px;overflow:hidden}
+.sh{display:flex;align-items:center;justify-content:space-between;padding:10px 12px 6px}
+.sum{display:flex;gap:8px;align-items:flex-start;padding:0 12px 10px;line-height:16px}
+.r{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:6px 12px;border-top:1px solid var(--bd);align-items:start;font-size:11px;line-height:15px}
+.r > span:first-child{color:var(--t3)}
+.r > span:last-child{color:var(--t1);min-width:0}
+.r .m{color:var(--t3)}
+.r .nr{color:var(--t4);font-style:italic}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0;margin-top:4px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0;margin-top:5px}
+.ico{width:12px;height:12px;flex-shrink:0;margin-top:2px}
+.lk{border:0;background:none;padding:0;font:inherit;font-size:11px;color:var(--acc);text-decoration:underline;text-underline-offset:2px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.blk{padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.blk h4{margin:0;font-size:12px;font-weight:600;color:var(--t1)}
+.kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:4px 10px;font-size:11px;line-height:15px}
+.kv span:nth-child(odd){color:var(--t3)}
+.kv span:nth-child(even){color:var(--t1)}
+.tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--bd);background:var(--surface)}
+.tab{display:flex;align-items:center;height:32px;padding:0 10px;font-size:12px;font-weight:500;color:var(--t3);border-bottom:2px solid transparent}
+.tab.on{color:var(--t1);border-bottom-color:var(--acc)}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 2000px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">11 · #1816 · ADR-0034, ADR-0035 · placement to rule on</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">How a Capture was taken</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">Proposed placement: a "How it was taken" section in Capture details, above Chain of custody, with one summary line at rest. The alternative puts the facts in a Data screen tab. Panels are drawn at their narrowest, 320 pixels.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 6px; color: var(--t3);"><span class="ring" style="margin-top: 0;"></span>Placement and wording to rule on</span>
+  </header>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>1</b>Everything present, at rest</figcaption>
+      <div class="pan">
+        <div class="r" style="border-top: 0;"><span>Captured</span><span>2 hours ago · MHTML Archive · Background</span></div>
+        <div class="sh" style="border-top: 1px solid var(--bd);"><span class="eyebrow">How it was taken</span><svg class="ico" style="color: var(--t3);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div>
+        <div class="sum"><span class="dot"></span><span>Page archive, screenshot, Transaction Record and PDF present.</span></div>
+        <div class="sh" style="border-top: 1px solid var(--bd);"><span class="eyebrow">Chain of custody</span><svg class="ico" style="color: var(--t3);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>2</b>A background Capture with many gaps, open</figcaption>
+      <div class="pan">
+        <div class="sh"><span class="eyebrow">How it was taken</span><svg class="ico" style="color: var(--t3);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+        <div class="sum"><span class="ring"></span><span>Screenshot cut short · no PDF · 42 responses not recorded in full</span></div>
+        <div class="r"><span>Page archive</span><span>Present <span class="m">· 2.4 MB</span></span></div>
+        <div class="r"><span>Screenshot</span><span>Present, cut short <span class="m">· 1440 x 16,000 of a taller page</span></span></div>
+        <div class="r"><span>PDF</span><span>Absent <span class="m">· the browser failed to render one</span></span></div>
+        <div class="r"><span>Transaction Record</span><span style="display: flex; flex-direction: column; gap: 3px;"><span>Present <span class="m">· 318 responses</span></span><span class="m">Failed 9 · still in flight 3 · body left out 30</span><button class="lk" style="align-self: flex-start;">9 more counts</button></span></div>
+        <div class="r"><span>Values replaced</span><span>Cookie, Authorization</span></div>
+        <div class="r"><span>Kept under</span><span>64 MB in all, 8 MB per body</span></div>
+        <div class="r"><span>Scroll-to-load</span><span>Ran · stopped at the height limit, 16,000 px · lifted a scroll lock</span></div>
+        <div class="r"><span>Connection</span><span>TLS 1.3 · <button class="lk">Bound TLS Details</button></span></div>
+        <div class="r"><span>Egress</span><span>Birdbrain asked the browser to use the proxy "Harbor proxy, Amsterdam exit, rotating" <span class="m">· user agent sent as recorded</span></span></div>
+        <div class="r"><span>Certificate re-fetch</span><span>Skipped <span class="m">· the Egress was not Direct</span></span></div>
+      </div>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>5</b>Bound TLS Details beside the certificate chain, one screen</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div class="tabs"><span class="tab">Extracted Text</span><span class="tab on">Headers &amp; TLS</span><span class="tab">Manifest Ledger</span><span class="tab">Properties</span></div>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));">
+          <div class="blk" style="border-right: 1px solid var(--bd);">
+            <span class="eyebrow" style="color: var(--t2);">Bound TLS Details</span>
+            <h4>The connection that carried the page</h4>
+            <span class="sec">The browser's summary, recorded during the Capture and signed with it.</span>
+            <div class="kv" style="margin-top: 4px;"><span>Protocol</span><span>TLS 1.3</span><span>Key exchange</span><span>X25519</span><span>Cipher</span><span>AES_128_GCM</span><span>Subject</span><span>ferrylog.example</span><span>Issuer</span><span>Example Issuing CA R3</span><span>Valid</span><span>2 Oct 2026 to 31 Dec 2026</span></div>
+          </div>
+          <div class="blk" style="background: var(--surface);">
+            <span class="eyebrow">Certificate chain</span>
+            <h4 style="color: var(--t2);">A later connection, for corroboration</h4>
+            <span class="sec">Corroboration only: re-fetched from ferrylog.example at 10:41 UTC, after the capture, and not bound to the captured transaction.</span>
+            <div class="kv" style="margin-top: 4px;"><span>Leaf</span><span>ferrylog.example</span><span>Intermediate</span><span>Example Issuing CA R3</span><span>Root</span><span>Example Root X1</span><span>Fingerprint</span><span class="mono">4A:9C:...:E1</span></div>
+          </div>
+        </div>
+      </div>
+      <span class="sec">Told apart by heading, by plane (card against recessed surface), and by the first line of each: "carried the page" against "a later connection".</span>
+      <figcaption class="cap" style="margin-top: 14px;"><b>Alt</b>Alternative for question 1: the facts as a Data screen tab</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div class="tabs"><span class="tab">Extracted Text</span><span class="tab">Headers &amp; TLS</span><span class="tab on">How it was taken</span><span class="tab">Manifest Ledger</span></div>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));">
+          <div class="blk"><span class="eyebrow">Files</span><div class="kv" style="grid-template-columns: 110px 1fr;"><span>Page archive</span><span>Present</span><span>Screenshot</span><span>Cut short</span><span>PDF</span><span>Absent, failed</span><span>Transaction Record</span><span>Present</span></div></div>
+          <div class="blk" style="border-left: 1px solid var(--bd);"><span class="eyebrow">Transaction Record</span><div class="kv" style="grid-template-columns: 1fr auto;"><span>From cache</span><span class="mono">14</span><span>Cancelled</span><span class="mono">6</span><span>Failed</span><span class="mono">9</span><span>Still in flight</span><span class="mono">3</span><span>Body left out</span><span class="mono">30</span></div></div>
+          <div class="blk" style="border-left: 1px solid var(--bd);"><span class="eyebrow">Page and route</span><div class="kv" style="grid-template-columns: 96px 1fr;"><span>Scroll-to-load</span><span>Height limit</span><span>Egress</span><span>Proxy</span><span>Re-fetch</span><span>Skipped</span></div></div>
+        </div>
+      </div>
+      <span class="sec">Room for every count at once, but the Operator has to leave the Capture to see that something is missing. Recommended: the details section, with this tab only if the counts outgrow it.</span>
+    </figure>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(4, 320px); gap: 24px; align-items: start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>3</b>Transaction Record absent, each reason</figcaption>
+      <div class="pan">
+        <div class="r" style="border-top: 0;"><span>Not taken</span><span>Absent <span class="m">· this build does not take one for this kind of Capture</span></span></div>
+        <div class="r"><span>Failed</span><span>Absent <span class="m">· the recording failed. The page archive is unaffected</span></span></div>
+        <div class="r"><span>Page not recorded</span><span>Absent <span class="m">· the recording did not cover the page itself</span></span></div>
+        <div class="r"><span>Back-forward cache</span><span>Absent <span class="m">· the browser restored the page from its back-forward cache, so no request loaded it</span></span></div>
+      </div>
+      <figcaption class="cap" style="margin-top: 14px;"><b>4</b>Scroll-to-load, each ending</figcaption>
+      <div class="pan">
+        <div class="r" style="border-top: 0;"><span>Nothing to scroll</span><span>Ran · the page did not scroll</span></div>
+        <div class="r"><span>Height limit</span><span>Ran · stopped at the height limit, 16,000 px</span></div>
+        <div class="r"><span>Stopped growing</span><span>Ran · the page stopped growing at 8,420 px</span></div>
+        <div class="r"><span>Time limit</span><span>Ran · stopped when time ran out, at 11,200 px</span></div>
+        <div class="r"><span>Did not run</span><span>Did not run</span></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>6</b>Bound TLS Details absent, each reason</figcaption>
+      <div class="pan">
+        <div class="r" style="border-top: 0;"><span>Not recorded</span><span>None <span class="m">· the browser recorded no connection for the page</span></span></div>
+        <div class="r"><span>Not HTTPS</span><span>None <span class="m">· the page was not loaded over HTTPS</span></span></div>
+        <div class="r"><span>From cache</span><span>None <span class="m">· the browser served the page from its cache, over no connection</span></span></div>
+        <div class="r"><span>Not reported</span><span>None <span class="m">· the browser did not report the connection's details</span></span></div>
+      </div>
+      <figcaption class="cap" style="margin-top: 14px;"><b>7</b>Egress · <b>8</b> re-fetch skipped</figcaption>
+      <div class="pan">
+        <div class="r" style="border-top: 0;"><span>Proxy, long label</span><span>Birdbrain asked the browser to use the proxy "Harbor proxy, Amsterdam exit, rotating residential pool"</span></div>
+        <div class="r"><span>Tor</span><span>Birdbrain asked the browser to use Tor</span></div>
+        <div class="r"><span>None recorded</span><span class="nr">Not recorded by this Capture</span></div>
+        <div class="r"><span>Re-fetch</span><span>Skipped <span class="m">· the Egress was not Direct</span></span></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>9</b>A Duplicate, an extension Capture, a legacy Capture</figcaption>
+      <div class="pan">
+        <div class="r" style="border-top: 0;"><span>Captured</span><span>1 hour ago · Duplicate of Capture 12</span></div>
+        <div class="sum" style="padding-top: 8px; border-top: 1px solid var(--bd);"><span class="dot"></span><span>Files, Scroll-to-load and Egress are Capture 12's. No Bound TLS Details: a Duplicate observes nothing.</span></div>
+      </div>
+      <div class="pan">
+        <div class="r" style="border-top: 0;"><span>Captured</span><span>3 days ago · MHTML Archive · Extension</span></div>
+        <div class="sum" style="padding-top: 8px; border-top: 1px solid var(--bd);"><span class="dot"></span><span class="m" style="color: var(--t3);">Extension Captures do not record how they were taken.</span></div>
+        <div class="r"><span>Certificate re-fetch</span><span>Skipped <span class="m">· the Egress was not Direct</span></span></div>
+      </div>
+      <div class="pan">
+        <div class="r" style="border-top: 0;"><span>Captured</span><span>14 months ago · MHTML Archive</span></div>
+        <div class="sum" style="padding-top: 8px; border-top: 1px solid var(--bd);"><span class="dot"></span><span style="color: var(--t3);">This Capture predates these records.</span></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>10</b>The chain did not verify: values withheld</figcaption>
+      <div class="pan">
+        <div class="sh"><span class="eyebrow">How it was taken</span></div>
+        <div class="sum"><svg class="ico" style="color: var(--bad);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg><span style="color: var(--bad);">Withheld. This Capture's hash chain did not verify, so these records cannot be shown as signed. The report withholds them too.</span></div>
+        <div class="r"><span>Chain of custody</span><span><button class="lk">See the verification result</button></span></div>
+      </div>
+      <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 6px;">
+        <span class="eyebrow">Two kinds of nothing</span>
+        <span><span style="color: var(--t1);">"None"</span> <span class="sec">is a recorded value: Birdbrain looked and there was nothing, such as no TLS on an http page.</span></span>
+        <span><span class="nr" style="color: var(--t4); font-style: italic;">"Not recorded by this Capture"</span> <span class="sec">means nothing was written down. Italic, faint, never a dash.</span></span>
+      </div>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 28px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers</span>
+    <p class="qa"><b>1. Placement.</b> Capture details, in its own section above Chain of custody (frames 1 and 2). Bound TLS Details join the Headers &amp; TLS tab as their own block. The tab is the alternative.</p>
+    <p class="qa"><b>2. One line at rest.</b> A ring and the gaps an Operator would not expect: a cut or scaled screenshot, a failed or absent file, failed or in-flight responses. Cancelled and cached responses never reach it.</p>
+    <p class="qa"><b>3. Counts in view.</b> Failed, still in flight and body left out stay in view. The other nine wait behind "9 more counts".</p>
+    <p class="qa"><b>4. Two kinds of nothing.</b> "None" is a recorded value in normal text; "Not recorded by this Capture" is italic and faint.</p>
+    <p class="qa"><b>5. Launched method label.</b> Yes, with this work: the facts differ by method, so the Captured row should name it, as "Launched Chrome".</p>
+    <p class="qa"><b>6. Long explanations.</b> Each row keeps one statement of what it shows. How it works moves to docs.birdbrain.cc, linked from the section head.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":2000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '' };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Design briefs index</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok-l:rgba(16,185,129,0.20);--ok:#046c4e;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--mark:#e5a84b;--sh-card:none;color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.ix{display:grid;grid-template-columns:28px minmax(0,1fr) 120px;align-items:center;gap:12px;padding:0 14px;height:40px;border-top:1px solid var(--bd);color:var(--t1);text-decoration:none}
+.ix:hover{background:var(--hov);color:var(--t1)}
+.ix .n{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t4)}
+.ix .s{font-size:11px;color:var(--t3);text-align:right}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark)}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl)}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1200px; height: 1000px; padding: 48px 56px; display: flex; flex-direction: column; gap: 32px;">
+  <header style="display: flex; flex-direction: column; gap: 10px; max-width: 820px;">
+    <span class="eyebrow">Birdbrain · design briefs from pull request 2325</span>
+    <h1 style="margin: 0; font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Sixteen screens with no mock</h1>
+    <p style="margin: 0; font-size: 14px; line-height: 21px; color: var(--t3);">One sheet per brief. Each sheet draws the states the brief lists, numbered as the brief numbers them, and ends with proposed answers to its questions. Every sheet has a Dark tweak. Data is invented: Case "Ferry Line", Persona "Harbor Desk", site ferrylog.example.</p>
+  </header>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start;">
+    <section class="card" style="overflow: hidden;">
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 14px;">
+        <span class="eyebrow">Ready to build · 9</span>
+        <span style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--t3);"><span class="dot"></span>Ruled</span>
+      </div>
+      <a class="ix" href="PersonaBackground.dc.html"><span class="n">01</span><span>Persona for background Captures</span><span class="s mono">#1499</span></a>
+      <a class="ix" href="LaunchedPersona.dc.html"><span class="n">02</span><span>Persona profiles in the launched browser</span><span class="s mono">#1833</span></a>
+      <a class="ix" href="DatabaseRecovery.dc.html"><span class="n">03</span><span>Database recovery and a copy before restore</span><span class="s mono">#1739 #1740</span></a>
+      <a class="ix" href="Encryption.dc.html"><span class="n">04</span><span>Live store encryption</span><span class="s mono">#2319</span></a>
+      <a class="ix" href="ToolReport.dc.html"><span class="n">05</span><span>Tool report tab</span><span class="s mono">#2299</span></a>
+      <a class="ix" href="PopupVpnWarning.dc.html"><span class="n">06</span><span>VPN warning in the extension popup</span><span class="s mono">#2060</span></a>
+      <a class="ix" href="ExtensionOutOfDate.dc.html"><span class="n">07</span><span>Out-of-date extension</span><span class="s mono">#631</span></a>
+      <a class="ix" href="WaybackBlocked.dc.html"><span class="n">08</span><span>Blocked requests in the Wayback pane</span><span class="s mono">#898</span></a>
+      <a class="ix" href="StoreListing.dc.html"><span class="n">09</span><span>Chrome Web Store listing</span><span class="s mono">#1248</span></a>
+    </section>
+    <section class="card" style="overflow: hidden;">
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: 14px;">
+        <span class="eyebrow">A decision comes first · 7</span>
+        <span style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--t3);"><span class="ring"></span>Options to rule on</span>
+      </div>
+      <a class="ix" href="CollectMedia.dc.html"><span class="n">10</span><span>Collect media</span><span class="s mono">#2309</span></a>
+      <a class="ix" href="CaptureMethod.dc.html"><span class="n">11</span><span>How a Capture was taken</span><span class="s mono">#1816</span></a>
+      <a class="ix" href="BatchView.dc.html"><span class="n">12</span><span>Batch view</span><span class="s mono">#2124</span></a>
+      <a class="ix" href="Companion.dc.html"><span class="n">13</span><span>Companion</span><span class="s mono">#1500</span></a>
+      <a class="ix" href="DeletedCaptures.dc.html"><span class="n">14</span><span>Deleted Captures in the export</span><span class="s mono">#608</span></a>
+      <a class="ix" href="LooseFiles.dc.html"><span class="n">15</span><span>Loose files</span><span class="s mono">#830</span></a>
+      <a class="ix" href="RemoveNoteTag.dc.html"><span class="n">16</span><span>Remove a Note's tag</span><span class="s mono">#2284</span></a>
+    </section>
+  </div>
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; padding-top: 24px; border-top: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 6px;">
+      <span class="eyebrow">Status tiers</span>
+      <p style="margin: 0; color: var(--t3); line-height: 18px;">Nominal is a filled dot with muted words. Advisory is a hollow amber ring with secondary words. Problem is red words with the triangle.</p>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px;">
+      <span class="eyebrow">Wording</span>
+      <p style="margin: 0; color: var(--t3); line-height: 18px;">Quoted strings in the frames are the proposed wording. Strings the app already ships keep their current text.</p>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px;">
+      <span class="eyebrow">Not drawn yet</span>
+      <p style="margin: 0; color: var(--t3); line-height: 18px;">Where a sheet groups minor states into one frame, its caption names each state it covers.</p>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1200,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '' };
+  }
+}
+</script>
+</body>
+</html>

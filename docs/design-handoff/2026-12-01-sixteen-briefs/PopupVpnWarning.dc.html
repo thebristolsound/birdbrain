@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VPN warning in the extension popup</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok:#046c4e;--bad:#b91c1c;--red-l:rgba(239,68,68,0.35);--red-t:#dc2626;--mark:#b06d00;--live:#10b981;--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--red-t:#f87171;--mark:#e5a84b;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px;width:320px}
+.pop{width:320px;background:var(--canvas);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);overflow:hidden;display:flex;flex-direction:column}
+.ph{display:flex;align-items:center;justify-content:space-between;padding:10px 13px;background:var(--surface);border-bottom:1px solid var(--bd)}
+.logo{width:21px;height:21px;border-radius:4px;background:#4f52e0;display:flex;align-items:center;justify-content:center}
+.logo span{width:9px;height:9px;border-radius:50%;background:#22d3ee;border:2px solid #0b0b0d}
+.sd{width:7px;height:7px;border-radius:50%;background:var(--live)}
+.pc{display:flex;align-items:center;justify-content:space-between;padding:9px 13px;border-bottom:1px solid var(--bd)}
+.pb{padding:11px 13px;display:flex;flex-direction:column;gap:3px;min-height:88px}
+.st{display:flex;align-items:center;gap:7px;font-weight:600;color:var(--t1)}
+.st svg{width:13px;height:13px;color:var(--t4)}
+.sub{padding-left:20px;font-size:11px;color:var(--t3)}
+.hint{margin-top:8px;font-size:11px;line-height:17px;color:var(--t4)}
+.alert{margin-top:8px;font-size:11px;line-height:16px;color:var(--t2);display:flex;gap:6px}
+.pa{display:flex;gap:7px;padding:10px 13px;border-top:1px solid var(--bd)}
+.pf{display:flex;justify-content:space-between;padding:7px 13px;border-top:1px solid var(--bd);font-size:11px;color:var(--t3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{border-color:var(--bd2);color:var(--t1)}
+.bstop{flex:1;border-color:var(--red-l);color:var(--red-t);font-weight:600}
+.dis{opacity:.45}
+.focus{outline:2px solid var(--acc);outline-offset:2px}
+.warn{padding:12px 13px;display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--bd);background:var(--card)}
+.warn h3{margin:0;display:flex;gap:8px;align-items:center;font-size:12px;line-height:16px;font-weight:600;color:var(--t1)}
+.warn p{margin:0;font-size:11px;line-height:16px;color:var(--t2)}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0}
+.lk{border:0;background:none;padding:0;font:inherit;font-size:11px;color:var(--acc);text-align:left;text-decoration:underline;text-underline-offset:2px}
+.ico{width:13px;height:13px;flex-shrink:0}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 1420px; padding: 40px 48px; display: flex; flex-direction: column; gap: 28px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">06 · #2060 · ADR-0032 · Ready to build</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">VPN warning in the extension popup</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">Outside a Capture Session, Capture now asks the app whether a warning is due. The warning takes the place of the action row, in the app's words, so the Case and the page stay in view.</p>
+    </div>
+    <span class="sec">Popup at 320 px, actual size</span>
+  </header>
+
+  <div style="display: flex; gap: 32px; align-items: flex-start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>7</b>No warning due: the popup today</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span class="sd" role="status" aria-label="Connected"></span></div>
+        <div class="pc"><span style="display: flex; flex-direction: column; gap: 2px;"><span class="eyebrow">Logging to</span><span style="font-weight: 600; color: var(--t1);">Ferry Line ⌄</span></span><span style="font-size: 11px; font-weight: 600; color: var(--acc);">Switch in app</span></div>
+        <div class="pb"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Not captured yet</span><span class="sub mono">ferrylog.example/crew</span><span class="hint">Right-click the page to capture, full page or scrolling, or right-click selected text to create a selector.</span></div>
+        <div class="pa"><button class="btn bstop">Stop session</button><button class="btn bo">Capture now</button></div>
+        <div class="pf"><span>Open in Birdbrain</span><span class="mono">0.9.4</span></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>1</b>Asking the app, after Capture now</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span class="sd"></span></div>
+        <div class="pc"><span style="display: flex; flex-direction: column; gap: 2px;"><span class="eyebrow">Logging to</span><span style="font-weight: 600; color: var(--t1);">Ferry Line ⌄</span></span><span style="font-size: 11px; font-weight: 600; color: var(--acc);">Switch in app</span></div>
+        <div class="pb"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Not captured yet</span><span class="sub mono">ferrylog.example/crew</span></div>
+        <div class="pa"><button class="btn bstop dis" disabled="{{ yes }}">Stop session</button><button class="btn bo dis" disabled="{{ yes }}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Checking</button></div>
+        <div class="pf"><span>Open in Birdbrain</span><span class="mono">0.9.4</span></div>
+      </div>
+      <span class="sec">Nothing is sent while checking.</span>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>2</b>The warning, all three choices</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span class="sd"></span></div>
+        <div class="pc"><span style="display: flex; flex-direction: column; gap: 2px;"><span class="eyebrow">Logging to</span><span style="font-weight: 600; color: var(--t1);">Ferry Line ⌄</span></span><span style="font-size: 11px; font-weight: 600; color: var(--acc);">Switch in app</span></div>
+        <div class="pb" style="min-height: 0;"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Not captured yet</span><span class="sub mono">ferrylog.example/crew</span></div>
+        <div class="warn" role="alertdialog" aria-label="Birdbrain did not see a VPN">
+          <h3><span class="ring"></span>Birdbrain did not see a VPN</h3>
+          <p>Sites will see this computer's own connection. A VPN on your router or network does not show here.</p>
+          <div style="display: flex; gap: 7px;"><button class="btn bo" style="flex: 1;">Don't capture</button><button class="btn bp focus" style="flex: 1;">Continue</button></div>
+          <button class="lk">Continue, and stop warning on this network</button>
+        </div>
+        <div class="pf"><span>Open in Birdbrain</span><span class="mono">0.9.4</span></div>
+      </div>
+      <span class="sec">Focus starts on Continue, as in the app. Stop session is gone while the warning shows.</span>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>3</b>A network that cannot be muted</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span class="sd"></span></div>
+        <div class="pc"><span style="display: flex; flex-direction: column; gap: 2px;"><span class="eyebrow">Logging to</span><span style="font-weight: 600; color: var(--t1);">Ferry Line ⌄</span></span><span style="font-size: 11px; font-weight: 600; color: var(--acc);">Switch in app</span></div>
+        <div class="pb" style="min-height: 0;"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Not captured yet</span><span class="sub mono">ferrylog.example/crew</span></div>
+        <div class="warn" role="alertdialog" aria-label="Birdbrain did not see a VPN">
+          <h3><span class="ring"></span>Birdbrain did not see a VPN</h3>
+          <p>Sites will see this computer's own connection. A VPN on your router or network does not show here.</p>
+          <p style="color: var(--t3);">This network cannot be identified, so it cannot be muted.</p>
+          <div style="display: flex; gap: 7px;"><button class="btn bo" style="flex: 1;">Don't capture</button><button class="btn bp focus" style="flex: 1;">Continue</button></div>
+        </div>
+        <div class="pf"><span>Open in Birdbrain</span><span class="mono">0.9.4</span></div>
+      </div>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 32px; align-items: flex-start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>4</b>Stopped: nothing was sent</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span class="sd"></span></div>
+        <div class="pc"><span style="display: flex; flex-direction: column; gap: 2px;"><span class="eyebrow">Logging to</span><span style="font-weight: 600; color: var(--t1);">Ferry Line ⌄</span></span><span style="font-size: 11px; font-weight: 600; color: var(--acc);">Switch in app</span></div>
+        <div class="pb"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Not captured yet</span><span class="sub mono">ferrylog.example/crew</span><span class="alert" role="alert"><span>Not captured. Nothing was sent.</span></span></div>
+        <div class="pa"><button class="btn bstop">Stop session</button><button class="btn bo">Capture now</button></div>
+        <div class="pf"><span>Open in Birdbrain</span><span class="mono">0.9.4</span></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>5</b>After Continue: sending, then captured</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span class="sd"></span></div>
+        <div class="pc"><span style="display: flex; flex-direction: column; gap: 2px;"><span class="eyebrow">Logging to</span><span style="font-weight: 600; color: var(--t1);">Ferry Line ⌄</span></span><span style="font-size: 11px; font-weight: 600; color: var(--acc);">Switch in app</span></div>
+        <div class="pb" style="min-height: 0;"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Capturing</span><span class="sub mono">ferrylog.example/crew</span></div>
+        <div class="pa"><button class="btn bstop">Stop capture</button></div>
+        <div class="pb" style="min-height: 0; border-top: 1px dashed var(--bd2);"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color: var(--ok);"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Captured to Ferry Line</span><span class="sub">just now · ferrylog.example/crew</span></div>
+        <div class="pf"><span>Open in Birdbrain</span><span class="mono">0.9.4</span></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>6</b>The app did not answer the check</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span class="sd"></span></div>
+        <div class="pc"><span style="display: flex; flex-direction: column; gap: 2px;"><span class="eyebrow">Logging to</span><span style="font-weight: 600; color: var(--t1);">Ferry Line ⌄</span></span><span style="font-size: 11px; font-weight: 600; color: var(--acc);">Switch in app</span></div>
+        <div class="pb"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Not captured yet</span><span class="sub mono">ferrylog.example/crew</span><span class="alert" role="alert"><span>Not captured. Birdbrain did not answer, so nothing was sent. Try again.</span></span></div>
+        <div class="pa"><button class="btn bstop">Stop session</button><button class="btn bo">Capture now</button></div>
+        <div class="pf"><span>Open in Birdbrain</span><span class="mono">0.9.4</span></div>
+      </div>
+      <span class="sec">Today's words for the same refusal, without the dash.</span>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>8</b>Reopened after clicking elsewhere</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span class="sd"></span></div>
+        <div class="pc"><span style="display: flex; flex-direction: column; gap: 2px;"><span class="eyebrow">Logging to</span><span style="font-weight: 600; color: var(--t1);">Ferry Line ⌄</span></span><span style="font-size: 11px; font-weight: 600; color: var(--acc);">Switch in app</span></div>
+        <div class="pb"><span class="st"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Not captured yet</span><span class="sub mono">ferrylog.example/crew</span><span class="alert" role="alert"><span>Not captured. The popup closed before you chose, so nothing was sent.</span></span></div>
+        <div class="pa"><button class="btn bstop">Stop session</button><button class="btn bo">Capture now</button></div>
+        <div class="pf"><span>Open in Birdbrain</span><span class="mono">0.9.4</span></div>
+      </div>
+      <span class="sec">Capture now again asks the app, which shows the warning again: closing counted as Don't capture.</span>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 24px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers</span>
+    <p class="qa"><b>1. Placement.</b> It takes the place of the action row. The Case and the page stay in view, so the Operator sees where the Capture would go.</p>
+    <p class="qa"><b>2. Primary and focus.</b> Continue for both, as in the app. The warning never blocks, and one rule for both surfaces is easier to learn.</p>
+    <p class="qa"><b>3. Not Stop session.</b> The stop choice reads "Don't capture", and Stop session is hidden while the warning shows.</p>
+    <p class="qa"><b>4. Set up a proxy.</b> Left out. Open in Birdbrain is already in the footer, and the app's warning offers it at the next Recapture.</p>
+    <p class="qa"><b>5. Fit at 320.</b> Two buttons share a row; the mute choice is a full-width link under them, because it also sends.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":1420}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

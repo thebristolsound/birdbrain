@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Companion</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok:#046c4e;--bad:#b91c1c;--red-l:rgba(239,68,68,0.35);--red-t:#dc2626;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--red-t:#f87171;--mark:#e5a84b;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.pop{width:320px;background:var(--canvas);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);overflow:hidden}
+.ph{display:flex;align-items:center;justify-content:space-between;padding:10px 13px;background:var(--surface);border-bottom:1px solid var(--bd)}
+.logo{width:21px;height:21px;border-radius:4px;background:#4f52e0;display:flex;align-items:center;justify-content:center}
+.logo span{width:9px;height:9px;border-radius:50%;background:#22d3ee;border:2px solid #0b0b0d}
+.pc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:9px 13px;border-bottom:1px solid var(--bd)}
+.pc > span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.pv{font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pb{padding:11px 13px;display:flex;flex-direction:column;gap:3px}
+.st{display:flex;align-items:center;gap:7px;font-weight:600;color:var(--t1)}
+.sub{padding-left:20px;font-size:11px;color:var(--t3)}
+.alert{margin-top:6px;font-size:11px;line-height:16px;color:var(--t2)}
+.pa{display:flex;gap:7px;padding:10px 13px;border-top:1px solid var(--bd)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{border-color:var(--bd2);color:var(--t1);background:var(--card)}
+.bg{color:var(--t2)}
+.bstop{flex:1;border-color:var(--red-l);color:var(--red-t);font-weight:600}
+.dis{opacity:.45}
+.menu{background:var(--elev);border:1px solid var(--bd2);border-radius:4px;box-shadow:var(--sh-ov);padding:4px;display:flex;flex-direction:column}
+.mi{padding:5px 8px;border-radius:2px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mi.on{background:var(--hov);color:var(--t1)}
+.ico{width:13px;height:13px;flex-shrink:0}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0;margin-top:4px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0;margin-top:5px}
+.page{border-radius:6px;padding:16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}
+.page.l{background:#ffffff;border:1px solid #d6d6dc}
+.page.d{background:#1f1f23;border:1px solid #3a3a41}
+.tc{border-radius:6px;padding:10px 12px;display:flex;gap:9px;align-items:flex-start;font-family:'Inter',sans-serif;font-size:11px;line-height:15px}
+.l .tc{background:#ffffff;border:1px solid #bdbdc6;box-shadow:0 8px 20px -6px rgba(24,24,40,0.22);color:#303036}
+.d .tc{background:#202025;border:1px solid #3a3a41;box-shadow:0 8px 20px -6px rgba(0,0,0,0.6);color:#d4d4d8}
+.tc .h{display:block;font-weight:600;font-size:12px}
+.l .tc .h{color:#09090b}
+.d .tc .h{color:#fafafa}
+.l .tc .m{color:#52525b}
+.d .tc .m{color:#a8a8b2}
+.tm{width:16px;height:16px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:9px;font-weight:700}
+.l .ok{background:rgba(16,185,129,0.12);color:#046c4e}
+.d .ok{background:rgba(16,185,129,0.14);color:#4ec38e}
+.l .no{background:rgba(239,68,68,0.10);color:#b91c1c}
+.d .no{background:rgba(239,68,68,0.14);color:#f47a7a}
+.l .ad{border:1.5px solid #b06d00;width:9px;height:9px;margin:3px}
+.d .ad{border:1.5px solid #e5a84b;width:9px;height:9px;margin:3px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.kv{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;padding:7px 14px;border-top:1px solid var(--bd)}
+.kv dt{color:var(--t3)}
+.kv dd{margin:0;color:var(--t1)}
+.cbar{display:flex;align-items:center;gap:10px;padding:8px 12px;background:#e8eaed;color:#202124;font-family:Arial,sans-serif;font-size:12px;border-bottom:1px solid #dadce0}
+.code{display:flex;gap:8px}
+.code span{display:flex;align-items:center;justify-content:center;width:68px;height:34px;border-radius:4px;border:1px solid var(--bd2);background:var(--card);font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:500;letter-spacing:.08em;color:var(--t1)}
+.prop{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;border:1px dashed var(--bd2);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--t3)}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 2160px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">13 · #1500 · ADR-0034 accepted, design not approved</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Companion</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">The app takes the page through a pipe the extension opens to one tab. Two sets: frames that stand whatever the pairing answer is, then the pairing set, drawn only for option (b). New text uses no em dash.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 8px; color: var(--t3);"><span class="prop">Option b</span>= only if pairing is chosen</span>
+  </header>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">Popup, 320 px</span>
+  <div style="display: flex; gap: 32px; align-items: flex-start;">
+    <figure class="fig" style="width: 320px;">
+      <figcaption class="cap"><b>1</b>Persona selector: one declared, long list open</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span style="width: 7px; height: 7px; border-radius: 50%; background: #10b981;"></span></div>
+        <div class="pc"><span><span class="eyebrow">Logging to</span><span class="pv">Ferry Line ⌄</span></span><span><span class="eyebrow">Declared as</span><span class="pv">Harbor Desk ⌄</span></span></div>
+        <div style="position: relative; height: 0;"><div class="menu" style="position: absolute; left: 160px; top: -4px; width: 150px; z-index: 2;">
+          <div class="mi">No Persona</div><div class="mi on">Harbor Desk</div><div class="mi">Quay Watch</div><div class="mi">Ferry Line desk, night shift contractor</div><div class="mi">Pier 4 analyst</div>
+          <div style="padding: 5px 8px; font-size: 10px; line-height: 13px; color: var(--t4); border-top: 1px solid var(--bd); margin-top: 2px;">Recorded on the Capture. Changes nothing in this browser.</div>
+        </div></div>
+        <div class="pb" style="min-height: 150px;"><span class="st">Not captured yet</span><span class="sub mono">ferrylog.example/crew</span></div>
+        <div class="pa"><button class="btn bstop">Stop session</button><button class="btn bo">Capture now</button></div>
+      </div>
+      <span class="sec">None chosen reads "No Persona". With no Persona in the app, the selector is absent. A long label truncates; the choice lasts per Chrome profile.</span>
+    </figure>
+
+    <figure class="fig" style="width: 320px;">
+      <figcaption class="cap"><b>2</b>Declared Persona deleted · <b>3</b> versions differ</figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span style="width: 7px; height: 7px; border-radius: 50%; background: #10b981;"></span></div>
+        <div class="pc"><span><span class="eyebrow">Logging to</span><span class="pv">Ferry Line ⌄</span></span><span><span class="eyebrow">Declared as</span><span class="pv" style="color: var(--t4);">Choose ⌄</span></span></div>
+        <div class="pb"><span class="st">Not captured yet</span><span class="sub mono">ferrylog.example/crew</span><span class="alert" role="alert">Not captured. Harbor Desk was deleted in Birdbrain, so nothing was stored. Choose another Persona or none.</span></div>
+        <div class="pa"><button class="btn bstop">Stop session</button><button class="btn bo">Capture now</button></div>
+      </div>
+      <div class="pop">
+        <div class="pb"><span class="st"><span class="ring" style="margin: 0;"></span>Reload Birdbrain Capture</span><span class="alert" style="margin-top: 2px;">The Companion's version does not match Birdbrain. Reload Birdbrain Capture at <span class="mono">chrome://extensions</span>. Captures are refused until then.</span></div>
+      </div>
+    </figure>
+
+    <figure class="fig" style="width: 320px;">
+      <figcaption class="cap"><b>4</b>Capturing: Stop capture before and after storing begins</figcaption>
+      <div class="pop">
+        <div class="pb"><span class="st"><svg class="ico" style="color: var(--acc);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Birdbrain is reading the page</span><span class="sub">Scrolling · 0:42 of up to 2:00</span></div>
+        <div class="pa"><button class="btn bstop">Stop capture</button></div>
+      </div>
+      <div class="pop">
+        <div class="pb"><span class="st"><svg class="ico" style="color: var(--acc);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Saving to Ferry Line</span><span class="sub">Saving has begun and can no longer be stopped.</span></div>
+        <div class="pa"><button class="btn bstop dis" disabled="{{ yes }}">Stop capture</button></div>
+      </div>
+    </figure>
+
+    <figure class="fig" style="width: 320px;">
+      <figcaption class="cap"><b>5</b>Not paired <span class="prop">Option b</span></figcaption>
+      <div class="pop">
+        <div class="ph"><span style="display: flex; align-items: center; gap: 8px;"><span class="logo"><span></span></span><span style="font-weight: 700; color: var(--t1);">Birdbrain</span></span><span style="width: 7px; height: 7px; border-radius: 50%; background: var(--ctl);"></span></div>
+        <div class="pb"><span class="st">Pair with Birdbrain</span><span class="alert" style="margin-top: 2px;">This browser is not paired with the Birdbrain app on this computer. In Birdbrain, open Settings, Browser extension, and enter the code it shows in the Companion's options.</span></div>
+        <div class="pa"><button class="btn bp" style="flex: 1;">Open options</button></div>
+      </div>
+    </figure>
+  </div>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">Toast and card on the page · <b>6</b> progress · <b>7</b> stored · <b>8</b> nothing stored, reason first</span>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px;">
+    <div class="page l">
+      <div class="tc"><svg class="ico" style="color: #4346d1; margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span><span class="h">Capturing · scrolling, 0:42</span><span class="m">The bar Chrome shows above is Birdbrain. Its Cancel stops this Capture.</span></span></div>
+      <div class="tc"><span class="tm ok">✓</span><span><span class="h">Captured to Ferry Line</span><span class="m">Page archive · whole-page screenshot · PDF · declared as Harbor Desk</span></span></div>
+      <div class="tc"><span class="tm ad"></span><span><span class="h">Captured to Ferry Line, no screenshot</span><span class="m">The screenshot failed. The page archive and PDF are stored.</span></span></div>
+      <div class="tc"><span class="tm ad"></span><span><span class="h">Captured to Ferry Line, screenshot cut short</span><span class="m">The page is taller than [LIMIT] px. The Capture records where it stops.</span></span></div>
+      <div class="tc"><span class="tm ad"></span><span><span class="h">Captured to Ferry Line, no PDF</span><span class="m">The PDF could not be made. Everything else is stored.</span></span></div>
+      <div class="tc"><span class="tm ad"></span><span><span class="h">Captured to Ferry Line, no screenshot</span><span class="m">Screenshots are turned off in the Companion's options.</span></span></div>
+    </div>
+    <div class="page d">
+      <div class="tc"><span class="tm no">!</span><span><span class="h">Nothing saved: you pressed Cancel on Chrome's bar</span></span></div>
+      <div class="tc"><span class="tm no">!</span><span><span class="h">Nothing saved: the tab closed</span></span></div>
+      <div class="tc"><span class="tm no">!</span><span><span class="h">Nothing saved: DevTools opened on this tab</span><span class="m">Chrome lets one debugger read a tab. Close DevTools and capture again.</span></span></div>
+      <div class="tc"><span class="tm no">!</span><span><span class="h">Nothing saved: the page moved to another address</span></span></div>
+      <div class="tc"><span class="tm no">!</span><span><span class="h">Nothing saved: Birdbrain's highlights were still on the page</span><span class="m">Clear the highlights, then capture again.</span></span></div>
+      <div class="tc"><span class="tm no">!</span><span><span class="h">Nothing saved: scrolling failed</span></span></div>
+      <div class="tc"><span class="tm no">!</span><span><span class="h">Nothing saved: Birdbrain stopped answering</span></span></div>
+      <div class="tc"><span class="tm no">!</span><span><span class="h">Nothing saved: Chrome does not allow capturing this page</span></span></div>
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 520px;">
+      <figcaption class="cap"><b>10</b>Options page, Screenshots · <b>9</b> pairing <span class="prop">Option b</span></figcaption>
+      <div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 8px;">
+        <span style="font-weight: 600; color: var(--t1);">Screenshots</span>
+        <label style="display: flex; gap: 8px; align-items: center;"><input type="checkbox" checked="{{ yes }}" style="accent-color: var(--acc-fill); margin: 0;">Take a whole-page screenshot with each Capture</label>
+        <span class="sec">Birdbrain takes one screenshot of the whole page. A page taller than [LIMIT] px is cut short, and the Capture records where. If no screenshot can be taken, the Capture records that it is absent; nothing falls back to a smaller one.</span>
+      </div>
+      <div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+        <span style="font-weight: 600; color: var(--t1);">Pair with Birdbrain</span>
+        <div class="code"><span>4821</span><span>77</span></div>
+        <span style="display: flex; gap: 8px; color: var(--bad);"><svg class="ico" style="margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>That code did not match. Check it in Birdbrain, Settings, Browser extension.</span>
+        <span style="display: flex; gap: 8px; align-items: center; padding-top: 8px; border-top: 1px solid var(--bd);"><span class="dot" style="margin: 0; background: var(--ok);"></span><span style="flex: 1;">Paired with Birdbrain on this computer since 1 Dec 2026</span><button class="btn bo">Pair again</button></span>
+      </div>
+    </figure>
+
+    <figure class="fig" style="width: 420px;">
+      <figcaption class="cap"><b>12</b>Capture details · <b>13</b> report sentence</figcaption>
+      <div class="card" style="padding: 4px 0 8px;">
+        <dl style="margin: 0;">
+          <div class="kv" style="border-top: 0;"><dt>Captured</dt><dd>2 hours ago · MHTML Archive · Companion</dd></div>
+          <div class="kv"><dt>Persona</dt><dd>Harbor Desk <span style="color: var(--t3);">· persona declared by operator</span></dd></div>
+        </dl>
+      </div>
+      <div class="card" style="padding: 4px 0 8px;"><dl style="margin: 0;"><div class="kv" style="border-top: 0;"><dt>Captured</dt><dd>2 hours ago · MHTML Archive · Companion</dd></div></dl></div>
+      <div class="card" style="padding: 4px 0 8px;"><dl style="margin: 0;"><div class="kv" style="border-top: 0;"><dt>Captured</dt><dd>3 weeks ago · MHTML Archive</dd></div></dl><span class="sec" style="padding: 0 14px;">An older extension Capture keeps no label.</span></div>
+      <div style="background: #ffffff; color: #303036; border: 1px solid #d6d6dc; border-radius: 6px; padding: 12px 14px; font-family: Georgia, serif; font-size: 13px; line-height: 19px;">Method: taken by the Birdbrain app from the browser tab the Operator chose, through the Companion, after the page had loaded. It holds no Transaction Record and no Bound TLS Details. The Persona, if any, is the Operator's declaration.</div>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>14</b>Before the first Companion Capture · <b>11</b> pairing code in the app <span class="prop">Option b</span></figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div class="cbar"><span style="width: 14px; height: 14px; border-radius: 3px; background: #4f52e0;"></span><span style="flex: 1;">"Birdbrain Capture" started debugging this browser</span><span style="border: 1px solid #dadce0; border-radius: 4px; padding: 2px 10px; background: #ffffff; color: #1a73e8;">Cancel</span></div>
+        <div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;">
+          <span style="font-weight: 600; color: var(--t1);">Chrome shows this bar while Birdbrain captures</span>
+          <span>It names the extension and appears above every Chrome window for the length of the Capture, and a few seconds after. That is Birdbrain reading the tab. Cancel on the bar stops the Capture and saves nothing.</span>
+          <div style="display: flex; justify-content: flex-end; gap: 8px;"><button class="btn bp">Capture</button></div>
+        </div>
+      </div>
+      <div class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
+        <span style="display: flex; justify-content: space-between;"><span style="font-weight: 600; color: var(--t1);">Settings · Browser extension</span><span class="sec">Pairing code</span></span>
+        <div class="code"><span>4821</span><span>7730</span></div>
+        <span class="sec">Enter this in the extension's options. It works once, for [DURATION].</span>
+        <span style="display: flex; gap: 8px; align-items: center;"><span style="flex: 1;" class="sec">Used 1 Dec 2026 10:02 by Chrome, profile "Work"</span><button class="btn bo">Show a new code</button></span>
+      </div>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 28px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers</span>
+    <p class="qa"><b>1. Chrome's bar.</b> A one-time step before the first Companion Capture shows the bar as Chrome draws it (frame 14), and every progress toast names it: "The bar Chrome shows above is Birdbrain."</p>
+    <p class="qa"><b>2. No Personas.</b> The selector is absent, as in the background picker.</p>
+    <p class="qa"><b>3. Declared, not used.</b> The label reads "Declared as", and the menu's footnote says the choice changes nothing in this browser.</p>
+    <p class="qa"><b>4. One shape for eight.</b> "Nothing saved: ‹reason›" as the title, a remedy below only when there is one.</p>
+    <p class="qa"><b>5. Mismatch and out of date.</b> One message, built like sheet 07's: "The Companion's version does not match Birdbrain." Under the Companion it also refuses Captures, so it adds "Captures are refused until then".</p>
+    <p class="qa"><b>6. Second machine.</b> Each Chrome profile pairs with the app on its own computer. After reinstalling Chrome, pair again with a new code; the app lists and can remove old pairings.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":2160}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

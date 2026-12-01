@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Collect media</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok:#046c4e;--bad:#b91c1c;--mark:#b06d00;--teal:#0f766e;--sky:#0369a1;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);--sh-menu:0 12px 24px -6px rgba(24,24,40,0.14),0 4px 8px -4px rgba(24,24,40,0.10);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--mark:#e5a84b;--teal:#3cc7b4;--sky:#38b6f0;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);--sh-menu:0 12px 24px -6px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{background:var(--card);border-color:var(--bd2);color:var(--t1)}
+.bg{color:var(--t2)}
+.dis{opacity:.45}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.dlg{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);display:flex;flex-direction:column}
+.dh{padding:18px 20px 12px;display:flex;flex-direction:column;gap:4px}
+.dh h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1)}
+.df{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 20px;border-top:1px solid var(--bd)}
+.grp{display:flex;align-items:center;gap:8px;padding:8px 20px;border-top:1px solid var(--bd);background:var(--surface)}
+.grp .eyebrow{flex:1}
+.grp .net{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--t3)}
+.mr{display:grid;grid-template-columns:16px minmax(0,1fr) 72px 70px;gap:10px;align-items:start;padding:8px 20px;border-top:1px solid var(--bd)}
+.mr input{accent-color:var(--acc-fill);margin:2px 0 0}
+.mr.sel{background:var(--acc-sub)}
+.mr .a{display:block;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mr .w{display:block;font-size:11px;color:var(--t3);margin-top:1px}
+.mr .ty,.mr .sz{font-size:11px;color:var(--t3);text-align:right}
+.mr.off .a{color:var(--t4)}
+.menu{background:var(--elev);border:1px solid var(--bd2);border-radius:4px;box-shadow:var(--sh-menu);padding:4px;display:flex;flex-direction:column}
+.mi{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:2px;color:var(--t2)}
+.mi.hl{background:var(--hov);color:var(--t1)}
+.mi .s{display:block;font-size:10px;color:var(--t4)}
+.mi.off{color:var(--t4)}
+.sep{height:1px;background:var(--bd);margin:4px -4px}
+.ln{display:flex;gap:8px;align-items:flex-start;line-height:17px}
+.ln.bad{color:var(--bad)}
+.ico{width:14px;height:14px;flex-shrink:0;margin-top:1px}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0;margin-top:4px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0;margin-top:5px}
+.bar{height:4px;border-radius:2px;background:var(--hov);overflow:hidden}
+.bar span{display:block;height:100%;background:var(--acc-fill)}
+.toast{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);padding:10px 12px;display:flex;gap:10px;align-items:flex-start}
+.med{width:17px;height:17px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.med svg{width:10px;height:10px}
+.m-ok{background:var(--ok-s);color:var(--ok)}
+.m-bad{background:rgba(239,68,68,0.10);color:var(--bad)}
+.m-info{background:var(--acc-sub);color:var(--acc)}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;padding:7px 14px;border-top:1px solid var(--bd)}
+.kv dt{color:var(--t3)}
+.kv dd{margin:0;color:var(--t1);min-width:0}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 2040px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">10 · #2309 · design in draft #2312 · Part 2 only</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Collect media</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">The Operator picks one media file on a stored Capture and collects it as an Exhibit of its own. The picker groups its rows by whether they send a request, so the cost is visible before the press. Drawn in build order: Birdbrain's own request, then the tool, then taking a file out of the Capture.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 6px; color: var(--t3);"><span class="ring" style="margin-top: 0;"></span>Answers 6 to 13 open to a veto</span>
+  </header>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 300px;">
+      <figcaption class="cap"><b>1</b>Where it starts: the Capture's actions menu</figcaption>
+      <div class="menu">
+        <div class="mi"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg><span>Recapture current page</span></div>
+        <div class="mi hl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Collect media...<span class="s">Can contact the site</span></span></div>
+        <div class="sep"></div>
+        <div class="mi">Copy address</div>
+      </div>
+      <span class="sec">Download stays in the viewer's Download menu and never contacts a site. The two never share a menu.</span>
+      <div class="menu">
+        <div class="mi off"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/></svg><span>Collect media...<span class="s">Only the installation that took this Capture can collect from it.</span></span></div>
+        <div class="mi off"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/></svg><span>Collect media...<span class="s">This Capture recorded no media. Extension Captures do not.</span></span></div>
+        <div class="mi off"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/></svg><span>Collect media...<span class="s">This Capture's record cannot be named in a new Exhibit.</span></span></div>
+      </div>
+      <span class="sec">Unavailable: another member's Capture; nothing to list; record cannot be named.</span>
+    </figure>
+
+    <figure class="fig" style="width: 640px;">
+      <figcaption class="cap"><b>2</b>The picker: rows of the first two kinds, a Persona on the Capture, one chosen</figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Collect media</h3><span class="sec">Capture 12 · ferrylog.example/notices/crossing-video · captured 2 hours ago as Harbor Desk</span></div>
+        <div class="grp"><span class="eyebrow">Held in this Capture</span><span class="net">Sends nothing</span></div>
+        <label class="mr"><input type="radio" name="m2"><span><span class="a mono">ferrylog.example/media/crossing-poster.jpg</span><span class="w">Held in this Capture. Saved as a Derived File.</span></span><span class="ty">image/jpeg</span><span class="sz">412 KB</span></label>
+        <div class="grp"><span class="eyebrow">Missing from this Capture</span><span class="net"><svg class="ico" style="margin: 0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>Birdbrain requests it again</span></div>
+        <label class="mr sel"><input type="radio" name="m2" checked="{{ yes }}"><span><span class="a mono">ferrylog.example/video/crossing-0640.mp4</span><span class="w">The player fetched it in parts, so the Capture never held it whole.</span></span><span class="ty">video/mp4</span><span class="sz">184 MB</span></label>
+        <label class="mr"><input type="radio" name="m2"><span><span class="a mono">cdn.ferrylog.example/v/9f2c41ab.../seg/aud...128k-eng.m4a</span><span class="w">Cancelled when the page finished loading.</span></span><span class="ty">audio/mp4</span><span class="sz">size unknown</span></label>
+        <div class="grp"><span class="eyebrow">Listed by a tool</span><span class="net"><svg class="ico" style="margin: 0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>The tool contacts the site</span></div>
+        <div style="display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-top: 1px solid var(--bd);"><span class="sec" style="flex: 1;">Not listed yet. Listing runs yt-dlp 2026.11.30 from the path in Settings.</span><button class="btn bo">List formats</button></div>
+        <div style="padding: 10px 20px; border-top: 1px solid var(--bd); display: flex; flex-direction: column; gap: 6px;">
+          <span class="ln"><span class="ring"></span><span>This Capture was taken as Harbor Desk. Birdbrain's request sends Harbor Desk's cookies to ferrylog.example. A tool gets none.</span></span>
+          <span class="ln" style="color: var(--t3);"><span class="dot"></span><span>A site's terms may forbid downloading. You decide.</span></span>
+        </div>
+        <div class="df"><span class="sec">Through Direct</span><span style="display: flex; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Collect 184 MB</button></span></div>
+      </div>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>3</b>The tool's listing: running, listed with a protected format, refused</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div class="grp" style="border-top: 0;"><span class="eyebrow">Listed by a tool</span><span class="net"><svg class="ico" style="color: var(--acc); margin: 0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>yt-dlp is listing</span></div>
+        <div style="padding: 10px 20px; border-top: 1px solid var(--bd);" class="sec">The tool contacts ferrylog.example to list formats.</div>
+      </div>
+      <div class="card" style="overflow: hidden;">
+        <div class="grp" style="border-top: 0;"><span class="eyebrow">Listed by yt-dlp</span><span class="net">Crossing at dawn · 4:12</span></div>
+        <label class="mr"><input type="radio" name="m3"><span><span class="a">640 x 360 · picture and sound</span><span class="w">One file, as the site serves it.</span></span><span class="ty">mp4</span><span class="sz">38 MB</span></label>
+        <label class="mr off"><input type="radio" name="m3" disabled="{{ yes }}"><span><span class="a">1920 x 1080 · picture only</span><span class="w">Picture and sound are separate files; this release does not merge them.</span></span><span class="ty">mp4</span><span class="sz">412 MB</span></label>
+        <label class="mr off"><input type="radio" name="m3" disabled="{{ yes }}"><span><span class="a">1280 x 720 · protected</span><span class="w">Protected media is not collected.</span></span><span class="ty">mp4</span><span class="sz">96 MB</span></label>
+      </div>
+      <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;">
+        <span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>yt-dlp could not list this page. Its message:</span>
+        <span class="mono" style="font-size: 11px; color: var(--t2); padding: 6px 8px; background: var(--surface); border-radius: 4px;">ERROR: [generic] Unable to extract video data</span>
+      </div>
+      <div class="card" style="padding: 12px 14px;"><span class="ln"><span class="dot"></span><span>No download tool is set. Birdbrain runs one only from the path in Settings, Media tool. Install yt-dlp, then set its path there.</span></span></div>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 420px;">
+      <figcaption class="cap"><b>4</b>Before sending: over 200 MB, over 2 GB, Egress unreadable, proxy down</figcaption>
+      <div class="dlg"><div class="dh"><h3>Collect a 1.4 GB file?</h3><span>Birdbrain requests it again from ferrylog.example and stores it as an Exhibit. Large files take a while; nothing is stored unless it arrives whole.</span></div><div class="df"><span></span><span style="display: flex; gap: 8px;"><button class="btn bg">Back</button><button class="btn bp">Collect 1.4 GB</button></span></div></div>
+      <div class="card" style="padding: 10px 12px;"><span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>This file is 3.1 GB, over the 2 GB limit for one Exhibit. It cannot be collected.</span></div>
+      <div class="card" style="padding: 10px 12px;"><span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>Birdbrain could not read the Egress setting, so nothing was sent.</span></div>
+      <div class="card" style="padding: 10px 12px;"><span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>The proxy "Harbor proxy" is not answering. Nothing was sent; the tool did not start.</span></div>
+      <span class="sec">Before any of these, the existing VPN warning, and a missing Operator name refuses as at commit.</span>
+    </figure>
+
+    <figure class="fig" style="width: 480px;">
+      <figcaption class="cap"><b>5</b>Collecting and after</figcaption>
+      <div class="toast"><svg class="ico" style="color: var(--acc);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span style="flex: 1; display: flex; flex-direction: column; gap: 6px;"><span style="color: var(--t1); font-weight: 500;">Collecting crossing-0640.mp4 · 62 of 184 MB</span><span class="bar"><span style="width: 34%;"></span></span></span><button class="btn bg">Cancel</button></div>
+      <div class="toast"><svg class="ico" style="color: var(--acc);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span style="flex: 1; color: var(--t1); font-weight: 500;">Collecting · 38 MB so far, size unknown</span><button class="btn bg">Cancel</button></div>
+      <div class="toast"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Collected as Exhibit 18</span><span class="sec">640 x 360, 38 MB, as ferrylog.example served it.</span></span><button class="btn bo">Open Exhibit</button></div>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 8v5M12 17h.01"/></svg></span><span style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Not collected: the address has expired</span><span class="sec">ferrylog.example answered 403. Nothing was stored.</span></span></div>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 8v5M12 17h.01"/></svg></span><span style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Not collected: the video needs a sign-in</span><span class="sec">A tool gets no Persona cookies. Nothing was stored.</span></span></div>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 8v5M12 17h.01"/></svg></span><span style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Stopped at 2 GB, the limit for one Exhibit</span><span class="sec">The site sent more than it announced. Nothing was stored.</span></span></div>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>6</b>Data screen and Capture details</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div style="display: flex;">
+          <div style="width: 132px; background: var(--surface); border-right: 1px solid var(--bd); padding: 10px; display: flex; flex-direction: column; gap: 4px;">
+            <span class="eyebrow" style="margin-bottom: 4px;">Kinds</span>
+            <span>Captures <span class="sec">24</span></span><span>Attachments <span class="sec">6</span></span><span>Images <span class="sec">31</span></span><span>Documents <span class="sec">4</span></span>
+            <span style="background: var(--hov); border-radius: 2px; padding: 2px 4px; margin: 0 -4px; color: var(--t1);">Video <span class="sec">1</span></span><span>Audio <span class="sec">0</span></span>
+          </div>
+          <dl style="margin: 0; flex: 1;">
+            <div class="kv" style="border-top: 0;"><dt>Exhibit</dt><dd>18 · crossing-0640.mp4 · video</dd></div>
+            <div class="kv"><dt>Retrieved</dt><dd>1 Dec 2026, 10:40 UTC</dd></div>
+            <div class="kv"><dt>How</dt><dd>Birdbrain's own request, as Harbor Desk</dd></div>
+            <div class="kv"><dt>Through</dt><dd>Direct</dd></div>
+            <div class="kv"><dt>From Capture</dt><dd><a href="#">Capture 12</a> <span class="sec">· captured 1 Dec 2026, 08:31 UTC</span></dd></div>
+          </dl>
+        </div>
+      </div>
+      <div class="card" style="padding: 4px 0 8px;">
+        <dl style="margin: 0;">
+          <div class="kv" style="border-top: 0;"><dt>Captured</dt><dd>2 hours ago · MHTML Archive · Background</dd></div>
+          <div class="kv"><dt>Media retrieved</dt><dd style="display: flex; flex-direction: column; gap: 2px;"><a href="#">Exhibit 18 · crossing-0640.mp4</a><a href="#">Exhibit 19 · crossing-poster.jpg</a><span class="sec">Each a later request, dated by its retrieval</span></dd></div>
+        </dl>
+      </div>
+      <div class="card" style="overflow: hidden;">
+        <div style="padding: 10px 14px; display: flex; flex-direction: column; gap: 2px;"><span style="font-weight: 600; color: var(--t1);">Media tool</span><span class="sec">Birdbrain bundles none and runs only the file at this path.</span></div>
+        <div class="kv"><dt>Found</dt><dd class="mono" style="font-size: 11px;">/usr/local/bin/yt-dlp · 2026.11.30</dd></div>
+        <div class="kv"><dt>Changed</dt><dd style="display: flex; gap: 8px;"><span class="ring"></span><span>Changed since its last run, from 2026.10.22. Recorded with the next retrieval.</span></dd></div>
+        <div class="kv"><dt>Not found</dt><dd style="display: flex; gap: 8px;"><span class="dot"></span><span>No file at this path. <a href="#">Choose file...</a></span></dd></div>
+      </div>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 24px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers</span>
+    <p class="qa"><b>1. Collect against Download.</b> Different menus, and Collect media carries the globe icon and "Can contact the site". Download never contacts one.</p>
+    <p class="qa"><b>2. Which rows send.</b> Rows are grouped by cost, and each group head says "Sends nothing", "Birdbrain requests it again" or "The tool contacts the site".</p>
+    <p class="qa"><b>3. Persona.</b> An advisory line above the footer, only when the Capture records one, naming the Persona and the site.</p>
+    <p class="qa"><b>4. Small result.</b> The stored notice states size and resolution "as ferrylog.example served it", in the success style.</p>
+    <p class="qa"><b>5. Second acquisition.</b> The Exhibit's first date is "Retrieved", and "From Capture" links back. Capture details lists retrievals under their own row. Cancel: yes, since a failure stores nothing.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":2040}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

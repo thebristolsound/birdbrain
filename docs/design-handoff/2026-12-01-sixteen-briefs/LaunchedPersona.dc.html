@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Persona profiles in the launched browser</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--bad:#b91c1c;--wrn-s:rgba(245,158,11,0.10);--wrn-l:rgba(245,158,11,0.40);--wrn:#92400e;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-menu:0 12px 24px -6px rgba(24,24,40,0.14),0 4px 8px -4px rgba(24,24,40,0.10);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--bad:#f47a7a;--wrn:#e5a84b;--mark:#e5a84b;--sh-card:none;--sh-menu:0 12px 24px -6px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bo{background:var(--card);border-color:var(--bd2);color:var(--t1)}
+.bg{color:var(--t2)}
+.lk{border:0;background:none;padding:0;font:inherit;color:var(--acc);text-decoration:underline;text-underline-offset:2px}
+.dis{opacity:.45}
+.inp{display:flex;align-items:center;min-height:28px;padding:6px 10px;border:1px solid var(--ctl);border-radius:4px;background:var(--card);color:var(--t1);font-size:12px;line-height:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.menu{background:var(--elev);border:1px solid var(--bd2);border-radius:4px;box-shadow:var(--sh-menu);padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0;margin-top:4px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0;margin-top:5px}
+.ico{width:14px;height:14px;flex-shrink:0}
+.st{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;padding:12px 14px;border-top:1px solid var(--bd)}
+.st:first-child{border-top:0}
+.st > span{font-size:11px;line-height:15px;color:var(--t3)}
+.pr{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ln{display:flex;gap:8px;align-items:flex-start;color:var(--t3)}
+.ln.adv{color:var(--t2)}
+.ln.bad{color:var(--bad)}
+.kv{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;padding:7px 0;border-top:1px solid var(--bd)}
+.kv dt{color:var(--t3)}
+.kv dd{margin:0;color:var(--t1)}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 1460px; padding: 40px 48px; display: flex; flex-direction: column; gap: 28px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 980px;">
+      <span class="eyebrow">02 · #1833 · Ready to build · supplement to the 2026-11-01 launched browser mock</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Persona profiles in the launched browser</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">One cookie import now fills the in-app session and a profile for each supported browser. The Persona row from sheet 01 gains one summary line for the stores, with the per-store counts on demand.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 6px; color: var(--t3);"><span class="dot" style="margin-top: 0;"></span>Ruled · rulings 6 and 7 of 2026-11-05</span>
+  </header>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 740px;">
+      <figcaption class="cap"><b>A</b>Persona row, after an import</figcaption>
+      <div class="card">
+        <div class="st"><span>Every store filled, one browser set up</span>
+          <div class="pr"><div style="display: flex; gap: 8px;"><span class="inp" style="flex: 1;">Harbor Desk</span><button class="btn bo">Import cookies</button><button class="btn bg">Delete</button></div>
+            <span class="ln"><span class="dot"></span>14 cookies · earliest expiry 12 Mar 2027</span>
+            <span class="ln"><span class="dot"></span>Imported just now into the in-app session and the Chrome profile.</span></div></div>
+        <div class="st"><span>Several browsers, details open</span>
+          <div class="pr" style="position: relative;"><span class="ln"><span class="dot"></span>Imported just now into the in-app session and 3 browser profiles. <button class="lk">Details</button></span>
+            <div class="menu" style="width: 330px; margin-left: 14px;">
+              <span class="eyebrow">Last import · just now</span>
+              <div style="display: grid; grid-template-columns: 1fr auto auto; gap: 4px 16px; font-size: 12px;">
+                <span style="color: var(--t4); font-size: 11px;">Store</span><span style="color: var(--t4); font-size: 11px; text-align: right;">Accepted</span><span style="color: var(--t4); font-size: 11px; text-align: right;">Refused</span>
+                <span style="color: var(--t1);">In-app session</span><span class="mono" style="text-align: right;">14</span><span class="mono" style="text-align: right;">0</span>
+                <span style="color: var(--t1);">Chrome profile</span><span class="mono" style="text-align: right;">14</span><span class="mono" style="text-align: right;">0</span>
+                <span style="color: var(--t1);">Edge profile</span><span class="mono" style="text-align: right;">14</span><span class="mono" style="text-align: right;">0</span>
+                <span style="color: var(--t1);">Brave profile</span><span class="mono" style="text-align: right;">14</span><span class="mono" style="text-align: right;">0</span>
+              </div>
+            </div></div></div>
+        <div class="st"><span>Some cookies refused by one store only</span>
+          <div class="pr"><span class="ln adv"><span class="ring"></span>Imported just now into the in-app session and 3 browser profiles. The Edge profile refused 2 of 14. <button class="lk">Details</button></span></div></div>
+        <div class="st"><span>No supported browser set up</span>
+          <div class="pr"><span class="ln"><span class="dot"></span>Imported just now into the in-app session. No browser profile was filled, because no supported browser is set up. A later import fills it.</span></div></div>
+        <div class="st"><span>Another launched browser is running</span>
+          <div class="pr"><span class="ln adv"><span class="ring"></span>Imported just now into the in-app session only. Browser profiles were not filled while another launched browser is open. Import again after it closes.</span></div></div>
+        <div class="st"><span>One browser failed, the others filled</span>
+          <div class="pr"><span class="ln bad"><svg class="ico" style="margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>The Edge profile could not be filled. The in-app session, Chrome and Brave were. <button class="lk">Details</button></span></div></div>
+        <div class="st"><span>Import refused: this Persona's browser is open</span>
+          <div class="pr"><div style="display: flex; gap: 8px;"><span class="inp" style="flex: 1;">Harbor Desk</span><button class="btn bo">Import cookies</button><button class="btn bg">Delete</button></div>
+            <span class="ln bad"><svg class="ico" style="margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>Not imported. Harbor Desk's launched browser is open. Close it and import again. Nothing changed.</span></div></div>
+        <div class="st"><span>Import in progress</span>
+          <div class="pr"><div style="display: flex; gap: 8px;"><span class="inp" style="flex: 1;">Harbor Desk</span><button class="btn bo dis" disabled="{{ yes }}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Importing</button><button class="btn bg dis" disabled="{{ yes }}">Delete</button></div>
+            <span class="ln"><span class="dot"></span>Filling the in-app session, then the Chrome, Edge and Brave profiles. Each browser starts with no window.</span></div></div>
+      </div>
+    </figure>
+
+    <div style="display: flex; flex-direction: column; gap: 24px; width: 740px;">
+      <figure class="fig">
+        <figcaption class="cap"><b>B</b>Persona row, at rest</figcaption>
+        <div class="card">
+          <div class="st"><span>After a restart, per-store counts stored</span>
+            <div class="pr"><span class="ln"><span class="dot"></span>14 cookies · earliest expiry 12 Mar 2027</span><span class="ln"><span class="dot"></span>Imported 3 days ago into the in-app session and 3 browser profiles. <button class="lk">Details</button></span></div></div>
+          <div class="st"><span>After a restart, last import line only</span>
+            <div class="pr"><span class="ln"><span class="dot"></span>14 cookies · earliest expiry 12 Mar 2027</span><span class="ln"><span class="dot"></span>Imported 12 cookies 3 days ago, 2 skipped (1 expired, 1 malformed).</span></div></div>
+          <div class="st"><span>Fixed-key store warning, alone</span>
+            <div class="pr"><span class="ln"><span class="dot"></span>14 cookies · earliest expiry 12 Mar 2027</span><span class="ln adv"><span class="ring"></span>The keyring on this computer was locked, so Harbor Desk's Chrome profile stores cookies under a key every copy of Chrome knows.</span></div></div>
+          <div class="st"><span>Fixed-key warning beside the expiry hint</span>
+            <div class="pr"><span class="ln adv"><span class="ring"></span>14 cookies · earliest expiry in 3 days, 4 Dec 2026. Import cookies again before then.</span><span class="ln adv"><span class="ring"></span>The keyring on this computer was locked, so Harbor Desk's Chrome profile stores cookies under a key every copy of Chrome knows.</span></div></div>
+        </div>
+      </figure>
+
+      <figure class="fig">
+        <figcaption class="cap"><b>C</b>Personas screen: the two limits, once, beside today's warning</figcaption>
+        <div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 12px; background: var(--surface);">
+          <div style="display: flex; flex-direction: column; gap: 4px;"><span style="font-size: 14px; line-height: 20px; font-weight: 600; color: var(--t1);">Personas</span><span style="font-size: 11px; color: var(--t3);">A persona is a signed-in browser identity, yours or a pseudonym. Cookie files are read, loaded into the persona's browser session, and discarded; passwords are never stored.</span></div>
+          <div role="alert" style="display: flex; gap: 8px; padding: 10px 12px; border-radius: 4px; background: var(--wrn-s); border: 1px solid var(--wrn-l); font-size: 11px; line-height: 15px; color: var(--t2);"><svg class="ico" style="color: var(--wrn); margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg><span>Imported cookies sit on disk unencrypted, readable by anything that can read this user's files. This build of Birdbrain does not encrypt its cookie store.</span></div>
+          <div style="display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 4px; border: 1px solid var(--bd2); background: var(--card); font-size: 11px; line-height: 15px;">
+            <span class="eyebrow">In a launched browser</span>
+            <span style="display: flex; gap: 8px; color: var(--t2);"><span class="dot"></span>A cookie with no expiry date may be gone once the launched browser closes.</span>
+            <span style="display: flex; gap: 8px; color: var(--t2);"><span class="dot"></span>Signing in by hand in a launched browser does not carry over to background Captures.</span>
+          </div>
+        </div>
+      </figure>
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 360px;">
+      <figcaption class="cap"><b>D</b>Capture details: launched, with and without a Persona</figcaption>
+      <div class="card" style="padding: 4px 14px 8px; background: var(--surface);">
+        <dl style="margin: 0;">
+          <div class="kv" style="border-top: 0;"><dt>Captured</dt><dd>2 hours ago · MHTML Archive · Launched Chrome</dd></div>
+          <div class="kv"><dt>Persona</dt><dd>Harbor Desk <span style="color: var(--t3);">· captured in the Persona's launched browser</span></dd></div>
+        </dl>
+      </div>
+      <div class="card" style="padding: 4px 14px 8px; background: var(--surface);">
+        <dl style="margin: 0;">
+          <div class="kv" style="border-top: 0;"><dt>Captured</dt><dd>2 hours ago · MHTML Archive · Launched Chrome</dd></div>
+        </dl>
+      </div>
+    </figure>
+    <figure class="fig" style="width: 560px;">
+      <figcaption class="cap"><b>E</b>report.html, Exhibit block</figcaption>
+      <div style="background: #ffffff; color: #303036; border: 1px solid #d6d6dc; border-radius: 6px; padding: 16px 18px; font-family: Georgia, 'Times New Roman', serif; font-size: 13px; line-height: 19px; display: flex; flex-direction: column; gap: 4px;">
+        <span style="font-weight: 600; color: #09090b;">Exhibit 7 · ferrylog.example/schedule</span>
+        <span><span style="color: #52525b;">Method:</span> Launched browser (Chrome), MHTML archive</span>
+        <span><span style="color: #52525b;">Persona:</span> Harbor Desk, captured in the Persona's launched browser</span>
+        <span style="color: #52525b; font-size: 12px;">Background Capture with a Persona: "Persona: Harbor Desk, persona session used"</span>
+      </div>
+      <span style="color: var(--t3);">The report is a fixed light document in both app themes. Match the font and labels of the existing method line when building.</span>
+    </figure>
+    <section style="flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+      <span class="eyebrow">Proposed answers</span>
+      <p class="qa"><b>1. Stores on one row.</b> One summary line naming how many stores were filled, and naming any store that differs. Details opens the per-store counts. No table in the row.</p>
+      <p class="qa"><b>2. Fixed-key wording.</b> "The keyring on this computer was locked, so Harbor Desk's Chrome profile stores cookies under a key every copy of Chrome knows."</p>
+      <p class="qa"><b>3. The two limits.</b> Once, under the existing warning on the Personas screen (frame C), and repeated as one line in the launch dialog's Persona step, where signing in by hand begins.</p>
+      <p class="qa"><b>4. One family.</b> Yes: both sit in the same Persona row, label first, then the method in muted text.</p>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":1460}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

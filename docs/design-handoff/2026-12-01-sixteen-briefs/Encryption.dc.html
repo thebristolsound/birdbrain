@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live store encryption</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok-l:rgba(16,185,129,0.20);--ok:#046c4e;--bad-s:rgba(239,68,68,0.10);--bad-l:rgba(239,68,68,0.20);--bad:#b91c1c;--mark:#b06d00;--m1:#0284c7;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--mark:#e5a84b;--m1:#38bdf8;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;align-items:start}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{background:var(--card);border-color:var(--bd2);color:var(--t1)}
+.bg{color:var(--t2)}
+.lk{border:0;background:none;padding:0;font:inherit;color:var(--acc);text-decoration:underline;text-underline-offset:2px}
+.dis{opacity:.45}
+.inp{display:flex;align-items:center;min-height:28px;padding:6px 10px;border:1px solid var(--ctl);border-radius:4px;background:var(--card);color:var(--t1);font-size:12px;line-height:16px}
+.inp.err{border-color:var(--bad)}
+.inp.foc{border-color:var(--acc);outline:2px solid var(--acc);outline-offset:1px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.win{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);overflow:hidden}
+.wbar{height:30px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;background:var(--surface);border-bottom:1px solid var(--bd);font-size:11px;color:var(--t3)}
+.wbody{padding:18px 20px 20px;display:flex;flex-direction:column;gap:12px}
+.wbody h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1)}
+.wbody p{margin:0;line-height:17px}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.code{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.code span{display:flex;align-items:center;justify-content:center;height:36px;border-radius:4px;border:1px solid var(--bd2);background:var(--card);font-family:'JetBrains Mono',monospace;font-size:16px;font-weight:500;letter-spacing:.08em;color:var(--t1)}
+.code span.e{color:var(--t4);border-color:var(--ctl)}
+.code span.x{border-color:var(--bad)}
+.code span.k{border-color:var(--ok)}
+.code span.f{border-color:var(--acc);outline:2px solid var(--acc);outline-offset:1px}
+.ln{display:flex;gap:8px;align-items:flex-start;line-height:17px}
+.ln.bad{color:var(--bad)}
+.ico{width:14px;height:14px;flex-shrink:0;margin-top:1px}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0;margin-top:4px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0;margin-top:5px}
+.yes{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);flex-shrink:0;margin-top:5px}
+.med{width:17px;height:17px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--ok-s);color:var(--ok)}
+.med svg{width:10px;height:10px}
+.bar{height:4px;border-radius:2px;background:var(--hov);overflow:hidden}
+.bar span{display:block;height:100%;background:var(--acc-fill)}
+.cov{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cov div{border:1px solid var(--bd);border-radius:4px;padding:8px 10px;display:flex;flex-direction:column;gap:4px;background:var(--card)}
+.kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;padding:9px 14px;border-top:1px solid var(--bd)}
+.kv:first-child{border-top:0}
+.kv dt{color:var(--t3)}
+.kv dd{margin:0;color:var(--t1)}
+.ph{background:var(--acc-sub);color:var(--acc);border-radius:2px;padding:0 4px;font-family:'JetBrains Mono',monospace;font-size:11px}
+.prop{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;border:1px dashed var(--bd2);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--t3)}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 2640px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">04 · #2319 · Ready to build · direction accepted in ADR-0049</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Live store encryption</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">The setup window comes first, since the open rulings depend on it. Frames marked Proposed follow the design's proposals, not rulings. Times wait for a measurement and show as a placeholder.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 8px; color: var(--t3);"><span class="prop">Proposed</span>= a proposal, not ruled</span>
+  </header>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">Setup window, new installation · proposed placement: a small window before the database opens</span>
+  <div class="grid3">
+    <figure class="fig">
+      <figcaption class="cap"><b>1</b>What it covers and does not</figcaption>
+      <div class="win"><div class="wbar"><span>Birdbrain</span><span>Step 1 of 3</span></div><div class="wbody">
+        <h3>Set up encryption on this computer</h3>
+        <div class="cov">
+          <div><span class="eyebrow" style="color: var(--ok);">Encrypted</span><span>The database and capture files in Birdbrain's data folder.</span></div>
+          <div><span class="eyebrow">Not encrypted</span><span>Exports such as Evidence Packages and Case Archives, and anything you copy out.</span></div>
+        </div>
+        <p>The system's credential store holds the key and opens Birdbrain without asking. A recovery code is the only other way in.</p>
+        <p style="color: var(--t1);">If you lose both, the Cases in Birdbrain cannot be read. Exports stay readable, so keep exporting Cases as your backup.</p>
+        <div class="foot"><button class="btn bg">Quit</button><button class="btn bp">Show recovery code</button></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>2</b>The recovery code, once</figcaption>
+      <div class="win"><div class="wbar"><span>Birdbrain</span><span>Step 2 of 3</span></div><div class="wbody">
+        <h3>Your recovery code</h3>
+        <p>Shown once. Birdbrain does not keep it. Keep it somewhere other than this computer.</p>
+        <div class="code"><span>Q7KF</span><span>2M9X</span><span>TR4C</span><span>8WZB</span><span>NJ6P</span><span>3HDA</span></div>
+        <div style="display: flex; gap: 8px;"><button class="btn bo">Print</button><button class="btn bo">Save to file</button><button class="btn bo">Copy</button></div>
+        <span class="sec">Copy places it on the clipboard. Birdbrain clears it when you leave this step.</span>
+        <div class="foot"><button class="btn bg">Back</button><button class="btn bp">I have kept it</button></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>3</b>Typing it back: partly typed, wrong, right</figcaption>
+      <div class="win"><div class="wbar"><span>Birdbrain</span><span>Step 3 of 3</span></div><div class="wbody">
+        <h3>Type your recovery code</h3>
+        <p>From where you kept it. The code is not shown on this step.</p>
+        <div class="code"><span>Q7KF</span><span>2M9X</span><span class="f">T</span><span class="e">----</span><span class="e">----</span><span class="e">----</span></div>
+        <div class="code"><span>Q7KF</span><span class="x">2N9X</span><span>TR4C</span><span>8WZB</span><span>NJ6P</span><span>3HDA</span></div>
+        <span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>That is not the code shown. Check group 2, or go back to see the code.</span>
+        <div class="code"><span class="k">Q7KF</span><span class="k">2M9X</span><span class="k">TR4C</span><span class="k">8WZB</span><span class="k">NJ6P</span><span class="k">3HDA</span></div>
+        <div class="foot"><button class="btn bg">Back</button><button class="btn bp">Encrypt</button></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>4</b>Linux, no credential store: choose a passphrase, mismatch</figcaption>
+      <div class="win"><div class="wbar"><span>Birdbrain</span><span>Step 2 of 4</span></div><div class="wbody">
+        <h3>Choose a passphrase</h3>
+        <p>This computer has no credential store Birdbrain can use, so Birdbrain asks for this passphrase at every launch. If you forget it, the recovery code on the next step still opens Birdbrain.</p>
+        <label style="display: flex; flex-direction: column; gap: 4px;"><span class="sec">Passphrase</span><span class="inp mono">••••••••••••••••••</span></label>
+        <label style="display: flex; flex-direction: column; gap: 4px;"><span class="sec">Type it again</span><span class="inp mono err">••••••••••••••••</span></label>
+        <span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>The two passphrases differ.</span>
+        <div class="foot"><button class="btn bg">Back</button><button class="btn bp dis" disabled="{{ yes }}">Next</button></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>5</b>Closed before confirming <span class="prop">Proposed</span></figcaption>
+      <div class="win"><div class="wbody">
+        <h3>Quit without encrypting?</h3>
+        <p>Birdbrain will not start. The next launch shows a new recovery code, and the code on screen now will not work.</p>
+        <div class="foot"><span></span><span style="display: flex; gap: 8px;"><button class="btn bg">Back to setup</button><button class="btn bo">Quit</button></span></div>
+      </div></div>
+      <figcaption class="cap" style="margin-top: 6px;"><b>6</b>Storage folder unavailable <span class="prop">Proposed</span></figcaption>
+      <div class="win"><div class="wbody">
+        <span class="ln"><span class="ring"></span><span>The recovery file was saved in Birdbrain's default folder, because the storage folder was not available. That copy does not survive reinstalling Birdbrain. The code needs one copy of this file to work.</span></span>
+        <span class="mono" style="font-size: 11px; color: var(--t3);">~/.config/Birdbrain/recovery/birdbrain.recovery</span>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>7</b>Existing installation: deferrals left, last, none <span class="prop">Proposed</span></figcaption>
+      <div class="win"><div class="wbar"><span>Birdbrain</span><span>Encryption</span></div><div class="wbody">
+        <h3>Encrypt this computer's copy of your Cases</h3>
+        <p>Birdbrain encrypts the database and capture files in its data folder. For this folder it takes about <span class="ph">[TIME]</span>, and Birdbrain stays closed until it finishes.</p>
+        <p class="ln"><span class="dot"></span><span>Export each Case first. Choose Later, export from the app, and encrypt at the next launch.</span></p>
+        <div class="foot"><button class="btn bg">Later · 2 left</button><button class="btn bp">Encrypt now</button></div>
+        <div style="border-top: 1px solid var(--bd); padding-top: 10px;" class="foot"><span class="sec">Last deferral</span><span style="display: flex; gap: 8px;"><button class="btn bg">Later · last time</button><button class="btn bp">Encrypt now</button></span></div>
+        <div style="border-top: 1px solid var(--bd); padding-top: 10px;" class="foot"><span class="sec">None left: "Encryption runs now. It was put off 3 times."</span><button class="btn bp">Encrypt</button></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>9</b>Converting · <b>10</b> resumed at next launch</figcaption>
+      <div class="win"><div class="wbar"><span>Birdbrain</span><span>Encryption</span></div><div class="wbody">
+        <h3>Encrypting your Cases</h3>
+        <span class="ln"><span class="med"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span>Database</span></span>
+        <span class="ln" style="color: var(--t1);"><svg class="ico" style="color: var(--acc);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Capture files · 1,204 of 3,880</span>
+        <div class="bar"><span style="width: 31%;"></span></div>
+        <span class="sec">About <span class="ph">[TIME]</span> left. You can quit; encryption resumes at the next launch.</span>
+        <div style="border-top: 1px solid var(--bd); padding-top: 10px; display: flex; flex-direction: column; gap: 4px;"><span style="color: var(--t1); font-weight: 500;">Resuming encryption</span><span class="sec">1,204 of 3,880 capture files were done before Birdbrain closed.</span></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>11</b>A file failed its check · <b>12</b> could not finish</figcaption>
+      <div class="win"><div class="wbody">
+        <span class="ln"><span class="ring"></span><span>1 capture file failed its check and was left as it is. Encryption goes on and lists it when it finishes.</span></span>
+        <div class="card" style="padding: 8px 10px; display: flex; flex-direction: column; gap: 2px;"><span class="mono" style="font-size: 11px; color: var(--t1);">ferry-line/captures/7f3a.../page.mhtml</span><span class="sec">Its hash does not match the Manifest. Not encrypted, not deleted.</span></div>
+      </div></div>
+      <div class="win"><div class="wbody">
+        <h3>Encryption stopped</h3>
+        <span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>The disk is full. 2,410 of 3,880 capture files are encrypted.</span>
+        <p>Birdbrain does not open a partly encrypted store. Free some space, then try again. It resumes where it stopped.</p>
+        <div class="foot"><button class="btn bg">Quit</button><button class="btn bp">Try again</button></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>13</b>Finished, and starting</figcaption>
+      <div class="win"><div class="wbody">
+        <span class="ln" style="color: var(--t1);"><span class="med"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>The database and 3,879 capture files are encrypted. Starting Birdbrain...</span>
+        <span class="ln"><span class="ring"></span><span>1 file failed its check and was left as it is. It is listed in Settings, Diagnostics.</span></span>
+      </div></div>
+    </figure>
+  </div>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">Launch</span>
+  <div class="grid3">
+    <figure class="fig">
+      <figcaption class="cap"><b>14</b>Linux passphrase: wrong, then checking</figcaption>
+      <div class="win"><div class="wbar"><span>Birdbrain</span><span></span></div><div class="wbody">
+        <h3>Enter your passphrase</h3>
+        <span class="inp mono err">•••••••••••••</span>
+        <span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>That passphrase did not open your Cases.</span>
+        <div class="foot"><button class="lk">Use the recovery code instead</button><button class="btn bp">Open</button></div>
+        <div style="border-top: 1px solid var(--bd); padding-top: 10px;" class="foot"><span class="ln" style="color: var(--t3);"><svg class="ico" style="color: var(--acc);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Checking. This takes a few seconds by design.</span><button class="btn bp dis" disabled="{{ yes }}">Open</button></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>15</b>Credential store unreadable: code, wrong code, recovery file</figcaption>
+      <div class="win"><div class="wbar"><span>Birdbrain</span><span></span></div><div class="wbody">
+        <h3>Enter your recovery code</h3>
+        <p>Birdbrain could not get its key from the credential store. This can happen after reinstalling the operating system.</p>
+        <div class="code"><span>Q7KF</span><span>2M9X</span><span>TR4C</span><span>8WZB</span><span>NJ6P</span><span class="x">3HDB</span></div>
+        <span class="ln bad"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>That code does not open your Cases.</span>
+        <div style="border-top: 1px solid var(--bd); padding-top: 10px; display: flex; flex-direction: column; gap: 8px;"><span class="ln"><span class="ring"></span><span>The code needs its recovery file, which was not found in the data folder or the storage folder.</span></span><button class="btn bo" style="align-self: flex-start;">Choose recovery file...</button></div>
+      </div></div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>16</b>Key does not open your Casesbase · <b>17</b> nothing left</figcaption>
+      <div class="win"><div class="wbody">
+        <h3>The saved key does not open your Cases</h3>
+        <p>The key in the credential store may belong to another Birdbrain data folder. Enter the recovery code for this one.</p>
+        <div class="foot"><button class="btn bg">Quit</button><button class="btn bp">Enter recovery code</button></div>
+      </div></div>
+      <div class="win"><div class="wbody">
+        <h3>Birdbrain cannot unlock its data</h3>
+        <p>Without the credential store's key or the recovery code, the Cases on this computer cannot be read. Nothing has been changed or deleted.</p>
+        <p style="color: var(--t1);">Exports you made are not encrypted and still open, in Birdbrain on another computer or with the standalone verifier.</p>
+        <div class="foot"><button class="lk">Enter a recovery code</button><button class="btn bp">Quit</button></div>
+      </div></div>
+    </figure>
+  </div>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">In the app</span>
+  <div class="grid3">
+    <figure class="fig">
+      <figcaption class="cap"><b>18</b>Settings, Diagnostics: Case data encryption</figcaption>
+      <dl class="card" style="margin: 0;">
+        <div class="kv"><dt>Case data encryption</dt><dd style="display: flex; gap: 8px;"><span class="dot"></span>On · opened with the credential store</dd></div>
+        <div class="kv"><dt></dt><dd style="display: flex; gap: 8px;"><span class="dot"></span>On · opened with a passphrase</dd></div>
+        <div class="kv"><dt></dt><dd style="display: flex; gap: 8px;"><span class="ring"></span>On · opened with the recovery code. The credential store did not give the key.</dd></div>
+        <div class="kv"><dt></dt><dd style="display: flex; gap: 8px;"><span class="ring"></span>Off · put off at launch, 1 deferral left</dd></div>
+        <div class="kv"><dt></dt><dd style="display: flex; gap: 8px;"><span class="dot"></span>Converting · 2,410 of 3,880 capture files</dd></div>
+        <div class="kv"><dt>Key protection at rest</dt><dd style="display: flex; gap: 8px;"><span class="dot"></span>Protected</dd></div>
+      </dl>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>19</b>Shared Case member strip: theirs, then yours</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div style="display: flex; align-items: center; gap: 10px; padding: 10px 14px;"><span style="width: 24px; height: 24px; border-radius: 50%; background: var(--m1); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600;">DK</span><span style="flex: 1; color: var(--t1);">Dana Kerr</span><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--bd2); font-size: 11px; font-weight: 500; color: var(--t2);"><span class="ring" style="margin-top: 0;"></span>Paused</span></div>
+        <div style="padding: 8px 14px 10px 48px; background: var(--surface); border-top: 1px solid var(--bd);"><span>Sync with Dana is paused. It resumes once Dana's Birdbrain reports encrypted storage.</span></div>
+      </div>
+      <div class="card" style="overflow: hidden;">
+        <div style="display: flex; align-items: center; gap: 10px; padding: 10px 14px;"><span style="flex: 1; color: var(--t1);">Ferry Line · 3 members</span><span style="display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--bd2); font-size: 11px; font-weight: 500; color: var(--t2);"><span class="ring" style="margin-top: 0;"></span>Paused</span></div>
+        <div style="padding: 8px 14px 10px; background: var(--surface); border-top: 1px solid var(--bd); display: flex; flex-direction: column; gap: 8px;"><span>Sync is paused on this computer. The other members' Birdbrain syncs only with installations that report encrypted storage, and this one does not yet.</span><button class="btn bo" style="align-self: flex-start;">Encrypt at next launch</button></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>20</b>Restore: needs the recovery code · <b>21</b> backup result</figcaption>
+      <div class="win"><div class="wbody">
+        <h3>This backup was encrypted elsewhere</h3>
+        <p>This installation's key does not open it. Enter the recovery code saved with that installation.</p>
+        <div class="code"><span class="e">----</span><span class="e">----</span><span class="e">----</span><span class="e">----</span><span class="e">----</span><span class="e">----</span></div>
+        <span class="sec">A plain database file, or one this installation's key opens, restores with no extra step.</span>
+        <div class="foot"><button class="btn bg">Cancel</button><button class="btn bp dis" disabled="{{ yes }}">Restore</button></div>
+      </div></div>
+      <div class="card" style="padding: 10px 12px; display: flex; gap: 10px; background: var(--elev);"><span class="med"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Backup saved</span><span class="sec">With its recovery file beside it. It opens with this installation's key or the recovery code.</span><span class="mono" style="font-size: 11px; color: var(--t4);">birdbrain-2026-12-01.db · birdbrain-2026-12-01.recovery</span></span></div>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 28px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers</span>
+    <p class="qa"><b>1. Keeping the code.</b> Print first: paper is the only copy off the machine. Save to file lands on this disk and any folder it syncs. Copy can stay in clipboard history; Birdbrain clears its own entry when the step ends.</p>
+    <p class="qa"><b>2. Typing back.</b> The code is hidden on step 3 and the whole code is typed. Paste works, so a saved file still serves; the cleared clipboard stops the copy of a second ago.</p>
+    <p class="qa"><b>3. Code against passphrase.</b> The code is generated, six groups in mono, and always called "recovery code". The passphrase is chosen and typed in a password field. No screen asks for "your code".</p>
+    <p class="qa"><b>4. Linux first launch.</b> Passphrase setup first, then the signing key box, which already names its own subject. Its text stays unchanged.</p>
+    <p class="qa"><b>5. A deadline.</b> The prompt states the time for this data folder and offers Later while deferrals remain.</p>
+    <p class="qa"><b>6. One window design.</b> Yes. Recovery says "could not read its database"; encryption says "cannot unlock its data". The verb tells damage from a missing key.</p>
+    <p class="qa"><b>7. Theme.</b> Both follow the operating system, so the two windows never differ.</p>
+    <p class="qa"><b>8. Members strip.</b> It says what resumes sync, repeats what Dana's installation reports rather than judging Dana, and never says a copy is encrypted: "reports encrypted storage".</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":2640}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

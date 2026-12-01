@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Persona for background Captures</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok-l:rgba(16,185,129,0.20);--ok:#046c4e;--bad-s:rgba(239,68,68,0.10);--bad-l:rgba(239,68,68,0.20);--bad:#b91c1c;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);--sh-menu:0 12px 24px -6px rgba(24,24,40,0.14),0 4px 8px -4px rgba(24,24,40,0.10);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--mark:#e5a84b;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);--sh-menu:0 12px 24px -6px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{background:var(--card);border-color:var(--bd2);color:var(--t1)}
+.bg{color:var(--t2)}
+.dis{opacity:.45}
+.ib{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:4px;border:0;background:transparent;color:var(--t2);position:relative}
+.inp{display:flex;align-items:center;gap:6px;min-height:28px;padding:6px 10px;border:1px solid var(--ctl);border-radius:4px;background:var(--card);color:var(--t1);font:inherit;font-size:12px;line-height:16px;text-align:left}
+.ta{border:1px solid var(--ctl);border-radius:4px;background:var(--card);padding:6px 10px;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:18px;color:var(--t1);height:86px;overflow:hidden}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.dlg{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);padding:20px;display:flex;flex-direction:column;gap:14px}
+.dlg h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1)}
+.menu{background:var(--elev);border:1px solid var(--bd2);border-radius:4px;box-shadow:var(--sh-menu);padding:4px;display:flex;flex-direction:column}
+.mi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:2px;color:var(--t2)}
+.mi.hl{background:var(--hov);color:var(--t1)}
+.sep{height:1px;background:var(--bd);margin:4px -4px}
+.box{border-radius:4px;padding:8px 10px;display:flex;gap:8px;align-items:flex-start;line-height:16px}
+.info{background:var(--acc-sub);color:var(--t2)}
+.info .ico{color:var(--acc)}
+.bad{background:var(--bad-s);border:1px solid var(--bad-l);color:var(--bad)}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0}
+.ico{width:14px;height:14px;flex-shrink:0}
+.sk{display:inline-block;height:8px;border-radius:2px;background:var(--hov)}
+.kv{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;padding:7px 0;border-top:1px solid var(--bd);align-items:start}
+.kv dt{color:var(--t3)}
+.kv dd{margin:0;color:var(--t1);min-width:0}
+.prow{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-top:1px solid var(--bd)}
+.opt{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:4px;color:var(--t1)}
+.opt input{accent-color:var(--acc-fill);margin:0}
+.opt.sel{background:var(--acc-sub)}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 1840px; padding: 40px 48px; display: flex; flex-direction: column; gap: 28px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 980px;">
+      <span class="eyebrow">01 · #1499 · Ready to build</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Persona for background Captures</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">The Operator can choose a Persona when pasting addresses or recapturing. The picker defaults to no Persona and says, before the send, that the site receives that Persona's cookies.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 6px; color: var(--t3);"><span class="dot"></span>Ruled · no mock existed</span>
+  </header>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>1</b>Paste dialog, picker at none</figcaption>
+      <div class="dlg">
+        <div style="display: flex; align-items: center; justify-content: space-between;"><h3>Paste URLs to capture</h3><button class="ib" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="ta">https://ferrylog.example/schedule<br>https://ferrylog.example/notices/2026-11<br>https://ferrylog.example/crew</div>
+        <div style="display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center;">
+          <label style="color: var(--t3);">Capture as</label>
+          <button class="inp" style="justify-content: space-between;"><span>No Persona</span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Capture</button></div>
+      </div>
+      <p class="qa muted" style="color: var(--t3);">With no Persona in Settings, the Capture as row is absent and the dialog is as it is today.</p>
+    </figure>
+
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>2</b>Persona chosen, some addresses rejected</figcaption>
+      <div class="dlg">
+        <div style="display: flex; align-items: center; justify-content: space-between;"><h3>Paste URLs to capture</h3><button class="ib" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="ta">https://ferrylog.example/schedule<br>https://ferrylog.example/notices/2026-11<br>https://ferrylog.example/crew<br>ferrylog dot example/fares</div>
+        <div style="display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center;">
+          <label style="color: var(--t3);">Capture as</label>
+          <button class="inp" style="justify-content: space-between;"><span>Harbor Desk</span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        </div>
+        <div class="box info"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span>Each site above receives Harbor Desk's cookies, and a sent request cannot be taken back.</span></div>
+        <div style="display: flex; flex-direction: column; gap: 4px;">
+          <span class="t1" style="color: var(--t1); font-weight: 500;">3 queued as Harbor Desk, 1 rejected</span>
+          <span style="color: var(--t3);"><span class="mono" style="color: var(--t4);">Line 4</span>  Not an http or https address</span>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px;"><button class="btn bg">Close</button><button class="btn bp">Capture</button></div>
+      </div>
+    </figure>
+
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>3</b>Whole call refused, Persona deleted</figcaption>
+      <div class="dlg">
+        <div style="display: flex; align-items: center; justify-content: space-between;"><h3>Paste URLs to capture</h3><button class="ib" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+        <div class="ta">https://ferrylog.example/schedule<br>https://ferrylog.example/notices/2026-11<br>https://ferrylog.example/crew</div>
+        <div style="display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center;">
+          <label style="color: var(--t3);">Capture as</label>
+          <button class="inp" style="justify-content: space-between; color: var(--t4);"><span>Choose a Persona</span><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        </div>
+        <div class="box" style="color: var(--bad); padding: 0;"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg><span>Harbor Desk was deleted, so nothing was queued. Choose another Persona or none, then capture again.</span></div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Capture</button></div>
+      </div>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 480px;">
+      <figcaption class="cap"><b>4</b>The second action, in its three places</figcaption>
+      <div style="display: flex; gap: 16px; align-items: flex-start;">
+        <div style="display: flex; flex-direction: column; gap: 6px; width: 230px;">
+          <span class="eyebrow">Details menu · context menu</span>
+          <div class="menu">
+            <div class="mi"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>Recapture current page</div>
+            <div class="mi hl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>Recapture with Persona...</div>
+            <div class="sep"></div>
+            <div class="mi">Copy address</div>
+            <div class="mi">Open in browser</div>
+          </div>
+          <span style="color: var(--t3);">Absent while no Persona exists.</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px; flex: 1;">
+          <span class="eyebrow">Selection bar · 3 selected</span>
+          <div class="card" style="display: flex; align-items: center; gap: 2px; padding: 4px 6px; background: var(--surface);">
+            <span style="padding: 0 8px; color: var(--t1); font-weight: 500;">3 selected</span>
+            <button class="ib" aria-label="Tag"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/></svg></button>
+            <button class="ib" aria-label="Recapture"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+            <button class="ib" aria-label="Recapture with Persona" style="background: var(--hov); outline: 2px solid var(--acc); outline-offset: 1px;"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg><span style="position: absolute; right: 2px; bottom: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--acc-fill); color: #fff; display: flex; align-items: center; justify-content: center;"><svg viewBox="0 0 24 24" width="7" height="7" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg></span></button>
+            <button class="ib" aria-label="Export"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></button>
+            <button class="ib" aria-label="Delete"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+          </div>
+          <div style="align-self: flex-start; margin-left: 96px; background: var(--t1); color: var(--canvas); border-radius: 4px; padding: 4px 8px; font-size: 11px;">Recapture with Persona...</div>
+          <span style="color: var(--t3);">Keyboard focus shown. The badge is the only visual difference; the tooltip carries the name.</span>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>5</b>Recapture dialog, nothing chosen yet</figcaption>
+      <div class="dlg">
+        <div style="display: flex; flex-direction: column; gap: 4px;"><h3>Recapture with a Persona</h3><span style="color: var(--t3);">3 Captures · ferrylog.example</span></div>
+        <div role="radiogroup" aria-label="Persona" style="display: flex; flex-direction: column; gap: 2px;">
+          <label class="opt sel"><input type="radio" name="p5" checked="{{ yes }}">No Persona</label>
+          <label class="opt"><input type="radio" name="p5">Harbor Desk<span style="margin-left: auto; color: var(--t4);">14 cookies</span></label>
+          <label class="opt"><input type="radio" name="p5">Quay Watch<span style="margin-left: auto; color: var(--t4);">none imported</span></label>
+        </div>
+        <span style="color: var(--t3);">Choose a Persona. Recapture already captures with none.</span>
+        <div style="display: flex; justify-content: flex-end; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp dis" disabled="{{ yes }}">Recapture</button></div>
+      </div>
+      <p class="qa" style="color: var(--t3);">One Capture: the subtitle is its address, truncated at the middle.</p>
+    </figure>
+
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>6</b>Persona chosen, then sending, then 1 rejected</figcaption>
+      <div class="dlg">
+        <div style="display: flex; flex-direction: column; gap: 4px;"><h3>Recapture with a Persona</h3><span style="color: var(--t3);">3 Captures · ferrylog.example</span></div>
+        <div role="radiogroup" aria-label="Persona" style="display: flex; flex-direction: column; gap: 2px;">
+          <label class="opt"><input type="radio" name="p6">No Persona</label>
+          <label class="opt sel"><input type="radio" name="p6" checked="{{ yes }}">Harbor Desk<span style="margin-left: auto; color: var(--t4);">14 cookies</span></label>
+          <label class="opt"><input type="radio" name="p6">Quay Watch<span style="margin-left: auto; color: var(--t4);">none imported</span></label>
+        </div>
+        <div class="box info"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span>ferrylog.example receives Harbor Desk's cookies, and a sent request cannot be taken back.</span></div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Recapture as Harbor Desk</button></div>
+      </div>
+      <div class="card" style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--elev);"><span style="color: var(--t3);">Queueing 3...</span><button class="btn bp dis" disabled="{{ yes }}"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Recapture as Harbor Desk</button></div>
+      <div class="card" style="display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; background: var(--elev);"><span style="color: var(--t1); font-weight: 500;">2 queued as Harbor Desk, 1 rejected</span><span style="color: var(--t3);">ferrylog.example/crew · excluded by this Case's rules</span></div>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 340px;">
+      <figcaption class="cap"><b>7</b>Capture details: with a Persona, none, long label</figcaption>
+      <div class="card" style="padding: 4px 14px 8px; background: var(--surface);">
+        <dl style="margin: 0;">
+          <div class="kv" style="border-top: 0;"><dt>Captured</dt><dd>2 hours ago · MHTML Archive · Background</dd></div>
+          <div class="kv"><dt>Persona</dt><dd>Harbor Desk <span style="color: var(--t3);">· persona session used</span></dd></div>
+        </dl>
+      </div>
+      <div class="card" style="padding: 4px 14px 8px; background: var(--surface);">
+        <dl style="margin: 0;">
+          <div class="kv" style="border-top: 0;"><dt>Captured</dt><dd>2 hours ago · MHTML Archive · Background</dd></div>
+        </dl>
+        <span style="color: var(--t4); font-size: 11px;">No Persona: the row is absent.</span>
+      </div>
+      <div class="card" style="padding: 4px 14px 8px; background: var(--surface);">
+        <dl style="margin: 0;">
+          <div class="kv" style="border-top: 0;"><dt>Persona</dt><dd><span class="trunc" style="display: block;" title="Harbor Desk night shift, port authority contractor account">Harbor Desk night shift, port authority contractor account</span><span style="color: var(--t3);">persona session used</span></dd></div>
+        </dl>
+      </div>
+    </figure>
+
+    <figure class="fig" style="width: 560px;">
+      <figcaption class="cap"><b>8</b>Settings, Persona row: six states</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div class="prow" style="border-top: 0;"><div style="display: flex; gap: 8px; align-items: center;"><span class="inp" style="flex: 1;">Quay Watch</span><button class="btn bo">Import cookies</button><button class="btn bg">Delete</button></div><span style="display: flex; align-items: center; gap: 8px; color: var(--t2);"><span class="ring"></span>No cookies yet. Import cookies to sign this Persona in.</span></div>
+        <div class="prow"><div style="display: flex; gap: 8px; align-items: center;"><span class="inp" style="flex: 1;">Harbor Desk</span><button class="btn bo">Import cookies</button><button class="btn bg">Delete</button></div><span style="display: flex; align-items: center; gap: 8px; color: var(--t3);"><span class="dot"></span>14 cookies · earliest expiry 12 Mar 2027 · imported 3 days ago</span></div>
+        <div class="prow"><div style="display: flex; gap: 8px; align-items: center;"><span class="inp" style="flex: 1;">Harbor Desk</span><button class="btn bo" style="outline: 2px solid var(--acc); outline-offset: 2px;">Import cookies</button><button class="btn bg">Delete</button></div><span style="display: flex; align-items: center; gap: 8px; color: var(--t2);"><span class="ring"></span>14 cookies · earliest expiry in 3 days, 4 Dec 2026. Import cookies again before then.</span></div>
+        <div class="prow"><div style="display: flex; gap: 8px; align-items: center;"><span class="inp" style="flex: 1;">Ferry Line desk</span><button class="btn bo">Import cookies</button><button class="btn bg">Delete</button></div><span style="display: flex; align-items: center; gap: 8px; color: var(--t3);"><span class="dot"></span>6 cookies, none with an expiry date · imported 1 hour ago</span></div>
+        <div class="prow"><div style="display: flex; gap: 8px; align-items: center;"><span class="inp" style="flex: 1;">Harbor Desk</span><button class="btn bo">Import cookies</button><button class="btn bg">Delete</button></div><span style="display: flex; align-items: center; gap: 8px;"><span class="sk" style="width: 70px;"></span><span class="sk" style="width: 140px;"></span><span class="sk" style="width: 90px;"></span></span></div>
+        <div class="prow"><div style="display: flex; gap: 8px; align-items: center;"><span class="inp" style="flex: 1;">Harbor Desk</span><button class="btn bo">Import cookies</button><button class="btn bg">Delete</button></div><span style="display: flex; align-items: center; gap: 8px; color: var(--bad);"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>Could not read this Persona's cookies.</span></div>
+      </div>
+      <span style="color: var(--t3);">Rows in order: never imported; later expiry; expiry within 7 days (hint, focus on Import); no expiry dates; loading; unreadable.</span>
+    </figure>
+
+    <figure class="fig" style="width: 532px;">
+      <figcaption class="cap"><b>9</b>Background job: Persona deleted; sign-in page warning</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div style="padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; background: var(--surface);"><span class="eyebrow">Capture log</span><span style="color: var(--t4); font-size: 11px;">Ferry Line</span></div>
+        <div style="display: flex; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--bd);">
+          <svg class="ico" style="color: var(--bad); margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>
+          <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;"><span style="color: var(--bad); font-weight: 500;">Not captured · ferrylog.example/crew</span><span style="color: var(--t2);">Harbor Desk was deleted before this job started. Nothing was sent to the site.</span><span class="mono" style="color: var(--t4); font-size: 11px;">14:02 · Recapture with Persona</span></div>
+        </div>
+        <div style="display: flex; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--bd);">
+          <span class="ring" style="margin-top: 4px;"></span>
+          <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;"><span style="color: var(--t1); font-weight: 500;">Stored · ferrylog.example/account</span><span style="color: var(--t2);">This may be a sign-in page. Harbor Desk's cookies may have expired or may not cover this site.</span><span class="mono" style="color: var(--t4); font-size: 11px;">13:48 · Background · Harbor Desk</span></div>
+        </div>
+        <div style="display: flex; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--bd);">
+          <span class="ring" style="margin-top: 4px;"></span>
+          <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;"><span style="color: var(--t1); font-weight: 500;">Stored · ferrylog.example/login</span><span style="color: var(--t2);">This may be a sign-in page. The clean background session is not signed in.</span><span class="mono" style="color: var(--t4); font-size: 11px;">13:41 · Background · no Persona (today's wording)</span></div>
+        </div>
+      </div>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 32px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers</span>
+    <p class="qa"><b>1. Name.</b> "Recapture with Persona..." The ellipsis says a dialog follows. In the selection bar it is the Recapture icon with a small person badge, and the tooltip carries the name.</p>
+    <p class="qa"><b>2. Send with none?</b> No. At "No Persona" the button stays unavailable and the line under the list points back to Recapture, so there is one way to send without a Persona.</p>
+    <p class="qa"><b>3. Where the sentence goes.</b> Directly under the picker, shown only once a Persona is chosen: "ferrylog.example receives Harbor Desk's cookies, and a sent request cannot be taken back."</p>
+    <p class="qa"><b>4. Capture details.</b> A row of its own, "Persona", under "Captured". The Captured row keeps time, format and method. Sheet 02 uses the same row for a launched Capture.</p>
+    <p class="qa"><b>5. One Persona row.</b> Count, earliest expiry and last import share one line joined by dots. The hint replaces the line with an advisory ring. Sheet 02 adds the per-store line under it.</p>
+    <p class="qa"><b>6. Sign-in warning.</b> "This may be a sign-in page. Harbor Desk's cookies may have expired or may not cover this site." It states what Birdbrain sent, not what the site did.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":1840}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

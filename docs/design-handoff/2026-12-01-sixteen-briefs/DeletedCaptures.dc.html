@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Deleted Captures in the export</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--bad:#b91c1c;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--bad:#f47a7a;--mark:#e5a84b;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bg{color:var(--t2)}
+.lk{border:0;background:none;padding:0;font:inherit;font-size:11px;color:var(--acc);text-decoration:underline;text-underline-offset:2px}
+.dlg{width:480px;background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);display:flex;flex-direction:column}
+.dh{padding:18px 20px 10px;display:flex;flex-direction:column;gap:3px}
+.dh h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1)}
+.ch{display:flex;flex-direction:column;gap:6px;padding:0 20px 12px}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--bd);border-radius:4px}
+.opt input{accent-color:var(--acc-fill);margin:2px 0 0}
+.opt.on{border-color:var(--acc);background:var(--acc-sub)}
+.opt .n{color:var(--t1);font-weight:500}
+.opt .d{display:block;font-size:11px;color:var(--t3)}
+.cust{padding:8px 20px;border-top:1px solid var(--bd);display:flex;justify-content:space-between;color:var(--t3);font-size:11px}
+.note{margin:0 20px 12px;padding:10px 12px;border-radius:4px;display:flex;gap:9px;align-items:flex-start;line-height:16px}
+.note.i{background:var(--acc-sub)}
+.note.n{border:1px solid var(--bd2)}
+.mi{width:16px;height:16px;border-radius:50%;background:var(--acc-sub);color:var(--acc);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.mi svg{width:10px;height:10px}
+.df{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--bd)}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0;margin-top:4px}
+.sk{display:inline-block;height:8px;border-radius:2px;background:var(--hov)}
+.al{margin-top:8px;max-height:96px;overflow:hidden;display:flex;flex-direction:column;gap:3px;font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--t2)}
+.al span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+.opt-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;border:1px dashed var(--bd2);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--t3)}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 2060px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">14 · #608, citing #583 · four presentation decisions</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Deleted Captures in the export</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">The export dialog (frame G of the one-row chrome bundle) gains one notice above its footer when the Manifest holds entries for deleted Captures. It counts recorded deletions, separate from the existing unreconciled number. Each decision is drawn with its options side by side.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 6px; color: var(--t3);"><span class="ring" style="margin-top: 0;"></span>Information, not advisory</span>
+  </header>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>1</b>No deletions: the dialog as it is</figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Export</h3><span class="sec">Case Ferry Line · 24 Captures</span></div>
+        <div class="ch">
+          <label class="opt on"><input type="radio" name="e1" checked="{{ yes }}"><span><span class="n">Evidence Package</span><span class="d">For handing over. A recipient can check its integrity.</span></span></label>
+          <label class="opt"><input type="radio" name="e1"><span><span class="n">Working Copy</span><span class="d">For your own use. No Certification, and a recipient cannot check it.</span></span></label>
+          <label class="opt"><input type="radio" name="e1"><span><span class="n">Case Archive</span><span class="d">The whole Case, to import into another installation.</span></span></label>
+        </div>
+        <div class="cust"><span>Customise contents</span><span>Manifest (always the full chain)</span></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>2</b>Decision 1, option: a count alone</figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Export</h3><span class="sec">Case Ferry Line · 24 Captures</span></div>
+        <div class="ch">
+          <label class="opt on"><input type="radio" name="e2" checked="{{ yes }}"><span><span class="n">Evidence Package</span><span class="d">For handing over. A recipient can check its integrity.</span></span></label>
+          <label class="opt"><input type="radio" name="e2"><span><span class="n">Working Copy</span></span></label>
+          <label class="opt"><input type="radio" name="e2"><span><span class="n">Case Archive</span></span></label>
+        </div>
+        <div class="note i"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span style="flex: 1;">The Manifest holds entries for 1 deleted Capture. <button class="lk">Show site</button></span></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>2b</b>Decision 1, option: count and one sentence <span class="opt-tag">Recommended</span></figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Export</h3><span class="sec">Case Ferry Line · 24 Captures</span></div>
+        <div class="ch">
+          <label class="opt on"><input type="radio" name="e3" checked="{{ yes }}"><span><span class="n">Evidence Package</span><span class="d">For handing over. A recipient can check its integrity.</span></span></label>
+          <label class="opt"><input type="radio" name="e3"><span><span class="n">Working Copy</span></span></label>
+          <label class="opt"><input type="radio" name="e3"><span><span class="n">Case Archive</span></span></label>
+        </div>
+        <div class="note i"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span style="flex: 1;">The Manifest holds entries for 7 deleted Captures. Their addresses, times and hashes go out with this export. <button class="lk">Show sites</button></span></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>3</b>Several, with a selection</figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Export</h3><span class="sec">3 selected Captures from Ferry Line</span></div>
+        <div class="ch">
+          <label class="opt on"><input type="radio" name="e4" checked="{{ yes }}"><span><span class="n">Evidence Package</span><span class="d">The full Manifest chain is included.</span></span></label>
+          <label class="opt"><input type="radio" name="e4"><span><span class="n">Working Copy</span></span></label>
+        </div>
+        <div class="note i"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span style="flex: 1;">The full Manifest holds entries for 7 deleted Captures, outside this selection. Their addresses, times and hashes go out with this export. <button class="lk">Show sites</button></span></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>4</b>Decision 4: Working Copy, say nothing or say it</figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Export</h3><span class="sec">Case Ferry Line · 24 Captures</span></div>
+        <div class="ch">
+          <label class="opt"><input type="radio" name="e5"><span><span class="n">Evidence Package</span></span></label>
+          <label class="opt on"><input type="radio" name="e5" checked="{{ yes }}"><span><span class="n">Working Copy</span><span class="d">For your own use. No Certification, and a recipient cannot check it.</span></span></label>
+          <label class="opt"><input type="radio" name="e5"><span><span class="n">Case Archive</span></span></label>
+        </div>
+        <div class="note n"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span style="flex: 1;"><span class="opt-tag" style="margin-right: 6px;">Say it</span>A Working Copy holds no Manifest, so the entries for 7 deleted Captures are left out.</span></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+      <span class="sec">"Say nothing" is frame 1 with Working Copy chosen. Case Archive shows the notice of frame 2b: it carries the Manifest.</span>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>5</b>Beside both notices, 85 percent of a short window</figcaption>
+      <div class="dlg" style="height: 400px; overflow: hidden;">
+        <div class="dh"><h3>Export</h3><span class="sec">Case Ferry Line (demonstration) · 24 Captures</span></div>
+        <div class="ch"><label class="opt on"><input type="radio" name="e6" checked="{{ yes }}"><span><span class="n">Evidence Package</span></span></label></div>
+        <div class="note n" style="margin-bottom: 6px;"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span>This is the demonstration Case. Its Captures are samples.</span></div>
+        <div class="note n" style="margin-bottom: 6px;"><span class="ring"></span><span>4 Captures have no trusted time.</span></div>
+        <div class="note i"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span>The Manifest holds entries for 7 deleted Captures. Their addresses, times and hashes go out with this export. <button class="lk">Show sites</button></span></div>
+        <div style="flex: 1;"></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+      <span class="sec">The body scrolls; the notices sit just above the footer, so the last one read before Export is this one.</span>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>6</b>Decision 2, revealed: sites only <span class="opt-tag">Recommended</span></figcaption>
+      <div class="dlg">
+        <div class="note i" style="margin-top: 12px;"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span style="flex: 1;">The Manifest holds entries for 7 deleted Captures. Their addresses, times and hashes go out with this export. <button class="lk">Hide sites</button>
+          <span class="al"><span>ferrylog.example · 4</span><span>harborboard.example · 2</span><span>tidepool.example · 1</span></span></span></div>
+        <div class="note n"><span class="opt-tag">Decision 3</span><span>Nothing in Birdbrain removes these entries: the Manifest only grows. Cancel if this export should not go out.</span></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+      <span class="sec">Decision 2 "nowhere" drops the Show link. Decision 3 "Cancel" is the footer as it stands; "said plainly" adds the second notice.</span>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>6b</b>Full addresses behind one more press: a hundred, one very long</figcaption>
+      <div class="dlg">
+        <div class="note i" style="margin-top: 12px;"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span style="flex: 1; min-width: 0;">The Manifest holds entries for 104 deleted Captures. Their addresses, times and hashes go out with this export. <button class="lk">Hide addresses</button>
+          <span class="al" style="max-height: 120px;"><span>ferrylog.example/crew</span><span>ferrylog.example/notices/2026-11</span><span>harborboard.example/members/quayside_dana/threads/48213-overnight-crossing-cancellations?page=3&amp;sort=recent</span><span>tidepool.example/@quayside.dana</span><span>ferrylog.example/schedule</span></span><span class="sec" style="display: block; margin-top: 6px;">Showing 5 of 104 · the list scrolls</span></span></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>7</b>Still counting, and could not be counted</figcaption>
+      <div class="dlg">
+        <div class="note n" style="margin-top: 12px;"><span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span style="flex: 1; display: flex; flex-direction: column; gap: 6px;"><span>Counting deleted Captures in the Manifest...</span><span class="sk" style="width: 60%;"></span></span></div>
+        <div class="note n"><span class="ring"></span><span>Birdbrain could not count deleted Captures in the Manifest. The Manifest goes out whole, as always, so any it holds go out too.</span></div>
+        <div class="df"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></div>
+      </div>
+      <span class="sec">A failed read never shows "0" and never hides the notice.</span>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 24px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers and recommendations</span>
+    <p class="qa"><b>1. Tier.</b> Plain information: the accent "i" medallion on the accent tint. Nothing failed, and amber would read as a warning about the Operator's work.</p>
+    <p class="qa"><b>2. Placement.</b> The last notice above the footer, inside the body, never dismissible. It is the last thing read before Export.</p>
+    <p class="qa"><b>3. Without blame.</b> The sentence names the Manifest as the subject, not the Operator: "The Manifest holds entries for 7 deleted Captures."</p>
+    <p class="qa"><b>4. Hiding again.</b> The same link toggles: "Show sites", "Hide sites". No separate control.</p>
+    <p class="qa"><b>Decision 1.</b> Count and one sentence (2b).</p>
+    <p class="qa"><b>Decision 2.</b> Sites with counts (6), for an Operator who may be sharing a screen.</p>
+    <p class="qa"><b>Decision 3.</b> Say it plainly, with Cancel as the only action.</p>
+    <p class="qa"><b>Decision 4.</b> Say it for a Working Copy (4): one line, and it confirms why the choice differs.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":2060}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

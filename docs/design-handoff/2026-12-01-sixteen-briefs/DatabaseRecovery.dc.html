@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Database recovery</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok-l:rgba(16,185,129,0.20);--ok:#046c4e;--bad-s:rgba(239,68,68,0.10);--bad-l:rgba(239,68,68,0.20);--bad:#b91c1c;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--mark:#e5a84b;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{background:var(--card);border-color:var(--bd2);color:var(--t1)}
+.bg{color:var(--t2)}
+.lk{border:0;background:none;padding:0;font:inherit;color:var(--acc);text-decoration:underline;text-underline-offset:2px}
+.dis{opacity:.45}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.win{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);overflow:hidden}
+.wbar{height:30px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;background:var(--surface);border-bottom:1px solid var(--bd);font-size:11px;color:var(--t3)}
+.wbody{padding:18px 20px 20px;display:flex;flex-direction:column;gap:12px}
+.wbody h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1)}
+.wbody p{margin:0;line-height:17px}
+.dlg{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);padding:20px;display:flex;flex-direction:column;gap:12px}
+.dlg h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1)}
+.dlg p{margin:0;line-height:17px}
+.snap{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-top:1px solid var(--bd);color:var(--t1)}
+.snap:first-child{border-top:0}
+.snap input{accent-color:var(--acc-fill);margin:2px 0 0}
+.snap.sel{background:var(--acc-sub)}
+.snap .s2{display:block;color:var(--t3);font-size:11px;margin-top:2px}
+.list{border:1px solid var(--bd);border-radius:4px;background:var(--card);overflow:hidden}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ico{width:14px;height:14px;flex-shrink:0}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0}
+.toast{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);padding:10px 12px;display:flex;gap:10px;align-items:flex-start}
+.med{width:17px;height:17px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.med svg{width:10px;height:10px}
+.m-ok{background:var(--ok-s);color:var(--ok)}
+.m-bad{background:var(--bad-s);color:var(--bad)}
+.m-info{background:var(--acc-sub);color:var(--acc)}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+.bar{height:4px;border-radius:2px;background:var(--hov);overflow:hidden}
+.bar span{display:block;height:100%;background:var(--acc-fill)}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 1780px; padding: 40px 48px; display: flex; flex-direction: column; gap: 28px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1000px;">
+      <span class="eyebrow">03 · #1739 #1740 · Ready to build · open choices marked</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Database recovery, and a copy before each restore</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">Part 1 is a small window that opens before the database, follows the operating system's theme, and knows nothing about Cases. Part 2 shortens the restore confirmations and renames the snapshot card, now that every restore saves a copy first.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 6px; color: var(--t3);"><span class="dot"></span>Ruled yes · 3 open choices</span>
+  </header>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">Part 1 · Startup recovery window · 480 px</span>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>1</b>Unreadable, several snapshots · option: with file picker</figcaption>
+      <div class="win">
+        <div class="wbar"><span>Birdbrain</span><span>Database recovery</span></div>
+        <div class="wbody">
+          <h3>Birdbrain could not read its database</h3>
+          <p>Nothing has been changed. Restore a copy to start Birdbrain, or quit and leave the file as it is.</p>
+          <div class="list" role="radiogroup" aria-label="Copies">
+            <label class="snap sel"><input type="radio" name="s1" checked="{{ yes }}"><span>Before the update to 2.4<span class="s2">28 Nov 2026, 14:02 · 3 days ago · 48 MB</span></span></label>
+            <label class="snap"><input type="radio" name="s1"><span>Before a restore<span class="s2">19 Nov 2026, 09:15 · 12 days ago · 46 MB</span></span></label>
+            <label class="snap"><input type="radio" name="s1"><span>Before the update to 2.3<span class="s2">2 Nov 2026, 17:40 · 29 days ago · 41 MB</span></span></label>
+          </div>
+          <span style="color: var(--t3); font-size: 11px;">Capture files on disk are not changed. Captures newer than the copy stay on disk and do not show in the app.</span>
+          <div class="foot"><button class="lk">Restore from another file...</button><span style="display: flex; gap: 8px;"><button class="btn bg">Quit</button><button class="btn bp">Restore</button></span></div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>2</b>One snapshot · option: no file picker, folder link</figcaption>
+      <div class="win">
+        <div class="wbar"><span>Birdbrain</span><span>Database recovery</span></div>
+        <div class="wbody">
+          <h3>Birdbrain could not read its database</h3>
+          <p>Nothing has been changed. Restore a copy to start Birdbrain, or quit and leave the file as it is.</p>
+          <div class="list" role="radiogroup" aria-label="Copies">
+            <label class="snap sel"><input type="radio" name="s2" checked="{{ yes }}"><span>Before the update to 2.4<span class="s2">28 Nov 2026, 14:02 · 3 days ago · 48 MB</span></span></label>
+          </div>
+          <span style="color: var(--t3); font-size: 11px;">Capture files on disk are not changed. Captures newer than the copy stay on disk and do not show in the app.</span>
+          <div class="foot"><button class="lk">Open the copies folder</button><span style="display: flex; gap: 8px;"><button class="btn bg">Quit</button><button class="btn bp">Restore</button></span></div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>3</b>No snapshot to list</figcaption>
+      <div class="win">
+        <div class="wbar"><span>Birdbrain</span><span>Database recovery</span></div>
+        <div class="wbody">
+          <h3>Birdbrain could not read its database</h3>
+          <p>Nothing has been changed. There is no saved copy to restore, so Birdbrain will quit and leave the file as it is.</p>
+          <div class="list" style="padding: 10px; display: flex; flex-direction: column; gap: 4px;">
+            <span style="color: var(--t3); font-size: 11px;">Database file</span>
+            <span class="mono" style="font-size: 11px; color: var(--t1); word-break: break-all;">~/Library/Application Support/Birdbrain/birdbrain.db</span>
+          </div>
+          <p style="color: var(--t3);">Keep this file.</p>
+          <div class="foot"><button class="lk">Open the data folder</button><button class="btn bp">Quit</button></div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>4</b>Snapshot chosen, awaiting confirmation</figcaption>
+      <div class="win">
+        <div class="wbar"><span>Birdbrain</span><span>Database recovery</span></div>
+        <div class="wbody">
+          <h3>Restore the copy from 28 Nov 2026?</h3>
+          <p>Birdbrain first copies the unreadable file to the copies folder and keeps it. Then it replaces the database with the copy from 28 Nov 2026, 14:02.</p>
+          <p style="color: var(--t3);">Anything recorded after that time is not in the copy. Capture files on disk are not changed.</p>
+          <div class="foot"><span></span><span style="display: flex; gap: 8px;"><button class="btn bg">Back</button><button class="btn bp">Restore</button></span></div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>5</b>Restoring, then restored and starting</figcaption>
+      <div class="win">
+        <div class="wbar"><span>Birdbrain</span><span>Database recovery</span></div>
+        <div class="wbody">
+          <h3>Restoring the copy from 28 Nov 2026</h3>
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            <span style="display: flex; gap: 8px; align-items: center; color: var(--t3);"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>Copied the unreadable file to the copies folder</span>
+            <span style="display: flex; gap: 8px; align-items: center; color: var(--t1);"><svg class="ico" style="color: var(--acc);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Restoring the copy</span>
+          </div>
+          <div class="bar"><span style="width: 62%;"></span></div>
+        </div>
+      </div>
+      <div class="win">
+        <div class="wbody" style="flex-direction: row; align-items: center; gap: 10px;">
+          <span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
+          <span style="color: var(--t1);">Restored the copy from 28 Nov 2026. Starting Birdbrain...</span>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>6</b>Copy refused, file not copied, restore failed</figcaption>
+      <div class="win">
+        <div class="wbody">
+          <div class="list">
+            <label class="snap"><input type="radio" name="s6" disabled="{{ yes }}"><span style="color: var(--t3);">Before the update to 2.4<span class="s2" style="color: var(--bad);">This copy could not be read either</span></span></label>
+            <label class="snap sel"><input type="radio" name="s6" checked="{{ yes }}"><span>Before a restore<span class="s2">19 Nov 2026, 09:15 · 12 days ago · 46 MB</span></span></label>
+          </div>
+          <span style="display: flex; gap: 8px; color: var(--bad);"><svg class="ico" style="margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>The copy from 28 Nov could not be read. Nothing was replaced. Choose another copy.</span>
+        </div>
+      </div>
+      <div class="win"><div class="wbody"><span style="display: flex; gap: 8px; color: var(--bad);"><svg class="ico" style="margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>Nothing was replaced. Birdbrain could not copy the unreadable file to the copies folder: the disk is full.</span></div></div>
+      <div class="win"><div class="wbody"><span style="display: flex; gap: 8px; color: var(--bad);"><svg class="ico" style="margin-top: 1px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>The restore failed. The unreadable file is kept in the copies folder. Choose another copy, or quit.</span></div></div>
+    </figure>
+  </div>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">Part 2 · Settings · a copy before each restore</span>
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <div style="display: flex; flex-direction: column; gap: 24px; width: 420px;">
+      <figure class="fig">
+        <figcaption class="cap"><b>7</b>Restore from File, before the file picker</figcaption>
+        <div class="dlg">
+          <h3>Restore the database from a file?</h3>
+          <p>Birdbrain saves a copy of the current database first, so you can undo this. Anything not in the file will not be in the app. Capture files on disk are not changed.</p>
+          <div class="foot"><span></span><span style="display: flex; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Choose file...</button></span></div>
+        </div>
+      </figure>
+      <figure class="fig">
+        <figcaption class="cap"><b>8</b>Restore snapshot confirmation · 34 words, was 129</figcaption>
+        <div class="dlg">
+          <h3>Restore the copy from 28 Nov 2026?</h3>
+          <p>Birdbrain saves a copy of the current database first, so you can undo this. Anything added after 28 Nov 2026, 14:02 will not be in the app. Capture files on disk are not changed.</p>
+          <div class="foot"><span></span><span style="display: flex; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Restore</button></span></div>
+        </div>
+      </figure>
+    </div>
+
+    <figure class="fig" style="width: 560px;">
+      <figcaption class="cap"><b>9</b>The copies list, two kinds · and the empty list</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div style="padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 4px;"><span style="font-weight: 600; color: var(--t1); letter-spacing: -0.025em;">Database copies</span><span style="color: var(--t3); font-size: 11px;">Birdbrain keeps a copy before each update, up to three, and one before your latest restore.</span></div>
+        <div style="padding: 0 16px 6px;"><span class="eyebrow">Before your latest restore</span></div>
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--bd); background: var(--acc-sub);">
+          <div style="flex: 1; min-width: 0;"><span style="color: var(--t1); display: block;">The database you replaced on 1 Dec 2026</span><span style="color: var(--t3); font-size: 11px;">1 Dec 2026, 10:21 · just now · 52 MB</span></div>
+          <button class="btn bo">Restore</button>
+        </div>
+        <div style="padding: 10px 16px 6px; border-top: 1px solid var(--bd);"><span class="eyebrow">Before updates</span></div>
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--bd);">
+          <div style="flex: 1; min-width: 0;"><span style="color: var(--t1); display: block;">Before the update to 2.4</span><span style="color: var(--t3); font-size: 11px;">28 Nov 2026, 14:02 · 3 days ago · 48 MB</span></div>
+          <button class="btn bo">Restore</button>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--bd);">
+          <div style="flex: 1; min-width: 0;"><span style="color: var(--t1); display: block;">Before the update to 2.3</span><span style="color: var(--t3); font-size: 11px;">2 Nov 2026, 17:40 · 29 days ago · 41 MB</span></div>
+          <button class="btn bo">Restore</button>
+        </div>
+        <div style="padding: 8px 16px 12px; border-top: 1px solid var(--bd);"><span style="color: var(--t4); font-size: 11px;">File names and schema versions show on hover.</span></div>
+      </div>
+      <div class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px;">
+        <span style="font-weight: 600; color: var(--t1); letter-spacing: -0.025em;">Database copies</span>
+        <span style="color: var(--t3);">No copies yet. Birdbrain makes one before each update and before each restore.</span>
+      </div>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>10</b>Results</figcaption>
+      <div class="toast"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Restored the copy from 28 Nov 2026</span><span style="color: var(--t3); font-size: 11px;">The database you replaced is saved under Database copies.</span></div><button class="btn bo">Undo restore</button></div>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/></svg></span><div style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Not restored</span><span style="color: var(--t3); font-size: 11px;">Birdbrain could not save a copy of the current database first: the disk is full. Nothing was changed.</span></div></div>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/></svg></span><div style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">The restore failed</span><span style="color: var(--t3); font-size: 11px;">The current database is unchanged and still open.</span></div></div>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/></svg></span><div style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">The restore failed and the database cannot be read</span><span style="color: var(--t3); font-size: 11px;">Quit Birdbrain. At the next start, the recovery window offers the copy saved before this restore.</span></div><button class="btn bo">Quit</button></div>
+      <span style="color: var(--t3);">The last one is a dialog, not a toast: it does not time out.</span>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 28px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers and open choices</span>
+    <p class="qa"><b>1. Kind and date.</b> The row's name says why the copy exists ("Before the update to 2.4", "Before a restore"); the second line gives date, age and size. Schema versions and file names move to a tooltip.</p>
+    <p class="qa"><b>2. Undo.</b> The result toast carries Undo restore, and the copy stays at the top of the list under "Before your latest restore", where Restore undoes it later.</p>
+    <p class="qa"><b>3. One row design.</b> Yes. The startup list uses the same two lines with a radio; Settings uses a Restore button.</p>
+    <p class="qa"><b>4. Read first.</b> The title names the problem; the first sentence says nothing has changed.</p>
+    <p class="qa"><b>Open: file picker.</b> Frame 1 shows it as a link, frame 2 without. Recommend without at first: a picked file is the riskier restore.</p>
+    <p class="qa"><b>Open: snapshot folder.</b> Earns a place as a link when the list holds one copy or none, so the Operator can take the files to someone who can help.</p>
+    <p class="qa"><b>Open: empty database.</b> Not drawn. With the data folder link, the no-copy state is a stop, not a dead end.</p>
+    <p class="qa"><b>Slots.</b> Drawn as the triage recommends: one before-restore copy in its own slot, never pushing out an update copy.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":1780}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

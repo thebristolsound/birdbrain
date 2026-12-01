@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Remove a Note's tag</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok:#046c4e;--bad:#b91c1c;--mark:#b06d00;--teal:#0f766e;--m1:#0284c7;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);--sh-menu:0 12px 24px -6px rgba(24,24,40,0.14),0 4px 8px -4px rgba(24,24,40,0.10);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--mark:#e5a84b;--teal:#3cc7b4;--m1:#38bdf8;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);--sh-menu:0 12px 24px -6px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.nh{background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.nt{display:flex;align-items:center;gap:8px}
+.nt h3{margin:0;flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;border:1px solid var(--bd);font-size:11px;color:var(--t2);background:var(--surface)}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--teal);display:inline-block}
+.ib{width:24px;height:24px;border:0;border-radius:4px;background:transparent;color:var(--t3);display:inline-flex;align-items:center;justify-content:center}
+.ib svg{width:14px;height:14px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tg{display:inline-flex;align-items:center;gap:2px;height:22px;padding:0 4px 0 9px;border-radius:999px;border:1px solid var(--bd2);font-size:11px;font-weight:500;color:var(--t2);background:var(--card);max-width:100%}
+.tg .l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:5px}
+.tg .x{width:16px;height:16px;border:0;border-radius:50%;background:transparent;color:var(--t3);display:inline-flex;align-items:center;justify-content:center;padding:0}
+.tg .x svg{width:10px;height:10px}
+.tg.hv{background:var(--hov);color:var(--t1)}
+.tg.hv .x{background:var(--hov);color:var(--t1)}
+.tg .x.fo{outline:2px solid var(--acc);outline-offset:1px;color:var(--t1)}
+.tg.no-x{padding-right:9px}
+.add{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;border:1px dashed var(--bd2);font-size:11px;color:var(--t3);background:transparent}
+.menu{background:var(--elev);border:1px solid var(--bd2);border-radius:4px;box-shadow:var(--sh-menu);padding:4px;display:flex;flex-direction:column}
+.mi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:2px;color:var(--t2)}
+.mi.hl{background:var(--hov);color:var(--t1)}
+.sep{height:1px;background:var(--bd);margin:4px -4px}
+.toast{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);padding:10px 12px;display:flex;gap:10px;align-items:flex-start}
+.med{width:17px;height:17px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.med svg{width:10px;height:10px}
+.m-ok{background:var(--ok-s);color:var(--ok)}
+.m-bad{background:rgba(239,68,68,0.10);color:var(--bad)}
+.m-info{background:var(--acc-sub);color:var(--acc)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{background:var(--card);border-color:var(--bd2);color:var(--t1)}
+.bg{color:var(--t2)}
+.opt-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;border:1px dashed var(--bd2);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--t3)}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 1460px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">16 · #2284, building on #859 · waits for triage</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Remove a Note's tag</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">The Note header's tag pills (from the 2026-09-14 export) gain a way to remove one. Two open questions, each drawn with its options: what removing does to the linked Capture, and where the control sits.</p>
+    </div>
+    <span class="sec">Recommended: on the pill, and the Capture keeps its tag</span>
+  </header>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 560px;">
+      <figcaption class="cap"><b>1</b>No tags, one, a long name</figcaption>
+      <div class="nh">
+        <div class="nt"><h3>Crossing timeline</h3><span class="sec">2 days ago</span><span class="chip"><i></i>Capture 12</span><button class="ib" aria-label="Open in Capture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></button><button class="ib" aria-label="More"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button></div>
+        <div class="tags"><span class="add">+ Tag</span></div>
+      </div>
+      <div class="nh">
+        <div class="nt"><h3>Crossing timeline</h3><span class="sec">2 days ago</span><span class="chip"><i></i>Capture 12</span></div>
+        <div class="tags"><span class="tg"><span class="l">harbor-ops</span><button class="x" aria-label="Remove tag harbor-ops" style="opacity: 0;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span><span class="add">+ Tag</span></div>
+      </div>
+      <div class="nh">
+        <div class="nt"><h3>Crossing timeline</h3><span class="sec">2 days ago</span><span class="chip"><i></i>Capture 12</span></div>
+        <div class="tags"><span class="tg" style="max-width: 320px;"><span class="l">contractor-accounts-linked-to-pier-4-overnight-shift</span><button class="x" aria-label="Remove tag" style="opacity: 0;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span><span class="add">+ Tag</span></div>
+      </div>
+    </figure>
+
+    <figure class="fig" style="width: 360px;">
+      <figcaption class="cap"><b>1b</b>Many, wrapping, at the narrowest header</figcaption>
+      <div class="nh">
+        <div class="nt"><h3>Crossing timeline</h3><span class="chip"><i></i>Capture 12</span></div>
+        <div class="tags">
+          <span class="tg no-x"><span class="l">harbor-ops</span></span><span class="tg no-x"><span class="l">ferry-line</span></span><span class="tg no-x"><span class="l">pier-4</span></span><span class="tg no-x"><span class="l">night-shift</span></span><span class="tg no-x"><span class="l">contractor</span></span><span class="tg no-x"><span class="l">quayside_dana</span></span><span class="tg no-x"><span class="l">to-verify</span></span><span class="add">+ Tag</span>
+        </div>
+      </div>
+      <span class="sec">The × appears on hover or focus, so wrapping at rest does not change when the pointer moves.</span>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>2</b>Where the control sits: three options</figcaption>
+      <div style="display: flex; flex-direction: column; gap: 14px;">
+        <div style="display: flex; flex-direction: column; gap: 6px;"><span class="opt-tag" style="align-self: flex-start;">A · on the pill · recommended</span>
+          <div class="tags"><span class="tg"><span class="l">harbor-ops</span><button class="x" aria-label="Remove tag harbor-ops" style="opacity: 0;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span><span class="sec">rest</span>
+          <span class="tg hv"><span class="l">harbor-ops</span><button class="x" aria-label="Remove tag harbor-ops"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span><span class="sec">hover</span>
+          <span class="tg"><span class="l">harbor-ops</span><button class="x fo" aria-label="Remove tag harbor-ops"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span><span class="sec">keyboard: Tab reaches the ×</span></div>
+        </div>
+        <div style="display: flex; gap: 16px; align-items: flex-start;">
+          <div style="display: flex; flex-direction: column; gap: 6px; width: 220px;"><span class="opt-tag" style="align-self: flex-start;">B · in a popover</span>
+            <div class="menu" style="padding: 8px; gap: 8px;"><span class="eyebrow">Applied</span><div class="tags"><span class="tg"><span class="l">harbor-ops</span><span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></span></span><span class="tg"><span class="l">pier-4</span><span class="x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></span></span></div><div class="sep"></div><span class="eyebrow">Add</span><span class="sec">night-shift · contractor</span></div>
+            <span class="sec">As the Capture's tag editor. One more click.</span></div>
+          <div style="display: flex; flex-direction: column; gap: 6px; width: 220px;"><span class="opt-tag" style="align-self: flex-start;">C · pill's context menu</span>
+            <div class="menu"><div class="mi">Show tagged items</div><div class="mi hl">Remove from this Note</div><div class="sep"></div><div class="mi">Rename tag...</div></div>
+            <span class="sec">Hidden from anyone who does not right-click.</span></div>
+        </div>
+      </div>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 480px;">
+      <figcaption class="cap"><b>3</b>Removed: no Capture · <b>4</b> with a Capture, under each answer</figcaption>
+      <div class="toast"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span style="flex: 1; color: var(--t1); font-weight: 500;">Removed harbor-ops from this Note</span><button class="btn bo">Undo</button></div>
+      <div class="toast"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;"><span class="opt-tag" style="margin-right: 6px;">No · recommended</span>Removed harbor-ops from this Note</span><span class="sec">Capture 12 keeps the tag.</span></span><button class="btn bo">Undo</button></div>
+      <div class="toast"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;"><span class="opt-tag" style="margin-right: 6px;">Yes</span>Removed harbor-ops from this Note and Capture 12</span></span><button class="btn bo">Undo</button></div>
+      <div class="toast"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Removed harbor-ops from this Note</span><span class="sec">Its Capture was deleted, so nothing else changed.</span></span><button class="btn bo">Undo</button></div>
+    </figure>
+
+    <figure class="fig" style="width: 420px;">
+      <figcaption class="cap"><b>4b</b>Answer "Ask"</figcaption>
+      <div style="background: var(--elev); border: 1px solid var(--bd2); border-radius: 6px; box-shadow: var(--sh-ov); padding: 20px; display: flex; flex-direction: column; gap: 12px;">
+        <span style="font-size: 14px; line-height: 20px; font-weight: 600; color: var(--t1);">Remove harbor-ops from Capture 12 too?</span>
+        <span>Capture 12 also carries this tag. Birdbrain does not know whether it came from this Note or was added by hand.</span>
+        <div style="display: flex; justify-content: flex-end; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bo">This Note only</button><button class="btn bp">Note and Capture</button></div>
+      </div>
+      <span class="sec">Asks on every removal from a linked Note. That cost is why "No" is recommended.</span>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>5</b>Write failed · <b>6</b> Shared Case, another member's application</figcaption>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 8v5M12 17h.01"/></svg></span><span style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">harbor-ops was not removed</span><span class="sec">Birdbrain could not save the change. Try again.</span></span></div>
+      <div class="nh">
+        <div class="tags"><span class="tg hv"><span class="l">harbor-ops</span><span style="width: 14px; height: 14px; border-radius: 50%; background: var(--m1); color: #fff; font-size: 8px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; margin-right: 2px;">DK</span><button class="x" aria-label="Remove your application of harbor-ops"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span><span class="sec">Applied by you and Dana Kerr</span></div>
+      </div>
+      <div class="toast"><span class="med m-info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 16v-4M12 8h.01"/></svg></span><span style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Removed your harbor-ops tag from this Note</span><span class="sec">The tag stays, because Dana Kerr applied it too. Only Dana can remove theirs.</span></span><button class="btn bo">Undo</button></div>
+      <div class="nh"><div class="tags"><span class="tg no-x"><span class="l">harbor-ops</span><span style="width: 14px; height: 14px; border-radius: 50%; background: var(--m1); color: #fff; font-size: 8px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;">DK</span></span><span class="sec">Applied by Dana Kerr only: no × for you</span></div></div>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 24px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers</span>
+    <p class="qa"><b>Removing and the Capture.</b> No. The app cannot tell a tag the Note gave the Capture from one put there by hand, so removing it from the Capture could undo the Operator's own work.</p>
+    <p class="qa"><b>Where.</b> On the pill: a separate × that shows on hover and focus, with its own label for screen readers.</p>
+    <p class="qa"><b>1. Click on a pill.</b> Opens the tag. Only the × removes; the two targets never overlap.</p>
+    <p class="qa"><b>2. Undo.</b> Yes, in the toast, since nothing asks first. Undo restores the same application, author included.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":1460}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '' };
+  }
+}
+</script>
+</body>
+</html>

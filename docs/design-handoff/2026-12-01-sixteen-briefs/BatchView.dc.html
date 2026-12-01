@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Batch view</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok:#046c4e;--bad-s:rgba(239,68,68,0.10);--bad:#b91c1c;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);--sh-menu:0 12px 24px -6px rgba(24,24,40,0.14),0 4px 8px -4px rgba(24,24,40,0.10);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--mark:#e5a84b;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);--sh-menu:0 12px 24px -6px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.sm{height:22px;padding:0 8px;font-size:11px}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{background:var(--card);border-color:var(--bd2);color:var(--t1)}
+.bg{color:var(--t2)}
+.dis{opacity:.45}
+.lk{border:0;background:none;padding:0;font:inherit;font-size:11px;color:var(--acc);text-decoration:underline;text-underline-offset:2px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.dlg{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);padding:20px;display:flex;flex-direction:column;gap:12px}
+.dlg h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1)}
+.ta{border:1px solid var(--ctl);border-radius:4px;background:var(--card);padding:6px 10px;font-family:'JetBrains Mono',monospace;font-size:11px;line-height:18px;color:var(--t1);height:80px;overflow:hidden}
+.pop{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-menu);overflow:hidden}
+.bh{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--bd);background:var(--surface)}
+.bh .t{flex:1;min-width:0;color:var(--t1);font-weight:500}
+.j{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:8px;align-items:start;padding:6px 12px;border-top:1px solid var(--bd);font-size:11px;line-height:15px}
+.j .a{display:block;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.j .w{display:block;color:var(--t3)}
+.j .w.bad{color:var(--bad)}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0;margin-top:4px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0;margin-top:5px}
+.dok{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);flex-shrink:0;margin-top:5px}
+.hol{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px dashed var(--ctl);flex-shrink:0;margin-top:4px}
+.ico{width:12px;height:12px;flex-shrink:0;margin-top:2px}
+.spin{color:var(--acc)}
+.bad{color:var(--bad)}
+.toast{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);padding:10px 12px;display:flex;gap:10px;align-items:flex-start}
+.ctl{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 10px;border:1px solid var(--bd2);border-radius:4px;background:var(--card);font-size:11px;color:var(--t2)}
+.cl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:8px 12px;border-top:1px solid var(--bd);align-items:center}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 2060px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">12 · #2124 · three product questions wait for the maintainer</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Batch view</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">Every pasted address is already a stored job with a state. This sheet draws where the list could live three ways at the same detail, then option B, the status control's popover, in full. It also draws the dialog with a parsed list before queueing.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 6px; color: var(--t3);"><span class="ring" style="margin-top: 0;"></span>Recommended: B</span>
+  </header>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">Where the list lives · the same Batch, three ways</span>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>A</b>In the dialog, which stays open</figcaption>
+      <div class="dlg" style="padding: 0; gap: 0;">
+        <div style="padding: 16px 20px 10px;"><h3>Paste URLs to capture</h3><span class="sec">Batch of 25 · Ferry Line</span></div>
+        <div class="j"><svg class="ico spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span><span class="a mono">ferrylog.example/schedule</span><span class="w">Scrolling</span></span><button class="btn sm bg">Cancel</button></div>
+        <div class="j"><span class="dok"></span><span><span class="a mono">ferrylog.example/crew</span><span class="w">Stored</span></span><span></span></div>
+        <div class="j"><span class="dot"></span><span><span class="a mono">ferrylog.example/notices/2026-11</span><span class="w">Waiting for ferrylog.example</span></span><span></span></div>
+        <div style="padding: 12px 20px; border-top: 1px solid var(--bd); display: flex; justify-content: space-between;"><span class="sec">8 stored · 1 running · 16 waiting</span><button class="btn bo">Close</button></div>
+      </div>
+      <span class="sec">Gone once closed, and only for pasted Batches. A Recapture has no dialog to live in.</span>
+    </figure>
+    <figure class="fig">
+      <figcaption class="cap"><b>B</b>In the status control's popover</figcaption>
+      <div style="display: flex; justify-content: flex-end;"><span class="ctl"><svg class="ico spin" style="margin: 0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span class="mono">17</span></span></div>
+      <div class="pop">
+        <div style="padding: 10px 12px;"><span class="eyebrow">Background Jobs</span></div>
+        <div class="bh"><span class="t">Batch of 25 · Ferry Line</span><span class="sec">8 of 25</span></div>
+        <div class="j"><svg class="ico spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span><span class="a mono">ferrylog.example/schedule</span><span class="w">Scrolling</span></span><button class="btn sm bg">Cancel</button></div>
+        <div class="j"><span class="dot"></span><span><span class="a mono">ferrylog.example/notices/2026-11</span><span class="w">Waiting for ferrylog.example</span></span><span></span></div>
+        <div style="padding: 8px 12px; border-top: 1px solid var(--bd);"><button class="lk">Show all 25</button></div>
+      </div>
+      <span class="sec">Always one click away, for every kind of Batch, and already where held Batches are resumed.</span>
+    </figure>
+    <figure class="fig">
+      <figcaption class="cap"><b>C</b>Pending rows in the Captures list</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div style="padding: 10px 12px; display: flex; justify-content: space-between;"><span class="eyebrow">Captures · Ferry Line</span><span class="sec">17 pending</span></div>
+        <div class="cl" style="background: var(--acc-sub);"><span style="display: flex; flex-direction: column;"><span class="mono" style="color: var(--t1); font-size: 11px;">ferrylog.example/schedule</span><span class="sec">Capturing · scrolling</span></span><svg class="ico spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></div>
+        <div class="cl"><span style="display: flex; flex-direction: column;"><span class="mono" style="color: var(--t4); font-size: 11px;">ferrylog.example/notices/2026-11</span><span class="sec">Waiting</span></span><span></span></div>
+        <div class="cl"><span style="display: flex; flex-direction: column;"><span style="color: var(--t1);">Crew roster</span><span class="sec">ferrylog.example · just now</span></span><span></span></div>
+      </div>
+      <span class="sec">Close to the result, but a failed job is not a Capture, and the list's counts and selection would have to skip pending rows.</span>
+    </figure>
+  </div>
+
+  <span class="eyebrow" style="font-size: 11px; color: var(--t3);">The dialog, 440 px · option: parsed list before queueing</span>
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>1</b>25 lines, repeats and an unreadable line, Persona picker</figcaption>
+      <div class="dlg">
+        <h3>Paste URLs to capture</h3>
+        <div class="ta">https://ferrylog.example/schedule<br>https://ferrylog.example/crew<br>https://ferrylog.example/crew<br>ferrylog dot example/fares</div>
+        <div style="display: flex; flex-direction: column; gap: 3px;"><span style="color: var(--t1); font-weight: 500;">22 addresses to queue</span><span class="sec">2 repeats will be dropped · 1 line is not an address: line 4</span></div>
+        <div style="display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center;"><span style="color: var(--t3);">Capture as</span><span style="display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding: 6px 10px; border: 1px solid var(--ctl); border-radius: 4px; background: var(--card); color: var(--t1);">No Persona<span class="sec">⌄</span></span></div>
+        <div style="display: flex; justify-content: flex-end; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Capture 22</button></div>
+      </div>
+      <span class="sec">Count only (the other option): "22 addresses" and nothing below it. The Persona row follows sheet 01.</span>
+    </figure>
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>2</b>After the press: excluded, no Operator name, no answer, 600 lines</figcaption>
+      <div class="dlg">
+        <span style="color: var(--t1); font-weight: 500;">19 queued, 3 excluded by this Case's rules</span>
+        <span class="sec mono">ferrylog.example/admin · ferrylog.example/login · ferrylog.example/account</span>
+        <div style="display: flex; justify-content: flex-end;"><button class="btn bo">Close</button></div>
+      </div>
+      <div class="dlg"><span class="bad" style="display: flex; gap: 8px;"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>Nothing was queued. Set an Operator name in Settings, then capture again.</span></div>
+      <div class="dlg"><span class="bad" style="display: flex; gap: 8px;"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>Birdbrain did not answer, so nothing was queued. Your list is still here.</span></div>
+      <div class="dlg"><span style="color: var(--t1); font-weight: 500;">612 addresses to queue</span><span class="sec">The box scrolls; the count and the problems stay above the buttons. With one site, 612 run one after another.</span></div>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>3</b>Option B in full: two Cases, held, running, waiting, endings</figcaption>
+      <div class="pop">
+        <div style="padding: 10px 12px; display: flex; justify-content: space-between;"><span class="eyebrow">Background Jobs</span><span class="sec">2 running · 15 waiting · 1 held</span></div>
+        <div class="bh"><span class="hol"></span><span class="t">Batch of 4 · Harbor Survey · held since Birdbrain last closed</span><button class="btn sm bo">Resume</button></div>
+        <div style="padding: 4px 12px 8px 34px; background: var(--surface);" class="sec">Nothing is sent until you resume it.</div>
+        <div class="bh"><span class="t">Batch of 25 · Ferry Line</span><span class="sec">8 stored · 2 running · 15 waiting</span><button class="btn sm bg">Cancel all</button></div>
+        <div class="j"><svg class="ico spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span><span class="a mono">ferrylog.example/schedule</span><span class="w">Scrolling</span></span><button class="btn sm bg">Cancel</button></div>
+        <div class="j"><svg class="ico spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span><span class="a mono">tidepool.example/@quayside.dana</span><span class="w">Saving · cannot be cancelled now</span></span><button class="btn sm bg dis" disabled="{{ yes }}">Cancel</button></div>
+        <div class="j"><span class="dot"></span><span><span class="a mono">ferrylog.example/notices/2026-11</span><span class="w">Waiting for ferrylog.example · 6 ahead on this site</span></span><span></span></div>
+        <div class="j"><span class="dot"></span><span><span class="a mono">harborboard.example/members/quayside_dana</span><span class="w">Waiting · 9th in line</span></span><span></span></div>
+        <div class="bh"><span class="t">Recapture · Ferry Line</span><span class="sec">ended 10:12</span><button class="btn sm bo">Retry 2 failed</button></div>
+        <div class="j"><span class="dok"></span><span><span class="a mono">ferrylog.example/crew</span><span class="w">Stored</span></span><span></span></div>
+        <div class="j"><span class="ring"></span><span><span class="a mono">ferrylog.example/account</span><span class="w">Stored with a warning: this may be a sign-in page</span></span><span></span></div>
+        <div class="j"><svg class="ico bad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/></svg><span><span class="a mono">ferrylog.example/fares</span><span class="w bad">Failed: timed out while loading</span></span><span style="display: flex; gap: 4px;"><button class="btn sm bo">Retry</button><button class="btn sm bg">Dismiss</button></span></div>
+        <div class="j"><span class="hol"></span><span><span class="a mono">ferrylog.example/routes</span><span class="w">Interrupted: Birdbrain closed before it finished</span></span><span style="display: flex; gap: 4px;"><button class="btn sm bo">Retry</button><button class="btn sm bg">Dismiss</button></span></div>
+        <div class="j"><span class="dot"></span><span><span class="a mono">ferrylog.example/admin</span><span class="w">Skipped: excluded by this Case's rules</span></span><button class="btn sm bg">Dismiss</button></div>
+        <div class="j"><span class="dot"></span><span><span class="a mono">ferrylog.example/news</span><span class="w">Cancelled</span></span><span style="display: flex; gap: 4px;"><button class="btn sm bo">Retry</button><button class="btn sm bg">Dismiss</button></span></div>
+      </div>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>4</b>The status control: running, ended with failures, all stored</figcaption>
+      <div style="display: flex; gap: 12px; align-items: center;"><span class="ctl"><svg class="ico spin" style="margin: 0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span class="mono">17</span></span><span class="ctl"><span class="ring" style="margin: 0;"></span><span class="mono">3</span></span><span class="ctl" aria-label="No jobs"><span class="dot" style="margin: 0;"></span></span></div>
+      <div class="toast"><span class="ring"></span><span style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Batch of 25 ended with 3 failures</span><span class="sec">22 stored in Ferry Line. The failures stay in Background Jobs until you retry or dismiss them.</span></span><button class="btn bo">Show</button></div>
+      <span class="sec">Said once, as the Batch ends. The ring and count stay on the control until the popover is opened.</span>
+    </figure>
+    <figure class="fig" style="width: 440px;">
+      <figcaption class="cap"><b>5</b>Reason wording, by state</figcaption>
+      <div class="card" style="padding: 12px 14px; display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 5px 12px; font-size: 11px; line-height: 15px;">
+        <span class="sec">Queued</span><span>Waiting · 9th in line / Waiting for ferrylog.example</span>
+        <span class="sec">Held</span><span>Held since Birdbrain last closed / Held after a restore</span>
+        <span class="sec">Running</span><span>Loading · Scrolling · Saving. Settling joins Loading; artifacts, Transaction Record, PDF and storing join Saving</span>
+        <span class="sec">Stored</span><span>Stored / Stored with a warning: ‹the warning›</span>
+        <span class="sec">Skipped</span><span>Excluded by this Case's rules / Refused address / Its link source changed</span>
+        <span class="sec">Failed</span><span>Timed out while ‹phase› / Could not render / Could not store / Its link source could not be checked</span>
+        <span class="sec">Interrupted</span><span>Birdbrain closed before it finished</span>
+        <span class="sec">Cancelled</span><span>Cancelled / Cancel refused: already saving</span>
+      </div>
+    </figure>
+    <section style="flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+      <span class="eyebrow">Proposed answers</span>
+      <p class="qa"><b>Open questions.</b> Show the parsed list: yes. Keep the Batch visible with cancel and retry: yes. Where: B.</p>
+      <p class="qa"><b>1. Every Batch.</b> Yes, a single Recapture included; it reads "Recapture".</p>
+      <p class="qa"><b>2. Busy site.</b> "Waiting for ferrylog.example · 6 ahead on this site", against "Waiting · 9th in line".</p>
+      <p class="qa"><b>3. Phases.</b> Three: Loading, Scrolling, Saving.</p>
+      <p class="qa"><b>4. Three places.</b> The popover holds jobs; the capture log holds events; Capture Health holds Captures. Each links to the next, none repeats a row.</p>
+      <p class="qa"><b>5. Persona picker.</b> Below the count, above the buttons, frame 1. <b>6. At 440.</b> The box, the count line, the Persona row and the buttons.</p>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":2060}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

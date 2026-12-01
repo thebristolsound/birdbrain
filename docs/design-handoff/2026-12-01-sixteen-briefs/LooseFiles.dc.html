@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loose files</title>
+<script src="../2026-11-01-launched-browser-revision/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../2026-11-01-launched-browser-revision/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/fonts-slim.css">
+<style>
+body{margin:0;background:#fbfbfc}
+a{color:#4346d1}a:hover{color:#3a3dc0}
+.bb{box-sizing:border-box;--canvas:#fbfbfc;--surface:#f1f1f4;--card:#ffffff;--elev:#ffffff;--t1:#09090b;--t2:#303036;--t3:#52525b;--t4:#63636c;--acc:#4346d1;--acc-sub:rgba(79,82,224,0.09);--acc-fill:#4f52e0;--bd:#d6d6dc;--bd2:#bdbdc6;--ctl:#7a7a84;--hov:rgba(24,24,40,0.06);--ok-s:rgba(16,185,129,0.10);--ok:#046c4e;--bad:#b91c1c;--mark:#b06d00;--sh-card:0 1px 2px rgba(24,24,40,0.06);--sh-ov:0 16px 32px -8px rgba(24,24,40,0.16),0 4px 10px -4px rgba(24,24,40,0.08);--sh-menu:0 12px 24px -6px rgba(24,24,40,0.14),0 4px 8px -4px rgba(24,24,40,0.10);color-scheme:light;font-family:'Inter Variable','Inter',ui-sans-serif,system-ui,sans-serif;font-size:12px;line-height:16px;color:var(--t2);background:var(--canvas)}
+.bb.dark{--canvas:#0b0b0d;--surface:#111114;--card:#17171b;--elev:#202025;--t1:#fafafa;--t2:#d4d4d8;--t3:#a8a8b2;--t4:#9798a2;--acc:#9497ff;--acc-sub:rgba(120,124,255,0.14);--acc-fill:#5457e6;--bd:#2a2a30;--bd2:#3a3a41;--hov:rgba(255,255,255,0.06);--ok:#4ec38e;--bad:#f47a7a;--mark:#e5a84b;--sh-card:none;--sh-ov:0 16px 32px -8px rgba(0,0,0,0.6);--sh-menu:0 12px 24px -6px rgba(0,0,0,0.6);color-scheme:dark}
+.bb *{box-sizing:border-box}
+.mono{font-family:'JetBrains Mono Variable','JetBrains Mono',monospace}
+.eyebrow{font-size:10px;line-height:1;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--t4)}
+.sec{font-size:11px;color:var(--t3)}
+.cap{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;font-weight:600;color:var(--t3);margin:0}
+.cap b{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:2px;background:var(--surface);border:1px solid var(--bd);font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--t2)}
+.fig{margin:0;display:flex;flex-direction:column;gap:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 11px;border-radius:4px;border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;background:transparent;color:var(--t1)}
+.bp{background:var(--acc-fill);color:#fff}
+.bo{background:var(--card);border-color:var(--bd2);color:var(--t1)}
+.bg{color:var(--t2)}
+.dis{opacity:.45}
+.dlg{width:480px;background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);display:flex;flex-direction:column}
+.dh{padding:18px 20px 10px;display:flex;flex-direction:column;gap:3px}
+.dh h3{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--t1)}
+.ch{display:flex;flex-direction:column;gap:6px;padding:0 20px 12px}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--bd);border-radius:4px}
+.opt input{accent-color:var(--acc-fill);margin:2px 0 0}
+.opt.on{border-color:var(--acc);background:var(--acc-sub)}
+.opt.off{color:var(--t4)}
+.opt .n{color:var(--t1);font-weight:500}
+.opt.off .n{color:var(--t4)}
+.opt .d{display:block;font-size:11px;color:var(--t3)}
+.or{display:flex;align-items:center;gap:10px;padding:4px 20px 8px}
+.or::before,.or::after{content:'';flex:1;height:1px;background:var(--bd)}
+.fl{margin:0 20px 12px;border:1px dashed var(--bd2);border-radius:4px;overflow:hidden}
+.fl.on{border-style:solid;border-color:var(--acc)}
+.fh{display:flex;gap:10px;align-items:flex-start;padding:8px 10px}
+.fh input{accent-color:var(--acc-fill);margin:2px 0 0}
+.fr{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 10px 6px 30px;border-top:1px solid var(--bd);font-size:12px}
+.fr input{accent-color:var(--acc-fill);margin:0}
+.fr .ty{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--t4)}
+.df{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 20px;border-top:1px solid var(--bd)}
+.ring{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--mark);flex-shrink:0;margin-top:4px}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ctl);flex-shrink:0;margin-top:5px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:6px;box-shadow:var(--sh-card)}
+.toast{background:var(--elev);border:1px solid var(--bd2);border-radius:6px;box-shadow:var(--sh-ov);padding:10px 12px;display:flex;gap:10px;align-items:flex-start}
+.med{width:17px;height:17px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.med svg{width:10px;height:10px}
+.m-ok{background:var(--ok-s);color:var(--ok)}
+.m-bad{background:rgba(239,68,68,0.10);color:var(--bad)}
+.ico{width:12px;height:12px;flex-shrink:0}
+.tbl{display:grid;grid-template-columns:110px minmax(0,1fr);gap:0;font-size:11px;line-height:15px}
+.tbl span{padding:7px 12px;border-top:1px solid var(--bd)}
+.tbl span:nth-child(odd){color:var(--t3)}
+.tbl span:nth-child(even){color:var(--t1)}
+.prop{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;border:1px dashed var(--bd2);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--t3)}
+.qa{font-size:12px;line-height:17px;color:var(--t2);margin:0}
+.qa b{color:var(--t1);font-weight:600}
+</style>
+</helmet>
+<div class="bb {{theme}}" style="width: 1600px; height: 1900px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
+    <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
+      <span class="eyebrow">15 · #830 · first the maintainer answers question 1 of the plan</span>
+      <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Loose files</h1>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">The export dialog with and without a fourth choice, so the question can be answered from the frames. The proposal keeps Files apart from the three packages: below a rule, dashed, and named for what it is not.</p>
+    </div>
+    <span style="display: flex; align-items: center; gap: 8px; color: var(--t3);"><span class="prop">Proposal</span>Files is not ruled</span>
+  </header>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>0</b>Without the fourth choice: the dialog as built</figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Export</h3><span class="sec">Capture · ferrylog.example/crew</span></div>
+        <div class="ch">
+          <label class="opt on"><input type="radio" name="a0" checked="{{ yes }}"><span><span class="n">Evidence Package</span><span class="d">For handing over. A recipient can check its integrity.</span></span></label>
+          <label class="opt"><input type="radio" name="a0"><span><span class="n">Working Copy</span><span class="d">For your own use. No Certification, and a recipient cannot check it.</span></span></label>
+          <label class="opt"><input type="radio" name="a0"><span><span class="n">Case Archive</span><span class="d">The whole Case, to import into another installation.</span></span></label>
+        </div>
+        <div class="df"><span></span><span style="display: flex; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Export</button></span></div>
+      </div>
+      <span class="sec">The quick controls stay where they are today: the viewer's Download menu, the Selector CSV rows, Signals.</span>
+    </figure>
+
+    <figure class="fig">
+      <figcaption class="cap"><b>1</b>With Files: chosen, one Capture, all three outputs</figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Export</h3><span class="sec">Capture · ferrylog.example/crew</span></div>
+        <div class="ch">
+          <label class="opt"><input type="radio" name="a1"><span><span class="n">Evidence Package</span></span></label>
+          <label class="opt"><input type="radio" name="a1"><span><span class="n">Working Copy</span></span></label>
+          <label class="opt"><input type="radio" name="a1"><span><span class="n">Case Archive</span></span></label>
+        </div>
+        <div class="or sec">or</div>
+        <div class="fl on">
+          <label class="fh"><input type="radio" name="a1" checked="{{ yes }}"><span><span style="color: var(--t1); font-weight: 500;">Single files, not an Evidence Package</span><span class="sec" style="display: block;">No Manifest or Certification, and a recipient cannot check these files.</span></span></label>
+          <label class="fr"><input type="checkbox" checked="{{ yes }}"><span>Page archive</span><span class="ty">MHTML</span></label>
+          <label class="fr"><input type="checkbox" checked="{{ yes }}"><span>Screenshot</span><span class="ty">PNG</span></label>
+          <label class="fr"><input type="checkbox"><span>Capture summary</span><span class="ty">PDF</span></label>
+          <label class="fr"><input type="checkbox"><span>Page as printed</span><span class="ty">PDF</span></label>
+        </div>
+        <div class="df"><span class="sec">2 files, to a folder you choose</span><span style="display: flex; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Save 2 files</button></span></div>
+      </div>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>1b</b>No screenshot, and a legacy HTML Capture</figcaption>
+      <div class="card" style="overflow: hidden;">
+        <div class="fh" style="background: var(--surface);"><span class="eyebrow">No screenshot</span></div>
+        <div class="fr"><input type="checkbox" checked="{{ yes }}" aria-label="Page archive"><span>Page archive</span><span class="ty">MHTML</span></div>
+        <div class="fr" style="color: var(--t4);"><input type="checkbox" disabled="{{ yes }}" aria-label="Screenshot"><span>Screenshot · this Capture has none</span><span class="ty">PNG</span></div>
+        <div class="fr"><input type="checkbox" aria-label="Capture summary"><span>Capture summary</span><span class="ty">PDF</span></div>
+        <div class="fh" style="background: var(--surface); border-top: 1px solid var(--bd);"><span class="eyebrow">Legacy HTML Capture</span></div>
+        <div class="fr"><input type="checkbox" checked="{{ yes }}" aria-label="Page"><span>Page</span><span class="ty">HTML</span></div>
+        <div class="fr"><input type="checkbox" aria-label="Capture summary"><span>Capture summary</span><span class="ty">PDF</span></div>
+      </div>
+      <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;">
+        <span class="eyebrow">Three PDFs, three names</span>
+        <span><span style="color: var(--t1);">Capture summary</span> <span class="sec">for today's "PDF report": one page of a Capture's facts, rendered on demand.</span></span>
+        <span><span style="color: var(--t1);">Page as printed</span> <span class="sec">for a background Capture's stored page PDF.</span></span>
+        <span><span style="color: var(--t1);">Report</span> <span class="sec">stays the name of the document inside an Evidence Package.</span></span>
+      </div>
+    </figure>
+  </div>
+
+  <div style="display: flex; gap: 24px; align-items: flex-start;">
+    <figure class="fig">
+      <figcaption class="cap"><b>2</b>One Selector with matches · <b>4</b> a scope with nothing</figcaption>
+      <div class="dlg">
+        <div class="dh"><h3>Export</h3><span class="sec">Selector · quayside_dana · 48 matches in 11 Captures</span></div>
+        <div class="ch"><label class="opt"><input type="radio" name="a2"><span><span class="n">Evidence Package</span><span class="d">For handing over. A recipient can check its integrity.</span></span></label></div>
+        <div class="or sec">or</div>
+        <div class="fl on">
+          <label class="fh"><input type="radio" name="a2" checked="{{ yes }}"><span><span style="color: var(--t1); font-weight: 500;">Single files, not an Evidence Package</span></span></label>
+          <label class="fr"><input type="checkbox" checked="{{ yes }}"><span>Matches · 48 rows</span><span class="ty">CSV</span></label>
+        </div>
+        <div class="df"><span class="sec">1 file</span><span style="display: flex; gap: 8px;"><button class="btn bg">Cancel</button><button class="btn bp">Save 1 file</button></span></div>
+      </div>
+      <div class="dlg">
+        <div class="dh" style="padding-bottom: 6px;"><span class="sec">Selector · pier4_watch · no matches</span></div>
+        <div class="fl" style="opacity: 0.7;">
+          <label class="fh"><input type="radio" name="a3" disabled="{{ yes }}"><span><span style="color: var(--t4); font-weight: 500;">Single files, not an Evidence Package</span><span class="sec" style="display: block;">This Selector has no matches to save.</span></span></label>
+        </div>
+      </div>
+      <span class="sec">Held with its reason, as Case Archive is for a selection. Never silently absent.</span>
+    </figure>
+
+    <figure class="fig" style="width: 420px;">
+      <figcaption class="cap"><b>3</b>What Files lists, by scope</figcaption>
+      <div class="card tbl">
+        <span style="border-top: 0;">One Capture</span><span style="border-top: 0;">Page archive, Screenshot, Capture summary, Page as printed when stored</span>
+        <span>Several Captures</span><span>The same, one set per Capture, in a folder per Capture</span>
+        <span>One Selector</span><span>Matches (CSV)</span>
+        <span>One Tag</span><span>Tag as Markdown: its Captures, Notes and Quotes. Copy as markdown stays in the menu</span>
+        <span>One Note</span><span>Note as Markdown, with its links written out</span>
+        <span>Whole Case</span><span>All matches (CSV). Page files are a Working Copy's job</span>
+      </div>
+      <span class="sec">Listing the Capture summary, the CSV or Markdown under Files needs its own ruling: the #830 correction puts them outside the package.</span>
+    </figure>
+
+    <figure class="fig" style="flex: 1;">
+      <figcaption class="cap"><b>5</b>Several picked · <b>6</b> writing, written, cancelled, failed</figcaption>
+      <div class="toast"><svg class="ico" style="color: var(--acc); margin-top: 2px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span style="color: var(--t1); font-weight: 500;">Saving 6 files for 3 Captures...</span></div>
+      <div class="toast"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><span style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Saved 6 files</span><span class="sec">Not an Evidence Package: no Manifest or Certification.</span><span class="mono" style="font-size: 11px; color: var(--t4);">~/Documents/Ferry Line files/</span></span><button class="btn bo">Show in folder</button></div>
+      <div class="toast"><span class="dot" style="margin-top: 5px;"></span><span style="color: var(--t2);">Nothing saved. You closed the save box.</span></div>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 8v5M12 17h.01"/></svg></span><span style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Saved 4 of 6 files</span><span class="sec">The disk is full. The 2 screenshots were not saved.</span></span></div>
+      <figcaption class="cap" style="margin-top: 10px;"><b>7</b>Rows that go if Files exists, and where each Operator is sent</figcaption>
+      <div class="card tbl" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
+        <span style="border-top: 0;">Selector menu: Export matches to CSV</span><span style="border-top: 0;">Export..., Files preselected, Matches checked</span>
+        <span>Selector rail: Export CSV</span><span>The same</span>
+        <span>Signals: Export all matches (CSV)</span><span>Export... for the Case, Files preselected</span>
+        <span>Viewer: Download menu</span><span>Stays. One click for the Capture on screen</span>
+      </div>
+    </figure>
+  </div>
+
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 24px; padding: 20px; background: var(--surface); border: 1px solid var(--bd); border-radius: 6px;">
+    <span class="eyebrow" style="grid-column: 1 / -1;">Proposed answers</span>
+    <p class="qa"><b>1. Files against Working Copy.</b> Below an "or" rule, in a dashed box, and its name states what it is not: "Single files, not an Evidence Package". Working Copy stays a package choice. That also answers the rejected-unsigned-file ruling: nothing in Files looks like a package.</p>
+    <p class="qa"><b>2. What replaces Customise contents.</b> A checklist of outputs with their file types. Purpose, authority and the trusted-time notice do not show.</p>
+    <p class="qa"><b>3. Several files.</b> One press, one folder the Operator chooses; several Captures get a folder each.</p>
+    <p class="qa"><b>4. One-click screenshot.</b> The viewer's Download menu stays, whatever the answer.</p>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":1900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };
+  }
+}
+</script>
+</body>
+</html>

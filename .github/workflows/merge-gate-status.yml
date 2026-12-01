@@ -10,7 +10,8 @@ name: Merge gate status
 # token that can write the status. The job reads the PR through the API only: it never checks
 # out the PR's tree, holds no stored secret, and passes no PR text to a script.
 #
-# - pull_request_target: the PR, its labels or its description changed.
+# - pull_request_target: the PR, its labels or its description changed. A close counts, because the
+#   closed PR may be all that held another open PR on the same commit.
 # - status: the machine account posted a `review/fleet` or `agent/pre-pass` verdict.
 # - workflow_run: the maintainer reviewed (review-signal.yml).
 # - workflow_dispatch: merge-on-label.yml after it posts a stamp, whose own label event may have
@@ -19,7 +20,7 @@ name: Merge gate status
 
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, edited]
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, edited, closed]
   status:
   workflow_run:
     workflows: [Review signal]

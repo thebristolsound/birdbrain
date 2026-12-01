@@ -30,7 +30,7 @@ is now `pending` with its reason until the pull request may merge. Four rules ho
 - The gate posts `pending` before it reads anything, so a run that cannot finish leaves no
   earlier `success` standing.
 - A status belongs to a commit, so it is `success` only when every open pull request with that
-  head may merge.
+  head may merge. Closing one judges the commit again for the others.
 - A `merge-gate` status counts only from `github-actions[bot]`. The ruleset takes the check from
   that app, and `merge.sh` and `pregate.sh` make the same test, because `--admin` skips the ruleset.
 - A `review/fleet` or `agent/pre-pass` status starts the gate. The stamps of decision 1 start it

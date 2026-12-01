@@ -111,6 +111,15 @@ describe('gate.mjs --status', () => {
     expect(posts[1].description).toMatch(/^Blocked: #2: /)
   })
 
+  it('releases the remaining PR when the blocked one on its commit closes', () => {
+    const labels = [{ name: 'evidence-affecting' }]
+    const r = routes(pr(1), pr(2, { labels }))
+    r[`repos/${REPO}/pulls/2`] = [pr(2, { labels, state: 'closed' })]
+    const { status, stderr, posts } = run(r, SHA, '2')
+    expect(status, stderr).toBe(0)
+    expect(states(posts)).toEqual(['pending', 'success'])
+  })
+
   it('finds the PR from the commit when the event names none', () => {
     expect(states(run(routes(pr(1)), SHA).posts)).toEqual(['pending', 'success'])
   })
@@ -168,6 +177,13 @@ describe('the workflows that post the merge-gate status', () => {
     expect(text.match(/uses: actions\/checkout/g)).toHaveLength(1)
     expect(text).toContain('ref: ${{ github.event.repository.default_branch }}')
     expect(text).not.toContain('secrets.')
+  })
+
+  it('judges the commit again when a PR on it closes', () => {
+    const trigger = /pull_request_target:\n {4}types: \[(.*)\]/.exec(
+      workflow('merge-gate-status.yml')
+    )
+    expect(trigger?.[1].split(', ')).toContain('closed')
   })
 
   it('names no job merge-gate, which would be a second required result', () => {

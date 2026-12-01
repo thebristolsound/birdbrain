@@ -18,8 +18,8 @@
 # job (ADR-0041): its rule fails every agent PR until that verdict is success, so
 # counting it would hold the verdict behind itself. The probe job of
 # test-reliability.yml is advisory: the pre-pass reads its report, and the test
-# pass runs the probe itself when the job did not succeed. Both are listed under
-# ignored.
+# pass runs the probe itself when the job did not succeed. Both jobs are listed
+# under ignored. The merge-gate status, whoever posted it, is in no list.
 #
 # When CI (ci.yml) has no run that GitHub lists for this PR at this head against
 # its current base, `pending` holds one entry saying so, and --wait keeps waiting on
@@ -86,7 +86,7 @@ read_checks() {
           elif .app == "github-actions" and (.id as $id | $jobs | index($id)) then null
           else "not a job of the latest workflow runs for this PR" end)))
       as $runs
-    | ($st | del(.["agent/pre-pass"]) | to_entries) as $st
+    | ($st | del(.["agent/pre-pass"], .["merge-gate"]) | to_entries) as $st
     | [$runs[] | select(.why == null) | {name, state: (if .status != "completed" then "pending"
           elif (.conclusion as $c | bad | index($c)) then "failing"
           elif .conclusion == "skipped" then "skipped" else "passed" end)}]

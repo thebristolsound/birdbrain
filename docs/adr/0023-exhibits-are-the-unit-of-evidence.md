@@ -1,5 +1,11 @@
 # Exhibits are the unit of evidence, and Captures are one kind of Exhibit
 
+**Amended 2026-11-30 by
+[ADR-0063](0063-a-media-retrieval-is-an-exhibit-and-may-use-an-external-downloader.md):** the
+kinds gain `video` and `audio`, and the origins gain `media-session` and `media-downloader`,
+for a Media Retrieval. The `exhibit` entry gains a retrieval block, which the verifier learns in
+a release before any build writes it. Nothing of this is built yet.
+
 **Status:** Accepted
 
 **Date:** 2026-08-30

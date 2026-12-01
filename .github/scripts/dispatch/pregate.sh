@@ -430,12 +430,13 @@ fi
 
 # The required checks merge.sh would refuse commit $1 on, as it reads them: a
 # required check with no check run or status of its name, or any of them not
-# green, whoever posted it. Deciding section 2a over one runs a cycle that
+# green, whoever posted it, except that a merge-gate status counts only from the
+# workflow token, as the ruleset requires. Deciding section 2a over one runs a cycle that
 # refuses on every fire, and a branch workflow can create a failing check run
 # under any name, so this step holds 2a instead; a hold costs nothing. Empty
 # when the rules or the checks cannot be read, which reads as "run".
 merge_refusal() {
-  local runs st
+  local runs st gate
   [ -n "$required" ] || return 0
   # The $c is jq's.
   # shellcheck disable=SC2016
@@ -443,10 +444,15 @@ merge_refusal() {
       | {name, green: (.status == "completed" and (.conclusion as $c
           | ["success", "skipped", "neutral"] | index($c)) != null)}]')" \
     && st="$(gh api "repos/$R/commits/$1/status?per_page=100" \
-      --jq '[.statuses[] | {name: .context, green: (.state == "success")}]')" \
+      --jq '[.statuses[] | select(.context != "merge-gate")
+        | {name: .context, green: (.state == "success")}]')" \
+    && gate="$(list "repos/$R/commits/$1/statuses?per_page=100" \
+      | jq -c '[.[] | select(.context == "merge-gate" and .creator.login == "github-actions[bot]")
+        | {name: .context, green: (.state == "success")}][:1]')" \
     || return 0
-  jq -n -r --argjson req "$required" --argjson runs "$runs" --argjson st "$st" '
-    ($runs + $st) as $all
+  jq -n -r --argjson req "$required" --argjson runs "$runs" --argjson st "$st" \
+    --argjson gate "$gate" '
+    ($runs + $st + $gate) as $all
     | [$req[] as $n | [$all[] | select(.name == $n)] as $m
         | if ($m | length) == 0 then "\($n) (missing)" else ($m[] | select(.green | not) | $n) end]
     | unique | join(", ")'
@@ -599,17 +605,22 @@ for n in $(jq -r '.[]' <<<"$prs"); do
       echo "PR #$n carries evidence-affecting from outside the trust list; section 2a does not merge it" >> "$summary"
     else
       refused="$(merge_refusal "$sha")"
-      if [ "$refused" = merge-gate ]; then
+      if [ "$refused" = merge-gate ] || [ "$refused" = 'merge-gate (missing)' ]; then
         # The verdict that made this PR mergeable is a commit status, which reruns nothing, so
-        # merge-gate still holds its pre-verdict result (ADR-0041). Re-run its last attempt and
-        # leave the merge to the next fire, which reads the fresh result.
+        # merge-gate may still hold its pre-verdict result (ADR-0041). Re-run its red run, or have
+        # the status judged again when no run is red, and leave the merge to the next fire,
+        # which reads the fresh result.
         gate_run="$(gh api "repos/$R/commits/$sha/check-runs?per_page=100" \
-          --jq '[.check_runs[] | select(.name == "merge-gate") | .details_url][0] // ""' \
+          --jq '[.check_runs[] | select(.name == "merge-gate" and .status == "completed" and .conclusion != "success")
+            | .details_url][0] // ""' \
           | sed -n 's|.*/actions/runs/\([0-9]*\).*|\1|p')"
         if [ -n "$gate_run" ] && gh api -X POST "repos/$R/actions/runs/$gate_run/rerun" >/dev/null; then
           echo "PR #$n is approved, ready and non-evidence; merge-gate was stale, so its run $gate_run was re-run for the next fire" >> "$summary"
+        elif [ -z "$gate_run" ] && gh api -X POST "repos/$R/actions/workflows/merge-gate-status.yml/dispatches" \
+          -f ref=main -f "inputs[sha]=$sha" >/dev/null; then
+          echo "PR #$n is approved, ready and non-evidence; merge-gate was not green, so it is judged again for the next fire" >> "$summary"
         else
-          echo "PR #$n is approved, ready and non-evidence, but merge-gate is not green and could not be re-run" >> "$summary"
+          echo "PR #$n is approved, ready and non-evidence, but merge-gate is not green and could not be judged again" >> "$summary"
         fi
       elif [ -n "$refused" ]; then
         echo "PR #$n is approved, ready and non-evidence, but merge.sh would refuse it: required check(s) $refused not green at its head" >> "$summary"

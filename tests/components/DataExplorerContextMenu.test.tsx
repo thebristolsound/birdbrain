@@ -270,7 +270,7 @@ describe('Data screen context menus (#1151)', () => {
     await waitFor(() => expect(notifySuccess).toHaveBeenCalledWith('Copied relative path'))
     expect(notifyWarn).not.toHaveBeenCalled()
 
-    // The pane header verifies every Exhibit under the node.
+    // The pane header verifies every Exhibit the table lists.
     fireEvent.click(screen.getByTestId('node-verify'))
     await waitFor(() => expect(verify).toHaveBeenCalledWith('case1', 'cap-legacy'))
   })
@@ -297,6 +297,32 @@ describe('Data screen context menus (#1151)', () => {
     // Shift+click on a twist is the inline route for Expand below.
     fireEvent.click(rail.getByLabelText('Expand Captures'), { shiftKey: true })
     expect(rail.getByTestId('data-tree-node-derived:thumb-a')).toBeTruthy()
+  })
+
+  it('node Verify covers only the Exhibits a search leaves under the node', async () => {
+    renderExplorer()
+    const rail = await tree()
+    fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'Exhibit 2' } })
+    await waitFor(() => expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull())
+
+    const menu = await openMenu(rail.getByTestId('data-tree-node-kind:capture'))
+    fireEvent.click(item(menu, 'node-verify'))
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(1))
+    expect(verify.mock.calls.map((c) => c[1])).toEqual(['cap-legacy'])
+  })
+
+  it('drops node Verify while a search leaves no Exhibit under the node', async () => {
+    renderExplorer()
+    const rail = await tree()
+    fireEvent.change(screen.getByTestId('data-search'), { target: { value: 'no-such-row' } })
+    await waitFor(() => expect(screen.queryByTestId('artifact-row-cap-a')).toBeNull())
+
+    const menu = await openMenu(rail.getByTestId('data-tree-node-kind:capture'))
+    expect(within(menu).queryByText('Verify')).toBeNull()
+    expect(item(menu, 'node-expand-below')).toBeTruthy()
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    // Integrity Exceptions has no subtree, so nothing is left to offer.
+    await expectNoMenu(rail.getByTestId('data-tree-node-integrity-exceptions'))
   })
 
   it('node Verify on Integrity Exceptions covers the exceptions shown this session', async () => {

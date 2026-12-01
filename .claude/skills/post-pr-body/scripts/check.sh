@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # PR body check. Two modes:
-#   check.sh [--any-author] [--screenshots] <body-file>   lint the file and exit 0/1
+#   check.sh [--any-author] [--posted] <body-file>   lint the file and exit 0/1
 #   check.sh                              PreToolUse hook: read the tool call on stdin, act on PR create/edit
 # --any-author accepts a body without the attribution line (a human-written PR); merge.sh uses it.
+# --posted accepts only GitHub attachment links as screenshots; both merge paths use it.
 # Hook exit codes: 0 allows the command, 2 blocks it and feeds stderr back to the agent.
 set -u
 
@@ -46,11 +47,11 @@ lint() {
 if [ $# -ge 1 ]; then
   while [ $# -gt 0 ]; do
     case "$1" in
-      --any-author|--screenshots) lint_flags="$lint_flags $1"; shift ;;
+      --any-author|--posted) lint_flags="$lint_flags $1"; shift ;;
       *) break ;;
     esac
   done
-  [ $# -ge 1 ] || { echo "usage: check.sh [--any-author] [--screenshots] <body-file>" >&2; exit 2; }
+  [ $# -ge 1 ] || { echo "usage: check.sh [--any-author] [--posted] <body-file>" >&2; exit 2; }
   lint "$1"
   exit $?
 fi
@@ -75,9 +76,6 @@ cmd="$(printf '%s' "$cmd" | base64 -d)"
 # through.
 case " $bound " in *" $agent "*) ;; *) [ "${BIRDBRAIN_DISPATCH:-}" = 1 ] || exit 0 ;; esac
 
-# New agent body writes declare their visual effect. Legacy merge checks keep their contract.
-lint_flags="--screenshots"
-
 has() { printf '%s' "$cmd" | grep -Eq "$1"; }
 
 # Which write is this: pr create, pr edit, or a REST call on a pulls endpoint. A REST call is a
@@ -95,14 +93,17 @@ elif has '(^|[;&|(]|[[:space:]])a?gh[[:space:]]+api[[:space:]].*/pulls(/[0-9]+)?
 fi
 [ -n "$mode" ] || exit 0
 
+# A shell separator at the end of a path is not part of it, so `--body-file x.md; echo` names x.md.
+# The rest of the word stays, quotes, backslashes and substitutions included: the hook then finds no
+# such file and blocks the command.
 if [ "$mode" = "api" ]; then
   # A body given as a field cannot be linted. The payload goes in a JSON file via --input.
   if has '(^|[[:space:]])(-f|-F|--field|--raw-field)([[:space:]]+|=)["'"'"']?body(\[|=)'; then
     echo "post-pr-body: pass the PR body as JSON via --input <file> (a \"body\" field on the command line cannot be linted first)." >&2
     exit 2
   fi
-  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
-    | sed -E 's/^[[:space:]]*--input([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])--input([[:space:]]+|=)(("[^"]+"|'"'"'[^'"'"']+'"'"')[^[:space:]]*|[^[:space:]]+)' \
+    | sed -E 's/^[[:space:]]*--input([[:space:]]+|=)//; s/^("[^"]*"|'"'"'[^'"'"']*'"'"')[;&|)]+"?$/\1/; s/^([^"'"'"'\\]*[^"'"'"'\\;&|)])([;&|)]+|[;&|)]*\)")$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   # A write with no payload file (a PATCH of labels or state) carries no body.
   [ -n "$files" ] || exit 0
 else
@@ -110,8 +111,8 @@ else
     echo "post-pr-body: write the body to a file and pass --body-file <file>. An inline --body cannot be linted before it lands." >&2
     exit 2
   fi
-  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=)("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]]+)' \
-    | sed -E 's/^[[:space:]]*(-F|--body-file)([[:space:]]+|=)//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
+  files="$(printf '%s' "$cmd" | grep -oE '(^|[[:space:]])(-F|--body-file)([[:space:]]+|=)(("[^"]+"|'"'"'[^'"'"']+'"'"')[^[:space:]]*|[^[:space:]]+)' \
+    | sed -E 's/^[[:space:]]*(-F|--body-file)([[:space:]]+|=)//; s/^("[^"]*"|'"'"'[^'"'"']*'"'"')[;&|)]+"?$/\1/; s/^([^"'"'"'\\]*[^"'"'"'\\;&|)])([;&|)]+|[;&|)]*\)")$/\1/; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
   if [ "$mode" = "create" ] && [ -z "$files" ]; then
     # Without --body-file, gh fills the body from commits (--fill), a template, an editor, or the
     # browser; none of those can be linted first.

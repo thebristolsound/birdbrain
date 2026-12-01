@@ -96,6 +96,12 @@ coverage/
 !.claude/skills/jev-severity/
 # Launches and drives the app headless under Xvfb; /run and agents checking UI changes load it.
 !.claude/skills/run-birdbrain/
+# Takes one change to a pull request that is ready to merge, while the maintainer is away.
+!.claude/skills/ship-unit/
+# Drafts the weekly fixes for recurring friction notes; a scheduled task runs it.
+!.claude/skills/curate-friction/
+# The after-the-fact review of merges the fleet did not finish, and its debt list.
+!.claude/skills/catch-up-review/
 # The SessionStart hook that settings.json runs.
 !.claude/hooks/
 .codex
@@ -129,6 +135,8 @@ docs/reference/
 
 # Vale: third-party style package, fetched with `vale sync`
 .vale/styles/Google/
+# The folder scripts/install-tools.sh copies that package into before renaming it into place
+.vale/styles/.Google.tmp.*/
 
 # Claude Code usage insights reports
 report-*.html
@@ -149,3 +157,13 @@ report-*.html
 # The test reliability probe's journal of files it has edited, and its Vitest reports
 # (scripts/test-reliability/cli.mjs)
 /.cache/test-reliability/
+
+# Stryker's incremental results and reports, and its sandbox copies of the tree
+# (stryker.config.mjs)
+/.cache/stryker/
+/.cache/stryker-tmp/
+
+# The dispatch cycle's scratch directory (.github/scripts/dispatch/run.sh). The local host
+# (scripts/dispatch-workflow/phase.sh) moves it into its run directory at the end, and a run
+# that was killed can leave it behind.
+.dispatch/

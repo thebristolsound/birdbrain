@@ -1,4 +1,5 @@
 import type { KnownEgress, LaunchedBrowserStatus, LaunchedBrowserStep } from '@shared/types'
+import { refusalCode } from '@shared/ipc'
 
 // What the start dialog (S2) says about a launch: the refusals drawn as states 1 to 4 (`1j`),
 // and the checklist while the browser starts (`1e`). Where main's message names what a browser
@@ -8,7 +9,7 @@ export interface LaunchRefusal {
   // The canvas's state number, for the four refusals it draws.
   state?: 1 | 2 | 3 | 4
   title: string
-  detail: string
+  detail?: string
 }
 
 const EGRESS_KINDS: Readonly<Record<KnownEgress['kind'], string>> = {
@@ -33,7 +34,18 @@ export const NO_BROWSER_REFUSAL: LaunchRefusal = {
   detail: 'Choose one in Settings → Capture.'
 }
 
-const ONE_AT_A_TIME = 'Only one can be open at a time.'
+// Opened with no Case on screen, on an installation that holds none.
+export const NO_CASE_REFUSAL: LaunchRefusal = {
+  title: 'No Case to capture into',
+  detail: 'Create a Case first.'
+}
+
+// Opened with no Case on screen, and the list of Cases could not be read. That is not an
+// installation with no Case, so it does not say to create one.
+export const CASES_UNREAD_REFUSAL: LaunchRefusal = {
+  title: 'The Cases could not be read',
+  detail: 'Close this dialog and open it again.'
+}
 
 const BUSY_TITLES: Readonly<Record<'starting' | 'open' | 'closing', string>> = {
   starting: 'A launched browser is starting',
@@ -45,7 +57,7 @@ const BUSY_TITLES: Readonly<Record<'starting' | 'open' | 'closing', string>> = {
 // launch joins it.
 export function busyRefusal(status: LaunchedBrowserStatus | undefined): LaunchRefusal | null {
   if (!status || status.state === 'none' || status.state === 'closed') return null
-  return { state: 4, title: BUSY_TITLES[status.state], detail: ONE_AT_A_TIME }
+  return { state: 4, title: BUSY_TITLES[status.state] }
 }
 
 // Before a launch, on a platform where main offers none. Main's message says why.
@@ -58,12 +70,7 @@ export function unavailableRefusal(
 
 export const UNREADABLE_EGRESS_REFUSAL: LaunchRefusal = {
   title: 'Birdbrain could not read the Egress setting',
-  detail: 'The browser was not started. Choose an Egress in Settings → Operator.'
-}
-
-function codeOf(error: unknown): string | undefined {
-  const code = (error as { code?: unknown } | null)?.code
-  return typeof code === 'string' ? code : undefined
+  detail: 'Choose an Egress in Settings → Network.'
 }
 
 function messageOf(error: unknown): string {
@@ -74,7 +81,7 @@ function messageOf(error: unknown): string {
 // A launch that main refused or that failed, as a card.
 export function refusalFor(error: unknown, label: string, egress: KnownEgress): LaunchRefusal {
   const message = messageOf(error)
-  switch (codeOf(error)) {
+  switch (refusalCode(error, 'launchedBrowser:launch')) {
     case 'BROWSER_NOT_FOUND':
       return { ...NO_BROWSER_REFUSAL, detail: message }
     case 'BROWSER_UNRECOGNIZED':
@@ -94,7 +101,7 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
         detail: `${message} Check the proxy in Settings → Operator.`
       }
     case 'BROWSER_ALREADY_RUNNING':
-      return { state: 4, title: BUSY_TITLES.open, detail: ONE_AT_A_TIME }
+      return { state: 4, title: BUSY_TITLES.open }
     case 'EGRESS_WEBRTC_CANDIDATE':
     case 'EGRESS_WEBRTC_UNCHECKED':
     case 'EGRESS_BYPASS':

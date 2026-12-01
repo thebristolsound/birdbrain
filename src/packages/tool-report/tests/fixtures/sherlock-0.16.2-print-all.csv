@@ -1,0 +1,6 @@
+username,name,url_main,url_user,exists,http_status,response_time_s
+fixture_handle_01,ExampleForum,https://forum.example/,https://forum.example/members/fixture_handle_01,Claimed,200,0.008060890948399901
+fixture_handle_01,ExamplePhotos,https://photos.example/,https://photos.example/u/fixture_handle_01,Claimed,200,0.008234241977334023
+fixture_handle_01,ExampleCode,https://code.example/,https://code.example/fixture_handle_01,Claimed,200,0.011559654958546162
+fixture_handle_01,ExampleNotes,https://notes.example/,https://notes.example/@fixture_handle_01,Available,404,0.009428533958271146
+fixture_handle_01,ExampleVideo,https://video.example/,https://video.example/channel/fixture_handle_01,Available,404,0.00757136894389987

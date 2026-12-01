@@ -59,7 +59,7 @@ The WARC holding the HTTP requests and responses of the observed navigation that
 _Avoid_: network log, HAR, archive, WARC file (as the general term).
 
 **Capture Server**:
-The Hono HTTP server in the main process (port 19845) that the Chrome extension posts captures to. The extension's only way into the ingest path of the Capture Lifecycle; a background Recapture reaches that path without the server. Transport only: a route parses the request, hands it to the Capture Lifecycle, and maps the outcome to a status code. It holds no admission policy.
+The Hono HTTP server in the main process (port 19845) that the Chrome extension posts captures to. The extension's only way into the Capture Lifecycle; a Background Job and a clicked Capture in a launched browser reach its admission without the server. Transport only: a route parses the request, hands it to the Capture Lifecycle, and maps the outcome to a status code. It holds no admission policy.
 _Avoid_: ingest server, capture API.
 
 **Active Case**:
@@ -75,7 +75,7 @@ _Planned._ The browsing a Capture Session may record and capture in: every tab a
 _Avoid_: designated window, capture window, scope (unqualified).
 
 **Capture Lifecycle**:
-Operations that mutate an MHTML Capture beyond its database row: admission of a request from any extension route (operator gate, Active Case resolution, exclusion, the manual dedup window, the screenshot cap, the session count, the activity events) and of a clicked Capture from a browser Birdbrain launched (the same operator gate, case and exclusion check, with the exclusion policy applied to both the committed URL and the address at the cut, and no manual dedup window), ingestion (parse, hash, store, schedule selector matching), duplication, deletion (manifest entry + DB row + on-disk files, one at a time or as a batch), verification, and case-wide re-extraction. The forensic-bearing path. Legacy HTML Captures (pre-migration v11) appear in deletion and verification but have no manifest entry and no ingest path; new Captures are MHTML-only.
+Operations that mutate an MHTML Capture beyond its database row: admission of a request from any extension route (operator gate, Active Case resolution, exclusion, the manual dedup window, the screenshot cap, the session count, the activity events) and of a clicked Capture from a browser Birdbrain launched (the same operator gate, case and exclusion check, with the exclusion policy applied to both the committed URL and the address at the cut, and no manual dedup window) and of a Background Job (the Case, which must exist when the job is queued and must not be archived, and the exclusion policy, asked as the job is queued, again as it starts, and on the address its render ended on; the queue applies the operator gate when a job is queued, resumed or retried, and the ingest applies it before anything is signed; no manual dedup window), ingestion (parse, hash, store, schedule selector matching), duplication, deletion (manifest entry + DB row + on-disk files, one at a time or as a batch), verification, and case-wide re-extraction. The forensic-bearing path. Legacy HTML Captures (pre-migration v11) appear in deletion and verification but have no manifest entry and no ingest path; new Captures are MHTML-only.
 _Avoid_: capture service, capture manager.
 
 **Capture Method**:
@@ -159,6 +159,14 @@ _Avoid_: audit log, journal, ledger.
 **Manifest Entry**:
 One signed line of the Manifest, of type `capture`, `deletion`, `timestamp`, `export`, `archive-export`, `import`, `exhibit`, `derivation`, `renumber`, `member-add`, `member-revoke`, `merge`, or `exclude`.
 _Avoid_: manifest record, log line.
+
+**Chain Id**:
+The id an Exhibit's own Manifest Entry names it by. It differs from the Exhibit's id only when a Case Archive import renamed the Exhibit to avoid an id collision.
+_Avoid_: signed name, original id.
+
+**Confirmed Chain Id**:
+A Chain Id the id map an `import` entry anchors vouches for. A Chain Id worked out only from an Exhibit's place in the chain and its bytes is inferred: it may be right, but nothing signed confirms it.
+_Avoid_: resolved id, guessed id.
 
 **Shared Case**:
 A Case held by more than one installation: one Manifest per member, plus `merge` entries naming other members' heads. Verification proves each member's chain under that member's key, that every `merge` names chain states that exist, and that every citation resolves to one Exhibit.
@@ -334,6 +342,10 @@ _Avoid_: export hash, bundle hash.
 Where each member of an Evidence Package sits and what it is named: the page archive, screenshot and Timestamp Token of a Capture, the file of any other Exhibit, each Derived File, and the fixed root documents. Held once and read by the writer, by Package Verification, and by the Verify Runbook, so no two of them can name the same member differently.
 _Avoid_: package structure, zip layout, file tree.
 
+**Package Contents**:
+The files one export encloses: for each Exhibit in its scope, the Exhibit's own files, its Derived Files and its Timestamp Token, each either enclosed or left out. Decided once for an export, so the report, the index, the Certification and the package cannot state different contents.
+_Avoid_: file list, package manifest, inventory (a Capture's Manifest Entry carries one).
+
 **Evidence Profile**:
 The versioned public specification of Birdbrain's evidence protocol - schemas, package layout, canonicalization, verification statuses, and migration rules. Not yet published; required before general forensic-assurance claims ([`ADR-0004`](docs/adr/0004-adopt-osint-assurance-baseline.md)).
 _Avoid_: evidence spec, format version.
@@ -352,6 +364,7 @@ _Avoid_: risky change, core change, forensic change.
 - A **Persona** is installation-wide like a **Tag**; an **Exhibit** records at most one, with the label it had at acquisition, and never in place of the **Operator**
 - A background **Recapture** may render through a **Persona**'s browser session and records that it did; an extension **Capture** can only declare which **Persona** the operator says was signed in
 - The **Capture Server** receives raw captures from the Chrome extension and hands them to the **Capture Lifecycle**
+- A **Background Job** enters its **Case** through **Capture Lifecycle** admission, which refuses an archived **Case** and an excluded address; the queue schedules and renders the job and keeps its own refusals (a missing operator name, an address that is not a URL, a link source that no longer holds, an address the local address policy refuses)
 - A **Capture Session** runs against exactly one **Active Case**; the extension attaches a **Tag** or **Note** only to the **Active Case**, capturing the page first when it has no **Capture** yet
 - Each **Manifest Entry** carries an **Entry Hash** over itself and its predecessor's, which is what makes the **Manifest** a chain
 - A **Capture**'s **Content Hash** may be attested by one **Timestamp Token** from a **TSA**, moving its **Trusted Time** from `pending` to `rfc3161`
@@ -382,6 +395,7 @@ _Avoid_: risky change, core change, forensic change.
 - A document **Subject** is bound to one **Exhibit**, or, after the investigation engine's first slice, to one message inside an `mbox` **Exhibit**
 - A path between **Subjects** counts only accepted **Joints**
 - The **Package Layout** names where every member of an **Evidence Package** sits; the writer, **Package Verification** and the **Verify Runbook** all read it from one place
+- The **Package Contents** say which files an export encloses and the **Package Layout** says where each sits; only the writer reads the **Package Contents**, because **Package Verification** and the **Verify Runbook** work out what a package must hold from the **Manifest**
 - An **Evidence Package** contains the **Manifest**, a **Certification**, a **Verify Runbook**, and the exported **Exhibits**; **Package Verification** establishes the chain from the **Manifest** and reconciles the unsigned index against it
 
 ## Example dialogue
@@ -425,7 +439,7 @@ _Avoid_: risky change, core change, forensic change.
 
 - "source" is used for four unrelated things: `CaptureSource` (`auto`/`manual`/`selector`/`recapture`), a Note's `sourceUrl`, the extraction pipeline's `extractionSource`, and the overview's Sources block. Say "capture trigger" for `CaptureSource` and reserve "source" for the origin a Capture came from.
 
-- "auto-capture" names four unrelated things: the top-bar switch that starts and stops a **Capture Session** (#813), the Signals card and the `autoCaptureMode` setting that edit a Case's URL exclusion policy (#744), the Capture Server capturing a page before the extension attaches a **Tag** or **Note** to it, and the withdrawn passive capture whose return ADR-0037 scopes to a launched browser (#600). Say "Capture Session" for the switch, "exclusion policy" for the card, and "capture-then-attach" for the server path; outside text marked _Planned_, "passive capture" and its vocabulary stay reserved to ADR-0013 and ADR-0037 until the restoration lands.
+- "auto-capture" names four unrelated things: the top-bar control that starts and stops a **Capture Session**, a switch until the capture control's menu took it over (#813), the Signals row and the `autoCaptureMode` setting that edit a Case's URL exclusion policy (#744), the Capture Server capturing a page before the extension attaches a **Tag** or **Note** to it, and the withdrawn passive capture whose return ADR-0037 scopes to a launched browser (#600). Say "Capture Session" for that control, "exclusion policy" for the row, and "capture-then-attach" for the server path; outside text marked _Planned_, "passive capture" and its vocabulary stay reserved to ADR-0013 and ADR-0037 until the restoration lands.
 
 - "exclusion" names three unrelated things: the URL exclusion policy that stops the extension capturing a page, a Shared Case `exclude` entry that keeps an Exhibit out of exports, and an Exhibit **Withheld from analysis**. Name which one; never write "excluded" for the third.
 

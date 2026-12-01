@@ -127,6 +127,30 @@ reports what is inside it, so a wrong part boundary or span is a wrong statement
 No entry or glob names the file, so without the row a later edit touching only it would match no
 entry.
 
+On 2026-11-16 `src/packages/capture-finish/**` was added to Acquisition at blocking tier, in the
+change that creates it. The package holds three steps that were written twice. For a
+`background` Capture, `transactionRecorder.ts` held the end phases of a Transaction Record with
+its inventory part and Bound TLS Details, `backgroundRenderer.ts` held the print to PDF with its
+two limits, and `recapture.ts` held the assembly of the inventory a `capture` entry signs. For a
+`launched` Capture, `launchedBrowser/captureTab.ts` held all three. Those four files keep their
+blocking rows. Without the row, the code that decides those signed parts would have left the
+list by moving.
+
+On 2026-11-16 `src/packages/evidence-package-contents/**` was added to Integrity core at blocking
+tier, in the change that creates it. The decision of which files an export encloses moved there
+out of the already-listed `src/main/services/export.ts`: which Timestamp Tokens, which
+non-Capture Exhibits and which Derived Files, and under which package path. A later change the
+same day moved the decision for a Capture's own files there too: the page archive, the
+screenshot, the Transaction Record and the PDF. No entry or glob named the new directory, so
+without the row an edit touching only it would match no entry.
+
+On 2026-11-28 `src/main/services/packageFile.ts` was added to Export, reporting, archive at
+blocking tier, in the change that creates it (#932). An export used to read each file it encloses
+whole, in the already-listed `src/main/services/export.ts` and `captureStore.ts`. That read now
+happens in the new file, which hashes the file in chunks and reads it again for the zip and the
+report's screenshot. No entry or glob names the file, so without the row an edit touching only it
+would match no entry.
+
 On 2026-11-09 the rows that stale-closed issues had left unwritten were added. The selection
 bar (`extension/src/selectionBar.ts`, ruling W25 on #967) and the two files of the capture
 interface suppression protocol (`captureSuppression.ts`, `captureHygiene.ts`) joined Acquisition
@@ -294,6 +318,7 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/main/services/consentBlocker.ts` | blocking | Suppresses consent overlays during recapture — alters acquired page content |
 | `src/packages/transaction-record/**` | blocking | Turns the browser's network events into the exchanges a Transaction Record holds and the inventory counts of what it lacks, and a main document's `securityDetails` into Bound TLS Details |
 | `src/main/services/transactionRecorder.ts` | blocking | Sets up each debugger session of a background render, decides which events and bodies reach the Transaction Record and under what budget, and whether the record is present or `failed` (#1929). Added 2026-10-26 |
+| `src/packages/capture-finish/**` | blocking | Finishes a `background` or `launched` Capture once its recording has stopped: writes the Transaction Record from what the recording collected and states its inventory part and Bound TLS Details or why they are absent, prints the PDF under its height and size limits, and assembles the inventory the `capture` entry signs. Each Capture Method supplies its own bounds, checks and signed facts. Added 2026-11-16 |
 | `src/main/services/testCertificateAllowance.ts` | blocking | Holds the test-only switch that makes a render accept one TLS leaf, which a packaged build ignores (#1929). Added 2026-10-26 |
 | `src/main/services/launchedBrowser/**` | blocking | Starts the browser the Operator browses in and drives it (#1831): which executable runs, with which switches and browser profile, which commands the engine may send it, and the Egress checks that refuse to start it or close it when its traffic could leave around the proxy. Since #1832 it also records each tab, removes credential values and request bodies, takes clicked Captures and picks the shortcut's tab. Added 2026-11-03, amended 2026-11-05 |
 | `src/renderer/components/launchedBrowser/CaptureControl.tsx` | blocking | Names the tab a clicked Capture in the launched browser takes and sends it, with the Operator's Scroll-to-load choice (#1832). Added 2026-11-05 |
@@ -314,6 +339,7 @@ independent of the Operator who holds it.
 | Path | Tier | Why |
 |---|---|---|
 | `src/main/services/manifest.ts` | blocking | Hash-chained, signed audit manifest append/verify. The chain detects edits made without the installation-local signing key; it is not an Operator-independent guarantee |
+| `src/shared/manifestEntryRules.ts` | blocking | The schema version a reader needs for each Manifest Entry type and for each field a later schema added. `appendManifestEntry` stamps it on the entry and `ManifestEntrySchema` refuses an entry stamped lower, so a wrong value writes entries that an older verifier reports as a broken chain, or that it cannot read at all. The chain result's capture fields take their names from it too. Moved out of `src/main/services/manifest.ts` and `src/shared/schemas.ts`. Added 2026-11-16 |
 | `src/main/services/signingKey.ts` | blocking | Manifest signing keypair generation/storage/signing — the key the chain's assurance is bounded by |
 | `src/main/services/timestamp.ts` | blocking | RFC 3161 `TimeStampReq` construction (message imprint = the capture's `contentHash`) and TSA round-trip. The token dates the content; it does not prove manifest-chain integrity |
 | `src/main/services/timestampWorker.ts` | blocking | Async timestamping worker writing manifest entries |
@@ -325,6 +351,7 @@ independent of the Operator who holds it.
 | `src/shared/verify/**` | blocking | Verification core: canonical JSON, chain, signature, RFC 3161 token, package verifier |
 | `src/verifier/**` | blocking | Standalone verifier CLI (fs+crypto-only constraint) |
 | `src/packages/evidence-package-layout/**` | blocking | The Package Layout: the exporter, Package Verification and `verify.sh` read every Evidence Package path from it, so changing a name changes where verification looks for that file in every package already exported. It also names the member and lineage chain files in a Case directory, which the manifest, the Shared Case sync modules and Case Archive export and import read. Added 2026-10-26 with #1904, which put the Transaction Record and PDF paths in it |
+| `src/packages/evidence-package-contents/**` | blocking | The Package Contents: decides which files an Evidence Package or a Working Copy encloses for its Timestamp Tokens, non-Capture Exhibits and Derived Files, and the package path of each. `report.html`, `evidence.json`, `certification.html` and the zip are all written from its result, so a wrong decision is a file a signed entry anchors and the package lacks, or a file the documents name and the zip does not hold. Added 2026-11-16, moved out of `src/main/services/export.ts` |
 | `src/main/index.ts` | blocking | Wires the evidence-viewer invariants: sandboxed `webPreferences` on its windows, and the guest hooks (`will-attach-webview`, the window-open and navigation handlers, the guest sessions' permission handlers and request filter) that apply the decisions `src/main/webviewPolicy.ts` takes; boots DB/capture server/installation id |
 | `src/main/webviewPolicy.ts` | blocking | Decides each `<webview>` guest's policy per partition: which URLs and request hosts the MHTML and legacy HTML evidence viewers may load, with scripts off, navigation blocked and no permission granted, and which the Wayback replay pane may. Split out of the included `src/main/index.ts` by #856, and left off both lists until #1409. Added 2026-11-09 |
 
@@ -333,6 +360,7 @@ independent of the Operator who holds it.
 | Path | Tier | Why |
 |---|---|---|
 | `src/main/services/captureLifecycle.ts` | blocking | Ingest/delete pipeline: hashing, manifest entries, trusted-time reconciliation |
+| `src/main/services/captureRow.ts` | blocking | Maps a signed `capture` entry to the `captures` row the ingest, a Duplicate and the received-row writer insert: which entry field lands in which column, and what each writer states beside the entry. A defect here leaves a row saying something its entry does not. Added 2026-11-16 |
 | `src/main/services/operatorName.ts` | blocking | The operator gate (X47): capture admission, recapture, duplicate, deletion, the Staging Pool commit, the trusted-time worker, the Shared Case pull and the Exhibit backfill refuse to sign an entry when it returns an empty name, so a change here decides whether an entry can name nobody. Added 2026-11-10 (#1332) |
 | `src/main/services/captureStore.ts` | blocking | Owner of capture artifact bytes on disk |
 | `src/main/services/exhibitNumbering.ts` | blocking | Takes the next Exhibit Number from the signed chain (X45), the number new capture and Exhibit entries record and a citation names. Added 2026-10-01; it shipped off the list with #1660 |
@@ -375,6 +403,7 @@ independent of the Operator who holds it.
 | `src/main/services/importIdMaps.ts` | blocking | Checks and composes the import id maps that bind a renamed row to its signed entries and decide which Derived Files a Case Archive carries (#1017) |
 | `src/main/services/zip.ts` | blocking | Evidence container write |
 | `src/main/services/zipRead.ts` | blocking | Evidence container read |
+| `src/main/services/packageFile.ts` | blocking | Hashes each file an export encloses and reads it again for the zip and the report's screenshot, stopping the export when the second read differs. Added 2026-11-28 (#932) |
 | `src/main/services/csvEscape.ts` | blocking | Escaping behind CSV exports of case data |
 | `src/renderer/components/export/ExportDialog.tsx` | blocking | Export options directly shape the package. Narrowed from `src/renderer/components/export/**` on 2026-08-23. See the tier amendment |
 
@@ -442,7 +471,9 @@ records state.
 | Path | Tier | Why |
 |---|---|---|
 | `src/main/ipcHandlers.ts` | advisory | Shapes inputs/outputs of evidence operations (see judgment call 1) |
+| `src/main/ipc/**` | advisory | Handler logic moved out of `ipcHandlers.ts` by domain, so it shapes the same inputs and outputs |
 | `src/preload/index.ts` | advisory | Single privileged chokepoint for every evidence channel |
+| `src/shared/birdbrainApi.ts` | advisory | Builds the preload's bridge from the channel list, so it decides which channels the renderer reaches and where |
 | `src/shared/ipc.ts` | advisory | Typed payloads for evidence operations (see judgment call 1) |
 | `src/shared/types.ts` | advisory | Domain contracts for captures, provenance, trusted time, exports |
 | `src/shared/schemas.ts` | advisory | Zod validation at trust boundaries (upload, manifest entry, settings) |

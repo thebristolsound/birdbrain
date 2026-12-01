@@ -1,0 +1,558 @@
+#!/usr/bin/env bash
+# One phase of a dispatch fire on the maintainer's machine. birdbrain-dispatch.ts beside this
+# file is a T3 Code durable workflow that runs each phase as one step, in the order
+# .github/workflows/dispatch.yml runs its steps (ADR-0026): identity, pregate, toolchain,
+# ledger, credential, cycle-start, cycle-check until the cycle ends, postcheck, and finish
+# when the run ends.
+#
+# Phases share no shell state, because the workflow can run each in a new process after a
+# server restart. What one phase leaves for a later one is a file in the run directory.
+#
+# Usage: phase.sh <phase>
+# Env: RUN_ID (required: the workflow's run id, used as the run directory's name),
+#      MODE (report, the default, or cycle), TARGET_ISSUE (optional issue number),
+#      JOB_STATUS (finish only: success, failure or cancelled),
+#      DISPATCH_STATE_DIR (default $XDG_STATE_HOME/birdbrain-dispatch),
+#      BIRDBRAIN_AGENT_ENV_FILE, CLAUDE_BIN, CLAUDE_CONFIG_DIR (default ~/.claude),
+#      DISPATCH_MODEL, DISPATCH_EFFORT, DISPATCH_TIMEOUT_MINUTES (default 110),
+#      DISPATCH_KEEP_DAYS (default 7), DISPATCH_STOP_SECONDS (default 90: how long finish
+#      waits after SIGTERM before it sends SIGKILL).
+# Stdout: one line, the phase's result. pregate prints `run` or `idle: <reason>`, and
+#         cycle-check prints `running` while the cycle has not ended.
+# Exit: 0 when the phase passed; 2 on a usage error; 1 otherwise, with the reason as the last
+#       line of stderr and as a `Failed:` line in the run directory's summary.md.
+set -euo pipefail
+
+phase="${1:-}"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$repo"
+steps=.github/scripts/dispatch
+# shellcheck source=.github/scripts/dispatch/lib.sh
+. "$steps/lib.sh"
+
+: "${RUN_ID:?RUN_ID is not set}"
+[[ "$RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "RUN_ID '$RUN_ID' is not a file name" >&2; exit 2; }
+mode="${MODE:-report}"
+case "$mode" in
+  report | cycle) ;;
+  *) echo "MODE must be report or cycle, not '$mode'" >&2; exit 2 ;;
+esac
+target="${TARGET_ISSUE:-}"
+[ -z "$target" ] || [[ "$target" =~ ^[0-9]+$ ]] || { echo "TARGET_ISSUE takes an issue number" >&2; exit 2; }
+# seq prints nothing for another value, and finish would then kill without waiting.
+stop_seconds="${DISPATCH_STOP_SECONDS:-90}"
+[[ "$stop_seconds" =~ ^[0-9]+$ ]] || { echo "DISPATCH_STOP_SECONDS takes a whole number of seconds" >&2; exit 2; }
+
+state="${DISPATCH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/birdbrain-dispatch}"
+run_dir="$state/runs/$RUN_ID"
+mkdir -p "$run_dir"
+summary="$run_dir/summary.md"
+ledger="$state/ledger.jsonl"
+pid_file="$run_dir/cycle.pid"
+exit_file="$run_dir/cycle.exit"
+timeout_minutes="${DISPATCH_TIMEOUT_MINUTES:-110}"
+# How long after cycle.launched a launch with no process yet is not read as a cycle that ended.
+settle_seconds=10
+# Every later step measures from the first phase of the run, so a phase that runs twice
+# keeps the first start.
+[ -s "$run_dir/started" ] || date -u +%FT%TZ > "$run_dir/started"
+host_name="$(hostname)"
+export GITHUB_STEP_SUMMARY="$summary" TARGET_ISSUE="$target" DISPATCH_LOCAL_LEDGER="$ledger"
+export RUN_URL="local dispatch run $RUN_ID on $host_name"
+
+# Stdout carries only the result line the workflow journals.
+note() {
+  echo "$*" >> "$summary"
+  echo "$*" >&2
+}
+fail() {
+  echo "Failed: $*" >> "$summary"
+  echo "$*" >&2
+  exit 1
+}
+
+# The server that runs the workflow has not run mise's hook, so the repository's Node pin
+# loses to whatever Node that process had (scripts/setup-worktree.sh has the history).
+if command -v mise > /dev/null 2>&1; then
+  eval "$(mise env -s bash 2> /dev/null || true)"
+fi
+# The only `claude` the step scripts see, once the toolchain phase has written it.
+[ ! -d "$run_dir/bin" ] || export PATH="$run_dir/bin:$PATH"
+export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+
+# The machine identity for a phase that reads or writes GitHub (ADR-0027). The file is
+# sourced, never exported: the token reaches only this phase's own processes, as GH_TOKEN.
+# Commit authorship goes through GIT_* variables because this checkout's git config is the
+# maintainer's and every worktree shares it.
+load_identity() {
+  local env_file login id
+  [ -s "$run_dir/identity" ] || fail "the identity phase has not passed for run $RUN_ID"
+  env_file="${BIRDBRAIN_AGENT_ENV_FILE:-$HOME/.config/birdbrain-agent/env}"
+  [ -r "$env_file" ] || fail "machine identity file $env_file is missing (ADR-0027)"
+  # shellcheck disable=SC1090
+  . "$env_file"
+  IFS=$'\t' read -r login id < "$run_dir/identity"
+  export GH_TOKEN="${BIRDBRAIN_AGENT_GH_TOKEN:?}" LOGIN="$login"
+  STARTED="$(cat "$run_dir/started")"
+  export STARTED
+  export GIT_AUTHOR_NAME="$login" GIT_COMMITTER_NAME="$login"
+  export GIT_AUTHOR_EMAIL="${id}+${login}@users.noreply.github.com"
+  export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+}
+
+# True when this phase can read the process table: its own stat line and environment, and
+# the boot id. Where it cannot, finding no process of a cycle says nothing about the cycle.
+proc_readable() {
+  cat "/proc/$$/stat" "/proc/$$/environ" /proc/sys/kernel/random/boot_id > /dev/null 2>&1
+}
+no_proc="this phase cannot read /proc, so it cannot tell whether a cycle is running"
+
+# The ids of the running processes in session $1. cycle-start launches the cycle in a session
+# of its own, and `timeout` moves itself and the cycle into a second process group there, so
+# the launcher's process group alone does not hold the cycle.
+session_pids() {
+  local stat line state sid
+  for stat in /proc/[0-9]*/stat; do
+    { read -r line < "$stat"; } 2> /dev/null || continue
+    # After the command name, which can hold spaces: state, parent, process group, session.
+    read -r state _ _ sid _ <<< "${line##*) }"
+    [ "$state" = Z ] || [ "$sid" != "$1" ] || echo "${stat//[!0-9]/}"
+  done
+}
+
+# When the process whose /proc stat line is $1 started, in clock ticks since boot: the 22nd
+# field, the 20th after the command name.
+start_time() {
+  # shellcheck disable=SC2086 # split into fields
+  set -- ${1##*) }
+  echo "${20:-}"
+}
+
+# The running processes of the session cycle-start made for the run in directory $1, read
+# whether or not its launcher has written an exit status. `timeout` stops waiting when its
+# own child ends, so a cycle past its limit can leave processes behind an exit status of 124.
+# The boot id and the launcher's start time tell that session from one another program was
+# later given the same number: prints nothing for a record of an earlier boot, and nothing
+# while the number is held by a process that started at another time. The launcher itself
+# counts while it runs with the recorded start time, whatever its session: between its fork
+# and its setsid call it is still in the session of the phase that forked it.
+recorded_session_pids() {
+  local pid boot start line state
+  [ -s "$1/cycle.pid" ] || return 0
+  read -r pid boot _ start < "$1/cycle.pid"
+  [ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] || return 0
+  if [ -n "$start" ] && { read -r line < "/proc/$pid/stat"; } 2> /dev/null; then
+    [ "$(start_time "$line")" = "$start" ] || return 0
+    read -r state _ <<< "${line##*) }"
+    [ "$state" = Z ] || echo "$pid"
+  fi
+  session_pids "$pid"
+}
+
+# The running processes that were started with DISPATCH_RUN_DIR naming run directory $1.
+# cycle-start exports it to the cycle, so a process of the cycle carries it into a session of
+# its own, and it is there when the launch left no cycle.pid. A process started with another
+# environment, or one whose environment this user cannot read, is not found this way.
+marked_pids() {
+  grep -lzxFs -- "DISPATCH_RUN_DIR=$1" /proc/[0-9]*/environ 2> /dev/null \
+    | sed -E 's|^/proc/([0-9]+)/environ$|\1|' || true
+}
+
+# The running processes of the cycle that the run in directory $1 launched, found both ways.
+cycle_pids() {
+  {
+    recorded_session_pids "$1"
+    marked_pids "$1"
+  } | sort -un
+}
+
+# How many seconds ago the run in directory $1 wrote cycle.launched.
+launch_age() {
+  echo $(($(date +%s) - $(stat -c %Y "$1/cycle.launched")))
+}
+
+# True while a launch may not show yet: cycle.launched is written before the launcher is
+# forked, and the launcher carries the run's environment only once it has started setsid. A
+# launcher that has written its exit status got past that.
+launch_unsettled() {
+  [ -e "$1/cycle.launched" ] && [ ! -e "$1/cycle.gone" ] && [ ! -s "$1/cycle.exit" ] \
+    && [ "$(launch_age "$1")" -lt "$settle_seconds" ]
+}
+
+# True while the cycle of the run in directory $1 has a running process. cycle.launched, not
+# cycle.pid, says there may be a cycle: it is written before the launch, and cycle.pid after
+# it. Once a settled launch has no process, cycle.gone records that and later calls look no
+# further: an empty session gains no member, and its number can go to another program. One
+# empty read of a launch that has not settled is not recorded.
+cycle_alive() {
+  [ -e "$1/cycle.launched" ] && [ ! -e "$1/cycle.gone" ] || return 1
+  if [ -n "$(cycle_pids "$1")" ]; then return 0; fi
+  if [ -s "$1/cycle.exit" ] || [ "$(launch_age "$1")" -ge "$settle_seconds" ]; then
+    : > "$1/cycle.gone"
+  fi
+  return 1
+}
+
+# Sends signal $1 to every running process of the cycle of the run in directory $2.
+signal_cycle() {
+  local -a pids
+  mapfile -t pids < <(cycle_pids "$2")
+  [ "${#pids[@]}" -eq 0 ] || kill "-$1" "${pids[@]}" 2> /dev/null || true
+}
+
+case "$phase" in
+  identity)
+    # The spend cap counts this host's cycles only where the pre-gate reads the ledger, and
+    # the cycle is told which host it runs on only where run.sh knows of one. A checkout
+    # without those must not fire.
+    grep -q DISPATCH_LOCAL_LEDGER "$steps/pregate.sh" "$steps/cap.sh" 2> /dev/null \
+      || fail "this checkout's pre-gate does not read DISPATCH_LOCAL_LEDGER, so its spend cap would not count this host's cycles"
+    grep -q DISPATCH_HOST "$steps/run.sh" \
+      || fail "this checkout's run.sh does not read DISPATCH_HOST, so the cycle would be told it runs on GitHub Actions"
+    grep -q CLAUDE_TOKEN_SOURCE .github/scripts/health/claude-token.sh \
+      || fail "this checkout's claude-token.sh does not read CLAUDE_TOKEN_SOURCE, so it cannot probe the CLI's stored login"
+
+    env_file="${BIRDBRAIN_AGENT_ENV_FILE:-$HOME/.config/birdbrain-agent/env}"
+    if [ ! -r "$env_file" ]; then
+      fail "machine identity file $env_file is missing (ADR-0027); scripts/setup-agent-github-account.sh provisions it"
+    fi
+    # shellcheck disable=SC1090
+    . "$env_file"
+    token="${BIRDBRAIN_AGENT_GH_TOKEN:-}"
+    expected="${BIRDBRAIN_AGENT_GH_LOGIN:-}"
+    expires="${BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES:-}"
+    if [ -z "$token" ] || [ -z "$expected" ] || [ -z "$expires" ]; then
+      fail "$env_file must set BIRDBRAIN_AGENT_GH_TOKEN, BIRDBRAIN_AGENT_GH_LOGIN and BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES"
+    fi
+    if [[ "$expires" < "$(date -u +%F)" ]]; then
+      fail "machine token expired on $expires; rotate it with scripts/setup-agent-github-account.sh"
+    fi
+    if ! who="$(GH_TOKEN="$token" gh api user --jq '"\(.login)\t\(.id)"' 2> "$run_dir/identity.err")"; then
+      fail "GitHub rejected the machine token: $(grep -v '^$' "$run_dir/identity.err" | tail -n 1)"
+    fi
+    login="${who%%$'\t'*}"
+    id="${who#*$'\t'}"
+    if [ "$login" != "$expected" ]; then
+      fail "machine token resolves to '$login', expected '$expected'"
+    fi
+    if [ "$login" = "$MAINTAINER" ]; then
+      fail "machine token resolves to the maintainer; ADR-0027 forbids dispatch under that identity"
+    fi
+    printf '%s\t%s\n' "$login" "$id" > "$run_dir/identity"
+    result="Identity: $login (id $id), token expires $expires, run started $(cat "$run_dir/started")"
+    note "$result"
+    echo "$result"
+    ;;
+
+  pregate)
+    load_identity
+    gate_out="$run_dir/gate.out"
+    : > "$gate_out"
+    # An empty ledger says this machine has started no cycle, which no phase can know: a
+    # ledger that is absent may have been deleted, or the state directory may have moved. So
+    # no phase starts one, and whoever installs the host does (birdbrain-dispatch.ts).
+    [ -f "$ledger" ] \
+      || fail "the ledger $ledger does not exist, so the spend cap cannot count this machine's cycles. If this machine has started none, create it empty"
+    if ! GITHUB_OUTPUT="$gate_out" bash "$steps/pregate.sh" "$mode" > "$run_dir/pregate.log" 2>&1; then
+      tail -n 20 "$run_dir/pregate.log" >&2
+      fail "pre-gate exited non-zero; see $run_dir/pregate.log"
+    fi
+    reason="$(sed -n 's/^reason=//p' "$gate_out" | tail -n 1)"
+    case "$(sed -n 's/^run=//p' "$gate_out" | tail -n 1)" in
+      true) echo run ;;
+      false) echo "idle: ${reason:-the pre-gate gave no reason}" ;;
+      *) fail "pre-gate exited 0 without a run= decision; see $run_dir/pregate.log" ;;
+    esac
+    ;;
+
+  toolchain)
+    # The workflow's own limit of one run at a time ends when a run is cancelled, while that
+    # run's cycle can still be stopping and its finish phase can still be minutes away. Two
+    # cycles would share .dispatch in one checkout, and that finish runs cleanup.sh, which
+    # takes every write of the machine account since its own run started for its own. So no
+    # run gets past here while another that launched a cycle has not ended its finish phase.
+    proc_readable || fail "$no_proc; this fire does not start one"
+    for other in "$state"/runs/*/; do
+      other="${other%/}"
+      [ "$other" != "$run_dir" ] || continue
+      name="$(basename "$other")"
+      by_hand="If that run's finish phase never ran, run it: RUN_ID=$name bash $0 finish"
+      if cycle_alive "$other"; then
+        fail "run $name still has a cycle running; this fire does not start a second one. $by_hand"
+      fi
+      if [ -e "$other/cycle.launched" ] && [ ! -e "$other/status" ]; then
+        fail "run $name launched a cycle and its finish phase has not ended; this fire does not start a cycle beside it. $by_hand"
+      fi
+    done
+    want="$(sed -E 's/^v?([0-9]+).*/\1/' .nvmrc)"
+    have="$(node --version 2> /dev/null | sed -E 's/^v([0-9]+).*/\1/')"
+    if [ -z "$want" ] || [ "$have" != "$want" ]; then
+      fail "node ${have:-missing} on PATH; this repository pins Node ${want:-<unreadable .nvmrc>}. Run mise install"
+    fi
+    if [ ! -d node_modules/electron/dist ]; then
+      note "node_modules is missing or incomplete; running scripts/setup-worktree.sh"
+      bash scripts/setup-worktree.sh > "$run_dir/setup.log" 2>&1 \
+        || fail "scripts/setup-worktree.sh failed; see $run_dir/setup.log"
+    fi
+    # The `claude` on the maintainer's PATH is a launcher that checks for updates first and
+    # did not return within 30 seconds on 2026-10-08, so the binary mise installed wins.
+    claude_bin="${CLAUDE_BIN:-}"
+    if [ -z "$claude_bin" ] && command -v mise > /dev/null 2>&1; then
+      claude_bin="$(mise where claude 2> /dev/null || true)"
+      [ -z "$claude_bin" ] || claude_bin="$claude_bin/claude"
+    fi
+    [ -n "$claude_bin" ] || claude_bin="$(command -v claude 2> /dev/null || true)"
+    if [ -z "$claude_bin" ] || [ ! -x "$claude_bin" ]; then
+      fail "no Claude Code CLI found; set CLAUDE_BIN to the binary"
+    fi
+    mkdir -p "$run_dir/bin"
+    printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$claude_bin" > "$run_dir/bin/claude"
+    chmod 0755 "$run_dir/bin/claude"
+    claude_version="$("$claude_bin" --version 2> /dev/null < /dev/null | head -n 1 || echo unknown)"
+
+    # The cycle runs this tree's skill and agent definitions, whatever branch it is on. The
+    # workflow on Actions checks out main; here the checkout is the caller's, so say what it is.
+    rm -rf .dispatch
+    if git fetch --quiet origin main 2> /dev/null; then
+      head_sha="$(git rev-parse HEAD)"
+      main_sha="$(git rev-parse origin/main)"
+      if [ "$head_sha" != "$main_sha" ]; then
+        note "Checkout: ${head_sha:0:8} on $(git symbolic-ref --short -q HEAD || echo detached), not origin/main ${main_sha:0:8}"
+      fi
+    else
+      note "Checkout: could not fetch origin/main; freshness unknown"
+    fi
+    if [ -n "$(git status --porcelain --untracked-files=no 2> /dev/null)" ]; then
+      note "Checkout has uncommitted changes; the cycle runs them as they are"
+    fi
+    result="Toolchain: node $(node --version), claude ${claude_version:-unknown} at $claude_bin, config $CLAUDE_CONFIG_DIR"
+    note "$result"
+    echo "$result"
+    ;;
+
+  ledger)
+    # The spend cap counts a cycle from the start of its first paid step (CAP_PAID_STEP in
+    # pregate.sh). That step is next, so the record goes in now, before anything can fail,
+    # and once per run however often this phase runs. No target line reads as null, which
+    # the cap counts against every target. The title is CAP_TARGET_TITLE in pregate.sh.
+    # A ledger gone since the pre-gate read it is not started again with this one line.
+    [ -f "$ledger" ] || fail "the ledger $ledger is gone since the pre-gate read it; the cycle is not recorded and does not run"
+    if [ -s "$ledger" ] && jq -e -s --arg run "$RUN_ID" 'any(.[]; .run == $run)' "$ledger" > /dev/null 2>&1; then
+      echo "Ledger: run $RUN_ID is already recorded"
+      exit 0
+    fi
+    targets="$(sed -n 's/^::notice title=Dispatch target:://p' "$run_dir/pregate.log" | tail -n 1)"
+    jq -n -c --arg at "$(date -u +%FT%TZ)" --arg targets "$targets" --arg mode "$mode" --arg run "$RUN_ID" \
+      '{at: $at, targets: (if $targets == "" then null else [$targets | scan("[0-9]+") | tonumber] end),
+        mode: $mode, run: $run}' >> "$ledger" \
+      || fail "could not record the paid cycle in $ledger"
+    echo "Ledger: recorded run $RUN_ID for targets ${targets:-<none named>}"
+    ;;
+
+  credential)
+    # The token when the environment carries one, else the login the CLI holds in
+    # CLAUDE_CONFIG_DIR.
+    export CLAUDE_TOKEN_SOURCE="${CLAUDE_TOKEN_SOURCE:-${CLAUDE_CODE_OAUTH_TOKEN:+token}}"
+    : "${CLAUDE_TOKEN_SOURCE:=login}"
+    if ! bash .github/scripts/health/claude-token.sh > "$run_dir/probe.log" 2>&1; then
+      tail -n 20 "$run_dir/probe.log" >&2
+      fail "Claude credential probe failed: $(grep -v '^::' "$run_dir/probe.log" | head -n 1)"
+    fi
+    result="Claude credential: $(tail -n 1 "$run_dir/probe.log")"
+    note "$result"
+    echo "$result"
+    ;;
+
+  cycle-start)
+    load_identity
+    proc_readable || fail "$no_proc; no cycle is launched"
+    if [ -s "$pid_file" ]; then
+      echo "Cycle: already launched as session $(cut -d' ' -f1 "$pid_file")"
+      exit 0
+    fi
+    # The spend cap is the pre-gate's decision and this run's line in the ledger. Without
+    # both, the cycle is one the cap did not allow or would not count, whoever runs this phase.
+    [ "$(sed -n 's/^run=//p' "$run_dir/gate.out" 2> /dev/null | tail -n 1)" = true ] \
+      || fail "the pre-gate has not decided that run $RUN_ID runs, so no cycle is launched"
+    jq -e -s --arg run "$RUN_ID" 'any(.[]; .run == $run)' "$ledger" > /dev/null 2>&1 \
+      || fail "run $RUN_ID has no line in the ledger $ledger, so the spend cap would not count its cycle"
+    # The marker goes down before the launch, so a phase that died between the two reads as a
+    # cycle that may have started, and a paid cycle is never started twice.
+    if [ -e "$run_dir/cycle.launched" ]; then
+      fail "an earlier attempt of this run was interrupted while launching the cycle; it is not run again"
+    fi
+    # Hooks and permissions in .claude/settings.json apply in a trusted workspace. The CLI
+    # keeps that record in its config directory, keyed by the main repository root, not the
+    # worktree path. Written only when absent, and atomically, since the maintainer's own
+    # sessions write the same file.
+    cfg="$CLAUDE_CONFIG_DIR/.claude.json"
+    trust_root="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+    [ -s "$cfg" ] || echo '{}' > "$cfg"
+    if ! jq -e --arg d "$trust_root" '.projects[$d].hasTrustDialogAccepted == true' "$cfg" > /dev/null; then
+      jq --arg d "$trust_root" '.projects[$d].hasTrustDialogAccepted = true' "$cfg" > "$cfg.dispatch-local" \
+        && mv "$cfg.dispatch-local" "$cfg"
+    fi
+
+    # finish archives .dispatch only for the run named here.
+    mkdir -p .dispatch
+    echo "$RUN_ID" > .dispatch/owner
+    export DISPATCH_HOST=local DISPATCH_RUN_DIR="$run_dir"
+    export DISPATCH_MODEL="${DISPATCH_MODEL:-claude-opus-5-5}" DISPATCH_EFFORT="${DISPATCH_EFFORT:-high}"
+    : > "$run_dir/cycle.launched"
+    # Its own session, and no step waits on it: T3 Code does not stop a step's process when
+    # its run is cancelled (birdbrain-dispatch.ts has the observation). The workflow polls
+    # cycle-check instead, and finish stops a cycle that is still running.
+    # shellcheck disable=SC2016 # the inner shell expands its own arguments
+    setsid bash -c 'timeout -k 60 "$1" bash "$2" "$3" > "$4/run.log" 2>&1; echo $? > "$4/cycle.exit"' \
+      _ "${timeout_minutes}m" "$steps/run.sh" "$mode" "$run_dir" < /dev/null > /dev/null 2>&1 &
+    launcher=$!
+    { read -r launcher_stat < "/proc/$launcher/stat"; } 2> /dev/null || launcher_stat=""
+    echo "$launcher $(cat /proc/sys/kernel/random/boot_id) $(date +%s) $(start_time "$launcher_stat")" > "$pid_file"
+    echo "Cycle: launched as session $launcher"
+    ;;
+
+  cycle-check)
+    proc_readable || fail "$no_proc; the finish phase will not be able to either"
+    if [ ! -s "$pid_file" ]; then
+      [ ! -e "$run_dir/cycle.launched" ] \
+        || fail "the launch of run $RUN_ID's cycle left no record of its session, so it is not checked; the finish phase stops what it finds of it"
+      fail "no cycle was launched for run $RUN_ID"
+    fi
+    if [ ! -s "$exit_file" ]; then
+      if cycle_alive "$run_dir"; then
+        read -r _ _ launched _ < "$pid_file"
+        if [ "$(date +%s)" -ge $((launched + timeout_minutes * 60 + 180)) ]; then
+          fail "the cycle is still running $((timeout_minutes + 3)) minutes after its launch; see $run_dir/run.log"
+        fi
+        echo running
+        exit 0
+      fi
+      # The exit status is written as the session's launcher ends.
+      sleep 1
+      [ -s "$exit_file" ] \
+        || fail "the cycle's process is gone and left no exit status (a kill or a reboot); it is not run again. See $run_dir/run.log"
+    fi
+    run_status="$(cat "$exit_file")"
+    # An exit status does not say the session is empty: at the limit `timeout` sends one
+    # SIGTERM and exits as soon as its own child has.
+    left=""
+    ! cycle_alive "$run_dir" || left=" and part of it is still running, which the finish phase stops"
+    case "$run_status" in
+      0) echo "Cycle: finished; see $run_dir/run.log" ;;
+      124)
+        tail -n 20 "$run_dir/run.log" >&2
+        fail "the cycle ran past $timeout_minutes minutes${left:- and was stopped}; see $run_dir/run.log"
+        ;;
+      *)
+        tail -n 20 "$run_dir/run.log" >&2
+        fail "the cycle exited $run_status$left; see $run_dir/run.log"
+        ;;
+    esac
+    ;;
+
+  postcheck)
+    # Reads GitHub, not the report (ADR-0026), on a cycle that could have written.
+    load_identity
+    if ! bash "$steps/postcheck.sh" > "$run_dir/postcheck.log" 2>&1; then
+      tail -n 20 "$run_dir/postcheck.log" >&2
+      fail "post-check found a problem; see $run_dir/postcheck.log"
+    fi
+    echo "Post-check: passed"
+    ;;
+
+  finish)
+    # dispatch.yml's always() steps: cleanup, friction notes, scrub, then the artifact, here a
+    # move into the run directory. Each part runs however the others end, and the phase can
+    # run again after a failure.
+    status="${JOB_STATUS:-failure}"
+    code=0
+    not_stopped=""
+    if ! proc_readable; then
+      not_stopped="$no_proc; nothing of run $RUN_ID was stopped"
+      echo "Failed: $not_stopped" >> "$summary"
+      code=1
+    fi
+    # A run cancelled while its cycle was being launched can reach here before the cycle shows.
+    while [ -z "$not_stopped" ] && launch_unsettled "$run_dir" && ! cycle_alive "$run_dir"; do
+      sleep 1
+    done
+    if [ -z "$not_stopped" ] && cycle_alive "$run_dir"; then
+      note "Stopping the cycle, still running as processes $(cycle_pids "$run_dir" | tr '\n' ' ')"
+      signal_cycle TERM "$run_dir"
+      for _ in $(seq 1 "$stop_seconds"); do
+        cycle_alive "$run_dir" || break
+        sleep 1
+      done
+      if cycle_alive "$run_dir"; then
+        note "The cycle did not end within $stop_seconds seconds of SIGTERM; sending SIGKILL"
+        signal_cycle KILL "$run_dir"
+        # Give the signal a moment to land before the cycle is read again.
+        for _ in 1 2 3 4 5; do
+          cycle_alive "$run_dir" || break
+          sleep 1
+        done
+      fi
+      # A stop is reported only when it was seen. The rest of the phase still runs.
+      if cycle_alive "$run_dir"; then
+        not_stopped="the cycle of run $RUN_ID still has running processes after SIGKILL: $(cycle_pids "$run_dir" | tr '\n' ' ')"
+        echo "Failed: $not_stopped" >> "$summary"
+        code=1
+      fi
+    fi
+    # Whether the .dispatch in the checkout is this run's: cycle-start names its run in it.
+    owns_dispatch=""
+    [ "$(cat .dispatch/owner 2> /dev/null || true)" != "$RUN_ID" ] || owns_dispatch=1
+    # cleanup.sh takes every pending status, claim and label the machine account wrote since
+    # this run started for this run's. Only a cycle writes those, so a run that launched none
+    # has nothing to clean; a cleanup that passed is not run again; and once another run has
+    # launched a cycle after this one, its writes fall in that window, so cleanup is not run.
+    if [ -s "$run_dir/identity" ] && [ -e "$run_dir/cycle.launched" ]; then
+      later=""
+      for other in "$state"/runs/*/; do
+        other="${other%/}"
+        [ ! "$other/cycle.launched" -nt "$run_dir/cycle.launched" ] || later="$(basename "$other")"
+      done
+      if [ -e "$run_dir/cleanup.done" ]; then
+        :
+      elif [ -n "$later" ]; then
+        echo "Failed: cleanup is not run for run $RUN_ID: run $later launched a cycle after it, and cleanup would undo that run's writes. See what run $RUN_ID left on GitHub by hand" >> "$summary"
+        echo "cleanup is not run for run $RUN_ID: run $later launched a cycle after it" >&2
+        code=1
+      elif (load_identity && JOB_STATUS="$status" bash "$steps/cleanup.sh") > "$run_dir/cleanup.log" 2>&1; then
+        : > "$run_dir/cleanup.done"
+      else
+        note "Cleanup step failed; see $run_dir/cleanup.log"
+        code=1
+      fi
+      if [ "$mode" = cycle ] && [ -n "$owns_dispatch" ] && [ ! -e "$run_dir/friction.done" ]; then
+        if (load_identity && GITHUB_SHA="$(git rev-parse HEAD)" bash "$steps/friction.sh") > "$run_dir/friction.log" 2>&1; then
+          : > "$run_dir/friction.done"
+        else
+          note "Friction notes step failed; see $run_dir/friction.log"
+        fi
+      fi
+    fi
+    # A fire the toolchain phase refused, and a finish that runs again after another run has
+    # launched, find a .dispatch that is not theirs and leave it. The copy this run kept the
+    # first time is never replaced.
+    if [ -n "$owns_dispatch" ] && [ ! -e "$run_dir/dispatch" ]; then
+      bash "$steps/scrub.sh" || note "Scrub failed; check $run_dir/dispatch before sharing it"
+      mv .dispatch "$run_dir/dispatch"
+    fi
+    echo "$status" > "$run_dir/status"
+    ln -sfn "runs/$RUN_ID" "$state/latest"
+    find "$state/runs" -mindepth 1 -maxdepth 1 -type d -mtime +"${DISPATCH_KEEP_DAYS:-7}" \
+      -exec rm -rf {} + 2> /dev/null || true
+    result="Run $RUN_ID ended: $status. Files: $run_dir"
+    echo "$result" >> "$summary"
+    echo "$result"
+    # Last on stderr, where the workflow reads a failed phase's reason.
+    [ -z "$not_stopped" ] || echo "$not_stopped" >&2
+    exit "$code"
+    ;;
+
+  *)
+    echo "Unknown phase '$phase'. Phases: identity pregate toolchain ledger credential cycle-start cycle-check postcheck finish" >&2
+    exit 2
+    ;;
+esac

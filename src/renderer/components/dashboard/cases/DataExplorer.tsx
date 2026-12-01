@@ -44,7 +44,7 @@ import { IndicatorsView } from '@renderer/components/data/IndicatorsView'
 import { UnreviewedView } from '@renderer/components/data/UnreviewedView'
 import { DiscardStagedDialog } from '@renderer/components/data/DiscardStagedDialog'
 import { useDataContextMenu } from '@renderer/components/data/useDataContextMenu'
-import { copyValue } from '@renderer/components/data/copy'
+import { copyDigest, copyValue } from '@renderer/components/data/copy'
 import { targetExhibitId, type LedgerRow } from '@renderer/components/data/ledgerModel'
 import {
   buildDataTree,
@@ -150,6 +150,7 @@ function MhtmlPartsRead({ captureId, anchored }: { captureId: string; anchored: 
       listing={data}
       anchored={anchored}
       onCopy={(value, label) => void copyValue(value, label)}
+      onCopyDigest={(value, label) => void copyDigest(value, label)}
     />
   )
 }
@@ -478,7 +479,7 @@ export function DataExplorer() {
       const targetId = line ? targetExhibitId(line, rows) : null
       if (targetId) showRow(targetId)
     },
-    onCopyHash: (value: string, label: string) => void copyValue(value, label)
+    onCopyHash: (value: string, label: string) => void copyDigest(value, label)
   }
 
   // Without the inventory the integrity buckets and the table would read as
@@ -591,6 +592,7 @@ export function DataExplorer() {
           rows={rows}
           capture={selectedCapture}
           onCopy={(value, label) => void copyValue(value, label)}
+          onCopyDigest={(value, label) => void copyDigest(value, label)}
         />
       )
     })
@@ -599,14 +601,15 @@ export function DataExplorer() {
   const anchoredExhibitIds = rows
     .filter((row) => row.entity === 'exhibit' && row.rowType === 'anchored')
     .map((row) => row.id)
-  // The Exhibits under the current node, for the pane header's Verify — the
-  // inline route for the node menu's Verify (#1151). Same context as the
-  // table and the menu, so a Selector's hits are the rows it verifies.
-  const nodeExhibitIds = rowsForNode(rows, node, captureFacts, { verifications, keywordMatches })
-    .filter((row) => row.entity === 'exhibit')
+  // The Exhibits the table lists for the current node, for "Verify listed" above it: the rows
+  // of the node that a typed search has left. Same context as the table, so a Selector's hits
+  // are the rows it verifies, and a row the search hid is not verified unseen.
+  const listedIds = new Set(tableRows.map((row) => row.id))
+  const listedExhibitIds = rowsForNode(rows, node, captureFacts, { verifications, keywordMatches })
+    .filter((row) => row.entity === 'exhibit' && listedIds.has(row.id))
     .map((row) => row.id)
   const showNodeVerify =
-    nodeExhibitIds.length > 0 && node !== 'integrity-exceptions' && node !== 'manifest-ledger'
+    listedExhibitIds.length > 0 && node !== 'integrity-exceptions' && node !== 'manifest-ledger'
   const selectedExhibitId =
     selectedRow && selectedRow.rowType === 'anchored'
       ? selectedRow.entity === 'derived-file'
@@ -618,7 +621,7 @@ export function DataExplorer() {
     <div className="flex h-full min-h-0" data-testid="data-explorer">
       <aside className="flex w-[276px] shrink-0 flex-col border-r border-border bg-surface">
         <div className="border-b border-border p-2.5">
-          <div className="flex items-center gap-1.5 rounded border border-border-strong bg-canvas px-2 py-[5px]">
+          <div className="flex items-center gap-1.5 rounded border border-input bg-canvas px-2 py-[5px]">
             <Search size={13} className="shrink-0 text-text-muted" />
             <input
               type="text"
@@ -694,12 +697,12 @@ export function DataExplorer() {
                     size="sm"
                     className="gap-1.5"
                     disabled={progress !== null}
-                    title="Verify every exhibit under this node"
-                    onClick={() => verifyIds(nodeExhibitIds)}
+                    title="Verify every Exhibit the table lists"
+                    onClick={() => verifyIds(listedExhibitIds)}
                     data-testid="node-verify"
                   >
                     <ShieldCheck size={12} strokeWidth={1.8} />
-                    Verify
+                    Verify listed
                   </Button>
                 )}
                 {node === 'staging' && (
@@ -785,7 +788,7 @@ export function DataExplorer() {
                       data-testid="row-verify"
                     >
                       <ShieldCheck size={12} strokeWidth={1.8} />
-                      Verify
+                      Verify Exhibit
                     </Button>
                   ) : undefined
                 }

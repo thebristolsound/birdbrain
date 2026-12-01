@@ -72,7 +72,7 @@ function RouteErrorComponent({ error, reset }: { error: unknown; reset: () => vo
       <div className="flex gap-2">
         <button
           onClick={reset}
-          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90"
+          className="rounded-lg bg-accent-fill px-4 py-2 text-sm font-medium text-white hover:bg-accent-fill-hover"
         >
           Try Again
         </button>
@@ -182,7 +182,7 @@ const rootRoute = createRootRoute({
         <p className="text-text-muted">The page you're looking for doesn't exist.</p>
         <button
           onClick={() => navigate({ to: '/' })}
-          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90"
+          className="rounded-lg bg-accent-fill px-4 py-2 text-sm font-medium text-white hover:bg-accent-fill-hover"
         >
           Go to Dashboard
         </button>
@@ -216,9 +216,8 @@ const indexRoute = createRoute({
   errorComponent: RouteErrorComponent
 })
 
-// Settings. `section=egress` opens on the Egress setting, which the VPN warning's
-// "Set up a proxy" choice links to; `section=operator` opens on the operator name, which the
-// launch start dialog's "Set operator name" links to.
+// Settings. `section=egress` opens on the Egress setting, which "Set up a proxy" links to in
+// the VPN warning and in the launch dialog; `section=operator` opens on the operator name.
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',

@@ -24,7 +24,7 @@ import {
   trimTrailingBackground
 } from '@main/services/backgroundRenderer'
 import { ConsentBlockingUndoFailed } from '@main/services/consentBlocker'
-import { logger } from '@main/services/logger'
+import { disposeLogger, initLogger, logger, readRecentEntries } from '@main/services/logger'
 import { sanitizeError } from '@main/services/logSafe'
 import { ManifestEntrySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
 import { RefusedAddressError } from '@main/services/localAddressPolicy'
@@ -48,6 +48,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { MANIFEST_FILENAME, MAX_PDF_CONTENT_HEIGHT_PX, MAX_PDF_SIZE } from '@shared/constants'
 import type { BackgroundJobView } from '@shared/ipc'
 import type { CaptureEvent, EgressSetting } from '@shared/types'
+import { recordTexts } from '../../helpers/transactionRecordText'
 
 // Mutable harness the fake BrowserWindow/webContents read from, so each test can
 // steer the render (network, scroll steps, load failure, consent blocker).
@@ -2633,6 +2634,11 @@ describe('renderPageInHiddenWindow, the PDF', () => {
   }
 
   const errorOf = (pdf: PdfOutcome): string => String(pdf.present || pdf.error)
+  // What the log keeps of the error, which drops its message (#2268).
+  const loggedAs = (pdf: PdfOutcome) => {
+    const { name, code } = sanitizeError(pdf.present || pdf.error)
+    return { name, code }
+  }
 
   it('prints last, after the screenshot, the MHTML and the record, with the print defaults', async () => {
     const { pdf } = await render()
@@ -2665,6 +2671,7 @@ describe('renderPageInHiddenWindow, the PDF', () => {
     expect(Date.now() - startedAt).toBeLessThan(30_000)
     expect(result.pdf).toMatchObject({ present: false, reason: 'failed' })
     expect(errorOf(result.pdf)).toContain('The print did not settle within 5000ms')
+    expect(loggedAs(result.pdf)).toEqual({ name: 'PrintTimeout', code: null })
     expect(result.transactionRecord.present).toBe(true)
   }, 30_000)
 
@@ -2705,6 +2712,7 @@ describe('renderPageInHiddenWindow, the PDF', () => {
     expect(result.transactionRecord).toMatchObject({ present: false, reason: 'failed' })
     expect(result.pdf).toMatchObject({ present: false, reason: 'failed' })
     expect(errorOf(result.pdf)).toBe('Error: The Recapture timeout left no time for the print')
+    expect(loggedAs(result.pdf)).toEqual({ name: 'Error', code: 'NO_TIME_FOR_PRINT' })
     expect(ctl.order).not.toContain('printToPDF')
   }, 30_000)
 
@@ -2723,6 +2731,7 @@ describe('renderPageInHiddenWindow, the PDF', () => {
     expect(errorOf(result.pdf)).toContain(
       `The page is ${MAX_PDF_CONTENT_HEIGHT_PX + 1} CSS pixels tall, over MAX_PDF_CONTENT_HEIGHT_PX`
     )
+    expect(loggedAs(result.pdf)).toEqual({ name: 'Error', code: 'PDF_TOO_TALL' })
     expect(result.screenshotRecord.contentHeight).toBe(MAX_PDF_CONTENT_HEIGHT_PX + 1)
   }, 30_000)
 
@@ -2740,6 +2749,7 @@ describe('renderPageInHiddenWindow, the PDF', () => {
     expect(errorOf(over.pdf)).toContain(
       `The PDF is ${MAX_PDF_SIZE + 1} bytes, over MAX_PDF_SIZE (${MAX_PDF_SIZE})`
     )
+    expect(loggedAs(over.pdf)).toEqual({ name: 'Error', code: 'PDF_TOO_LARGE' })
 
     ctl.pdfBytes = Buffer.allocUnsafe(MAX_PDF_SIZE)
     const at = await render()
@@ -2768,6 +2778,7 @@ describe('renderPageInHiddenWindow, the PDF', () => {
       expect(errorOf(result.pdf)).toContain(
         `The page navigated after it was saved, to ${later}, so it was not printed`
       )
+      expect(loggedAs(result.pdf)).toEqual({ name: 'Error', code: 'NAVIGATED_BEFORE_PRINT' })
     },
     30_000
   )
@@ -2793,6 +2804,7 @@ describe('renderPageInHiddenWindow, the PDF', () => {
       expect(errorOf(result.pdf)).toContain(
         `The page navigated while it printed, to ${later}, so the PDF was discarded`
       )
+      expect(loggedAs(result.pdf)).toEqual({ name: 'Error', code: 'NAVIGATED_DURING_PRINT' })
     },
     30_000
   )
@@ -3083,9 +3095,12 @@ describe('a Recapture of a rendered page, through ingest, and its PDF', () => {
   async function recaptureOnce(): Promise<{ id: string; entry: Record<string, unknown> }> {
     const service = createRecaptureService({
       renderPage: renderPageInHiddenWindow,
-      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      // Admission reports the stored Capture through the lifecycle, on the queue's feed.
+      captureLifecycle: createCaptureLifecycle({
+        selectorLifecycle,
+        emitCaptureEvent: (event) => events.push(event)
+      }),
       emitEvent: (event) => events.push(event),
-      emitNewCapture: () => {},
       timeoutMs: 30_000
     })
     service.enqueue([{ url: 'https://example.test/', caseId }])
@@ -3131,9 +3146,12 @@ describe('a Recapture of a rendered page, through ingest, and its PDF', () => {
     ctl.pinThrows = true
     const service = createRecaptureService({
       renderPage: renderPageInHiddenWindow,
-      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      // Admission reports the stored Capture through the lifecycle, on the queue's feed.
+      captureLifecycle: createCaptureLifecycle({
+        selectorLifecycle,
+        emitCaptureEvent: (event) => events.push(event)
+      }),
       emitEvent: (event) => events.push(event),
-      emitNewCapture: () => {},
       timeoutMs: 30_000
     })
     service.enqueue([{ url: 'https://example.test/', caseId }])
@@ -3249,9 +3267,12 @@ describe('a Recapture of a rendered page, through ingest, and its PDF', () => {
     const warn = vi.spyOn(logger, 'warn')
     const service = createRecaptureService({
       renderPage: renderPageInHiddenWindow,
-      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      // Admission reports the stored Capture through the lifecycle, on the queue's feed.
+      captureLifecycle: createCaptureLifecycle({
+        selectorLifecycle,
+        emitCaptureEvent: (event) => events.push(event)
+      }),
       emitEvent: (event) => events.push(event),
-      emitNewCapture: () => {},
       timeoutMs: 30_000
     })
     service.enqueue([{ url: 'https://example.test/', caseId }])
@@ -3273,9 +3294,12 @@ describe('a Recapture of a rendered page, through ingest, and its PDF', () => {
     const jobs: BackgroundJobView[] = []
     const service = createRecaptureService({
       renderPage: renderPageInHiddenWindow,
-      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      // Admission reports the stored Capture through the lifecycle, on the queue's feed.
+      captureLifecycle: createCaptureLifecycle({
+        selectorLifecycle,
+        emitCaptureEvent: (event) => events.push(event)
+      }),
       emitEvent: (event) => events.push(event),
-      emitNewCapture: () => {},
       emitJob: (job) => {
         jobs.push(job)
         onJob(job)
@@ -3316,9 +3340,12 @@ describe('a Recapture of a rendered page, through ingest, and its PDF', () => {
             cancels.push(service.cancel({ batchId: jobs[0].batchId }))
           }
         }),
-      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      // Admission reports the stored Capture through the lifecycle, on the queue's feed.
+      captureLifecycle: createCaptureLifecycle({
+        selectorLifecycle,
+        emitCaptureEvent: (event) => events.push(event)
+      }),
       emitEvent: (event) => events.push(event),
-      emitNewCapture: () => {},
       emitJob: (job) => jobs.push(job),
       timeoutMs: 30_000
     })
@@ -3596,4 +3623,381 @@ describe("renderPageInHiddenWindow's log lines", () => {
       info.mock.calls.filter(([, code]) => String(code).startsWith('backgroundRenderer.'))
     ).toEqual([])
   }, 30_000)
+})
+
+// Known answers for what a background Capture signs and stores once collection has stopped: the
+// Transaction Record, Bound TLS Details, the PDF and the inventory, through the render, the
+// Recapture queue and the ingest. The inventory, the details, the PDF's hash and the digests of the
+// written record are literals, and the record's hash is checked against the stored file, so a
+// change to how the finish is put together that alters any of them fails here.
+describe('a background Capture, known answers for the record, the PDF and the inventory', () => {
+  let tempDir: string
+  let caseId: string
+  let events: CaptureEvent[]
+  const selectorLifecycle = {
+    runActiveSelectorsForCapture: vi.fn()
+  } as unknown as SelectorLifecycle
+
+  beforeAll(async () => {
+    const png = await sharp({ create: { width: 100, height: 100, channels: 3, background: WHITE } })
+      .png()
+      .toBuffer()
+    ctl.pngBase64 = png.toString('base64')
+  })
+
+  beforeEach(async () => {
+    resetRender()
+    ctl.navigatesTo = null
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-finish-known-'))
+    initStorage(join(tempDir, 'captures'))
+    await initDatabase(':memory:')
+    initSettings(tempDir)
+    resetInstallationId()
+    initInstallationId(tempDir)
+    updateSettings({ operatorName: 'Op' })
+    caseId = createCase({ name: 'Finish known answers' }).id
+    ensureCaseDir(caseId)
+    events = []
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    closeDatabase()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  const file = (id: string, extension: string): string =>
+    join(getStorageRoot(), caseId, `${id}.${extension}`)
+  const sha256 = (bytes: Buffer | string): string =>
+    createHash('sha256').update(bytes).digest('hex')
+
+  // One background Capture under a 30 s timeout: its signed entry, the names of the fields the
+  // queue handed the ingest, and what it logged for a part that failed.
+  async function captureOnce() {
+    // Admission reports the stored Capture through the lifecycle, on the queue's feed.
+    const captureLifecycle = createCaptureLifecycle({
+      selectorLifecycle,
+      emitCaptureEvent: (event) => events.push(event)
+    })
+    const ingest = vi.spyOn(captureLifecycle, 'ingest')
+    const logged = vi.spyOn(logger, 'error')
+    const service = createRecaptureService({
+      renderPage: renderPageInHiddenWindow,
+      captureLifecycle,
+      emitEvent: (event) => events.push(event),
+      timeoutMs: 30_000
+    })
+    service.enqueue([{ url: 'https://example.test/', caseId }])
+    await service.idle()
+    expect(events.map(({ type }) => type)).toEqual(['queued', 'received', 'stored'])
+    const { captureId: id } = events.find((event) => event.type === 'stored') as {
+      captureId: string
+    }
+    const entry = readFileSync(join(getStorageRoot(), caseId, MANIFEST_FILENAME), 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((candidate) => candidate.captureId === id)!
+    const parsed = ManifestEntrySchema.safeParse(entry)
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([])
+    expect(getCapture(id)!.inventory).toEqual(entry.inventory)
+    await expect(verifyCapture(id)).resolves.toMatchObject({ status: 'verified' })
+    const handed = ingest.mock.calls[0][0] as unknown as Record<string, unknown>
+    const failures = logged.mock.calls
+      .filter(([, code]) => /\.(transaction_record|pdf)_failed$/.test(code))
+      .map(([, code, context, error]) => ({
+        code,
+        context: Object.keys(context ?? {}),
+        error: String(error)
+      }))
+    return { id, entry, handed, failures }
+  }
+
+  const MHTML_PART = { present: true, pinnedImages: 0, pinnedImagesNotLoaded: 0 }
+  const SCREENSHOT_PART = {
+    present: true,
+    scaled: false,
+    truncated: false,
+    trimmed: false,
+    contentWidth: 100,
+    contentHeight: 100,
+    width: 100,
+    height: 100
+  }
+  const RECORD_PART = {
+    present: true,
+    exchanges: 1,
+    cached: 0,
+    cancelled: 0,
+    failed: 0,
+    inFlight: 0,
+    finishedWithoutResponse: 0,
+    bodiesOmitted: 0,
+    incompleteRequestBodies: 0,
+    webSockets: 0,
+    recordedTargets: 1,
+    unrecordedTargets: 0,
+    replacedHeaders: ['cookie'],
+    budget: { totalBytes: 50_000_000, resourceBytes: 10_000_000 }
+  }
+  const PDF_PART = { present: true, afterCollection: true }
+  const FAILED = { present: false, reason: 'failed' }
+  const PRINTED = '%PDF-1.4 invented print'
+
+  // Which of the record's and the PDF's fields the queue hands the ingest with a value.
+  const finishFields = (handed: Record<string, unknown>): string[] =>
+    ['inventory', 'transactionRecord', 'boundTls', 'boundTlsAbsent', 'pdf'].filter(
+      (name) => handed[name] !== undefined
+    )
+
+  it('signs every part, Bound TLS Details and both hashes of a page loaded over https', async () => {
+    const { id, entry, handed, failures } = await captureOnce()
+    expect(entry.inventory).toEqual({
+      mhtml: MHTML_PART,
+      transactionRecord: RECORD_PART,
+      screenshot: SCREENSHOT_PART,
+      pdf: PDF_PART
+    })
+    expect(Object.keys(handed.inventory as object)).toEqual([
+      'mhtml',
+      'transactionRecord',
+      'screenshot',
+      'pdf'
+    ])
+    expect(
+      Object.keys((handed.inventory as { transactionRecord: object }).transactionRecord)
+    ).toEqual(Object.keys(RECORD_PART))
+    expect(entry.boundTls).toEqual({
+      protocol: 'TLS 1.3',
+      keyExchange: '',
+      keyExchangeGroup: 'X25519',
+      cipher: 'AES_128_GCM',
+      subjectName: 'example.test',
+      sanList: ['example.test'],
+      issuer: 'Birdbrain Test CA',
+      validFrom: '2026-01-01T00:00:00.000Z',
+      validTo: '2027-01-01T00:00:00.000Z',
+      signedCertificateTimestampList: [],
+      certificateTransparencyCompliance: 'unknown',
+      encryptedClientHello: false
+    })
+    expect(entry).not.toHaveProperty('boundTlsAbsent')
+    expect(entry.transactionRecordHash).toBe(sha256(readFileSync(file(id, 'warc.gz'))))
+    expect(entry.pdfHash).toBe('b56c7ee0b326fe3934561d85fe324c3753c54fb61a5a60e7865981aecb458be3')
+    expect(readFileSync(file(id, 'pdf')).toString('latin1')).toBe(PRINTED)
+    expect(finishFields(handed)).toEqual(['inventory', 'transactionRecord', 'boundTls', 'pdf'])
+    expect(failures).toEqual([])
+  }, 30_000)
+
+  it('writes the same Transaction Record for the same recording', async () => {
+    const { writeTransactionRecord } =
+      await import('../../../src/packages/transaction-record/writer')
+    vi.mocked(writeTransactionRecord).mockClear()
+    const { id, entry } = await captureOnce()
+    const [handed] = vi.mocked(writeTransactionRecord).mock.calls.at(-1)!
+    expect(Object.keys(handed).sort()).toEqual([
+      'birdbrainVersion',
+      'browserVersion',
+      'captureId',
+      'date',
+      'egress',
+      'exchanges',
+      'userAgent'
+    ])
+    expect(handed).toMatchObject({
+      captureId: id,
+      birdbrainVersion: entry.toolVersion,
+      browserVersion: `Chrome/${process.versions.chrome}`,
+      userAgent: 'MockAgent/1.0',
+      egress: 'direct',
+      date: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
+    })
+    const [warcinfo, ...exchanges] = recordTexts(readFileSync(file(id, 'warc.gz')))
+    expect(warcinfo).toContain(`\r\ncapture-id: ${id}\r\n`)
+    expect(warcinfo).toContain(`\r\nbrowser: Chrome/${process.versions.chrome}\r\n`)
+    expect(warcinfo).not.toContain('transport:')
+    expect(warcinfo).toContain(`\r\nsoftware: Birdbrain ${entry.toolVersion}\r\n`)
+    // Every other byte of `warcinfo`: the Capture's id, the Chrome version and the tool version
+    // vary by run, Electron or release, and the block's length follows them.
+    const fixed = warcinfo
+      .replace(id, 'ID')
+      .replaceAll(process.versions.chrome, 'CHROME')
+      .replace(String(entry.toolVersion), 'VERSION')
+      .replace(/^Content-Length: \d+$/m, 'Content-Length: N')
+    expect(sha256(fixed), fixed).toBe(
+      '3d365f77cf0ee3ef7fee21d4182151f35d618827dec2fef1d61e84db68fbaa2b'
+    )
+    // Every byte the writer wrote for the exchanges, apart from each record's random id.
+    expect(sha256(exchanges.join('')), exchanges.join('')).toBe(
+      '6d5a136feccba21594ea08b333179c8a4b054f8746cf9dad62805e852dc55740'
+    )
+  }, 30_000)
+
+  it('stores the Capture with no record, as failed, when the page session could not be set up', async () => {
+    ctl.failingCommands.add('Network.enable')
+    const { id, entry, handed, failures } = await captureOnce()
+    expect(entry.inventory).toEqual({
+      mhtml: MHTML_PART,
+      transactionRecord: FAILED,
+      screenshot: SCREENSHOT_PART,
+      pdf: PDF_PART
+    })
+    expect(entry.boundTlsAbsent).toBe('not-recorded')
+    expect(entry).not.toHaveProperty('boundTls')
+    expect(entry).not.toHaveProperty('transactionRecordHash')
+    expect(existsSync(file(id, 'warc.gz'))).toBe(false)
+    expect(entry.pdfHash).toBe(sha256(PRINTED))
+    expect(finishFields(handed)).toEqual(['inventory', 'boundTlsAbsent', 'pdf'])
+    expect(failures).toEqual([
+      {
+        code: 'backgroundRenderer.transaction_record_failed',
+        context: ['captureId'],
+        error: 'Error: Network.enable failed or did not answer on the page'
+      }
+    ])
+  }, 30_000)
+
+  it('stores the Capture with the record failed, and the time left logged, when the writer throws', async () => {
+    ctl.writerThrows = true
+    const { id, entry, handed, failures } = await captureOnce()
+    expect(entry.inventory).toEqual({
+      mhtml: MHTML_PART,
+      transactionRecord: FAILED,
+      screenshot: SCREENSHOT_PART,
+      pdf: PDF_PART
+    })
+    expect(entry.boundTlsAbsent).toBe('not-recorded')
+    expect(entry).not.toHaveProperty('boundTls')
+    expect(entry).not.toHaveProperty('transactionRecordHash')
+    expect(existsSync(file(id, 'warc.gz'))).toBe(false)
+    expect(finishFields(handed)).toEqual(['inventory', 'boundTlsAbsent', 'pdf'])
+    expect(failures).toEqual([
+      {
+        code: 'backgroundRenderer.transaction_record_failed',
+        context: ['captureId', 'timeLeftMs'],
+        error: 'Error: the writer broke'
+      }
+    ])
+  }, 30_000)
+
+  it('stores the Capture with the PDF failed, and keeps the record, when the print throws', async () => {
+    ctl.printThrows = true
+    const { id, entry, handed, failures } = await captureOnce()
+    expect(entry.inventory).toEqual({
+      mhtml: MHTML_PART,
+      transactionRecord: RECORD_PART,
+      screenshot: SCREENSHOT_PART,
+      pdf: FAILED
+    })
+    expect(entry).not.toHaveProperty('pdfHash')
+    expect(existsSync(file(id, 'pdf'))).toBe(false)
+    expect(entry.transactionRecordHash).toBe(sha256(readFileSync(file(id, 'warc.gz'))))
+    expect(entry).not.toHaveProperty('boundTlsAbsent')
+    expect(finishFields(handed)).toEqual(['inventory', 'transactionRecord', 'boundTls'])
+    expect(failures).toEqual([
+      { code: 'backgroundRenderer.pdf_failed', context: [], error: 'Error: Printing failed' }
+    ])
+  }, 30_000)
+
+  it('logs the record failure before the print failure when both fail', async () => {
+    ctl.writerThrows = true
+    ctl.printThrows = true
+    const { entry, failures } = await captureOnce()
+    expect(entry.inventory).toEqual({
+      mhtml: MHTML_PART,
+      transactionRecord: FAILED,
+      screenshot: SCREENSHOT_PART,
+      pdf: FAILED
+    })
+    expect(failures.map(({ code, error }) => `${code}: ${error}`)).toEqual([
+      'backgroundRenderer.transaction_record_failed: Error: the writer broke',
+      'backgroundRenderer.pdf_failed: Error: Printing failed'
+    ])
+  }, 30_000)
+
+  // #2268 gives each PDF refusal a cause the log keeps; these hold what the Capture signs and
+  // the error it hands the logger.
+  it('stores the Capture with the PDF failed, and keeps the record, when the page is taller than the PDF bound', async () => {
+    ctl.contentHeight = MAX_PDF_CONTENT_HEIGHT_PX + 1
+    const { id, entry, handed, failures } = await captureOnce()
+    expect(entry.inventory).toEqual({
+      mhtml: MHTML_PART,
+      transactionRecord: RECORD_PART,
+      screenshot: { ...SCREENSHOT_PART, truncated: true, contentHeight: 50_001 },
+      pdf: FAILED
+    })
+    expect(entry).not.toHaveProperty('pdfHash')
+    expect(existsSync(file(id, 'pdf'))).toBe(false)
+    expect(entry.transactionRecordHash).toBe(sha256(readFileSync(file(id, 'warc.gz'))))
+    expect(finishFields(handed)).toEqual(['inventory', 'transactionRecord', 'boundTls'])
+    expect(failures).toEqual([
+      {
+        code: 'backgroundRenderer.pdf_failed',
+        context: [],
+        error:
+          'Error: The page is 50001 CSS pixels tall, over MAX_PDF_CONTENT_HEIGHT_PX (50000), ' +
+          'so it was not printed'
+      }
+    ])
+  }, 30_000)
+
+  it('stores the Capture with the PDF failed, and keeps the record, when the print does not settle', async () => {
+    ctl.printHangs = true
+    const { id, entry, handed, failures } = await captureOnce()
+    expect(entry.inventory).toEqual({
+      mhtml: MHTML_PART,
+      transactionRecord: RECORD_PART,
+      screenshot: SCREENSHOT_PART,
+      pdf: FAILED
+    })
+    expect(entry).not.toHaveProperty('pdfHash')
+    expect(existsSync(file(id, 'pdf'))).toBe(false)
+    expect(finishFields(handed)).toEqual(['inventory', 'transactionRecord', 'boundTls'])
+    expect(failures).toEqual([
+      {
+        code: 'backgroundRenderer.pdf_failed',
+        context: [],
+        error: 'PrintTimeout: The print did not settle within 5000ms'
+      }
+    ])
+  }, 30_000)
+
+  // The path the report behind #2268 came through: the queue's log line, read back from the log
+  // file the logger wrote.
+  it.each([
+    [
+      'a page taller than the PDF bound',
+      (): void => {
+        ctl.contentHeight = MAX_PDF_CONTENT_HEIGHT_PX + 1
+      },
+      { name: 'Error', code: 'PDF_TOO_TALL' }
+    ],
+    [
+      'a print that does not settle',
+      (): void => {
+        ctl.printHangs = true
+      },
+      { name: 'PrintTimeout', code: null }
+    ]
+  ] as const)(
+    'logs the cause of the PDF failure for %s',
+    async (_case, arrange, error) => {
+      arrange()
+      initLogger(tempDir, 'pdf-cause-session')
+      try {
+        await captureOnce()
+        const written = readRecentEntries(100)
+          .filter(({ code }) => code === 'backgroundRenderer.pdf_failed')
+          .map(({ code, error: logged }) => ({
+            code,
+            error: { name: logged?.name, code: logged?.code }
+          }))
+        expect(written).toEqual([{ code: 'backgroundRenderer.pdf_failed', error }])
+      } finally {
+        disposeLogger()
+      }
+    },
+    30_000
+  )
 })

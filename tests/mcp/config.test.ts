@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { resolveConfig } from '../../src/mcp/config'
+import { setSettingsPath } from '@main/services/settings'
+import { trimmedOperatorName } from '@main/services/operatorName'
+import { readOperatorName, resolveConfig } from '../../src/mcp/config'
 
 describe('MCP server configuration', () => {
   let userData: string
@@ -77,5 +79,46 @@ describe('MCP server configuration', () => {
     rmSync(join(userData, 'captures'), { recursive: true })
 
     expect(() => resolveConfig(['--user-data', userData], {})).toThrow('does not exist')
+  })
+
+  // Known answers for the name the Exhibit inventory's unnumbered marker depends on (X47,
+  // #2270), each checked against the app's own read of the same file.
+  describe('the operator name', () => {
+    const cases: Array<[string, string | null, string]> = [
+      ['no settings file', null, ''],
+      ['a saved name', JSON.stringify({ operatorName: 'Saved Operator' }), 'Saved Operator'],
+      ['a padded name', JSON.stringify({ operatorName: '  Saved Operator ' }), 'Saved Operator'],
+      ['a blank name', JSON.stringify({ operatorName: '   ' }), ''],
+      ['no name key', JSON.stringify({ storagePath: '' }), ''],
+      [
+        'a file the schema rejects',
+        JSON.stringify({ operatorName: 'Saved Operator', theme: 'neon' }),
+        ''
+      ],
+      ['a file that does not parse', '{"operatorName": "Saved Operator', ''],
+      ['a file holding null', 'null', '']
+    ]
+
+    for (const [label, file, expected] of cases) {
+      it(`reads ${JSON.stringify(expected)} from ${label}, as the app does, and writes nothing`, () => {
+        const settingsPath = join(userData, 'settings.json')
+        if (file !== null) writeFileSync(settingsPath, file)
+        setSettingsPath(settingsPath)
+
+        expect(readOperatorName(userData)).toBe(expected)
+        expect(trimmedOperatorName()).toBe(expected)
+        if (file === null) expect(existsSync(settingsPath)).toBe(false)
+        else expect(readFileSync(settingsPath, 'utf-8')).toBe(file)
+      })
+    }
+
+    it('reads the name saved since the last read', () => {
+      const settingsPath = join(userData, 'settings.json')
+      writeFileSync(settingsPath, JSON.stringify({ operatorName: '' }))
+      expect(readOperatorName(userData)).toBe('')
+
+      writeFileSync(settingsPath, JSON.stringify({ operatorName: 'Saved Operator' }))
+      expect(readOperatorName(userData)).toBe('Saved Operator')
+    })
   })
 })

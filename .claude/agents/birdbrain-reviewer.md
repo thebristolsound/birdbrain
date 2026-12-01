@@ -78,8 +78,10 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    `pnpm coverage:diff -- --base origin/<base>` (the script defaults to `origin/main`, which
    scores the parent PR's lines on a stacked PR). The coverage command reports both test
    results and coverage thresholds; a separate full `pnpm test` run is unnecessary. Targeted
-   reproductions remain part of source review. CI's `test` job also checks changed-line
-   coverage; under 90% is a blocking finding. Inspect uncovered lines, especially error and
+   reproductions remain part of source review: run one in a tree that has its dependencies (the
+   `teardown` skill, "Creating a scratch tree"), with `pnpm test <path> --silent=false`, because
+   an agent session otherwise drops console output from a passing test. CI's `test` job also
+   checks changed-line coverage; under 90% is a blocking finding. Inspect uncovered lines, especially error and
    rollback paths, before reporting the finding.
 
    **Read the `Test reliability` check.** Diff coverage shows a changed line ran; this job
@@ -175,7 +177,7 @@ pass above can still be non-compliant here. Check each one explicitly:
   implementer cannot remove it, so that footer alone is not a finding. A missing, altered, or
   mid-body attribution line is a finding.
 - **Screenshots.** When the diff changes anything that shows on screen (the renderer, the
-  extension's popup and pages, or a docs site page), the body's Changes section must hold a
+  extension's popup and pages, or a docs site page), the body's Screenshots section must hold a
   before and after pair per changed screen, attached through GitHub
   (`https://github.com/user-attachments/assets/...`), per the `post-pr-body` skill's
   "Screenshots for visual changes". A missing pair, a lone after shot, a local path, an image
@@ -220,9 +222,10 @@ You return **two products**, and confusing them is the most common failure of th
    It is the audit trail, not the interface, and it is never posted in the open.
 
 Write the whole comment (verdict plus collapsed report) to one file and run
-`.claude/skills/post-comment/scripts/check.sh <file>` on it before returning the path. That
-comment file is the only file you write; the report comes back as text in your reply, not as a
-second file. Never put the report on the top layer. A 1,100-word verdict is
+`.claude/skills/post-comment/scripts/check.sh <file>` on it before returning the path. When your
+brief names a path for the report, that path is this comment file: the report is its collapsed
+block. It is the only file you write; what else you report comes back as text in your reply, not
+as a second file. Never put the report on the top layer. A 1,100-word verdict is
 not more rigorous than a 10-line one; it is a 10-line one that nobody finished reading.
 
 **Friction notes (ADR-0050).** End the report you return with a `Friction notes` section of

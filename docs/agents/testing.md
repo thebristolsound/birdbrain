@@ -29,6 +29,17 @@ A failed coverage run can leave an earlier `coverage/coverage-final.json` in pla
 
 **`tests/components/**/*.test.tsx` run in the jsdom Vitest project**, not the Electron node one; the node project's `tests/**/*.test.ts` include glob does not match `.test.tsx`. A `// @vitest-environment jsdom` directive in a component test is therefore valid and may be kept for clarity — it is not an invalid override of the Electron environment.
 
+## Real-browser suites
+
+The suites under `tests/main/services/launchedBrowser/` that launch the pinned Chrome for
+Testing skip unless they run under `xvfb-run`, so `pnpm test` on a desktop opens no browser
+window. Run them with `pnpm test:real-browser`. It gives each file an `xvfb-run` of its own,
+puts the Egress suite inside the loopback-only network namespace it requires, refuses to start
+when the pinned build is not on disk, and fails when a suite skipped any test or ran none. Vitest runs files in
+parallel, so two of these files under one `xvfb-run` share one display, where a browser from
+one file can sit in front of the other's while it captures. To run one file, pass it:
+`pnpm test:real-browser <file>`.
+
 ## sharp under Electron on Linux
 
 On some Linux systems every test file that uses sharp dies with `Worker exited unexpectedly with signal SIGSEGV`: on the maintainer's Arch machine, `thumbnails`, `export`, `exhibitModel`, `backgroundRenderer` and `burnAnnotations` under `tests/main/services/`. The missing coverage then fails the `src/main/services/*.ts` threshold. GitHub's Ubuntu 26.04 runner crashes on the same five files, and `ubuntu-latest` began resolving to it on 2026-10-27, so the workflow jobs that run the unit tests pin `runs-on: ubuntu-24.04`, which does not crash. The app is not affected: the crash needs `ELECTRON_RUN_AS_NODE=1`, which only the test runner uses.
@@ -38,7 +49,7 @@ The cause is [electron/electron#46323](https://github.com/electron/electron/issu
 The workaround builds sharp against the system libvips, so it shares Electron's GLib, and uses that build only in tests:
 
 1. Install a libvips at least as new as sharp's `config.libvips` (8.18.7 for sharp 0.35.5), linked against the system GLib; `pkg-config --modversion vips-cpp` shows the version the build will use. If your distribution's package is older, build libvips from its release tarball into a directory of your own, with `LDFLAGS=-Wl,-rpath,<prefix>/lib` at `meson setup` so its two libraries find each other, and set `PKG_CONFIG_PATH=<prefix>/lib/pkgconfig` when you run the next step. On Arch, building libvips needs `glib2-devel`.
-2. Run `pnpm build:test-sharp`. It copies sharp into `.cache/test-sharp/` (ignored) and builds it there; nothing under `node_modules` changes. Rerun it after a libvips upgrade. With `BIRDBRAIN_TEST_SYSTEM_SHARP=1` exported, `pnpm install` runs it for you, so a new worktree or a sharp upgrade needs no separate step; if that build fails, the install only warns.
+2. Run `pnpm build:test-sharp`. It copies sharp into `.cache/test-sharp/` (ignored) and builds it there; nothing under `node_modules` changes. Rerun it after a libvips upgrade. The script loads the new addon before it finishes; when a library the addon links is missing, for example one a system upgrade removed from under a libvips built into your home directory, it deletes the addon and names the library. With `BIRDBRAIN_TEST_SYSTEM_SHARP=1` exported, `pnpm install` runs it for you, so a new worktree or a sharp upgrade needs no separate step; if that build fails, the install only warns.
 3. Run tests with `BIRDBRAIN_TEST_SYSTEM_SHARP=1`, for example `BIRDBRAIN_TEST_SYSTEM_SHARP=1 pnpm test`, or export it in your shell. `tests/setup/system-sharp.ts` then hands sharp the system build in place of the prebuilt addon.
 
 The swap is test-only by design. `src/main/services/thumbnails.ts` is a blocking-tier evidence path: its output is hashed into signed `derivation` entries that record `sharpVersion` and `libvipsVersion`, and a system build reports the same libvips version while encoding with different codec libraries. Keeping the system build out of `node_modules` keeps it out of the dev app and every package. The cost is that thumbnail bytes in local tests may differ from CI; CI stays the authority for them.
@@ -61,3 +72,26 @@ The probe samples at most 40 mutants (`--max-mutants`), spread evenly over the c
 The probe does not run end-to-end specs, because each mutant would need a fresh `pnpm build`. The `test-reliability-reviewer` agent (`.claude/agents/test-reliability-reviewer.md`) reads changed specs and unit tests against their titles, and uses the probe's report as evidence.
 
 Both experiments edit tracked files while the tests run and put them back afterwards. The probe refuses to start on a tree with uncommitted changes, and `SIGINT` or `SIGTERM` stops the running tests and restores the files before it exits. While any file is edited, `.cache/test-reliability/journal.json` lists it. A run killed with no chance to restore leaves the journal, and the next run refuses to start and prints the `git checkout` command that restores the files. Do not edit files or run other tests in the same tree while the probe runs.
+
+## Mutation baseline
+
+The probe above scores the lines one branch changed, with at most 40 mutants from eight kinds of edit. `pnpm test:mutation` asks the wider question for a whole module: of every fault StrykerJS can write into it, how many do the unit tests catch? It runs on demand, is not in CI, and fails on no score. Use it to find a module whose tests are weaker than its coverage figure suggests, or to check a module before a refactor that will lean on its tests.
+
+Stryker copies the tree into `.cache/stryker-tmp/` and mutates the copy, so it runs on a dirty tree and never edits tracked files. `scripts/test-mutation.mjs` starts it inside Electron (`ELECTRON_RUN_AS_NODE=1`), as `pnpm test` starts Vitest: Stryker's workers run on the binary that started it, and the native modules are built for Electron's ABI.
+
+The default scope is `src/packages/`, scored against the tests under `src/packages/`. For anything else pass both flags:
+
+```bash
+pnpm test:mutation --mutate src/shared/safeFilename.ts --tests tests/shared
+pnpm test:mutation --mutate 'src/shared/noteDoc.ts:40-90' --tests tests/shared/noteDoc.test.ts
+```
+
+`--mutate` is Stryker's own flag and takes globs and line ranges. `--tests` belongs to the script: the directories or test files, comma-separated, that the mutants are scored against. Within them, a mutant reruns only the test files that import the mutated file. Keep `--tests` narrow. With all of `tests/` in scope, `src/shared/safeFilename.ts` (28 lines) pulled in the IPC and component suites and took seven minutes. A narrow scope also asks the stricter question: whether the module's own tests pin it.
+
+Do not use Stryker's `--testFiles` for this. With it, Stryker 10.1 switches a mutant on only after the test file has loaded, so a mutant in code that runs as a module loads (a top-level constant, or a function a test file calls at its top level) is never live and is reported as a survivor. `vitest.mutation.config.ts` narrows the tests in the Vitest config for that reason.
+
+A test that reads source files as text fails the initial run, because each sandboxed source file carries all of its mutants side by side. `vitest.mutation.config.ts` lists the ones to leave out (`READS_SOURCE_AS_TEXT`); add any other you meet.
+
+The report lands in `.cache/stryker/report/mutation.html`, with every mutant shown in place and the tests that covered it. Each set of arguments keeps its results in its own `.cache/stryker/incremental-<hash>.json`, so a run reports only the mutants in its own scope. The next run with the same arguments retests only mutants whose code or covering tests changed; `--force` retests everything.
+
+Read survivors as you read the probe's: name the input that would expose the mutant, or the reason none exists. Two kinds are usually noise here. A mutated log or error-message string is only a gap when the wording is part of a contract, and a `>=` for `>` survives wherever the two values can never be equal.

@@ -745,6 +745,9 @@ export interface BirdbrainSettings {
     'overview' | 'captures' | 'selectors' | 'notes' | 'tags' | 'signals' | 'data' | 'settings'
   hasCompletedOnboarding: boolean
   detailsPanelCollapsed: boolean
+  // Whether the Chain of custody section of the Capture details panel is open. A display
+  // preference: it changes nothing a Capture, a hash or an export holds.
+  custodySectionOpen: boolean
   tooltipsSeen: Record<string, boolean>
   // Coach-mark tour state (#404). Chapter keys are 'intro' | 'ext' | 'case'.
   onboardingChapters: Record<string, boolean>
@@ -1378,12 +1381,13 @@ export const ERROR_NAMES = [
   'PeerByeError',
   'PeerUnreachableError',
   // A Background Job that ran out of time or was cancelled, and the Transaction
-  // Record bound that expired (#2121): the log drops messages, so the name is
-  // what says which.
+  // Record bound that expired (#2121) or the print's (#2268): the log drops
+  // messages, so the name is what says which.
   'RecaptureTimeout',
   'RecaptureCancelled',
   'TransactionRecordCollectTimeout',
   'TransactionRecordWriteTimeout',
+  'PrintTimeout',
   // Thrown before a render's first step, so the name is all its failed line says of the cause.
   'EgressUnavailableError'
 ] as const

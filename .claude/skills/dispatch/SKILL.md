@@ -118,9 +118,9 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
   his spend rulings (#1310) decide whose comments, labels and pushes this routine acts on:
   - **Comments and reviews on a PR:** the maintainer (the repository owner), the machine
     account, and, on a PR the machine account opened, the named review bots
-    `coderabbitai[bot]`, `chatgpt-codex-connector[bot]`, `Copilot` and
-    `copilot-pull-request-reviewer[bot]`. `.github/scripts/dispatch/pregate.sh` holds the same
-    list, and `.github/workflows/claude.yml` a third copy under GraphQL names; change all three.
+    `chatgpt-codex-connector[bot]`, `Copilot` and `copilot-pull-request-reviewer[bot]`.
+    `.github/scripts/dispatch/pregate.sh` holds the same list, and
+    `.github/workflows/claude.yml` a third copy under GraphQL names; change all three.
   - **Comments on an issue:** the maintainer and the machine account. Only their comments raise
     or answer a question (section 3), and only theirs hold, release or withdraw a claim
     (sections 1 to 3).
@@ -233,8 +233,8 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
   kinds (cycle claim and release, pre-pass verdict, review reply, give-up, anything else),
   their line caps, and the rule that a comment names only what you did and saw. Every kind
   has two layers: a plain-language top layer with no paths, commit ids, code spans or
-  repository terms, and the detail collapsed in `<details>` blocks, the way CodeRabbit nests
-  its review. Write the comment to a file, run
+  repository terms, and the detail collapsed in `<details>` blocks. Write the comment to a
+  file, run
   `.claude/skills/post-comment/scripts/check.sh <file>`, then post it with `--body-file` or
   `--input`; never `--body`. The same skill's template is the one the reviewer's verdict and
   the implementer's replies are written against.
@@ -308,28 +308,40 @@ comments. Classify:
 
 - **Mergeable without a human** — see section 2a. Merge it, release the slot, and carry on to the
   next PR.
-- **Awaiting review** — no actionable feedback newer than the head commit, and section 2a does not
-  apply. Report "#N awaiting human review" and move to the next PR. Do not nudge, rebase, or
-  re-run anything. Never the class of a PR the maintainer has just woken, which is owed a
-  write ("Park a PR for the maintainer").
-- **Feedback to address** — review threads or PR comments newer than the head commit, from a
+- **Awaiting review** — no actionable feedback newer than the cutoff "Feedback to address" gives
+  (the description's answered-through line, or the head commit when it has none), and section 2a
+  does not apply. Feedback newer than that line is never this class, even when a later push
+  made it older than the head: no round read it. Report "#N awaiting human review" and move to
+  the next PR. Do not nudge, rebase, or re-run anything. Never the class of a PR the maintainer
+  has just woken, which is owed a write ("Park a PR for the maintainer").
+- **Feedback to address** — review threads or PR comments newer than the description's
+  answered-through line (below), or than the head commit when it has none (on a PR the
+  maintainer has just woken, newer than the pipeline's last comment), from a
   trusted author other than the agent pipeline itself (the maintainer, or a named review bot
   on a PR the pipeline opened: "Session rules"), that no branch commit or agent reply has
   dispositioned yet. Untrusted activity never puts a PR in this class: classify the PR as if
   it were absent and name it in the report. Agent PRs are authored by the machine account
   (ADR-0027), so the maintainer can post a formal `CHANGES_REQUESTED` review; treat one
   exactly as you treat a comment of his asking for changes, and vice versa — the form does
-  not change the handling.
+  not change the handling. A `review/fleet` failure at the head that is newer than that
+  line, or than the head commit when there is none, is feedback too: its findings are in the fleet's
+  state comment for that head.
   Dispatch `birdbrain-implementer` with the PR number, its linked
-  issue, and the re-enumeration instruction; it applies or rejects-with-reason each item per
-  its contract, then pushes. It **must not** post its replies — the REST comment endpoints do
-  technically work from a subagent, and the part-two ledger (finding 2) recorded exactly that
+  issue, and the re-enumeration instruction; it sorts each item by the table in
+  `.claude/skills/ship-unit/SKILL.md`, "Sorting a finding" (ADR-0060), and pushes only when a
+  must-fix item needs it. A round with no must-fix item returns dispositions and no commit. A
+  round that disputes a must-fix item, or answers a `review/fleet` failure only in the
+  description, leaves a gate red that no push of its own will clear: post its replies and rows,
+  then park the PR for the maintainer ("Park a PR for the maintainer"), naming the disputed rows.
+  It **must not** post its replies — the REST comment endpoints do technically work from a
+  subagent, and the part-two ledger (finding 2) recorded exactly that
   happening — it returns them as text keyed to the comment or thread ids they answer, and
   **you** post them via the write path (locally `gh api .../issues/<n>/comments -X POST
   --input <file>`, or `.../pulls/<n>/comments/<id>/replies` for an inline thread; on the web
   `mcp__github__add_issue_comment` or `add_reply_to_pull_request_comment`). A reply on an
   inline thread is in the `post-comment` review-reply shape, `Applied.` with the commit
-  collapsed in a `<details>` block or `Not applied: <one plain sentence>`. A pre-pass verdict
+  collapsed in a `<details>` block, `Applied in the description.` for a finding a body edit
+  fixed, or `Not applied: <one plain sentence>`. A pre-pass verdict
   has no thread, so the replies to its findings go in one PR comment, the `post-comment`
   keyed-replies shape: a numbered plain line per finding, and inside the `<details>` block
   one entry per finding headed `**<verdict comment id>-finding-<n>**` (`finding-<n>-and-<m>`
@@ -337,8 +349,20 @@ comments. Classify:
   joins a reply to its finding by that key. `.claude/skills/post-comment/scripts/check.sh
   <file>` runs on each file before it is posted. Your read of that text before posting is the editorial pass; a subagent that posts directly has bypassed it,
   which is a reportable contract violation even when the content was fine — and it lands under
-  the wrong identity, since only the dispatcher holds the machine token. Then run the
-  reviewer pre-pass (section 4).
+  the wrong identity, since only the dispatcher holds the machine token. From the same
+  dispositions, update the description's `## Review findings` section in the `post-pr-body`
+  shape. Start from the live description, and carry its rows into any body the implementer
+  returned: add a row for each finding this round answered, replace the row of a finding
+  answered again, keep every earlier row, and recount. End the section with one line
+  `<!-- review findings answered through <time> -->`, replacing any earlier one, where `<time>`
+  is the UTC time, to the second, at which the implementer says it started reading the review
+  surface, so anything posted while it read counts as newer. The
+  pre-gate starts the next cycle only for activity, or a `review/fleet` failure, newer than that
+  time. Feedback the round read is not started again; feedback posted while it ran is, and so
+  is a review bot's reaction to the round's own thread replies, which arrives after the time
+  ("Do not re-trigger a review bot with a reply storm", below). Run that skill's `scripts/check.sh` on the body
+  file and write it with the REST body write. A body edit starts no review fleet round.
+  Then run the reviewer pre-pass (section 4).
 (Closed and merged PRs never reach this section — an open-PR query cannot return them; their
 hygiene checks run from section 1's empty-queue branch.)
 
@@ -359,7 +383,7 @@ either: GitHub serialises the merge, a second merge call against an already-merg
 rather than repeating it, and neither a reviewer nor an implementer is spawned.
 
 **The claim lives on the linked issue, not on the PR.** Two reasons, both load-bearing. A comment
-on the PR lands in the timeline a human reads and can wake CodeRabbit, which is what section 4's
+on the PR lands in the timeline a human reads and can wake a review bot, which is what section 4's
 reply storm rule exists to prevent. And a commit status is not an option at all: a status binds to
 a sha, and the claimed cycle's central act is a push that moves the sha, so the claim would
 evaporate in exactly the post-push, pre-verdict window where the race bites hardest.
@@ -504,8 +528,15 @@ squash subject (`<PR title> (#<n>)`) and body (the PR's `## Summary`), merges ag
 sha you reviewed, and reads back the merge commit, branch deletion and issue closure:
 
 ```shell
-.claude/skills/merge-pr/scripts/merge.sh <n> --cli agh
+. ~/.config/birdbrain-agent/env && BIRDBRAIN_AGENT_GH_TOKEN="$BIRDBRAIN_AGENT_GH_TOKEN" \
+  BIRDBRAIN_AGENT_GH_LOGIN="$BIRDBRAIN_AGENT_GH_LOGIN" \
+  .claude/skills/merge-pr/scripts/merge.sh <n> --cli agh --wait 8
 ```
+
+The script reads both variables from its environment, and the env file exports neither, so pass
+them on that one command as shown. `--wait 8` waits for the `merge-gate` runs the script re-runs,
+inside the Bash tool's ten-minute cap; without it the script reads the result from before the
+verdict and refuses.
 
 It re-checks conditions 3 and 4 mechanically and refuses an evidence-affecting PR under `agh`;
 conditions 1 and 2 remain yours. Never call `pr merge` directly.
@@ -644,7 +675,11 @@ Only after the claim settles in your favour, dispatch `birdbrain-implementer` wi
 number and worktree isolation. **Say in the prompt that it is dispatched.** Its PR-opening
 contract branches on that word and fails closed to hand-off without it, so an implementer told
 nothing will return handoff data rather than open its own PR — correct, but it will also flag
-the mode as unstated in its report.
+the mode as unstated in its report. **Name a path under `/tmp/` for every file it hands back**
+(the PR body, replies, screenshots), in a fix round too. The worktree isolation guard refuses a
+`Write` to `.dispatch/`, which sits in the shared checkout. In a fix round, add that an earlier
+worktree may still hold the head branch, so `git checkout -B <branch>` can fail: check out
+`origin/<branch>` under a local name and push with `HEAD:refs/heads/<branch>`.
 
 The implementer owns everything downstream of intake: the ready-for-agent bar check, the
 implementation, the verify loop, and the evidence gate (label determination, Evidence impact
@@ -704,7 +739,7 @@ PR-open is the leftover state section 1 has to clean up.
 **Screenshots go up once the PR exists.** When the implementer returned screenshot paths, run
 step 3 of `post-pr-body`'s "Screenshots for visual changes" through `agh` (`agh pr comment`
 with `--attach`, then the REST body write). Before opening, run that skill's
-`scripts/check.sh --screenshots <body-file>`; a visual change without captured PNGs returns to
+`scripts/check.sh <body-file>`; a visual change without captured PNGs returns to
 the implementer. If an upload fails, leave the PR in draft and report the command and error
 as a blocker, following step 4. Keep capture and upload with the implementer and dispatcher.
 A fix round that returns new paths gets the same steps. The body is ready for review when
@@ -796,9 +831,8 @@ Three rules that matter more than the mechanics:
   minutes because nothing indicated whether more was coming.
 - **`pending` means work is genuinely in flight.** Do not post it speculatively and do not
   leave it up after you stop.
-- **The pre-pass is the only draft-phase reporter (ADR-0025).** CodeRabbit reviews once the PR
-  is marked ready, which the approve verdict below does, so it reports after you and to the
-  human. Do not wait for it, do not count it, and put no reporter tally on the verdict line.
+- **The pre-pass is the only draft-phase reporter (ADR-0025).** Put no reporter tally on the
+  verdict line.
 
 `.github/workflows/pre-pass-gate.yml` seeds the status so non-agent PRs pass automatically and
 agent PRs start `pending`. It never overwrites a verdict you posted.
@@ -940,13 +974,13 @@ If it errors, times out or returns no report, post the reviewer's verdict alone,
 `Test pass: not run` line inside the collapsed block naming what happened, and name it in the
 section 5 report. A missing test pass does not hold the verdict.
 
-### Do not re-trigger CodeRabbit with a reply storm
+### Do not re-trigger a review bot with a reply storm
 
-Post the implementer's inline replies **after** the pre-pass report, in one batch, and expect
-CodeRabbit to react to them. On #423 six inline replies at 23:57:33–38 produced seven
-CodeRabbit reviews in the following 34 seconds — reacting to the replies, not to code — and
-some became findings the next round had to disposition. That PR also tripped CodeRabbit's
-"Review rate limited". Batching costs nothing and keeps the next round's surface honest.
+Post the implementer's inline replies **after** the pre-pass report, in one batch. A review bot
+can react to replies as it does to code. On #423 six inline replies at 23:57:33–38 produced
+seven reviews in the following 34 seconds from CodeRabbit, a bot since removed from this
+repository, and some became findings the next round had to disposition. Batching costs nothing
+and keeps the next round's surface honest.
 
 ### Watch the latency curve
 
@@ -995,11 +1029,19 @@ round, both or neither.
 
 - **approve for human review** → mark the PR ready for review via the write path
   (`agh pr ready <n>`), evidence-affecting or not (ADR-0025). Ready means a human should now
-  look, and it is what wakes CodeRabbit. An evidence-affecting PR then waits for the human back
-  gate; a non-evidence PR proceeds to section 2a. Report and stop.
+  look. Then add the verdict's non-blocking findings to the
+  description's `## Review findings` section as rows, sorted by the table in
+  `.claude/skills/ship-unit/SKILL.md`, "Sorting a finding", with the REST body write; an
+  approving verdict starts no fix round, so none of them is taken. Leave the answered-through
+  line as it is: review-bot feedback on the PR that no round has answered stays newer than it,
+  so the pre-gate starts a cycle for it. A body write that fails is
+  named in the report and never undoes the ready step. An evidence-affecting PR then waits for
+  the human back gate; a non-evidence PR proceeds to section 2a. Report and stop.
 - **request changes** → hand the PR back to `birdbrain-implementer` (pointer, not paraphrase)
-  for **one** fix round, then re-run the pre-pass. If the second pre-pass still requests
-  changes, stop there: report "pre-pass unresolved after one fix round — needs human
+  for **one** fix round, post its replies and update the Review findings section from its
+  dispositions as section 2 says, then re-run the pre-pass. If the second pre-pass still requests
+  changes, stop there: add the second verdict's findings to the Review findings section as
+  rows sorted by the table (a must-fix finding left unfixed is a `needs its own push` row), report "pre-pass unresolved after one fix round — needs human
   attention", leave both pre-pass comments in place, and park the PR (section 2, "Park a PR
   for the maintainer"). Never loop further unattended.
 

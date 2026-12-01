@@ -12,7 +12,9 @@
 # trusted_prepass), and the rest is named in the step summary. And how much: the
 # spend cap below holds a cycle past its limits, and holds when it cannot count.
 # It counts only the runs GitHub still lists, and anyone with write access can
-# delete a finished run. The ceiling is then dispatch.yml's schedule: a fire
+# delete a finished run; a local host adds the cycles its own ledger records
+# (DISPATCH_LOCAL_LEDGER), of which the pre-gate on Actions has no record. The
+# ceiling on Actions is then dispatch.yml's schedule: a fire
 # every hour since ADR-0045 (every 4 hours when the maintainer accepted the
 # ceiling on 2026-09-28), one run at a time, and a job that skips any start or
 # re-run but a scheduled first attempt or his, so 24 cycles a day plus any he
@@ -29,7 +31,8 @@
 #
 # $1 = mode. report mode always runs; it exists to compare a runner's
 # classification against an interactive session's.
-# Env: GH_TOKEN (machine token), LOGIN (machine login, optional).
+# Env: GH_TOKEN (machine token), LOGIN (machine login, optional),
+#      DISPATCH_LOCAL_LEDGER (optional: a local host's record of its paid cycles).
 # Output: run=true|false, reason.
 set -euo pipefail
 
@@ -54,7 +57,7 @@ me="${LOGIN:-}"
 # REST names the Copilot reviewer's inline comments `Copilot` and its reviews
 # `copilot-pull-request-reviewer[bot]`. The maintainer's login is in lib.sh.
 maintainer="$MAINTAINER"
-review_bots='["coderabbitai[bot]","chatgpt-codex-connector[bot]","Copilot","copilot-pull-request-reviewer[bot]"]'
+review_bots='["chatgpt-codex-connector[bot]","Copilot","copilot-pull-request-reviewer[bot]"]'
 # Every label this step reads, and whose adding (labeled) and removing
 # (unlabeled) count: m is the maintainer, p the pipeline. A label's trusted state
 # is the one the newest counted event set, and an item with no counted event
@@ -103,6 +106,25 @@ cap_target_since="$(date -u -d "$CAP_PER_TARGET_WINDOW" +%FT%TZ)"
 # GitHub allows a re-run up to 30 days after a run's first attempt.
 cap_rerun_since="$(date -u -d '30 days ago' +%FT%TZ)"
 
+# A local host (scripts/dispatch-workflow/phase.sh) has no Actions run to count, so it
+# records each paid cycle it starts as one JSON line in DISPATCH_LOCAL_LEDGER, with at
+# least {at, targets} in the shape paid_cycles gives. Prints the lines since
+# cap_total_since as [{at, targets}], and [] when no ledger is named. A named ledger that
+# is missing, or a line of any other shape, fails the count, and the caller holds: a
+# record this step cannot read is a cycle it cannot count.
+local_cycles() {
+  [ -n "${DISPATCH_LOCAL_LEDGER:-}" ] || { echo '[]'; return 0; }
+  [ -f "$DISPATCH_LOCAL_LEDGER" ] || return 1
+  jq -c -n --arg since "$cap_total_since" '[inputs
+    | if type == "object"
+        and ((.at | type) == "string")
+        and (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
+        and (.targets == null
+          or ((.targets | type) == "array" and all(.targets[]; type == "number")))
+      then . else error("not a ledger line") end
+    | select(.at >= $since) | {at, targets}]' "$DISPATCH_LOCAL_LEDGER"
+}
+
 decide() {
   echo "run=$1" >> "$out"
   echo "reason=$2" >> "$out"
@@ -118,12 +140,16 @@ decide() {
 cap_paid=""
 cap_held=""
 start() {
-  local reason="$2" n last used
+  local reason="$2" n last used here
   local -a targets
   read -ra targets <<<"$1"
   if [ -z "$cap_paid" ]; then
     cap_paid="$(paid_cycles)" \
       || decide false "could not count the paid cycles already started, so the spend cap holds this one: $reason"
+    here="$(local_cycles)" \
+      || decide false "could not read the local host's record of its paid cycles, so the spend cap holds this one: $reason"
+    cap_paid="$(jq -c -n --argjson listed "$cap_paid" --argjson here "$here" '$listed + $here')" \
+      || decide false "could not count the paid cycles: $reason"
   fi
   used="$(jq length <<<"$cap_paid")" || decide false "could not count the paid cycles: $reason"
   if [ "$used" -ge "$CAP_TOTAL" ]; then
@@ -311,6 +337,21 @@ newest_trusted() {
                elif $scope == "others" then .login != $me
                else true end)
       | .at' <<<"$1" | sort | tail -1
+}
+
+# The time the last round on PR JSON $1 read its reviews, from the line dispatch writes in the
+# description's Review findings section (ADR-0060), or nothing. A time in the future is ignored,
+# so an edited description cannot hold off activity that has not happened yet.
+answered_through() {
+  local at now
+  # Only the Review findings section counts: the same text quoted elsewhere in the body, such as
+  # an example in Proof, is not dispatch's record.
+  at="$(jq -r '.body // ""' <<<"$1" | tr -d '\r' \
+    | awk '/^## /{h = $0; sub(/[ \t]+$/, "", h); in_section = (h == "## Review findings")} in_section' \
+    | grep -oE '<!-- review findings answered through [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z -->' \
+    | tail -1 | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z')" || return 0
+  now="$(date -u +%FT%TZ)"
+  [[ "$at" > "$now" ]] || printf '%s' "$at"
 }
 
 # Name untrusted activity in $2 on PR $1 newer than $3. It is reported, never counted.
@@ -509,6 +550,9 @@ for n in $(jq -r '.[]' <<<"$prs"); do
   # pipeline's own verdict counts there.
   after="$head_at"
   than="its head ($head_at)"
+  # The Review findings section records when the last round started reading the reviews
+  # (ADR-0060).
+  through="$(answered_through "$pr")"
   if [ -n "$woken_at" ]; then
     newest="$(newest_trusted "$items" others)"
     if [[ "$answered" > "$head_at" ]]; then
@@ -517,8 +561,28 @@ for n in $(jq -r '.[]' <<<"$prs"); do
     fi
   elif [ "$state" = success ]; then
     newest="$(newest_trusted "$items" others)"
+    # Activity after the recorded read is owed whether or not the round pushed: a comment posted
+    # while a fix round ran is older than the head it pushed, yet nothing answered it.
+    if [ -n "$through" ]; then
+      after="$through"
+      than="the review findings answered through $through"
+    fi
   else
     newest="$(newest_trusted "$items" all)"
+  fi
+  # A review/fleet failure posted after the last recorded read is owed a cycle too, on a woken
+  # PR as on any other with a passing pre-pass: no comment announces it (ADR-0060), and a woken
+  # PR's later reply does not stand for having read it.
+  if [ "$state" = success ]; then
+    fleet_after="${through:-$head_at}"
+    fleet_than="its head ($head_at)"
+    [ -z "$through" ] || fleet_than="the review findings answered through $through"
+    fleet="$(trusted_statuses "$R" "$sha" "$me" \
+      | jq -c '.["review/fleet"] // {state: "absent", at: ""}')"
+    if [ "$(jq -r .state <<<"$fleet")" = failure ] && [[ "$(jq -r .at <<<"$fleet")" > "$fleet_after" ]]; then
+      start "$n" "PR #$n has review/fleet failing at its head since $(jq -r .at <<<"$fleet"), newer than $fleet_than" \
+        || continue
+    fi
   fi
   if [ -n "$newest" ] && [[ "$newest" > "$after" ]]; then
     start "$n" "PR #$n has activity at $newest newer than $than" || continue

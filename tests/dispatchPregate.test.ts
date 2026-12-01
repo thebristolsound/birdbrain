@@ -61,6 +61,8 @@ const REPRO_REMOVED = '2026-09-20T09:40:00Z'
 const OLD_SHA = '0123456789abcdef0123456789abcdef01234567'
 
 type Status = {
+  // The status context; agent/pre-pass when left out.
+  context?: string
   state: 'success' | 'failure' | 'pending' | 'error'
   by: string | null
   at: string
@@ -139,7 +141,8 @@ const fixtures = ({
   events = [],
   headAt = HEAD_AT,
   draft = true,
-  reapplyFails = false
+  reapplyFails = false,
+  body = ''
 }: {
   labels: string[]
   comments: Comment[]
@@ -164,6 +167,8 @@ const fixtures = ({
   draft?: boolean
   // Whether the pre-gate's label writes fail.
   reapplyFails?: boolean
+  // The PR description.
+  body?: string
 }) => ({
   ...lists({
     pulls: [
@@ -171,6 +176,7 @@ const fixtures = ({
         number: PR,
         head: { sha: SHA, ref: BRANCH },
         draft,
+        body,
         user: { login: author },
         labels: labels.map((name) => ({ name }))
       }
@@ -432,7 +438,7 @@ const woken = (at = LABEL_AFTER_PARK) =>
 describe.skipIf(!HAS_JQ)('pregate.sh on a PR parked for the maintainer', () => {
   it.each([
     ['the pipeline', PIPELINE, 'User'],
-    ['a review bot', 'coderabbitai[bot]', 'Bot'],
+    ['a review bot', 'chatgpt-codex-connector[bot]', 'Bot'],
     ['another collaborator', COLLABORATOR, 'User'],
     ['the maintainer', MAINTAINER, 'User']
   ] as const)('stays parked when %s comments after the label', (_, login, type) => {
@@ -613,6 +619,90 @@ describe.skipIf(!HAS_JQ)('pregate.sh on a PR parked for the maintainer', () => {
     })
   })
 
+  // ADR-0060: a review/fleet failure posted after the woken cycle answered is owed a cycle.
+  it('runs for a review/fleet failure posted after the woken cycle answered', () => {
+    const failed = '2026-09-21T11:00:00Z'
+    const prepass: Status = {
+      state: 'success',
+      by: PIPELINE,
+      at: VERDICT_AT,
+      description: 'Approved for human review.'
+    }
+    const answered: Args = {
+      ...removedBy(MAINTAINER),
+      comments: [
+        { login: PIPELINE, at: VERDICT_AT },
+        { login: PIPELINE, at: AFTER_WAKE }
+      ]
+    }
+    const quiet = run(fixtures({ ...answered, statuses: [prepass] }))
+    expect(quiet.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+    const result = run(
+      fixtures({
+        ...answered,
+        statuses: [prepass, { context: 'review/fleet', state: 'failure', by: PIPELINE, at: failed }]
+      })
+    )
+    expect(result.outputs).toEqual({
+      run: 'true',
+      reason: `PR #${PR} has review/fleet failing at its head since ${failed}, newer than its head (${HEAD_AT})`
+    })
+  })
+
+  it('runs for a review/fleet failure the woken cycle had not read when it replied', () => {
+    const read = '2026-09-21T09:50:00Z'
+    const failed = '2026-09-21T09:55:00Z'
+    const result = run(
+      fixtures({
+        ...removedBy(MAINTAINER),
+        body: `## Review findings\n\n<!-- review findings answered through ${read} -->\n`,
+        comments: [
+          { login: PIPELINE, at: VERDICT_AT },
+          { login: PIPELINE, at: AFTER_WAKE }
+        ],
+        statuses: [
+          {
+            state: 'success',
+            by: PIPELINE,
+            at: VERDICT_AT,
+            description: 'Approved for human review.'
+          },
+          { context: 'review/fleet', state: 'failure', by: PIPELINE, at: failed }
+        ]
+      })
+    )
+    expect(result.outputs).toEqual({
+      run: 'true',
+      reason: `PR #${PR} has review/fleet failing at its head since ${failed}, newer than the review findings answered through ${read}`
+    })
+  })
+
+  it('compares a fleet failure on a woken PR with no recorded read against its head', () => {
+    const failed = '2026-09-21T09:55:00Z'
+    const result = run(
+      fixtures({
+        ...removedBy(MAINTAINER),
+        comments: [
+          { login: PIPELINE, at: VERDICT_AT },
+          { login: PIPELINE, at: AFTER_WAKE }
+        ],
+        statuses: [
+          {
+            state: 'success',
+            by: PIPELINE,
+            at: VERDICT_AT,
+            description: 'Approved for human review.'
+          },
+          { context: 'review/fleet', state: 'failure', by: PIPELINE, at: failed }
+        ]
+      })
+    )
+    expect(result.outputs).toEqual({
+      run: 'true',
+      reason: `PR #${PR} has review/fleet failing at its head since ${failed}, newer than its head (${HEAD_AT})`
+    })
+  })
+
   it('owes one cycle to a woken PR whose head another account pushed, then goes quiet', () => {
     const wake: Args = {
       ...removedBy(MAINTAINER),
@@ -765,7 +855,6 @@ type Surface = 'comments' | 'reviewComments' | 'reviews'
 
 // Each bot where it posts: REST shows the Copilot reviewer's inline comments as `Copilot`.
 const REVIEW_BOTS: [string, Surface][] = [
-  ['coderabbitai[bot]', 'comments'],
   ['chatgpt-codex-connector[bot]', 'reviews'],
   ['Copilot', 'reviewComments'],
   ['copilot-pull-request-reviewer[bot]', 'reviews']
@@ -826,6 +915,229 @@ describe.skipIf(!HAS_JQ)('pregate.sh trust list', () => {
       fixtures({ labels: UNPARKED, state: 'success', ...botActivity(login, surface) })
     )
     expect(result.outputs).toEqual({ run: 'true', reason: RAN })
+  })
+
+  // ADR-0060: a round answered without a push leaves the head where it was, and the Review
+  // findings section records when that round read the reviews.
+  const ANSWERED = '2026-09-20T13:00:00Z'
+  const LATER = '2026-09-20T14:00:00Z'
+  const marker = (at: string) =>
+    `## Review findings\n\n<!-- review findings answered through ${at} -->\n`
+  const plus = (base: ReturnType<typeof botActivity>, entry: Comment, surface: Surface) => ({
+    comments: [...base.comments, ...(surface === 'comments' ? [entry] : [])],
+    reviewComments: [...base.reviewComments, ...(surface === 'reviewComments' ? [entry] : [])],
+    reviews: [...base.reviews, ...(surface === 'reviews' ? [entry] : [])]
+  })
+
+  it.each(REVIEW_BOTS)(
+    'does not run again for %s feedback a round answered without a push',
+    (login, surface) => {
+      const bot = botActivity(login, surface)
+      const quiet = run(
+        fixtures({ labels: UNPARKED, state: 'success', body: marker(ANSWERED), ...bot })
+      )
+      expect(quiet.status, quiet.stderr).toBe(0)
+      expect(quiet.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+
+      const newer = run(
+        fixtures({
+          labels: UNPARKED,
+          state: 'success',
+          body: marker(ANSWERED),
+          ...plus(bot, { login, at: LATER, type: 'Bot' }, surface)
+        })
+      )
+      expect(newer.outputs).toEqual({
+        run: 'true',
+        reason: `PR #${PR} has activity at ${LATER} newer than the review findings answered through ${ANSWERED}`
+      })
+    }
+  )
+
+  it('does not run again for a maintainer comment a round answered without a push', () => {
+    const asked = { login: MAINTAINER, at: AFTER_HEAD }
+    const quiet = run(
+      fixtures({ labels: UNPARKED, state: 'success', body: marker(ANSWERED), comments: [asked] })
+    )
+    expect(quiet.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+    const again = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body: marker(ANSWERED),
+        comments: [asked, { login: MAINTAINER, at: LATER }]
+      })
+    )
+    expect(again.outputs).toEqual({
+      run: 'true',
+      reason: `PR #${PR} has activity at ${LATER} newer than the review findings answered through ${ANSWERED}`
+    })
+  })
+
+  it('runs for feedback posted while a fix round ran, though it is older than the head', () => {
+    const read = '2026-09-20T09:30:00Z'
+    const during = '2026-09-20T09:45:00Z'
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body: marker(read),
+        comments: [{ login: 'chatgpt-codex-connector[bot]', at: during, type: 'Bot' }]
+      })
+    )
+    expect(result.outputs).toEqual({
+      run: 'true',
+      reason: `PR #${PR} has activity at ${during} newer than the review findings answered through ${read}`
+    })
+  })
+
+  it('does not let a pipeline comment stand for an answer: only the recorded time does', () => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        comments: [
+          { login: 'chatgpt-codex-connector[bot]', at: AFTER_HEAD, type: 'Bot' },
+          { login: PIPELINE, at: ANSWERED }
+        ]
+      })
+    )
+    expect(result.outputs).toEqual({ run: 'true', reason: RAN })
+  })
+
+  it('reads the answered-through time under a heading with trailing spaces', () => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body: `## Review findings  \n\n<!-- review findings answered through ${ANSWERED} -->\n`,
+        ...botActivity('chatgpt-codex-connector[bot]', 'comments')
+      })
+    )
+    expect(result.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+  })
+
+  it('reads the answered-through time only inside Review findings', () => {
+    const quoted = '2026-09-20T15:00:00Z'
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body: `${marker(ANSWERED)}\n## Proof\n\n<!-- review findings answered through ${quoted} -->\n`,
+        comments: [{ login: 'chatgpt-codex-connector[bot]', at: LATER, type: 'Bot' }]
+      })
+    )
+    expect(result.outputs).toEqual({
+      run: 'true',
+      reason: `PR #${PR} has activity at ${LATER} newer than the review findings answered through ${ANSWERED}`
+    })
+  })
+
+  it('ignores an answered-through time that has not happened yet', () => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body: marker('2099-01-01T00:00:00Z'),
+        ...botActivity('chatgpt-codex-connector[bot]', 'comments')
+      })
+    )
+    expect(result.outputs).toEqual({ run: 'true', reason: RAN })
+  })
+
+  // The body check accepts one spelling of the line at write time (ANSWERED_MARKER in
+  // lint-body.mjs). A line in any other form is no record here, so the head stays the cutoff.
+  const spelt = (time: string) => `<!-- review findings answered through ${time} -->`
+  it.each([
+    ['a numeric zone', spelt('2026-09-20T13:00:00+00:00')],
+    ['no zone', spelt('2026-09-20T13:00:00')],
+    ['a lowercase zone', spelt('2026-09-20T13:00:00z')],
+    ['no seconds', spelt('2026-09-20T13:00Z')],
+    ['fractional seconds', spelt('2026-09-20T13:00:00.000Z')],
+    ['a space for the T', spelt('2026-09-20 13:00:00Z')],
+    ['no space inside the comment', `<!--review findings answered through ${ANSWERED}-->`],
+    ['a capital letter', `<!-- Review findings answered through ${ANSWERED} -->`],
+    ['other words', `<!-- review findings read through ${ANSWERED} -->`]
+  ])('does not read an answered-through line with %s', (_form, line) => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body: `## Review findings\n\n${line}\n`,
+        ...botActivity('chatgpt-codex-connector[bot]', 'comments')
+      })
+    )
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'true', reason: RAN })
+  })
+
+  // The section starts at a heading on a line of its own from the first column and ends at the
+  // next line that starts with "## ". The body check refuses each body at write time
+  // (fail-review-findings-indented.md, -heading-tail.md and -comment-heading.md).
+  it.each([
+    ['under an indented heading', ` ${marker(ANSWERED)}`],
+    [
+      'under a heading with a comment after it',
+      `## Review findings <!-- round 2 -->\n\n${spelt(ANSWERED)}\n`
+    ],
+    [
+      'after a comment line that starts like a heading',
+      `## Review findings\n\n<!-- kept\n## old notes\n-->\n\n${spelt(ANSWERED)}\n`
+    ]
+  ])('reads no answered-through time %s', (_where, body) => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        body,
+        ...botActivity('chatgpt-codex-connector[bot]', 'comments')
+      })
+    )
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'true', reason: RAN })
+  })
+
+  it('runs once for a review/fleet failure posted after the last answer', () => {
+    const statuses: Status[] = [
+      { state: 'success', by: PIPELINE, at: VERDICT_AT, description: 'Approved for human review.' },
+      { context: 'review/fleet', state: 'failure', by: PIPELINE, at: LATER }
+    ]
+    const failing = run(
+      fixtures({ labels: UNPARKED, statuses, body: marker(ANSWERED), comments: [] })
+    )
+    expect(failing.status, failing.stderr).toBe(0)
+    expect(failing.outputs).toEqual({
+      run: 'true',
+      reason: `PR #${PR} has review/fleet failing at its head since ${LATER}, newer than the review findings answered through ${ANSWERED}`
+    })
+    const answered = run(
+      fixtures({ labels: UNPARKED, statuses, body: marker('2026-09-20T15:00:00Z'), comments: [] })
+    )
+    expect(answered.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+  })
+
+  it('does not count a review/fleet failure from outside the trust list', () => {
+    const statuses: Status[] = [
+      { state: 'success', by: PIPELINE, at: VERDICT_AT, description: 'Approved for human review.' },
+      { context: 'review/fleet', state: 'failure', by: COLLABORATOR, at: LATER }
+    ]
+    const result = run(
+      fixtures({ labels: UNPARKED, statuses, body: marker(ANSWERED), comments: [] })
+    )
+    expect(result.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+  })
+
+  // CodeRabbit left the trust list on 2026-11-27 (#1112), so its comment starts no cycle.
+  it('does not run for a review bot that left the trust list', () => {
+    const result = run(
+      fixtures({
+        labels: UNPARKED,
+        state: 'success',
+        ...botActivity('coderabbitai[bot]', 'comments')
+      })
+    )
+    expect(result.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
+    expect(result.summary).toContain(`not counted: coderabbitai[bot] at ${AFTER_HEAD}`)
   })
 
   it.each(REVIEW_BOTS)(
@@ -1742,6 +2054,88 @@ describe.skipIf(!HAS_JQ)('pregate.sh spend cap', () => {
     expect(result.outputs.reason).toContain(TOTAL)
   })
 
+  // A local host (scripts/dispatch-workflow/phase.sh) has no Actions run to count, so it
+  // records each paid cycle it starts in a ledger the pre-gate reads beside the run list.
+  const ledger = (entries: { hoursAgo: number; targets: number[] | null }[] | string) => {
+    const path = join(dir, 'ledger.jsonl')
+    writeFileSync(
+      path,
+      typeof entries === 'string'
+        ? entries
+        : entries
+            .map(
+              (e, i) =>
+                JSON.stringify({
+                  at: hoursAgo(e.hoursAgo),
+                  targets: e.targets,
+                  mode: 'cycle',
+                  run: `run-${i}`
+                }) + '\n'
+            )
+            .join('')
+    )
+    return { DISPATCH_LOCAL_LEDGER: path }
+  }
+  const UNREAD = `could not read the local host's record of its paid cycles, so the spend cap holds this one: ${ACTIVITY}`
+
+  it('counts the cycles a local host recorded toward the total', () => {
+    const listed = paidHistory(others(2, 5, 8, 11, 14))
+    expect(run({ ...OWED, ...listed }, ledger([])).outputs).toEqual({
+      run: 'true',
+      reason: ACTIVITY
+    })
+
+    const result = run({ ...OWED, ...listed }, ledger([{ hoursAgo: 1, targets: [200] }]))
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs.run).toBe('false')
+    expect(result.outputs.reason).toContain(TOTAL)
+    expect(result.stdout).not.toContain(NOTICE)
+  })
+
+  it('holds a PR for a local cycle recorded against it, and not for one 7 hours old', () => {
+    const held = run(OWED, ledger([{ hoursAgo: 5, targets: [PR] }]))
+    expect(held.outputs).toEqual({ run: 'false', reason: HELD_PR })
+    const free = run(OWED, ledger([{ hoursAgo: 7, targets: [PR] }]))
+    expect(free.outputs).toEqual({ run: 'true', reason: ACTIVITY })
+  })
+
+  it('holds every target for a local cycle that recorded none', () => {
+    const result = run(OWED, ledger([{ hoursAgo: 5, targets: null }]))
+    expect(result.outputs).toEqual({ run: 'false', reason: HELD_PR })
+  })
+
+  it('leaves a local cycle older than 24 hours out of the count', () => {
+    const result = run(
+      { ...OWED, ...paidHistory(others(2, 5, 8, 11, 14)) },
+      ledger([{ hoursAgo: 25, targets: [PR] }])
+    )
+    expect(result.outputs).toEqual({ run: 'true', reason: ACTIVITY })
+  })
+
+  it.each([
+    ['holds a line that is not JSON', 'not json\n'],
+    ['holds a line with no time', '{"targets":[7]}\n'],
+    ['holds a time that is not a UTC timestamp', '{"at":"yesterday","targets":null}\n'],
+    ['holds targets that are not numbers', `{"at":"${hoursAgo(1)}","targets":"7"}\n`],
+    ['holds a line that is not a record', '[]\n']
+  ])('holds when the ledger %s', (_label, text) => {
+    const result = run(OWED, ledger(text))
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'false', reason: UNREAD })
+  })
+
+  it('holds when the ledger it was given does not exist', () => {
+    const result = run(OWED, { DISPATCH_LOCAL_LEDGER: join(dir, 'no-such-ledger.jsonl') })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'false', reason: UNREAD })
+  })
+
+  it('holds report mode on a ledger it cannot read too', () => {
+    const result = run(OWED, ledger('not json\n'), 'report')
+    expect(result.outputs.run).toBe('false')
+    expect(result.outputs.reason).toContain("could not read the local host's record")
+  })
+
   it('holds a PR that had a cycle 5 hours ago, and names it', () => {
     const result = run({ ...OWED, ...paidHistory([{ hoursAgo: 5, targets: [PR] }]) })
     expect(result.status, result.stderr).toBe(0)
@@ -1871,6 +2265,30 @@ describe.skipIf(!HAS_JQ)('pregate.sh spend cap', () => {
         }),
         reason
       )
+    }
+  )
+})
+
+// The pre-gate starts a cycle for activity newer than the answered-through time though a later
+// push made it older than the head ("runs for feedback posted while a fix round ran", above). A
+// skill class that measured from the head alone would call that PR waiting and write nothing,
+// so the same activity would start a cycle on every fire.
+describe('the dispatch skill sorts an open PR by the cutoff the pre-gate uses', () => {
+  const SKILL = resolve(__dirname, '..', '.claude', 'skills', 'dispatch', 'SKILL.md')
+  const occupied =
+    readFileSync(SKILL, 'utf8')
+      .split(/^## /m)
+      .find((section) => section.startsWith('2. Occupied slot')) ?? ''
+  const classOf = (name: string) =>
+    (occupied.split(/^- \*\*/m).find((entry) => entry.startsWith(`${name}**`)) ?? '').replace(
+      /\s+/g,
+      ' '
+    )
+
+  it.each(['Awaiting review', 'Feedback to address'])(
+    'measures "%s" from the answered-through line',
+    (name) => {
+      expect(classOf(name)).toContain("the description's answered-through line")
     }
   )
 })

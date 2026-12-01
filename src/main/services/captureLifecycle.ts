@@ -33,7 +33,13 @@ import {
   withManifestSlot,
   ManifestRollback
 } from '@main/services/manifest'
-import type { AuthorChain, CaptureChainEntry, ManifestImportEntry } from '@main/services/manifest'
+import type {
+  AuthorChain,
+  CaptureChainEntry,
+  CaptureEntryContext,
+  ManifestImportEntry
+} from '@main/services/manifest'
+import { captureRowOf } from '@main/services/captureRow'
 import { reconcileCaptureTrustedTime, resolveTrustedTime } from '@main/services/trustedTime'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import { OperatorNameRequiredError, trimmedOperatorName } from '@main/services/operatorName'
@@ -223,6 +229,31 @@ export interface LaunchedAdmissionRequest {
   pdf?: Buffer
 }
 
+// The Background Job behind a request, as the activity feed names it: every event of a job
+// carries its id and its Batch's, and a Capture link job's events carry its source too
+// (ADR-0040), because the exclusion skip names the final address and not the job's.
+export interface BackgroundJobIdentity {
+  jobId: string
+  batchId: string
+  linkedFrom?: NonNullable<CaptureEvent['linkedFrom']>
+  // The address the job was queued for. The `stored` event and a Case refusal name it,
+  // whatever address the render ended on.
+  url: string
+}
+
+// A rendered Background Job (#recapture). Not a wire source: only the recapture queue builds
+// one, once the hidden window has returned its page. `page` is what the ingest takes, with
+// `url` the address the bytes came from; the lifecycle fills in the operator and the method.
+export interface BackgroundAdmissionRequest {
+  route: 'background'
+  job: BackgroundJobIdentity
+  // When the job started, which the `stored` event's duration counts from.
+  startedAt: number
+  // Said on the `stored` event: the queue's reading of the page, such as a login wall.
+  warning?: string
+  page: Omit<IngestParams, 'operatorId' | 'operatorName' | 'method'>
+}
+
 // What an acquiring path hands `admit`: the wire payload minus transport, with
 // no policy applied yet. Everything `IngestParams` derives (operator, tool
 // version, the resolved case) is the lifecycle's to fill in.
@@ -256,8 +287,9 @@ export type AdmissionRefusal =
   | { kind: 'case_archived' }
   | { kind: 'excluded'; pattern: string }
   | { kind: 'duplicate' }
-  // The ingest itself threw. Logged and reported on the activity feed here;
-  // the caller only maps it.
+  // The ingest itself threw. The extension and launched routes log it and report it on the
+  // activity feed here, and the caller only maps it. The background route hands it back
+  // unreported: the queue reports every failed job.
   | { kind: 'failed'; error: unknown }
 
 export type AdmissionOutcome =
@@ -306,8 +338,28 @@ export interface CaptureLifecycle {
   // Refusals are outcomes, never throws. The transport that calls this maps
   // the outcome to a status code and nothing else. The launched route runs the
   // same operator gate, case resolution and exclusion check, and passes
-  // `method: 'launched'` to the ingest.
-  admit: (request: AdmissionRequest | LaunchedAdmissionRequest) => Promise<AdmissionOutcome>
+  // `method: 'launched'` to the ingest. The background route runs the checks
+  // `screenBackground` describes, passes `method: 'background'`, and leaves the
+  // operator gate to the ingest.
+  admit: (
+    request: AdmissionRequest | LaunchedAdmissionRequest | BackgroundAdmissionRequest
+  ) => Promise<AdmissionOutcome>
+  // The background route's checks wherever a job can still be stopped: as it is queued, as it
+  // starts, and, inside `admit`, on the address its render ended on. The Case must not be
+  // archived, and the exclusion policy must admit the address, with the `skipped` event
+  // admit would emit for an exclusion or, once the job is named, for an archived Case.
+  // `job` is absent while the job is being queued: the Case must then exist too, the feed
+  // hears of an exclusion with no job named and of a Case refusal not at all, and the queue
+  // returns the reason to its caller. Once a job is named, a Case that no longer exists is
+  // not refused: the job's ingest fails, as it did before this route existed, and the queue
+  // reports that failure. The operator gate is not here. The queue refuses to schedule
+  // without a name, and the ingest refuses to sign without one. Null when the address would
+  // be admitted.
+  screenBackground: (
+    caseId: string,
+    url: string,
+    job?: BackgroundJobIdentity
+  ) => AdmissionRefusal | null
   // The launched route's checks before the engine takes anything from the page
   // (spec, "The Capture sequence", step 1): the operator gate, the case, and
   // the exclusion policy on the committed URL and the current address, with
@@ -388,6 +440,14 @@ function outcomeError(err: unknown): string {
   if (!(err instanceof Error)) return 'UnknownError'
   const { code } = err as NodeJS.ErrnoException
   return typeof code === 'string' && code.length > 0 ? `${err.name} (${code})` : err.name
+}
+
+// Why a Background Job was refused, as its `skipped` event, its job row and an enqueue's
+// rejection all say it. Only the three refusals the background screen returns have a wording
+// of their own; a Case that cannot be resolved for any other reason reads as not found.
+export function backgroundRefusalReason(refusal: AdmissionRefusal): string {
+  if (refusal.kind === 'excluded') return blockedSkipReason(refusal.pattern)
+  return refusal.kind === 'case_archived' ? 'Case is archived' : 'Case not found'
 }
 
 // The re-fetch runs only for an https page (fetchCertChain), so only those can
@@ -507,46 +567,47 @@ export async function ingestMhtmlCapture(
     // this body waits on the slot again, which is not reentrant.
     return await withManifestSlot(caseDir, async () => {
       const exhibitNumber = nextExhibitNumber(params.caseId, store)
+      const entry: CaptureEntryContext = {
+        captureId,
+        caseId: params.caseId,
+        url: params.url,
+        timestamp: params.timestamp,
+        contentHash: hash,
+        screenshotHash,
+        textHash,
+        headers: anchoredHeaders,
+        httpStatus: anchoredHttpStatus,
+        finalUrl: anchoredFinalUrl,
+        tls,
+        sizeBytes,
+        method: params.method,
+        supersedesCaptureId: params.supersedesCaptureId,
+        consentSuppression: params.consentSuppression,
+        exhibitNumber,
+        // Omitted for Direct, so those entries keep the canonical body they had.
+        egressKind: params.egress?.kind,
+        egressLabel: params.egress?.label,
+        userAgent: params.egress ? params.userAgent : undefined,
+        tlsSkipped: params.tlsSkipped,
+        ...params.linkSource?.signed,
+        personaId: params.persona?.id,
+        personaLabel: params.persona?.label,
+        inventory: params.inventory,
+        scrollToLoad: params.scrollToLoad,
+        transactionRecordHash,
+        boundTls: params.boundTls,
+        boundTlsAbsent: params.boundTlsAbsent,
+        pdfHash,
+        browserProduct: params.launchedBrowser?.product,
+        browserVersion: params.launchedBrowser?.version,
+        browserFamily: params.launchedBrowser?.family,
+        operatorId: params.operatorId,
+        operatorName: params.operatorName,
+        toolVersion: params.toolVersion
+      }
       return await withCaptureEntry(
         caseDir,
-        {
-          captureId,
-          caseId: params.caseId,
-          url: params.url,
-          timestamp: params.timestamp,
-          contentHash: hash,
-          screenshotHash,
-          textHash,
-          headers: anchoredHeaders,
-          httpStatus: anchoredHttpStatus,
-          finalUrl: anchoredFinalUrl,
-          tls,
-          sizeBytes,
-          method: params.method,
-          supersedesCaptureId: params.supersedesCaptureId,
-          consentSuppression: params.consentSuppression,
-          exhibitNumber,
-          // Omitted for Direct, so those entries keep the canonical body they had.
-          egressKind: params.egress?.kind,
-          egressLabel: params.egress?.label,
-          userAgent: params.egress ? params.userAgent : undefined,
-          tlsSkipped: params.tlsSkipped,
-          ...params.linkSource?.signed,
-          personaId: params.persona?.id,
-          personaLabel: params.persona?.label,
-          inventory: params.inventory,
-          scrollToLoad: params.scrollToLoad,
-          transactionRecordHash,
-          boundTls: params.boundTls,
-          boundTlsAbsent: params.boundTlsAbsent,
-          pdfHash,
-          browserProduct: params.launchedBrowser?.product,
-          browserVersion: params.launchedBrowser?.version,
-          browserFamily: params.launchedBrowser?.family,
-          operatorId: params.operatorId,
-          operatorName: params.operatorName,
-          toolVersion: params.toolVersion
-        },
+        entry,
         // Synchronous, so a throw truncates in the same turn: an async callback would
         // roll back a microtask later, after another appender could have appended.
         (manifestResult) => {
@@ -569,49 +630,23 @@ export async function ingestMhtmlCapture(
             store.writePdf(params.caseId, captureId, params.pdf)
           }
 
-          const capture = captureRepo.insertCapture({
-            id: captureId,
-            caseId: params.caseId,
-            url: params.url,
-            title: params.title,
-            hash,
-            timestamp: params.timestamp,
-            headers: JSON.stringify(params.headers),
-            textContent: params.textContent,
-            format: 'mhtml',
-            mhtmlPath,
-            screenshotPath,
-            screenshotHash,
-            textHash,
-            tlsCertChain: tls !== undefined ? JSON.stringify(tls) : undefined,
-            sizeBytes,
-            manifestIndex: manifestResult.index,
-            prevHash: manifestResult.prevHash,
-            entryHash: manifestResult.entryHash,
-            toolVersion: params.toolVersion,
-            extensionVersion: params.extensionVersion,
-            browserVersion: params.browserVersion,
-            userAgent: params.userAgent,
-            // The row mirrors what the entry anchors: an unrecorded status is
-            // stored as absent, never as the 0 the wire coerced it to.
-            httpStatus: anchoredHttpStatus,
-            operatorId: params.operatorId,
-            operatorName: params.operatorName,
-            method: params.method,
-            supersedesCaptureId: params.supersedesCaptureId,
-            consentSuppression: params.consentSuppression,
-            ...params.linkSource?.signed,
-            linkedFromCaptureId: params.linkSource?.rowId,
-            personaId: params.persona?.id,
-            personaLabel: params.persona?.label,
-            inventory: params.inventory,
-            scrollToLoad: params.scrollToLoad,
-            transactionRecordHash,
-            boundTls: params.boundTls,
-            boundTlsAbsent: params.boundTlsAbsent,
-            pdfHash,
-            exhibitNumber
-          })
+          const capture = captureRepo.insertCapture(
+            captureRowOf(
+              { ...entry, ...manifestResult },
+              {
+                caseId: params.caseId,
+                title: params.title,
+                textContent: params.textContent,
+                mhtmlPath,
+                screenshotPath,
+                extensionVersion: params.extensionVersion,
+                browserVersion: params.browserVersion,
+                userAgent: params.userAgent,
+                emptyHeaderSet: Boolean(params.headers) && anchoredHeaders === undefined,
+                linkedFromRowId: params.linkSource?.rowId
+              }
+            )
+          )
           return { capture, contentHash: hash }
         },
         carriesCaptureEngineField(params) ||
@@ -1557,6 +1592,87 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
     }
   }
 
+  // A job's events carry its id and its Batch's, and a Capture link job's its source.
+  function emitJobEvent(
+    { jobId, batchId, linkedFrom }: BackgroundJobIdentity,
+    event: CaptureEvent
+  ): void {
+    emitCaptureEvent({ ...event, jobId, batchId, ...(linkedFrom ? { linkedFrom } : {}) })
+  }
+
+  // The background route's screen: the Case, then the exclusion policy, in the order every
+  // route runs them. A job refused for an archived Case is skipped, so the feed hears it here.
+  // A Case that is gone refuses a job only while it is being queued. It took a queued job's
+  // row with it, and a job already running is left to fail at its ingest, so the operator
+  // reads the same failure as before.
+  function screenBackgroundJob(
+    caseId: string,
+    url: string,
+    job?: BackgroundJobIdentity
+  ): AdmissionRefusal | null {
+    const now = (): string => new Date().toISOString()
+    const source: CaptureSource = 'recapture'
+    const resolved = resolveAdmittedCase({ route: 'manual', caseId })
+    if ('refusal' in resolved) {
+      if (!job) return resolved.refusal
+      if (resolved.refusal.kind === 'case_archived') {
+        emitJobEvent(job, {
+          type: 'skipped',
+          source,
+          url: job.url,
+          timestamp: now(),
+          skipReason: backgroundRefusalReason(resolved.refusal)
+        })
+        return resolved.refusal
+      }
+    }
+    const blocked = matchCaseExclusion(url, caseId)
+    if (!blocked) return null
+    const skipped: CaptureEvent = {
+      type: 'skipped',
+      source,
+      url,
+      timestamp: now(),
+      skipReason: blockedSkipReason(blocked)
+    }
+    if (job) emitJobEvent(job, skipped)
+    else emitCaptureEvent(skipped)
+    return { kind: 'excluded', pattern: blocked }
+  }
+
+  // The background route (#recapture). No dedup window: the queue never applied one. A throw
+  // from the ingest, the operator gate's included, comes back as the `failed`
+  // refusal with nothing emitted and nothing logged here: the queue reports a job's failure,
+  // whose event also covers a render that failed before any page reached admission.
+  async function admitBackground(request: BackgroundAdmissionRequest): Promise<AdmissionOutcome> {
+    const { job, page } = request
+    const refusal = screenBackgroundJob(page.caseId, page.url, job)
+    if (refusal) return { ok: false, refusal }
+    try {
+      const stored = await lifecycle.ingest({
+        ...page,
+        method: 'background',
+        operatorId: getInstallationId(),
+        operatorName: trimmedOperatorName()
+      })
+      // Read back from the database, as the queue has always done before it broadcasts.
+      const capture = captureRepo.getCapture(stored.capture.id) ?? stored.capture
+      emitNewCapture(capture)
+      emitJobEvent(job, {
+        type: 'stored',
+        captureId: capture.id,
+        source: 'recapture',
+        url: job.url,
+        timestamp: new Date().toISOString(),
+        durationMs: Date.now() - request.startedAt,
+        warning: request.warning
+      })
+      return { ok: true, capture, contentHash: stored.contentHash, screenshotStatus: 'saved' }
+    } catch (err) {
+      return { ok: false, refusal: { kind: 'failed', error: err } }
+    }
+  }
+
   const lifecycle: CaptureLifecycle = {
     abandonedLaunched(url) {
       emitCaptureEvent({
@@ -1568,13 +1684,17 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       })
     },
 
+    screenBackground: (caseId, url, job) => screenBackgroundJob(caseId, url, job),
+
     screenLaunched(caseId, url, committedUrl) {
       const screened = screenAdmission('launched', url, { route: 'manual', caseId }, committedUrl)
       return 'refusal' in screened ? screened.refusal : null
     },
 
     async ingest(params) {
-      // Admission passes the gate's name already; recapture reaches ingest without admission.
+      // The extension and launched routes have passed the operator gate by here. The background
+      // route hands over whatever name is set, so a job whose name was cleared after it was
+      // queued is refused here.
       const operatorName = params.operatorName.trim()
       if (!operatorName) throw new OperatorNameRequiredError()
       const egressIsDirect = deps.egressIsDirect ?? (() => currentEgress().kind === 'direct')
@@ -1596,6 +1716,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
 
     async admit(request) {
       if (request.route === 'launched') return admitLaunched(request)
+      if (request.route === 'background') return admitBackground(request)
       const { route, url } = request
       const source: CaptureSource = route === 'attach' ? 'manual' : route
       const now = (): string => new Date().toISOString()
@@ -1892,106 +2013,75 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
           // A copy is a new Exhibit and takes a number of its own, with no
           // await before the append below (see nextExhibitNumber).
           const exhibitNumber = nextExhibitNumber(source.caseId, store)
-          const capture = await withCaptureEntry(
-            caseDir,
-            {
-              captureId: duplicateId,
-              caseId: source.caseId,
-              // `url` and `timestamp` describe the observation the bytes came
-              // from, which is the source's — dating them to now would claim
-              // the page was seen again. When the copy was made is
-              // `duplicatedAt`; who made it is `operatorId`/`operatorName`.
-              url: sourceEntry.url,
-              timestamp: sourceEntry.timestamp,
-              contentHash: mhtml.hash,
-              screenshotHash: sourceEntry.screenshotHash,
-              textHash: sourceEntry.textHash,
-              headers: sourceEntry.headers,
-              // Re-anchored from the source's SIGNED entry, never from its row
-              // (R7, #797). A source captured before R7 anchored no status and
-              // no final URL, so the copy's entry states none either — reading
-              // the hand-editable mirror here would give the copy a chain
-              // anchor its source never had.
-              httpStatus: sourceEntry.httpStatus,
-              finalUrl: sourceEntry.finalUrl,
-              tls: sourceEntry.tls,
-              method: 'duplicate',
-              duplicateOfCaptureId: source.id,
-              duplicatedAt,
-              consentSuppression: sourceEntry.consentSuppression,
-              exhibitNumber,
-              // The Egress the source was sent through, re-anchored from its signed
-              // entry like `tls` above (ADR-0032).
-              egressKind: sourceEntry.egressKind,
-              egressLabel: sourceEntry.egressLabel,
-              userAgent: sourceEntry.userAgent,
-              tlsSkipped: sourceEntry.tlsSkipped,
-              // The capture engine's facts about the copied files (D11 of
-              // docs/plans/2026-10-10-capture-engine-first-slice.md). No
-              // `boundTls` or `boundTlsAbsent`: `CONTEXT.md` has Bound TLS
-              // Details absent for `duplicate` Captures.
-              inventory: sourceEntry.inventory,
-              scrollToLoad: sourceEntry.scrollToLoad,
-              transactionRecordHash: sourceEntry.transactionRecordHash,
-              pdfHash: sourceEntry.pdfHash,
-              // The Persona (ruling 4 of 2026-11-05) and the launched browser the source was
-              // taken under (schema 7), re-anchored from its signed entry like `tls` above.
-              personaId: sourceEntry.personaId,
-              personaLabel: sourceEntry.personaLabel,
-              browserProduct: sourceEntry.browserProduct,
-              browserVersion: sourceEntry.browserVersion,
-              browserFamily: sourceEntry.browserFamily,
-              sizeBytes: mhtml.sizeBytes,
-              operatorId: getInstallationId(),
-              operatorName,
-              toolVersion: resolveToolVersion()
-            },
-            (manifestResult) =>
-              captureRepo.insertCapture({
-                id: duplicateId,
-                caseId: source.caseId,
-                url: sourceEntry.url,
-                title: source.title,
-                hash: mhtml.hash,
-                timestamp: sourceEntry.timestamp,
-                headers: sourceEntry.headers ? JSON.stringify(sourceEntry.headers) : undefined,
-                textContent: copiedText,
-                format: 'mhtml',
-                mhtmlPath: mhtml.rel,
-                screenshotPath: artifacts.png?.rel,
-                // The row mirrors the entry, so it too states only what the
-                // chain anchors.
-                screenshotHash: sourceEntry.screenshotHash,
-                textHash: sourceEntry.textHash,
-                tlsCertChain: sourceEntry.tls ? JSON.stringify(sourceEntry.tls) : undefined,
-                sizeBytes: mhtml.sizeBytes,
-                manifestIndex: manifestResult.index,
-                prevHash: manifestResult.prevHash,
-                entryHash: manifestResult.entryHash,
-                // The tool that made the copy, not the one that made the
-                // capture: this is the entry's own provenance.
-                toolVersion: resolveToolVersion(),
-                extensionVersion: source.extensionVersion,
-                browserVersion: source.browserVersion,
-                userAgent: source.userAgent,
-                // Anchored provenance, so the mirror states what the chain
-                // does rather than what the source row happens to hold.
-                httpStatus: sourceEntry.httpStatus,
-                operatorId: getInstallationId(),
-                operatorName,
-                method: 'duplicate',
-                duplicateOfCaptureId: source.id,
-                consentSuppression: sourceEntry.consentSuppression,
-                inventory: sourceEntry.inventory,
-                scrollToLoad: sourceEntry.scrollToLoad,
-                // The row mirrors what the Duplicate's entry re-anchors (D11),
-                // so no Bound TLS Details.
-                transactionRecordHash: sourceEntry.transactionRecordHash,
-                pdfHash: sourceEntry.pdfHash,
-                personaId: sourceEntry.personaId,
-                personaLabel: sourceEntry.personaLabel,
-                exhibitNumber
-              })
+          const entry: CaptureEntryContext = {
+            captureId: duplicateId,
+            caseId: source.caseId,
+            // `url` and `timestamp` describe the observation the bytes came
+            // from, which is the source's — dating them to now would claim
+            // the page was seen again. When the copy was made is
+            // `duplicatedAt`; who made it is `operatorId`/`operatorName`.
+            url: sourceEntry.url,
+            timestamp: sourceEntry.timestamp,
+            contentHash: mhtml.hash,
+            screenshotHash: sourceEntry.screenshotHash,
+            textHash: sourceEntry.textHash,
+            headers: sourceEntry.headers,
+            // Re-anchored from the source's SIGNED entry, never from its row
+            // (R7, #797). A source captured before R7 anchored no status and
+            // no final URL, so the copy's entry states none either — reading
+            // the hand-editable mirror here would give the copy a chain
+            // anchor its source never had.
+            httpStatus: sourceEntry.httpStatus,
+            finalUrl: sourceEntry.finalUrl,
+            tls: sourceEntry.tls,
+            method: 'duplicate',
+            duplicateOfCaptureId: source.id,
+            duplicatedAt,
+            consentSuppression: sourceEntry.consentSuppression,
+            exhibitNumber,
+            // The Egress the source was sent through, re-anchored from its signed
+            // entry like `tls` above (ADR-0032).
+            egressKind: sourceEntry.egressKind,
+            egressLabel: sourceEntry.egressLabel,
+            userAgent: sourceEntry.userAgent,
+            tlsSkipped: sourceEntry.tlsSkipped,
+            // The capture engine's facts about the copied files (D11 of
+            // docs/plans/2026-10-10-capture-engine-first-slice.md). No
+            // `boundTls` or `boundTlsAbsent`: `CONTEXT.md` has Bound TLS
+            // Details absent for `duplicate` Captures.
+            inventory: sourceEntry.inventory,
+            scrollToLoad: sourceEntry.scrollToLoad,
+            transactionRecordHash: sourceEntry.transactionRecordHash,
+            pdfHash: sourceEntry.pdfHash,
+            // The Persona (ruling 4 of 2026-11-05) and the launched browser the source was
+            // taken under (schema 7), re-anchored from its signed entry like `tls` above.
+            personaId: sourceEntry.personaId,
+            personaLabel: sourceEntry.personaLabel,
+            browserProduct: sourceEntry.browserProduct,
+            browserVersion: sourceEntry.browserVersion,
+            browserFamily: sourceEntry.browserFamily,
+            sizeBytes: mhtml.sizeBytes,
+            operatorId: getInstallationId(),
+            operatorName,
+            toolVersion: resolveToolVersion()
+          }
+          const capture = await withCaptureEntry(caseDir, entry, (manifestResult) =>
+            captureRepo.insertCapture(
+              captureRowOf(
+                { ...entry, ...manifestResult },
+                {
+                  caseId: source.caseId,
+                  title: source.title,
+                  textContent: copiedText,
+                  mhtmlPath: mhtml.rel,
+                  screenshotPath: artifacts.png?.rel,
+                  // The acquiring browser as the source's row has it: the copy observed nothing.
+                  extensionVersion: source.extensionVersion,
+                  browserVersion: source.browserVersion,
+                  userAgent: source.userAgent
+                }
+              )
+            )
           )
 
           committed = true

@@ -63,6 +63,14 @@ import {
 } from '../../../helpers/syncPeers'
 import { buildSyntheticToken } from '../../../helpers/timestampFixtures'
 
+// The real `readFile`, recorded, so a test can show which files the apply step reads whole.
+vi.mock('fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs/promises')>()
+  return { ...actual, readFile: vi.fn(actual.readFile) }
+})
+
+const fsPromises = await import('fs/promises')
+
 // Received evidence (#1811): after a sync, another member's Captures and
 // Exhibits are rows on the receiver, attributed to their author, searchable,
 // extracted, stamped through the author's chain, and removed on the author's
@@ -360,13 +368,14 @@ describe('received evidence (#1811)', () => {
     expect(listCaptures(CASE_ID)).toEqual([])
 
     // A file already at the path is never fetched again; the apply step hashes it itself.
-    writeFileSync(bobsPng, 'written here, not by the author')
+    const written = 'written here, not by the author'
+    writeFileSync(bobsPng, written)
     const local = await pull(CASE_ID, source)
     expect(local.errors).toEqual([
       expect.objectContaining({
         kind: 'hash-mismatch',
         installationId: A.installationId,
-        detail: expect.stringContaining(`${png.rel}: expected ${capture.screenshotHash}`)
+        detail: `${png.rel}: expected ${capture.screenshotHash}, found ${sha(written)}`
       })
     ])
     expect(listCaptures(CASE_ID)).toEqual([])
@@ -377,6 +386,280 @@ describe('received evidence (#1811)', () => {
     expect(landed.errors).toEqual([])
     expect(landed.capturesApplied).toBe(1)
     expect(listCaptures(CASE_ID).map((c) => c.id)).toEqual([capture.captureId])
+  })
+
+  it('writes no row while its Transaction Record or PDF is missing or fails its hash (#2206)', async () => {
+    await activate(A)
+    const record = Buffer.from('invented warc.gz bytes of a background capture')
+    const pdf = Buffer.from('%PDF-1.4 invented print of a background capture')
+    const capture = await addCapture(CASE_ID, A, 1, { transactionRecord: record, pdf })
+    const source = recordSource(CASE_ID, A)
+    // Resolved under the receiver's storage root.
+    await activate(B)
+    const recordFile = defaultCaptureStore.artifactPaths(CASE_ID, capture.captureId, 'warc.gz')
+    const pdfFile = defaultCaptureStore.artifactPaths(CASE_ID, capture.captureId, 'pdf')
+    const noRow = (): void => {
+      expect(getCapture(capture.captureId)).toBeUndefined()
+      expect(getExhibit(capture.captureId)).toBeUndefined()
+    }
+    const mismatch = (rel: string, hash: string | undefined, written: string) =>
+      expect.objectContaining({
+        kind: 'hash-mismatch',
+        installationId: A.installationId,
+        detail: `${rel}: expected ${hash}, found ${sha(written)}`
+      })
+
+    // The peer does not hold the Transaction Record: every other file lands, and no row.
+    source.files.delete(recordFile.rel)
+    const absent = await pull(CASE_ID, source)
+    expect(absent.errors).toEqual([])
+    expect(absent.capturesApplied).toBe(0)
+    expect(existsSync(artifact(capture.captureId, 'mhtml').abs)).toBe(true)
+    expect(existsSync(pdfFile.abs)).toBe(true)
+    expect(existsSync(recordFile.abs)).toBe(false)
+    noRow()
+
+    // A record altered in transit is refused on arrival, so the row step still finds none.
+    source.files.set(recordFile.rel, Buffer.from('a record altered in transit'))
+    const altered = await pull(CASE_ID, source)
+    expect(altered.errors).toEqual([
+      expect.objectContaining({
+        kind: 'hash-mismatch',
+        detail: expect.stringContaining(recordFile.rel)
+      })
+    ])
+    expect(existsSync(recordFile.abs)).toBe(false)
+    noRow()
+
+    // A record already at the path is never fetched again; the row step hashes it itself.
+    const writtenRecord = 'a record written here, not by the author'
+    writeFileSync(recordFile.abs, writtenRecord)
+    const local = await pull(CASE_ID, source)
+    expect(local.errors).toEqual([
+      mismatch(recordFile.rel, capture.transactionRecordHash, writtenRecord)
+    ])
+    noRow()
+
+    // The same for the PDF, once the record is the author's.
+    writeFileSync(recordFile.abs, record)
+    const writtenPdf = 'a PDF written here, not by the author'
+    writeFileSync(pdfFile.abs, writtenPdf)
+    const localPdf = await pull(CASE_ID, source)
+    expect(localPdf.errors).toEqual([mismatch(pdfFile.rel, capture.pdfHash, writtenPdf)])
+    noRow()
+
+    // The peer does not hold the PDF: the author's record is here, and still no row.
+    rmSync(pdfFile.abs)
+    source.files.delete(pdfFile.rel)
+    const noPdf = await pull(CASE_ID, source)
+    expect(noPdf.errors).toEqual([])
+    expect(noPdf.capturesApplied).toBe(0)
+    expect(existsSync(pdfFile.abs)).toBe(false)
+    noRow()
+
+    source.files.set(pdfFile.rel, pdf)
+    source.files.set(recordFile.rel, record)
+    const landed = await pull(CASE_ID, source)
+    expect(landed.errors).toEqual([])
+    expect(landed.capturesApplied).toBe(1)
+    expect(getCapture(capture.captureId)).toMatchObject({
+      transactionRecordHash: capture.transactionRecordHash,
+      pdfHash: capture.pdfHash
+    })
+    expect((await verifyCapture(capture.captureId)).status).toBe('verified')
+  })
+
+  // #2250: the apply step hashes the screenshot, the Transaction Record and the PDF as they
+  // stream from disk, and reads whole only the page and the text, whose bytes the row uses.
+  describe('the files a received row does not hold (#2250)', () => {
+    // 200 KiB and 1 byte: several 64 KiB read-stream chunks, the last of them partial.
+    const SIZE = 200 * 1024 + 1
+    const invented = (seed: number, label: string): Buffer => {
+      const bytes = Buffer.alloc(SIZE)
+      for (let i = 0; i < SIZE; i++) bytes[i] = (i * 31 + seed) % 251
+      bytes.write(label)
+      return bytes
+    }
+    const pathsOf = (captureId: string) => ({
+      page: artifact(captureId, 'mhtml'),
+      text: artifact(captureId, 'txt'),
+      png: artifact(captureId, 'png'),
+      record: defaultCaptureStore.artifactPaths(CASE_ID, captureId, 'warc.gz'),
+      pdf: defaultCaptureStore.artifactPaths(CASE_ID, captureId, 'pdf')
+    })
+    const readWhole = (): unknown[] =>
+      vi.mocked(fsPromises.readFile).mock.calls.map(([path]) => path)
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('hashes them as they stream, reads none of them whole, and lands the row', async () => {
+      await activate(A)
+      const screenshot = invented(1, 'invented screenshot')
+      const record = invented(2, 'invented warc.gz')
+      const pdf = invented(3, '%PDF-1.4 invented')
+      const capture = await addCapture(CASE_ID, A, 1, {
+        screenshot,
+        transactionRecord: record,
+        pdf
+      })
+      // Known answers, hashed here outside the code under test: the author's entry anchors these
+      // bytes.
+      const entry = parsedChain(ownChainText(CASE_ID)).find(
+        (e) => e.type === 'capture' && e.captureId === capture.captureId
+      )
+      expect(entry).toMatchObject({
+        screenshotHash: sha(screenshot),
+        transactionRecordHash: sha(record),
+        pdfHash: sha(pdf)
+      })
+      const source = recordSource(CASE_ID, A)
+
+      await activate(B)
+      const { page, text, png, record: recordFile, pdf: pdfFile } = pathsOf(capture.captureId)
+      vi.mocked(fsPromises.readFile).mockClear()
+      const hashes = vi.spyOn(defaultCaptureStore, 'hashArtifact')
+      const result = await pull(CASE_ID, source)
+      expect(result.errors).toEqual([])
+      expect(result.capturesApplied).toBe(1)
+      const read = readWhole()
+      expect(read).toEqual(expect.arrayContaining([page.abs, text.abs]))
+      for (const { abs } of [png, recordFile, pdfFile]) expect(read).not.toContain(abs)
+      expect(hashes.mock.calls).toEqual([
+        [CASE_ID, capture.captureId, 'png'],
+        [CASE_ID, capture.captureId, 'warc.gz'],
+        [CASE_ID, capture.captureId, 'pdf']
+      ])
+      expect(await Promise.all(hashes.mock.results.map(({ value }) => value))).toEqual([
+        sha(screenshot),
+        sha(record),
+        sha(pdf)
+      ])
+      expect((await verifyCapture(capture.captureId)).status).toBe('verified')
+    })
+
+    it('hashes nothing while one of them is absent, and refuses the first wrong one once it arrives', async () => {
+      await activate(A)
+      const capture = await addCapture(CASE_ID, A, 1, {
+        transactionRecord: invented(2, 'invented warc.gz'),
+        pdf: invented(3, '%PDF-1.4 invented')
+      })
+      const source = recordSource(CASE_ID, A)
+
+      await activate(B)
+      const { page, text, png, record, pdf } = pathsOf(capture.captureId)
+      const genuinePdf = source.files.get(pdf.rel)!
+      source.files.delete(pdf.rel)
+      const first = await pull(CASE_ID, source)
+      expect(first.errors).toEqual([])
+      expect(first.capturesApplied).toBe(0)
+
+      // A screenshot already at its path is never fetched again, and the PDF is still absent.
+      const written = 'a screenshot written here, not by the author'
+      writeFileSync(png.abs, written)
+      vi.mocked(fsPromises.readFile).mockClear()
+      const hashes = vi.spyOn(defaultCaptureStore, 'hashArtifact')
+      const waiting = await pull(CASE_ID, source)
+      expect(waiting.errors).toEqual([])
+      expect(waiting.capturesApplied).toBe(0)
+      expect(hashes).not.toHaveBeenCalled()
+      const read = readWhole()
+      for (const { abs } of [page, text, png, record, pdf]) expect(read).not.toContain(abs)
+      expect(getCapture(capture.captureId)).toBeUndefined()
+
+      source.files.set(pdf.rel, genuinePdf)
+      const arrived = await pull(CASE_ID, source)
+      expect(arrived.errors).toEqual([
+        expect.objectContaining({
+          kind: 'hash-mismatch',
+          installationId: A.installationId,
+          detail: `${png.rel}: expected ${capture.screenshotHash}, found ${sha(written)}`
+        })
+      ])
+      expect(getCapture(capture.captureId)).toBeUndefined()
+    })
+
+    it("waits on one removed between the absence check and its hash, lands the session's other rows, and its own once it is back", async () => {
+      await activate(A)
+      const capture = await addCapture(CASE_ID, A, 1, {
+        transactionRecord: invented(2, 'invented warc.gz'),
+        pdf: invented(3, '%PDF-1.4 invented')
+      })
+      const other = await addCapture(CASE_ID, A, 2)
+      const source = recordSource(CASE_ID, A)
+
+      await activate(B)
+      const { pdf } = pathsOf(capture.captureId)
+      const hashArtifact = defaultCaptureStore.hashArtifact
+      let removed = false
+      vi.spyOn(defaultCaptureStore, 'hashArtifact').mockImplementation(
+        async (caseId, captureId, type) => {
+          if (type === 'pdf' && !removed) {
+            removed = true
+            rmSync(pdf.abs)
+          }
+          return hashArtifact(caseId, captureId, type)
+        }
+      )
+      const vanished = await pull(CASE_ID, source)
+      expect(removed).toBe(true)
+      expect(vanished.errors).toEqual([])
+      expect(vanished.capturesApplied).toBe(1)
+      expect(getCapture(capture.captureId)).toBeUndefined()
+      expect(getCapture(other.captureId)).toBeDefined()
+
+      // The file step asks for an anchored file that is not on disk again.
+      const back = await pull(CASE_ID, source)
+      expect(back.errors).toEqual([])
+      expect(back.capturesApplied).toBe(1)
+      expect(existsSync(pdf.abs)).toBe(true)
+      expect((await verifyCapture(capture.captureId)).status).toBe('verified')
+    })
+
+    it('names the first wrong file in page, screenshot, text, record and PDF order', async () => {
+      await activate(A)
+      const capture = await addCapture(CASE_ID, A, 1, {
+        transactionRecord: invented(2, 'invented warc.gz'),
+        pdf: invented(3, '%PDF-1.4 invented')
+      })
+      const source = recordSource(CASE_ID, A)
+
+      await activate(B)
+      const { page, png, text, record, pdf } = pathsOf(capture.captureId)
+      // Every file but the record lands, so no row is written yet.
+      const genuineRecord = source.files.get(record.rel)!
+      source.files.delete(record.rel)
+      expect((await pull(CASE_ID, source)).capturesApplied).toBe(0)
+
+      // A wrong copy of every file, the record included, written here: a file already at its
+      // path is never fetched again. The page and the text are read whole, the screenshot, the
+      // record and the PDF are streamed, and each pull names only the first wrong one.
+      const order = [
+        { file: page, hash: capture.contentHash, genuine: source.files.get(page.rel)! },
+        { file: png, hash: capture.screenshotHash, genuine: source.files.get(png.rel)! },
+        { file: text, hash: capture.textHash, genuine: source.files.get(text.rel)! },
+        { file: record, hash: capture.transactionRecordHash, genuine: genuineRecord },
+        { file: pdf, hash: capture.pdfHash, genuine: source.files.get(pdf.rel)! }
+      ]
+      const wrongOf = ({ rel }: { rel: string }) => `${rel} written here, not by the author`
+      for (const { file } of order) writeFileSync(file.abs, wrongOf(file))
+      for (const { file, hash, genuine } of order) {
+        expect((await pull(CASE_ID, source)).errors).toEqual([
+          expect.objectContaining({
+            kind: 'hash-mismatch',
+            installationId: A.installationId,
+            detail: `${file.rel}: expected ${hash}, found ${sha(wrongOf(file))}`
+          })
+        ])
+        expect(getCapture(capture.captureId)).toBeUndefined()
+        writeFileSync(file.abs, genuine)
+      }
+
+      const landed = await pull(CASE_ID, source)
+      expect(landed.errors).toEqual([])
+      expect(landed.capturesApplied).toBe(1)
+    })
   })
 
   it('refuses entries naming a held id or a taken number, and deletions of the receiver own', async () => {

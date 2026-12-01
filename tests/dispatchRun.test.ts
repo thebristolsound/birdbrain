@@ -290,6 +290,64 @@ describe('dispatch run.sh', () => {
     expect(readFileSync(join(bin, 'dispatch-env-1'), 'utf8')).toBe('1')
   })
 
+  it('tells the cycle where it runs: the Actions run by default, the run directory on the local host', () => {
+    respond(result(REPORT, 1), result(REPORT, 1))
+
+    expect(run().status).toBe(0)
+    const actions = argsOf(1)[argsOf(1).indexOf('-p') + 1]
+    expect(actions).toContain('GitHub Actions run https://example.test/run/1')
+    expect(actions).toContain(
+      'https://example.test/run/1 (artifact dispatch-run, reports/pr-<number>-<short sha>.md)'
+    )
+    expect(actions).not.toContain("the maintainer's machine")
+
+    const local = run({
+      DISPATCH_HOST: 'local',
+      DISPATCH_RUN_DIR: '/state/runs/1',
+      RUN_URL: 'local dispatch run 1 on box'
+    })
+    expect(local.status, local.stderr).toBe(0)
+    const prompt = argsOf(2)[argsOf(2).indexOf('-p') + 1]
+    expect(prompt).toContain("on the maintainer's machine as local dispatch run 1 on box")
+    expect(prompt).toContain(
+      "/state/runs/1/dispatch/reports/pr-<number>-<short sha>.md (on the maintainer's machine)"
+    )
+    expect(prompt).toContain('gh is the git credential helper')
+    expect(prompt).not.toContain('artifact dispatch-run')
+    expect(prompt).not.toContain('GitHub Actions run')
+    // The shared half of the context is the same on both hosts.
+    for (const shared of [
+      'run_in_background: false',
+      "heading line containing 'Dispatch cycle report'",
+      'Node 24 and pnpm are already on PATH'
+    ]) {
+      expect(actions).toContain(shared)
+      expect(prompt).toContain(shared)
+    }
+  })
+
+  it('refuses a host it does not know before touching anything', () => {
+    respond(result(REPORT, 1))
+
+    const { status, stderr } = run({ DISPATCH_HOST: 'cloud' })
+
+    expect(status).toBe(2)
+    expect(stderr).toContain("Unknown DISPATCH_HOST 'cloud'")
+    expect(calls()).toBe(0)
+    expect(existsSync(join(work, '.dispatch'))).toBe(false)
+  })
+
+  it('refuses the local host without its run directory before touching anything', () => {
+    respond(result(REPORT, 1))
+
+    const { status, stderr } = run({ DISPATCH_HOST: 'local', DISPATCH_RUN_DIR: '' })
+
+    expect(status).toBe(2)
+    expect(stderr).toContain('DISPATCH_HOST=local needs DISPATCH_RUN_DIR')
+    expect(calls()).toBe(0)
+    expect(existsSync(join(work, '.dispatch'))).toBe(false)
+  })
+
   it('on Actions, trusts the workspace and swaps includeIf credentials for a plain include', () => {
     respond(result(REPORT, 1))
     const home = join(root, 'home')
@@ -307,5 +365,21 @@ describe('dispatch run.sh', () => {
     )
     const config = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'))
     expect(Object.values(config.projects)).toEqual([{ hasTrustDialogAccepted: true }])
+  })
+
+  it('on Actions, keeps its scratch folder out of git status, adding one line however often it runs', () => {
+    respond(result(REPORT, 1), result(REPORT, 1))
+    const home = join(root, 'home')
+    mkdirSync(home)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8' })
+    git('init', '-q')
+
+    const runs = [1, 2].map(() => run({ GITHUB_ACTIONS: 'true', HOME: home }))
+
+    for (const { status, stderr } of runs) expect(status, stderr).toBe(0)
+    expect(existsSync(join(work, '.dispatch', 'prompt.txt'))).toBe(true)
+    expect(git('status', '--porcelain')).not.toContain('.dispatch')
+    const exclude = readFileSync(join(work, '.git', 'info', 'exclude'), 'utf8')
+    expect(exclude.split('\n').filter((line) => line === '/.dispatch/')).toHaveLength(1)
   })
 })

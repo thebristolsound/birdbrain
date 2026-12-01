@@ -45,7 +45,7 @@ export const CaseCard = memo(function CaseCard({
   // nothing to read.
   const shared = Boolean(caseData.sharedAt)
   const { data: members } = useQuery({ ...membersQueryOptions(caseData.id), enabled: shared })
-  // "Shared · n" from the first approved join, as the Case action bar's pill turns to
+  // "Shared · n" from the first approved join, as the top bar's pill turns to
   // its sync state then; Recording and Active outrank it, and the role line
   // still says the Case is shared when the badge yields.
   const sharedCount = shared && members ? memberCount(members.members) : 0
@@ -102,7 +102,7 @@ export const CaseCard = memo(function CaseCard({
         <input
           ref={inputRef}
           data-testid="case-rename-input"
-          className="font-display font-bold text-sm text-text-primary mb-1 bg-transparent border border-border-strong rounded px-1 py-0.5 w-full outline-none focus:border-accent"
+          className="font-display font-bold text-sm text-text-primary mb-1 bg-transparent border border-input rounded px-1 py-0.5 w-full outline-none focus:border-accent"
           defaultValue={editingName}
           onClick={(e) => e.stopPropagation()}
           onBlur={(e) => handleRenameSubmit(e.target.value)}
@@ -140,6 +140,7 @@ export const CaseCard = memo(function CaseCard({
       </div>
 
       <CaseMenu
+        place="card"
         caseData={caseData}
         className="absolute right-2 top-2"
         onRenameStart={() => setEditingName(caseData.name)}

@@ -27,6 +27,9 @@ import type { IpcMainInvokeEvent } from 'electron'
 // ipcMain whose handlers we capture and invoke directly. dialog/shell are
 // configurable per-test stubs.
 const registered = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>()
+// Every registration since the last beforeEach, in order. Electron's ipcMain.handle throws on a
+// second handler for a channel, which the Map above would hide.
+const registrations: string[] = []
 const showSaveDialog = vi.fn()
 const showOpenDialog = vi.fn()
 const openExternal = vi.fn()
@@ -47,6 +50,7 @@ vi.mock('electron', () => ({
   ipcMain: {
     handle: (channel: string, fn: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
       registered.set(channel, fn)
+      registrations.push(channel)
     }
   },
   dialog: {
@@ -162,6 +166,7 @@ import { MANIFEST_FILENAME, MAX_BATCH_CAPTURE_IDS } from '@shared/constants'
 import type { BatchCountResult, BatchDeleteResult, SelfTestResult } from '@shared/ipc'
 import { registerIpcHandlers, type PopOutWindowControls } from '@main/ipcHandlers'
 import type {
+  BirdbrainSettings,
   BugReportResult,
   Capture,
   Case,
@@ -302,6 +307,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   registered.clear()
+  registrations.length = 0
   vi.clearAllMocks()
   showSaveDialog.mockResolvedValue({ canceled: true, filePath: undefined })
   showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
@@ -400,6 +406,13 @@ describe('ipcHandlers — registration', () => {
     const declared = new Set<string>(invokeChannels)
     const unexpected = [...registered.keys()].filter((ch) => !declared.has(ch))
     expect(unexpected).toEqual([])
+  })
+
+  // A domain moved into a handler table must leave no inline handle() behind.
+  it('registers each channel once', () => {
+    const twice = registrations.filter((ch, i) => registrations.indexOf(ch) !== i)
+    expect(twice).toEqual([])
+    expect(registrations).toHaveLength(invokeChannels.length)
   })
 })
 
@@ -663,12 +676,14 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     const picks: Array<[string, string]> = [
       [executable('chromium-wrapper', Buffer.from('#!/bin/sh\nexec chromium "$@"\n')), 'script'],
       [join(userDataPath, 'apps', 'missing', 'chromium'), 'not runnable'],
-      [executable('firefox'), 'unrecognized']
+      [executable('firefox'), 'unrecognized'],
+      [executable('msedge'), 'unsupported']
     ]
     const codes: Record<string, string> = {
       script: 'EXECUTABLE_IS_SCRIPT',
       'not runnable': 'EXECUTABLE_NOT_RUNNABLE',
-      unrecognized: 'EXECUTABLE_UNRECOGNIZED'
+      unrecognized: 'EXECUTABLE_UNRECOGNIZED',
+      unsupported: 'EXECUTABLE_UNSUPPORTED'
     }
     for (const [path, kind] of picks) {
       showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [path] })
@@ -677,6 +692,23 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       expect(res.error).toContain(path)
     }
     expect(settings.getSettings().launchedBrowserExecutable).toBe(chosenPath)
+  })
+
+  it('shows why a saved Microsoft Edge choice is not listed, and nothing for another', async () => {
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBeNull()
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBeNull()
+
+    const edgePath = executable('msedge')
+    settings.setLaunchedBrowserExecutable(edgePath)
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHOSEN_REFUSAL))).toBe(
+      `${edgePath} is Microsoft Edge, which Birdbrain does not support yet. ` +
+        'It runs Google Chrome, Brave and Chromium.'
+    )
+    const listed = expectOk<LaunchedBrowserOption[]>(
+      await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LIST)
+    )
+    expect(listed.map(({ executablePath }) => executablePath)).not.toContain(edgePath)
   })
 
   it('launches a listed browser and returns the status the service reports', async () => {
@@ -2431,6 +2463,40 @@ describe('ipcHandlers — settings', () => {
 
     expectOk(await invoke(IPC_CHANNELS.SETTINGS_UPDATE, { operatorName: 'Agent Jones' }))
     expect(onOperatorNameSet).toHaveBeenCalledTimes(1)
+  })
+
+  // #2264: the renderer writes each answer over its whole settings cache, so the first name
+  // save, answering after the held work, must not carry values from before a later save.
+  it('answers the first operator name save with settings saved during the held work', async () => {
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    registerIpcHandlers({
+      selectorLifecycle,
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      recaptureService,
+      updaterService,
+      sessionService,
+      sharingService,
+      onOperatorNameSet: () => held
+    })
+    settings.updateSettings({ operatorName: '', tsaEnabled: false })
+
+    const first = invoke<{ ok: boolean; data?: BirdbrainSettings }>(IPC_CHANNELS.SETTINGS_UPDATE, {
+      operatorName: 'Agent Smith'
+    })
+    const second = expectOk<BirdbrainSettings>(
+      await invoke(IPC_CHANNELS.SETTINGS_UPDATE, { tsaEnabled: true })
+    )
+    expect(second.tsaEnabled).toBe(true)
+    release()
+    const answer = expectOk(await first)
+
+    expect(settings.getSettings().tsaEnabled).toBe(true)
+    expect(answer.tsaEnabled).toBe(true)
+    expect(answer.operatorName).toBe('Agent Smith')
   })
 
   // The same save through the hook the app wires, with the real backfill behind it: the seeded
@@ -4920,7 +4986,8 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
     ).toEqual({
       caseId,
       warn: true,
-      canMute: true
+      canMute: true,
+      network: networkHash({ name: 'Example Network', routerMac: '00:00:5e:00:53:02' })
     })
     expect(
       expectOk(await invoke(IPC_CHANNELS.EGRESS_CHECK_VPN_WARNING, { captureId }, 'site'))
@@ -4954,6 +5021,7 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
     for (const answer of [
       null,
       { caseId, occasion: 'site', choice: 'set-up-proxy' },
+      { caseId, occasion: 'site', choice: 'mute-network', network: 5 },
       { occasion: 'site', choice: 'continue' },
       { caseId, choice: 'continue' }
     ]) {
@@ -4995,6 +5063,34 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
     expect(settings.getSettings().vpnWarningMutedNetworks).toEqual([
       networkHash({ name: 'Example Network', routerMac: '00:00:5e:00:53:02' })
     ])
+  })
+
+  it('mutes only where the answer names the network the warning was raised on', async () => {
+    registerWithWarning()
+    const shown = expectOk(
+      await invoke(IPC_CHANNELS.EGRESS_CHECK_VPN_WARNING, { caseId }, 'session')
+    ) as { network: string }
+    expectOk(
+      await invoke(IPC_CHANNELS.EGRESS_ANSWER_VPN_WARNING, {
+        caseId,
+        occasion: 'session',
+        choice: 'mute-network',
+        network: 'another-network'
+      })
+    )
+    expect(settings.getSettings().vpnWarningMutedNetworks).toEqual([])
+
+    const other = caseRepo.createCase({ name: 'Other Case' }).id
+    expectOk(await invoke(IPC_CHANNELS.EGRESS_CHECK_VPN_WARNING, { caseId: other }, 'session'))
+    expectOk(
+      await invoke(IPC_CHANNELS.EGRESS_ANSWER_VPN_WARNING, {
+        caseId: other,
+        occasion: 'session',
+        choice: 'mute-network',
+        network: shown.network
+      })
+    )
+    expect(settings.getSettings().vpnWarningMutedNetworks).toEqual([shown.network])
   })
 
   // Rule 4: whether a VPN was seen is not evidence. The warning's channels leave every

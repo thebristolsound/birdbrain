@@ -1,7 +1,16 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import { createHash, createSign, generateKeyPairSync } from 'crypto'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'fs'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -20,7 +29,6 @@ import { generateReport } from '@main/services/export'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
 import { backfillCase } from '@main/services/exhibitBackfill'
 import { listExhibits } from '@main/services/db/exhibitRepo'
-import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { seedUnanchoredDerivedFile } from '../../helpers/mixedKindCase'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
@@ -56,10 +64,13 @@ import {
   ENGINE_SCROLL_TO_LOAD
 } from '../../helpers/captureEnginePackage'
 import {
+  lineageChainPath,
+  memberChainPath,
   pdfPath,
   screenshotPath,
   transactionRecordPath
 } from '../../../src/packages/evidence-package-layout/index'
+import { RECEIPT_MEMBER_ID, writeReceiptPackage } from '../../helpers/receiptPackage'
 import { CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
@@ -634,6 +645,45 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     binaryFails: { name: 'manifest chain', reason: 'Invalid JSON (at index 1)' }
   })
 
+  const ENTRY_LOOSE_JSON =
+    'FAIL [step 5] export-entry.json is not valid JSON: it holds a value spelled outside the ' +
+    'JSON grammar, or more than one value'
+  const ENTRY_UNPARSED =
+    'FAIL [step 5] export-entry.json is not valid JSON: jq cannot parse it, so its declared ' +
+    'scope cannot be trusted'
+
+  /**
+   * #2088: a row for export-entry.json respelled into text JSON.parse rejects.
+   * evidence.json does not list the file, so step 1 still passes.
+   */
+  const looseEntryRow = (
+    name: string,
+    respell: (entry: string) => string,
+    says = ENTRY_LOOSE_JSON
+  ): ConformanceRow => ({
+    name: `an export entry that holds ${name}`,
+    build: () => {
+      const dir = corruptedCopy(`loose-entry-${name.replace(/\W+/g, '-')}`)
+      const path = join(dir, 'export-entry.json')
+      const entry = readFileSync(path, 'utf-8')
+      const respelled = respell(entry)
+      expect(respelled).not.toBe(entry)
+      writeFileSync(path, respelled)
+      return dir
+    },
+    binary: 'fail',
+    script: 'fail',
+    steps: [5],
+    says: [says],
+    binaryFails: { name: 'export entry', reason: 'export-entry.json is not valid JSON' }
+  })
+
+  /** The export entry with its index, N, spelled as `literal(N)`. */
+  const entryIndexAs =
+    (literal: (index: string) => string) =>
+    (entry: string): string =>
+      entry.replace(/"index":(\d+)(?=[,}])/, (_, index: string) => `"index":${literal(index)}`)
+
   // jq 1.7 reads a lowercase nan as null. jq 1.6 rejects it, so steps 2 and 6
   // fail on that line as well.
   const jqReadsNan = ((): boolean => {
@@ -720,17 +770,21 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     {
       // #1156 round 4: the states that reach a Derived File are anchored and
       // enclosed (the good package), anchored with its bytes gone, named by no
-      // entry, and named over a chain that does not verify.
+      // entry, and named over a chain that does not verify. The export stops
+      // on bytes it cannot read (#2225), so this package lost the file and its
+      // index rows after it was written.
       name: 'a derived file whose bytes are gone',
-      build: async () => {
-        const thumbnail = listDerivedFilesForCase(caseId).find((f) => f.exhibitId === captureId)!
-        rmSync(join(tempDir, 'captures', thumbnail.path))
-        const dir = await exportPackage('lost-derived')
-        // Not enclosed and not indexed, so the only finding is the chain-side one.
-        const evidence = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf-8')) as {
+      build: () => {
+        const dir = corruptedCopy('lost-derived')
+        const thumbPath = `pages/${captureId}_thumb.jpg`
+        rmSync(join(dir, thumbPath))
+        dropArtifacts(dir, (path) => path === thumbPath)
+        const evidencePath = join(dir, 'evidence.json')
+        const evidence = JSON.parse(readFileSync(evidencePath, 'utf-8')) as {
           exhibits: Array<{ id: string; derivedFiles: unknown[] }>
         }
-        expect(evidence.exhibits.find((e) => e.id === captureId)!.derivedFiles).toEqual([])
+        evidence.exhibits.find((e) => e.id === captureId)!.derivedFiles = []
+        writeFileSync(evidencePath, JSON.stringify(evidence, null, 2))
         return dir
       },
       binary: 'fail',
@@ -874,6 +928,75 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         const dir = await exportPackage('loose-spellings-as-text')
         expect(readFileSync(join(dir, 'manifest.jsonl'), 'utf-8')).toContain(
           '"Operator \\"01\\" +1 .5 NaN Infinity -nan 1.e5 {}{} \\\\"'
+        )
+        return dir
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      saysNot: ['FAIL']
+    },
+    // #2088: jq reads 0N, +N and N. as N, so the export entry's hash and
+    // signature still verified, and before the fix verify.sh passed a package
+    // the binary failed.
+    ...(
+      [
+        ['with a leading zero', (index: string) => `0${index}`],
+        ['with a plus sign', (index: string) => `+${index}`],
+        ['with a trailing point', (index: string) => `${index}.`]
+      ] as const
+    ).map(([label, literal]) => looseEntryRow(`its index spelled ${label}`, entryIndexAs(literal))),
+    // jq reads these as another value, or two, so the entry already failed
+    // before the fix, under the message that it does not verify.
+    ...['NaN', 'Infinity'].map((literal) =>
+      looseEntryRow(
+        `its index spelled ${literal}`,
+        entryIndexAs(() => literal)
+      )
+    ),
+    looseEntryRow('a second value after the first', (entry) => `${entry.trimEnd()}{"b":2}`),
+    // Step 5 reads the entry with its newlines deleted and its NUL bytes
+    // dropped, so each of these read as the signed entry. jq skips the mark.
+    looseEntryRow('a newline inside true', (entry) => entry.replace(':true', ':tru\ne')),
+    looseEntryRow('a NUL byte after its opening brace', (entry) => `{\u0000${entry.slice(1)}`),
+    looseEntryRow('a leading byte-order mark', (entry) => `\ufeff${entry}`),
+    // The spelling check counts one value in each, and jq prints every field
+    // step 5 reads before it stops at the stray character, so before the jq
+    // parse check verify.sh passed these.
+    ...(
+      [
+        ['a closing brace', '}'],
+        ['a closing bracket', ']'],
+        ['a comma', ',']
+      ] as const
+    ).map(([label, stray]) =>
+      looseEntryRow(
+        `${label} after the record`,
+        (entry) => `${entry.trimEnd()}${stray}`,
+        ENTRY_UNPARSED
+      )
+    ),
+    {
+      // JSON.parse reads a newline between two tokens as whitespace.
+      name: 'an export entry with a newline after its opening brace',
+      build: () => {
+        const dir = corruptedCopy('entry-newline-between-tokens')
+        const path = join(dir, 'export-entry.json')
+        writeFileSync(path, `{\n${readFileSync(path, 'utf-8').slice(1)}`)
+        return dir
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      saysNot: ['FAIL']
+    },
+    {
+      name: 'an export entry whose strings hold its loose spellings and stray characters as text',
+      build: async () => {
+        updateSettings({ operatorName: 'Operator "04" +4 4. NaN Infinity \ufeff {}{} } ] ,' })
+        const dir = await exportPackage('loose-entry-spellings-as-text')
+        expect(readFileSync(join(dir, 'export-entry.json'), 'utf-8')).toContain(
+          '"operatorName":"Operator \\"04\\" +4 4. NaN Infinity \ufeff {}{} } ] ,"'
         )
         return dir
       },
@@ -1405,6 +1528,78 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       }
     )
 
+    // #2203: each block once read a manifest it could not open or parse as one holding no
+    // exhibit, and exited 0. A row that `keepsRead` damages the manifest after its exhibits,
+    // so the block still reports the entries jq read before it failed.
+    const EMPTY_MANIFEST = 'CHAIN MISSING OR EMPTY: manifest.jsonl'
+    const UNREAD_MANIFEST = [
+      { name: 'a missing manifest', damage: (path: string) => rmSync(path), says: EMPTY_MANIFEST },
+      {
+        name: 'an empty manifest',
+        damage: (path: string) => writeFileSync(path, ''),
+        says: EMPTY_MANIFEST
+      },
+      {
+        name: 'a manifest of one blank line',
+        damage: (path: string) => writeFileSync(path, '\n'),
+        says: EMPTY_MANIFEST
+      },
+      {
+        name: 'a manifest of whitespace only',
+        damage: (path: string) => writeFileSync(path, '   \n\n'),
+        says: EMPTY_MANIFEST
+      },
+      {
+        name: 'a manifest holding only null',
+        damage: (path: string) => writeFileSync(path, 'null\n'),
+        says: EMPTY_MANIFEST
+      },
+      {
+        name: 'a manifest line that is not JSON',
+        damage: (path: string) => appendFileSync(path, 'not json\n'),
+        says: 'CHAIN UNREADABLE: manifest.jsonl',
+        keepsRead: true
+      },
+      {
+        name: 'a manifest line jq cannot index',
+        damage: (path: string) => appendFileSync(path, '5\n'),
+        says: 'CHAIN UNREADABLE: manifest.jsonl',
+        keepsRead: true
+      },
+      // The entry test stops at the first object, so only a manifest with none before its bad
+      // line fails if that test ran before the read and named the manifest empty.
+      {
+        name: 'a manifest whose only line is not JSON',
+        damage: (path: string) => writeFileSync(path, 'not json\n'),
+        says: 'CHAIN UNREADABLE: manifest.jsonl'
+      },
+      {
+        name: 'a manifest whose only line jq cannot index',
+        damage: (path: string) => writeFileSync(path, '5\n'),
+        says: 'CHAIN UNREADABLE: manifest.jsonl'
+      }
+    ]
+
+    for (const { name, damage, says, keepsRead } of UNREAD_MANIFEST) {
+      it.skipIf(!RUNS)(`exit non-zero on ${name}`, () => {
+        const dir = corruptedCopy(`runbook-unread-${name.replace(/\W/g, '-')}`)
+        const blocks = [EXHIBIT_BLOCK, DERIVED_BLOCK].map((marker) => step5Block(dir, marker))
+        const intact = blocks.map((block) => runPlain([block], dir))
+        damage(join(dir, 'manifest.jsonl'))
+        blocks.forEach((block, i) => {
+          expect(intact[i].status, intact[i].stdout).toBe(0)
+          expect(intact[i].stdout).not.toBe('')
+          const harness = runRunbookBlocks([block], { cwd: dir })
+          expect(harness.ok, harness.stdout).toBe(false)
+          for (const shell of ['sh', 'bash'] as const) {
+            const plain = runPlain([block], dir, shell)
+            expect(plain.status, `${shell}: ${plain.stdout}`).not.toBe(0)
+            expect(plain.stdout).toBe(`${says}\n${keepsRead ? intact[i].stdout : ''}`)
+          }
+        })
+      })
+    }
+
     for (const row of TAMPERED) {
       it.skipIf(!RUNS)(`exit non-zero on ${row.name}`, () => {
         const dir = corruptedCopy(`runbook-${row.name.replace(/\W/g, '-')}`)
@@ -1780,6 +1975,165 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       rmSync(dir, { recursive: true, force: true })
     }
   })
+})
+
+// #2084: the receipt block on the hand-written receipt package. Its tokens are synthetic
+// and the package encloses no root, so every receipt fails here; the passing case, with
+// tokens from the local test authority, is in sharedCaseExport.test.ts.
+describe("the runbook's receipt block under a plain shell", () => {
+  const receiptBlocks = extractRunbookBlocks(
+    buildVerifyRunbook({
+      requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
+      readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+      appVersion: '0.0.0'
+    })
+  ).filter((block) => block.code.includes('receipt=$(mktemp)'))
+  const [receiptBlock] = receiptBlocks
+  let dir = ''
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'bb-runbook-receipt-'))
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('finds the one receipt block', () => {
+    expect(receiptBlocks).toHaveLength(1)
+    expect(receiptBlock.placeholders).toEqual([])
+  })
+
+  for (const shell of ['sh', 'bash'] as const) {
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} on a receipt that does not verify`, () => {
+      const { mergeIndex } = writeReceiptPackage(dir, { wrongImprint: true })
+      // The member's chain, read after the Owner's, holds no receipt to reset the status.
+      const memberChain = join(dir, memberChainPath(RECEIPT_MEMBER_ID))
+      expect(existsSync(memberChain)).toBe(true)
+      const memberReceipts = readFileSync(memberChain, 'utf-8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { type: string; subject?: string })
+        .filter((entry) => entry.type === 'timestamp' && entry.subject === 'entry')
+      expect(memberReceipts).toEqual([])
+      const plain = runPlain([receiptBlock], dir, shell)
+      expect(plain.stdout.trim()).toBe(`RECEIPT FAIL: merge #${mergeIndex} of manifest.jsonl`)
+      expect(plain.status).not.toBe(0)
+    })
+
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} on a receipt naming no merge`, () => {
+      const { receiptIndex } = writeReceiptPackage(dir, { namesNoMerge: true })
+      const plain = runPlain([receiptBlock], dir, shell)
+      expect(plain.stdout.trim()).toBe(
+        `RECEIPT NAMES NO MERGE: entry ${receiptIndex} of manifest.jsonl`
+      )
+      expect(plain.status).not.toBe(0)
+    })
+  }
+
+  // #2203: a chain the block could not parse, and a package holding no chain, once exited 0
+  // having checked nothing. The package without a receipt passes, so in each case below the
+  // status comes from the damaged input alone.
+  const memberChain = memberChainPath(RECEIPT_MEMBER_ID)
+  const lineageChain = lineageChainPath('source-case', RECEIPT_MEMBER_ID)
+  const UNREAD_CHAIN = [
+    {
+      name: 'the package manifest holds a line that is not JSON',
+      damage: () => appendFileSync(join(dir, 'manifest.jsonl'), 'not json\n'),
+      says: 'CHAIN UNREADABLE: manifest.jsonl'
+    },
+    {
+      name: "a member's chain holds a line that is not JSON",
+      damage: () => appendFileSync(join(dir, memberChain), 'not json\n'),
+      says: `CHAIN UNREADABLE: ${memberChain}`
+    },
+    {
+      name: 'a lineage chain holds a line that is not JSON',
+      damage: () => {
+        mkdirSync(dirname(join(dir, lineageChain)), { recursive: true })
+        writeFileSync(join(dir, lineageChain), 'not json\n')
+      },
+      says: `CHAIN UNREADABLE: ${lineageChain}`
+    },
+    {
+      name: 'the package holds no chain',
+      damage: () => {
+        rmSync(join(dir, 'manifest.jsonl'))
+        rmSync(join(dir, memberChain))
+      },
+      says: 'CHAIN MISSING OR EMPTY: manifest.jsonl'
+    },
+    {
+      name: "the package manifest is missing beside a member's chain",
+      damage: () => rmSync(join(dir, 'manifest.jsonl')),
+      says: 'CHAIN MISSING OR EMPTY: manifest.jsonl'
+    },
+    {
+      name: 'the package manifest is empty',
+      damage: () => writeFileSync(join(dir, 'manifest.jsonl'), ''),
+      says: 'CHAIN MISSING OR EMPTY: manifest.jsonl'
+    },
+    {
+      name: 'the package manifest is one blank line',
+      damage: () => writeFileSync(join(dir, 'manifest.jsonl'), '\n'),
+      says: 'CHAIN MISSING OR EMPTY: manifest.jsonl'
+    },
+    {
+      name: 'the package manifest is whitespace only',
+      damage: () => writeFileSync(join(dir, 'manifest.jsonl'), '   \n\n'),
+      says: 'CHAIN MISSING OR EMPTY: manifest.jsonl'
+    },
+    {
+      name: 'the package manifest holds only null',
+      damage: () => writeFileSync(join(dir, 'manifest.jsonl'), 'null\n'),
+      says: 'CHAIN MISSING OR EMPTY: manifest.jsonl'
+    },
+    {
+      name: 'the package manifest holds a line jq cannot index',
+      damage: () => appendFileSync(join(dir, 'manifest.jsonl'), '5\n'),
+      says: 'CHAIN UNREADABLE: manifest.jsonl'
+    },
+    // As in step 5, only a manifest with no object before its bad line pins the read first.
+    {
+      name: "the package manifest's only line is not JSON",
+      damage: () => writeFileSync(join(dir, 'manifest.jsonl'), 'not json\n'),
+      says: 'CHAIN UNREADABLE: manifest.jsonl'
+    },
+    {
+      name: "the package manifest's only line is one jq cannot index",
+      damage: () => writeFileSync(join(dir, 'manifest.jsonl'), '5\n'),
+      says: 'CHAIN UNREADABLE: manifest.jsonl'
+    }
+  ]
+
+  for (const shell of ['sh', 'bash'] as const) {
+    it.skipIf(!RUNS)(`exits 0 under ${shell} on chains that hold no receipt`, () => {
+      writeReceiptPackage(dir, { withoutReceipt: true })
+      const plain = runPlain([receiptBlock], dir, shell)
+      expect(plain.stdout).toBe('')
+      expect(plain.status).toBe(0)
+    })
+
+    // A member who has written nothing yet holds an empty chain file (manifest.ts).
+    it.skipIf(!RUNS)(`exits 0 under ${shell} beside an empty member chain`, () => {
+      writeReceiptPackage(dir, { withoutReceipt: true })
+      writeFileSync(join(dir, memberChain), '')
+      const plain = runPlain([receiptBlock], dir, shell)
+      expect(plain.stdout).toBe('')
+      expect(plain.status).toBe(0)
+    })
+
+    for (const { name, damage, says } of UNREAD_CHAIN) {
+      it.skipIf(!RUNS)(`exits non-zero under ${shell} when ${name}`, () => {
+        writeReceiptPackage(dir, { withoutReceipt: true })
+        damage()
+        const plain = runPlain([receiptBlock], dir, shell)
+        expect(plain.stdout.trim()).toBe(says)
+        expect(plain.status).not.toBe(0)
+        expect(runRunbookBlocks([receiptBlock], { cwd: dir }).ok).toBe(false)
+      })
+    }
+  }
 })
 
 describe('runbook block extraction', () => {

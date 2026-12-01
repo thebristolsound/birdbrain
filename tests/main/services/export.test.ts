@@ -1,15 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import {
-  accessSync,
-  chmodSync,
-  constants,
-  mkdtempSync,
-  mkdirSync,
-  rmSync,
-  readFileSync,
-  existsSync,
-  writeFileSync
-} from 'fs'
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -1779,6 +1769,67 @@ describe('export', () => {
     )
   })
 
+  it('names a package and evidence.json in the index sheet only when the export is one (#2095)', async () => {
+    await ingest(caseId, '<html><body>Index scope</body></html>', 'https://example.com', 'I')
+    // Returns the note's raw markup; `text` reduces it to the words a reader sees.
+    const indexNoteOf = async (format: 'html' | 'pdf' | 'zip'): Promise<string> => {
+      const outputPath = join(tempDir, `index.${format}`)
+      await generateReport(
+        caseId,
+        {
+          format,
+          include: {
+            captures: true,
+            screenshots: false,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
+        },
+        captureLifecycle
+      )
+      const report =
+        format === 'zip'
+          ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
+          : readFileSync(outputPath, 'utf-8')
+      const [, note] = report.match(
+        /<h2>Exhibit index and verification results<\/h2>\s*<div class="rule-medium"><\/div>\s*<p class="fine">([\s\S]*?)<\/p>/
+      )!
+      return note
+    }
+    const text = (note: string): string =>
+      note
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+
+    const standalone = text(await indexNoteOf('html'))
+    expect(standalone).toBe(
+      'Times are UTC. The digest column shows the first 16 hexadecimal characters of a ' +
+        '64-character SHA-256 digest and is truncated for layout only; the full digest for ' +
+        "every exhibit is printed on that exhibit's page. Exhibit numbers are the ones recorded " +
+        'when each exhibit was committed to the case; they are not positions in this table, and ' +
+        'a report covering a selection may carry gaps.'
+    )
+    expect(standalone).not.toMatch(/package|evidence\.json/i)
+    // A PDF export writes the same single HTML file as an HTML export, with nothing beside it.
+    expect(text(await indexNoteOf('pdf'))).toBe(standalone)
+
+    // Raw markup, so the package's note stays byte-identical to its wording before #2095.
+    expect(await indexNoteOf('zip')).toBe(
+      'Times are UTC. The digest column shows the first 16 hexadecimal characters of a\n' +
+        '  64-character SHA-256 digest and is truncated for layout only; the full digest for ' +
+        'every exhibit\n' +
+        "  is printed on that exhibit's page and in <code>evidence.json</code>. Exhibit " +
+        'numbers are the\n' +
+        '  ones recorded when each exhibit was committed to the case; they are not positions ' +
+        'in this\n' +
+        '  table, and a package covering a selection carries gaps.'
+    )
+  })
+
   // #492: the preflight counts are printed in certification.html beside per-capture
   // rows resolved from the manifest alone. A capture with no manifest entry whose
   // mirror claims rfc3161 used to be counted as stamped, so the document could claim
@@ -2310,36 +2361,37 @@ describe('export', () => {
 
   // --- report.html must never cite a file the package does not contain ---
 
-  it('reports a missing page archive as absent even when no verification runs', async () => {
+  it('fails a package whose signed page archive is gone even when no verification runs', async () => {
     const { capture } = await ingest(caseId, '<html>gone</html>', 'https://example.com/gone', 'G')
     // Delete the stored archive after ingest, then export without an audit trail
-    // so no verification result exists to infer absence from.
+    // so no verification result exists to infer absence from (#2225).
     rmSync(defaultCaptureStore.artifactPaths(caseId, capture.id, 'mhtml').abs)
 
     const outputPath = join(tempDir, 'missing-archive.zip')
-    await generateReport(
-      caseId,
-      {
-        format: 'zip',
-        include: {
-          captures: true,
-          screenshots: false,
-          auditTrail: false,
-          notes: false,
-          annotations: 'none'
+    await expect(
+      generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: false,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          },
+          exportClass: 'evidence',
+          outputPath
         },
-        exportClass: 'evidence',
-        outputPath
-      },
-      captureLifecycle
+        captureLifecycle
+      )
+    ).rejects.toThrow(
+      new Error(
+        `No package was written: could not read the page archive of Capture ${capture.id} ` +
+          `(pages/${capture.id}.mhtml), which a signed entry records.`
+      )
     )
-
-    const entries = readStoredZipEntries(outputPath)
-    const html = entries.get('report.html')!.toString('utf-8')
-
-    expect(entries.has(`pages/${capture.id}.mhtml`)).toBe(false)
-    expect(html).not.toContain(`pages/${capture.id}.mhtml`)
-    expect(html).toContain('Stored page archive not available')
+    expect(existsSync(outputPath)).toBe(false)
   })
 
   it('cites no screenshot path when screenshots are excluded from the package', async () => {
@@ -2455,7 +2507,7 @@ describe('export', () => {
 
     const html = readFileSync(outputPath, 'utf-8')
     expect(html).toContain('This is a standalone report, not an evidence package')
-    expect(html).toContain('These steps require the evidence package')
+    expect(html).toContain('These steps require an evidence package')
     expect(html).not.toContain('Companion files in this evidence package')
     // The verification steps still name pages/ generically — deliberately, so a
     // reader knows what to request. What must not appear is a per-exhibit
@@ -2622,7 +2674,7 @@ describe('export', () => {
     expect(verified).not.toMatch(/counts|trusted|digest/i)
 
     expect(await statementOf(false)).toContain(
-      'I have not altered the captures, the manifest or the packaged artefacts. No verification ' +
+      'I have not altered the captures or the manifest. No verification ' +
         'was run for this export, so the digests reproduced here are those recorded for each ' +
         'capture rather than values recomputed from the stored bytes at the time of export, and ' +
         'I make no statement about whether the stored bytes still match them.'
@@ -2651,7 +2703,7 @@ describe('export', () => {
 
     const html = readFileSync(outputPath, 'utf-8')
     expect(html).toContain('whose exhibit records a verified result')
-    expect(html).toMatch(/never for the package as a whole/)
+    expect(html).toMatch(/never for the captures described as a whole/)
     // The unconditional form claimed every capture rehashed, contradicting any
     // exhibit recorded as altered, absent or unverified.
     expect(html).not.toMatch(/That the stored bytes of each capture recompute/)
@@ -3492,9 +3544,9 @@ describe('export', () => {
       )
     })
 
-    // AC 5: the Court exhibit excludes Notes — proven at the byte level, as
+    // AC 5: an Evidence Package without Operator notes excludes them, proven on the zip, as
     // the exact zip entry-list difference between the two evidence presets.
-    it('Court exhibit differs from the Full bundle by exactly notes.md', async () => {
+    it('an Evidence Package without Operator notes differs from one with them by exactly notes.md', async () => {
       await ingest(caseId, '<html><body>Content</body></html>')
       createNote({ caseId, title: 'Kept out of court exhibit', body: 'note body' })
 
@@ -4559,6 +4611,123 @@ describe('export', () => {
       expect(report).toContain('It also leaves out 2 committed exhibit')
     })
 
+    it('names a package outside the index sheet only when the export is one (#2224)', async () => {
+      // Every branch that speaks of a package: a selection leaving out other kinds, a chain
+      // capture the case does not hold, an archive.org reference, burned annotations, an
+      // authority with no bundled root, and a run with and without verification.
+      updateSettings({ tsaUrl: 'https://tsa.example.org/timestamp' })
+      saveAnnotations({
+        captureId: fixture.captureId,
+        shapes: [{ kind: 'redact', id: 'r', x: 4, y: 4, w: 8, h: 8, mode: 'solid' }],
+        imageWidth: 24,
+        imageHeight: 24
+      })
+      createWaybackRef({
+        captureId: fixture.captureId,
+        snapshot: {
+          timestamp: '2025-01-01T00:00:00.000Z',
+          snapshotUrl: 'https://web.archive.org/web/20250101000000/https://example.com/page',
+          originalUrl: 'https://example.com/page',
+          statusCode: 200,
+          mimeType: 'text/html'
+        },
+        checkedAt: '2026-04-06T09:00:00.000Z'
+      })
+      appendManifestEntry(join(tempDir, 'captures', fixture.caseId), {
+        type: 'capture',
+        captureId: 'orphan-capture-id',
+        caseId: fixture.caseId,
+        url: 'birdbrain://pipeline-test',
+        timestamp: '2026-04-05T12:00:00.000Z',
+        contentHash: createHash('sha256').update('orphan').digest('hex'),
+        sizeBytes: 0,
+        operatorId: 'op',
+        operatorName: 'Test Operator',
+        toolVersion: '0.1.0'
+      })
+
+      const reportOf = async (
+        format: 'html' | 'pdf' | 'zip',
+        auditTrail: boolean
+      ): Promise<string> => {
+        const outputPath = join(tempDir, `package-wording-${auditTrail}.${format}`)
+        await generateReport(
+          fixture.caseId,
+          {
+            format,
+            include: {
+              captures: true,
+              screenshots: true,
+              auditTrail,
+              notes: false,
+              annotations: 'burned'
+            },
+            exportClass: 'evidence',
+            outputPath,
+            captureIds: [fixture.captureId, fixture.document.id]
+          },
+          captureLifecycle
+        )
+        const report =
+          format === 'zip'
+            ? readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
+            : readFileSync(outputPath, 'utf-8')
+        // The words a reader sees, so a sentence matches across the source's line breaks.
+        return report.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
+      }
+      const packageSentences = [
+        'never for the package as a whole',
+        'an exhibit the chain records and this package does not enclose',
+        'The chain claims captures this package does not contain',
+        'neither listed as exhibits below nor enclosed as stored page archives. The chain and ' +
+          'the contents of this package therefore disagree',
+        'digest-anchored copy in the package',
+        'Birdbrain did not retrieve, hash or package the archived content',
+        'this package contains no copy of it',
+        'A reviewer holding the evidence package can reproduce every integrity claim it makes',
+        'An exhibit absent from the package',
+        'configured when the package was built',
+        'I have not altered the captures, the manifest or the packaged artefacts'
+      ]
+      const standaloneSentences = [
+        'never for the captures described as a whole',
+        'an exhibit the chain records and this report does not describe',
+        'The chain claims captures this case does not hold',
+        'whose captures the case does not hold, so none is listed as an exhibit below. The ' +
+          'chain and the case therefore disagree',
+        'digest-anchored copy held by the tool',
+        'Birdbrain did not retrieve or hash the archived content',
+        'this report contains no copy of it',
+        'A reviewer holding an evidence package exported from this case can reproduce every ' +
+          "integrity claim this report makes using standard tools. The full procedure, including exact commands, is in that package's VERIFY.md.",
+        'These steps require an evidence package',
+        'An exhibit absent from a package',
+        'configured when this report was generated',
+        'I have not altered the captures or the manifest'
+      ]
+
+      // Both operator statements: one after a verification run and one without.
+      for (const [format, auditTrail] of [
+        ['html', true],
+        ['html', false],
+        ['pdf', true]
+      ] as const) {
+        const report = await reportOf(format, auditTrail)
+        const label = `${format}, verification ${auditTrail ? 'run' : 'not run'}`
+        for (const sentence of packageSentences) expect(report, label).not.toContain(sentence)
+        for (const sentence of standaloneSentences) expect(report, label).toContain(sentence)
+        // "the package hash" is the field of an export entry, named in a general note.
+        expect(report, label).not.toMatch(/\b(?:this|the) (?:evidence )?package\b(?! hash)/i)
+        expect(report, label).not.toMatch(/\bpackaged\b/i)
+      }
+      for (const auditTrail of [true, false]) {
+        const report = await reportOf('zip', auditTrail)
+        const label = `zip, verification ${auditTrail ? 'run' : 'not run'}`
+        for (const sentence of packageSentences) expect(report, label).toContain(sentence)
+        for (const sentence of standaloneSentences) expect(report, label).not.toContain(sentence)
+      }
+    })
+
     it('discloses an altered exhibit rather than packaging it silently', async () => {
       // The export's verification run covers every kind (X37): bytes that no
       // longer recompute to the digest the chain records are stated as altered
@@ -4579,25 +4748,18 @@ describe('export', () => {
       expect(report).toContain('3 / 4')
     })
 
-    it('states a committed exhibit whose stored bytes are gone as a gap', async () => {
+    it('fails the export when a committed exhibit has lost its stored bytes', async () => {
       const target = fixture.image
       const stored = listExhibits(fixture.caseId).find((e) => e.id === target.id)!
       rmSync(join(tempDir, 'captures', stored.path!))
 
-      const entries = await exportMixed('mixed-missing.zip')
-      expect(entries.has(target.packagePath)).toBe(false)
-
-      const report = entries.get('report.html')!.toString('utf-8')
-      expect(report).toContain('Stored file not available')
-      expect(report).toContain('Absent')
-
-      const evidence = JSON.parse(entries.get('evidence.json')!.toString('utf-8')) as {
-        warnings: { missingContentExhibitCount: number; missingContentExhibitIds: string[] }
-        exhibits: Array<{ id: string; path: string | null }>
-      }
-      expect(evidence.warnings.missingContentExhibitCount).toBe(1)
-      expect(evidence.warnings.missingContentExhibitIds).toEqual([target.id])
-      expect(evidence.exhibits.find((e) => e.id === target.id)!.path).toBeNull()
+      await expect(exportMixed('mixed-missing.zip')).rejects.toThrow(
+        new Error(
+          `No package was written: could not read the image file of Exhibit ${target.id} ` +
+            `(${target.packagePath}), which a signed entry records.`
+        )
+      )
+      expect(existsSync(join(tempDir, 'mixed-missing.zip'))).toBe(false)
     })
 
     it('states one verification result on the cover and under chain of custody', async () => {
@@ -4624,6 +4786,39 @@ describe('export', () => {
       // an export whose only exhibits are committed files did run a
       // verification, and the custody section has to say so.
       expect(report).not.toContain('No verification was run for this export')
+    })
+
+    it('has the operator statement agree a run happened on file exhibits alone (#2096)', async () => {
+      const statementOf = async (auditTrail: boolean): Promise<string> => {
+        const entries = await exportMixed(`mixed-statement-${auditTrail}.zip`, {
+          captureIds: fixture.committed.map((exhibit) => exhibit.id),
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail,
+            notes: false,
+            annotations: 'none'
+          }
+        })
+        const [, section] = entries
+          .get('report.html')!
+          .toString('utf-8')
+          .match(/<h2>Operator statement<\/h2>([\s\S]*?)<\/section>/)!
+        return section.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')
+      }
+
+      // The selection holds no capture, so any run is over the file exhibits
+      // alone and no capture verification exists for the statement to see.
+      const verified = await statementOf(true)
+      expect(verified).toContain(
+        'and the integrity results reproduced here are those produced by the tool at the ' +
+          'verification run recorded under “Chain of custody”.'
+      )
+      expect(verified).not.toContain('No verification was run')
+
+      const unverified = await statementOf(false)
+      expect(unverified).toContain('No verification was run for this export')
+      expect(unverified).not.toContain('those produced by the tool at the verification run')
     })
 
     it('holds back an unanchored derived file and discloses the omission', async () => {
@@ -4684,31 +4879,19 @@ describe('export', () => {
       expect(certification).not.toContain('2 derived files')
     })
 
-    it('discloses an anchored derived file whose bytes are gone as a gap', async () => {
+    it('fails the export when an anchored derived file has lost its bytes', async () => {
       const thumbnail = listDerivedFilesForCase(fixture.caseId).find(
         (file) => file.exhibitId === fixture.captureId
       )!
       rmSync(join(tempDir, 'captures', thumbnail.path))
 
-      const entries = await exportMixed('mixed-anchored-gone.zip')
-      expect(entries.has(fixture.thumbnailPackagePath)).toBe(false)
-
-      // Not listed either: a row with a null path is a row the two verifiers
-      // read differently, and both already FAIL through the chain-side check.
-      const evidence = JSON.parse(entries.get('evidence.json')!.toString('utf-8')) as {
-        exhibits: Array<{ id: string; derivedFiles: unknown[] }>
-      }
-      expect(evidence.exhibits.find((e) => e.id === fixture.captureId)!.derivedFiles).toEqual([])
-
-      const report = entries.get('report.html')!.toString('utf-8')
-      expect(report).toContain('could not be read and is not enclosed')
-      expect(report).toContain('The chain anchors 1 file')
-
-      const certification = entries.get('certification.html')!.toString('utf-8')
-      expect(certification).toContain(
-        '1 derived file named by a manifest entry whose stored bytes could not be read and are ' +
-          'not enclosed'
+      await expect(exportMixed('mixed-anchored-gone.zip')).rejects.toThrow(
+        new Error(
+          `No package was written: could not read the thumbnail Derived File of Capture ` +
+            `${fixture.captureId} (${fixture.thumbnailPackagePath}), which a signed entry records.`
+        )
       )
+      expect(existsSync(join(tempDir, 'mixed-anchored-gone.zip'))).toBe(false)
     })
 
     it('says the chain did not verify rather than that an entry is absent', async () => {
@@ -4751,12 +4934,10 @@ describe('export', () => {
       expect(certification).toContain('1 derived file enclosed,')
     })
 
-    it('does not certify a file as enclosed because its chain did not verify', async () => {
+    it('fails the export on a derived file that lost its bytes when its chain did not verify', async () => {
       // The two axes crossed: a broken chain AND bytes the export cannot read.
-      // The zip and the report both omit the file, correctly; counting it as
-      // unverifiable INSTEAD of answering the enclosure question put it under
-      // the certification's enclosed clause, so the document claimed to
-      // contain a file it does not.
+      // The entry still names the file, so the package would have to enclose
+      // it, and the export stops rather than certify a package without it.
       const thumbnail = listDerivedFilesForCase(fixture.caseId).find(
         (file) => file.exhibitId === fixture.captureId
       )!
@@ -4768,24 +4949,13 @@ describe('export', () => {
       lines[0] = JSON.stringify(edited)
       writeFileSync(manifestPath, lines.join('\n') + '\n')
 
-      const entries = await exportMixed('mixed-broken-chain-gone.zip')
-      expect(entries.has(fixture.thumbnailPackagePath)).toBe(false)
-      const evidence = JSON.parse(entries.get('evidence.json')!.toString('utf-8')) as {
-        exhibits: Array<{ id: string; derivedFiles: unknown[] }>
-      }
-      expect(evidence.exhibits.find((e) => e.id === fixture.captureId)!.derivedFiles).toEqual([])
-
-      const certification = entries.get('certification.html')!.toString('utf-8')
-      expect(certification).not.toContain('1 derived file enclosed')
-      expect(certification).toContain(
-        '1 derived file named by a manifest entry whose stored bytes could not be read and are ' +
-          'not enclosed'
+      await expect(exportMixed('mixed-broken-chain-gone.zip')).rejects.toThrow(
+        new Error(
+          `No package was written: could not read the thumbnail Derived File of Capture ` +
+            `${fixture.captureId} (${fixture.thumbnailPackagePath}), which a signed entry records.`
+        )
       )
-      // And the anchoring gap is still disclosed, over that same file.
-      expect(certification).toContain(
-        '1 derived file counted above whose anchoring could not be established because the ' +
-          'chain did not verify'
-      )
+      expect(existsSync(join(tempDir, 'mixed-broken-chain-gone.zip'))).toBe(false)
     })
 
     it('says nothing about enclosure in a standalone HTML report', async () => {
@@ -4862,28 +5032,18 @@ describe('export', () => {
     })
 
     it('refuses the export when a capture artifact is present but unreadable', async () => {
-      // The Capture path is outside `createPackageReader` (its artifacts are
-      // probed and read separately, as they were before #1156), so a read
-      // failure there is an error and not a classification: the export fails
-      // and writes nothing, rather than quietly narrowing the package. Pinned
-      // so that behaviour cannot drift into a silent narrowing, and named in
-      // the PR's findings list as a follow-up candidate.
-      const mhtml = join(tempDir, 'captures', fixture.caseId, `${fixture.captureId}.mhtml`)
-      chmodSync(mhtml, 0o000)
-      let stillReadable: boolean
-      try {
-        accessSync(mhtml, constants.R_OK)
-        stillReadable = true
-      } catch {
-        stillReadable = false
-      }
-      // Root defeats the mode bits and there is no portable way to make a file
-      // unreadable to a process that may read anything.
-      if (stillReadable) {
-        chmodSync(mhtml, 0o644)
-        return
-      }
-
+      // Inject the store's failure so this also exercises the ordering when
+      // root can read mode-000 files.
+      const originalRead = defaultCaptureStore.artifactFile.bind(defaultCaptureStore)
+      const read = vi.spyOn(defaultCaptureStore, 'artifactFile').mockImplementation((...args) => {
+        const [, id, type] = args
+        if (id === fixture.captureId && type === 'mhtml') {
+          throw new Error('EACCES: permission denied')
+        }
+        return originalRead(...args)
+      })
+      const append = vi.spyOn(manifest, 'appendManifestEntry')
+      const progress = vi.fn()
       const outputPath = join(tempDir, 'capture-unreadable.zip')
       try {
         await expect(
@@ -4901,13 +5061,283 @@ describe('export', () => {
               exportClass: 'evidence',
               outputPath
             },
-            captureLifecycle
+            captureLifecycle,
+            progress
           )
         ).rejects.toThrow(/EACCES|permission denied/i)
         expect(existsSync(outputPath)).toBe(false)
+        expect(progress).not.toHaveBeenCalledWith('Generating report...', 80)
+        expect(progress).not.toHaveBeenCalledWith('Packaging evidence...', 90)
+        expect(append).not.toHaveBeenCalled()
+        const entryTypes = readFileSync(
+          join(tempDir, 'captures', fixture.caseId, 'manifest.jsonl'),
+          'utf-8'
+        )
+          .split('\n')
+          .filter((line) => line.trim().length > 0)
+          .map((line) => (JSON.parse(line) as { type: string }).type)
+        expect(entryTypes).toContain('capture')
+        expect(entryTypes).not.toContain('export')
       } finally {
-        chmodSync(mhtml, 0o644)
+        read.mockRestore()
+        append.mockRestore()
       }
+    })
+
+    it("reads a Capture's screenshot and page archive once each", async () => {
+      // The report reproduces the screenshot and names the page archive, and
+      // the package encloses both. One read of each decides for the report and
+      // the package, and every later read of the bytes is checked against it
+      // (packageFile.test.ts), so the two cannot disagree. The audit trail is off because
+      // its verification run reads the files on its own.
+      const read = vi.spyOn(defaultCaptureStore, 'artifactFile')
+      try {
+        const entries = await exportMixed('one-read.zip', {
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          }
+        })
+        expect(
+          read.mock.calls.filter(([, id, type]) => id === fixture.captureId && type === 'png')
+        ).toHaveLength(1)
+        expect(
+          read.mock.calls.filter(([, id, type]) => id === fixture.captureId && type === 'mhtml')
+        ).toHaveLength(1)
+        expect([...entries.keys()].filter((name) => name.startsWith('screenshots/'))).toHaveLength(
+          1
+        )
+        expect([...entries.keys()].filter((name) => name.endsWith('.mhtml'))).toHaveLength(1)
+      } finally {
+        read.mockRestore()
+      }
+    })
+
+    it("stops when a Capture's screenshot changes before the report reproduces it", async () => {
+      // The screenshot changes just after its first read and is put back at the manifest
+      // snapshot, which runs after the screenshots are loaded. Only the report's read of the
+      // screenshot can see the change: the zip's read finds the first bytes again.
+      const path = defaultCaptureStore.artifactPaths(fixture.caseId, fixture.captureId, 'png').abs
+      const bytes = readFileSync(path)
+      const originalRead = defaultCaptureStore.artifactFile.bind(defaultCaptureStore)
+      const read = vi.spyOn(defaultCaptureStore, 'artifactFile').mockImplementation((...args) => {
+        const file = originalRead(...args)
+        const [, id, type] = args
+        if (id === fixture.captureId && type === 'png') {
+          writeFileSync(path, Buffer.concat([bytes, Buffer.from('changed')]))
+        }
+        return file
+      })
+      const originalSnapshot = manifest.readManifestSnapshot
+      const snapshot = vi.spyOn(manifest, 'readManifestSnapshot').mockImplementation((...args) => {
+        writeFileSync(path, bytes)
+        return originalSnapshot(...args)
+      })
+      const append = vi.spyOn(manifest, 'appendManifestEntry')
+      try {
+        await expect(
+          exportMixed('screenshot-changed.zip', {
+            include: {
+              captures: true,
+              screenshots: true,
+              auditTrail: false,
+              notes: false,
+              annotations: 'none'
+            }
+          })
+        ).rejects.toThrow(
+          `${path} changed on disk after the export first read it; no package was written.`
+        )
+        expect(snapshot).not.toHaveBeenCalled()
+        expect(append).not.toHaveBeenCalled()
+        expect(existsSync(join(tempDir, 'screenshot-changed.zip'))).toBe(false)
+      } finally {
+        read.mockRestore()
+        snapshot.mockRestore()
+        append.mockRestore()
+      }
+    })
+
+    it('fails the export when the one read of a page archive returns nothing', async () => {
+      // The file stays in the Case directory, so a separate existence check
+      // would still find it. The read that fills the package decides, and a
+      // signed page archive it does not return stops the export (#2225).
+      const originalRead = defaultCaptureStore.artifactFile.bind(defaultCaptureStore)
+      const read = vi
+        .spyOn(defaultCaptureStore, 'artifactFile')
+        .mockImplementation((caseId, id, type) =>
+          id === fixture.captureId && type === 'mhtml' ? null : originalRead(caseId, id, type)
+        )
+      try {
+        await expect(
+          exportMixed('no-page-archive.zip', {
+            include: {
+              captures: true,
+              screenshots: true,
+              auditTrail: false,
+              notes: false,
+              annotations: 'none'
+            }
+          })
+        ).rejects.toThrow(
+          new Error(
+            `No package was written: could not read the page archive of Capture ` +
+              `${fixture.captureId} (pages/${fixture.captureId}.mhtml), which a signed entry records.`
+          )
+        )
+        expect(
+          existsSync(
+            defaultCaptureStore.artifactPaths(fixture.caseId, fixture.captureId, 'mhtml').abs
+          )
+        ).toBe(true)
+        expect(existsSync(join(tempDir, 'no-page-archive.zip'))).toBe(false)
+      } finally {
+        read.mockRestore()
+      }
+    })
+
+    // A screenshot the Capture's signed entry anchors and the export's one read
+    // does not return (#2225): no package, no export entry, and an error that
+    // names the Capture and the file Package Verification would find missing.
+    const expectNoPackageForMissingScreenshot = async (name: string, bytes: Buffer) => {
+      const append = vi.spyOn(manifest, 'appendManifestEntry')
+      try {
+        await expect(
+          exportMixed(name, {
+            include: {
+              captures: true,
+              screenshots: true,
+              auditTrail: false,
+              notes: false,
+              annotations: 'none'
+            }
+          })
+        ).rejects.toThrow(
+          new Error(
+            `No package was written: could not read the screenshot of Capture ` +
+              `${fixture.captureId} (screenshots/${sha256Hex(bytes)}.png), ` +
+              'which a signed entry records.'
+          )
+        )
+        expect(existsSync(join(tempDir, name))).toBe(false)
+        expect(append).not.toHaveBeenCalled()
+      } finally {
+        append.mockRestore()
+      }
+    }
+
+    it('fails the export when a signed screenshot returns before the manifest snapshot', async () => {
+      const path = defaultCaptureStore.artifactPaths(fixture.caseId, fixture.captureId, 'png').abs
+      const bytes = readFileSync(path)
+      rmSync(path)
+      const read = vi.spyOn(defaultCaptureStore, 'artifactFile')
+      const originalSnapshot = manifest.readManifestSnapshot
+      const snapshot = vi.spyOn(manifest, 'readManifestSnapshot').mockImplementation((...args) => {
+        writeFileSync(path, bytes)
+        return originalSnapshot(...args)
+      })
+      try {
+        await expectNoPackageForMissingScreenshot('no-screenshot.zip', bytes)
+        // One read, before the file came back: the decision is not a second look.
+        expect(
+          read.mock.calls.filter(([, id, type]) => id === fixture.captureId && type === 'png')
+        ).toHaveLength(1)
+        expect(snapshot).toHaveBeenCalledOnce()
+        expect(readFileSync(path)).toEqual(bytes)
+      } finally {
+        read.mockRestore()
+        snapshot.mockRestore()
+      }
+    })
+
+    it('fails the export when a signed screenshot stays absent', async () => {
+      const path = defaultCaptureStore.artifactPaths(fixture.caseId, fixture.captureId, 'png').abs
+      const bytes = readFileSync(path)
+      rmSync(path)
+
+      await expectNoPackageForMissingScreenshot('screenshot-gone.zip', bytes)
+    })
+
+    it('remembers a missing stored file shared by two exhibit rows', async () => {
+      // A Working Copy, which carries on past a file it cannot read: an
+      // Evidence Package stops at the first row instead (#2225).
+      const stored = listExhibits(fixture.caseId).find((e) => e.id === fixture.document.id)!
+      getDb()
+        .prepare('UPDATE exhibits SET path = ? WHERE id = ?')
+        .run(stored.path, fixture.image.id)
+      const path = join(tempDir, 'captures', stored.path!)
+      rmSync(path)
+      const resolve = vi.spyOn(defaultCaptureStore, 'resolveAbsolute')
+      try {
+        const entries = await exportMixed('shared-missing-file.zip', {
+          exportClass: 'working-copy',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: false,
+            notes: false,
+            annotations: 'none'
+          }
+        })
+        expect(resolve.mock.calls.filter(([file]) => file === stored.path)).toHaveLength(1)
+        expect(entries.has(fixture.document.packagePath)).toBe(false)
+        expect(entries.has(fixture.image.packagePath)).toBe(false)
+        const marker = JSON.parse(entries.get('WORKING-COPY.json')!.toString('utf-8')) as {
+          exhibits: Array<{ id: string; path: string | null }>
+        }
+        for (const id of [fixture.document.id, fixture.image.id]) {
+          expect(marker.exhibits.find((exhibit) => exhibit.id === id)?.path).toBeNull()
+        }
+      } finally {
+        resolve.mockRestore()
+      }
+    })
+
+    it('encloses burned annotations in a Working Copy without changing the stored screenshot', async () => {
+      const path = defaultCaptureStore.artifactPaths(fixture.caseId, fixture.captureId, 'png').abs
+      const original = readFileSync(path)
+      saveAnnotations({
+        captureId: fixture.captureId,
+        shapes: [{ kind: 'redact', id: 'r', x: 4, y: 4, w: 8, h: 8, mode: 'solid' }],
+        imageWidth: 24,
+        imageHeight: 24
+      })
+      const entries = await exportMixed('burned-working-copy.zip', {
+        exportClass: 'working-copy',
+        include: {
+          captures: true,
+          screenshots: true,
+          auditTrail: false,
+          notes: false,
+          annotations: 'burned'
+        }
+      })
+      const screenshotPath = `screenshots/${fixture.captureId}.png`
+      const screenshot = entries.get(screenshotPath)!
+      const { data, info } = await sharp(screenshot).raw().toBuffer({ resolveWithObject: true })
+      const pixelAt = (x: number, y: number): number[] => {
+        const index = (y * info.width + x) * info.channels
+        return [...data.subarray(index, index + 3)]
+      }
+      expect(pixelAt(8, 8)).toEqual([0, 0, 0])
+      expect(pixelAt(20, 20)).toEqual([5, 5, 5])
+      expect(screenshot).not.toEqual(original)
+      expect(readFileSync(path)).toEqual(original)
+      const marker = JSON.parse(entries.get('WORKING-COPY.json')!.toString('utf-8')) as {
+        captures: Array<{ id: string; screenshotPath: string | null }>
+        artifacts: Array<{ path: string; sha256: string; sizeBytes: number }>
+      }
+      expect(marker.captures.find(({ id }) => id === fixture.captureId)?.screenshotPath).toBe(
+        screenshotPath
+      )
+      expect(marker.artifacts.find(({ path }) => path === screenshotPath)).toEqual({
+        path: screenshotPath,
+        sha256: sha256Hex(screenshot),
+        sizeBytes: screenshot.length
+      })
     })
 
     it('ships the same exhibits and derived files in a Working Copy', async () => {

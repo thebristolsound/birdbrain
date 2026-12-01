@@ -84,6 +84,7 @@ export function CaptureList({
   )
   const selectedCaptureId = useAppStore((s) => s.selectedCaptureId)
   const filteredCaptureIds = useAppStore((s) => s.filteredCaptureIds)
+  const activeSelectorFilters = useAppStore((s) => s.activeSelectorFilters)
   const tagFilteredCaptureIds = useAppStore((s) => s.tagFilteredCaptureIds)
   const { favorites, toggleFavorite } = useFavorites(caseId)
   // Rows carry relative times; one interval here keeps every row current
@@ -294,7 +295,7 @@ export function CaptureList({
                   <Filter className="h-3 w-3" />
                   Filter
                   {activeFilterCount > 0 && (
-                    <span className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[9px] font-medium text-white">
+                    <span className="ml-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent-fill text-[9px] font-medium text-white">
                       {activeFilterCount}
                     </span>
                   )}
@@ -483,6 +484,7 @@ export function CaptureList({
                   isFavorite={favorites.has(cap.id)}
                   onToggleFavorite={() => toggleFavorite(cap.id)}
                   matchingSelectors={matchingSelectorsMap.get(cap.id)}
+                  filterSelectorIds={activeSelectorFilters}
                 />
               </EntityContextMenu>
             </motion.div>

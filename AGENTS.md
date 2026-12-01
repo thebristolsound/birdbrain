@@ -13,10 +13,11 @@ Open source web investigation & capture tool. Electron desktop app with a compan
 - `pnpm preflight` - The full verify block: refuses a dirty tree and a non-24.x Node, runs lint, typecheck, unit tests, build, coverage thresholds and diff coverage, and writes `.preflight/verification.md`
 - `pnpm check` - The loop between edits: runs on a dirty tree, picks lint, typecheck, related tests, boundaries and Vale from what changed since `origin/main`, and runs them in parallel. It skips build and coverage, so its summary in `.preflight/check.md` is not a Verification block; `--dry-run` prints the plan
 - `pnpm test:reliability` - Reverts the branch's source changes and mutates its changed lines, rerunning the related unit tests each time, to find tests that would not fail if the change were wrong. It edits tracked files while it runs, so it refuses a dirty tree; see "Test reliability probe" in [Testing](docs/agents/testing.md)
+- `pnpm test:mutation` - Whole-module mutation score from StrykerJS, on demand and never a gate. The default scope is `src/packages/`; for another module pass `--mutate '<glob>'` with `--tests <dir or test file>`. It mutates a sandbox copy, so a dirty tree is fine; see "Mutation baseline" in [Testing](docs/agents/testing.md)
 - `pnpm build:test-sharp` - Linux only: build sharp against the system libvips for the test runner, then run tests with `BIRDBRAIN_TEST_SYSTEM_SHARP=1`. Works around a SIGSEGV in tests that use sharp under Electron; see "sharp under Electron on Linux" in [Testing](docs/agents/testing.md)
 - `pnpm db:migration:new <slug>` - Scaffold the next schema migration: appends a fail-closed `if (version < N)` block to `migrations.ts` and bumps `LATEST_SCHEMA_VERSION` in `core.ts` in one run, refusing when the two already disagree
 - `pnpm test:e2e` - Runs `pnpm build` first
-- `scripts/setup-worktree.sh` - Installs dependencies in a fresh worktree; run it when `node_modules` is missing
+- `scripts/setup-worktree.sh` - Readies a fresh worktree or cloud container on a Linux or macOS host: the pinned Node and Vale (through mise, or without root into a per-user cache, `~/.cache/birdbrain/tools` by default, by `scripts/install-tools.sh`), then dependencies. Run it when `node_modules` or `vale` is missing, and give it to a cloud agent environment as its setup command
 
 Docs site commands run from `website/content/` through `pnpm dlx` (see "Documentation site"): `pnpm dlx mint dev`, `pnpm dlx mint broken-links`.
 
@@ -44,7 +45,7 @@ All design docs, specs, and implementation plans live under `docs/` per the layo
 
 Adding a long-lived reference page, and the Vale setup for prose linting, are described in `docs/README.md`. Check the docs you changed with `.claude/hooks/vale-prose.sh --base origin/main`: it reports Vale errors on the lines the branch changed, and preflight runs it. A whole-file `vale <file>` also reports errors that predate your edit.
 
-**Writing style.** `docs/agents/writing-guide.md` is the adopted writing standard for all repo prose: Diataxis structure for published pages plus a mechanical rulebook (voice, ordering, formatting). CodeRabbit reads it as review criteria for `docs/**`, `website/content/docs/**`, and root Markdown.
+**Writing style.** `docs/agents/writing-guide.md` is the adopted writing standard for all repo prose: Diataxis structure for published pages plus a mechanical rulebook (voice, ordering, formatting).
 
 **`docs/plans/` is tracked (since July 2026).** Plans are still author-time working notes: they get checked off and go stale, and staleness is expected. ADRs, `CONTEXT.md`, the threat model and the code outrank any plan; read a plan as what someone intended, not as current behaviour. What a plan in a public repository must leave out is in `docs/README.md`.
 
@@ -84,7 +85,7 @@ Issues live as GitHub Issues in `thebristolsound/birdbrain`, accessed via the `g
 
 Two `gh` traps that produce wrong numbers rather than errors. **`gh api --jq` rejects `-r`**, and **`gh issue comment` has no `-q`** — in both cases the command fails, and a pipeline that ends in `| tail -1` swallows the failure and reports success. Never derive a count through a pipe whose exit status you have not checked. Separately, **the label-filtered issue search (`issues?labels=…`) reads GitHub's search index and lags a direct label read by seconds**, so never treat it as authoritative for a decision; read `issues/<n>/labels` for that.
 
-**File a defect only when it is user-visible or evidence-affecting, and file at most two per PR** (ADR-0028). Every other finding (process, tooling, CI, docs wording, a comment that overclaims, style) goes in the PR body's findings list or the review comment and is discarded when the PR merges. When you do file, say in the issue why it was kept out of the change that found it, and report it as filed with the number.
+**File a defect only when it is user-visible or evidence-affecting, and file at most two per PR** (ADR-0028). Every other finding (process, tooling, CI, docs wording, a comment that overclaims, style) goes in the PR body's Review findings section (ADR-0060) or the review comment and is discarded when the PR merges. When you do file, say in the issue why it was kept out of the change that found it, and report it as filed with the number.
 
 **Do not write that something "is filed" until it is.** File first, then reference the number you actually got back.
 
@@ -101,12 +102,19 @@ Single-context layout: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/ag
 ### Background jobs (project-local carve-out)
 
 Scheduled Dispatch runs every hour with two slots, under the spend cap; Doc curator is paused.
+A weekly T3 Code task on the maintainer's machine runs the `curate-friction` skill, which opens at
+most one pull request of wording and hook fixes and never merges
+([ADR-0062](docs/adr/0062-a-weekly-task-drafts-the-friction-fixes.md)).
 The review fleet runs four Claude passes and a Codex review on every non-draft PR the maintainer
 or the machine account opens, on each push, has each model family check the other's findings,
 and posts the `review/fleet` status that `merge-gate` requires
 ([ADR-0057](docs/adr/0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)). Its
 limits are the `REVIEW_FLEET_*` repository variables. PR review now runs only when the
-maintainer applies `review:requested` (ADR-0046). Before restarting Doc curator or adding
+maintainer applies `review:requested` (ADR-0046). A weekly Repo health run measures the codebase
+and rewrites one `repo-health` issue; it holds no stored credential, calls no model, and never
+fails on a finding
+([ADR-0058](docs/adr/0058-a-weekly-report-shows-repository-health-and-never-fails-a-build.md)).
+Before restarting Doc curator or adding
 automation machinery, read
 [ADR-0029](docs/adr/0029-measure-before-expanding-agent-automation.md): verify basic spending
 limits and obtain explicit maintainer authorization.

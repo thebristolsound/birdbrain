@@ -62,18 +62,18 @@ describe('CapturePreferences screenshots toggle', () => {
   // Each assertion therefore fails for its own reason.
   it('draws the box from theme tokens in both states', () => {
     renderPanel()
-    const { className } = screenshotsCheckbox()
-    expect(className).toContain('border-border-strong')
-    expect(className).toContain('bg-canvas')
-    expect(className).toContain('checked:border-accent')
-    expect(className).toContain('checked:bg-accent')
+    const classes = screenshotsCheckbox().className.split(/\s+/)
+    expect(classes).toContain('border-control')
+    expect(classes).toContain('bg-canvas')
+    expect(classes).toContain('checked:border-accent-fill')
+    expect(classes).toContain('checked:bg-accent-fill')
   })
 
   // The class list opts out of the UA outline, so the replacement ring carries
   // the whole keyboard indicator. Full-strength accent, not an alpha tint: over
-  // the dark card (#6467f2 on #131316) that is 4.21:1, past WCAG 2.4.11's 3:1,
+  // the dark card (#9497ff on #17171b) that is 6.9:1, past WCAG 2.4.11's 3:1,
   // where the /25 tint it replaces was 1.34:1. The offset is what keeps the ring
-  // visible when the box is checked and already filled accent.
+  // visible when the box is checked and already filled.
   it('keeps a visible keyboard focus indicator', () => {
     renderPanel()
     const { className } = screenshotsCheckbox()
@@ -82,6 +82,57 @@ describe('CapturePreferences screenshots toggle', () => {
     expect(className).toContain('focus-visible:ring-offset-1')
     expect(className).toContain('focus-visible:ring-offset-card')
     expect(className).not.toContain('ring-accent/25')
+  })
+})
+
+describe('CapturePreferences Auto-capture switch', () => {
+  afterEach(cleanup)
+
+  function autoCaptureSwitch() {
+    return screen.getByRole('switch', { name: 'Auto-capture' })
+  }
+
+  it('reads off for notify and writes per-case when switched on', () => {
+    const { onUpdate } = renderPanel({ autoCaptureMode: 'notify' })
+    expect(autoCaptureSwitch().getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(autoCaptureSwitch())
+    expect(onUpdate).toHaveBeenCalledWith({ autoCaptureMode: 'per-case' })
+  })
+
+  it('reads on for per-case and writes notify when switched off', () => {
+    const { onUpdate } = renderPanel({ autoCaptureMode: 'per-case' })
+    expect(autoCaptureSwitch().getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(autoCaptureSwitch())
+    expect(onUpdate).toHaveBeenCalledWith({ autoCaptureMode: 'notify' })
+  })
+
+  // A two-state control cannot represent 'auto', and silently rewriting a
+  // capture policy to something narrower is the wrong failure on this tool.
+  it('locks on for the auto mode rather than downgrading it', () => {
+    const { onUpdate } = renderPanel({ autoCaptureMode: 'auto' })
+    expect(autoCaptureSwitch().getAttribute('aria-checked')).toBe('true')
+    expect(autoCaptureSwitch()).toHaveProperty('disabled', true)
+    fireEvent.click(autoCaptureSwitch())
+    expect(onUpdate).not.toHaveBeenCalled()
+    expect(screen.getByTestId('auto-capture-locked').textContent).toContain('capture every page')
+  })
+
+  it('says it is locked in the auto mode, and in no other', () => {
+    renderPanel({ autoCaptureMode: 'auto' })
+    expect(screen.getByTestId('auto-capture-locked')).toBeDefined()
+    cleanup()
+    for (const autoCaptureMode of ['per-case', 'notify'] as const) {
+      renderPanel({ autoCaptureMode })
+      expect(screen.queryByTestId('auto-capture-locked')).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('says passive capture is off in this build', () => {
+    renderPanel({ autoCaptureMode: 'notify' })
+    expect(screen.getByTestId('auto-capture-suspended').textContent).toBe(
+      'Passive capture is off in this build.'
+    )
   })
 })
 

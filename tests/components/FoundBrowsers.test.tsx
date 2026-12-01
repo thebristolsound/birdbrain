@@ -30,7 +30,7 @@ const CHOSEN: LaunchedBrowserOption = {
 
 // `launch` is left unstubbed, so a call to it rejects and fails the test that made it.
 function mount(launchedBrowser: Record<string, unknown>) {
-  fakeBridge({ launchedBrowser })
+  fakeBridge({ launchedBrowser: { chosenRefusal: vi.fn(async () => null), ...launchedBrowser } })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -128,6 +128,42 @@ describe('FoundBrowsers', () => {
     )
     expect(list).toHaveBeenCalledOnce()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows on load why the saved choice is not listed', async () => {
+    const message =
+      '/opt/microsoft/msedge/msedge is Microsoft Edge, which Birdbrain does not support yet. ' +
+      'It runs Google Chrome, Brave and Chromium.'
+    mount({ list: vi.fn(async () => [CHROME]), chosenRefusal: vi.fn(async () => message) })
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect(screen.getByText('Google Chrome')).toBeDefined()
+  })
+
+  it('replaces the saved choice refusal once a new choice is accepted', async () => {
+    const chosenRefusal = vi
+      .fn()
+      .mockResolvedValueOnce('Not supported yet.')
+      .mockResolvedValue(null)
+    const list = vi.fn().mockResolvedValueOnce([CHROME]).mockResolvedValue([CHROME, CHOSEN])
+    mount({ list, chosenRefusal, chooseExecutable: vi.fn(async () => CHOSEN) })
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Choose an executable…' }))
+    expect(await screen.findByText('Chrome for Testing')).toBeDefined()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(chosenRefusal).toHaveBeenCalledTimes(2)
+  })
+
+  it("shows a refused pick's message over the saved choice refusal", async () => {
+    mount({
+      list: vi.fn(async () => [CHROME]),
+      chosenRefusal: vi.fn(async () => 'Not supported yet.'),
+      chooseExecutable: vi.fn(async () => Promise.reject(new Error('/usr/bin/firefox is no.')))
+    })
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Choose an executable…' }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe('/usr/bin/firefox is no.')
+    )
   })
 
   it('clears an earlier refusal when the next choice is accepted', async () => {

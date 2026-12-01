@@ -48,12 +48,13 @@ authenticates as the machine account.
 5. The `merge-gate` check (ADR-0041) replaces the code-owner review rule, so no author needs
    the bypass. When it is the red check, the script first re-runs the last attempt of every red
    completed `merge-gate` run at head, because a pre-pass verdict is a commit status and
-   triggers nothing; a run still in progress is left to finish. When no run is red and the
-   `merge-gate` status is missing or not green, it starts `merge-gate-status.yml` at the head.
+   does not start that job; a run still in progress is left to finish. When no run is red or in
+   progress, it starts `merge-gate-status.yml` at the head instead.
    Only a `merge-gate` status from `github-actions[bot]` counts. Without `--wait` it then
    refuses, and the caller runs it again once the gate is green. With `--wait [minutes]`
    (15 by default) it polls those runs, or waits for the new status, itself and re-reads every check once, so the
-   `approved` label or a body edit that left the gate stale costs one call.
+   `approved` label or a body edit that left the gate stale costs one call, or two when both a run
+   and the status were stale.
 
 The `merge` label path, `.github/workflows/merge-on-label.yml`, composes the same message with
 `scripts/compose.mjs` and enables auto-merge as the machine account; the ruleset above keeps

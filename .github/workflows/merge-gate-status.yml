@@ -2,8 +2,9 @@ name: Merge gate status
 
 # Posts the required `merge-gate` verdict as a commit status (ADR-0041, amended 2026-11-30): `pending`
 # with the reason while the PR may not merge yet, `success` once it may. A PR that is only waiting
-# on a review therefore fails no workflow run, and a newer verdict replaces an older one. This run
-# fails only when the PR cannot be read, and the status then stays pending.
+# on a review therefore fails no workflow run, and a newer verdict replaces an older one. A run
+# that cannot read the PR fails with the status left pending. One that fails before its first
+# post leaves the earlier status standing.
 #
 # Every trigger runs this file and .github/scripts/merge/gate.mjs from the default branch, so a
 # PR cannot edit the rule that judges it. pull_request_target gives Dependabot and fork PRs a
@@ -38,8 +39,9 @@ permissions:
   statuses: write
 
 # One group per commit, whichever event asks: two runs judging one commit at once could leave
-# the older verdict on top. A run dropped from the queue loses nothing, because the one that
-# replaced it judges every open PR on the commit. A run whose job is skipped judges nothing, so
+# the older verdict on top. A run dropped from the queue loses no verdict, because the one that
+# replaced it judges every open PR on the commit. It can lose the number of a PR the open list does
+# not show yet, and that PR stays pending until its next event. A run whose job is skipped judges nothing, so
 # it takes a group of its own rather than a place in that queue.
 concurrency:
   group: merge-gate-status-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha || inputs.sha }}${{ ((github.event_name == 'status' && github.event.context != 'review/fleet' && github.event.context != 'agent/pre-pass') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success')) && format('-skipped-{0}', github.run_id) || '' }}

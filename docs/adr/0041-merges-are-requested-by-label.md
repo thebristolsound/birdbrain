@@ -27,8 +27,9 @@ workflow token, defined on the default branch. GitHub notifies whoever starts a 
 fails, and the job failed on every event of a pull request that was only waiting, so the verdict
 is now `pending` with its reason until the pull request may merge. Four rules hold:
 
-- The gate posts `pending` before it reads anything, so a run that cannot finish leaves no
-  earlier `success` standing.
+- The gate posts `pending` before it reads anything, so a run that cannot read the pull request
+  leaves no earlier `success` standing. A run that fails before that post, or still waits in the
+  queue, does.
 - A status belongs to a commit, so it is `success` only when every open pull request with that
   head may merge. Closing one judges the commit again for the others.
 - A `merge-gate` status counts only from `github-actions[bot]`. The ruleset takes the check from

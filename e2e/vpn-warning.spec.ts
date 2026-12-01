@@ -67,6 +67,15 @@ async function submitUrl(page: Page, url: string): Promise<void> {
   await page.click('[data-testid="add-urls-submit"]')
 }
 
+// The top bar's paste-URLs box renders at the end of the document, where the warning has to lie
+// over it for its buttons to take a click.
+async function submitUrlFromTopBar(page: Page, url: string): Promise<void> {
+  await page.getByRole('button', { name: 'More ways to capture' }).click()
+  await page.getByTestId('launch-control-paste').click()
+  await page.fill('[data-testid="add-urls-input"]', url)
+  await page.click('[data-testid="add-urls-submit"]')
+}
+
 // The paste-URLs dialog closes once everything queued, which a warning would have held open.
 async function queuedWithoutWarning(page: Page): Promise<void> {
   await expect(page.getByTestId('add-urls-input')).toBeHidden({ timeout: 10000 })
@@ -254,7 +263,7 @@ test.describe('VPN warning', () => {
     // A new Case warns again; stop warning on this network.
     const caseB = await createCase(page, 'VPN warning B')
     await openCaptures(page, caseB)
-    await submitUrl(page, `${baseUrl}/b1`)
+    await submitUrlFromTopBar(page, `${baseUrl}/b1`)
     await expect(warning).toBeVisible({ timeout: 10000 })
     await page.getByTestId('vpn-warning-mute').click()
     await queuedWithoutWarning(page)

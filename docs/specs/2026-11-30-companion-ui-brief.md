@@ -46,7 +46,7 @@ with this stage.
 4. While a Capture runs, Chrome shows a bar of its own with the extension's name, saying it started
    debugging this browser, and a **Cancel** button. The maintainer accepted that. Birdbrain cannot
    restyle it.
-5. The declared Persona is the Operator's claim, worded "persona declared by operator".
+5. A Persona on a Companion Capture is the Operator's declaration. Birdbrain cannot check it.
 
 ## Proposed, not ruled
 
@@ -58,6 +58,7 @@ with this stage.
   short and the record says so.
 - A Companion Capture records no HTTP status or response headers.
 - Capture details label "Companion". Old Captures keep no label.
+- A declared Persona reads "persona declared by operator".
 - Chrome's install warning gains a line about the page debugger. It cannot be asked for later.
 
 ## Surfaces and states

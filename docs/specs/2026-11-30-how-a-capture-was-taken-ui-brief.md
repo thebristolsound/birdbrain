@@ -51,7 +51,7 @@ Which Captures carry what:
 | --- | --- |
 | Background | All five. Egress only when it was not Direct |
 | Launched browser | The same, with no image pinning. Its Transaction Record holds no request bodies |
-| Duplicate | Its source's inventory and Scroll-to-load. No Bound TLS Details, because it observed nothing |
+| Duplicate | Its source's inventory, Scroll-to-load and Egress. No Bound TLS Details, because it observed nothing |
 | Extension, and older Captures | None of them, apart from a skipped re-fetch on an extension Capture |
 
 ## Fixed

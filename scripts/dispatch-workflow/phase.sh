@@ -56,6 +56,7 @@ settle_seconds=10
 # Every later step measures from the first phase of the run, so a phase that runs twice
 # keeps the first start.
 [ -s "$run_dir/started" ] || date -u +%FT%TZ > "$run_dir/started"
+[ -s "$run_dir/mode" ] || echo "$mode" > "$run_dir/mode"
 export GITHUB_STEP_SUMMARY="$summary" TARGET_ISSUE="$target" DISPATCH_LOCAL_LEDGER="$ledger"
 # What this run's writes on GitHub name it by; its cleanup undoes no other.
 export DISPATCH_RUN_ID="$RUN_ID"
@@ -201,6 +202,44 @@ cycle_alive() {
   return 1
 }
 
+# The command that ends run $1 by hand. It carries the settings this phase was given, because
+# a finish that looked in another state directory would pass and leave the run as it is.
+finish_by_hand() {
+  local name=$1 settings
+  settings="$(printf 'RUN_ID=%q DISPATCH_STATE_DIR=%q' "$name" "$state")"
+  if [ -s "$state/runs/$name/mode" ]; then
+    settings+="$(printf ' MODE=%q' "$(cat "$state/runs/$name/mode")")"
+  fi
+  if [ -n "${BIRDBRAIN_AGENT_ENV_FILE:-}" ]; then
+    settings+="$(printf ' BIRDBRAIN_AGENT_ENV_FILE=%q' "$BIRDBRAIN_AGENT_ENV_FILE")"
+  fi
+  printf '%s bash %q finish' "$settings" "$repo/scripts/dispatch-workflow/phase.sh"
+}
+
+# Fails while another run that launched a cycle has not ended its finish phase.
+refuse_beside_another() {
+  local other name by_hand
+  for other in "$state"/runs/*/; do
+    other="${other%/}"
+    [ "$other" != "$run_dir" ] || continue
+    name="$(basename "$other")"
+    by_hand="If that run's finish phase never ran, run it: $(finish_by_hand "$name")"
+    if cycle_alive "$other"; then
+      fail "run $name still has a cycle running; this fire does not start a second one. $by_hand"
+    fi
+    if [ -e "$other/cycle.launched" ] && [ ! -e "$other/status" ]; then
+      fail "run $name launched a cycle and its finish phase has not ended; this fire does not start a cycle beside it. $by_hand"
+    fi
+  done
+}
+
+# Waits until no other phase is launching or ending a run, and keeps others waiting until this
+# phase ends. What says whether a run has a cycle is read and written under it.
+take_launch_lock() {
+  exec 9> "$state/launch.lock"
+  flock 9
+}
+
 # Sends signal $1 to every running process of the cycle of the run in directory $2.
 signal_cycle() {
   local -a pids
@@ -280,18 +319,7 @@ case "$phase" in
     # cycles would share .dispatch in one checkout, and that finish moves it. So no run gets
     # past here while another that launched a cycle has not ended its finish phase.
     proc_readable || fail "$no_proc; this fire does not start one"
-    for other in "$state"/runs/*/; do
-      other="${other%/}"
-      [ "$other" != "$run_dir" ] || continue
-      name="$(basename "$other")"
-      by_hand="If that run's finish phase never ran, run it: RUN_ID=$name bash $0 finish"
-      if cycle_alive "$other"; then
-        fail "run $name still has a cycle running; this fire does not start a second one. $by_hand"
-      fi
-      if [ -e "$other/cycle.launched" ] && [ ! -e "$other/status" ]; then
-        fail "run $name launched a cycle and its finish phase has not ended; this fire does not start a cycle beside it. $by_hand"
-      fi
-    done
+    refuse_beside_another
     want="$(sed -E 's/^v?([0-9]+).*/\1/' .nvmrc)"
     have="$(node --version 2> /dev/null | sed -E 's/^v([0-9]+).*/\1/')"
     if [ -z "$want" ] || [ "$have" != "$want" ]; then
@@ -320,7 +348,6 @@ case "$phase" in
 
     # The cycle runs this tree's skill and agent definitions, whatever branch it is on. The
     # workflow on Actions checks out main; here the checkout is the caller's, so say what it is.
-    rm -rf .dispatch
     if git fetch --quiet origin main 2> /dev/null; then
       head_sha="$(git rev-parse HEAD)"
       main_sha="$(git rev-parse origin/main)"
@@ -374,6 +401,8 @@ case "$phase" in
   cycle-start)
     refuse_cycle
     load_identity
+    # The lock ends with this phase: the launcher below closes it.
+    take_launch_lock
     proc_readable || fail "$no_proc; no cycle is launched"
     if [ -s "$pid_file" ]; then
       echo "Cycle: already launched as session $(cut -d' ' -f1 "$pid_file")"
@@ -402,6 +431,12 @@ case "$phase" in
         && mv "$cfg.dispatch-local" "$cfg"
     fi
 
+    # A cancelled run's phase can still be working while a later run starts, so .dispatch is
+    # cleared here, under the lock and after a second look at the other runs, and in no phase
+    # that could reach it after another run's launch.
+    refuse_beside_another
+    [ ! -e "$run_dir/status" ] || fail "run $RUN_ID has already ended; it launches no cycle"
+    rm -rf .dispatch
     # finish archives .dispatch only for the run named here.
     mkdir -p .dispatch
     echo "$RUN_ID" > .dispatch/owner
@@ -413,7 +448,7 @@ case "$phase" in
     # cycle-check instead, and finish stops a cycle that is still running.
     # shellcheck disable=SC2016 # the inner shell expands its own arguments
     setsid bash -c 'timeout -k 60 "$1" bash "$2" "$3" > "$4/run.log" 2>&1; echo $? > "$4/cycle.exit"' \
-      _ "${timeout_minutes}m" "$steps/run.sh" "$mode" "$run_dir" < /dev/null > /dev/null 2>&1 &
+      _ "${timeout_minutes}m" "$steps/run.sh" "$mode" "$run_dir" < /dev/null > /dev/null 2>&1 9>&- &
     launcher=$!
     { read -r launcher_stat < "/proc/$launcher/stat"; } 2> /dev/null || launcher_stat=""
     echo "$launcher $(cat /proc/sys/kernel/random/boot_id) $(date +%s) $(start_time "$launcher_stat")" > "$pid_file"
@@ -470,16 +505,18 @@ case "$phase" in
     ;;
 
   finish)
+    # A cancelled run's cycle-start can still be working. It launches before this phase looks
+    # for a cycle, or it finds the status this phase wrote and launches none.
+    take_launch_lock
     # dispatch.yml's always() steps: cleanup, friction notes, scrub, then the artifact, here a
-    # move into the run directory. Each part runs however the others end, and the phase can
-    # run again after a failure.
+    # move into the run directory. Once the cycle has ended, each part runs however the others
+    # end, and the phase can run again after a failure.
     status="${JOB_STATUS:-failure}"
     code=0
     not_stopped=""
-    if ! proc_readable; then
+    if [ -e "$run_dir/cycle.launched" ] && ! proc_readable; then
       not_stopped="$no_proc; nothing of run $RUN_ID was stopped"
       echo "Failed: $not_stopped" >> "$summary"
-      code=1
     fi
     # A run cancelled while its cycle was being launched can reach here before the cycle shows.
     while [ -z "$not_stopped" ] && launch_unsettled "$run_dir" && ! cycle_alive "$run_dir"; do
@@ -501,12 +538,18 @@ case "$phase" in
           sleep 1
         done
       fi
-      # A stop is reported only when it was seen. The rest of the phase still runs.
+      # A stop is reported only when it was seen.
       if cycle_alive "$run_dir"; then
         not_stopped="the cycle of run $RUN_ID still has running processes after SIGKILL: $(cycle_pids "$run_dir" | tr '\n' ' ')"
         echo "Failed: $not_stopped" >> "$summary"
-        code=1
       fi
+    fi
+    # A cycle that may be working still owns its claims, its .dispatch and its place: cleanup
+    # would undo its writes, and the status would let a second cycle start beside it.
+    if [ -n "$not_stopped" ]; then
+      echo "Not ended: run $RUN_ID is not cleaned up, and no other run starts a cycle until this passes: $(finish_by_hand "$RUN_ID")" >> "$summary"
+      echo "$not_stopped" >&2
+      exit 1
     fi
     # Whether the .dispatch in the checkout is this run's: cycle-start names its run in it.
     owns_dispatch=""
@@ -540,13 +583,20 @@ case "$phase" in
     fi
     echo "$status" > "$run_dir/status"
     ln -sfn "runs/$RUN_ID" "$state/latest"
+    # A run that launched a cycle and has not ended keeps its record, which is all that holds
+    # a second cycle back and all that finds the first one's processes.
     find "$state/runs" -mindepth 1 -maxdepth 1 -type d -mtime +"${DISPATCH_KEEP_DAYS:-7}" \
-      -exec rm -rf {} + 2> /dev/null || true
+      -print0 2> /dev/null | while IFS= read -r -d '' old; do
+      if [ -e "$old/cycle.launched" ]; then
+        [ -e "$old/status" ] || continue
+        proc_readable || continue
+        ! cycle_alive "$old" || continue
+      fi
+      rm -rf "$old"
+    done || true
     result="Run $RUN_ID ended: $status. Files: $run_dir"
     echo "$result" >> "$summary"
     echo "$result"
-    # Last on stderr, where the workflow reads a failed phase's reason.
-    [ -z "$not_stopped" ] || echo "$not_stopped" >&2
     exit "$code"
     ;;
 

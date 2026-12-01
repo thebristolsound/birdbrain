@@ -90,8 +90,10 @@ so the notes are read again next week with that week's.
   `scope.mjs` refuses, the theme is open.
 - Never make a check accept what it should refuse, remove a review or a merge condition, widen a
   permission, or extend what this skill may change. A theme that asks for one of these is open.
-- Add one row to the ledger and replace its marker with the `through` time `notes.mjs` printed. The
-  row names each theme fixed and each left open, without counts.
+- Add one row to the ledger, above its other rows, and replace its marker with the `through` time the
+  first `notes.mjs` run printed. The row's "Notes through" cell holds that time and nothing else,
+  because a later run passes the cell to `--since`. The row names each theme fixed and each left
+  open, without counts.
 
 Then run:
 

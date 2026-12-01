@@ -271,12 +271,9 @@ function postVerdict(repo, sha, n) {
   const open = api(`repos/${repo}/pulls?state=open&per_page=100`)
   const extra = n ? api(`repos/${repo}/pulls/${n}`)[0] : null
   const judged = candidates(open, sha, extra).map((pr) => judge(repo, pr.number))
-  // A PR that moved between the list and its own read was judged on another commit.
-  if (judged.some((j) => j.headSha !== sha)) {
-    console.log('merge-gate: the head moved while it was judged; its own event judges it')
-    return
-  }
-  postGate(repo, sha, gateStatus(judged))
+  // A PR that moved between the list and its own read was judged on another commit, and its own
+  // event judges it there. The PRs still on this one need the verdict.
+  postGate(repo, sha, gateStatus(judged.filter((j) => j.headSha === sha)))
 }
 
 function main(argv) {

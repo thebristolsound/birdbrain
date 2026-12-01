@@ -135,13 +135,25 @@ describe('gate.mjs --status', () => {
     expect(states(posts)).toEqual(['pending', 'pending'])
   })
 
-  it('posts no verdict when the head moves between the list and the read', () => {
+  it('posts no success when the head moves between the list and the read', () => {
     const r: GhRoutes = {
       ...routes(pr(1)),
       [`repos/${REPO}/pulls/1`]: [pr(1, { head: { sha: OTHER } })]
     }
     r[`repos/${REPO}/commits/${OTHER}/statuses?per_page=100`] = []
-    expect(states(run(r, SHA).posts)).toEqual(['pending'])
+    expect(states(run(r, SHA).posts)).toEqual(['pending', 'pending'])
+  })
+
+  it('judges the PRs left on a commit when another moves off it mid-run', () => {
+    const labels = [{ name: 'evidence-affecting' }]
+    const r: GhRoutes = {
+      ...routes(pr(1), pr(2, { labels })),
+      [`repos/${REPO}/pulls/2`]: [pr(2, { labels, head: { sha: OTHER } })]
+    }
+    r[`repos/${REPO}/commits/${OTHER}/statuses?per_page=100`] = []
+    const { status, stderr, posts } = run(r, SHA)
+    expect(status, stderr).toBe(0)
+    expect(states(posts)).toEqual(['pending', 'success'])
   })
 
   it('refuses a commit that is not a full sha before it posts anything', () => {
@@ -195,6 +207,12 @@ describe('the workflows that post the merge-gate status', () => {
     const name = /^name: (.*)$/m.exec(signal)?.[1]
     expect(workflow('merge-gate-status.yml')).toContain(`workflows: [${name}]`)
     expect(signal).toMatch(/^permissions: \{\}$/m)
+  })
+
+  it('is started by the merge request, on the commit that was labelled', () => {
+    const text = workflow('merge-on-label.yml')
+    const block = text.split(/^ {2}request:$/m)[1].split(/^ {2}[a-z-]+:$/m)[0]
+    expect(block).toMatch(/gh workflow run merge-gate-status\.yml .*-f sha="\$SHA"/)
   })
 
   it('is started by both sign-off stamps, with the permission that needs', () => {

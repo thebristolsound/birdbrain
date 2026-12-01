@@ -78,8 +78,9 @@ From ADR-0034, ADR-0035, and the issue:
 7. Egress through a proxy with a long label, through Tor, and none recorded.
 8. Certificate re-fetch skipped.
 9. A Duplicate, an extension Capture, and a legacy Capture.
-10. A Capture whose chain did not verify. The report withholds these values then. Assumed, for the
-    maintainer to confirm: the app withholds them too.
+10. A Capture whose chain did not verify. The report withholds these values then.
+    [Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+    the app withholds them too.
 
 Draw each in dark and light, with the details panel at its narrowest.
 

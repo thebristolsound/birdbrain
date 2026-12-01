@@ -35,8 +35,9 @@ saying the pane is not captured or stored.
 2. Snapshot loaded, nothing blocked: the line as it is today.
 3. A few blocked, at full width and at 300 pixels.
 4. Hundreds blocked, at 300 pixels, beside a long date difference.
-5. The count rising while the page loads. Assumed, for the maintainer to confirm: it updates in
-   place.
+5. The count rising while the page loads.
+   [Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+   it updates in place.
 
 Draw each in dark and light.
 

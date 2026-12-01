@@ -42,8 +42,8 @@ One Operator met a screenshot bug that the installed release had already fixed.
 
 Draw each in dark and light.
 
-Assumed, for the maintainer to confirm: this is an advisory, since the extension still connects and
-nothing has failed. In the
+[Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+this is an advisory, since the extension still connects and nothing has failed. In the
 [palette spec](2026-11-17-palette-contrast-overhaul-design.md) that is a hollow ring with neutral
 words, and no word in the bar.
 

@@ -84,9 +84,10 @@ listed, refused, failed with the tool's own message; no tool installed, with wha
 protected format, shown and not selectable; a long address; a size that is unknown.
 
 **Before sending.** Chosen; over 200 MB; over 2 GB; a Persona is recorded on the Capture; Egress
-unreadable; proxy not answering. Assumed, for the maintainer to confirm: the existing VPN warning
-comes first, since a retrieval contacts a site, and a missing Operator name refuses it as it refuses
-a commit.
+unreadable; proxy not answering.
+[Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+the existing VPN warning comes first, since a retrieval contacts a site, and a missing Operator name
+refuses it as it refuses a commit.
 
 **Collecting and after.** Progress with a size and with none; stored, with a way to the new Exhibit;
 expired address; needs a sign-in; over the limit part way; failed. The design names no cancel. Say

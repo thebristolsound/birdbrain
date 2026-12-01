@@ -49,7 +49,7 @@ scope row, three choices as radio cards, options below the chosen card, and a fo
    them apart.
 5. A Working Copy's label has to carry weight, so that no one takes it for evidence
    ([ADR-0010](../adr/0010-evidence-package-vs-working-copy.md)). A Files choice is held to the same
-   test here. Assumed, for the maintainer to confirm.
+   test here, as the maintainer [confirmed](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995).
 
 ## What the "Files" choice would do
 

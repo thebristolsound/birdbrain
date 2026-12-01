@@ -69,8 +69,9 @@ saved theme is not loaded yet. Assume no access to any Case data, name, or count
 Fixed: every restore first saves a copy of the current database (ruling 2). The restore confirmations
 and the published guides stop saying that no copy is kept.
 
-Assumed, for the maintainer to confirm: a restore whose copy cannot be saved does not go ahead. The
-plan says so for the startup restore and is silent for the two in Settings.
+[Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+a restore whose copy cannot be saved does not go ahead. The plan says so for the startup restore and
+is silent for the two in Settings.
 
 Two choices are open, with the triage recommendation on #1740:
 

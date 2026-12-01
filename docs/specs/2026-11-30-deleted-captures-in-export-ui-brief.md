@@ -36,9 +36,9 @@ the two notices. Add to it.
 
 The issue requires the count to match a number the export already computes, the Captures the chain
 holds and the Case does not. That number leaves out every Capture with a recorded deletion, so it
-does not count the Captures this feature is about (`resolveUnreconciledChainCaptures`). Assumed, for
-the maintainer to confirm: the dialog counts recorded deletions, and the existing number stays
-separate.
+does not count the Captures this feature is about (`resolveUnreconciledChainCaptures`).
+[Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+the dialog counts recorded deletions, and the existing number stays separate.
 
 ## The four decisions, each with options to draw
 
@@ -51,8 +51,9 @@ separate.
 
 On the fourth: the issue was written when the audit trail could be left out. An Evidence Package now
 always holds the full Manifest, and **Integrity verification** only decides whether the export
-checks the files. A Case Archive holds the Manifest too, and the issue does not mention it. Assumed,
-for the maintainer to confirm: the notice covers the Case Archive.
+checks the files. A Case Archive holds the Manifest too, and the issue does not mention it.
+[Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+the notice covers the Case Archive.
 
 ## Fixed
 

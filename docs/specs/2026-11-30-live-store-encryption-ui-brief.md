@@ -95,11 +95,12 @@ The time the prompt promises comes from a measurement nobody has run. Draw it wi
 8. Recommending an export first.
 9. Converting the database, then files, with progress and a time estimate.
 10. Interrupted and resumed at the next launch.
-11. A file that failed its check: what is said, and whether the conversion goes on. Assumed, for the
-    maintainer to confirm: it goes on and lists the file at the end.
-12. The conversion could not finish. The design names no disk-space or write failure. Assumed, for
-    the maintainer to confirm: the reason shows, the app does not open on a partly converted store,
-    and trying again resumes.
+11. A file that failed its check: what is said, and whether the conversion goes on.
+    [Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+    it goes on and lists the file at the end.
+12. The conversion could not finish. The design names no disk-space or write failure.
+    [Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+    the reason shows, the app does not open on a partly converted store, and trying again resumes.
 13. Finished, and starting.
 
 **Launch**

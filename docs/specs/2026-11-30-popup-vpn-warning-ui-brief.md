@@ -43,13 +43,14 @@ added address or a Wayback lookup. The popup does not warn.
 3. The warning on a network that cannot be muted.
 4. Stopped: nothing was sent.
 5. Sending, then captured, after Continue.
-6. The app did not answer the check. This brief assumes nothing is sent, as the popup does today when
-   Birdbrain does not answer. The issue does not name this state.
+6. The app did not answer the check. The issue does not name this state.
+   [Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+   nothing is sent, as the popup does today when Birdbrain does not answer.
 7. No warning due: the popup as it is now, for comparison.
 
-Draw each in dark and light. The popup closes when the Operator clicks elsewhere. This brief
-assumes that counts as Stop, as closing the app's warning does. Show what they see on opening it
-again.
+Draw each in dark and light. The popup closes when the Operator clicks elsewhere.
+[Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+that counts as Stop, as closing the app's warning does. Show what they see on opening it again.
 
 ## Questions for the designer
 

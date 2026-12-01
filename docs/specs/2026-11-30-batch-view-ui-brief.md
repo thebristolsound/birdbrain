@@ -77,9 +77,9 @@ cancelling one and all; a cancel refused; retrying one and all the failures; dis
 Batches in one Case; two Cases. The app closed part way: "interrupted" reads apart from a failure of
 the page.
 
-**Elsewhere:** the status control while a Batch runs, and once it ends with failures. Assumed, for
-the maintainer to confirm: a Batch that ends with failures says so once, without the Operator
-opening anything.
+**Elsewhere:** the status control while a Batch runs, and once it ends with failures.
+[Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
+a Batch that ends with failures says so once, without the Operator opening anything.
 
 Draw each in dark and light.
 

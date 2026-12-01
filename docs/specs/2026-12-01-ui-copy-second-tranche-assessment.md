@@ -83,32 +83,37 @@ audit's evidence, not read again.
 | 3 | The signing key ships inside the package. `VERIFY.md` says the key is not an independent trust anchor (`verifyRunbook.ts:139-140`). `report.html` and the Certification say signatures bind entries to the installation without that half, and `verify.sh` prints the key's fingerprint without saying to compare it with one obtained outside the package. | F | Checked: the `VERIFY.md` wording. Reported: the other three. The area audit overstated this finding; `VERIFY.md` already states the limit. |
 | 4 | The Certification says a timestamp asserts "the time at which" the content existed. A token shows only that the content existed no later than that time. | F | Checked: `certification.ts:475`. |
 | 5 | `verify.sh` refers to "the Birdbrain verifier enclosed beside this script". The audit found no package that holds a verifier. | F | Checked: the wording, `verifyScript.ts:1322` and `:1347`. Reported: no verifier is enclosed. |
-| 6 | The popup's Stop capture button also ends the Capture Session. | D | Checked: `handleStopSession()` in `PopupApp.tsx` calls `stopSession()` after `STOP_CAPTURE`. Reported: a launched browser closes with the session. |
+| 6 | The popup's Stop capture button also ends the Capture Session, which closes a launched browser. | D | Checked: `handleStopSession()` in `PopupApp.tsx` calls `stopSession()` after `STOP_CAPTURE`, and the launched browser service's `sessionEnded()` calls `closeBrowser()`. |
 | 7 | The popup says "Nothing you capture or select leaves Birdbrain." The app sends each Capture's hash to the timestamp authority, re-fetches certificate chains from the site, and syncs Shared Cases to Members. | D | Checked: the wording, `PopupApp.tsx:491`. |
-| 8 | The extension's scrolling screenshot stops when it reaches a byte budget and records nothing about the stop. | D | Checked: the loop in `content.ts:340-356`. Reported: the capture card still says "Full page". |
+| 8 | The extension's scrolling screenshot stops when it reaches a byte budget and records nothing about the stop. | D | Checked: the loop in `content.ts:340-356`, and the card's "Full page" label in `toast.ts:294`. |
 | 9 | Three strings say an invite expires in 24 hours or "stays valid until" a time. An invite also ends when the Owner's app quits. | B | Checked: `memberModel.ts:233`, `:406`, `:1171` against the comment in `inviteRegistry.ts`. |
 | 10 | The recovery card says it "Makes a separate Case from the copy on this machine." Nothing does that yet; the button is drawn disabled. | B | Checked: `memberModel.ts:210` and the comment in `RecoveryCard.tsx`. |
 | 11 | "No headers were recorded for this capture." shows when a Capture's `headers` field is empty. Background and launched Captures keep their response headers in the Transaction Record. | C | Checked: the condition, `HeadersTlsTab.tsx:110`. Reported: where those Captures keep headers. |
-| 12 | Changing the storage location says only "Restart required for storage location change to take effect." The audit reports that existing Case folders are not moved, so every Capture then reads as missing. | A | Checked: the notice, `StorageConfig.tsx:88`. Reported: the effect. |
+| 12 | Changing the storage location says only "Restart required for storage location change to take effect." Existing Case folders are not moved, so every Capture then reads as missing. | A | Checked: the notice, `StorageConfig.tsx:88`; the setting is only saved, `index.ts:690-696` starts storage at the new path, and `captureStore.ts` joins stored relative paths onto it. |
 | 13 | The Purge Archived Cases confirmation says it deletes the Cases' tags. Tags apply across Cases and stay. | A | Checked: the wording, `DbUtilities.tsx:319`. Reported: Tags stay. |
 
 ## Behavior, not only wording
 
 These findings describe what the app does, so a wording change alone does not resolve them. Each
-is user-visible or evidence-affecting, the bar ADR-0028 sets for filing a defect. None is filed
-here; ADR-0028 allows at most two per pull request, and the choice is the maintainer's.
+is user-visible or evidence-affecting, the bar ADR-0028 sets for filing a defect. ADR-0028 allows
+at most two per pull request; the maintainer asked for all six to be filed, and each was read
+against the code before filing.
 
-- **Stop capture ends the Capture Session** (finding 6). User-visible.
-- **A cut screenshot reads as a full one** (finding 8). Evidence-affecting: the record cannot say
-  the screenshot was cut until the content script reports it.
-- **The popup can send Captures to a Case other than the app's Active Case** while a launched
-  browser is open: the app refuses the switch without saying so (`session.ts:129-133`,
-  `captureServer.ts:278-286`). Reported by area D, not read again. Evidence-affecting.
-- **A storage location change strands existing Cases** (finding 12). User-visible. Reported.
+- **Stop capture ends the Capture Session** and closes a launched browser (finding 6). Filed as
+  #2335.
+- **A cut screenshot reads as a full one** (finding 8). The record cannot say the screenshot was
+  cut until the content script reports it. Filed as #2336.
+- **A Case picked in the popup during a pinned session files Captures outside the app's Active
+  Case.** The app refuses the switch without saying so and the route answers with the picked
+  Case (`session.ts:129-133`, `captureServer.ts:278-286`); the capture route files a page
+  Capture in the Case the extension names (`resolveAdmittedCase()` in `captureLifecycle.ts`).
+  Filed as #2337.
+- **A storage location change leaves existing Captures missing** (finding 12). Filed as #2338.
 - **A snapshot restore failure advises a restart** that would migrate the damaged file
-  (finding 1). User-visible.
-- **A PDF of a legacy HTML Capture can fetch content outside the Egress** when the PDF is made
-  (`pdfExport.ts:13-15`, `:245-275`). Reported by area F, not read again.
+  (finding 1). Filed as #2339.
+- **A PDF of a legacy HTML Capture fetches its subresources outside the Egress.** The PDF window's
+  `pdf-export` session gets no proxy and no request filter (`getExportWindow()` in
+  `pdfExport.ts`). Filed as #2340.
 
 ## Across the areas
 

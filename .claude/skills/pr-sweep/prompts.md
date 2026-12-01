@@ -11,6 +11,11 @@ machine has 4 cores and several agents run at once. Work in a scratch worktree m
 teardown skill's creation rule and close it with its teardown.sh when done; never touch
 <other worktrees holding this branch>. Node 24 via
 `mise exec --`. Post nothing to GitHub: return files and text, the coordinator posts them.
+Keep every tool call under four minutes so your prompt cache stays warm. Run anything longer
+(preflight, a mutation run, a slow test file) in the background, writing its output and then
+`exit=<status>` to a log, and wait in repeated calls of
+`timeout 240 bash -c 'until grep -q "^exit=" <log>; do sleep 10; done'` until one exits 0.
+Exit 124 means the command is still running: call it again.
 ```
 
 ## Review
@@ -52,8 +57,9 @@ bump.>
 Merge origin/main into the branch (no rebase) and list each conflict and how both sides were
 kept. If a migration conflicts, renumber this PR's migration after main's and never edit
 main's. Verify with `pnpm preflight`, capturing exit codes. Commit per the
-post-commit-message skill (run its check.sh). Push only as a fast-forward of <sha>: re-read
-the remote head just before pushing, and if it moved, push nothing and return what you have.
+post-commit-message skill (run its check.sh). Commit every fix, then push once, only as a
+fast-forward of <sha>: re-read the remote head just before pushing, and if it moved, push
+nothing and return what you have.
 
 Return: the new head sha, what changed per finding, conflicts resolved, verification output
 with exit codes, a corrected full body file that passes

@@ -49,15 +49,31 @@ The machine has 4 cores and every agent runs tests: keep **three agents in fligh
 refill a slot the moment one returns. Order the review lane smallest diff first; keep a
 conflicted PR back until the clean ones ahead of it have merged, so it is resolved once.
 
+Spawn every agent with `model: opus`; without it an agent runs on this thread's model. Every
+round gets a new agent, whose prompt names the earlier round by comment id and sha: resuming
+the last round's agent sends its whole transcript again.
+
 - **review**: post `agent/pre-pass` `pending` on the head
   (`.claude/skills/pr-sweep/scripts/post-status.sh <n> pending 'Reviewer pre-pass running.'`),
   then spawn
   `birdbrain-reviewer` with the review prompt in [prompts.md](prompts.md).
-- **fix**: spawn `birdbrain-implementer` with the fix prompt in [prompts.md](prompts.md). If it
-  returns having pushed nothing because the head moved, post nothing from it and hold the PR.
+- **fix**: park the PR as a draft first, as "Parking" below states, then spawn
+  `birdbrain-implementer` with the fix prompt in [prompts.md](prompts.md). If it returns
+  having pushed nothing because the head moved, post nothing from it and hold the PR.
   Otherwise post its replies and body, record its new head, and send the PR back to
   **review** as a delta round against the previous reviewed sha.
 - **merge**: section 4.
+
+**Parking.** The review fleet reads every push to a non-draft PR and skips drafts, so a parked
+PR gets one fleet review per batch of fixes. Park with `gh pr ready <n> --undo`, record that this
+sweep did it, and leave a PR that was already a draft as it is. Skip dependabot PRs, which the
+fleet does not read. Mark each PR you parked ready again (`gh pr ready <n>`) at one point:
+
+- **`agent-authored` or `agent-pr`**: after the delta review approves. CI runs on its drafts.
+- **Any other PR**: when the fixer has returned and its body is posted. CI skips its drafts, so
+  the delta review has no required checks to read until then.
+
+A PR the sweep parked is ready again, or named as a draft in the report, before the sweep ends.
 
 Before every write to a PR branch (spawning a fixer, pushing a conflict resolution,
 merging), re-read the remote head and compare it with the head you recorded at the survey,

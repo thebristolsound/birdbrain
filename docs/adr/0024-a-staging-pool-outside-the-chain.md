@@ -1,5 +1,11 @@
 # A Staging Pool holds files before the operator commits them to the chain
 
+**Amended 2026-11-30 by
+[ADR-0063](0063-a-media-retrieval-is-an-exhibit-and-may-use-an-external-downloader.md):** a
+Media Retrieval commits directly, as a Capture does. It is one file the Operator picked by
+hand, and its value includes the moment it was retrieved. Every other new file still pools.
+Nothing of this is built yet.
+
 **Status:** Accepted
 
 **Date:** 2026-08-30

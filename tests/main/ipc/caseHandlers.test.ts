@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 
-// The Case handlers that use a port (a dialog, the session, the reveal list or
-// the calling window) or check what they are given, called from their table with fakes. The services they
-// call are replaced: what is under test is what a handler does around them.
-// tests/main/ipcHandlers.test.ts runs every Case channel against the real ones.
+// Case handlers called from their table with fakes: the ones that use a port (a
+// dialog, the session, the reveal list or the calling window), and the recent
+// activity and automatic capture policy ones. The services they call are
+// replaced: what is under test is what a handler does around them.
 const caseRepo = vi.hoisted(() => ({
   getCase: vi.fn(),
   deleteCase: vi.fn(),
@@ -107,6 +107,15 @@ describe('caseHandlers', () => {
       })
       expect(remember).toHaveBeenCalledWith('/out/harbor.birdbrain')
     })
+
+    it('does not permit revealing an archive whose export failed', async () => {
+      const { remember, caller, handlers } = setup()
+      caseRepo.getCase.mockReturnValue({ id: 'case-1', name: 'Harbor' })
+      archive.exportCaseArchive.mockRejectedValueOnce(new Error('disk full'))
+
+      await expect(handlers['cases:exportArchive'](caller, 'case-1')).rejects.toThrow('disk full')
+      expect(remember).not.toHaveBeenCalled()
+    })
   })
 
   describe('cases:inspectArchive', () => {
@@ -189,13 +198,14 @@ describe('caseHandlers', () => {
     it('refuses an exclusion that does not compile, naming it, and saves nothing', () => {
       const { caller, handlers } = setup()
 
-      expect(() =>
+      const save = () =>
         handlers['cases:setAutoCapturePolicy'](caller, {
           caseId: 'case-1',
           ...policy,
           exclusions: ['example.com', BAD_PATTERN]
         })
-      ).toThrow(`Invalid exclusion pattern "${BAD_PATTERN}"`)
+      expect(save).toThrow(IpcFailure)
+      expect(save).toThrow(`Invalid exclusion pattern "${BAD_PATTERN}"`)
       expect(caseRepo.setAutoCapturePolicy).not.toHaveBeenCalled()
     })
 
@@ -203,9 +213,10 @@ describe('caseHandlers', () => {
       const { caller, handlers } = setup()
       caseRepo.setAutoCapturePolicy.mockReturnValue(undefined)
 
-      expect(() =>
+      const save = () =>
         handlers['cases:setAutoCapturePolicy'](caller, { caseId: 'gone', ...policy })
-      ).toThrow('Case not found')
+      expect(save).toThrow(IpcFailure)
+      expect(save).toThrow('Case not found')
     })
   })
 

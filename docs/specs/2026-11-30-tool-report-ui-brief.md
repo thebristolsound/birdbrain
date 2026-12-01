@@ -24,7 +24,7 @@ A pooled file has a "not anchored" badge and **Commit** and **Discard** buttons 
 
 ## What a record is
 
-One line the tool wrote: a site, and where the tool gave them, an address, and an identifier. A
+One line the tool wrote: a site, and where the tool gave them, an address and an identifier. A
 record shows that the report holds this line. It does not show that the account exists, whose it is,
 or that the tool wrote the file. Do not call a record a finding, hit, match, profile, entity or
 lead.

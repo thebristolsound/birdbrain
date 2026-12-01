@@ -51,8 +51,8 @@ export function VpnWarningDialog() {
         <DialogHeader>
           <DialogTitle>Birdbrain did not see a VPN</DialogTitle>
           <DialogDescription>
-            Sites will see this computer&rsquo;s own connection. A VPN on your router or network
-            does not show here.
+            Sites may see this computer&rsquo;s own connection. A VPN on your router or network does
+            not show here.
           </DialogDescription>
           {request?.occasion === 'session' && (
             <DialogDescription data-testid="vpn-warning-session">

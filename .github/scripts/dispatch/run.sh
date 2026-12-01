@@ -54,7 +54,7 @@ case "${DISPATCH_HOST:-actions}" in
     fi
     where="You are running unattended on the maintainer's machine as ${RUN_URL:-<unknown>}, started by T3 Code's birdbrain-dispatch workflow through scripts/dispatch-workflow/phase.sh."
     credential="GH_TOKEN for this process is the machine token and gh is the git credential helper, so bare gh and agh are the same identity, and the implementer pushes as the machine account over HTTPS."
-    reports="Copy each reviewer full report to .dispatch/reports/pr-<number>-<short sha>.md, which this run keeps on the maintainer's machine, and make the link read: $DISPATCH_RUN_DIR/dispatch/reports/pr-<number>-<short sha>.md (on the maintainer's machine). The path outlives the process; nothing on GitHub can open it."
+    reports="Copy each reviewer full report to .dispatch/reports/pr-<number>-<short sha>.md, which this run keeps on the maintainer's machine, and make the link read: $(basename "$DISPATCH_RUN_DIR")/dispatch/reports/pr-<number>-<short sha>.md (under the dispatch runs folder on the maintainer's machine). Never write the folder's full path in a comment. The file outlives the process; nothing on GitHub can open it."
     ;;
   *)
     echo "Unknown DISPATCH_HOST '${DISPATCH_HOST}'; actions or local" >&2

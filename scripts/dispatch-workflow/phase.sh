@@ -56,11 +56,11 @@ settle_seconds=10
 # Every later step measures from the first phase of the run, so a phase that runs twice
 # keeps the first start.
 [ -s "$run_dir/started" ] || date -u +%FT%TZ > "$run_dir/started"
-host_name="$(hostname)"
 export GITHUB_STEP_SUMMARY="$summary" TARGET_ISSUE="$target" DISPATCH_LOCAL_LEDGER="$ledger"
 # What this run's writes on GitHub name it by; its cleanup undoes no other.
 export DISPATCH_RUN_ID="$RUN_ID"
-export RUN_URL="local dispatch run $RUN_ID on $host_name"
+# Public comments carry it, so it names the run and not the machine.
+export RUN_URL="local dispatch run $RUN_ID"
 
 # Stdout carries only the result line the workflow journals.
 note() {
@@ -100,6 +100,12 @@ load_identity() {
   export GIT_AUTHOR_NAME="$login" GIT_COMMITTER_NAME="$login"
   export GIT_AUTHOR_EMAIL="${id}+${login}@users.noreply.github.com"
   export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+}
+
+# ADR-0027 rule 4 has the maintainer's credentials push, and a full cycle here would push as
+# the machine account. Until an amendment covers this host, only report runs start.
+refuse_cycle() {
+  [ "$mode" != cycle ] || fail "cycle mode is off on this host until ADR-0027 rule 4 is amended to cover it; only report mode runs"
 }
 
 # True when this phase can read the process table: its own stat line and environment, and
@@ -204,6 +210,7 @@ signal_cycle() {
 
 case "$phase" in
   identity)
+    refuse_cycle
     # The spend cap counts this host's cycles only where the pre-gate reads the ledger, and
     # the cycle is told which host it runs on only where run.sh knows of one. A checkout
     # without those must not fire.
@@ -365,6 +372,7 @@ case "$phase" in
     ;;
 
   cycle-start)
+    refuse_cycle
     load_identity
     proc_readable || fail "$no_proc; no cycle is launched"
     if [ -s "$pid_file" ]; then

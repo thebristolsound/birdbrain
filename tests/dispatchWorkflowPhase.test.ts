@@ -186,9 +186,9 @@ const startTime = (pid: number) =>
   readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')[19]
 const cycleCalls = () => calls().filter((call) => call.startsWith('run '))
 // What a cycle needs before it launches: the pre-gate's decision to run and its ledger line.
-const counted = (run = RUN, extra: NodeJS.ProcessEnv = {}) => {
+const counted = (run = RUN) => {
   gate('run=true\nreason=report mode always runs\n')
-  pass(['identity', 'pregate', 'ledger'], run, extra)
+  pass(['identity', 'pregate', 'ledger'], run)
 }
 const processIds = () =>
   readdirSync('/proc')
@@ -329,6 +329,16 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
     })
 
     describe('identity', () => {
+      it('refuses a cycle run before it reads the machine token', () => {
+        const result = phase('identity', RUN, { MODE: 'cycle' })
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('cycle mode is off on this host until ADR-0027 rule 4')
+        expect(existsSync(join(runDir(), 'identity'))).toBe(false)
+        expect(left('summary.md')).toContain('Failed: cycle mode is off on this host')
+        expect(gh!.calls()).toEqual([])
+      })
+
       it('records the machine login and keeps the token out of everything it writes', () => {
         const result = phase('identity')
 
@@ -686,6 +696,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(seen.GIT_COMMITTER_EMAIL).toBe('42+birdbrain-agent@users.noreply.github.com')
         expect(seen.DISPATCH_HOST).toBe('local')
         expect(seen.DISPATCH_RUN_DIR).toBe(runDir())
+        // Comments the cycle posts carry this, so it holds no machine name and no path.
+        expect(seen.RUN_URL).toBe(`local dispatch run ${RUN}`)
         expect(seen.PWD).toBe(repo)
 
         const again = phase('cycle-start')
@@ -698,6 +710,18 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(ended.status, ended.stderr).toBe(0)
         expect(ended.stdout).toMatch(/^Cycle: finished/)
         expect(cycleCalls()).toEqual(['run report'])
+      })
+
+      it('launches no cycle run, whatever its earlier phases decided', () => {
+        counted()
+        pass(['toolchain'])
+
+        const result = phase('cycle-start', RUN, { MODE: 'cycle' })
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('cycle mode is off on this host until ADR-0027 rule 4')
+        expect(existsSync(join(runDir(), 'cycle.launched'))).toBe(false)
+        expect(cycleCalls()).toEqual([])
       })
 
       it.each([
@@ -1301,11 +1325,12 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
       })
 
       it('posts friction notes once, for a cycle-mode run that launched a cycle', async () => {
-        const cycle = { MODE: 'cycle' }
-        counted(RUN, cycle)
-        pass(['cycle-start'], RUN, cycle)
+        // The phases that start a cycle refuse cycle mode, so a report launch stands in for
+        // the run that finish is told was a cycle.
+        counted()
+        pass(['cycle-start'])
         await until(() => existsSync(join(runDir(), 'cycle.exit')))
-        pass(['finish', 'finish'], RUN, { ...cycle, JOB_STATUS: 'success' })
+        pass(['finish', 'finish'], RUN, { MODE: 'cycle', JOB_STATUS: 'success' })
 
         expect(calls().filter((call) => call.startsWith('friction'))).toEqual(['friction '])
         expect(stepEnv('friction').GITHUB_SHA).toMatch(/^[0-9a-f]{40}$/)
@@ -1316,9 +1341,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         ['a report-mode run', {}, true],
         ['a cycle-mode run that launched no cycle', { MODE: 'cycle' }, false]
       ])('posts no friction notes for %s', async (_title, mode, launches) => {
-        counted(RUN, mode)
+        counted()
         if (launches) {
-          pass(['cycle-start'], RUN, mode)
+          pass(['cycle-start'])
           await until(() => existsSync(join(runDir(), 'cycle.exit')))
         }
         pass(['finish'], RUN, { ...mode, JOB_STATUS: 'success' })

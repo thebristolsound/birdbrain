@@ -14,12 +14,17 @@ const PIPELINE = 'birdbrain-agent'
 const MAINTAINER = 'thebristolsound'
 const COLLABORATOR = 'a-collaborator'
 const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
-const STARTED = '2026-09-28T10:00:00Z'
-const BEFORE = '2026-09-28T09:00:00Z'
+// cleanup.sh reads the clock to age a claim out, so each time here is a time of a day on which
+// it runs at 10:30.
+const DAY = Date.now() - Date.parse('1970-01-01T10:30:00Z')
+const clock = (time: string) =>
+  new Date(DAY + Date.parse(`1970-01-01T${time}Z`)).toISOString().replace(/\.\d+/, '')
+const STARTED = clock('10:00:00')
+const BEFORE = clock('09:00:00')
 // More than four hours before a claim taken during the run.
-const STALE = '2026-09-28T06:00:00Z'
-const DURING = '2026-09-28T10:10:00Z'
-const LATER = '2026-09-28T10:20:00Z'
+const STALE = clock('06:00:00')
+const DURING = clock('10:10:00')
+const LATER = clock('10:20:00')
 // The run cleanup.sh speaks for, and one that overlaps it on the other host.
 const RUN = '45906750654'
 const OTHER = 'a278f8fd34212e0db3faea89fb4bc611'
@@ -333,10 +338,29 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
     expect(result.writes).toEqual([RELEASED])
   })
 
+  // A finish phase run again hours later: the claim of its run is stale, and a newer run can
+  // have taken the PR since, or take it before a release is posted.
+  it.each([
+    ['another run took the PR since', [{ by: PIPELINE, at: BEFORE, body: cycleClaim(OTHER) }]],
+    ['nobody took the PR since', []]
+  ])('does not release a cycle claim of its own that went stale, when %s', (_label, since) => {
+    const comments = [{ by: PIPELINE, at: clock('06:29:00'), body: cycleClaim(RUN) }, ...since]
+    const result = cleanup(routes({ comments }), 'cancelled', { STARTED: STALE })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.writes).toEqual([])
+  })
+
+  it('releases a cycle claim of its own that is almost four hours old', () => {
+    const comments = [{ by: PIPELINE, at: clock('06:45:00'), body: cycleClaim(RUN) }]
+    const result = cleanup(routes({ comments }), 'cancelled', { STARTED: STALE })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.writes).toEqual([RELEASED])
+  })
+
   it('releases the cycle claim it took after another run released its own', () => {
     const comments = [
       { by: PIPELINE, at: BEFORE, body: cycleClaim(OTHER) },
-      { by: PIPELINE, at: '2026-09-28T09:30:00Z', body: 'Cycle release: PR #7' },
+      { by: PIPELINE, at: clock('09:30:00'), body: 'Cycle release: PR #7' },
       { by: PIPELINE, at: DURING, body: cycleClaim(RUN) }
     ]
     const result = cleanup(routes({ comments }))
@@ -377,11 +401,25 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
     expect(result.writes).toContain(CLEARED)
   })
 
+  it('keeps the agent-wip of a run that claimed the issue after its own claim went stale', () => {
+    const wipComments = [
+      { by: PIPELINE, at: clock('06:29:00'), body: dispatchClaim(RUN) },
+      { by: PIPELINE, at: BEFORE, body: dispatchClaim(OTHER) }
+    ]
+    const result = cleanup(
+      routes({ wipEvents: labelled(clock('06:29:05')), wipComments }),
+      'failure',
+      { STARTED: STALE }
+    )
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.writes).toEqual([])
+  })
+
   it('keeps an agent-wip another run put on after its own claim had ended', () => {
     const wipEvents: LabelEvent[] = [
-      { event: 'labeled', by: PIPELINE, at: '2026-09-28T10:10:05Z' },
-      { event: 'unlabeled', by: PIPELINE, at: '2026-09-28T10:12:00Z' },
-      { event: 'labeled', by: PIPELINE, at: '2026-09-28T10:20:05Z' }
+      { event: 'labeled', by: PIPELINE, at: clock('10:10:05') },
+      { event: 'unlabeled', by: PIPELINE, at: clock('10:12:00') },
+      { event: 'labeled', by: PIPELINE, at: clock('10:20:05') }
     ]
     const wipComments = [
       { by: PIPELINE, at: DURING, body: dispatchClaim(RUN) },
@@ -394,9 +432,9 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
 
   it('clears the agent-wip it put on after the claim of another run had ended', () => {
     const wipEvents: LabelEvent[] = [
-      { event: 'labeled', by: PIPELINE, at: '2026-09-28T09:00:05Z' },
-      { event: 'unlabeled', by: PIPELINE, at: '2026-09-28T09:30:00Z' },
-      { event: 'labeled', by: PIPELINE, at: '2026-09-28T10:10:05Z' }
+      { event: 'labeled', by: PIPELINE, at: clock('09:00:05') },
+      { event: 'unlabeled', by: PIPELINE, at: clock('09:30:00') },
+      { event: 'labeled', by: PIPELINE, at: clock('10:10:05') }
     ]
     const wipComments = [
       { by: PIPELINE, at: BEFORE, body: dispatchClaim(OTHER) },
@@ -411,7 +449,7 @@ describe.skipIf(!HAS_JQ)('cleanup.sh undoes only what its own run wrote', () => 
   it('keeps the agent-wip of another run that its own pre-gate restored', () => {
     const wipEvents: LabelEvent[] = [
       { event: 'labeled', by: PIPELINE, at: BEFORE },
-      { event: 'unlabeled', by: COLLABORATOR, at: '2026-09-28T09:30:00Z' },
+      { event: 'unlabeled', by: COLLABORATOR, at: clock('09:30:00') },
       { event: 'labeled', by: PIPELINE, at: DURING }
     ]
     const wipComments = [{ by: PIPELINE, at: BEFORE, body: dispatchClaim(OTHER) }]

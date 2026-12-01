@@ -53,9 +53,10 @@ note() { echo "Cleanup: $*" | tee -a "$summary"; }
 # issue's comments, $2 the first line of such a claim, $3 the time before which every claim
 # has ended. The routine's order decides who holds it: the earliest claim wins, a same-second
 # tie goes to the lower comment id, and a claim four hours older is stale and does not count.
+# This run's own claim ends the same way: when cleanup runs late, a newer run can hold the work.
 # A command substitution clears -e, so each read that fails returns its own status.
 held_claim() {
-  local claims own cutoff
+  local claims own cutoff stale_before
   claims="$(jq -c --arg first "$2" --arg after "$3" --arg owner "$MAINTAINER" --arg me "$LOGIN" '
     [.[] | select(.user.login == $owner or .user.login == $me) | select(.created_at >= $after)
          | select(.body | split("\n")[0] | sub("\\s+$"; "") == $first)]
@@ -64,6 +65,8 @@ held_claim() {
     [.[] | select(.user.login == $me and .created_at >= $since)
          | select(.body | contains($mark))] | first // empty | "\(.created_at)\t\(.id)"' <<<"$claims")" || return
   [ -n "$own" ] || return 0
+  stale_before="$(date -u -d "$CLAIM_MAX_AGE" +%FT%TZ)" || return
+  [[ "${own%%$'\t'*}" > "$stale_before" ]] || return 0
   cutoff="$(date -u -d "${own%%$'\t'*} $CLAIM_MAX_AGE" +%FT%TZ)" || return
   jq -r --arg id "${own##*$'\t'}" --arg cutoff "$cutoff" '
     [.[] | select(.created_at > $cutoff)] | first | select("\(.id)" == $id) | .created_at' <<<"$claims"

@@ -38,6 +38,10 @@ R="${GITHUB_REPOSITORY:-thebristolsound/birdbrain}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 : "${STARTED:?}" "${LOGIN:?}"
 run_url="${RUN_URL:-<unknown run>}"
+# The local host's RUN_URL is words, so it is not sent as the status link. A status GitHub
+# refused would end this step before it releases a claim.
+link=()
+if [[ "$run_url" =~ ^https?:// ]]; then link=(-f target_url="$run_url"); fi
 job_status="${JOB_STATUS:-unknown}"
 run_id="$(run_id)"
 pending="$(pending_text "$run_id")"
@@ -79,7 +83,7 @@ for n in $prs; do
   if [ "$state" = pending ] && [ "$desc" = "$pending" ] && [[ "$updated" > "$STARTED" ]]; then
     gh api "repos/$R/statuses/$sha" -f state=failure -f context='agent/pre-pass' \
       -f description="$CLEANUP_FAILURE_PREFIX ($job_status) before the pre-pass reported." \
-      -f target_url="$run_url" >/dev/null
+      "${link[@]}" >/dev/null
     note "PR #$n ${sha:0:8}: agent/pre-pass pending from this run -> failure"
   fi
 

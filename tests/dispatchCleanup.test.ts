@@ -141,6 +141,28 @@ describe.skipIf(!HAS_JQ)('cleanup.sh counts only what the maintainer or the pipe
     expect(result.writes.filter((w) => w.startsWith(POSTED_FAILURE))).toHaveLength(1)
   })
 
+  it('links the failure it posts to the run page', () => {
+    const { writes } = cleanup(routes({ statuses: [pendingBy(PIPELINE)] }))
+    expect(writes.join('\n')).toContain('-f target_url=https://example.test/run/1')
+  })
+
+  // The local host's RUN_URL is words, and a status GitHub refused would stop cleanup before it
+  // released the claims.
+  it.each(['local dispatch run 1 on box', ''])(
+    'posts the failure without a link, then releases the claim, when the run page is "%s"',
+    (RUN_URL) => {
+      const comments = [{ by: PIPELINE, at: DURING, body: cycleClaim(RUN) }]
+      const result = cleanup(routes({ statuses: [pendingBy(PIPELINE)], comments }), 'cancelled', {
+        RUN_URL
+      })
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.writes).toHaveLength(2)
+      expect(result.writes[0]).toContain(POSTED_FAILURE)
+      expect(result.writes[0]).not.toContain('target_url')
+      expect(result.writes[1]).toBe(RELEASED)
+    }
+  )
+
   it.each([
     [COLLABORATOR, COLLABORATOR],
     ['github-actions[bot]', 'github-actions[bot]'],

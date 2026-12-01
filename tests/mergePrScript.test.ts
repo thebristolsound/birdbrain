@@ -273,6 +273,15 @@ describe.skipIf(!HAS_JQ)('merge.sh takes the admin bypass only when asked', () =
     expect(gate.calls.some((call) => call.startsWith('run rerun'))).toBe(false)
   })
 
+  it('prints no reason from the status, which can hold file names the PR chose', () => {
+    const r = routes(gateRules, green, { gate: [{ by: BOT, state: 'pending' }] })
+    const statuses = r[`${API}/commits/${SHA}/statuses?per_page=100`] as Record<string, unknown>[]
+    statuses[0].description = 'Blocked: changes .github/workflows/run-with-admin.yml'
+    const gate = invoke(r, [])
+    expect(gate.stderr).toContain('merge-gate=pending')
+    expect(gate.stdout + gate.stderr).not.toContain('run-with-admin')
+  })
+
   it('refuses when who posted the status cannot be read', () => {
     const r: Record<string, unknown> = routes(gateRules, green)
     r[`${API}/commits/${SHA}/statuses?per_page=100`] = null

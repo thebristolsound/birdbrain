@@ -79,6 +79,7 @@ node -e 'const fs=require("fs"); const runs=fs.readFileSync(process.argv[1],"utf
 "$cli" api "repos/{owner}/{repo}/commits/$head_sha/status?per_page=100" > "$work/status.json" || fail "cannot read commit statuses"
 # The combined status names no creator, and the ruleset takes merge-gate only from GitHub Actions.
 # --admin skips the ruleset, so this script has to refuse a merge-gate status anyone else posted.
+# Its description can name the PR's own file paths, so it stays out of the output agents read.
 "$cli" api --paginate "repos/{owner}/{repo}/commits/$head_sha/statuses?per_page=100" --jq '.[] | select(.context == "merge-gate" and .creator.login == "github-actions[bot]")' > "$work/gate.ndjson" || fail "cannot read who posted the merge-gate status"
 verdict="$(node -e '
 const fs=require("fs")
@@ -88,7 +89,7 @@ const ok=new Set(["success","skipped","neutral"])
 const seen=[
   ...checks.check_runs.map(c=>({name:c.name,green:c.status==="completed"&&ok.has(c.conclusion),text:`${c.name}=${c.status}/${c.conclusion}`})),
   ...status.statuses.filter(s=>s.context!=="merge-gate").map(s=>({name:s.context,green:s.state==="success",text:`${s.context}=${s.state}`})),
-  ...fs.readFileSync(process.argv[4],"utf8").split("\n").filter(Boolean).slice(0,1).map(l=>JSON.parse(l)).map(s=>({name:s.context,green:s.state==="success",text:`${s.context}=${s.state}${s.description?` (${s.description})`:""}`}))
+  ...fs.readFileSync(process.argv[4],"utf8").split("\n").filter(Boolean).slice(0,1).map(l=>JSON.parse(l)).map(s=>({name:s.context,green:s.state==="success",text:`${s.context}=${s.state}`}))
 ]
 const bad=required.flatMap(name=>{const mine=seen.filter(s=>s.name===name); return mine.length?mine.filter(s=>!s.green).map(s=>s.text):[`${name}=missing`]})
 const other=seen.filter(s=>!required.includes(s.name)&&!s.green).map(s=>s.text)

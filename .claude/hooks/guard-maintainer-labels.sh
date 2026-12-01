@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# PreToolUse hook on Bash: blocks adding the `merge`, `approved` or `break-glass` label through
-# gh or agh. Only the maintainer applies those labels (docs/agents/triage-labels.md, ADR-0041,
-# ADR-0057); an agent applied `merge` by mistake during the 2026-10-08 sweep (#1775).
+# PreToolUse hook on Bash: blocks adding the `merge`, `approved`, `break-glass` or `queued` label
+# through gh or agh. Only the maintainer applies those labels (docs/agents/triage-labels.md,
+# ADR-0028, ADR-0041, ADR-0057); an agent applied `merge` by mistake during the 2026-10-08 sweep
+# (#1775). The dispatch pre-gate takes off a `queued` another account added, but an agent on the
+# maintainer's machine uses the maintainer's account.
 # Override, only when the maintainer asked for the label in this session: prefix the command
 # with BIRDBRAIN_MAINTAINER_LABEL_OK=1.
 # Hook exit codes: 0 allows the command, 2 blocks it and feeds stderr back to the agent.
@@ -14,7 +16,7 @@ let j = {}
 try { j = JSON.parse(fs.readFileSync(0, "utf8")) } catch {}
 const cmd = (j.tool_input && j.tool_input.command) || ""
 const cwd = j.cwd || process.cwd()
-const guarded = new Set(["merge", "approved", "break-glass"])
+const guarded = new Set(["merge", "approved", "break-glass", "queued"])
 
 // Shell-ish tokenizer: quotes, backslashes, and separators (; & | newline) as their own tokens.
 function tokenize(s) {
@@ -74,6 +76,14 @@ for (let seg of segments) {
       else if (args[i].startsWith("--add-label=")) v = args[i].slice("--add-label=".length)
       if (v !== null) for (const n of names(v)) if (guarded.has(n)) hits.push(n)
     }
+  } else if ((args[0] === "pr" || args[0] === "issue") && args[1] === "create") {
+    for (let i = 2; i < args.length; i++) {
+      let v = null
+      if (args[i] === "--label" || args[i] === "-l") v = args[i + 1] ?? ""
+      else if (args[i].startsWith("--label=")) v = args[i].slice("--label=".length)
+      else if (/^-l./.test(args[i])) v = args[i].slice(2).replace(/^=/, "")
+      if (v !== null) for (const n of names(v)) if (guarded.has(n)) hits.push(n)
+    }
   } else if (args[0] === "api") {
     const path = args.find((a) => /(^|\/)issues\/[^/]+\/labels\/?(\?|$)/.test(a))
     if (!path) continue
@@ -111,8 +121,8 @@ if (hits.length && !override) {
   const list = [...new Set(hits)].join(", ")
   process.stderr.write(
     "guard-maintainer-labels: this command adds a maintainer-only label (" + list + "). " +
-    "Only the maintainer applies `merge`, `approved` and `break-glass` " +
-    "(docs/agents/triage-labels.md, ADR-0041, ADR-0057). " +
+    "Only the maintainer applies `merge`, `approved`, `break-glass` and `queued` " +
+    "(docs/agents/triage-labels.md, ADR-0028, ADR-0041, ADR-0057). " +
     "If the maintainer asked you to apply it in this session, re-run the same command prefixed " +
     "with BIRDBRAIN_MAINTAINER_LABEL_OK=1. Otherwise leave the label for the maintainer.\n"
   )

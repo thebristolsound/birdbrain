@@ -8,6 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 printf '{"labels":["merge"]}' >"$tmp/merge.json"
 printf '{"labels":["merge-gate"]}' >"$tmp/gate.json"
 printf '{"labels":["break-glass"]}' >"$tmp/glass.json"
+printf '{"labels":["queued"]}' >"$tmp/queued.json"
 fails=0
 
 expect() {
@@ -38,6 +39,19 @@ expect 2 'gh pr edit 12 --add-label break-glass'
 expect 2 'agh pr edit 12 --add-label "agent-pr,Break-Glass"'
 expect 2 'gh api repos/o/r/issues/12/labels -f "labels[]=break-glass"'
 expect 2 'gh api repos/o/r/issues/12/labels --input glass.json'
+expect 2 'gh issue edit 12 --add-label queued'
+expect 2 'gh issue edit 12 --add-label "ready-for-agent,queued"'
+expect 2 'gh api repos/o/r/issues/12/labels -f "labels[]=queued"'
+expect 2 'gh api repos/o/r/issues/12/labels --input queued.json'
+expect 2 'gh issue create --title t --body b --label queued'
+expect 2 'gh issue create --title t --body b --label=bug,queued'
+expect 2 'gh issue create --title t --body b -l queued'
+expect 2 'gh pr create --title t --body b --label merge'
+expect 0 'BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh issue edit 12 --add-label queued'
+expect 0 'gh issue edit 12 --remove-label queued'
+expect 0 'gh issue list --label ready-for-agent --label queued'
+expect 0 'gh issue create --title t --body b --label bug'
+expect 0 'gh api "repos/o/r/issues?labels=ready-for-agent,queued"'
 expect 0 'BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh pr edit 12 --add-label merge'
 expect 0 'BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh api repos/o/r/issues/12/labels -f labels[]=approved'
 expect 0 'BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh pr edit 12 --add-label break-glass'

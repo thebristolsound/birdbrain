@@ -852,10 +852,10 @@ returns within the wait plus one read, under the Bash tool's ten-minute cap; exi
 checks are still pending, so run it again. Do not write your own poll loop. Once its `pending`
 list is empty, branch on its `failing` list, which counts only the checks "Session rules"
 counts. A check it lists as `ignored` neither holds the poll nor makes CI red; name it in the
-report. `merge-gate` lands there (ADR-0041): its rule reads the verdict this step precedes,
-so it is red or pending on every agent PR until the pre-pass posts `success`, and the script leaves it out
-for that reason. So does `probe` (`test-reliability.yml`), which is advisory: the test pass
-below runs the probe itself when that job did not succeed. A non-zero exit is not a green: do
+report. The `merge-gate` job lands there (ADR-0041): its rule reads the verdict this step precedes,
+so it is red on every agent PR until the pre-pass posts `success`, and the script leaves it out
+for that reason. The `merge-gate` status, pending until then, is in no list. `probe`
+(`test-reliability.yml`) lands under `ignored` too and is advisory: the test pass below runs the probe itself when that job did not succeed. A non-zero exit is not a green: do
 not run the pre-pass, and report the exit.
 
 - **CI red** → do **not** run the pre-pass. Hand the failure straight to

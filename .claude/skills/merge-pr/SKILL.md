@@ -53,8 +53,8 @@ authenticates as the machine account.
    Only a `merge-gate` status from `github-actions[bot]` counts. Without `--wait` it then
    refuses, and the caller runs it again once the gate is green. With `--wait [minutes]`
    (15 by default) it polls those runs, or waits for the new status, itself and re-reads every check once, so the
-   `approved` label or a body edit that left the gate stale costs one call, or two when both a run
-   and the status were stale.
+   `approved` label or a body edit that left the gate stale usually costs one call. It takes another
+   when both a run and the status were stale, or when an earlier run's verdict ends the wait.
 
 The `merge` label path, `.github/workflows/merge-on-label.yml`, composes the same message with
 `scripts/compose.mjs` and enables auto-merge as the machine account; the ruleset above keeps

@@ -16,11 +16,10 @@
 # A status counts only from the maintainer or the pipeline (trusted_statuses);
 # agent/pre-pass is the verdict, not CI, and is left out. So is the merge-gate
 # job (ADR-0041): its rule fails every agent PR until that verdict is success, so
-# counting it would hold the verdict behind itself. So is the merge-gate status, whoever
-# posted it. The probe job of
+# counting it would hold the verdict behind itself. The probe job of
 # test-reliability.yml is advisory: the pre-pass reads its report, and the test
-# pass runs the probe itself when the job did not succeed. Both are listed under
-# ignored.
+# pass runs the probe itself when the job did not succeed. Both jobs are listed
+# under ignored. The merge-gate status, whoever posted it, is in no list.
 #
 # When CI (ci.yml) has no run that GitHub lists for this PR at this head against
 # its current base, `pending` holds one entry saying so, and --wait keeps waiting on

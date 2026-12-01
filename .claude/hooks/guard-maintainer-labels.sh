@@ -59,33 +59,54 @@ for (const t of tokenize(cmd)) {
   else segments[segments.length - 1].push(t)
 }
 
-const override = /(^|[\s;&|(])(export\s+)?BIRDBRAIN_MAINTAINER_LABEL_OK=1(\s|$)/.test(cmd)
+const OK = "BIRDBRAIN_MAINTAINER_LABEL_OK=1"
 const names = (v) => v.split(",").map((x) => x.trim().toLowerCase())
 const hits = []
+// The override counts as an assignment before the command, or an earlier export. The same text
+// inside a title or a body is not an override.
+let exported = false
+
+// The command words of a gh call: -R and --repo are accepted before any of them.
+function withoutRepoFlag(args) {
+  const out = []
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-R" || args[i] === "--repo") i++
+    else if (!/^(-R.|--repo=)/.test(args[i])) out.push(args[i])
+  }
+  return out
+}
 
 for (let seg of segments) {
-  while (seg.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(seg[0]) || ["env", "command", "exec", "sudo"].includes(seg[0]))) seg = seg.slice(1)
-  if (!seg.length) continue
+  if (seg[0] === "export") {
+    if (seg.includes(OK)) exported = true
+    continue
+  }
+  let override = exported
+  while (seg.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(seg[0]) || ["env", "command", "exec", "sudo"].includes(seg[0]))) {
+    if (seg[0] === OK) override = true
+    seg = seg.slice(1)
+  }
+  if (!seg.length || override) continue
   const bin = seg[0].split("/").pop()
   if (bin !== "gh" && bin !== "agh") continue
-  const args = seg.slice(1)
-  if ((args.includes("pr") || args.includes("issue")) && args.includes("edit")) {
-    for (let i = 0; i < args.length; i++) {
-      let v = null
-      if (args[i] === "--add-label") v = args[i + 1] ?? ""
-      else if (args[i].startsWith("--add-label=")) v = args[i].slice("--add-label=".length)
-      if (v !== null) for (const n of names(v)) if (guarded.has(n)) hits.push(n)
-    }
-  } else if ((args[0] === "pr" || args[0] === "issue") && args[1] === "create") {
+  const args = withoutRepoFlag(seg.slice(1))
+  const [group, sub] = args
+  const add = (v) => { for (const n of names(v)) if (guarded.has(n)) hits.push(n) }
+  if ((group === "pr" || group === "issue") && sub === "edit") {
     for (let i = 2; i < args.length; i++) {
-      let v = null
-      if (args[i] === "--label" || args[i] === "-l") v = args[i + 1] ?? ""
-      else if (args[i].startsWith("--label=")) v = args[i].slice("--label=".length)
-      else if (/^-l./.test(args[i])) v = args[i].slice(2).replace(/^=/, "")
-      if (v !== null) for (const n of names(v)) if (guarded.has(n)) hits.push(n)
+      if (args[i] === "--add-label") add(args[i + 1] ?? "")
+      else if (args[i].startsWith("--add-label=")) add(args[i].slice("--add-label=".length))
     }
-  } else if (args[0] === "api") {
-    const path = args.find((a) => /(^|\/)issues\/[^/]+\/labels\/?(\?|$)/.test(a))
+  } else if ((group === "pr" || group === "issue") && (sub === "create" || sub === "new")) {
+    for (let i = 2; i < args.length; i++) {
+      // -l, alone or after the flags that take no value (-d, -e, -f, -w), joined to its value or not.
+      const short = args[i].match(/^-[defw]*l(.*)$/s)
+      if (args[i] === "--label" || (short && short[1] === "")) add(args[i + 1] ?? "")
+      else if (args[i].startsWith("--label=")) add(args[i].slice("--label=".length))
+      else if (short) add(short[1].replace(/^=/, ""))
+    }
+  } else if (group === "api") {
+    const path = args.map((a) => a.match(/(?:^|\/)issues(\/[^/?]+)?(\/labels)?\/?(?:\?|$)/)).find(Boolean)
     if (!path) continue
     let method = null
     for (let i = 0; i < args.length; i++) {
@@ -93,7 +114,9 @@ for (let seg of segments) {
       else if (args[i].startsWith("--method=")) method = args[i].slice(9).toUpperCase()
       else if (/^-X./.test(args[i])) method = args[i].slice(2).toUpperCase()
     }
-    if (method && method !== "POST" && method !== "PUT") continue
+    // Creating an issue and editing one both take a labels field.
+    const writes = path[2] ? ["POST", "PUT"] : path[1] ? ["POST", "PATCH"] : ["POST"]
+    if (method && !writes.includes(method)) continue
     for (let i = 0; i < args.length; i++) {
       let v = null
       if (["-f", "-F", "--field", "--raw-field"].includes(args[i])) v = args[i + 1] ?? ""
@@ -101,7 +124,7 @@ for (let seg of segments) {
       else if (/^-[fF]./.test(args[i])) v = args[i].slice(2)
       if (v !== null) {
         const m = v.match(/^labels(\[\])?=(.*)$/s)
-        if (m) for (const n of names(m[2])) if (guarded.has(n)) hits.push(n)
+        if (m) add(m[2])
       }
       let file = null
       if (args[i] === "--input") file = args[i + 1]
@@ -117,7 +140,7 @@ for (let seg of segments) {
   }
 }
 
-if (hits.length && !override) {
+if (hits.length) {
   const list = [...new Set(hits)].join(", ")
   process.stderr.write(
     "guard-maintainer-labels: this command adds a maintainer-only label (" + list + "). " +

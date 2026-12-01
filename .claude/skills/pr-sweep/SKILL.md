@@ -64,14 +64,18 @@ the last round's agent sends its whole transcript again.
   **review** as a delta round against the previous reviewed sha.
 - **merge**: section 4.
 
-**Parking.** The review fleet reads every push to a non-draft PR and skips drafts, so a parked
-PR gets one fleet review per batch of fixes. Park with `gh pr ready <n> --undo`, record that this
-sweep did it, and leave a PR that was already a draft as it is. Skip dependabot PRs, which the
-fleet does not read. Mark each PR you parked ready again (`gh pr ready <n>`) at one point:
+**Parking.** The review fleet reads every push to a non-draft PR that the maintainer or the
+machine account opened from this repository, and skips drafts, so a parked PR gets one fleet
+review per batch of fixes. Park only a PR the fleet reads, with `gh pr ready <n> --undo`, record
+that this sweep did it, and leave a PR that was already a draft as it is. Mark each PR you parked
+ready again (`gh pr ready <n>`) at one point:
 
 - **`agent-authored` or `agent-pr`**: after the delta review approves. CI runs on its drafts.
 - **Any other PR**: when the fixer has returned and its body is posted. CI skips its drafts, so
   the delta review has no required checks to read until then.
+
+The fleet reads the new head once the PR is ready. A `review/fleet` failure there sends the PR
+back to **fix**, whatever the delta review said.
 
 A PR the sweep parked is ready again, or named as a draft in the report, before the sweep ends.
 

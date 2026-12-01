@@ -1910,6 +1910,50 @@ describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refus
     expect(result.summary).toContain('merge-gate was stale, so its run 4242 was re-run')
   })
 
+  // The status counts only from the workflow token, as the ruleset has it (ADR-0041).
+  const withGate = (gate: { by: string; state: string }[]) => {
+    const fx = withChecks([green('lint'), green('test')])
+    const rules = fx[`repos/${REPO}/rules/branches/main`] as Array<{ parameters?: unknown }>
+    rules[0].parameters = {
+      required_status_checks: [{ context: 'lint' }, { context: 'test' }, { context: 'merge-gate' }]
+    }
+    const key = `repos/${REPO}/commits/${SHA}/statuses?per_page=100`
+    return {
+      ...fx,
+      [key]: [
+        ...gate.map(({ by, state }) => ({
+          context: 'merge-gate',
+          state,
+          creator: { login: by },
+          created_at: AFTER_WAKE
+        })),
+        ...fx[key]
+      ],
+      [`repos/${REPO}/commits/${SHA}/status?per_page=100`]: {
+        statuses: gate.slice(0, 1).map(({ state }) => ({ context: 'merge-gate', state }))
+      }
+    }
+  }
+  const DISPATCH = `POST repos/${REPO}/actions/workflows/merge-gate-status.yml/dispatches`
+
+  it('runs section 2a on a merge-gate status the workflow token posted', () => {
+    const result = run(withGate([{ by: 'github-actions[bot]', state: 'success' }]))
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'true', reason: MERGE })
+  })
+
+  it.each([
+    ['a pending verdict', [{ by: 'github-actions[bot]', state: 'pending' }]],
+    ['no verdict', []],
+    ['a success the machine account posted', [{ by: PIPELINE, state: 'success' }]]
+  ])('asks for a fresh merge-gate verdict on %s', (_, gate) => {
+    const result = run({ ...withGate(gate), [DISPATCH]: {} })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.writes).toContain(`${DISPATCH} ref=main inputs[sha]=${SHA}`)
+    expect(result.summary).toContain('merge-gate was not green, so it is judged again')
+    expect(result.outputs.run).not.toBe('true')
+  })
+
   it('runs section 2a when every required check is green at the head', () => {
     const result = run(withChecks([green('lint'), green('test'), green('build')]))
     expect(result.status, result.stderr).toBe(0)

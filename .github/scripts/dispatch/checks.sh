@@ -16,7 +16,8 @@
 # A status counts only from the maintainer or the pipeline (trusted_statuses);
 # agent/pre-pass is the verdict, not CI, and is left out. So is the merge-gate
 # job (ADR-0041): its rule fails every agent PR until that verdict is success, so
-# counting it would hold the verdict behind itself. The probe job of
+# counting it would hold the verdict behind itself. So is the merge-gate status, whoever
+# posted it. The probe job of
 # test-reliability.yml is advisory: the pre-pass reads its report, and the test
 # pass runs the probe itself when the job did not succeed. Both are listed under
 # ignored.
@@ -86,7 +87,7 @@ read_checks() {
           elif .app == "github-actions" and (.id as $id | $jobs | index($id)) then null
           else "not a job of the latest workflow runs for this PR" end)))
       as $runs
-    | ($st | del(.["agent/pre-pass"]) | to_entries) as $st
+    | ($st | del(.["agent/pre-pass"], .["merge-gate"]) | to_entries) as $st
     | [$runs[] | select(.why == null) | {name, state: (if .status != "completed" then "pending"
           elif (.conclusion as $c | bad | index($c)) then "failing"
           elif .conclusion == "skipped" then "skipped" else "passed" end)}]

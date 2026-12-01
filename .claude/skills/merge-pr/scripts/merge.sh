@@ -7,8 +7,9 @@
 # (2026-10-24) keeps its update rule on main, the plain merge is refused with "the base branch
 # policy prohibits the merge" and the `merge` label's auto-merge (ADR-0041) never fires, so
 # under gh the bypass is the maintainer's path until that rule changes. agh never takes it.
-# --wait polls the merge-gate runs this script re-runs or finds running (15 minutes unless a
-# number follows), then re-reads every check once, so one call carries a stale gate through.
+# --wait polls the merge-gate runs this script re-runs or finds running, and the merge-gate
+# status it asks for (15 minutes unless a number follows), then re-reads every check once, so
+# one call carries a stale gate through.
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,6 +60,12 @@ labels="$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1]
 say "PR #$n  $title"
 say "head $head_ref @ ${head_sha:0:12}  draft=$draft  labels: ${labels:-none}"
 
+# The newest verdict merge-gate posted at head; its "Judging" placeholder is not one.
+gate_status_id() {
+  "$cli" api "repos/{owner}/{repo}/commits/$head_sha/statuses?per_page=100" \
+    --jq '[.[] | select(.context == "merge-gate" and .creator.login == "github-actions[bot]" and (.description // "" | startswith("Judging") | not)) | .id][0] // ""'
+}
+
 # 2. Checks at head. The gate is the required status checks of the rules that apply to main, read
 #    from the API, so a red check the ruleset does not require warns instead of blocking every
 #    merge (#1331). Every required context needs a green check run or commit status, and a
@@ -70,18 +77,23 @@ say "head $head_ref @ ${head_sha:0:12}  draft=$draft  labels: ${labels:-none}"
 node -e 'const fs=require("fs"); const runs=fs.readFileSync(process.argv[1],"utf8").split("\n").filter(Boolean).map(l=>JSON.parse(l)); fs.writeFileSync(process.argv[2],JSON.stringify({total_count:runs.length,check_runs:runs}))' \
   "$work/check-runs.ndjson" "$work/checks.json" || fail "cannot parse check runs"
 "$cli" api "repos/{owner}/{repo}/commits/$head_sha/status?per_page=100" > "$work/status.json" || fail "cannot read commit statuses"
+# The combined status names no creator, and the ruleset takes merge-gate only from GitHub Actions.
+# --admin skips the ruleset, so this script has to refuse a merge-gate status anyone else posted.
+"$cli" api --paginate "repos/{owner}/{repo}/commits/$head_sha/statuses?per_page=100" --jq '.[] | select(.context == "merge-gate" and .creator.login == "github-actions[bot]")' > "$work/gate.ndjson" || fail "cannot read who posted the merge-gate status"
 verdict="$(node -e '
-const [rules,checks,status]=process.argv.slice(1,4).map(f=>JSON.parse(require("fs").readFileSync(f,"utf8")))
+const fs=require("fs")
+const [rules,checks,status]=process.argv.slice(1,4).map(f=>JSON.parse(fs.readFileSync(f,"utf8")))
 const required=[...new Set(rules.filter(r=>r.type==="required_status_checks").flatMap(r=>(r.parameters.required_status_checks||[]).map(s=>s.context)))]
 const ok=new Set(["success","skipped","neutral"])
 const seen=[
   ...checks.check_runs.map(c=>({name:c.name,green:c.status==="completed"&&ok.has(c.conclusion),text:`${c.name}=${c.status}/${c.conclusion}`})),
-  ...status.statuses.map(s=>({name:s.context,green:s.state==="success",text:`${s.context}=${s.state}`}))
+  ...status.statuses.filter(s=>s.context!=="merge-gate").map(s=>({name:s.context,green:s.state==="success",text:`${s.context}=${s.state}`})),
+  ...fs.readFileSync(process.argv[4],"utf8").split("\n").filter(Boolean).slice(0,1).map(l=>JSON.parse(l)).map(s=>({name:s.context,green:s.state==="success",text:`${s.context}=${s.state}${s.description?` (${s.description})`:""}`}))
 ]
 const bad=required.flatMap(name=>{const mine=seen.filter(s=>s.name===name); return mine.length?mine.filter(s=>!s.green).map(s=>s.text):[`${name}=missing`]})
 const other=seen.filter(s=>!required.includes(s.name)&&!s.green).map(s=>s.text)
 process.stdout.write([required.join(", "),bad.join(" "),other.join(" "),checks.total_count].join("\n")+"\n")' \
-  "$work/rules.json" "$work/checks.json" "$work/status.json")" || fail "cannot parse the rules, check runs or statuses"
+  "$work/rules.json" "$work/checks.json" "$work/status.json" "$work/gate.ndjson")" || fail "cannot parse the rules, check runs or statuses"
 { read -r required; read -r bad_checks; read -r other_bad; read -r runs; } <<<"$verdict"
 [ -n "$required" ] || fail "the rules for main name no required status checks, so nothing defines green; refusing rather than guessing"
 if [ "$runs" -eq 0 ]; then
@@ -119,7 +131,15 @@ process.stdout.write(red.join(" ")+"\n"+live.join(" ")+"\n")' "$work/checks.json
             && say "merge-gate re-run started (run $gate_run)" || say "WARN could not re-run merge-gate (run $gate_run)"
         done
         [ -z "$gate_live" ] || say "merge-gate still running (run $gate_live)"
-        if [ -n "$wait_min" ] && [ -n "$gate_red$gate_live" ]; then
+        # With no check run to blame, the status is what is not green or not there.
+        gate_asked=""
+        if [ -z "$gate_red$gate_live" ]; then
+          gate_seen="$(gate_status_id)"
+          "$cli" workflow run merge-gate-status.yml -f "sha=$head_sha" >/dev/null \
+            && { gate_asked=1; say "merge-gate asked to judge ${head_sha:0:12} again"; } \
+            || say "WARN could not ask merge-gate to judge ${head_sha:0:12} again"
+        fi
+        if [ -n "$wait_min" ] && [ -n "$gate_red$gate_live$gate_asked" ]; then
           deadline=$(( $(date +%s) + wait_min * 60 ))
           sleep 10  # a re-run keeps the old attempt's "completed" status for a moment
           for gate_run in $gate_red $gate_live; do
@@ -128,7 +148,13 @@ process.stdout.write(red.join(" ")+"\n"+live.join(" ")+"\n")' "$work/checks.json
               sleep 30
             done
           done
-          say "merge-gate runs finished; re-reading every check"
+          if [ -n "$gate_asked" ]; then
+            until gate_now="$(gate_status_id)" && [ -n "$gate_now" ] && [ "$gate_now" != "$gate_seen" ]; do
+              [ "$(date +%s)" -lt "$deadline" ] || fail "merge-gate posted no new verdict after ${wait_min}m"
+              sleep 10
+            done
+          fi
+          say "merge-gate finished; re-reading every check"
           rm -rf "$work"
           # shellcheck disable=SC2086
           exec "$0" "$n" --cli "$cli" $admin

@@ -13,14 +13,15 @@ name: PR next action
 # checks out only the scripts and CODEOWNERS from there and reads each PR through the API; it
 # never checks out or runs a PR's code.
 #
-# A finished CI, Merge gate, Merge on label, Pre-pass gate or PR review run relabels the PRs it
-# names, or every open PR when it names none (a fork PR, or a push to main). The half-hourly
+# A finished CI, Merge gate, Merge gate status, Merge on label, Pre-pass gate or PR review run
+# relabels the PRs it names, or every open PR when it names none (a fork PR, or a push to main). The half-hourly
 # fire catches what no workflow reports: a commit status from the reviewer or the review
-# fleet, auto-merge turned off.
+# fleet, auto-merge turned off. Every commit status starts a Merge gate status run, most of them
+# skipped, so a skipped one relabels nothing.
 
 on:
   workflow_run:
-    workflows: [CI, Merge gate, Merge on label, Pre-pass gate, PR review]
+    workflows: [CI, Merge gate, Merge gate status, Merge on label, Pre-pass gate, PR review]
     types: [completed]
   pull_request_target:
     types: [closed]
@@ -41,13 +42,15 @@ permissions:
 
 # One pending run per group, and a pending run reads every PR fresh, so dropping the one it
 # replaces loses nothing. No cancelling: a run cut off between removing one label and adding
-# the next would leave the PR bare until the next fire.
+# the next would leave the PR bare until the next fire. A run whose job is skipped takes a group
+# of its own, so it cannot replace a pending run that has work to do.
 concurrency:
-  group: pr-next-${{ github.event.pull_request.number || join(github.event.workflow_run.pull_requests.*.number, '-') || 'all' }}
+  group: pr-next-${{ github.event.pull_request.number || join(github.event.workflow_run.pull_requests.*.number, '-') || 'all' }}${{ github.event.workflow_run.name == 'Merge gate status' && github.event.workflow_run.conclusion == 'skipped' && format('-skipped-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
   label:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.name != 'Merge gate status' || github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

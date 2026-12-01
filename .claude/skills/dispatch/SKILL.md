@@ -501,8 +501,8 @@ not in the set this section iterates, and they merge by human hand. If you find 
    ("Session rules"): each required check must be in `passed` or `skipped` and in neither
    `failing` nor `pending`. A check that never reported is not a green either. `merge-gate`
    is the one required check the script leaves out (section 4, "Wait for CI first"): it is
-   green once condition 2 holds, and `merge.sh` re-runs it when the verdict came after its
-   last run.
+   green once condition 2 holds, and `merge.sh` has it judged again when the verdict came after
+   its last run.
 2. **`agent/pre-pass` reports `success`.** The context must exist on *this* head sha, from a
    creator "Session rules" counts. A verdict posted against an earlier sha says nothing about
    the current one; section 4's pin-the-sha rule is the same rule.
@@ -534,8 +534,8 @@ sha you reviewed, and reads back the merge commit, branch deletion and issue clo
 ```
 
 The script reads both variables from its environment, and the env file exports neither, so pass
-them on that one command as shown. `--wait 8` waits for the `merge-gate` runs the script re-runs,
-inside the Bash tool's ten-minute cap; without it the script reads the result from before the
+them on that one command as shown. `--wait 8` waits for the `merge-gate` runs the script
+re-runs or the status it asks for, inside the Bash tool's ten-minute cap; without it the script reads the result from before the
 verdict and refuses.
 
 It re-checks conditions 3 and 4 mechanically and refuses an evidence-affecting PR under `agh`;
@@ -853,7 +853,7 @@ checks are still pending, so run it again. Do not write your own poll loop. Once
 list is empty, branch on its `failing` list, which counts only the checks "Session rules"
 counts. A check it lists as `ignored` neither holds the poll nor makes CI red; name it in the
 report. `merge-gate` lands there (ADR-0041): its rule reads the verdict this step precedes,
-so it is red on every agent PR until the pre-pass posts `success`, and the script leaves it out
+so it is red or pending on every agent PR until the pre-pass posts `success`, and the script leaves it out
 for that reason. So does `probe` (`test-reliability.yml`), which is advisory: the test pass
 below runs the probe itself when that job did not succeed. A non-zero exit is not a green: do
 not run the pre-pass, and report the exit.

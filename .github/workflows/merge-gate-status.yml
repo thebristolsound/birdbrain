@@ -1,0 +1,74 @@
+name: Merge gate status
+
+# Posts the required `merge-gate` verdict as a commit status (ADR-0041, amended 2026-11-30): `pending`
+# with the reason while the PR may not merge yet, `success` once it may. A PR that is only waiting
+# on a review therefore fails no workflow run, and a newer verdict replaces an older one. This run
+# fails only when the PR cannot be read, and the status then stays pending.
+#
+# Every trigger runs this file and .github/scripts/merge/gate.mjs from the default branch, so a
+# PR cannot edit the rule that judges it. pull_request_target gives Dependabot and fork PRs a
+# token that can write the status. The job reads the PR through the API only: it never checks
+# out the PR's tree, holds no stored secret, and passes no PR text to a script.
+#
+# - pull_request_target: the PR, its labels or its description changed.
+# - status: the machine account posted a `review/fleet` or `agent/pre-pass` verdict.
+# - workflow_run: the maintainer reviewed (review-signal.yml).
+# - workflow_dispatch: merge-on-label.yml after it posts a stamp, whose own label event may have
+#   been judged before the stamp existed and whose status starts no workflow; merge.sh and
+#   pregate.sh when the verdict looks stale.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, edited]
+  status:
+  workflow_run:
+    workflows: [Review signal]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'The head commit to judge (40 hex characters)'
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  statuses: write
+
+# One group per commit, whichever event asks: two runs judging one commit at once could leave
+# the older verdict on top. A run dropped from the queue loses nothing, because the one that
+# replaced it judges every open PR on the commit. A run whose job is skipped judges nothing, so
+# it takes a group of its own rather than a place in that queue.
+concurrency:
+  group: merge-gate-status-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha || inputs.sha }}${{ ((github.event_name == 'status' && github.event.context != 'review/fleet' && github.event.context != 'agent/pre-pass') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success')) && format('-skipped-{0}', github.run_id) || '' }}
+  cancel-in-progress: false
+
+jobs:
+  judge:
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'status' &&
+        (github.event.context == 'review/fleet' || github.event.context == 'agent/pre-pass'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            .github/CODEOWNERS
+            .github/scripts/merge
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Judge the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha || inputs.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
+          REVIEW_FLEET_ENABLED: ${{ vars.REVIEW_FLEET_ENABLED }}
+        run: node .github/scripts/merge/gate.mjs --status "$GITHUB_REPOSITORY" "$SHA" ${PR:+"$PR"}

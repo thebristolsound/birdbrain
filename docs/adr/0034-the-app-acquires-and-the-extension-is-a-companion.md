@@ -32,7 +32,17 @@ fixed `--remote-debugging-port`, signed in. A probe on that machine read `naviga
 predicts. In the same session the maintainer chose the fallback as ruling 37 describes it: the
 pipe stays the default, and the Operator opts in to port mode for one Capture Session, behind a
 warning that another program could take over the browser. In a Capture Session in port mode,
-Birdbrain is no longer the only program that can drive the browser.
+Birdbrain is no longer the only program that can drive the browser. Edge 158 and Brave on
+Chromium 158 measured the same as Chrome. The maintainer ruled the following in the same
+session. The count of bot-challenge refusals is no longer a condition for building the fallback,
+because the report already answers what the count was meant to measure. The Operator chooses
+port mode at the first launch of a Capture Session, and the mode holds for the whole session: a
+later launch in it uses port mode too, and returning to the pipe means ending the session. Port
+mode is allowed with a Persona once a Persona can be used in a launched browser. A Capture taken
+in port mode stays a `launched` Capture, witnessed by the Operator, and its signed Manifest Entry
+states the browser connection; a verifier release learns that field before any build writes it.
+The warning says that a program under any user account on the machine could take over the
+browser and read its cookies, including any account the Operator signs in to.
 
 Amends [ADR-0002](0002-tls-capture-corroboration-only.md) (binding is no longer deferred where
 the engine attaches before the request) and

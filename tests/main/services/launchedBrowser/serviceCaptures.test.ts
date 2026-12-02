@@ -792,7 +792,7 @@ describe('the connection each launched Capture states', () => {
       await h.loadFirstTab()
       await h.service.capture('first-tab', { scrollToLoad: false })
       const [input] = h.capture.mock.calls[0]
-      expect(input.writer.warcinfo.transport).toBe(sentence)
+      expect(input.writer.warcinfo?.transport).toBe(sentence)
       expect(h.admitted[0].browser.connection).toBe(connection)
       await h.service.endCaptureSession()
     }

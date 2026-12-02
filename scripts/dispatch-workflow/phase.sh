@@ -626,13 +626,13 @@ case "$phase" in
       fi
     fi
     if [ -d "$kept" ] && [ ! -e "$run_dir/keep.failed" ]; then
-      # The scrub needs no network, so its box has none and needs no proxy to start.
+      # The scrub needs no network, so its box has none and needs no proxy to start. What it did
+      # not pass on stays where a repeat of this phase scrubs it again.
       if ! (SANDBOX_OFFLINE=1 bash "$sandbox" "$after" bash "$boxed_steps/scrub.sh") \
         > "$run_dir/scrub.log" 2>&1 < /dev/null; then
-        note "Failed: the scrub did not pass; see $run_dir/scrub.log, and check $run_dir/dispatch before sharing it"
+        note "Failed: the scrub did not pass, see $run_dir/scrub.log; run finish again to keep the cycle's files"
         code=1
-      fi
-      if mv "$kept" "$run_dir/dispatch"; then
+      elif mv "$kept" "$run_dir/dispatch"; then
         [ ! -f "$run_dir/dispatch/summary.md" ] || cat "$run_dir/dispatch/summary.md" >> "$summary"
         rm -rf "$after" || true
       else

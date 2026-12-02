@@ -1696,7 +1696,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(left('summary.md')).toContain("the cycle's summary line")
       })
 
-      it('fails, and still keeps the run, when the scrub cannot run', async () => {
+      it('fails while the scrub cannot run, and keeps nothing until a repeat has scrubbed', async () => {
         writeFileSync(join(plan, 'sandbox.fails'), '')
         counted()
         pass(['cycle-start'])
@@ -1706,8 +1706,12 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         expect(result.status).toBe(1)
         expect(left('summary.md')).toMatch(/^Failed: the scrub did not pass/m)
-        expect(readdirSync(join(runDir(), 'dispatch'))).toEqual(['report.md'])
+        expect(existsSync(join(runDir(), 'dispatch'))).toBe(false)
         expect(left('status')).toBe('success\n')
+
+        rmSync(join(plan, 'sandbox.fails'))
+        pass(['finish'], RUN, { JOB_STATUS: 'success' })
+        expect(readdirSync(join(runDir(), 'dispatch')).sort()).toEqual(['report.md', 'scrubbed'])
       })
 
       it('does not follow a link in place of .dispatch', async () => {

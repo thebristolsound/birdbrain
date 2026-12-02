@@ -419,7 +419,7 @@ writes a plaintext copy.
 - Persona profiles under Chromium's `Partitions/`. The app never turns on Electron's cookie
   encryption (no fuse configuration exists outside the docs), so Persona cookies are expected to
   be stored in plaintext. Turning it on is #88, and CE-AR in
-  `docs/plans/2026-10-10-three-programme-agent-briefs.md` checks the plaintext on a running
+  [`docs/plans/2026-10-10-three-programme-agent-briefs.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-three-programme-agent-briefs.md) checks the plaintext on a running
   build. The claim says the profiles are not covered.
 - Files the Operator exports to a path they choose.
 - Memory, swap, and hibernation files.

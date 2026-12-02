@@ -2,7 +2,7 @@
 
 Date: 2026-10-12
 Reviews:
-[`docs/design-handoff/2026-10-12-launched-browser/`](../design-handoff/2026-10-12-launched-browser/),
+[`docs/design-handoff/2026-10-12-launched-browser/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-12-launched-browser),
 the canvas mock `Launched Browser.dc.html` (pieces 1a to 1z) and the six surfaces and 22 states
 of its `ENGINEERING_REVIEW.md`.
 Contract: the [launched browser and Case investigation UI brief](2026-10-11-launched-browser-and-investigation-ui-brief.md)
@@ -19,11 +19,11 @@ Sources, with the short names this assessment cites them by. Line numbers are at
 - **Spike**: the [launched browser probe spike](2026-10-11-capture-engine-launched-browser-probe-spike.md).
   It merged after the Brief, so its findings on P15 and P19 are newer than the Brief's
   "not checked" notes (Brief :272-274, :279-281).
-- **Plan**: the [Case investigation engine plan](../plans/2026-10-10-case-investigation-engine.md).
-- **Retrieval plan**: the [Case retrieval first slice](../plans/2026-10-09-case-retrieval-first-slice.md).
-- **Roadmap**: the [agent briefs for three programmes](../plans/2026-10-10-three-programme-agent-briefs.md).
+- **Plan**: the [Case investigation engine plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-case-investigation-engine.md).
+- **Retrieval plan**: the [Case retrieval first slice](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md).
+- **Roadmap**: the [agent briefs for three programmes](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-three-programme-agent-briefs.md).
 - **Accepted mock**: the README of the accepted investigation view bundle,
-  [`docs/design-handoff/2026-10-06-case-investigation-view/`](../design-handoff/2026-10-06-case-investigation-view/README.md).
+  [`docs/design-handoff/2026-10-06-case-investigation-view/`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-06-case-investigation-view/README.md).
 
 Engineering read the mock's source, its visible text and its tooltips, and checked each claim
 against the sources and the code. Engineering did not click through the mock in a browser.

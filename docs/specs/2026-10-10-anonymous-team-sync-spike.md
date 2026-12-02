@@ -59,7 +59,7 @@ messages call `src/` by its source name, `iroh-js/src/`. Rust paths are in the `
 from crates.io unless they name `iroh-relay` 1.0.2. SC-5 (#1809, Iroh transport, node key
 persistence, and packaging) and SC-6 (#1810, invite, join, and roster writers) are the two issues
 #1513 was split into on 2026-10-10. Their briefs are in the three-programme agent briefs plan
-(`docs/plans/2026-10-10-three-programme-agent-briefs.md`, not yet on `main`).
+([`docs/plans/2026-10-10-three-programme-agent-briefs.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-three-programme-agent-briefs.md), not yet on `main`).
 
 The probe at the end of this page binds two endpoints in one process, a server and a client,
 dials the server from the client, and echoes a 1 KiB synthetic payload 20 times, each round on a

@@ -330,7 +330,7 @@ it on the first invite.
 
 The investigation records join the working layer under an amendment the maintainer approved on
 2026-10-10. It is E23 in the
-[Case investigation engine plan](../plans/2026-10-10-case-investigation-engine.md), whose E1
+[Case investigation engine plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-case-investigation-engine.md), whose E1
 defines the tables, whose E2 defines each table's key and the head rule used below, and whose E3
 defines the Case revision triggers.
 

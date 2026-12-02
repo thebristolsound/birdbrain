@@ -1,7 +1,7 @@
 # Shared Case members mock feasibility assessment
 
 Date: 2026-09-19
-Reviews: [`docs/design-handoff/2026-09-19-shared-case-members/`](../design-handoff/2026-09-19-shared-case-members/),
+Reviews: [`docs/design-handoff/2026-09-19-shared-case-members/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-09-19-shared-case-members),
 items 19–25 of its `ENGINEERING_REVIEW.md`.
 Contract: [Shared Cases design](2026-09-19-collaborative-cases-design.md) and the
 [members UI brief](2026-09-19-shared-case-members-ui-brief.md).

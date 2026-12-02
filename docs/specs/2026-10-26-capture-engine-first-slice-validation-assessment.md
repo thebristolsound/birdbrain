@@ -3,7 +3,7 @@
 **Date:** 2026-10-26
 
 **Status:** Open. Step 6 of the
-[first-slice plan](../plans/2026-10-10-capture-engine-first-slice.md) started this record, and
+[first-slice plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md) started this record, and
 steps 9 and 10 extended it, as did #1843, which writes the MHTML counts. With them it covers
 every writer of the slice, and the maintainer
 records the acceptance decision before the release that ships the writers (plan, D16). The acceptance decision is this record's approval, so nothing

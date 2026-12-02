@@ -248,7 +248,7 @@ chain: the rule changes how the app reads the entries, not the entries.
 The recommended fix does not join the manifest schema lane: it adds no field, entry type or
 schema version. `MANIFEST_SCHEMA_VERSION` stays 5 (`src/shared/constants.ts:81`), and the `import`
 entry keeps its minimum reader version of 2 (`manifest.ts:746`). If the maintainer chooses the
-marker instead, the fix joins the lane in `docs/plans/2026-10-10-three-programme-agent-briefs.md`
+marker instead, the fix joins the lane in [`docs/plans/2026-10-10-three-programme-agent-briefs.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-three-programme-agent-briefs.md)
 (line 50): its verifier step takes the lane's next number and ships in a release before the
 writer step merges, as [ADR-0023](../adr/0023-exhibits-are-the-unit-of-evidence.md) requires
 (lines 53-61).

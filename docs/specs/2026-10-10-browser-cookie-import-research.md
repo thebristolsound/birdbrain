@@ -10,7 +10,7 @@ are stated under [Maintainer rulings](#maintainer-rulings-2026-10-10). Nothing h
 [launched-browser spec](2026-10-10-capture-engine-launched-browser-design.md), which seeds a
 Persona's browser profile from the Persona import, the maintainer asked that Birdbrain detect the
 browsers installed on the machine and import cookies from them, as t3code does. The
-[persona cookie-import plan](../plans/2026-09-19-persona-cookie-import.md) rules out reading
+[persona cookie-import plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md) rules out reading
 Chrome's `Cookies` database. What does t3code do, what would adopting it change, and which option
 fits Birdbrain?
 
@@ -21,10 +21,10 @@ and are not maintained. Keys used in citations:
   [pingdotgg/t3code](https://github.com/pingdotgg/t3code) at commit `febe1b24`. A file name with
   no directory (`Sources.ts`, `ChromiumKeys.ts`, and the rest) is in `t3/`. Other t3code paths
   (`apps/`, `packages/`, `native/`, `LICENSE`) are at the same commit.
-- `plan` is `docs/plans/2026-09-19-persona-cookie-import.md`.
+- `plan` is [`docs/plans/2026-09-19-persona-cookie-import.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md).
 - `spec` is the launched-browser spec, cited by section because it took the rulings after this
   reading.
-- `roadmap` is `docs/plans/2026-10-10-three-programme-agent-briefs.md` on branch
+- `roadmap` is [`docs/plans/2026-10-10-three-programme-agent-briefs.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-three-programme-agent-briefs.md) on branch
   `docs/three-programme-agent-briefs`, cited by section.
 - `assessment` is `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`.
 - Other Birdbrain paths are at `origin/main` `df531d36`.

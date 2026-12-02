@@ -6,7 +6,7 @@
 
 This record states rulings the maintainer made in an interactive session on 2026-11-27, while
 answering the questions the re-check of the
-[chain-reader plan](../plans/2026-10-02-manifest-chain-reader.md) raised, and three more the same
+[chain-reader plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-02-manifest-chain-reader.md) raised, and three more the same
 day on the review of this record. It makes ruling 3 of that plan's maintainer rulings of
 2026-10-02 precise, relaxes it on a Case whose local Manifest does not verify, and amends the
 plan's invariant 4. It leaves [ADR-0023](0023-exhibits-are-the-unit-of-evidence.md)'s numbering of

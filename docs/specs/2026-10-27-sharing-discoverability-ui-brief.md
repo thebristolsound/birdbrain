@@ -6,7 +6,7 @@ maintainer.
 Source: the maintainer's own first walk through the shipped Shared Cases slices on 2026-10-27,
 before handing the build to a second tester. The brief below is the ask as sent; the bundle that
 answers it is
-[`docs/design-handoff/2026-10-28-share-a-case/`](../design-handoff/2026-10-28-share-a-case/).
+[`docs/design-handoff/2026-10-28-share-a-case/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-28-share-a-case).
 
 ## The problem
 
@@ -63,7 +63,7 @@ Then one or two picks taken to the fidelity of the Members handoff.
 ## References
 
 - The earlier handoff:
-  [`docs/design-handoff/2026-09-19-shared-case-members/`](../design-handoff/2026-09-19-shared-case-members/).
+  [`docs/design-handoff/2026-09-19-shared-case-members/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-09-19-shared-case-members).
 - That round's brief and [feasibility assessment](2026-09-19-shared-case-members-feasibility-assessment.md);
   items 19 to 25 are the navigation ones.
 - The tester-facing description of the flow: the

@@ -2,7 +2,7 @@
 
 Date: 2026-11-02
 Reviews:
-[`docs/design-handoff/2026-11-01-launched-browser-revision/`](../design-handoff/2026-11-01-launched-browser-revision/),
+[`docs/design-handoff/2026-11-01-launched-browser-revision/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-01-launched-browser-revision),
 the revised canvas `Launched Browser.dc.html` (pieces `1a` to `1z` revised, `2a` to `2g` added), its
 `HANDOFF.md`, and the six surfaces, 22 states, and three cross-cutting rows of its
 `ENGINEERING_REVIEW.md`.
@@ -19,8 +19,8 @@ Sources, with the short names this assessment cites them by. Line numbers are at
 - **Canvas**, **Handoff**, **Review**: the bundle's `Launched Browser.dc.html`, `HANDOFF.md`, and
   `ENGINEERING_REVIEW.md`.
 - **Spec**: [Capture engine, stage 2: launched Chromium browsers](2026-10-10-capture-engine-launched-browser-design.md).
-- **Plan**: the [Case investigation engine plan](../plans/2026-10-10-case-investigation-engine.md).
-- **Stage-2 plan**: `docs/plans/2026-10-31-capture-engine-stage-2.md`, merged to `main` in PR
+- **Plan**: the [Case investigation engine plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-case-investigation-engine.md).
+- **Stage-2 plan**: [`docs/plans/2026-10-31-capture-engine-stage-2.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md), merged to `main` in PR
   #2033 as `4af53029` on 2026-11-02; its line numbers are at that commit.
 - **Electron**: the type definitions of Electron 45.1.0 (`electron.d.ts`), the version
   `package.json` pins.

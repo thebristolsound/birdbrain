@@ -343,7 +343,7 @@ wiring (a CI job, a reviewer instruction) is not a phase; see Maintainer decisio
 
 | Phase | Contents | Files |
 | --- | --- | --- |
-| 1. Skeleton | `cli.mjs`, `lib/files.mjs`, `lib/report.mjs`, `lint:slop` in `package.json`, coverage changes in `vitest.config.ts`, `scripts/diff-coverage.mjs` and its test, tests for `files`, `report`, and `cli`. Ends with `pnpm lint:slop --json` printing an empty envelope with `commit` and `dirty`. Plan: `docs/plans/2026-09-04-slop-audit-phase-1.md` | 10 |
+| 1. Skeleton | `cli.mjs`, `lib/files.mjs`, `lib/report.mjs`, `lint:slop` in `package.json`, coverage changes in `vitest.config.ts`, `scripts/diff-coverage.mjs` and its test, tests for `files`, `report`, and `cli`. Ends with `pnpm lint:slop --json` printing an empty envelope with `commit` and `dirty`. Plan: [`docs/plans/2026-09-04-slop-audit-phase-1.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-04-slop-audit-phase-1.md) | 10 |
 | 2. Parser, registry, first objective checks | `lib/ts.mjs` and its test; `checks/index.mjs`; `suppress.directive`, `test.exit-zero` | 8 |
 | 3. Allowlist, smoke test, dependencies | `lib/allowlist.mjs`, `slop-audit-allowlist.json`, `allowlist.test.ts`, `cli.mjs` (allowlist wiring), the smoke test; `deps.undeclared-import`, `deps.unlocked-package`; registry. Ends with the first-run report over the tree in the PR body | 10 |
 | 4. Stubs and insecure code | `stub.placeholder`, `sec.dynamic-code`, `sec.dangerous-sink`, `sec.weak-random`; registry | 9 |

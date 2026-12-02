@@ -16,13 +16,13 @@ from `src/renderer/styles/globals.css` at that commit. The canvas draws from the
 system artifact, whose dark faint text is `#82838c`; the app ships `#85858e`.
 
 **Creative:** the
-[2026-11-17 one-row chrome bundle](../design-handoff/2026-11-17-one-row-chrome/) carries the palette
+[2026-11-17 one-row chrome bundle](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-17-one-row-chrome) carries the palette
 as drawn, in both themes. The token table below departs from it in two values, the light success
 green and the dark faint text. It ships packed as one HTML file. Every board inlines
 `palette.css` (the token overrides, with each ratio in a comment) and `bb.css` (the shell classes
 that use them), and board P shows each token before and after.
 
-**Related:** the [consolidation plan](../plans/2026-11-15-chrome-capture-export-consolidation.md)
+**Related:** the [consolidation plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-15-chrome-capture-export-consolidation.md)
 (decision 2 on status tiers, and slice 1.1, which moved dark faint text to `#85858e`); this proposal
 supersedes that value.
 
@@ -87,7 +87,7 @@ the cell says otherwise. Light values that do not change are omitted.
 | `--shadow-menu` (new) | Menus | | `0 20px 25px -5px rgba(0,0,0,.28), 0 8px 10px -6px rgba(0,0,0,.22)` | | cool two-layer shadow; value in `palette.css` |
 
 The bundle's `palette.css` holds the same set. A text copy, extracted from the bundle, sits beside
-it as [`palette.css`](../design-handoff/2026-11-17-one-row-chrome/palette.css). Its comments carry
+it as [`palette.css`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-17-one-row-chrome/palette.css). Its comments carry
 ratios written during the design rounds, some against earlier surfaces; where they differ from
 this table, the table's recomputed figures hold.
 One value departs from it: the table takes `#046c4e` for light `--color-success-fg`, where the

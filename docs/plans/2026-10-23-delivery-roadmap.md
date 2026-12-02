@@ -37,8 +37,8 @@ when passive capture and Personas ship and the Persona plan is done. The maintai
 [stage 2 plan](2026-10-31-capture-engine-stage-2.md) orders the work and lists its gates, and the
 [orchestration handoff](2026-11-05-stage-2-orchestration-handoff.md) holds its log.
 
-The stage 2 plan records what has merged. The handoff's slice table records what is left, and its
-log and "Open questions" record the answers the maintainer owes.
+The stage 2 plan and the handoff's log record what has merged. The handoff's slice table records
+what is left, and its log and "Open questions" record the answers the maintainer owes.
 
 ## Shipped programmes
 
@@ -99,13 +99,14 @@ to 3 come first, and every other defect follows them by its severity label (main
    audit, the open design-gap tickets, and the copy cut slices left in
    `2026-11-16-consolidation-and-copy-handoff.md` (C0 to C4, C6 and C7).
 
-A closed item is skipped. Item 4 runs between programmes, as before.
+A closed item is skipped. Item 4 runs only when no defect is waiting (maintainer, 2026-12-01,
+[record](https://github.com/thebristolsound/birdbrain/pull/2333#issuecomment-7333452454)).
 
 ## Tooling lane
 
 The local dispatch host (#2331) holds the lane. The guard on the dispatch list label (#2332) and
-the request for Codex's rulings in inline comments (#2342) run beside it until they merge, and
-nothing is parked for them (maintainer, 2026-12-01, [record](https://github.com/thebristolsound/birdbrain/pull/2333#issuecomment-7332708732)).
+the request for Codex's rulings in inline comments (#2342) run beside it until they merge, because
+each waits only on the maintainer's merge, and nothing is parked for them (maintainer, 2026-12-01, [record](https://github.com/thebristolsound/birdbrain/pull/2333#issuecomment-7332708732)).
 
 ## Next programmes, in order
 

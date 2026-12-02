@@ -22,6 +22,7 @@ import {
 } from '../scripts/dispatch-workflow/egress-proxy.mjs'
 
 const SANDBOX = resolve(__dirname, '../scripts/dispatch-workflow/sandbox.sh')
+const PROXY = resolve(__dirname, '../scripts/dispatch-workflow/egress-proxy.mjs')
 
 const listen = (server: Server) =>
   new Promise<number>((done) =>
@@ -49,6 +50,13 @@ describe('scripts/dispatch-workflow/egress-proxy.mjs', () => {
     ]) {
       expect(allowedTarget(target), String(target)).toBe(null)
     }
+  })
+
+  it('refuses to start with no socket path to listen on', () => {
+    const result = spawnSync('node', [PROXY], { encoding: 'utf8', timeout: 10_000 })
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('no socket path to listen on')
   })
 
   it('describes a refused target without repeating what it cannot be', () => {
@@ -205,6 +213,7 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
       SSH_AUTH_SOCK: '/run/agent',
       DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/bus',
       A_SECRET: 'the maintainer',
+      'odd.name': 'the maintainer',
       'BASH_FUNC_git%%': '() { echo the maintainer; }'
     })
 

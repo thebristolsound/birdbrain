@@ -149,6 +149,10 @@ done
 
 # Exported functions are not variables, and bash would take one ahead of a program.
 while IFS= read -r name; do export -nf "${name?}"; done < <(declare -Fx | sed 's/.* //')
+# bash also hands on environment entries whose names are not variables, which the filter above
+# never sees, so the command starts from an empty environment that holds only what is left.
+clean=()
+while IFS= read -r name; do clean+=("$name=${!name}"); done < <(compgen -e)
 
 # What programs read to run, and no more of /etc: other files name the account and its home.
 etc=()
@@ -167,7 +171,7 @@ set +e
     fd="${fd##*/}"
     [ "$fd" -le 2 ] || eval "exec $fd>&-"
   done
-  exec "$bwrap" \
+  exec env -i "${clean[@]}" "$bwrap" \
     --unshare-user --unshare-all --disable-userns --die-with-parent --new-session --cap-drop ALL --hostname dispatch \
     --ro-bind /usr /usr "${mask[@]}" "${links[@]}" "${etc[@]}" \
     --setenv DISPATCH_RUN_DIR "/runs/${run_dir##*/}" \

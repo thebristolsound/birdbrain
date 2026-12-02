@@ -91,7 +91,8 @@ fail() {
 if command -v mise > /dev/null 2>&1; then
   eval "$(mise env -s bash 2> /dev/null || true)"
 fi
-# The server's own logins, and any mise sets, reach no phase: each loads the one it uses.
+# The server's own GitHub and Claude logins, and any mise sets, reach no phase: each loads the
+# one it uses. The server's other variables still reach the steps that run outside the sandbox.
 unset GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
 # The only `claude` the step scripts see, once the toolchain phase has written it.
 [ ! -d "$run_dir/bin" ] || export PATH="$run_dir/bin:$PATH"

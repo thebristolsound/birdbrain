@@ -69,6 +69,11 @@ export function startProxy(dial = connect, answerWithin = ANSWER_WITHIN_MS) {
 
 if (import.meta.main) {
   const server = startProxy()
+  // With no path, listen() would take a port on every interface.
+  if (!process.argv[2]) {
+    console.error('egress-proxy: no socket path to listen on')
+    process.exit(1)
+  }
   server.listen(process.argv[2])
   process.stdin.resume()
   process.stdin.on('end', () => process.exit(0))

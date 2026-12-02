@@ -661,6 +661,19 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(existsSync(join(workDir(), '.github'))).toBe(true)
       })
 
+      it("clones with none of the maintainer's git settings", () => {
+        // A rewrite there would send the clone somewhere else.
+        writeFileSync(
+          join(home, '.gitconfig'),
+          `[url "${join(root, 'absent')}"]\n\tinsteadOf = ${repo}\n`
+        )
+
+        const result = phase('toolchain')
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(existsSync(join(workDir(), '.github'))).toBe(true)
+      })
+
       it('fails when it cannot record the commit of the clone', () => {
         mkdirSync(join(runDir(), 'base.new'), { recursive: true })
 
@@ -947,7 +960,10 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(projects).toEqual({ '/box/work': { hasTrustDialogAccepted: true } })
         const identity = join(boxHome, '.config', 'birdbrain-agent', 'env')
         expect(readFileSync(identity, 'utf8')).toContain('BIRDBRAIN_AGENT_GH_TOKEN="$GH_TOKEN"\n')
-        expect(readFileSync(identity, 'utf8')).not.toContain(TOKEN)
+        for (const file of [identity, join(boxHome, '.claude.json'), join(boxHome, '.gitconfig')]) {
+          expect(readFileSync(file, 'utf8')).not.toContain(TOKEN)
+          expect(readFileSync(file, 'utf8')).not.toContain(CLAUDE_TOKEN)
+        }
         expect(statSync(identity).mode & 0o077).toBe(0)
         expect(readFileSync(join(boxHome, '.gitconfig'), 'utf8')).toContain(
           'gh auth git-credential'

@@ -3,9 +3,14 @@
   "instructions": [".claude/output-styles/plain-technical.md"],
   "agent": {
     "birdbrain-implementer": {
-      "description": "Senior Electron/React/TypeScript engineer for birdbrain. Implements one ready-for-agent GitHub issue end-to-end in an isolated worktree and finishes with a draft PR. Use for any queued implementation work dispatched by the autonomy routine or run ad hoc as a background job.",
+      "description": "Implement one queued Birdbrain issue in the foreground. Start the Kilo session in the isolated checkout where the implementer will commit and verify the change.",
       "mode": "subagent",
-      "prompt": "{file:../.claude/agents/birdbrain-implementer.md}"
+      "prompt": "{file:../.claude/agents/birdbrain-implementer.md}\nWork in the checkout assigned to this session. Make commits and run preflight there. Run the task in the foreground.",
+      "permission": {
+        "task": "deny",
+        "webfetch": "deny",
+        "websearch": "deny"
+      }
     },
     "birdbrain-reviewer": {
       "description": "Adversarial code reviewer for birdbrain agent PRs. Verifies correctness, repo conventions, the verify loop, and the evidence gate \u2014 including the path-list backstop. Read-only toward the diff; use before any agent PR is handed to human review.",

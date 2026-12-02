@@ -30,6 +30,7 @@ async function hooks(childDirectory = tree) {
 beforeEach(() => {
   tree = mkdtempSync(join(tmpdir(), 'birdbrain-kilo-'))
   const userHome = join(tree, 'home')
+  vi.stubEnv('BIRDBRAIN_DISPATCH', '0')
   vi.stubEnv('HOME', userHome)
   vi.stubEnv('USERPROFILE', userHome)
   for (const name of skills) {
@@ -63,7 +64,7 @@ afterEach(() => {
 it('prepends the toolchain while preserving the shell environment', async () => {
   const output = { env: { PATH: '/user/bin' } }
   const pluginHooks = await hooks()
-  pluginHooks['shell.env']({}, output)
+  await pluginHooks['shell.env']({}, output)
   expect(output.env.PATH).toBe('/pinned/tools:/user/bin')
 })
 
@@ -107,6 +108,10 @@ it('withholds implementer results until verification covers the commit', async (
   git('worktree', 'add', '--detach', child)
   git('-C', child, 'commit', '--allow-empty', '-qm', 'work')
   const h = await hooks(child)
+  h['chat.params']({ sessionID: 'child', agent: implementer })
+  const shell = (cwd: string) => h['shell.env']({ cwd, sessionID: 'child' }, { env: {} })
+  await expect(shell(join(child, 'scripts'))).resolves.toBeUndefined()
+  await expect(shell(tree)).rejects.toThrow('assigned checkout')
   const input = { tool: 'task', args: { subagent_type: implementer } }
   const finish = () => h['tool.execute.after'](input, { metadata: { sessionId: 'child' } })
   await expect(finish).rejects.toThrow(/no verification block[\s\S]*Resume task_id child/)
@@ -116,6 +121,13 @@ it('withholds implementer results until verification covers the commit', async (
     '<!-- preflight v1 sha=' + git('-C', child, 'rev-parse', 'HEAD') + ' status=pass -->'
   )
   await expect(finish()).resolves.toBeUndefined()
+  await expect(h['tool.execute.after'](input, {})).rejects.toThrow('Missing implementer session ID')
+  await expect(
+    h['tool.execute.after'](input, { metadata: { sessionId: 'unknown' } })
+  ).rejects.toThrow('Missing implementer checkout')
+  git('update-ref', '-d', 'refs/remotes/origin/main')
+  await expect(finish()).rejects.toThrow(/origin\/main/)
+
   await expect(
     h['tool.execute.before']({ tool: 'task' }, { args: { ...input.args, background: true } })
   ).rejects.toThrow('foreground')

@@ -33,6 +33,13 @@ async function server({ directory, worktree, client }) {
     if (result.status !== 0) throw new Error(result.stderr.trim() || script + ' failed')
   }
 
+  async function implementerDirectory(id) {
+    const { data } = await client.session.get({ path: { id }, throwOnError: true })
+    if (!data?.directory || !isAbsolute(data.directory))
+      throw new Error('Missing implementer checkout')
+    return data.directory
+  }
+
   let refresh
   function refreshRefs() {
     return execute('bash', ['.claude/hooks/session-start.sh', '--refs-only'], {
@@ -71,7 +78,17 @@ async function server({ directory, worktree, client }) {
     'chat.params': ({ sessionID, agent }) => {
       agents.set(sessionID, agent)
     },
-    'shell.env': (_, output) => {
+    'shell.env': async ({ cwd, sessionID }, output) => {
+      if (agents.get(sessionID) === implementer) {
+        const assigned = await implementerDirectory(sessionID)
+        if (cwd !== assigned) {
+          const root = async (dir) =>
+            (await execute('git', ['rev-parse', '--show-toplevel'], { cwd: dir })).stdout.trim()
+          if ((await root(cwd)) !== (await root(assigned))) {
+            throw new Error('Run implementer shell commands in the assigned checkout.')
+          }
+        }
+      }
       output.env.PATH = path(output.env.PATH ?? process.env.PATH)
     },
     'tool.execute.before': async ({ tool, sessionID }, { args }) => {
@@ -93,22 +110,17 @@ async function server({ directory, worktree, client }) {
         const id = output.metadata?.sessionId
         if (!id) throw new Error('Missing implementer session ID')
         try {
-          const { data } = await client.session.get({ path: { id }, throwOnError: true })
-          if (!data?.directory || !isAbsolute(data.directory)) {
-            throw new Error('Missing implementer checkout')
-          }
+          const cwd = await implementerDirectory(id)
           // The shared stop hook assumes a checkout with both refs. Check that premise first.
           await execute('git', ['rev-list', '--count', 'origin/main..HEAD'], {
-            cwd: data.directory
+            cwd
           })
           check('.claude/hooks/verify-before-stop.sh', {
-            cwd: data.directory,
+            cwd,
             agent_type: implementer
           })
         } catch (error) {
-          throw new Error(
-            `${error.message}\nResume task_id ${id} to continue.`
-          )
+          throw new Error(`${error.message}\nResume task_id ${id} to continue.`)
         }
       }
       if ((tool === 'edit' || tool === 'write') && /\.mdx?$/i.test(args.filePath)) {

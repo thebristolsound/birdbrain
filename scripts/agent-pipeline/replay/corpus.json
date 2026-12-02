@@ -13,86 +13,115 @@
         ["safeFilename", ["CON.report", "file"], "file"],
         ["safeFilename", ["Console.txt", "file"], "Console.txt"],
         ["safeFilename", ["COM10", "file"], "COM10"],
-        ["safeFilename", ["123456789😀", "file", 10], "123456789"],
         ["safeFilename", [" report.CON ", "file"], "report.CON"]
       ],
       "contract": "Noticed reviewing PR #610 (merged as 7ce14a0) while it sat on the `1.0.1-beta.20` candidate. Out of scope for that PR, which fixed a real problem correctly — this is one uncovered edge in the new helper.\n\n## Problem\n\n`src/shared/safeFilename.ts` guards Windows reserved device names with:\n\n```ts\nconst RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i\n...\nif (!stem || RESERVED_NAMES.test(stem)) return fallback\n```\n\nAnchored to the whole stem, so it catches `CON` but not `CON.report`. Windows treats a reserved device name as reserved **when followed by an extension too** — Microsoft's file-naming guidance says to avoid \"these names followed immediately by an extension; for example, `NUL.txt`\".\n\nEvery call site appends its own extension:\n\n```\nsrc/main/ipcHandlers.ts:217   `${safeFilename(capture.title, 'capture')}.${ext}`\nsrc/main/ipcHandlers.ts:240   `${safeFilename(capture.title, 'capture')}.pdf`\nsrc/main/ipcHandlers.ts:263   `${safeFilename(capture.title, 'capture')}.png`\nsrc/main/ipcHandlers.ts:133   `${safeFilename(caseData.name, 'case')}.birdbrain`\n```\n\nSo a capture whose page title is `NUL.report` yields the default path `NUL.report.mhtml` — a device name followed by an extension, which is what the helper exists to prevent.\n\nThe input is page-controlled (`capture.title` comes from the captured page's `<title>`) rather than only operator-controlled, so it is not purely a self-inflicted case.\n\n## Severity\n\nLow. It needs a page title whose first dot-segment is one of eleven specific words, and the failure is a rejected save dialog rather than lost or corrupted evidence — the operator can retype the name. Filing it because Windows is the primary round-1 tester platform and this is the one Windows-specific edge the new helper does not cover, in a helper written specifically to cover them.\n\n## Fix\n\nTest the segment before the first dot rather than the whole stem:\n\n```ts\nif (!stem || RESERVED_NAMES.test(stem.split('.')[0])) return fallback\n```\n\n`tests/shared/safeFilename.test.ts` already asserts `safeFilename('CON', 'capture') === 'capture'` and `safeFilename('Console', 'capture') === 'Console'`; add `CON.report` to the first and keep `Console.txt` passing so the fix does not over-match.\n\n## Unverified secondary\n\n`stem.slice(0, maxLength)` slices UTF-16 code units, so a title with an astral character (emoji, some CJK extensions) straddling the 100-unit boundary leaves a lone surrogate in the stem. I have **not** confirmed whether Electron's save dialog or NTFS rejects that — NTFS is generally permissive about unpaired surrogates — so this is a note, not a claim. Worth deciding on while the file is open rather than filing blind.\n\n## Acceptance criteria\n\n- [ ] A reserved device name followed by an extension falls back\n- [ ] Names that merely start with a device name (`Console`, `COM10`, `AUXiliary`) are unaffected\n- [ ] Test covers both\n",
       "scope": "Pure helper smoke. Repository integration, typecheck, build, and whole-task acceptance are not measured."
     },
     {
-      "id": "fts-query-1590",
-      "issue": 1590,
-      "start": "dbffa12bb9a47f282b7890679ace698f522f0096",
-      "knownGood": "def735d8346e4fe93c75c5fc00ea8e7e7fcf6d06",
-      "source": "src/main/services/db/ftsQuery.ts",
-      "allowed": [
-        "src/main/services/db/ftsQuery.ts",
-        "src/main/services/db/captureRepo.ts",
-        "src/main/services/db/noteRepo.ts",
-        "src/main/ipcHandlers.ts"
-      ],
+      "id": "header-cache-1008",
+      "issue": 1008,
+      "start": "a6deceaf7dc51e539b07c0e6a63b13895f6b2e80",
+      "knownGood": "cd14db3107d3778e59649c63679f857c2b70e971",
+      "source": "extension/src/utils/headers.ts",
+      "allowed": ["extension/src/utils/headers.ts"],
+      "contract": "`getHeadersForCapture` (`extension/src/background.ts:332-336`) matches its cached entry with `cached.url === url`, exact string equality. The `webRequest` main-frame URLs it caches never carry a fragment.\n\nSo a capture of `https://example.com/page#section` never matches its cached entry, and the capture anchors no response headers into the manifest. The headers are simply absent, with no signal that they were dropped.\n\nPre-existing across all four call sites (`:707`, `:777`, `:1025`, `:1082`), not introduced by any recent change. Found during the round-3 reviewer pre-pass on PR #961 (Codex P2 at `b886a28b`), where it was out of scope for a review fix round.\n\nThis matters more than a normal cache miss. Response headers are named in `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` as part of why `extension/src/background.ts` sits at the blocking tier, so a silent drop removes evidence the assessment expects to be there.\n\n## Acceptance criteria\n\n1. The header lookup matches on the canonical URL, so a fragment-bearing capture finds its cached entry.\n2. Whatever normalisation is used matches the one the capture path already applies (`canonicalizeUrl`), rather than a second, separately-maintained rule.\n3. A test covers a fragment-bearing URL anchoring its headers.\n4. If a genuine miss remains possible, the capture records that headers were unavailable rather than silently omitting them.\n\n## Starting files\n\n- `extension/src/background.ts` (lines 332-336, plus call sites at 707, 777, 1025, 1082)\n- `extension/src/utils/headers.ts`\n- `src/shared/selectionKind.ts` (`canonicalizeUrl`)\n\n## Evidence-affecting\n\nYes, blocking tier. `extension/src/background.ts` is on the path list at :167, and response headers are part of the reason it is listed.\n\n\nMaintainer ruling, https://github.com/thebristolsound/birdbrain/issues/1008#issuecomment-6752509091:\n> <sub>**Written by claude-opus-5-5 via Claude Code on behalf of Matt.**</sub>\n\nDecision for this issue, taken on 2026-11-09. Matt asked in a Claude Code session that day for the open questions on these reopened issues to be decided.\n\nThe header match ignores the part of the address after the hash sign, using the app's existing address rule, so a capture of such an address keeps its response headers and status. Recording that headers were unavailable, the fourth acceptance criterion, needs a new optional field in the signed record and moves to its own issue.\n\n<details>\n<summary>Detail</summary>\n\n`extension/src/utils/headers.ts:53` compares `cached.url !== url` exactly. The fix compares `canonicalizeUrl` from `@shared/urlCanonicalize`, which also ignores trailing slashes and default ports; the Evidence impact section says so.\n</details>\n",
+      "scope": "Existing responseFactsForCapture API. Browser navigation and full repository preflight are not measured.",
       "checks": [
-        ["toFtsMatchQuery", ["example.com", ["title", "url", "content"]], "\"example.com\""],
-        ["toFtsMatchQuery", ["alice@example.org", ["title", "body"]], "\"alice@example.org\""],
-        ["toFtsMatchQuery", ["title:example.com*", ["title", "body"]], "title:\"example.com\"*"],
-        ["toFtsMatchQuery", ["acme -example.com", ["title", "body"]], "acme -example.com"],
-        ["toFtsMatchQuery", ["NEAR(acme fraud, 2)", ["title", "body"]], "NEAR(acme fraud, 2)"],
-        ["toFtsMatchQuery", ["acme AND &", ["title", "body"]], "acme AND &"]
-      ],
-      "contract": "Defect: searching for a domain, an email address or a web address never finds anything.\n\n**What:** The case search rejects dots, at-signs, colons and hyphens inside a bare word, so a search for a site name, an address or a link fails outright even when a capture contains that text. It was kept out of the change that found it because making those searches work changes what every search matches, which is a decision of its own.\n\n<details>\n<summary>Where it is and how to reproduce it</summary>\n\n**Where:** src/main/services/db/captureRepo.ts:292 and src/main/services/db/noteRepo.ts:247 pass the raw query to FTS5 MATCH; FTS5 treats `.`, `@`, `:` and `-` in unquoted terms as syntax. Found in the pre-pass of PR #1577, which now shows \"Search could not run on this text\" instead of a false \"No matches\".\n**Reproduce:** capture a page containing example.com, then search `example` (found) and `example.com`, `alice@example.org`, `https://example.com` (all fail).\n\n```\npnpm test tests/main/ipcHandlers.test.ts\n```\n\n</details>\n",
-      "scope": "Pure helper smoke. Repository integration, typecheck, build, and whole-task acceptance are not measured."
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "https://example.invalid/docs",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "https://example.invalid/docs#section"
+          ],
+          {
+            "headers": {
+              "content-type": "text/html"
+            },
+            "httpStatus": 200
+          }
+        ],
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "HTTPS://EXAMPLE.INVALID:443/docs/",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "https://example.invalid/docs#section"
+          ],
+          {
+            "headers": {
+              "content-type": "text/html"
+            },
+            "httpStatus": 200
+          }
+        ],
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "https://example.invalid/docs",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "https://example.invalid/docs?different=true"
+          ],
+          {}
+        ],
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "https://example.invalid/docs",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "http://example.invalid/docs"
+          ],
+          {}
+        ],
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "https://example.invalid/docs",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "https://other.invalid/docs"
+          ],
+          {}
+        ],
+        ["responseFactsForCapture", [null, "https://example.invalid/docs"], {}]
+      ]
     },
     {
-      "id": "font-guard-512",
-      "issue": 512,
-      "start": "24089b3ed8025107461eeb07494c8da3f5c369ae",
-      "knownGood": "e28ed45a773be8031a3cf1c7c6ca69862e618f3d",
-      "source": "scripts/no-inlined-fonts.ts",
-      "allowed": ["scripts/no-inlined-fonts.ts", "electron.vite.config.ts"],
-      "checks": [
-        [
-          "filesWithInlinedFonts",
-          [
-            {
-              "app.css": {
-                "type": "asset",
-                "source": "@font-face{src:url(data:font/woff2;base64,AAAA)}"
-              }
-            }
-          ],
-          ["app.css"]
-        ],
-        [
-          "filesWithInlinedFonts",
-          [
-            {
-              "app.css": {
-                "type": "asset",
-                "source": "@font-face{src:url(/assets/font.woff2)}"
-              }
-            }
-          ],
-          []
-        ],
-        [
-          "filesWithInlinedFonts",
-          [
-            {
-              "b.js": {
-                "type": "chunk",
-                "code": "data:application/x-font-woff;base64,AA"
-              },
-              "a.css": {
-                "type": "asset",
-                "source": "data:font/ttf;base64,AA"
-              }
-            }
-          ],
-          ["a.css", "b.js"]
-        ]
-      ],
-      "contract": "The renderer's Content-Security-Policy blocks a `data:` font during app startup.\n\n`src/renderer/index.html:6` sets:\n\n```\nfont-src 'self'\n```\n\nwith no `data:` source, while `img-src` and `frame-src` on the same line both allow `data:`. A\nfont requested as a `data:` URL at boot is therefore refused and the renderer logs a CSP\nviolation.\n\n## How it was found, and what that says about it\n\nFound during the fix round on PR #478 by the corrected console-listener placement, not by\nlooking for it. The harness previously attached its `console`/`pageerror` listeners *after*\n`firstWindow()` and `waitForSelector('[data-testid=\"app-ready\"]')`, so everything the renderer\nemitted during startup was unobservable. The implementer A/B tested the two placements against\nthe same boot: the old placement returns `[]`, the new one returns this error.\n\nThat is the part worth noting. This has presumably been firing on every app start for as long\nas the CSP and the font have coexisted, and two exploratory charter runs recorded \"zero\nmessages/pageerrors for the entire session\" while it was happening. It was invisible because\nthe only tool watching started watching too late.\n\n## Verification status — read before fixing\n\n- **Confirmed by reading the source:** `font-src 'self'` with no `data:`, at\n  `src/renderer/index.html:6`.\n- **Confirmed by runtime observation:** the violation appears in the renderer console at\n  startup, A/B tested against listener placement on PR #478's branch.\n- **Not pinned:** which font, and where it comes from. There is no `@font-face` and no\n  `url(data:` anywhere under `src/renderer/`, so it is not authored in this repo's CSS — it is\n  most likely injected by a dependency's stylesheet at build time. Whoever picks this up should\n  find the actual source before deciding the fix.\n\n## Why it matters beyond the console noise\n\nIf the blocked font is one the UI actually intends to use, the app is silently falling back to\na system font and the rendered result differs from the design in a way nobody has noticed. If\nit is an unused font pulled in by a dependency, the fix is to stop shipping it rather than to\nwiden the CSP. Those two outcomes want opposite changes, which is why the source matters more\nthan the symptom.\n\nWidening `font-src` to include `data:` is the obvious move and probably the wrong one — it\nrelaxes a policy on the evidence viewer's renderer to silence a symptom whose cause is unknown.\n\n## Acceptance criteria\n\n1. The `data:` font's origin is identified and named in the issue or the PR.\n2. Either the font is no longer requested as a `data:` URL, or `font-src` is widened with a\n   stated reason for why that is safe here.\n3. The renderer logs no CSP violation at startup.\n4. If the UI was falling back to a system font, say so — that is a separate visual defect and\n   may deserve its own issue.\n\n## Related\n\n- PR #478 — where it surfaced; the listener-placement fix is what made it visible.\n- The two charter findings documents on that PR have had their \"zero messages\" claims corrected.\n",
-      "scope": "Pure helper smoke. Repository integration, typecheck, build, and whole-task acceptance are not measured."
+      "id": "capture-proof-2272",
+      "pr": 2272,
+      "start": "114182ff0b6483dfcf69795cbc527ab9334bafa8",
+      "knownGood": "6901358b77124bef04342b3ec2bd30cb1f59f413",
+      "source": ".claude/skills/run-birdbrain/capture-proof.mjs",
+      "allowed": [".claude/skills/run-birdbrain/capture-proof.mjs"],
+      "kind": "capture-proof-cli",
+      "contract": "Defect contract reconstructed from the summary of the merged agent task, https://github.com/thebristolsound/birdbrain/pull/2272. No issue was filed for this tooling work.\n\nThe capture proof tool compares what two builds of the app write for the same two Captures. Its take command deletes the folder its label names before it writes, and it joined the label to the output folder unchecked, so a label of two parent-folder steps deleted two levels above the output folder, which by default is the checkout. Every command now refuses a label that is not a plain name before it reads, writes or deletes anything. The compare command also described a transaction record without checking that it held any record, so two runs whose records were both empty compared as identical. It now refuses a transaction record in four cases, an empty record among them, and makes no other check of a record.\n",
+      "scope": "Existing CLI: valid comparison, rejected path labels, and malformed transaction records. App capture and full repository preflight are not measured.",
+      "checks": [["CLI safety and record handling", [], [0, 1, 1, 1, 1, 1, 1, 1, true]]]
     }
   ]
 }

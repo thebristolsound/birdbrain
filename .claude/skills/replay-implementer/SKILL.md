@@ -20,17 +20,20 @@ Run on Node 24 from the repository root:
   a blocked changed configuration while the model-tool router remains unavailable.
 
 The command takes the existing full-suite lock. Cases and their pinned issue bodies are in
-`scripts/agent-pipeline/replay/corpus.json`. These are helper smoke checks from three merged
-agent tasks. Their results do not measure database integration, renderer startup, builds,
-typechecking, or whole-task acceptance. Use the reported scope when interpreting a result.
+`scripts/agent-pipeline/replay/corpus.json`. These are API and CLI smoke checks from three merged
+agent tasks. The oracle uses interfaces that existed before each fix, so a different correct
+implementation can pass. It mounts source read-only; the capture-proof CLI gets only invented
+writable fixtures. Results do not measure browser navigation, app capture, whole-project
+builds, or typechecking. Use the reported scope when interpreting a result.
 
 The selected T3 harness has no verified confined model-tool router. Stop before starting an
 implementer session or scheduling one. Command-sandbox probes alone do not satisfy that
 prerequisite. Run those probes with
 `BIRDBRAIN_PIPELINE_PROBES=1 pnpm test tests/agentPipeline` on the supported Linux host.
 
-Once that router passes its probes, the controller uses `candidateInput` rather than giving
-the model the corpus. Supply only the starting archive, pinned contract, replay instructions,
+Once that router passes its probes, use a fresh isolated session per case. The controller uses
+`candidateInput` rather than giving the model the corpus. Supply only the starting archive,
+pinned contract, replay instructions,
 and allowed source paths. Keep merged commits, oracle answers, host sessions, and model
 authentication outside every worker mount. Set `execution_mode: replay` in trusted task data.
 Pin the exact model, toolchain, prompt, instructions, and corpus with `fingerprint`.

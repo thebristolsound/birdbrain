@@ -403,13 +403,17 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   front-matter dependency fails under the workspace YAML override. The capture copies only
   vendor preview data into a disposable home, records versions, and terminates the server
   process group. All ten task/control/artifact tests passed with Linux probes enabled.
-- Shipped locally: three frozen helper smoke cases from merged agent tasks, with pinned issue
+- Shipped locally: three frozen API and CLI smoke cases from merged agent tasks, with pinned
+  contracts for safe filenames, cached response headers, and the capture-proof command,
   bodies, starting commits, merged commits, and hidden expected results. All three starting
   snapshots failed and all merged snapshots passed. Candidate inspection and execution both
   run inside isolation; only allowlisted source bytes reach a fresh verifier snapshot.
   Tests rejected wrong, test-disabling, symlink, and early-exit patches and denied reads of
-  answer, oracle, and session canaries. These cases measure helper behavior, not whole-task
-  acceptance or a full build. The CLI takes the existing full-suite lock. Model replay and
+  answer, oracle, and session canaries. A different correct filename implementation passed.
+  The final cases replace two probes that depended on APIs introduced by their solutions;
+  each final oracle calls a pre-existing API or CLI. Source mounts are read-only and CLI
+  fixtures are separate. These smoke cases do not measure a full app launch or build.
+  The CLI takes the existing full-suite lock. Model replay and
   its schedule remain blocked by the unverified model-tool router. Replay-mode instructions
   end at a local patch, and changed configurations cannot clear an unfinished case lock.
 - Shipped locally: finder claims now consult complete authenticated commit-status history.
@@ -443,10 +447,10 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   finder re-review and its separate persistent ledger remain unimplemented and inactive.
   No live cancellation or historical line-count mismatch has been reproduced; the recovery
   regression covers the saved interrupted state, not the original platform cancellation.
-- Next command: `git status --short`, then finish the no-write planning dry run and fleet
-  prerequisite record before `BIRDBRAIN_PIPELINE_PROBES=1 mise exec -- pnpm preflight`.
-- Next implementation step: preserve the current review gate while recording the unavailable
-  same-head checks. Keep the unresolved model-runtime prerequisite explicit.
+- Next command: `BIRDBRAIN_PIPELINE_PROBES=1 mise exec -- pnpm preflight` at the clean committed
+  head. The no-write planning collection and fleet prerequisite record are preserved above.
+- Next implementation step: resolve failures from the full verification block, then retain
+  the unavailable same-head checks and model-runtime prerequisite as explicit blockers.
 - Open prerequisites: same-head Codex generation support, safe armed auto-merge behavior, and
   tested planner, replay, and capture isolation in the selected harness. These prerequisites
   block their mechanisms, not the independent no-model slices. No model schedule or external

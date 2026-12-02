@@ -10,6 +10,7 @@ import { HELD_ENV } from '../test-suite-lock.mjs'
 import { sandbox } from './sandbox.mjs'
 import { exportSnapshot } from './snapshot.mjs'
 import { scanTree } from './replay/tree.mjs'
+import { proofCliResults } from './replay-proof.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const corpus = JSON.parse(readFileSync(join(HERE, 'replay/corpus.json'))).cases
@@ -93,11 +94,32 @@ export function weeklyReplayCheck(repository, stateDirectory, model = 'gpt-6.1-s
 }
 
 export function runOracle(task, work) {
+  if (task.kind === 'capture-proof-cli') {
+    try {
+      const actual = proofCliResults(task, work)
+      const passed = isDeepStrictEqual(
+        actual,
+        task.checks.map(([, , value]) => value)
+      )
+      return {
+        passed,
+        reason: passed ? null : 'CLI oracle result mismatch',
+        checks: task.checks[0][2].length
+      }
+    } catch (error) {
+      return { passed: false, reason: error.message }
+    }
+  }
   const temporary = mkdtempSync(join(tmpdir(), 'birdbrain-oracle-'))
   try {
     // Only calls enter the worker. Expected answers remain in the trusted controller.
     const calls = task.checks.map(([name, args]) => ({ name, args }))
     const driver = `
+      import {registerHooks} from 'node:module'
+      registerHooks({resolve(specifier,context,nextResolve) {
+        if (specifier.startsWith('@shared/')) return nextResolve('file:///work/src/shared/'+specifier.slice(8)+'.ts',context)
+        return nextResolve(specifier,context)
+      }})
       const module = await import('file:///work/${task.source}')
       const calls = ${JSON.stringify(calls)}
       const results = []
@@ -109,6 +131,7 @@ export function runOracle(task, work) {
     try {
       output = sandbox({
         work,
+        readOnlyWork: true,
         input: temporary,
         command: ['/runtime/node'],
         args: ['/input/oracle-worker.mjs'],

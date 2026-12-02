@@ -10,6 +10,7 @@ export function sandbox({
   modules,
   home,
   stdin,
+  readOnlyWork = false,
   command,
   args = [],
   timeout = 60_000
@@ -65,7 +66,7 @@ export function sandbox({
     '/etc/hosts',
     '/etc/hosts'
   ]
-  if (work) mounts.push('--bind', resolve(work), '/work')
+  if (work) mounts.push(readOnlyWork ? '--ro-bind' : '--bind', resolve(work), '/work')
   if (input) mounts.push('--ro-bind', resolve(input), '/input')
   if (output) mounts.push('--bind', resolve(output), '/output')
   if (modules) mounts.push('--ro-bind', resolve(modules), '/modules')

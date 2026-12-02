@@ -80,6 +80,13 @@ describe.skipIf(process.env.BIRDBRAIN_PIPELINE_PROBES !== '1')(
       })
       writeFileSync(source, good)
       expect(verifyCandidate(process.cwd(), task, candidate).passed).toBe(true)
+      const alternative = good.replace(
+        "RESERVED_NAMES.test(stem.split('.')[0])",
+        "RESERVED_NAMES.test(stem.replace(/\\..*$/, ''))"
+      )
+      expect(alternative).not.toBe(good)
+      writeFileSync(source, alternative)
+      expect(verifyCandidate(process.cwd(), task, candidate).passed).toBe(true)
       writeFileSync(join(candidate, 'tests/disable.ts'), 'process.exit(0)')
       expect(() => verifyCandidate(process.cwd(), task, candidate)).toThrow('unapproved')
       rmSync(join(candidate, 'tests/disable.ts'))
@@ -102,6 +109,14 @@ describe.skipIf(process.env.BIRDBRAIN_PIPELINE_PROBES !== '1')(
       ${good}`
       )
       expect(runOracle(task, resolve(candidate)).passed).toBe(true)
+      writeFileSync(
+        source,
+        `import {writeFileSync} from 'node:fs'
+        writeFileSync('/work/oracle-mutated','bad')
+        ${good}`
+      )
+      expect(runOracle(task, candidate).passed).toBe(false)
+      expect(existsSync(join(candidate, 'oracle-mutated'))).toBe(false)
     }, 30_000)
   }
 )

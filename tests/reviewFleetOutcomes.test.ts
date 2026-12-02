@@ -4,7 +4,8 @@ import {
   summarizeFleet,
   formatFleetReport,
   parseArgs,
-  listOutcomePulls
+  listOutcomePulls,
+  main
   // @ts-expect-error - script with no type declarations
 } from '../scripts/review-outcomes.mjs'
 
@@ -133,4 +134,28 @@ it('reads every relevant pull page and refuses a missing page', () => {
   expect(pages).toBe(2)
   expect(() => listOutcomePulls(() => null, 'o/r')).toThrow('incomplete')
   expect(listOutcomePulls(() => [], 'o/r')).toEqual([])
+})
+
+it('runs the fleet command through its injected GitHub reader and preserves the legacy command', () => {
+  const outputs: string[] = []
+  const pr = {
+    number: 7,
+    labels: [{ name: 'agent-pr' }],
+    body: '',
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-02T00:00:00Z'
+  }
+  main(['--fleet', '--json'], {
+    request: (...args: string[]) => (args.at(-1)?.includes('/pulls?') ? [pr] : [[comment(1)]]),
+    stdout: (text: string) => outputs.push(text)
+  })
+  expect(JSON.parse(outputs[0])).toMatchObject({ prs: 1, generations: 1, retained: 1 })
+  expect(() =>
+    main(['--fleet'], {
+      request: (...args: string[]) => (args.at(-1)?.includes('/pulls?') ? [pr] : []),
+      stdout: () => {}
+    })
+  ).toThrow('incomplete comments')
+  main(['--json'], { request: () => [], stdout: (text: string) => outputs.push(text) })
+  expect(JSON.parse(outputs[1]).prs).toBe(0)
 })

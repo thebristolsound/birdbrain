@@ -464,7 +464,7 @@ export const tallyFleet = ({ repo, number, comments, machine, body = '' }) => {
     })
     generations.push({ key, sha: state.sha, comment: comment.id, dropped, findings: observations })
   }
-  const unjoinedHumanRecords = body
+  const unjoinedHumanRecords = String(body ?? '')
     .split(/\r?\n/)
     .filter((line) => /^- (?:Taken:|Not taken,)/.test(line)).length
   return { repo, number, generations, unreadable, pending, unjoinedHumanRecords }
@@ -538,7 +538,7 @@ export const formatFleetReport = (summary) => {
   ].join('\n')
 }
 
-export const listOutcomePulls = (read, repo, since = null) => {
+export const listOutcomePulls = (read, repo, since = null, dateField = 'created_at') => {
   const pulls = []
   for (let page = 1; page <= 50; page++) {
     const rows = read(
@@ -556,8 +556,9 @@ export const listOutcomePulls = (read, repo, since = null) => {
     ) {
       throw new Error('incomplete pull request listing')
     }
-    pulls.push(...rows.filter((pr) => !since || pr.created_at >= since))
-    if (rows.length < 100 || (since && rows.at(-1).updated_at < since)) return pulls
+    pulls.push(...rows.filter((pr) => !since || Date.parse(pr[dateField]) >= Date.parse(since)))
+    if (rows.length < 100 || (since && Date.parse(rows.at(-1).updated_at) < Date.parse(since)))
+      return pulls
   }
   throw new Error('pull request listing exceeds 50 pages')
 }
@@ -584,15 +585,18 @@ export const parseArgs = (argv) => {
 const gh = (...args) =>
   JSON.parse(execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 1 << 28 }))
 
-const main = () => {
-  const args = parseArgs(process.argv.slice(2))
+export const main = (
+  argv,
+  { request = gh, stdout = (text) => process.stdout.write(text) } = {}
+) => {
+  const args = parseArgs(argv)
   const [owner] = args.repo.split('/')
   if (args.fleet) {
-    const prs = listOutcomePulls((path) => gh('api', path), args.repo, args.since).filter((pr) =>
-      pr.labels.some(({ name }) => ['agent-pr', 'agent-authored'].includes(name))
+    const prs = listOutcomePulls((path) => request('api', path), args.repo, args.since).filter(
+      (pr) => pr.labels.some(({ name }) => ['agent-pr', 'agent-authored'].includes(name))
     )
     const tallies = prs.map((pr) => {
-      const comments = gh(
+      const comments = request(
         'api',
         '--paginate',
         '--slurp',
@@ -610,17 +614,15 @@ const main = () => {
       })
     })
     const summary = summarizeFleet(tallies)
-    process.stdout.write(
-      args.json ? `${JSON.stringify(summary, null, 2)}\n` : formatFleetReport(summary)
-    )
+    stdout(args.json ? `${JSON.stringify(summary, null, 2)}\n` : formatFleetReport(summary))
     return
   }
   const trusted = [process.env.BIRDBRAIN_AGENT_GH_LOGIN || 'birdbrain-agent', owner]
   const search = ['--label', 'agent-pr', '--state', 'all', '--limit', '1000']
   if (args.since) search.push('--search', `created:>=${args.since}`)
-  const prs = gh('pr', 'list', '-R', args.repo, ...search, '--json', 'number,state,createdAt')
+  const prs = request('pr', 'list', '-R', args.repo, ...search, '--json', 'number,state,createdAt')
   const tallies = prs.map((pr) => {
-    const pages = gh(
+    const pages = request(
       'api',
       '--paginate',
       '--slurp',
@@ -629,14 +631,12 @@ const main = () => {
     return tallyPullRequest({ ...pr, comments: pages.flat(), trusted })
   })
   const summary = summarize(tallies)
-  process.stdout.write(
-    args.json ? `${JSON.stringify(summary, null, 2)}\n` : formatReport(summary, args)
-  )
+  stdout(args.json ? `${JSON.stringify(summary, null, 2)}\n` : formatReport(summary, args))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    main()
+    main(process.argv.slice(2))
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1

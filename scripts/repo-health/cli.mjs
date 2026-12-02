@@ -35,6 +35,7 @@ import { gitInfo } from '../slop-audit/cli.mjs'
 import { createReader, listTrackedFiles } from '../slop-audit/lib/files.mjs'
 import { createGh, hasToken } from './lib/gh.mjs'
 import { createKnipRunner } from './lib/knip.mjs'
+import { collectPipeline } from './lib/pipeline.mjs'
 import { publish } from './lib/publish.mjs'
 import { buildReport, renderJson, renderMarkdown, renderText } from './lib/report.mjs'
 import { SIGNALS, collect } from './lib/signals.mjs'
@@ -121,6 +122,7 @@ export const main = (argv, deps = {}) => {
       log
     }
     report = buildReport({ commit, dirty, measuredAt, results: collect({ signals, ctx, log }) })
+    report.pipeline = collectPipeline({ ...ctx, machine: env.BIRDBRAIN_AGENT_GH_LOGIN })
   } catch (error) {
     log(error.message)
     return 2

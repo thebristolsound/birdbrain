@@ -366,13 +366,27 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   latency remain unknown because current records do not establish them. The legacy pre-pass
   reader is unchanged. The two outcome suites passed 34 tests, and a no-write GitHub run
   produced a local JSON report for tasks created since 2026-11-25.
-- In flight: connect the outcomes to descriptive weekly reporting. Same-head
+- Shipped locally: the health command includes a descriptive pipeline section, separate from
+  budgeted signals and notification logic. It reads bounded histories, measures merges,
+  maintainer overrides and commits, and queue-to-merge samples, and keeps unsupported metrics
+  unknown. Pipeline values survive report-state round trips. Two no-write GitHub baseline
+  reports are in `.preflight/pipeline-baseline-{1,2}.{json,md}`. The reporting and usage suites
+  passed 290 tests across fifteen files. A publishing-test fixture now serves the new read-only
+  endpoint; its existing notification expectations did not change.
+- Shipped locally: `node scripts/pipeline-usage.mjs <local-ledger.json>` accepts a sanitized
+  version 1 USD ledger with nonempty `tasks`: each task has `id`, `source`, `mergedAt` or null,
+  and optional `cost: {kind: 'reported' | 'estimated', usd: number}`. Duplicate identities,
+  absent provenance, and invalid amounts fail. Cohort cost stays unknown when reported costs
+  are incomplete. It neither reads private transcripts nor publishes a ledger.
+- In flight: commit the reporting slice, then implement bounded planning inputs and task
+  isolation. A basic bubblewrap process probe passed; that is not a file or network canary.
+  Same-head
   finder re-review and its separate persistent ledger remain unimplemented and inactive.
   No live cancellation or historical line-count mismatch has been reproduced; the recovery
   regression covers the saved interrupted state, not the original platform cancellation.
-- Next command: `mise exec -- pnpm test tests/repoHealth`.
-- Next implementation step: read fleet observations without inventing human dispositions,
-  then feed the descriptive health section. Keep unresolved fleet prerequisites explicit.
+- Next command: `git status --short`, then implement and run task-runner file/network canaries.
+- Next implementation step: collect a read-only queue/triage snapshot and constrain the model
+  to snapshot inputs. Keep unresolved fleet and model-runtime prerequisites explicit.
 - Open prerequisites: same-head Codex generation support, safe armed auto-merge behavior, and
   tested planner, replay, and capture isolation in the selected harness. These prerequisites
   block their mechanisms, not the independent no-model slices. No model schedule or external

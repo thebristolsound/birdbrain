@@ -4,6 +4,15 @@
 
 **Date:** 2026-11-22
 
+**Amended 2026-12-02:** the maintainer approved a descriptive pipeline section after council
+judgment. It reads existing GitHub records over seven days and reuses the review-outcome
+reader. These observations have no budgets, grades, or notifications and do not alter the
+fifteen budgeted signals or their review clock. Missing histories and unrecorded outcomes stay
+unknown. Local usage accounting remains outside the scheduled report: no private ledger is
+published, and estimates are separate from reported costs. Review this section after its own
+eight weekly reports; remove it if it informed no maintainer decision or required more upkeep
+than the work it prompted. The command still makes no model call.
+
 New automation under [ADR-0029](0029-measure-before-expanding-agent-automation.md): the
 maintainer authorized it on 2026-11-20 and chose its scope and its reporting shape that day.
 It calls no model and reads no stored credential, so it has no spend to cap. Follows the

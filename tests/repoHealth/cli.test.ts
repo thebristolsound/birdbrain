@@ -70,6 +70,9 @@ const recordingGh = (issues: unknown[] | Error = []) => {
       return {}
     }
     const endpoint = args[args.length - 1]
+    if (endpoint === 'repos/o/r/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1') {
+      return []
+    }
     if (endpoint !== ISSUES) throw new Error(`gh api ${endpoint} failed (exit 1): Not Found`)
     if (issues instanceof Error) throw issues
     return [issues]

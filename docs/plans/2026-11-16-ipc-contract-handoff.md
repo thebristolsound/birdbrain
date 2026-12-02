@@ -1,6 +1,8 @@
 # Resume the renderer-to-main IPC contract work
 
-**Status:** active
+**Status:** parked on 2026-11-30. Changes 1 and 2 are on `main` (#2213, #2221). Of change 3, the
+shell reveal domain (#2223), the report export and the Cases have moved. Picking it up again
+starts with the Personas domain, under "Next".
 
 Matt asked for this unit in the architecture review thread on 2026-11-16, after reading the
 review of `origin/main`. It has three changes, each its own pull request, merged in this order.
@@ -110,14 +112,21 @@ Domains moved:
 
 - Shell reveal and open, with the list of files the app wrote (`src/main/ipc/revealFiles.ts`).
   The report export and the Case archive export tell it about each file they write.
+- Report export (`src/main/ipc/exportHandlers.ts`): the save dialog, progress sent to the
+  calling window, and `remember` from the reveal module. `src/main/ipc/ports.ts` holds the
+  dialog ports.
+- Cases (`src/main/ipc/caseHandlers.ts`), 16 channels: the Case archive export and import with
+  both dialogs and progress to the calling window, and the session port the two delete
+  handlers use.
 
 ## Next
 
-- Next slice: the report export (`export:preflight`, `export:generate`), which uses the save
-  dialog, the caller's `send` and `remember` from the reveal module.
-- After that, in the order they appear in `registerIpcHandlers`: the domains that call `dialog`
-  or `shell` (Case archive, Captures, Personas, Selectors, extension, settings, Staging Pool,
-  diagnostics, database backups), then the Wayback batch, then the rest.
+- Next slice: Personas (the cookie import's open dialog).
+- After that, in the order they appear in `registerIpcHandlers`: the other domains that call
+  `dialog` or `shell` (Captures, Selectors, extension, settings, Staging Pool, diagnostics,
+  database backups), then the Wayback batch, then the rest.
+- Small domains can share a pull request. Captures, the Wayback batch and the database restore
+  each get their own.
 - For each slice: move the block as it is, register the table, add a test that calls the table
   with fake ports, run `pnpm test tests/main/ipcHandlers.test.ts`, then `pnpm preflight`.
 

@@ -1,0 +1,298 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { spawnSync } from 'child_process'
+import { readFileSync } from 'fs'
+import { join, resolve } from 'path'
+import { type GhRoutes, type GhStub, makeGhStub } from './helpers/ghStub'
+import {
+  candidates,
+  gateStatus
+  // @ts-expect-error - workflow script with no type declarations; the tsconfigs exclude .github/
+} from '../.github/scripts/merge/gate.mjs'
+
+const HAS_JQ = spawnSync('jq', ['--version']).status === 0
+const ROOT = resolve(__dirname, '..')
+const REPO = 'o/r'
+const SHA = 'a'.repeat(40)
+const OTHER = 'b'.repeat(40)
+const POST = `repos/${REPO}/statuses/${SHA}`
+
+type Pr = {
+  number: number
+  state: string
+  head: { sha: string; repo?: { full_name: string } }
+  base?: { ref: string }
+  labels?: { name: string }[]
+}
+const pr = (number: number, over: Partial<Pr> = {}) => ({
+  number,
+  state: 'open',
+  head: { sha: SHA, repo: { full_name: 'fork/r' } },
+  labels: [],
+  user: { login: 'someone' },
+  body: '',
+  ...over
+})
+
+// What the gate reads for one PR; a single object is wrapped as `gh api --slurp` wraps a page. A fork PR by an outside author needs no fleet and no pre-pass.
+const prRoutes = (p: ReturnType<typeof pr>): GhRoutes => ({
+  [`repos/${REPO}/pulls/${p.number}`]: [p],
+  [`repos/${REPO}/pulls/${p.number}/files?per_page=100`]: [],
+  [`repos/${REPO}/pulls/${p.number}/reviews?per_page=100`]: [],
+  [`repos/${REPO}/issues/${p.number}/events?per_page=100`]: []
+})
+
+const routes = (...prs: ReturnType<typeof pr>[]): GhRoutes =>
+  Object.assign(
+    {
+      [POST]: {},
+      [`repos/${REPO}/pulls?state=open&per_page=100`]: prs,
+      [`repos/${REPO}/commits/${SHA}/statuses?per_page=100`]: []
+    },
+    ...prs.map(prRoutes)
+  )
+
+let stub: GhStub | undefined
+afterEach(() => {
+  stub?.cleanup()
+  stub = undefined
+})
+
+function run(r: GhRoutes, ...args: string[]) {
+  stub = makeGhStub(r)
+  const result = spawnSync(
+    'node',
+    [join(ROOT, '.github/scripts/merge/gate.mjs'), '--status', REPO, ...args],
+    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: stub.path } }
+  )
+  const posts = stub
+    .calls()
+    .filter((call) => call.includes(POST))
+    .map((call) => ({
+      state: /state=(\w+)/.exec(call)?.[1],
+      context: /context=(\S+)/.exec(call)?.[1],
+      description: /description=(.*)/.exec(call)?.[1]
+    }))
+  return { ...result, posts }
+}
+
+const states = (posts: ReturnType<typeof run>['posts']) => posts.map((p) => p.state)
+
+describe('gate.mjs --status', () => {
+  it('posts pending, then success, and exits 0 on a PR that may merge', () => {
+    const { status, stderr, posts } = run(routes(pr(1)), SHA, '1')
+    expect(status, stderr).toBe(0)
+    expect(posts).toEqual([
+      { state: 'pending', context: 'merge-gate', description: 'Judging this commit' },
+      { state: 'success', context: 'merge-gate', description: 'May merge' }
+    ])
+  })
+
+  it('posts pending with the reason and still exits 0 on a blocked PR', () => {
+    const blocked = pr(1, { labels: [{ name: 'evidence-affecting' }] })
+    const { status, posts } = run(routes(blocked), SHA, '1')
+    expect(status).toBe(0)
+    expect(states(posts)).toEqual(['pending', 'pending'])
+    expect(posts[1].description).toMatch(/^Blocked: evidence-affecting with no sign-off/)
+    expect(posts[1].description?.length).toBeLessThanOrEqual(140)
+  })
+
+  it('leaves the status pending and exits 2 when the PR cannot be read', () => {
+    const r = routes(pr(1))
+    delete r[`repos/${REPO}/pulls/1/files?per_page=100`]
+    const { status, stderr, posts } = run(r, SHA, '1')
+    expect(status).toBe(2)
+    expect(stderr).toContain('cannot read the facts')
+    expect(states(posts)).toEqual(['pending'])
+  })
+
+  it('exits 2 when the status itself cannot be posted', () => {
+    const r = routes(pr(1))
+    delete r[POST]
+    const { status, stderr } = run(r, SHA, '1')
+    expect(status).toBe(2)
+    expect(stderr).toContain('or post the status')
+  })
+
+  it('holds a passing PR while another open PR on the same commit is blocked', () => {
+    const blocked = pr(2, { labels: [{ name: 'evidence-affecting' }] })
+    const { posts } = run(routes(pr(1), blocked), SHA, '1')
+    expect(states(posts)).toEqual(['pending', 'pending'])
+    expect(posts[1].description).toMatch(/^Blocked: #2: /)
+  })
+
+  it('releases the remaining PR when the blocked one on its commit closes', () => {
+    const labels = [{ name: 'evidence-affecting' }]
+    const r = routes(pr(1), pr(2, { labels }))
+    r[`repos/${REPO}/pulls/2`] = [pr(2, { labels, state: 'closed' })]
+    const { status, stderr, posts } = run(r, SHA, '2')
+    expect(status, stderr).toBe(0)
+    expect(states(posts)).toEqual(['pending', 'success'])
+  })
+
+  it('does not let a fork PR hold a PR into main from this repository', () => {
+    const own = pr(1, { head: { sha: SHA, repo: { full_name: REPO } }, base: { ref: 'main' } })
+    const fork = pr(2, { labels: [{ name: 'evidence-affecting' }] })
+    const { status, stderr, posts } = run(routes(own, fork), SHA, '2')
+    expect(status, stderr).toBe(0)
+    expect(states(posts)).toEqual(['pending', 'success'])
+  })
+
+  it('finds the PR from the commit when the event names none', () => {
+    expect(states(run(routes(pr(1)), SHA).posts)).toEqual(['pending', 'success'])
+  })
+
+  it("judges the event's PR when the open list does not show it yet", () => {
+    const r = { ...routes(pr(1)), [`repos/${REPO}/pulls?state=open&per_page=100`]: [] }
+    expect(states(run(r, SHA, '1').posts)).toEqual(['pending', 'success'])
+  })
+
+  it('posts no success on a commit no open PR has', () => {
+    const { status, posts } = run(routes(pr(1, { head: { sha: OTHER } })), SHA)
+    expect(status).toBe(0)
+    expect(states(posts)).toEqual(['pending', 'pending'])
+  })
+
+  it('posts no success when the head moves between the list and the read', () => {
+    const r: GhRoutes = {
+      ...routes(pr(1)),
+      [`repos/${REPO}/pulls/1`]: [pr(1, { head: { sha: OTHER } })]
+    }
+    r[`repos/${REPO}/commits/${OTHER}/statuses?per_page=100`] = []
+    expect(states(run(r, SHA).posts)).toEqual(['pending', 'pending'])
+  })
+
+  it('judges the PRs left on a commit when another moves off it mid-run', () => {
+    const labels = [{ name: 'evidence-affecting' }]
+    const r: GhRoutes = {
+      ...routes(pr(1), pr(2, { labels })),
+      [`repos/${REPO}/pulls/2`]: [pr(2, { labels, head: { sha: OTHER } })]
+    }
+    r[`repos/${REPO}/commits/${OTHER}/statuses?per_page=100`] = []
+    const { status, stderr, posts } = run(r, SHA)
+    expect(status, stderr).toBe(0)
+    expect(states(posts)).toEqual(['pending', 'success'])
+  })
+
+  it.each([
+    ['a commit that is not a full sha', ['main']],
+    ['a PR number that is not digits', [SHA, '1/../2']]
+  ])('refuses %s before it posts anything', (_, args) => {
+    const { status, posts } = run(routes(pr(1)), ...args)
+    expect(status).toBe(2)
+    expect(posts).toEqual([])
+  })
+})
+
+describe('gate.mjs without --status', () => {
+  it('refuses a second PR number', () => {
+    stub = makeGhStub({})
+    const { status, stderr } = spawnSync(
+      'node',
+      [join(ROOT, '.github/scripts/merge/gate.mjs'), REPO, '1', '2'],
+      { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: stub.path } }
+    )
+    expect(status).toBe(2)
+    expect(stderr).toContain('usage:')
+    expect(stub.calls()).toEqual([])
+  })
+})
+
+describe('gate.mjs status helpers', () => {
+  it('keeps open PRs at the commit and counts the event PR once', () => {
+    const open = [pr(1), pr(2, { head: { sha: OTHER } })]
+    const numbers = (extra: ReturnType<typeof pr> | null) =>
+      candidates(open, SHA, extra, REPO).map((p: Pr) => p.number)
+    expect(numbers(pr(1))).toEqual([1])
+    expect(numbers(pr(3))).toEqual([1, 3])
+    expect(numbers(pr(3, { state: 'closed' }))).toEqual([1])
+    expect(numbers(null)).toEqual([1])
+  })
+
+  it('counts forks unless a PR into main from this repository has the commit', () => {
+    const own = (number: number, ref: string) =>
+      pr(number, { head: { sha: SHA, repo: { full_name: REPO } }, base: { ref } })
+    const fork = pr(9, { base: { ref: 'main' } })
+    const numbers = (...open: ReturnType<typeof pr>[]) =>
+      candidates(open, SHA, null, REPO).map((p: Pr) => p.number)
+    expect(numbers(own(1, 'main'), own(2, 'topic'), fork)).toEqual([1, 2])
+    expect(numbers(own(2, 'topic'), fork)).toEqual([2, 9])
+    expect(numbers(fork, pr(8))).toEqual([9, 8])
+  })
+
+  it('never reads an empty set of verdicts as a pass', () => {
+    expect(gateStatus([]).state).toBe('pending')
+  })
+})
+
+describe('the workflows that post the merge-gate status', () => {
+  const workflow = (name: string) => readFileSync(join(ROOT, '.github', 'workflows', name), 'utf8')
+
+  it('judges only from the default branch, with no stored secret', () => {
+    const text = workflow('merge-gate-status.yml')
+    expect(text).toMatch(/^ {2}pull_request_target:/m)
+    expect(text).not.toMatch(/^ {2}pull_request(_review)?:/m)
+    expect(text.match(/uses: actions\/checkout/g)).toHaveLength(1)
+    expect(text).toContain('ref: ${{ github.event.repository.default_branch }}')
+    expect(text).not.toContain('secrets.')
+  })
+
+  it('judges the commit again when a PR on it closes', () => {
+    const trigger = /pull_request_target:\n {4}types: \[(.*)\]/.exec(
+      workflow('merge-gate-status.yml')
+    )
+    expect(trigger?.[1].split(', ')).toContain('closed')
+  })
+
+  it.skipIf(!HAS_JQ)(
+    'has the commit a push leaves judged again only when another open PR has it',
+    () => {
+      const left = workflow('merge-gate-status.yml').split(/^ {2}left:$/m)[1]
+      const script = left.split(/^ {8}run: \|$/m)[1].replace(/^ {10}/gm, '')
+      const push = (open: unknown[]) => {
+        stub?.cleanup()
+        stub = makeGhStub({ [`repos/${REPO}/pulls?state=open&per_page=100`]: open })
+        const result = spawnSync('bash', ['-c', script], {
+          encoding: 'utf8',
+          env: { ...process.env, PATH: stub.path, GITHUB_REPOSITORY: REPO, BEFORE: SHA, PR: '1' }
+        })
+        const asked = stub.calls().filter((call) => call.startsWith('workflow run'))
+        return { status: result.status, asked }
+      }
+      expect(push([pr(1), pr(2, { head: { sha: OTHER } })])).toEqual({ status: 0, asked: [] })
+      // The stub answers only `gh api`, so the dispatch itself fails here.
+      expect(push([pr(1), pr(3)]).asked).toEqual([
+        `workflow run merge-gate-status.yml --repo ${REPO} -f sha=${SHA}`
+      ])
+      expect(left).toContain("github.event.action == 'synchronize'")
+    }
+  )
+
+  it('names no job merge-gate, which would be a second required result', () => {
+    expect(workflow('merge-gate-status.yml')).not.toMatch(/^ {2}merge-gate:/m)
+  })
+
+  it('wakes on the review workflow by its name, which holds no permission', () => {
+    const signal = workflow('review-signal.yml')
+    const name = /^name: (.*)$/m.exec(signal)?.[1]
+    expect(workflow('merge-gate-status.yml')).toContain(`workflows: [${name}]`)
+    expect(signal).toMatch(/^permissions: \{\}$/m)
+  })
+
+  it('is started by the merge request, on the commit that was labelled', () => {
+    const text = workflow('merge-on-label.yml')
+    const block = text.split(/^ {2}request:$/m)[1].split(/^ {2}[a-z-]+:$/m)[0]
+    expect(block).toMatch(/gh workflow run merge-gate-status\.yml .*-f sha="\$SHA"/)
+  })
+
+  it('is started by both sign-off stamps, with the permission that needs', () => {
+    const text = workflow('merge-on-label.yml')
+    for (const job of ['stamp', 'stamp-override']) {
+      const block = text.split(new RegExp(`^ {2}${job}:$`, 'm'))[1].split(/^ {2}[a-z-]+:$/m)[0]
+      expect(block).toContain('actions: write')
+      const stamped = block.indexOf('context=merge/')
+      const started = block.indexOf('gh workflow run merge-gate-status.yml')
+      expect(stamped).toBeGreaterThan(-1)
+      expect(started).toBeGreaterThan(stamped)
+    }
+  })
+})

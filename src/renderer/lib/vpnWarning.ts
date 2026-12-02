@@ -45,13 +45,23 @@ export class ContactStoppedError extends Error {
 let queue: Promise<unknown> = Promise.resolve()
 
 async function ask(target: VpnWarningTarget, occasion: VpnWarningOccasion): Promise<boolean> {
-  const { caseId, warn, canMute } = await birdbrain.egress.checkVpnWarning(target, occasion)
+  const { caseId, warn, canMute, network } = await birdbrain.egress.checkVpnWarning(
+    target,
+    occasion
+  )
   if (!warn) return true
   const outcome = await new Promise<VpnWarningOutcome>((settle) => {
     useVpnWarningStore.setState({ open: true, request: { occasion, canMute }, settle })
   })
   if (outcome !== 'continue' && outcome !== 'mute-network') return false
-  await birdbrain.egress.answerVpnWarning({ caseId, occasion, choice: outcome })
+  // A later check for the same Case can replace the network main holds, so a mute names the one
+  // this warning was raised on.
+  await birdbrain.egress.answerVpnWarning({
+    caseId,
+    occasion,
+    choice: outcome,
+    ...(outcome === 'mute-network' ? { network } : {})
+  })
   return true
 }
 

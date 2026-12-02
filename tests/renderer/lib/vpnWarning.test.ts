@@ -59,6 +59,32 @@ describe('confirmContact', () => {
     }
   )
 
+  it('names the network the warning was raised on when muting, and not when continuing', async () => {
+    checkVpnWarning.mockResolvedValue({
+      caseId: 'case-a',
+      warn: true,
+      canMute: true,
+      network: 'network-1'
+    })
+    const muted = confirmContact({ caseId: 'case-a' }, 'site')
+    await answer('mute-network')
+    expect(await muted).toBe(true)
+    expect(answerVpnWarning).toHaveBeenLastCalledWith({
+      caseId: 'case-a',
+      occasion: 'site',
+      choice: 'mute-network',
+      network: 'network-1'
+    })
+    const continued = confirmContact({ caseId: 'case-a' }, 'site')
+    await answer('continue')
+    expect(await continued).toBe(true)
+    expect(answerVpnWarning).toHaveBeenLastCalledWith({
+      caseId: 'case-a',
+      occasion: 'site',
+      choice: 'continue'
+    })
+  })
+
   it.each(['set-up-proxy', 'dismiss'] as const)(
     'stops on %s and leaves the Case unwarned',
     async (outcome) => {

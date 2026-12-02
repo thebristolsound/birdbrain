@@ -413,7 +413,8 @@ design avoids.
    note that you cleared it and carry on. The 4-hour basis is section 1's, unchanged.
 1. Post the claim comment on the linked issue via the write path (locally
    `agh issue comment <n> --body-file <file>`), first line exactly `Cycle claim: PR #<pr>`, then which of
-   the two actions you are claiming. **The comment is the claim** (ADR-0006): its server-assigned
+   the two actions you are claiming, then the run line ("Name this run", after this list).
+   **The comment is the claim** (ADR-0006): its server-assigned
    `created_at` is the claim's timestamp and its comment `id` the final tie-break. That first line
    is what separates it from a section 3 dispatch claim, which can sit on the same issue and means
    something else.
@@ -426,6 +427,14 @@ design avoids.
    after them, the earliest `created_at` wins; a same-second tie breaks to the lower comment `id`.
    If you lost, post a one-line withdrawal and move to the next PR without spawning anything.
 
+**Name this run in every claim and every pending you post.** Cycles on two hosts can overlap and
+all write as the machine account, so a write's account and time do not say whose it is. When
+`DISPATCH_RUN_ID` is set, a cycle claim and a section 3 dispatch claim each carry the line
+`<!-- dispatch run: <id> -->`, with that id, and section 4's `pending` command adds the id itself.
+The cleanup step that follows a scheduled cycle undoes only writes that name its run, so a write
+without the id stays until a peer ages it out. When the variable is unset, you were started by
+hand and no cleanup follows: leave the line out.
+
 **Release at end of cycle**, before you write the section 5 report: post a one-line comment on the
 same issue whose first line is `Cycle release: PR #<pr>`. Release on every exit path that took a
 claim, including the give-up path and a pre-pass ending `request changes`. An unreleased claim
@@ -434,8 +443,8 @@ costs a peer four hours.
 **A seeded `agent/pre-pass` pending is never a claim.** `pre-pass-gate.yml` posts one on every
 agent PR at open, so its presence says only that the workflow ran. Neither is the `pending` a
 dispatcher posts before spawning the reviewer, even though the creator differs: every dispatcher
-writes as the same machine account (ADR-0027), so no session can tell its own status from a
-peer's. Read the claim comment. It is the only claim.
+writes as the same machine account (ADR-0027), and a status of one started by hand names no run,
+so no session can tell every status from a peer's. Read the claim comment. It is the only claim.
 
 ### Park a PR for the maintainer
 
@@ -501,8 +510,8 @@ not in the set this section iterates, and they merge by human hand. If you find 
    ("Session rules"): each required check must be in `passed` or `skipped` and in neither
    `failing` nor `pending`. A check that never reported is not a green either. `merge-gate`
    is the one required check the script leaves out (section 4, "Wait for CI first"): it is
-   green once condition 2 holds, and `merge.sh` re-runs it when the verdict came after its
-   last run.
+   green once condition 2 holds, and `merge.sh` has it judged again when the verdict came after
+   its last run.
 2. **`agent/pre-pass` reports `success`.** The context must exist on *this* head sha, from a
    creator "Session rules" counts. A verdict posted against an earlier sha says nothing about
    the current one; section 4's pin-the-sha rule is the same rule.
@@ -534,8 +543,8 @@ sha you reviewed, and reads back the merge commit, branch deletion and issue clo
 ```
 
 The script reads both variables from its environment, and the env file exports neither, so pass
-them on that one command as shown. `--wait 8` waits for the `merge-gate` runs the script re-runs,
-inside the Bash tool's ten-minute cap; without it the script reads the result from before the
+them on that one command as shown. `--wait 8` waits for the `merge-gate` runs the script
+re-runs or the status it asks for, inside the Bash tool's ten-minute cap; without it the script reads the result from before the
 verdict and refuses.
 
 It re-checks conditions 3 and 4 mechanically and refuses an evidence-affecting PR under `agh`;
@@ -653,8 +662,9 @@ gh api --paginate "repos/thebristolsound/birdbrain/issues/<n>/timeline?per_page=
    eligible issue.
    Older → note it as stale and continue.
 1. Post a claim comment on the chosen issue via the write path (locally
-   `agh issue comment <n> --body-file <file>`) — e.g. "Dispatch slot claimed for this issue; a cycle
-   is starting." **The comment is the claim** (ADR-0006): its server-assigned `created_at` is
+   `agh issue comment <n> --body-file <file>`), first line exactly
+   `Dispatch slot claimed for this issue; a cycle is starting.`, then the run line (section 2,
+   "Name this run"). **The comment is the claim** (ADR-0006): its server-assigned `created_at` is
    the claim's timestamp and its comment `id` the final tie-break.
 2. Apply the `agent-wip` label via the write path. The label is the claim's discoverable
    index, not the claim itself.
@@ -807,7 +817,7 @@ Post `pending` **before** you spawn the reviewer, and the verdict **after**:
 ```shell
 agh api "repos/thebristolsound/birdbrain/statuses/<head-sha>" \
   -f state=pending -f context='agent/pre-pass' \
-  -f description='Reviewer pre-pass running.'
+  -f description="Reviewer pre-pass running.${DISPATCH_RUN_ID:+ Run $DISPATCH_RUN_ID.}"
 ```
 
 then one of, once the reviewer returns:
@@ -852,10 +862,10 @@ returns within the wait plus one read, under the Bash tool's ten-minute cap; exi
 checks are still pending, so run it again. Do not write your own poll loop. Once its `pending`
 list is empty, branch on its `failing` list, which counts only the checks "Session rules"
 counts. A check it lists as `ignored` neither holds the poll nor makes CI red; name it in the
-report. `merge-gate` lands there (ADR-0041): its rule reads the verdict this step precedes,
+report. The `merge-gate` job lands there (ADR-0041): its rule reads the verdict this step precedes,
 so it is red on every agent PR until the pre-pass posts `success`, and the script leaves it out
-for that reason. So does `probe` (`test-reliability.yml`), which is advisory: the test pass
-below runs the probe itself when that job did not succeed. A non-zero exit is not a green: do
+for that reason. The `merge-gate` status, pending until then, is in no list. `probe`
+(`test-reliability.yml`) lands under `ignored` too and is advisory: the test pass below runs the probe itself when that job did not succeed. A non-zero exit is not a green: do
 not run the pre-pass, and report the exit.
 
 - **CI red** → do **not** run the pre-pass. Hand the failure straight to

@@ -465,6 +465,7 @@ export function DataExplorer() {
     rows,
     indicatorCategories: indicatorCategoryNames,
     context,
+    query,
     captureIds,
     onOpenCapture: openCapture,
     onVerify: verifyIds,

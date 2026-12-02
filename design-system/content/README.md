@@ -57,7 +57,7 @@ The interface is zinc neutrals plus one indigo accent, flat, bordered rather tha
 
 ## Motion
 
-- Springs from `src/renderer/lib/motion/springs.ts`: `snappy` 400 / 30 (fade-up, scale-in, popovers, list items, collapse), `gentle` 200 / 24 (modals, slide panels), `microTap` 600 / 28 (button `whileTap` scale 0.97), `hover` 350 / 32 (card lift of 2px when `interactive`). Overlays fade in 0.2s; staggered lists step 40ms, capped at 20 children.
+- Springs from `src/renderer/lib/motion/springs.ts`: `snappy` 400 / 30 (fade-up, scale-in, popovers, list items, collapse), `gentle` 200 / 24 (modals, slide panels), `microTap` 600 / 28 (button `whileTap` scale 0.97), `hover` 350 / 32 (card lift of 2px when `interactive`). Overlays fade in 0.2s; staggered lists step 40ms.
 - Modals enter from opacity 0, scale 0.96, y 12; popovers from scale 0.97, y -4.
 - Theme swaps cross-fade colour only (0.2s, `cubic-bezier(0.16, 0.84, 0.32, 1)`); layout never animates. Screen entrances rise 6px over 200ms with the same curve, staggered 25ms.
 - `html.reduce-motion` and `prefers-reduced-motion` zero every transition and animation; the rail-button press scale is dropped too.

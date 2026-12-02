@@ -3,14 +3,10 @@ import { IPC_CHANNELS } from '@shared/ipc'
 import { MAX_BATCH_CAPTURE_IDS } from '@shared/constants'
 import { safeFilename } from '@shared/safeFilename'
 import { MENTION_TARGET_TYPES } from '@shared/noteDoc'
-import { validateIgnorePattern } from '@shared/urlPatterns'
 import { regexPatternError } from '@shared/selectorPattern'
 import { captureLinkBlockReason } from '@shared/localAddress'
 import { confirmedBatchRefusal, WAYBACK_LINK_BATCH_CAP } from '@shared/waybackLinkBatch'
 import type {
-  CreateCaseParams,
-  UpdateCaseParams,
-  SetAutoCapturePolicyParams,
   CreateTagParams,
   UpdateTagParams,
   CaptureTagParams,
@@ -37,8 +33,6 @@ import type {
   OrphanReport,
   SaveAnnotationsParams,
   UpsertAnnotationPinParams,
-  ExportResult,
-  ArchiveExportResult,
   RecaptureEnqueuePayload,
   RecaptureJobTarget,
   SelfTestResult,
@@ -55,7 +49,6 @@ import { restoreDatabase, type RestoreRejection } from '@main/services/db/dbRest
 import { existsSync, statSync } from 'fs'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
-import * as activityRepo from '@main/services/db/activityRepo'
 import * as caseRepo from '@main/services/db/caseRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as exhibitRepo from '@main/services/db/exhibitRepo'
@@ -73,10 +66,7 @@ import { applyTagToNote, NoteNotFoundError } from '@main/services/noteTags'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
 import { readMhtmlParts } from '@main/services/mhtmlParts'
-import { ensureCaseFields, rebuildAllFields } from '@main/services/search/fieldIndex'
-import * as searchFieldRepo from '@main/services/db/searchFieldRepo'
-import { checkFieldHit } from '@main/services/investigation/claimCheck'
-import * as unreviewedRepo from '@main/services/db/unreviewedRepo'
+import { rebuildAllFields } from '@main/services/search/fieldIndex'
 import { renderCapturePdf } from '@main/services/pdfExport'
 import { getThumbnail } from '@main/services/thumbnails'
 import { getCaseInventory, getManifestSnapshot, verifyExhibit } from '@main/services/exhibits'
@@ -87,13 +77,6 @@ import type { SharingService } from '@main/services/sharing/sharingService'
 import { registerFakeInvestigationHandlers } from '@main/services/investigation/fakeEngine'
 import { commitStagedFiles, discardStagedFiles, uploadToStaging } from '@main/services/staging'
 import * as settings from '@main/services/settings'
-import { generateReport, getExportPreflight } from '@main/services/export'
-import {
-  exportCaseArchive,
-  inspectCaseArchive,
-  importCaseArchive
-} from '@main/services/caseArchive'
-import { deleteDemoCase } from '@main/services/demoCase'
 import { getExtensionPath, extensionPathExists } from '@main/services/extensionPath'
 import { lookupSnapshots, isPersistableSnapshot } from '@main/services/waybackMachine'
 import {
@@ -129,6 +112,8 @@ import {
 } from '@main/services/launchedBrowser/service'
 import { handle, IpcFailure, sendEvent } from '@main/ipcWrap'
 import { registerHandlers } from '@main/ipc/handlers'
+import { caseHandlers } from '@main/ipc/caseHandlers'
+import { exportHandlers } from '@main/ipc/exportHandlers'
 import { createRevealFiles } from '@main/ipc/revealFiles'
 import { diagnosticsService } from '@main/services/diagnostics'
 import { scanUnreconciledDeletions } from '@main/services/deletionReconciliation'
@@ -141,8 +126,6 @@ import type { LogContext, LogValue } from '@main/services/logSafe'
 import type {
   BirdbrainSettings,
   Capture,
-  ExportOptions,
-  ArchiveInspectReport,
   LaunchedBrowserLeftover,
   LaunchedBrowserOption
 } from '@shared/types'
@@ -318,145 +301,7 @@ export function registerIpcHandlers(deps: {
   const vpnWarning = deps.vpnWarning ?? createVpnWarningService()
   const revealFiles = createRevealFiles(shell)
   // Cases
-  handle(IPC_CHANNELS.CASES_LIST, () => caseRepo.listCases())
-  handle(IPC_CHANNELS.CASES_GET, (_, id: string) => caseRepo.getCase(id))
-  handle(IPC_CHANNELS.CASES_CREATE, (_, params: CreateCaseParams) => caseRepo.createCase(params))
-  handle(IPC_CHANNELS.CASES_UPDATE, (_, params: UpdateCaseParams) => caseRepo.updateCase(params))
-  handle(IPC_CHANNELS.CASES_DELETE, (_, id: string) => {
-    const deleted = caseRepo.deleteCase(id)
-    // Clears the session for the same reason the demo delete below does.
-    if (deleted && sessionService.snapshot().activeCaseId === id) {
-      sessionService.deactivateCase()
-    }
-    return deleted
-  })
-  handle(IPC_CHANNELS.CASES_DELETE_DEMO, (_, id: string) => {
-    const deleted = deleteDemoCase(id)
-    // The tour's delete ending always removes the case the operator is looking
-    // at, and CaseWorkspace activated it on the way in. Left alone, the session
-    // would stay active naming a row that no longer exists: recording would
-    // still read as on, and each automatic capture into it would fail on the
-    // captures.case_id foreign key.
-    if (deleted && sessionService.snapshot().activeCaseId === id) {
-      sessionService.deactivateCase()
-    }
-    return deleted
-  })
-  handle(IPC_CHANNELS.CASES_RECENT_ACTIVITY, (_, limit?: number) =>
-    activityRepo.listRecentActivity(limit)
-  )
-  handle(IPC_CHANNELS.CASES_GET_AUTO_CAPTURE_POLICY, (_, caseId: string) =>
-    caseRepo.getAutoCapturePolicy(caseId)
-  )
-  handle(IPC_CHANNELS.CASES_SET_AUTO_CAPTURE_POLICY, (_, params: SetAutoCapturePolicyParams) => {
-    const { caseId, exclusions, mode } = params
-    // Refused at the write seam, naming the pattern. matchIgnoredUrl skips a
-    // pattern that throws, so storing an uncompilable one would leave the
-    // operator looking at an exclusion chip that excludes nothing — an absence
-    // of enforcement they had every reason to believe was in place (#400).
-    for (const pattern of exclusions) {
-      const result = validateIgnorePattern(pattern)
-      if (!result.ok) {
-        throw new IpcFailure(`Invalid exclusion pattern "${pattern}": ${result.reason}`)
-      }
-    }
-    const saved = caseRepo.setAutoCapturePolicy(caseId, { exclusions, mode })
-    if (!saved) throw new IpcFailure('Case not found')
-    return saved
-  })
-
-  // The Case workspace calls this when it opens, so a Case's Captures get search
-  // field records without a change to the session service.
-  handle(IPC_CHANNELS.CASES_ENSURE_SEARCH_FIELDS, (_, caseId: string) => ensureCaseFields(caseId))
-
-  handle(IPC_CHANNELS.CASES_SEARCH_FIELDS, (_, caseId: string, query: string) => {
-    try {
-      return searchFieldRepo.searchCaseFields(caseId, query)
-    } catch (err) {
-      // See NOTES_SEARCH: a failed search must not look like an empty one.
-      logger.error('ipc', 'searchFields.search_failed', { caseId: ident(caseId) }, err)
-      throw new IpcFailure('Search could not run', 'SEARCH_FAILED')
-    }
-  })
-
-  // The exact check (docs/plans/2026-10-09-case-retrieval-first-slice.md, D7). An error
-  // is not an outcome, so it is reported as a failure, never as `cannot-check`.
-  handle(IPC_CHANNELS.CASES_CHECK_FIELD_HIT, async (_, fieldId: number) => {
-    try {
-      return await checkFieldHit(fieldId)
-    } catch (err) {
-      logger.error('ipc', 'searchFields.check_failed', undefined, err)
-      throw new IpcFailure('The check could not run', 'CHECK_FAILED')
-    }
-  })
-
-  // The unreviewed view (the same plan, D8). A limit the view should never send is refused
-  // before the read; a read that throws must not look like a Case with nothing to list.
-  handle(IPC_CHANNELS.CASES_LIST_UNREVIEWED, (_, caseId: string, rareLimit: number) => {
-    if (!Number.isInteger(rareLimit) || rareLimit < 1) {
-      throw new IpcFailure('The limit must be a whole number of at least 1', 'INVALID_LIMIT')
-    }
-    try {
-      return unreviewedRepo.listUnreviewedCaptures(caseId, rareLimit)
-    } catch (err) {
-      logger.error('ipc', 'searchFields.unreviewed_failed', { caseId: ident(caseId) }, err)
-      throw new IpcFailure('The unreviewed captures could not be listed', 'UNREVIEWED_FAILED')
-    }
-  })
-
-  handle(
-    IPC_CHANNELS.CASES_EXPORT_ARCHIVE,
-    async (event, caseId: string): Promise<ArchiveExportResult> => {
-      const caseData = caseRepo.getCase(caseId)
-      if (!caseData) throw new IpcFailure('Case not found', 'NOT_FOUND')
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        defaultPath: `${safeFilename(caseData.name, 'case')}.birdbrain`,
-        filters: [{ name: 'Birdbrain Case Archive', extensions: ['birdbrain'] }]
-      })
-      if (canceled || !filePath) return { canceled: true }
-      await exportCaseArchive(caseId, filePath, (step, percent) =>
-        sendEvent(event.sender, IPC_CHANNELS.ARCHIVE_PROGRESS, {
-          caseId,
-          step,
-          percent
-        })
-      )
-      // Permit reveal for this freshly-written archive only (same invariant as export:generate).
-      revealFiles.remember(filePath)
-      return { canceled: false, filePath }
-    }
-  )
-
-  handle(IPC_CHANNELS.CASES_INSPECT_ARCHIVE, async (): Promise<ArchiveInspectReport | null> => {
-    const { canceled, filePaths } = await dialog.showOpenDialog({
-      title: 'Import Case Archive',
-      filters: [{ name: 'Birdbrain Case Archive', extensions: ['birdbrain'] }],
-      properties: ['openFile']
-    })
-    if (canceled || filePaths.length === 0) return null
-    return inspectCaseArchive(filePaths[0])
-  })
-
-  handle(
-    IPC_CHANNELS.CASES_IMPORT_ARCHIVE,
-    async (event, archivePath: string, overrideTamper: boolean): Promise<{ newCaseId: string }> => {
-      const { newCaseId } = await importCaseArchive(
-        archivePath,
-        { overrideTamper },
-        (step, percent) =>
-          sendEvent(event.sender, IPC_CHANNELS.ARCHIVE_PROGRESS, {
-            step,
-            percent
-          })
-      )
-      // Search field records never travel in a Case Archive (ADR-0044), so the
-      // import builds them, without holding the import open until it finishes.
-      ensureCaseFields(newCaseId).catch((err: unknown) =>
-        logger.error('ipc', 'searchFields.ensure_failed', { caseId: ident(newCaseId) }, err)
-      )
-      return { newCaseId }
-    }
-  )
+  registerHandlers(caseHandlers({ dialog, sessionService, remember: revealFiles.remember }))
 
   // Session. The extension drives sessions over HTTP; these are the renderer's
   // equivalent, backed by the same service instance.
@@ -1442,47 +1287,7 @@ export function registerIpcHandlers(deps: {
   })
 
   // Export
-  handle(IPC_CHANNELS.EXPORT_PREFLIGHT, (_, caseId: string, captureIds?: string[]) =>
-    getExportPreflight(caseId, captureIds)
-  )
-
-  handle(
-    IPC_CHANNELS.EXPORT_GENERATE,
-    async (event, caseId: string, options: ExportOptions): Promise<ExportResult> => {
-      const isZip = options.format === 'zip'
-      // The save dialog is the last text the operator reads before the file
-      // lands on disk, so it names the class (#399).
-      const isWorkingCopy = options.exportClass === 'working-copy'
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        defaultPath:
-          options.outputPath ||
-          (isZip ? (isWorkingCopy ? 'working-copy.zip' : 'evidence.zip') : 'report.html'),
-        filters: isZip
-          ? [
-              {
-                name: isWorkingCopy ? 'Working Copy (non-evidentiary)' : 'Evidence Package',
-                extensions: ['zip']
-              }
-            ]
-          : [{ name: 'HTML', extensions: ['html'] }]
-      })
-      if (canceled || !filePath) return { canceled: true }
-      await generateReport(
-        caseId,
-        { ...options, outputPath: filePath },
-        captureLifecycle,
-        (step, percent) =>
-          sendEvent(event.sender, IPC_CHANNELS.EXPORT_PROGRESS, {
-            caseId,
-            step,
-            percent
-          })
-      )
-      // Permit reveal/open for this freshly-written export only.
-      revealFiles.remember(filePath)
-      return { canceled: false, filePath }
-    }
-  )
+  registerHandlers(exportHandlers({ dialog, captureLifecycle, remember: revealFiles.remember }))
 
   // Shell — reveal/open a file the main process just wrote (export completion).
   registerHandlers(revealFiles.handlers)

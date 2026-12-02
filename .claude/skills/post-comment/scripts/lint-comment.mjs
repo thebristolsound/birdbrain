@@ -16,6 +16,10 @@ const FRICTION_SOURCES = ['dispatcher', 'implementer', 'reviewer', 'pr-review']
 const FRICTION_KINDS = ['friction', 're-derived', 'confusing']
 const FRICTION_HEADER = '| # | from | kind | anchor | cost | fix |'
 const BOT_TRIGGER = /^@codex (review|security review)$/
+// The first lines cleanup.sh reads as a claim, and the line by which a claim names its run.
+// DISPATCH_CLAIM_TEXT and claim_mark in .github/scripts/dispatch/lib.sh are the same texts.
+const CLAIM = /^(Cycle claim: PR #\d+|Dispatch slot claimed for this issue; a cycle is starting\.)$/
+const claimMark = (runId) => `<!-- dispatch run: ${runId} -->`
 // The leading note an agent adds when posting as the maintainer (global agent instructions).
 // The second form is the current one; the first predates it and still passes.
 const DISCLOSURE = [
@@ -108,6 +112,18 @@ const KINDS = [
     check: frictionFindings
   }
 ]
+
+// A headless cycle's claim names its run, so the cleanup after that cycle undoes no other run's
+// claim. An interactive session's claim names none, and no cleanup touches it.
+function claimFindings(lines, top, findings) {
+  if (process.env.BIRDBRAIN_DISPATCH !== '1') return
+  const runId = process.env.DISPATCH_RUN_ID
+  if (!runId) {
+    findings.push('DISPATCH_RUN_ID is not set, so this claim cannot name its run; stop and report it')
+  } else if (!lines.some((l, i) => top[i] && l.trim() === claimMark(runId))) {
+    findings.push(`a claim names its run; add this line of its own, outside any <details> block: ${claimMark(runId)}`)
+  }
+}
 
 // One numbered plain sentence per note on top, and one table row per note in the block.
 function frictionFindings(lines, top, blocks, findings) {
@@ -218,6 +234,7 @@ export function lintComment(raw) {
     findings.push(`a ${kind.name} carries its detail in a <details> block below the top layer`)
   }
   if (kind && kind.check) kind.check(all, top, blocks, findings)
+  if (CLAIM.test(first)) claimFindings(all, top, findings)
 
   const exempt = (i) => i === 0 && Boolean(kind && kind.machineFirst)
   const plain = plainLanguageFindings(all, top, exempt)

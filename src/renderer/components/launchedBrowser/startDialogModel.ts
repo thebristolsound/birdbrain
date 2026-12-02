@@ -1,4 +1,9 @@
-import type { KnownEgress, LaunchedBrowserStatus, LaunchedBrowserStep } from '@shared/types'
+import type {
+  BrowserConnection,
+  KnownEgress,
+  LaunchedBrowserStatus,
+  LaunchedBrowserStep
+} from '@shared/types'
 import { refusalCode } from '@shared/ipc'
 
 // What the start dialog (S2) says about a launch: the refusals drawn as states 1 to 4 (`1j`),
@@ -68,6 +73,46 @@ export function unavailableRefusal(
   return { title: 'Launch not available', detail: status.launchUnavailable }
 }
 
+// Port mode's control and warning, drawn as state 17 (`1t`), with the hint and warning the
+// maintainer gave on 2026-12-01 (ADR-0034's amendment of that date). The tooltip drops the
+// drawn clause "port mode changes which signal, not whether", which the feasibility assessment
+// cut: no source says another signal takes the place of `navigator.webdriver`.
+export const PORT_MODE_LABEL = 'Use a loopback port for this Capture Session'
+export const PORT_MODE_HINT = 'Use when a site refuses to sign you in over the default connection.'
+export const PORT_MODE_WARNING =
+  'Other programs on this computer, under any user account, could take over this browser and ' +
+  'read its cookies, including any account you sign in to.'
+export const PORT_MODE_TIP =
+  'Another process on this machine could connect to the port and take over the browser. The ' +
+  'panel header shows ‘Port mode’ for the whole Capture Session. Pages still can tell the ' +
+  'browser is driven by software.'
+
+export interface PortModeControl {
+  checked: boolean
+  // The launch joins a Capture Session whose connection is already set.
+  joined: boolean
+}
+
+// The connection of the running Capture Session, once a launch in it has opened a browser.
+export function sessionConnectionOf(
+  status: LaunchedBrowserStatus | undefined
+): BrowserConnection | undefined {
+  if (!status) return undefined
+  return status.state === 'none' ? status.sessionConnection : status.browser.connection
+}
+
+// Off by default. A launch that joins a running Capture Session shows the session's mode and
+// cannot change it; main refuses a launch that asks for another.
+export function portModeControl(
+  status: LaunchedBrowserStatus | undefined,
+  sessionActive: boolean,
+  chosen: boolean
+): PortModeControl {
+  const held = sessionActive ? sessionConnectionOf(status) : undefined
+  if (held !== undefined) return { checked: held === 'port', joined: true }
+  return { checked: chosen, joined: false }
+}
+
 export const UNREADABLE_EGRESS_REFUSAL: LaunchRefusal = {
   title: 'Birdbrain could not read the Egress setting',
   detail: 'Choose an Egress in Settings → Network.'
@@ -102,6 +147,10 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
       }
     case 'BROWSER_ALREADY_RUNNING':
       return { state: 4, title: BUSY_TITLES.open }
+    case 'BROWSER_PORT_NOT_OURS':
+      return { title: `Birdbrain closed ${label}`, detail: message }
+    case 'BROWSER_CONNECTION_MISMATCH':
+      return { title: 'The Capture Session uses another connection', detail: message }
     case 'EGRESS_WEBRTC_CANDIDATE':
     case 'EGRESS_WEBRTC_UNCHECKED':
     case 'EGRESS_BYPASS':

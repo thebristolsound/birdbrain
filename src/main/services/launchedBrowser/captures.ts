@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import type {
+  BrowserConnection,
   KnownEgress,
   LaunchedBrowserTab,
   LaunchedCaptureProgress,
@@ -75,7 +76,12 @@ export interface LaunchedCaptures {
   // The launcher's hook for each recorded session, composed with the Egress guard's.
   onRecordedSession: (session: CdpSession, target: TargetInfo, recorded: RecordedSession) => void
   // Once the launch has resolved: the browser's identity, its connection and its first tab.
-  attach: (client: CdpClient, identity: BrowserIdentity, firstTab: FirstTab) => void
+  attach: (
+    client: CdpClient,
+    identity: BrowserIdentity,
+    firstTab: FirstTab,
+    connection: BrowserConnection
+  ) => void
   // The panel's tab list, with each tab's flags.
   decorate: (tabs: readonly LaunchedBrowserTab[]) => LaunchedBrowserTab[]
   progress: () => LaunchedCaptureProgress | undefined
@@ -85,9 +91,17 @@ export interface LaunchedCaptures {
   dispose: () => void
 }
 
-const TRANSPORT =
-  'Birdbrain launched this browser and recorded it over the Chrome DevTools Protocol on ' +
-  '--remote-debugging-pipe.'
+// The `warcinfo` statement of the connection actually used. The pipe's is unchanged since the
+// first launched Capture, so existing known answers hold.
+const TRANSPORTS: Readonly<Record<BrowserConnection, string>> = {
+  pipe:
+    'Birdbrain launched this browser and recorded it over the Chrome DevTools Protocol on ' +
+    '--remote-debugging-pipe.',
+  port:
+    'Birdbrain launched this browser and recorded it over the Chrome DevTools Protocol on ' +
+    '--remote-debugging-port, a port on the loopback address that other programs on this ' +
+    'computer could also connect to.'
+}
 const HTTP_CACHE =
   "The browser's HTTP cache was disabled with Network.setCacheDisabled on every recorded target " +
   'for the whole Capture Session, so no response came from an earlier visit.'
@@ -128,6 +142,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
   const tabs = new Map<string, TabState>()
   let client: CdpClient | null = null
   let identity: BrowserIdentity | null = null
+  let connection: BrowserConnection | null = null
   let launchedEgress: KnownEgress | null = null
   let defaultContextId: string | undefined
   let firstTabSeen = false
@@ -202,7 +217,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     { scrollToLoad }: CaptureRequest
   ): Promise<LaunchedCaptureProgress> {
     const tab = tabs.get(targetId)
-    if (!tab || !client || !identity || !launchedEgress) {
+    if (!tab || !client || !identity || !connection || !launchedEgress) {
       return setProgress({ state: 'refused', targetId, message: 'That tab has closed.' })
     }
     if (running) {
@@ -249,7 +264,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
           userAgent,
           egress: launchedEgress.kind,
           warcinfo: {
-            transport: TRANSPORT,
+            transport: TRANSPORTS[connection],
             'http-cache': HTTP_CACHE,
             'request-bodies': REQUEST_BODIES,
             'browser-family': family,
@@ -272,7 +287,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
         textContent: artifacts.text,
         httpStatus: artifacts.httpStatus,
         userAgent,
-        browser: { product, version, family },
+        browser: { product, version, family, connection },
         ...(egress ? { egress } : {}),
         inventory: artifacts.inventory,
         ...(artifacts.scrollToLoad ? { scrollToLoad: artifacts.scrollToLoad } : {}),
@@ -336,9 +351,10 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     },
     onRecordedSession,
     // The default context comes from the first tab's session, before the launch resolves.
-    attach: (connected, browserIdentity) => {
+    attach: (connected, browserIdentity, _firstTab, browserConnection) => {
       client = connected
       identity = browserIdentity
+      connection = browserConnection
       unsubscribes.push(
         connected.on('Target.targetCrashed', ({ targetId }) =>
           tabs.get(targetId)?.recording?.crashed()

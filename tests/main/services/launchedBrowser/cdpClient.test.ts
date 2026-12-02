@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Readable, Writable } from 'stream'
 import {
+  connectCdpSocket,
   createCdpClient,
+  createCdpSocketClient,
   DEFAULT_COMMAND_TIMEOUT_MS,
-  type CdpClient
+  type CdpClient,
+  type CdpSocket
 } from '@main/services/launchedBrowser/cdpClient'
 import {
   LAUNCHED_BROWSER_COMMANDS,
@@ -103,6 +106,7 @@ describe('LAUNCHED_BROWSER_COMMANDS', () => {
       'Page.printToPDF',
       'Runtime.evaluate',
       'Runtime.runIfWaitingForDebugger',
+      'SystemInfo.getProcessInfo',
       'Target.getTargets',
       'Target.setAutoAttach',
       'Target.setDiscoverTargets'
@@ -428,5 +432,199 @@ describe('createCdpClient', () => {
     })
     expect(pipe.toBrowser.destroyed).toBe(true)
     expect(pipe.fromBrowser.destroyed).toBe(true)
+  })
+})
+
+type SocketEvent = 'open' | 'message' | 'close' | 'error'
+type SocketListener = (event: { data?: unknown; message?: unknown }) => void
+
+// A WebSocket to the browser's endpoint in port mode: the client sends one message per text
+// frame, and the test plays the browser's side.
+function fakeSocket(readyState = 1) {
+  const listeners = new Map<SocketEvent, SocketListener[]>()
+  const frames: string[] = []
+  const socket = {
+    readyState,
+    closed: 0,
+    send: (data: string) => {
+      frames.push(data)
+    },
+    close: () => {
+      socket.closed += 1
+    },
+    addEventListener: (type: SocketEvent, listener: SocketListener) => {
+      listeners.set(type, [...(listeners.get(type) ?? []), listener])
+    }
+  }
+  const emit = (type: SocketEvent, event: { data?: unknown; message?: unknown } = {}): void => {
+    for (const listener of listeners.get(type) ?? []) listener(event)
+  }
+  const sent = (): SentMessage[] => frames.map((text) => JSON.parse(text) as SentMessage)
+  return { socket, frames, sent, emit }
+}
+
+describe('createCdpSocketClient', () => {
+  it('sends each command as one text frame with no NUL, and resolves the matching reply', async () => {
+    const { socket, frames, emit } = fakeSocket()
+    const client = createCdpSocketClient(socket satisfies CdpSocket)
+    const version = client.send('Browser.getVersion', {})
+    const world = client.session('S1').send('Page.createIsolatedWorld', { frameId: 'T1' })
+    expect(frames).toEqual([
+      '{"id":1,"method":"Browser.getVersion","params":{}}',
+      '{"id":2,"method":"Page.createIsolatedWorld","params":{"frameId":"T1"},"sessionId":"S1"}'
+    ])
+    emit('message', {
+      data: JSON.stringify({ id: 2, sessionId: 'S1', result: { executionContextId: 3 } })
+    })
+    emit('message', { data: JSON.stringify({ id: 1, result: VERSION }) })
+    await expect(version).resolves.toEqual(VERSION)
+    await expect(world).resolves.toEqual({ executionContextId: 3 })
+  })
+
+  it('sends SystemInfo.getProcessInfo, which port mode reads before any setup', async () => {
+    const { socket, sent, emit } = fakeSocket()
+    const client = createCdpSocketClient(socket)
+    const info = client.send('SystemInfo.getProcessInfo', {})
+    expect(sent()).toEqual([{ id: 1, method: 'SystemInfo.getProcessInfo', params: {} }])
+    const processInfo = [{ type: 'browser', id: 4242, cpuTime: 0.1 }]
+    emit('message', { data: JSON.stringify({ id: 1, result: { processInfo } }) })
+    await expect(info).resolves.toEqual({ processInfo })
+  })
+
+  it.each(NEVER_SENT)('throws on %s over the port too, sending nothing', (method) => {
+    const { socket, frames } = fakeSocket()
+    const client = createCdpSocketClient(socket)
+    expect(() => client.send(method as CdpMethod, {} as never)).toThrow(
+      expect.objectContaining({ code: 'CDP_NOT_LISTED' })
+    )
+    expect(frames).toEqual([])
+    expect(client.commandLog()).toEqual([])
+  })
+
+  it('refuses Network.enable with durable messages over the port too', () => {
+    const { socket, frames } = fakeSocket()
+    const client = createCdpSocketClient(socket)
+    expect(() =>
+      client.session('S1').send('Network.enable', { enableDurableMessages: true } as never)
+    ).toThrow(expect.objectContaining({ code: 'CDP_PARAM_REFUSED' }))
+    expect(frames).toEqual([])
+  })
+
+  it('delivers browser and session events the way the pipe does', () => {
+    const { socket, emit } = fakeSocket()
+    const client = createCdpSocketClient(socket)
+    const browserEvents: unknown[] = []
+    const sessionEvents: unknown[] = []
+    client.on('Target.targetDestroyed', (params) => browserEvents.push(params))
+    client.session('S1').on('Target.targetDestroyed', (params) => sessionEvents.push(params))
+    emit('message', {
+      data: JSON.stringify({ method: 'Target.targetDestroyed', params: { targetId: 'A' } })
+    })
+    emit('message', {
+      data: JSON.stringify({
+        method: 'Target.targetDestroyed',
+        params: { targetId: 'B' },
+        sessionId: 'S1'
+      })
+    })
+    expect(browserEvents).toEqual([{ targetId: 'A' }])
+    expect(sessionEvents).toEqual([{ targetId: 'B' }])
+  })
+
+  it('fails what is pending and closes the socket when the browser closes it', async () => {
+    const { socket, emit } = fakeSocket()
+    const client = createCdpSocketClient(socket)
+    const version = rejecting(client.send('Browser.getVersion', {}))
+    emit('close')
+    await expect(version).rejects.toMatchObject({
+      code: 'CDP_DISCONNECTED',
+      message: 'Browser.getVersion was not answered: the browser closed its debugging connection'
+    })
+    await expect(client.disconnected).resolves.toMatchObject({ code: 'CDP_DISCONNECTED' })
+    expect(socket.closed).toBe(1)
+  })
+
+  it.each([
+    ['a binary frame', { data: new ArrayBuffer(4) }],
+    ['text that is not JSON', { data: '{"id":' }],
+    ['JSON that is not an object', { data: '7' }]
+  ])('disconnects on %s, which it cannot read', async (_name, event) => {
+    const { socket, emit } = fakeSocket()
+    const client = createCdpSocketClient(socket)
+    const version = rejecting(client.send('Browser.getVersion', {}))
+    emit('message', event)
+    await expect(version).rejects.toMatchObject({ code: 'CDP_DISCONNECTED' })
+    await expect(client.disconnected).resolves.toMatchObject({
+      message: expect.stringContaining('could not read')
+    })
+  })
+
+  it('disconnects at once when handed a socket that is not open', async () => {
+    const { socket } = fakeSocket(3)
+    const client = createCdpSocketClient(socket)
+    await expect(client.disconnected).resolves.toMatchObject({
+      message: 'The debugging connection is not open'
+    })
+  })
+
+  it('closes the socket from its own side, once', async () => {
+    const { socket } = fakeSocket()
+    const client = createCdpSocketClient(socket)
+    client.close()
+    client.close()
+    await expect(client.disconnected).resolves.toMatchObject({
+      message: 'Birdbrain closed the debugging connection'
+    })
+    expect(socket.closed).toBe(1)
+  })
+})
+
+describe('connectCdpSocket', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('opens the socket at the URL and resolves with a client once it is open', async () => {
+    const fake = fakeSocket(0)
+    const urls: string[] = []
+    const connecting = connectCdpSocket('ws://127.0.0.1:9333/devtools/browser/abc', {
+      createSocket: (url) => {
+        urls.push(url)
+        return fake.socket
+      }
+    })
+    fake.socket.readyState = 1
+    fake.emit('open')
+    const client = await connecting
+    expect(urls).toEqual(['ws://127.0.0.1:9333/devtools/browser/abc'])
+    void client.send('Browser.getVersion', {})
+    expect(fake.sent()).toEqual([{ id: 1, method: 'Browser.getVersion', params: {} }])
+  })
+
+  it('rejects when the socket closes or fails before it opens', async () => {
+    const closing = fakeSocket(0)
+    const closed = connectCdpSocket('ws://127.0.0.1:1/x', { createSocket: () => closing.socket })
+    closing.emit('close')
+    await expect(closed).rejects.toMatchObject({ code: 'CDP_DISCONNECTED' })
+
+    const failing = fakeSocket(0)
+    const failed = connectCdpSocket('ws://127.0.0.1:1/x', { createSocket: () => failing.socket })
+    failing.emit('error', { message: 'ECONNREFUSED' })
+    await expect(failed).rejects.toMatchObject({
+      code: 'CDP_DISCONNECTED',
+      message: expect.stringContaining('ECONNREFUSED')
+    })
+    expect(failing.socket.closed).toBe(1)
+  })
+
+  it('rejects with CDP_TIMEOUT and closes the socket when it does not open in time', async () => {
+    vi.useFakeTimers()
+    const fake = fakeSocket(0)
+    const connecting = rejecting(
+      connectCdpSocket('ws://127.0.0.1:1/x', { timeoutMs: 500, createSocket: () => fake.socket })
+    )
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(connecting).rejects.toMatchObject({ code: 'CDP_TIMEOUT' })
+    expect(fake.socket.closed).toBe(1)
   })
 })

@@ -1,5 +1,9 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
-import type { LaunchedBrowserOption, LaunchedBrowserStatus } from '@shared/types'
+import type {
+  LaunchedBrowserLaunchOptions,
+  LaunchedBrowserOption,
+  LaunchedBrowserStatus
+} from '@shared/types'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
@@ -60,8 +64,11 @@ export function chooseBrowserExecutable(): Promise<LaunchedBrowserOption | null>
 
 // Resolves once the browser is open and its Capture Session runs. A refusal rejects with an
 // Error that keeps main's code, for the start dialog's cards.
-export function launchBrowser(executablePath: string): Promise<LaunchedBrowserStatus> {
-  return birdbrain.launchedBrowser.launch(executablePath)
+export function launchBrowser(
+  executablePath: string,
+  options: LaunchedBrowserLaunchOptions
+): Promise<LaunchedBrowserStatus> {
+  return birdbrain.launchedBrowser.launch(executablePath, options)
 }
 
 // The launch then fails as BROWSER_LAUNCH_CANCELLED.

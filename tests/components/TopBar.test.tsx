@@ -158,6 +158,7 @@ describe('Launch browser', () => {
     label: 'Google Chrome',
     caseId: 'case1',
     version: '149.0.7827.55',
+    connection: 'pipe' as const,
     extensionWarnings: [],
     sessionStartedAt: null,
     tabs: []
@@ -372,6 +373,7 @@ describe('the Capture Session button', () => {
       label: 'Google Chrome',
       caseId: 'case1',
       version: '149.0.7827.55',
+      connection: 'pipe',
       extensionWarnings: [],
       sessionStartedAt: null,
       tabs: [{ targetId: 't1', title: 'Harbor notices', url: 'https://ferry.test/' }]

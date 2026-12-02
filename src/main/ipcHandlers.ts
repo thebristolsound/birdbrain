@@ -123,11 +123,13 @@ import { takeUncleanSession } from '@main/services/sessionLog'
 import { buildBugReport, bugReportFilename } from '@main/services/bugReport'
 import { ValidatedError, context, errorName, ident, isLogCode } from '@main/services/logSafe'
 import type { LogContext, LogValue } from '@main/services/logSafe'
-import type {
-  BirdbrainSettings,
-  Capture,
-  LaunchedBrowserLeftover,
-  LaunchedBrowserOption
+import {
+  BROWSER_CONNECTIONS,
+  type BirdbrainSettings,
+  type BrowserConnection,
+  type Capture,
+  type LaunchedBrowserLeftover,
+  type LaunchedBrowserOption
 } from '@shared/types'
 
 // Self-test fetches must fail fast when the capture server is down. Without an
@@ -365,7 +367,11 @@ export function registerIpcHandlers(deps: {
 
   handle(IPC_CHANNELS.LAUNCHED_BROWSER_STATUS, () => launchedBrowser.status())
 
-  handle(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, async (_, executablePath: string) => {
+  handle(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, async (_, executablePath: string, options) => {
+    const connection = (options as { connection?: unknown } | null | undefined)?.connection
+    if (!BROWSER_CONNECTIONS.some((known) => known === connection)) {
+      throw new IpcFailure('The launch named no known browser connection.', 'BAD_REQUEST')
+    }
     const browser = launchableBrowsers().find((found) => found.executablePath === executablePath)
     if (!browser) {
       throw new IpcFailure(
@@ -374,7 +380,9 @@ export function registerIpcHandlers(deps: {
       )
     }
     try {
-      return await launchedBrowser.launch(browser)
+      return await launchedBrowser.launch(browser, {
+        connection: connection as BrowserConnection
+      })
     } catch (err) {
       throw launchRefusal(err)
     }

@@ -167,6 +167,7 @@ describe('launching a browser', () => {
         family: 'chrome',
         label: 'Google Chrome',
         caseId: 'case-1',
+        connection: 'pipe',
         version: '149.0.7827.55',
         extensionWarnings: [],
         sessionStartedAt: h.session.snapshot().startedAt,

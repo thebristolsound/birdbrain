@@ -445,6 +445,11 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   before their fixes. All twenty pipeline tests passed with Linux probes enabled. The stale
   input test now changes a complete collected snapshot, rather than passing a partial record.
   An earlier preflight was stopped after these reproductions because its head was superseded.
+- Validation: preflight at `fb0f5de5e` passed 13,227 tests with 66 skipped, overall coverage
+  thresholds, lint, formatting, boundaries, prose, TypeScript, and the app build. Diff coverage
+  failed at 89.84% against a 90% floor. Seven added history tests cover trusted interventions,
+  missing identities and dates, latest queue entries, and truncated pagination. All eleven
+  pipeline-report tests passed. The coverage floor is unchanged.
 - In flight: final clean-head preflight. Its result belongs in `.preflight/verification.md`,
   not in a tracked verification block that would move the measured head.
   Model planning is blocked because the selected T3 harness has no verified confined tool

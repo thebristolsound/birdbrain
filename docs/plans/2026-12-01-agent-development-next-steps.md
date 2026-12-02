@@ -28,7 +28,8 @@ Source inspection uses `855bcf922`; the first council reviewed plan commit `8be3
   ADR-0060 description rows provide other existing records.
 - `.github/scripts/review-fleet/fleet.mjs`: version 2 separates runtime limitations from
   incomplete source work. Verification starts are recorded before paid work; the existing
-  ceiling is three starts at one head, and a failed finding set does not automatically retry.
+  ceiling is three starts of the Claude check of Codex per head, not three full reviews.
+  A failed finding set does not automatically retry.
 - `.github/scripts/merge/gate.mjs`: the gate reads fleet success at the commit, without a
   description generation. It must participate in a same-commit re-review design.
 - `.github/scripts/review-fleet/inputs.mjs`: explicit links recurse through source bodies;
@@ -74,6 +75,8 @@ final clean committed head before reporting implementation complete.
   Report the cohort and window. Read fix rounds from explicit cycle records, never every push.
 - [ ] Count override-label applications and pre-pass overrides from events and existing records.
   An absent current label does not prove that nobody used it.
+- [ ] Count merge-time review invalidations descriptively, with their reason and cohort, so
+  excessive invalidation churn is visible without creating another notification or gate.
 - [ ] Measure median queue-to-merge hours for agent pull requests with linked queued issues.
   Use the latest queue entry before the implementation cycle begins. Report eligible samples
   and missing links or histories. Add duration formatting without breaking existing state.
@@ -110,8 +113,18 @@ compatibility, and proof that descriptive pipeline values cannot trigger health 
 - [ ] Reproduce cancellation using Actions run and job conclusions. First fix an unnecessary
   cancellation trigger. Recovery is maintainer-only and requires a conclusively terminated
   check, never age alone. Persist run identity and attempt before paid work. Retain the
-  three-start ceiling per head across generations; edits, sweeps, and lost results cannot
-  reset it. Test a live slow pass, cancelled pass, duplicate request, and exhausted head.
+  three-start ceiling for the Claude check of Codex per head across generations; edits,
+  sweeps, and lost results cannot reset it. Each full finder re-review requires a separate
+  maintainer request and counts against the daily finder cap; add no implied three-review cap.
+  A head whose verification starts are exhausted stays failed until a substantive new commit
+  or Matt's authorized break-glass override. Test those outcomes, not an automatic reset.
+- [ ] Store the head's verification attempts in a versioned machine-authored ledger comment,
+  separate from generation comments, with append-only start entries and run identities. Read
+  the complete generation and ledger history before claiming work. Only an initial head with
+  no prior review evidence may initialize zero. A missing, malformed, inconsistent, or
+  unreadable existing ledger is unknown allocation and fails closed, never a fresh zero.
+  Create, persist, and read back a start before launching paid work; test failed writes,
+  deleted ledgers, duplicate requests, and interrupted runs. Artifacts are not the ledger.
 - [ ] Reproduce the line-count mismatch with the historical commits if available. Use the
   same scope and diff policy for counts and model input. If not reproduced, say so and retain
   a known-answer stack/diff fixture instead of claiming a repair.
@@ -119,21 +132,47 @@ compatibility, and proof that descriptive pipeline values cannot trigger health 
   request, without an empty commit. No description or linked-source edit starts paid work.
   First prove with one supervised check that Codex can review the same head again and identify
   its generation. Unsupported behavior blocks this mechanism rather than weakening the gate.
+  The fallback is a substantive new commit or Matt's break-glass decision with a recorded
+  explanation; follow ADR-0007 when unresolved pre-pass findings also need an override record.
+  An agent never applies that label, invents a code change, or creates an empty commit to reset
+  the allocation.
 - [ ] Define identity end to end: repository, pull request, head, effective base, reviewed
   description-claims digest, and a unique generation. Pin fetched source contracts in that
   generation. Result writers, relays, ruling readers, the merge gate, and merge entry points
   must agree. A timestamp and reused F1 alone cannot identify a generation; ambiguous late
   responses stay undecided.
+- [ ] Carry the generation in a versioned machine-authored state comment, one distinct comment
+  per paid finder claim. Bind the fleet status to that exact comment through its target URL;
+  retain the run URL inside the state. The gate reads and authenticates the referenced state,
+  checks repository, pull request, full head, base, generation, and claims digest, and rejects
+  missing, obsolete, or mismatched carriers. Size overflow fails rather than dropping fields.
 - [ ] Exempt only routine screenshot attachment replacement and findings-history attribution
   edits from paid identity changes. A trusted deterministic validator checks exempt-section
   structure, counts, fixing commits, and attachment provenance. New source references and
-  substantive claims are never exempt. Unsupported shapes invalidate the review. Preserve
-  ADR-0060's wrap behavior without paid rounds for routine findings records.
+  substantive claims are never exempt. Unparseable shapes are not exempt: their identity
+  changes and requires manual re-review, rather than failing an exempt-edit parser or passing
+  unchecked. Preserve ADR-0060's wrap behavior without paid rounds for routine findings records.
 - [ ] At merge authorization, compare current claims and source snapshots to the reviewed
   generation. A mismatch fails closed even before any replacement fleet status exists.
   Outside-authored source changes can invalidate success but never trigger model spend through
   the sweep. An authorized re-review records a new countable claim and pending status before
   paid work, preserves previous claims for daily accounting, and preserves head-level attempts.
+- [ ] Define source identity as canonical source bodies and the trusted-author contract
+  comment bodies the passes received, excluding comment totals, pagination metadata, fleet
+  records, and authenticated machine claim/release, friction-note, and upload records whose
+  complete shape matches a known operational schema. Share that selection with the input
+  reader; a new source or substantive contract edit is never ignored. Unknown machine text
+  remains input. Exclusions apply only to automatically attached conversation comments; an
+  explicitly referenced source remains required, including an operational record. Test that
+  an untrusted comment, ordinary dispatch claim/release, friction note, and image-upload record
+  do not invalidate success, while a trusted contract edit does.
+- [ ] Test the armed auto-merge race: reviewed generation and merge gate green, one unrelated
+  required check pending, then edit a linked contract at the same head and finish the pending
+  check before a replacement gate verdict arrives. The pull request must remain open and the
+  edit must start no paid work. Reinvoking the gate alone does not prove this. If the merge
+  path cannot enforce that result, block same-head recovery and retain the explicit fallback.
+- [ ] Keep privileged merge-entry scripts on the trusted default branch and pass pull request
+  text as data through environment variables or files. No source body becomes shell code.
 - [ ] Record the stacked-child description update in authoring guidance. Test base changes,
   concurrent body edits, an old F1 arriving after a new claim, unauthorized requests, and an
   outside reporter editing a linked issue. Neither stale green nor stale rulings may pass.
@@ -173,6 +212,8 @@ receive invented lens assignments; a resolved thread alone never becomes a human
   the model with read/grep tools confined to those inputs and no host shell, GitHub tools, or
   credential-file access. The controller writes returned reports and owns the lock. Treat
   issue text as data; test a malicious issue's attempted write and attempted secret read.
+  If the selected harness cannot enforce those restrictions, report that prerequisite and do
+  not run the planning session or substitute instructions for isolation.
 - [ ] Rank at most five candidates by readiness, size, evidence risk, and dependencies, citing
   sources and unknowns. Apply no label and dispatch nothing.
 - [ ] Draft at most three briefs from open needs-triage issues, separately from the ready
@@ -304,5 +345,6 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   the revision and request fresh read-only judgments from the same council members.
 - Next implementation step after council: inspect `tests/reviewFleet.test.ts` and
   `tests/reviewFleetScope.test.ts`, select the baseline command, and reproduce reported failures.
-- Open prerequisites: same-head Codex generation support and tested isolation in the selected
-  harness. No model schedule or external publication starts during council judgment.
+- Open prerequisites: same-head Codex generation support, safe armed auto-merge behavior, and
+  tested planner, replay, and capture isolation in the selected harness. No model schedule or
+  external publication starts during council judgment.

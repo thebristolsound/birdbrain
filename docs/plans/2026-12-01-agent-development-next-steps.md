@@ -1,239 +1,308 @@
 # Improve the agent development pipeline
 
-**Status:** active. Prepared for plan approval; implementation has not started.
+**Status:** active. The maintainer approved the scope and count limits on 2026-12-01, then
+paused implementation for council judgment. Council round 1 requires revisions. No
+implementation has started.
 
 ## Scope and authorization
 
-The maintainer asked to implement all seven proposals in the interactive session on
-2026-12-01: pipeline measurements, fleet repairs, queue proposals, review scoring,
-implementer replays, screenshot automation, and triage briefs.
-
-The complete plan changes more than ten files and adds scheduled model use. Under
-[ADR-0016](../adr/0016-convention-shaped-plans-proceed-without-approval.md), it needs approval
-before implementation. Approval should include the proposed run limits below. The existing
-authorization covers the seven outcomes; it does not select these new limits.
+The seven authorized outcomes are pipeline measurements, fleet repairs, queue proposals,
+review scoring, implementer replays, screenshot automation, and triage briefs. The maintainer
+approved the complete plan and its count limits, satisfying the size gate in
+[ADR-0016](../adr/0016-convention-shaped-plans-proceed-without-approval.md). The council pause
+remains in force. This revision changes mechanisms without adding outcomes.
 
 No new dependency, schema migration, or app behavior change is proposed. Keep process work out
-of Dispatch under [ADR-0028](../adr/0028-dispatch-works-a-hand-picked-queue.md). The maintainer
-still chooses the queue and merges pull requests.
+of Dispatch under [ADR-0028](../adr/0028-dispatch-works-a-hand-picked-queue.md). Matt still
+chooses the queue and merges pull requests. Publishing branches, issue comments, and pull
+requests remains a separate external action unless Matt authorizes it.
 
 ## Sources checked
 
-Read at `855bcf922` on 2026-12-01:
+Source inspection uses `855bcf922`; the first council reviewed plan commit `8be3ae7f4`.
 
-- `scripts/repo-health/lib/signals.mjs`, `remote.mjs`, and `report.mjs`: the report collects
-  numeric signals, uses count or percent formatting, and distinguishes unavailable measurements
-  from zero. A duration needs formatting support. The registry has no pipeline family.
-- `.github/scripts/review-fleet/fleet.mjs`: version 2 source reviews already separate runtime
-  limitations from incomplete source work. Failed verification remains attached to its finding
-  set. The existing retry ceiling is three attempts.
+- `scripts/repo-health/lib/signals.mjs`, `remote.mjs`, and `report.mjs`: every existing signal
+  has a budget and a grade. Durations need formatting support. Missing measurements are not zero.
+- `scripts/review-outcomes.mjs`: the existing reader parses pre-pass rounds and responses. Some
+  outcome categories are inferred, not explicit human judgments. Fleet state comments and
+  ADR-0060 description rows provide other existing records.
+- `.github/scripts/review-fleet/fleet.mjs`: version 2 separates runtime limitations from
+  incomplete source work. Verification starts are recorded before paid work; the existing
+  ceiling is three starts at one head, and a failed finding set does not automatically retry.
+- `.github/scripts/merge/gate.mjs`: the gate reads fleet success at the commit, without a
+  description generation. It must participate in a same-commit re-review design.
 - `.github/scripts/review-fleet/inputs.mjs`: explicit links recurse through source bodies;
-  bare issue references in the description do not recurse. Limits remain 60 sources, 200
-  retained comments, and one mebibyte of serialized sources.
+  bare references in the description do not recurse. The ceilings are 60 sources, 200 retained
+  comments, and one mebibyte of serialized sources. Traversal is bounded, not unlimited.
 - `.github/workflows/review-fleet.yml`: description edits are not pull request triggers.
-- `.github/scripts/review-fleet/leg.sh`: the review input already includes the diff, source
-  contracts, history, and stack context; the model has no shell.
+- `.github/scripts/review-fleet/leg.sh`: the model receives prepared diff, contracts, history,
+  and stack context, with read tools and no shell.
 - `.claude/skills/post-pr-body/SKILL.md`: screenshot pairs must reach the description as GitHub
-  attachments. Its unchecked-work wording needs checking against the current review contract.
+  attachments. Check its unchecked-work wording against the current source-review contract.
 - `.claude/skills/run-birdbrain/SKILL.md`, `e2e/fixtures/electronApp.ts`, and
-  `e2e/readme-screenshots.spec.ts`: existing tools can launch the app with disposable profiles
-  and capture screens, but do not form an automatic base/head comparison pipeline.
+  `e2e/readme-screenshots.spec.ts`: existing tools launch disposable profiles and capture screens,
+  but do not form an automatic base/head comparison pipeline. The app uses port 19845.
 - `.claude/skills/curate-friction/scripts/run-lock.mjs` and
-  [ADR-0062](../adr/0062-a-weekly-task-drafts-the-friction-fixes.md): a local weekly task and a
-  persistent unfinished-run lock provide a precedent. Count limits there are an explicit
-  exception, not a spending guarantee for these new tasks.
+  [ADR-0062](../adr/0062-a-weekly-task-drafts-the-friction-fixes.md): the weekly local task and
+  unfinished-run lock provide a precedent, with an explicit count-limit exception to ADR-0029.
 - [Issue 2191](https://github.com/thebristolsound/birdbrain/issues/2191) and
-  [issue 2192](https://github.com/thebristolsound/birdbrain/issues/2192), including their comments:
-  both remain open. Their historical reports are reproduction leads, not proof that every cause
+  [issue 2192](https://github.com/thebristolsound/birdbrain/issues/2192), read with their comments
+  on 2026-12-01, remain open. Their reports are reproduction leads, not proof that every cause
   still exists at this head.
 
-The local `docs/agent-orchestration-cost-audit` branch contains an audit parser, tests, rates,
-and findings. Reuse requires reading that implementation and checking its data provenance.
-Do not merge the branch or publish its recorded results as part of this work.
+The local `docs/agent-orchestration-cost-audit` branch contains a parser, tests, rates, and
+findings. Inspect its implementation and provenance before reusing code. Do not merge the
+branch or publish its recorded results here. Bubblewrap is installed on the local Linux host;
+that alone does not prove that the selected agent harness can enforce isolation.
 
 ## Delivery order
 
-Complete one logical slice at a time. Before starting the next slice, commit the completed work
-and update the handoff at the end of this plan. Each slice carries its own regression checks;
-run the full verification block at the final committed head before reporting completion.
+The numbered sections identify outcomes. Deliver in order 2, 3, 1, 4, 6, 5, 7 so the record
+reader precedes dependent metrics. Commit each logical slice and update this handoff before
+starting the next. Run targeted checks for each slice and the full verification block at the
+final clean committed head before reporting implementation complete.
 
 ### 1. Measure pipeline outcomes
 
-- [ ] Add a pipeline family to the existing report, preserving its no-model, advisory behavior.
-- [ ] Read complete, paginated GitHub data through the existing injected command interface.
-  Cache shared reads within a report run. Bound pagination and report an incomplete listing as
-  not measured.
+- [ ] Add a descriptive pipeline section to the weekly health report, separate from budgeted
+  signals. It has values, sample counts, and unavailable reasons, but no within/outside grade
+  and no status-change notifications. Amend ADR-0058 explicitly. Preserve existing signals,
+  notifications, and their eight-run review clock.
+- [ ] Read complete, paginated GitHub data through the injected command interface. Cache shared
+  reads per run, bound pagination, and report partial histories as unavailable.
 - [ ] Count merged agent pull requests over seven days using the repository's agent labels.
-  Report the cohort and window with every aggregate.
-- [ ] Measure fix rounds from explicit cycle records, with missing historical records reported
-  as unknown. Do not count every push as a fix round.
-- [ ] Count override-label applications and pre-pass overrides from authoritative events and
-  records. A label currently absent does not prove that nobody used it.
-- [ ] Measure median queue-to-merge hours for agent pull requests with a linked queued issue.
-  Define the start as the latest queue entry before the implementation cycle begins. Report
-  missing issue links or queue history and the number of eligible samples.
-- [ ] Add hours formatting and round-trip coverage for report state. Preserve existing reports.
-- [ ] Read explicit fleet dispositions from slice 3 for false-failure counts. Never interpret
-  an override, resolved thread, or later green run as proof that a finding was false.
-- [ ] Support an optional validated usage ledger for cost per merged task and human intervention.
-  Missing usage or intervention data stays unknown. Do not estimate actual spend from patch size,
-  session counts, or assumed token prices. Inspect the local audit parser before reusing code.
-- [ ] Establish initial measurement budgets from a dry run. Document each threshold and its
-  sample; throughput is descriptive, not a requirement to merge more work.
+  Report the cohort and window. Read fix rounds from explicit cycle records, never every push.
+- [ ] Count override-label applications and pre-pass overrides from events and existing records.
+  An absent current label does not prove that nobody used it.
+- [ ] Measure median queue-to-merge hours for agent pull requests with linked queued issues.
+  Use the latest queue entry before the implementation cycle begins. Report eligible samples
+  and missing links or histories. Add duration formatting without breaking existing state.
+- [ ] Feed review outcomes from section 3 into this section. A false failed review needs an
+  explicit trusted record identifying the error; override, dismissal, and later success alone
+  do not prove it. Unknown outcomes stay visible.
+- [ ] Define human-intervention proxies separately: maintainer override-label applications,
+  explicit override records, and maintainer commits on machine-authored pull requests. These
+  do not measure all human time or imply that approval is rework.
+- [ ] Keep cost per merged task in an on-demand local command until a publishable usage source
+  exists. Missing use or price information stays unknown. Distinguish measured usage from cost
+  estimates; never infer spend from patch size or session counts. No private ledger becomes
+  a permanently unavailable scheduled health signal.
+- [ ] Establish the baseline with a no-write dry run. A complete empty event list yields zero;
+  an empty duration or adjudication cohort has no median or rate. Missing input never passes.
+- [ ] Review the new section after its own eight weekly reports. Keep it only if Matt used it
+  for a decision and maintenance did not exceed the work it prompted. Otherwise remove the
+  section while retaining the original health signals.
 
-Expected areas: `scripts/repo-health/`, `tests/repoHealth/`, and the health report decision.
-Acceptance: fixed fixtures produce exact counts and durations; pagination failures, empty
-cohorts, malformed ledgers, and missing histories never produce a clean zero.
+Expected areas: `scripts/repo-health/`, `tests/repoHealth/`, and an ADR-0058 amendment.
+Acceptance: known-answer counts and durations, partial-history failures, empty cohorts, state
+compatibility, and proof that descriptive pipeline values cannot trigger health notifications.
 
 ### 2. Repair the remaining fleet failures
 
-- [ ] Reproduce each cause from issue 2191 against this head before changing code. Retain a
-  regression for the already implemented separation of runtime limits and source completeness.
-- [ ] Replace unbounded link traversal with an explicit source-selection contract. Read directly
-  required contracts and explicitly required follow-ups; list contextual references that were
-  not expanded. A missing required source must still fail. Keep the existing byte and source
-  ceilings unless a measured fixture justifies changing them.
-- [ ] Reproduce cancelled verification leaving a failed finding set. Add a bounded recovery
-  path that persists the attempt before paid work and stops at the existing attempt ceiling.
-  A sweep or comment must not replenish an exhausted allocation.
-- [ ] Reproduce the reported line-count mismatch using the historical commits when available.
-  Derive counts from the same scope and diff policy the model receives. If reproduction fails,
-  record that result and retain a known-answer stack/diff fixture instead of claiming a fix.
-- [ ] Handle a description-only correction without requiring an empty commit: bind review
-  identity to head, effective base, and relevant contract content. Discard stale rulings for a
-  changed contract. Every new paid review must consume the cap; do not create an unlimited
-  body-edit retry path.
-- [ ] Add the post-parent-merge description update to the authoring guidance. Preserve the rule
-  that the description states what the current diff changes.
-- [ ] Test authorized and unauthorized edit events, changed base branches, unchanged edits,
-  stale results, concurrent events, and exhausted limits. Keep trusted workflow scripts on the
-  default branch and pull request text out of shell interpolation.
+- [ ] Reproduce all four reported causes from issue 2191 before promising fixes. Preserve the
+  implemented runtime/source separation: runtime limits remain visible and unverified;
+  unfinished source work still fails. Correct inconsistent authoring guidance, not that rule.
+- [ ] Keep recursive source loading and its ceilings while reproducing source-limit failures.
+  First remove avoidable authoring references, as ADR-0060 already requires for findings
+  history. Authors cannot declare required contracts contextual. If an irreducible contract
+  still exceeds a cap, report the blocker and propose a measured policy amendment separately.
+  Do not drop sources or raise caps merely to obtain a pass.
+- [ ] Reproduce cancellation using Actions run and job conclusions. First fix an unnecessary
+  cancellation trigger. Recovery is maintainer-only and requires a conclusively terminated
+  check, never age alone. Persist run identity and attempt before paid work. Retain the
+  three-start ceiling per head across generations; edits, sweeps, and lost results cannot
+  reset it. Test a live slow pass, cancelled pass, duplicate request, and exhausted head.
+- [ ] Reproduce the line-count mismatch with the historical commits if available. Use the
+  same scope and diff policy for counts and model input. If not reproduced, say so and retain
+  a known-answer stack/diff fixture instead of claiming a repair.
+- [ ] Recover from a description-only correction with a maintainer-only manual re-review
+  request, without an empty commit. No description or linked-source edit starts paid work.
+  First prove with one supervised check that Codex can review the same head again and identify
+  its generation. Unsupported behavior blocks this mechanism rather than weakening the gate.
+- [ ] Define identity end to end: repository, pull request, head, effective base, reviewed
+  description-claims digest, and a unique generation. Pin fetched source contracts in that
+  generation. Result writers, relays, ruling readers, the merge gate, and merge entry points
+  must agree. A timestamp and reused F1 alone cannot identify a generation; ambiguous late
+  responses stay undecided.
+- [ ] Exempt only routine screenshot attachment replacement and findings-history attribution
+  edits from paid identity changes. A trusted deterministic validator checks exempt-section
+  structure, counts, fixing commits, and attachment provenance. New source references and
+  substantive claims are never exempt. Unsupported shapes invalidate the review. Preserve
+  ADR-0060's wrap behavior without paid rounds for routine findings records.
+- [ ] At merge authorization, compare current claims and source snapshots to the reviewed
+  generation. A mismatch fails closed even before any replacement fleet status exists.
+  Outside-authored source changes can invalidate success but never trigger model spend through
+  the sweep. An authorized re-review records a new countable claim and pending status before
+  paid work, preserves previous claims for daily accounting, and preserves head-level attempts.
+- [ ] Record the stacked-child description update in authoring guidance. Test base changes,
+  concurrent body edits, an old F1 arriving after a new claim, unauthorized requests, and an
+  outside reporter editing a linked issue. Neither stale green nor stale rulings may pass.
 
-Expected areas: `.github/scripts/review-fleet/`, its workflow, existing fleet tests, the body
-skill, and an amendment to the fleet decision. Acceptance: the reproduced fixtures fail before
-the repair and pass after it; incomplete source reviews and stale approvals still fail.
+Expected areas: fleet scripts and workflow, merge scripts and merge-entry tests, fleet tests,
+body guidance, and amendments to ADR-0057 and ADR-0060. Acceptance requires immediate gate
+rejection after a substantive contract edit, no paid work from exempt edits or outside source
+changes, and the reproduced failures passing without weakening completeness or evidence gates.
 
-### 3. Score review findings from explicit outcomes
+### 3. Read and score existing review outcomes
 
-- [ ] Define a versioned disposition record keyed by repository, pull request, reviewed head,
-  review generation, lens, and finding identity.
-- [ ] Record fixed, dismissed, overridden, and undecided separately, including actor and source.
-  Human dispositions and cross-model rulings are separate observations.
-- [ ] Build an advisory per-lens report: findings, adjudicated share, confirmed and dismissed
-  shares, repeated findings, and review latency. Show denominators and missing observations.
-- [ ] Count a fleet false failure only when an explicit disposition identifies a tooling or
-  review error. Report unknown outcomes separately. Do not claim recall without labelled
-  missed defects in a replay corpus.
-- [ ] Feed the machine-readable aggregates to slice 1. No automatic lens removal or gate changes.
+- [ ] Extend `scripts/review-outcomes.mjs` to combine trusted pre-pass replies, fleet states and
+  rulings, and ADR-0060 description rows. Add no human-maintained disposition ledger. Key
+  observations by repository, pull request, head, generation, lens, and finding; retain source
+  and actor. Human outcomes and cross-model rulings are separate observations.
+- [ ] Keep explicit outcomes distinct from inferred legacy categories. Missing, conflicting,
+  unjoinable, and unsupported records stay unknown. Matt need not grade every finding.
+- [ ] Report per-lens findings, adjudicated share, confirmed and dismissed shares, repeats, and
+  latency, with retained, dropped, adjudicated, and unknown totals. Current truncation is
+  blocking-first and lacks per-lens dropped counts: show the missing denominator, label rates
+  as among retained adjudicated findings, and generalize neither to all findings nor to recall.
+- [ ] Count a false failed review only from an explicit trusted record identifying a tooling
+  or review error. A finding dismissal alone does not prove that the whole failure was false.
+- [ ] Feed aggregates into section 1. No automatic lens retirement or gate changes.
 
-Expected areas: a small reporting module, fixtures and tests, and operational guidance.
-Acceptance: duplicate finding IDs across heads do not collide; conflicting or absent rulings
-stay visible; a resolved thread alone never becomes a dismissal.
+Expected areas: the existing outcome reader, fixtures, tests, and operational guidance.
+Acceptance: duplicate F1 records across generations cannot collide; dropped findings never
+receive invented lens assignments; a resolved thread alone never becomes a human dismissal.
 
 ### 4. Propose the queue and draft triage briefs
 
-- [ ] Share one weekly planning task between proposals 3 and 7, using the local-task precedent.
-- [ ] Read live issue labels directly before recommending work. Exclude process work, claims
-  already in flight, and unresolved dependencies. Cite the issue text and relevant code.
-- [ ] Rank up to five queue candidates by readiness, size, evidence risk, and dependencies.
-  Explain each recommendation and identify unknowns. Apply no labels and dispatch nothing.
-- [ ] Draft at most three triage briefs with acceptance criteria, exclusions, affected areas,
-  evidence-path classification, and open questions. Preserve the reporter's intent; missing
-  product decisions become questions, not invented requirements.
-- [ ] Save proposals as a local report and brief files in the task's output directory. Do not
-  post comments, file issues, or publish a pull request from this task. Matt applies the queue
-  label and decides which briefs become issue edits.
-- [ ] Add a persistent lock and a ledger so an interrupted or exhausted run holds later runs
-  until the maintainer inspects and releases it. Test duplicate starts and incomplete runs.
+- [ ] Share one weekly planning task between the queue shortlist and triage briefs.
+- [ ] Require queue candidates to be open, ready-for-agent, unqueued, unassigned, unclaimed,
+  non-process, and free of open dependencies. Recheck live labels and claims before reporting.
+  A failed dependency read means unknown eligibility, not ready.
+- [ ] Collect issue text and repository snapshots through a trusted read-only collector. Run
+  the model with read/grep tools confined to those inputs and no host shell, GitHub tools, or
+  credential-file access. The controller writes returned reports and owns the lock. Treat
+  issue text as data; test a malicious issue's attempted write and attempted secret read.
+- [ ] Rank at most five candidates by readiness, size, evidence risk, and dependencies, citing
+  sources and unknowns. Apply no label and dispatch nothing.
+- [ ] Draft at most three briefs from open needs-triage issues, separately from the ready
+  shortlist: acceptance criteria, exclusions, affected areas, evidence classification, and
+  open questions. Preserve reporter intent. Product decisions become questions, not inventions.
+  Five and three are maxima; no eligible issues is valid if the listing is complete.
+- [ ] Save reports and briefs locally. No comments, issue edits, new issues, or pull requests.
+  Matt chooses the queue and adopts briefs. Use a persistent lock and attempt ledger so an
+  interrupted or exhausted run holds future runs until Matt inspects and releases it.
 
-Expected areas: one task skill, its bounded input and run-control scripts, tests, and a decision
-record. Acceptance: a dry run produces cited proposals without GitHub writes, and process or
-blocked issues never appear as dispatchable recommendations.
+Expected areas: one task skill, bounded-input and run-control scripts, tests, and a decision.
+Acceptance: a cited dry-run report without GitHub writes; ineligible issues stay out; hostile
+inputs cannot access credentials or host tools; duplicate and unfinished starts fail closed.
 
 ### 5. Replay the implementer on closed tasks
 
-- [ ] Select three small, merged agent issues with reproducible acceptance tests and no
-  credentials, real investigation data, or required external services.
-- [ ] Pin the starting commit, issue contract, oracle tests, toolchain, prompt, and model for
-  each task. Keep merged solutions and oracle tests out of the implementer's input.
-- [ ] Run each task in a disposable checkout and sandbox. Inspect the existing local-dispatch
-  implementation before reusing it; do not depend on an unmerged change without recording it.
-  Keep GitHub credentials outside the implementation process.
-- [ ] Score acceptance tests, required checks, fix rounds, elapsed time, available usage, and
-  interventions. Different correct patches are valid; exact diff equality is not the oracle.
-- [ ] Validate each oracle against both the baseline and known-good result. A task that cannot
-  reproduce those results is invalid, not an implementer failure or pass.
-- [ ] Provide an on-demand entry point first, then a weekly task under the limits below. Pin
-  baseline and candidate configurations so changes can be compared on the same corpus.
-- [ ] Preserve the unfinished-run lock and exhausted-task ledger across scheduled invocations.
-  Upload or publish nothing automatically, and never open solution pull requests.
+- [ ] Select three small merged agent tasks with reproducible tests, invented data, and no
+  required external services. Pin start commit, issue contract, oracle, toolchain, prompt,
+  instructions, and exact model. Call this a smoke regression set, not evidence of broad model
+  superiority or a statistically reliable comparison.
+- [ ] Export only the starting snapshot into a fresh sandbox, with no later git objects,
+  remotes, sibling worktrees, merged solution, or oracle. Provision dependencies before the run.
+- [ ] Use Linux bubblewrap namespaces, a disposable home, an allowlisted filesystem, and no
+  network for candidate commands. Exclude host credentials and sessions. A trusted controller
+  keeps model authentication outside the sandbox and routes every candidate file read and
+  command through it. If the selected harness cannot enforce this boundary, report that
+  prerequisite and do not substitute a weaker run.
+- [ ] Add replay instructions that end with a local patch: no push, issue mutation, pull
+  request, or ordinary implementer publishing tools. Read existing local-dispatch code before
+  reuse; token removal and an instruction to behave are not sandbox isolation.
+- [ ] Run pinned hidden oracle tests from a trusted entry point in a separate credential-free
+  verifier sandbox. Accept only allowlisted task-source changes; reject test, runner,
+  package-script, dependency, and symlink changes that could replace the oracle. Candidate code
+  remains untrusted when the verifier executes it.
+- [ ] Prove baseline failure and known-good success first. Invalid fixtures are not implementer
+  passes or failures. Score acceptance tests, required checks, time, available usage, and
+  interventions. Fix rounds are not applicable because none is authorized. Different correct
+  patches are valid; exact diff equality is not the oracle.
+- [ ] Provide an on-demand runner, then the approved weekly controller. It calls no model if
+  prompt, model, toolchain, instructions, and corpus fingerprints are unchanged since a
+  completed run. A changed configuration may run each case once. Exhausted task attempts
+  survive schedule invocations and fingerprint changes until Matt authorizes another attempt.
+- [ ] Serialize verification with the existing full-suite lock. Publish nothing automatically.
 
-Expected areas: a replay runner and manifest, fixtures and tests, task instructions, and its
-decision record. Acceptance: a supervised replay reaches the oracle, a deliberately wrong
-solution fails, and the next invocation cannot retry an exhausted task automatically.
+Acceptance: a supervised replay reaches the oracle; wrong and test-disabling patches fail;
+reads of the answer, oracle, and host session and a GitHub fetch fail; an exhausted task cannot
+retry next week. No replay executes before those isolation probes pass.
 
 ### 6. Capture screenshot pairs automatically
 
-- [ ] Add a reproducible scenario manifest for the changed screens, with invented seed data,
-  route, viewport, theme, and named readiness conditions. Start with dashboard, a populated
-  capture view, and settings; allow a pull request to select additional scenarios.
-- [ ] Build the base and head separately and capture both with fresh disposable profiles and
-  identical scenario inputs. Run serially because the capture server uses a fixed port.
-- [ ] Produce PNG pairs and a manifest recording both commits and scenario settings. Missing
-  images, failed navigation, mismatched settings, or unavailable builds fail the capture step.
-- [ ] Integrate capture into the authoring handoff for visual changes. Run pull request code
-  without publishing credentials; a separate trusted uploader validates the manifest and
-  current head, uploads GitHub attachments, and updates the description's screenshot rows.
-- [ ] Cover app, extension, and docs scenarios through explicit adapters. A renderer path match
-  is a hint for selection, not proof of visual coverage. Report unsupported changed screens.
-- [ ] Use artifacts for generated images, never tracked screenshots or an external image host.
-  Reuse the attachment process in the existing body skill; verify the installed upload command
-  before choosing its automation interface.
+- [ ] Select explicit scenarios with invented seed data, routes, viewport, theme, and readiness
+  conditions. Start with dashboard, populated capture view, and settings. Build base and head
+  separately and capture with fresh identical profiles, serially because of app port 19845.
+- [ ] Produce PNG pairs and a manifest naming both commits and scenario settings. Missing images,
+  failed navigation, inconsistent inputs, and unavailable builds fail capture.
+- [ ] Implement on the local Linux host first. Build and capture inside bubblewrap with a
+  disposable home, no host credentials or sessions, no publishing tools, and no external
+  network after provisioning. Mount only selected builds, fixtures, and outputs. Do not execute
+  pull request code beside an Actions publishing credential; report Actions unsupported until
+  a separately tested artifact adapter exists.
+- [ ] A separate trusted uploader chooses paths in a fresh artifact directory, accepting only
+  expected bounded regular PNG files. Reject symlinks, traversal, extra files, malformed PNGs,
+  and manifest paths outside that directory. Decode under isolation. Recheck head and effective
+  base before upload and before updating the description; base-only changes invalidate pairs.
+  Preserve concurrent body edits. Use the existing GitHub attachment procedure, not a new host.
+- [ ] Deliver app, extension, and docs adapters as separate sub-slices, each with a real
+  before/after smoke capture before activation. Until its adapter passes, retain manual
+  screenshots and the draft fallback for unsupported screens. Path matching is a selection
+  hint, not proof of coverage. Generated images are artifacts, never tracked files.
 
-Expected areas: capture and upload scripts, scenario fixtures, authoring guidance, and tests.
-Acceptance: run a real base/head capture with the same settings, prove that a stale pair is
-rejected, and prove that capture code cannot read the uploader's credential.
+Acceptance: real identical-input pairs; rejected stale head, changed base, symlink, and
+path-escape artifacts; build and capture subprocesses cannot read a canary at the uploader's
+credential location. A missing isolation primitive stops capture. These are planned tests,
+not a claim that the current driver already isolates anything.
 
 ### 7. Verify and activate
 
-- [ ] Amend the relevant decisions to record the maintainer's approval and the exact limits.
-- [ ] Run targeted tests after each slice, including shell behavior under `bash -c`.
-- [ ] Run prose checks for changed docs and instruction checks for any changed skill.
-- [ ] Commit, then run `pnpm preflight` on Node 24 at the final clean head. Capture actual exit
-  codes and preserve `.preflight/verification.md`. Report any unavailable check by name.
-- [ ] Run supervised dry runs for the report, planning task, replay runner, and screenshot
-  capture. Test that interruption holds subsequent model runs. Do not spend a new allocation
-  merely to retry an interrupted run.
-- [ ] Activate only after the approved controls pass. Keep schedules separate from Dispatch;
-  record task identifiers, next run times, pause instructions, and retained lock locations.
-- [ ] Hand over commits and validation results. Publishing branches or pull requests remains
-  a separate external action unless the maintainer authorizes it.
+- [ ] Record approved choices and count-limit exceptions in the relevant decision amendments.
+  The fleet must be able to read those choices at the implementation head; do not claim that
+  currently unanswered issue comments record them. External issue posting requires its own
+  authorization and is not a prerequisite to this local council pass.
+- [ ] Run targeted regressions per slice, shell tests under `bash -c`, prose checks, and skill
+  checks where relevant. Commit, then run `pnpm preflight` on Node 24 at the final clean head,
+  with actual exit codes and `.preflight/verification.md`. Name unavailable checks.
+- [ ] Supervise no-write report, planning, replay, and capture runs. Record available usage and
+  Matt's interventions, including lock releases. Test that interruptions hold later runs.
+- [ ] Activate model schedules only after controls pass and two no-model pipeline reports
+  establish the collection baseline. Keep schedules separate from Dispatch. Record task IDs,
+  next run times, pause instructions, and retained lock paths. A failed prerequisite blocks
+  that mechanism, not independent no-model slices.
 
-## Proposed limits for approval
+## Approved limits and activation conditions
 
-Use local T3 Code tasks under the maintainer's existing session, following ADR-0062. These are
-proposed work-count limits, not a verified monetary ceiling. Accepting them requires an explicit
-exception to ADR-0029's spending-limit requirement, as ADR-0062 does for friction curation.
+Local T3 Code tasks follow ADR-0062. Matt approved these work-count maxima, not a monetary
+ceiling. Record that exception to ADR-0029 explicitly. Infrastructure failure retains locks;
+repeated invocations cannot grant an exhausted task another allocation.
 
-| Task | Frequency | Maximum work per run | On failure or exhaustion |
+| Task | Frequency | Maximum work | On failure or exhaustion |
 | --- | --- | --- | --- |
-| Queue proposals and triage briefs | Weekly | Five queue candidates and three briefs; one session; no subagents; no fix round | Retain lock; wait for maintainer |
-| Implementer replay | Weekly | Three pinned tasks; one attempt each; no fix round; no nested agents | Retain run lock and task attempts; wait for maintainer |
-| Health and review scoring | Weekly health schedule | Read and aggregate existing records; no model calls | Publish unavailable measurements explicitly |
-| Screenshot capture | Per visual authoring handoff | Selected scenarios once per base/head pair; no model calls | Stop handoff with the missing screen named |
+| Queue proposals and triage briefs | Weekly | Five candidates, three briefs, one session, no subagents or fix round | Retain lock for Matt |
+| Implementer replay | Weekly configuration check | No model if unchanged; otherwise three pinned tasks, one attempt each, no fix round or nested agents | Retain lock and task attempts for Matt |
+| Health and review scoring | Existing weekly report | Read existing records; no model call | Report missing measurements |
+| Screenshot capture | Visual authoring handoff | Selected scenarios once per base/head pair; no model call | Stop with missing screen named |
 
-Use the existing session model initially; record its exact identifier in each report. No model
-comparison sweep, paid API credential, automatic retry, or automatic queue assignment is part
-of this proposal. Verify any claimed CLI ceiling against the installed version before relying
-on it. If count limits are not accepted, retain manual entry points and wait for a monetary
-allocation before activating model schedules.
+Use the existing session model initially and record its exact ID. Verify any claimed command
+line ceiling against the installed version. Count maxima and disposable homes do not prove
+monetary limits or isolation. After eight eligible planning or replay runs, keep the task only
+if Matt used an output and maintenance plus lock handling did not exceed its benefit; otherwise
+pause it and retain the manual command. Unchanged replay checks do not count as model runs.
+No comparison sweep, new paid API credential, automatic retry, or queue assignment is authorized.
+
+## Council changes and decisions
+
+The first round returned revise from GPT and Opus. The third delegate returned no final review.
+Accepted findings: end-to-end review generations; no paid edit loops or outside-reporter spend
+triggers; persistent caps; candidate and capture isolation; upload validation; reuse of existing
+outcome records; descriptive metrics without false budgets; and producers before consumers.
+
+Choose manual re-review over automatic description reviews, retaining description-only recovery.
+Keep recursive source loading unless a measured amendment is justified. Retain the approved
+weekly replay controller but skip unchanged setups. Keep all three screenshot adapters, delivered
+and verified separately. These choices reduce mechanisms without adding outcomes or spend.
 
 ## Handoff
 
-- Shipped: no implementation. This plan preserves the seven authorized outcomes and current
-  source inspection.
-- In flight: approval of the complete plan and proposed count limits.
-- Next command after approval: `mise exec -- pnpm test tests/repoHealth` to establish the first
-  slice's baseline, then inspect the existing injected GitHub reader and test helpers.
-- Open question: approve this plan, including five queue proposals and three triage briefs per
-  week, and three replay attempts per week, with unfinished runs holding subsequent runs?
+- Shipped: this revised plan. No application, workflow, or script implementation has started.
+- In flight: fresh council judgment; the implementation pause remains in force.
+- Next command: `mise exec -- bash .claude/hooks/vale-prose.sh --base origin/main`, then commit
+  the revision and request fresh read-only judgments from the same council members.
+- Next implementation step after council: inspect `tests/reviewFleet.test.ts` and
+  `tests/reviewFleetScope.test.ts`, select the baseline command, and reproduce reported failures.
+- Open prerequisites: same-head Codex generation support and tested isolation in the selected
+  harness. No model schedule or external publication starts during council judgment.

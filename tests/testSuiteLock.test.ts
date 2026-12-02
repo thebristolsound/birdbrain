@@ -471,13 +471,24 @@ describe('isAlive', () => {
   })
 
   it.runIf(ON_LINUX)('reports a zombie as gone, and a lock it holds as stale', async () => {
-    // exec makes sleep the parent of the exited background job, and sleep never collects it.
-    const parent = spawn('sh', ['-c', 'sleep 0 & echo $!; exec sleep 60'])
+    // Keep the child alive until its parent is sleep, which cannot reap it.
+    const childExit = join(root, 'exit-child')
+    const parent = spawn('sh', [
+      '-c',
+      'while [ ! -e "$1" ] && kill -0 "$$" 2>/dev/null; do sleep 0.01; done & echo $!; exec sleep 60',
+      'zombie-parent',
+      childExit
+    ])
     try {
       let out = ''
       parent.stdout.on('data', (chunk) => (out += chunk))
       await until(() => out.includes('\n'), 'the background pid')
       const pid = Number(out)
+      await until(
+        () => readFileSync(`/proc/${parent.pid}/comm`, 'utf8').trim() === 'sleep',
+        'the parent to exec sleep'
+      )
+      writeFileSync(childExit, '')
       await until(
         () => readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z '),
         'the background job to become a zombie'

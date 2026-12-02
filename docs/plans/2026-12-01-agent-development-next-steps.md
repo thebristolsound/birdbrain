@@ -450,6 +450,11 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   failed at 89.84% against a 90% floor. Seven added history tests cover trusted interventions,
   missing identities and dates, latest queue entries, and truncated pagination. All eleven
   pipeline-report tests passed. The coverage floor is unchanged.
+- Validation: the next full run passed 13,233 tests but hit an existing zombie-process fixture
+  race. Its shell could reap the child before executing the intended non-reaping parent. The
+  unchanged suite passed all 62 tests alone. The fixture now waits for that parent transition
+  before releasing the child; its zombie and stale-lock assertions remain unchanged. All 62
+  tests passed after the fix, followed by the zombie case with 20 additional repetitions.
 - In flight: final clean-head preflight. Its result belongs in `.preflight/verification.md`,
   not in a tracked verification block that would move the measured head.
   Model planning is blocked because the selected T3 harness has no verified confined tool

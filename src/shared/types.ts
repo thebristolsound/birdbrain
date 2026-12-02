@@ -105,6 +105,12 @@ export const BROWSER_FAMILIES = [
 ] as const
 export type BrowserFamily = (typeof BROWSER_FAMILIES)[number]
 
+// How the engine connected to the browser it launched (ADR-0034, amended 2026-12-01): the
+// debugging pipe, or a fixed remote-debugging port in port mode, where Birdbrain is no longer
+// the only program that can drive the browser. Signed so a port-mode Capture states it.
+export const BROWSER_CONNECTIONS = ['pipe', 'port'] as const
+export type BrowserConnection = (typeof BROWSER_CONNECTIONS)[number]
+
 // Why the panel cannot capture a tab (#1832): it is in a private window, a browser context the
 // engine never records (spec, "Tabs, windows, and browser contexts"); its address is not `http`
 // or `https`; or its renderer crashed and it has not loaded again.

@@ -109,7 +109,9 @@ export const IMPORT_ID_MAPS_DIRECTORY = 'import-id-maps'
 // `back-forward-cache` and `not-taken-passive`, and the Transaction Record
 // part's `servedByServiceWorker`, `requestBodiesWithheld` and
 // `httpCacheDisabled`; and the Persona fields `personaId` and `personaLabel`
-// on `capture` and `exhibit` (ADR-0030).
+// on `capture` and `exhibit` (ADR-0030). v8 adds the optional
+// `browserConnection` on `capture`, `pipe` or `port` (ADR-0034, amended
+// 2026-12-01), which a launched browser in port mode must state.
 //
 // A per-entry `schemaVersion` is the MINIMUM reader version that entry needs,
 // NOT this constant: appendManifestEntry stamps each entry from the per-type
@@ -117,7 +119,7 @@ export const IMPORT_ID_MAPS_DIRECTORY = 'import-id-maps'
 // shapes a schema-2 verifier can still read. That separation is what lets this
 // reader ship before anything writes a v3 entry — a distributed verifier must
 // never meet a version it cannot read before it has had the chance to update.
-export const MANIFEST_SCHEMA_VERSION = 7
+export const MANIFEST_SCHEMA_VERSION = 8
 
 // Default RFC 3161 trusted-timestamp authority (#120, decision D6/#112).
 // DigiCert's unauthenticated endpoint: no account/API key, and its root is

@@ -217,11 +217,12 @@ function twoMemberCase(member = memberChain()) {
 }
 
 describe('manifest schema 4 — the schema', () => {
-  it('reads up to schema version 7', () => {
+  it('reads up to schema version 8', () => {
     // Bumped to 5 by the Egress fields (#1694), to 6 by the capture engine's
-    // fields (#1904) and to 7 by the launched browser and Persona fields
-    // (#1830); the schema-4 answers below are unchanged by each bump.
-    expect(MANIFEST_SCHEMA_VERSION).toBe(7)
+    // fields (#1904), to 7 by the launched browser and Persona fields (#1830)
+    // and to 8 by the browser connection; the schema-4 answers below are
+    // unchanged by each bump.
+    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
   })
 
   it('parses each new entry type, pinned at 4', () => {

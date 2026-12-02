@@ -183,6 +183,12 @@ export const FIELD_RULES = {
       carriesValue: carriesLaunchedBrowserValue,
       refusal: 'the launched browser values on a capture entry require'
     }),
+    // ADR-0034, amended 2026-12-01: pipe or port mode.
+    browserConnection: rule({
+      minReader: 8,
+      fields: ['browserConnection'],
+      refusal: 'the browser connection on a capture entry requires'
+    }),
     persona: PERSONA
   },
   timestamp: {

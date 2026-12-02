@@ -5,15 +5,15 @@ per sheet; `HANDOFF.md` maps each sheet's frames to its brief's states. Fill **V
 (Accept / Modify / Reject), **Size** (S/M/L), and **Constraint** per row, and add a row for any
 frame that needs its own verdict.
 
-## Ready to build
+## Behavior ruled
 
 | # | Sheet | Brief | Design call | Verdict | Size | Constraint |
 |---|---|---|---|---|---|---|
 | 01 | `PersonaBackground.dc.html` | #1499 | A second Recapture action, "Recapture with Persona...", opens a dialog whose send stays unavailable at "No Persona"; the paste dialog gains a "Capture as" row only while a Persona exists; Capture details takes a Persona row; the Persona row shows count, earliest expiry and a hint | | | |
 | 02 | `LaunchedPersona.dc.html` | #1833 | One summary line for the stores with per-store counts behind Details; one fixed-key warning line; the two limits once on the Personas screen | | | |
-| 03 | `DatabaseRecovery.dc.html` | #1739, #1740 | A startup window before the database opens, following the operating system's theme; "Database copies" replaces "Pre-Migration Snapshots" with two kinds of copy and an Undo after a restore | | | |
-| 04 | `Encryption.dc.html` | #2319 | A setup window in three steps, the existing-installation prompt with deferrals, conversion with resume, launch prompts for passphrase and recovery code, and the in-app rows | | | |
-| 05 | `ToolReport.dc.html` | #2299 | One Tool report tab with a dashed "not anchored" pill for a preview and a filled "anchored" pill after commit; Read as tool report in Properties | | | |
+| 03 | `DatabaseRecovery.dc.html` | #1739, #1740 | A startup window before the database opens; "Database copies" replaces "Pre-Migration Snapshots" with two kinds of copy and an Undo after a restore. Corrected 2026-12-02: frame 8 compares with today's 134-word confirmation; frame 10 adds the restore refused while another program has the database open; following the operating system's theme is proposed, not required | | | |
+| 04 | `Encryption.dc.html` | #2319 | A setup window in three steps, the existing-installation prompt with deferrals, conversion with resume, launch prompts for passphrase and recovery code, and the in-app rows. Corrected 2026-12-02: step 1 says the recovery code always works and that on Linux with no credential store Birdbrain also asks for a passphrase | | | |
+| 05 | `ToolReport.dc.html` | #2299 | One Tool report tab with a dashed "not anchored" pill for a preview and a filled "anchored" pill after commit; Read as tool report in Properties. Corrected 2026-12-02: the suggested Source Class stays and "Set in Properties" is dropped, since no release has the control | | | |
 | 06 | `PopupVpnWarning.dc.html` | #2060 | The warning takes the popup's action row, in the app's words, with "Don't capture", Continue, and a mute link | | | |
 | 07 | `ExtensionOutOfDate.dc.html` | #631 | One advisory line on the dashboard card and the status rows when versions differ or none is reported | | | |
 | 08 | `WaybackBlocked.dc.html` | #898 | "Birdbrain blocked N requests" in the pane line, on a second line below 420 pixels | | | |
@@ -25,7 +25,7 @@ frame that needs its own verdict.
 |---|---|---|---|---|---|---|
 | 10 | `CollectMedia.dc.html` | #2309 | Collect media in the Capture's actions menu; a picker grouped by whether a row sends a request | | | |
 | 11 | `CaptureMethod.dc.html` | #1816 | A "How it was taken" section in Capture details above Chain of custody | | | |
-| 12 | `BatchView.dc.html` | #2124 | The Batch list in the status control's popover (option B) | | | |
+| 12 | `BatchView.dc.html` | #2124 | The Batch list in the status control's popover (option B). Corrected 2026-12-02: frame 5's Skipped row adds the two Case refusals and every link source refusal | | | |
 | 13 | `Companion.dc.html` | #1500 | A "Declared as" selector in the popup; one shape for the eight ways of storing nothing | | | |
 | 14 | `DeletedCaptures.dc.html` | #608 | A count and one sentence, sites behind a link, above the export dialog's footer | | | |
 | 15 | `LooseFiles.dc.html` | #830 | A "Single files, not an Evidence Package" choice below the three packages | | | |

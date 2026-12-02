@@ -5,11 +5,13 @@ the answers the sheet proposes to the brief's questions, and what waits for the 
 before an implementer starts. The sheet is the source for exact wording and layout; this file
 does not repeat the strings.
 
-Nothing here is ruled. For the nine "ready to build" sheets, the maintainer accepts or changes
-the proposed answers and wording. For the seven "decision comes first" sheets, the maintainer
+Nothing here is ruled. For the nine "behavior ruled" sheets, the maintainer accepts or changes
+the proposed answers and wording. Three of the nine wait on more than that: database recovery
+has three open choices, encryption has six unruled choices and the spike in #2319 first, and
+the store listing waits for the first release that is not a beta. For the seven "decision comes first" sheets, the maintainer
 rules on the decision first; the frames for the chosen option are then the spec.
 
-## Ready to build
+## Behavior ruled
 
 ### 01. Persona for background Captures
 
@@ -58,8 +60,8 @@ per-store counts are stored (frame B draws both).
 ### 03. Database recovery and a copy before each restore
 
 [Brief](../../specs/2026-11-30-database-recovery-ui-brief.md), #1739 and #1740. Sheet
-`DatabaseRecovery.dc.html`. Part 1 is a window that opens before the database and follows the
-operating system's theme.
+`DatabaseRecovery.dc.html`. Part 1 is a window that opens before the database.
+Following the operating system's theme is proposed, not required: settings can load before it.
 
 | Frame | Draws | Brief state |
 | --- | --- | --- |
@@ -72,7 +74,7 @@ operating system's theme.
 | 7 | Restore from File confirmation | Part 2 |
 | 8 | Restore snapshot confirmation, 34 words | Part 2 |
 | 9 | "Database copies" card with both kinds, and the empty card | Part 2: the list; empty list |
-| 10 | Four results, the last a dialog | Part 2: results |
+| 10 | Five results, the last a dialog; one is a restore refused while another program has the database open | Part 2: results |
 
 Proposed answers: each row names why the copy exists; Undo restore in the result and the copy
 kept at the top of the list; one row design for both lists; the title names the problem and the
@@ -80,6 +82,10 @@ first sentence says nothing changed.
 
 Waits for: rulings on the three open choices (file picker, folder link, empty database) and the
 slot arrangement, then acceptance of the wording.
+
+Corrected 2026-12-02: frame 8 compares with today's 134-word confirmation, not 129; frame 10
+adds the restore refused because another program has the database open, in the app's own
+wording; and following the operating system's theme is marked as proposed.
 
 ### 04. Live store encryption
 
@@ -107,10 +113,14 @@ move. Times are `[TIME]` placeholders until measured.
 
 Proposed answers: eight, from how the code is kept to the Members strip's wording.
 
-Waits for: the rulings the brief lists as proposed (where setup happens, closing the window,
-where the recovery file lives, when files convert), the measured time, and acceptance of the
-wording. State 14's "at rest" form is not drawn on its own; frame 14 draws the wrong passphrase
+Waits for: the spike in #2319 first, then rulings on the design's six choices (three of them shape
+these frames: where setup happens, where the recovery file lives, and when files convert) and on
+the other rows marked proposed, the measured time, and acceptance of the wording. State 14's "at rest" form is not drawn on its own; frame 14 draws the wrong passphrase
 and the check in progress.
+
+Corrected 2026-12-02: setup step 1 now says the recovery code always works and that on Linux
+with no credential store Birdbrain also asks for a passphrase; answer 7 marks following the
+operating system's theme as proposed.
 
 ### 05. Tool report tab
 
@@ -135,6 +145,9 @@ tab with two pill styles.
 
 Waits for: acceptance. "All selected" is described by the select-all link in frame 1, not drawn
 as its own frame.
+
+Corrected 2026-12-02: frame 6 keeps the suggested Source Class and drops "Set in Properties": no
+release has a Source Class control.
 
 ### 06. VPN warning in the extension popup
 
@@ -218,8 +231,8 @@ is a new export of the same artwork.
 
 ### 10. Collect media
 
-[Brief](../../specs/2026-11-30-collect-media-ui-brief.md), #2309, design in draft #2312. Sheet
-`CollectMedia.dc.html`. Part 2 only.
+[Brief](../../specs/2026-11-30-collect-media-ui-brief.md), #2309. The design, merged in #2312, is
+`docs/specs/2026-11-30-capture-media-design.md`. Sheet `CollectMedia.dc.html`. Part 2 only.
 
 | Frame | Draws | Brief surface |
 | --- | --- | --- |
@@ -234,7 +247,7 @@ Proposed answers: separate menus for Collect media and Download; rows grouped by
 send; the Persona line above the footer; the small result stated as served; "Retrieved" as the
 Exhibit's first date; a Cancel while collecting.
 
-Waits for: the maintainer's veto window on answers 6 to 13 of #2309, and the design in #2312.
+Waits for: the maintainer's veto window on answers 6 to 13 of #2309.
 Build order is Birdbrain's own request, then the tool, then taking a file out of the Capture.
 
 ### 11. How a Capture was taken
@@ -274,6 +287,9 @@ reasons use the enumerations in `src/shared/types.ts`.
 Waits for: the maintainer's answers to the brief's three questions (the sheet recommends a parsed
 list, a visible Batch with cancel and retry, and option B). The "count only" option for the
 first question is described in frame 1's note.
+
+Corrected 2026-12-02: frame 5's Skipped row adds "Case is archived" and "Case not found", and lists
+every link source refusal the queue makes under one reason, with the detail beneath.
 
 ### 13. Companion
 

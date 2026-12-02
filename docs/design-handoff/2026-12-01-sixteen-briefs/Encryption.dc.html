@@ -69,7 +69,7 @@ a{color:#4346d1}a:hover{color:#3a3dc0}
 <div class="bb {{theme}}" style="width: 1600px; height: 2640px; padding: 40px 48px; display: flex; flex-direction: column; gap: 24px;">
   <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
     <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1040px;">
-      <span class="eyebrow">04 · #2319 · Ready to build · direction accepted in ADR-0049</span>
+      <span class="eyebrow">04 · #2319 · Behavior ruled · direction accepted in ADR-0049</span>
       <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Live store encryption</h1>
       <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">The setup window comes first, since the open rulings depend on it. Frames marked Proposed follow the design's proposals, not rulings. Times wait for a measurement and show as a placeholder.</p>
     </div>
@@ -86,7 +86,7 @@ a{color:#4346d1}a:hover{color:#3a3dc0}
           <div><span class="eyebrow" style="color: var(--ok);">Encrypted</span><span>The database and capture files in Birdbrain's data folder.</span></div>
           <div><span class="eyebrow">Not encrypted</span><span>Exports such as Evidence Packages and Case Archives, and anything you copy out.</span></div>
         </div>
-        <p>The system's credential store holds the key and opens Birdbrain without asking. A recovery code is the only other way in.</p>
+        <p>The system's credential store holds the key and opens Birdbrain without asking. Your recovery code always works as well. On Linux with no credential store, Birdbrain also asks for a passphrase at each launch.</p>
         <p style="color: var(--t1);">If you lose both, the Cases in Birdbrain cannot be read. Exports stay readable, so keep exporting Cases as your backup.</p>
         <div class="foot"><button class="btn bg">Quit</button><button class="btn bp">Show recovery code</button></div>
       </div></div>
@@ -277,7 +277,7 @@ a{color:#4346d1}a:hover{color:#3a3dc0}
     <p class="qa"><b>4. Linux first launch.</b> Passphrase setup first, then the signing key box, which already names its own subject. Its text stays unchanged.</p>
     <p class="qa"><b>5. A deadline.</b> The prompt states the time for this data folder and offers Later while deferrals remain.</p>
     <p class="qa"><b>6. One window design.</b> Yes. Recovery says "could not read its database"; encryption says "cannot unlock its data". The verb tells damage from a missing key.</p>
-    <p class="qa"><b>7. Theme.</b> Both follow the operating system, so the two windows never differ.</p>
+    <p class="qa"><b>7. Theme.</b> Proposed: both windows follow the operating system, so they never differ. Nothing forces this, since settings can load before either window.</p>
     <p class="qa"><b>8. Members strip.</b> It says what resumes sync, repeats what Dana's installation reports rather than judging Dana, and never says a copy is encrypted: "reports encrypted storage".</p>
   </section>
 </div>

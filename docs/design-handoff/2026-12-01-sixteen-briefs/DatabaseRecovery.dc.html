@@ -57,12 +57,12 @@ a{color:#4346d1}a:hover{color:#3a3dc0}
 .bar span{display:block;height:100%;background:var(--acc-fill)}
 </style>
 </helmet>
-<div class="bb {{theme}}" style="width: 1600px; height: 1780px; padding: 40px 48px; display: flex; flex-direction: column; gap: 28px;">
+<div class="bb {{theme}}" style="width: 1600px; height: 1840px; padding: 40px 48px; display: flex; flex-direction: column; gap: 28px;">
   <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--bd);">
     <div style="display: flex; flex-direction: column; gap: 8px; max-width: 1000px;">
-      <span class="eyebrow">03 · #1739 #1740 · Ready to build · open choices marked</span>
+      <span class="eyebrow">03 · #1739 #1740 · Behavior ruled · open choices marked</span>
       <h1 style="margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.025em; color: var(--t1);">Database recovery, and a copy before each restore</h1>
-      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">Part 1 is a small window that opens before the database, follows the operating system's theme, and knows nothing about Cases. Part 2 shortens the restore confirmations and renames the snapshot card, now that every restore saves a copy first.</p>
+      <p style="margin: 0; font-size: 14px; line-height: 20px; color: var(--t3);">Part 1 is a small window that opens before the database and knows nothing about Cases. Following the operating system's theme is proposed, not required: settings can load before the window. Part 2 shortens the restore confirmations and renames the snapshot card, now that every restore saves a copy first.</p>
     </div>
     <span style="display: flex; align-items: center; gap: 6px; color: var(--t3);"><span class="dot"></span>Ruled yes · 3 open choices</span>
   </header>
@@ -182,7 +182,7 @@ a{color:#4346d1}a:hover{color:#3a3dc0}
         </div>
       </figure>
       <figure class="fig">
-        <figcaption class="cap"><b>8</b>Restore snapshot confirmation · 34 words, was 129</figcaption>
+        <figcaption class="cap"><b>8</b>Restore snapshot confirmation · 34 words, was 134</figcaption>
         <div class="dlg">
           <h3>Restore the copy from 28 Nov 2026?</h3>
           <p>Birdbrain saves a copy of the current database first, so you can undo this. Anything added after 28 Nov 2026, 14:02 will not be in the app. Capture files on disk are not changed.</p>
@@ -221,6 +221,7 @@ a{color:#4346d1}a:hover{color:#3a3dc0}
       <figcaption class="cap"><b>10</b>Results</figcaption>
       <div class="toast"><span class="med m-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><div style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Restored the copy from 28 Nov 2026</span><span style="color: var(--t3); font-size: 11px;">The database you replaced is saved under Database copies.</span></div><button class="btn bo">Undo restore</button></div>
       <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/></svg></span><div style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Not restored</span><span style="color: var(--t3); font-size: 11px;">Birdbrain could not save a copy of the current database first: the disk is full. Nothing was changed.</span></div></div>
+      <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/></svg></span><div style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">Not restored</span><span style="color: var(--t3); font-size: 11px;">Another program is reading the database, such as an AI agent connected to Birdbrain. Wait for it to finish or close it, then try the restore again.</span></div></div>
       <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/></svg></span><div style="display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">The restore failed</span><span style="color: var(--t3); font-size: 11px;">The current database is unchanged and still open.</span></div></div>
       <div class="toast"><span class="med m-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/></svg></span><div style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="color: var(--t1); font-weight: 500;">The restore failed and the database cannot be read</span><span style="color: var(--t3); font-size: 11px;">Quit Birdbrain. At the next start, the recovery window offers the copy saved before this restore.</span></div><button class="btn bo">Quit</button></div>
       <span style="color: var(--t3);">The last one is a dialog, not a toast: it does not time out.</span>
@@ -240,7 +241,7 @@ a{color:#4346d1}a:hover{color:#3a3dc0}
   </section>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":1780}}'>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1600,"height":1840}}'>
 class Component extends DCLogic {
   renderVals() {
     return { theme: (this.props.dark ?? false) ? 'dark' : '', yes: true };

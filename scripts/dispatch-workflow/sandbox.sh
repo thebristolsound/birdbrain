@@ -128,11 +128,13 @@ export HOME=/box/home USER=dispatch LOGNAME=dispatch LANG=C.UTF-8 SHELL=/bin/bas
 # The box's own folder last, so that nothing left there runs in place of a tool.
 export PATH="$path/usr/bin:/bin:/box/home/bin"
 export GIT_CONFIG_GLOBAL=/box/home/.gitconfig GIT_TERMINAL_PROMPT=0
-export HTTPS_PROXY=http://127.0.0.1:3128 HTTP_PROXY=http://127.0.0.1:3128
-export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
-# Not NODE_USE_ENV_PROXY, which doubles the start of every Node process: a test that starts
-# hundreds then runs past its limit. A command that needs it sets it.
-export ELECTRON_GET_USE_PROXY=1 GLOBAL_AGENT_HTTPS_PROXY="$HTTPS_PROXY"
+if [ -z "$offline" ]; then
+  export HTTPS_PROXY=http://127.0.0.1:3128 HTTP_PROXY=http://127.0.0.1:3128
+  export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
+  # Not NODE_USE_ENV_PROXY, which doubles the start of every Node process: a test that starts
+  # hundreds then runs past its limit. A command that needs it sets it.
+  export ELECTRON_GET_USE_PROXY=1 GLOBAL_AGENT_HTTPS_PROXY="$HTTPS_PROXY"
+fi
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
 # mise has no tools in this home, and would try to install them.

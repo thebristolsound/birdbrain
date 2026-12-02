@@ -283,8 +283,8 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
 
   it('starts with no network at all, and no proxy, when told the command needs none', () => {
     const result = run(
-      `ls /run /tools/bin; (exec 3<> /dev/tcp/127.0.0.1/3128) 2> /dev/null && echo reached
-       curl -s -m 3 https://github.com/ > /dev/null; echo "curl $?"; echo ok > /box/work/written`,
+      `ls /run /tools/bin; env | grep -ci proxy; sed 1,2d /proc/net/dev | cut -d: -f1 | tr -d ' '
+       curl -s --noproxy '*' -m 3 https://github.com/ > /dev/null; echo "curl $?"; echo ok > /box/work/written`,
       { SANDBOX_OFFLINE: '1', PATH: '/usr/bin:/bin' }
     )
 
@@ -292,7 +292,8 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
     expect(result.stdout).not.toContain('egress.sock')
     // Neither tool comes into a box with no network.
     expect(result.stdout).not.toMatch(/^(socat|gh)$/m)
-    expect(result.stdout).not.toContain('reached')
+    // Its only interface is its own loopback, and nothing points a program at a proxy.
+    expect(result.stdout).toMatch(/^0\nlo\ncurl /m)
     expect(result.stdout).not.toContain('curl 0')
     expect(existsSync(join(runDir, 'net', 'egress.sock'))).toBe(false)
     expect(readFileSync(join(runDir, 'box', 'work', 'written'), 'utf8')).toBe('ok\n')

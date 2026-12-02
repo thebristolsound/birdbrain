@@ -92,8 +92,9 @@ if command -v mise > /dev/null 2>&1; then
   eval "$(mise env -s bash 2> /dev/null || true)"
 fi
 # The server's own GitHub and Claude credentials named here, and any mise sets, reach no phase:
-# each loads the one it uses, and the token probe meets the same Claude settings as the cycle.
-# The server's other variables still reach the steps that run outside the sandbox.
+# each loads the one it uses, and neither a login nor a gateway of the server's stands in for the
+# host's token in the probe. The server's other variables, other Claude settings among them,
+# still reach the steps that run outside the sandbox, the probe included.
 unset GH_TOKEN GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN \
   ANTHROPIC_BASE_URL
 # The only `claude` the step scripts see, once the toolchain phase has written it.
@@ -377,7 +378,7 @@ case "$phase" in
     if [ ! -s "$run_dir/base" ] || [ ! -d "$work/.git" ]; then
       rm -rf "$work" "$run_dir/base"
       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0 \
-        git clone --quiet --branch main "${DISPATCH_CLONE_URL:-https://github.com/${GITHUB_REPOSITORY:-thebristolsound/birdbrain}}" "$work" \
+        git clone --quiet --no-local --branch main "${DISPATCH_CLONE_URL:-https://github.com/${GITHUB_REPOSITORY:-thebristolsound/birdbrain}}" "$work" \
         2> "$run_dir/clone.log" || fail "could not clone the repository; see $run_dir/clone.log"
       { git -C "$work" rev-parse HEAD > "$run_dir/base.new" && mv "$run_dir/base.new" "$run_dir/base"; } \
         || fail "could not record the commit of the clone in $run_dir/base"

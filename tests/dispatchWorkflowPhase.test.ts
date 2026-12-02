@@ -121,6 +121,7 @@ const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
     'CLAUDE_TOKEN_SOURCE',
     'GIT_CONFIG_GLOBAL',
     'GIT_CONFIG_SYSTEM',
+    'GIT_CONFIG_NOSYSTEM',
     'GIT_CONFIG_COUNT',
     'GIT_CONFIG_PARAMETERS',
     'DISPATCH_CLAUDE_TOKEN_FILE',
@@ -598,6 +599,13 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(left('base')).toBe(head)
         expect(existsSync(join(workDir(), '.github'))).toBe(true)
         expect(existsSync(join(workDir(), 'local.md'))).toBe(false)
+        // A clone of a folder on this machine shares no file with it, so the cycle cannot change it.
+        const shared = spawnSync(
+          'find',
+          [join(workDir(), '.git', 'objects'), '-type', 'f', '-links', '+1'],
+          { encoding: 'utf8' }
+        )
+        expect(shared.stdout).toBe('')
         const shim = spawnSync(join(runDir(), 'bin', 'claude'), ['--version'], { encoding: 'utf8' })
         expect(shim.stdout.trim()).toBe('9.9.9 (stub)')
         pass(['credential'])

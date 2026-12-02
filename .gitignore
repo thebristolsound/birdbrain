@@ -107,7 +107,14 @@ coverage/
 .codex
 .cursor
 .zed
-.kilo
+.kilo/*
+# Shared Kilo agent definitions and permissions.
+!.kilo/kilo.json
+# Load the repository hooks in Kilo sessions.
+!.kilo/plugin/
+.kilo/plugin/*
+# The adapter delegates checks to the shared Claude scripts.
+!.kilo/plugin/birdbrain-hooks.js
 .macroscope
 .sandcastle
 .specify

@@ -87,6 +87,9 @@ fetch_refs() {
 
 fetch_refs
 
+# Kilo sets shell PATH through its plugin and only needs the shared ref refresh here.
+if [ "${1:-}" = --refs-only ]; then exit 0; fi
+
 # Report whether the machine account's token (ADR-0027) is available, so a session reads the
 # fact instead of recalling it from memory that can go stale (#1774). Sourced the way the
 # dispatch routine loads it, in a subshell with output discarded so neither the token nor a

@@ -453,6 +453,37 @@ describe('Codex', () => {
     expect(relayBody(reviewed(), SHA)).not.toContain('CONFIRMED')
   })
 
+  it('asks for each ruling in an inline comment, which is the text Codex publishes', () => {
+    const body = relayBody(reviewed({ ...allDone, correctness: pass([blocking]) }), SHA)
+    expect(body).toContain('Post one inline review comment for each finding')
+    expect(body).toContain('A refutation is a required result')
+    expect(body).not.toContain('End your review with')
+    expect(relayBody(reviewed(), SHA)).not.toContain('inline review comment')
+  })
+
+  it('reads a refutation posted as an inline comment, and does not block on that comment', () => {
+    const title = '**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow)</sub></sub>  F1'
+    const comment = {
+      id: 21,
+      user: { login: CODEX },
+      commit_id: SHA,
+      created_at: NOW,
+      path: 'src/a.ts',
+      line: 4,
+      body: `${title}**\n\nF1: REFUTED - the guard is at line 3.`
+    }
+    const sources = { reviews: [], comments: [], reviewComments: [comment] }
+    const rulings = parseRulings(codexTexts(sources, SHA, RELAY_AT))
+    const found = codexFindings([comment], SHA)
+    const state = {
+      ...reviewed({ ...allDone, correctness: pass([blocking]) }),
+      claudeVerify: { 21: { ruling: 'CONFIRMED', reason: 'r' } }
+    }
+    expect(rulings).toEqual({ F1: 'REFUTED' })
+    expect(decide(facts({ state, rulings, codexFindings: found })).status).toBe('success')
+    expect(decide(facts({ state, rulings: {}, codexFindings: found })).status).toBe('failure')
+  })
+
   it('mentions nobody but Codex, once, whatever a finding says', () => {
     const state = reviewed({
       ...allDone,

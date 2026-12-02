@@ -102,6 +102,8 @@ coverage/
 !.claude/skills/curate-friction/
 # Collects bounded weekly queue proposals and triage inputs without GitHub writes.
 !.claude/skills/plan-agent-queue/
+# Runs the pinned local implementer smoke fixtures and preserves exhausted replay attempts.
+!.claude/skills/replay-implementer/
 # The after-the-fact review of merges the fleet did not finish, and its debt list.
 !.claude/skills/catch-up-review/
 # The SessionStart hook that settings.json runs.

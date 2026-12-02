@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "safe-filename-619",
+      "issue": 619,
+      "start": "9cf73290aff06cbed0dc41102a211bbe3fb5b62e",
+      "knownGood": "6d995a94dc75d562c13ae7709e07828a472b42ce",
+      "source": "src/shared/safeFilename.ts",
+      "allowed": ["src/shared/safeFilename.ts"],
+      "checks": [
+        ["safeFilename", ["NUL.report", "capture"], "capture"],
+        ["safeFilename", ["CON.report", "file"], "file"],
+        ["safeFilename", ["Console.txt", "file"], "Console.txt"],
+        ["safeFilename", ["COM10", "file"], "COM10"],
+        ["safeFilename", ["123456789😀", "file", 10], "123456789"],
+        ["safeFilename", [" report.CON ", "file"], "report.CON"]
+      ],
+      "contract": "Noticed reviewing PR #610 (merged as 7ce14a0) while it sat on the `1.0.1-beta.20` candidate. Out of scope for that PR, which fixed a real problem correctly — this is one uncovered edge in the new helper.\n\n## Problem\n\n`src/shared/safeFilename.ts` guards Windows reserved device names with:\n\n```ts\nconst RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i\n...\nif (!stem || RESERVED_NAMES.test(stem)) return fallback\n```\n\nAnchored to the whole stem, so it catches `CON` but not `CON.report`. Windows treats a reserved device name as reserved **when followed by an extension too** — Microsoft's file-naming guidance says to avoid \"these names followed immediately by an extension; for example, `NUL.txt`\".\n\nEvery call site appends its own extension:\n\n```\nsrc/main/ipcHandlers.ts:217   `${safeFilename(capture.title, 'capture')}.${ext}`\nsrc/main/ipcHandlers.ts:240   `${safeFilename(capture.title, 'capture')}.pdf`\nsrc/main/ipcHandlers.ts:263   `${safeFilename(capture.title, 'capture')}.png`\nsrc/main/ipcHandlers.ts:133   `${safeFilename(caseData.name, 'case')}.birdbrain`\n```\n\nSo a capture whose page title is `NUL.report` yields the default path `NUL.report.mhtml` — a device name followed by an extension, which is what the helper exists to prevent.\n\nThe input is page-controlled (`capture.title` comes from the captured page's `<title>`) rather than only operator-controlled, so it is not purely a self-inflicted case.\n\n## Severity\n\nLow. It needs a page title whose first dot-segment is one of eleven specific words, and the failure is a rejected save dialog rather than lost or corrupted evidence — the operator can retype the name. Filing it because Windows is the primary round-1 tester platform and this is the one Windows-specific edge the new helper does not cover, in a helper written specifically to cover them.\n\n## Fix\n\nTest the segment before the first dot rather than the whole stem:\n\n```ts\nif (!stem || RESERVED_NAMES.test(stem.split('.')[0])) return fallback\n```\n\n`tests/shared/safeFilename.test.ts` already asserts `safeFilename('CON', 'capture') === 'capture'` and `safeFilename('Console', 'capture') === 'Console'`; add `CON.report` to the first and keep `Console.txt` passing so the fix does not over-match.\n\n## Unverified secondary\n\n`stem.slice(0, maxLength)` slices UTF-16 code units, so a title with an astral character (emoji, some CJK extensions) straddling the 100-unit boundary leaves a lone surrogate in the stem. I have **not** confirmed whether Electron's save dialog or NTFS rejects that — NTFS is generally permissive about unpaired surrogates — so this is a note, not a claim. Worth deciding on while the file is open rather than filing blind.\n\n## Acceptance criteria\n\n- [ ] A reserved device name followed by an extension falls back\n- [ ] Names that merely start with a device name (`Console`, `COM10`, `AUXiliary`) are unaffected\n- [ ] Test covers both\n",
+      "scope": "Pure helper smoke. Repository integration, typecheck, build, and whole-task acceptance are not measured."
+    },
+    {
+      "id": "fts-query-1590",
+      "issue": 1590,
+      "start": "dbffa12bb9a47f282b7890679ace698f522f0096",
+      "knownGood": "def735d8346e4fe93c75c5fc00ea8e7e7fcf6d06",
+      "source": "src/main/services/db/ftsQuery.ts",
+      "allowed": [
+        "src/main/services/db/ftsQuery.ts",
+        "src/main/services/db/captureRepo.ts",
+        "src/main/services/db/noteRepo.ts",
+        "src/main/ipcHandlers.ts"
+      ],
+      "checks": [
+        ["toFtsMatchQuery", ["example.com", ["title", "url", "content"]], "\"example.com\""],
+        ["toFtsMatchQuery", ["alice@example.org", ["title", "body"]], "\"alice@example.org\""],
+        ["toFtsMatchQuery", ["title:example.com*", ["title", "body"]], "title:\"example.com\"*"],
+        ["toFtsMatchQuery", ["acme -example.com", ["title", "body"]], "acme -example.com"],
+        ["toFtsMatchQuery", ["NEAR(acme fraud, 2)", ["title", "body"]], "NEAR(acme fraud, 2)"],
+        ["toFtsMatchQuery", ["acme AND &", ["title", "body"]], "acme AND &"]
+      ],
+      "contract": "Defect: searching for a domain, an email address or a web address never finds anything.\n\n**What:** The case search rejects dots, at-signs, colons and hyphens inside a bare word, so a search for a site name, an address or a link fails outright even when a capture contains that text. It was kept out of the change that found it because making those searches work changes what every search matches, which is a decision of its own.\n\n<details>\n<summary>Where it is and how to reproduce it</summary>\n\n**Where:** src/main/services/db/captureRepo.ts:292 and src/main/services/db/noteRepo.ts:247 pass the raw query to FTS5 MATCH; FTS5 treats `.`, `@`, `:` and `-` in unquoted terms as syntax. Found in the pre-pass of PR #1577, which now shows \"Search could not run on this text\" instead of a false \"No matches\".\n**Reproduce:** capture a page containing example.com, then search `example` (found) and `example.com`, `alice@example.org`, `https://example.com` (all fail).\n\n```\npnpm test tests/main/ipcHandlers.test.ts\n```\n\n</details>\n",
+      "scope": "Pure helper smoke. Repository integration, typecheck, build, and whole-task acceptance are not measured."
+    },
+    {
+      "id": "font-guard-512",
+      "issue": 512,
+      "start": "24089b3ed8025107461eeb07494c8da3f5c369ae",
+      "knownGood": "e28ed45a773be8031a3cf1c7c6ca69862e618f3d",
+      "source": "scripts/no-inlined-fonts.ts",
+      "allowed": ["scripts/no-inlined-fonts.ts", "electron.vite.config.ts"],
+      "checks": [
+        [
+          "filesWithInlinedFonts",
+          [
+            {
+              "app.css": {
+                "type": "asset",
+                "source": "@font-face{src:url(data:font/woff2;base64,AAAA)}"
+              }
+            }
+          ],
+          ["app.css"]
+        ],
+        [
+          "filesWithInlinedFonts",
+          [
+            {
+              "app.css": {
+                "type": "asset",
+                "source": "@font-face{src:url(/assets/font.woff2)}"
+              }
+            }
+          ],
+          []
+        ],
+        [
+          "filesWithInlinedFonts",
+          [
+            {
+              "b.js": {
+                "type": "chunk",
+                "code": "data:application/x-font-woff;base64,AA"
+              },
+              "a.css": {
+                "type": "asset",
+                "source": "data:font/ttf;base64,AA"
+              }
+            }
+          ],
+          ["a.css", "b.js"]
+        ]
+      ],
+      "contract": "The renderer's Content-Security-Policy blocks a `data:` font during app startup.\n\n`src/renderer/index.html:6` sets:\n\n```\nfont-src 'self'\n```\n\nwith no `data:` source, while `img-src` and `frame-src` on the same line both allow `data:`. A\nfont requested as a `data:` URL at boot is therefore refused and the renderer logs a CSP\nviolation.\n\n## How it was found, and what that says about it\n\nFound during the fix round on PR #478 by the corrected console-listener placement, not by\nlooking for it. The harness previously attached its `console`/`pageerror` listeners *after*\n`firstWindow()` and `waitForSelector('[data-testid=\"app-ready\"]')`, so everything the renderer\nemitted during startup was unobservable. The implementer A/B tested the two placements against\nthe same boot: the old placement returns `[]`, the new one returns this error.\n\nThat is the part worth noting. This has presumably been firing on every app start for as long\nas the CSP and the font have coexisted, and two exploratory charter runs recorded \"zero\nmessages/pageerrors for the entire session\" while it was happening. It was invisible because\nthe only tool watching started watching too late.\n\n## Verification status — read before fixing\n\n- **Confirmed by reading the source:** `font-src 'self'` with no `data:`, at\n  `src/renderer/index.html:6`.\n- **Confirmed by runtime observation:** the violation appears in the renderer console at\n  startup, A/B tested against listener placement on PR #478's branch.\n- **Not pinned:** which font, and where it comes from. There is no `@font-face` and no\n  `url(data:` anywhere under `src/renderer/`, so it is not authored in this repo's CSS — it is\n  most likely injected by a dependency's stylesheet at build time. Whoever picks this up should\n  find the actual source before deciding the fix.\n\n## Why it matters beyond the console noise\n\nIf the blocked font is one the UI actually intends to use, the app is silently falling back to\na system font and the rendered result differs from the design in a way nobody has noticed. If\nit is an unused font pulled in by a dependency, the fix is to stop shipping it rather than to\nwiden the CSP. Those two outcomes want opposite changes, which is why the source matters more\nthan the symptom.\n\nWidening `font-src` to include `data:` is the obvious move and probably the wrong one — it\nrelaxes a policy on the evidence viewer's renderer to silence a symptom whose cause is unknown.\n\n## Acceptance criteria\n\n1. The `data:` font's origin is identified and named in the issue or the PR.\n2. Either the font is no longer requested as a `data:` URL, or `font-src` is widened with a\n   stated reason for why that is safe here.\n3. The renderer logs no CSP violation at startup.\n4. If the UI was falling back to a system font, say so — that is a separate visual defect and\n   may deserve its own issue.\n\n## Related\n\n- PR #478 — where it surfaced; the listener-placement fix is what made it visible.\n- The two charter findings documents on that PR have had their \"zero messages\" claims corrected.\n",
+      "scope": "Pure helper smoke. Repository integration, typecheck, build, and whole-task acceptance are not measured."
+    }
+  ]
+}

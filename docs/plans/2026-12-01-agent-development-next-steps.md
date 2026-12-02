@@ -2,8 +2,9 @@
 
 **Status:** active. The maintainer approved the scope and count limits on 2026-12-01. Three
 council rounds are complete; all members support implementation subject to the runtime
-prerequisites below. Interrupted-verification recovery and authoring guidance are implemented;
-the remaining slices and runtime prerequisites are still open.
+prerequisites below. Health and review readers, interrupted-verification recovery, capture
+adapters, bounded planning inputs, and replay verification are implemented locally. Model
+planning, model replay, same-head finder recovery, and their activation prerequisites remain open.
 
 ## Scope and authorization
 
@@ -402,7 +403,16 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   front-matter dependency fails under the workspace YAML override. The capture copies only
   vendor preview data into a disposable home, records versions, and terminates the server
   process group. All ten task/control/artifact tests passed with Linux probes enabled.
-- In flight: replay controls and final fleet prerequisite accounting. The no-write planning snapshot
+- Shipped locally: three frozen helper smoke cases from merged agent tasks, with pinned issue
+  bodies, starting commits, merged commits, and hidden expected results. All three starting
+  snapshots failed and all merged snapshots passed. Candidate inspection and execution both
+  run inside isolation; only allowlisted source bytes reach a fresh verifier snapshot.
+  Tests rejected wrong, test-disabling, symlink, and early-exit patches and denied reads of
+  answer, oracle, and session canaries. These cases measure helper behavior, not whole-task
+  acceptance or a full build. The CLI takes the existing full-suite lock. Model replay and
+  its schedule remain blocked by the unverified model-tool router. Replay-mode instructions
+  end at a local patch, and changed configurations cannot clear an unfinished case lock.
+- In flight: final fleet prerequisite accounting and verification. The no-write planning snapshot
   stopped on a GitHub TLS timeout and produced no partial report.
   Model planning is blocked because the selected T3 harness has no verified confined tool
   router. The skill reports this prerequisite instead of starting an unrestricted session.
@@ -410,9 +420,10 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   finder re-review and its separate persistent ledger remain unimplemented and inactive.
   No live cancellation or historical line-count mismatch has been reproduced; the recovery
   regression covers the saved interrupted state, not the original platform cancellation.
-- Next command: `git status --short`, then implement screenshot snapshot and artifact controls.
-- Next implementation step: build and capture inside the tested command sandbox. Keep the
-  unresolved model-runtime prerequisite explicit; it also applies to replay implementation.
+- Next command: `git status --short`, then finish the no-write planning dry run and fleet
+  prerequisite record before `BIRDBRAIN_PIPELINE_PROBES=1 mise exec -- pnpm preflight`.
+- Next implementation step: preserve the current review gate while recording the unavailable
+  same-head checks. Keep the unresolved model-runtime prerequisite explicit.
 - Open prerequisites: same-head Codex generation support, safe armed auto-merge behavior, and
   tested planner, replay, and capture isolation in the selected harness. These prerequisites
   block their mechanisms, not the independent no-model slices. No model schedule or external

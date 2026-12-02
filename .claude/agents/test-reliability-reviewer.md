@@ -80,10 +80,10 @@ For every test or spec the PR adds or edits, write its claim in one sentence fro
 Then go the other way: for each claim from section 1 with no test that would fail if it broke,
 write a finding naming the claim and the missing assertion.
 
-On a PR the evidence gate covers (the `evidence-affecting` label, or a blocking-tier path in
-`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`), a test that cannot fail on a
-hashing, signing, manifest or verification path is blocking: the PR's Evidence impact section
-leans on that test.
+On a PR the evidence gate covers (a blocking-tier path in
+`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`; no label is involved since
+ADR-0064), a test that cannot fail on a hashing, signing, manifest or verification path is
+blocking: the gate's known-answer test requirement leans on that test.
 
 ## 4. Report
 
@@ -99,7 +99,7 @@ Return a report with:
   test result), and the assertion that would pin it. Then the probe's surviving mutants you
   judged equivalent, with the reason for each, and anything you could not check and why.
 
-Severity is literal. `blocking`: the PR or its Evidence impact section relies on a test that
+Severity is literal. `blocking`: the PR or its description relies on a test that
 cannot fail, or a claimed behaviour has no test that would catch it breaking. `advisory`: a
 weak assertion next to a strong one, a surviving mutant on a line the PR does not claim is
 tested, an end-to-end wait on a timeout. Every claim you make about what a test does must cite

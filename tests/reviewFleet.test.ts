@@ -1017,7 +1017,7 @@ describe('merge request ordering', () => {
   it('serializes PR runs without replacing pending withdrawals', () => {
     const workflow = readFileSync(join(WORKFLOWS, 'merge-on-label.yml'), 'utf8')
     expect(workflow).toMatch(
-      /^concurrency:\n {2}group: merge-on-label-\$\{\{ github.event.pull_request.number \|\| github.event.issue.number \}\}\n {2}queue: max$/m
+      /^concurrency:\n {2}group: merge-on-label-\$\{\{ github.event.pull_request.number \}\}\n {2}queue: max$/m
     )
   })
 

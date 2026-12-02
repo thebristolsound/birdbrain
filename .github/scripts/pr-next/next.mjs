@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url'
 import {
   approvalStamp,
   breakGlassAuthorized,
-  closedIssues,
   decide as gate,
   effectiveReview,
   fleetCovers,
@@ -137,9 +136,11 @@ export function decideNext(f) {
   if (f.labels.includes('review:requested')) return answer('wait', 'a requested review is queued')
   if (fleetOwed) return answer('wait', 'waiting on the review fleet')
   const ownPr = f.author === f.maintainer && !f.crossRepo && !f.labels.includes('agent-pr')
-  if ((f.gate.evidence || f.gate.credential) && !f.gate.signedOff) {
-    const what = f.gate.evidence ? 'evidence-affecting' : 'changes release-credential paths'
-    return answer('approve', `${what}; needs your sign-off at ${f.headSha.slice(0, 7)}`)
+  if (f.gate.credential && !f.gate.signedOff) {
+    return answer(
+      'approve',
+      `changes release-credential paths; needs your sign-off at ${f.headSha.slice(0, 7)}`
+    )
   }
   if (!ownPr && !fromMachine && !f.gate.signedOff)
     return answer('review', `opened by ${f.author}; nobody has approved it at head`)
@@ -226,9 +227,6 @@ function readFacts(repo, n, ctx) {
     files,
     labels,
     maintainer: ctx.maintainer,
-    issueEvidence: closedIssues(pr.body).filter((i) =>
-      api(`repos/${repo}/issues/${i}/labels`).some((l) => l.name === 'evidence-affecting')
-    ),
     prepass: trustedPrepass(statuses, [ctx.maintainer, ctx.machine]),
     fleet: fleetVerdict(statuses, ctx.machine),
     fleetRequired: fleetCovers({

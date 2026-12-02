@@ -174,28 +174,14 @@ any_author=""; [ "$cli" = "gh" ] && any_author="--any-author"
 "$body_check" --posted $any_author "$work/body.md" || fail "the body does not pass post-pr-body; fix it with '$cli pr edit $n --body-file <file>' first"
 say "body passes post-pr-body"
 
-# 4. Evidence-affecting: the machine account never merges one (ADR-0005, ADR-0014).
 # Only a "Closes" first line names issues; "No issue: follow-up to #N" closes nothing.
 closes=""
 case "$(head -1 "$work/body.md")" in
   Closes\ *) closes="$(head -1 "$work/body.md" | grep -oE '#[0-9]+' | tr -d '#' | tr '\n' ' ')" ;;
 esac
-evidence=""
-case " $labels " in *" evidence-affecting "*) evidence="PR label" ;; esac
-for i in $closes; do
-  # Captured first so an API failure refuses rather than reading as "no label".
-  issue_labels="$("$cli" api "repos/{owner}/{repo}/issues/$i/labels" --jq '.[].name')" || fail "cannot read the labels of issue #$i"
-  if printf '%s\n' "$issue_labels" | grep -qx 'evidence-affecting'; then
-    evidence="${evidence:+$evidence, }issue #$i label"
-  fi
-done
-if [ -n "$evidence" ]; then
-  [ "$cli" = "agh" ] && fail "evidence-affecting ($evidence): human review and a human merge only"
-  say "evidence-affecting ($evidence): merging as the human reviewer"
-fi
 
-# 4b. The review rule is gone (ADR-0041); merge-gate, checked above, is the sign-off. --admin is
-#     the ruleset bypass and is never chosen here on the caller's behalf.
+# 4. The review rule is gone (ADR-0041); merge-gate, checked above, is the sign-off. --admin is
+#    the ruleset bypass and is never chosen here on the caller's behalf.
 [ -n "$admin" ] && say "merging with the admin bypass, as asked"
 
 # 5. Subject and body for the squash commit.

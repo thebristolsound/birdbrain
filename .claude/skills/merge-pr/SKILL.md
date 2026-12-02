@@ -42,10 +42,7 @@ authenticates as the machine account.
    without the attribution line passes; under `agh` the line is required. Both run it with
    `--posted`, so a Yes body whose screenshots are local files or missing is refused. A body
    that fails is fixed with `pr edit <n> --body-file <file>` first.
-4. `evidence-affecting`, on the PR or an issue named on its `Closes` line: refused under
-   `agh` (ADR-0005, ADR-0014); under `gh` it proceeds, because the maintainer running it is the
-   human review. A label read that fails refuses the merge rather than reading as "no label."
-5. The `merge-gate` check (ADR-0041) replaces the code-owner review rule, so no author needs
+4. The `merge-gate` check (ADR-0041) replaces the code-owner review rule, so no author needs
    the bypass. When it is the red check, the script first re-runs the last attempt of every red
    completed `merge-gate` run at head, because a pre-pass verdict is a commit status and
    does not start that job; a run still in progress is left to finish. When no run is red or in
@@ -60,8 +57,9 @@ The `merge` label path, `.github/workflows/merge-on-label.yml`, composes the sam
 `scripts/compose.mjs` and enables auto-merge as the machine account; the ruleset above keeps
 that auto-merge from firing today.
 
-The dispatcher's other conditions (a `success` pre-pass verdict on this sha, slot state, the
-blocking-tier path list) stay the dispatcher's to establish.
+The dispatcher's other conditions (a `success` pre-pass verdict on this sha, slot state) stay
+the dispatcher's to establish. The script reads no `evidence-affecting` label: it gates nothing
+since ADR-0064.
 
 ## What it does
 

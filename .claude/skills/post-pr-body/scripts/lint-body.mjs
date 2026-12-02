@@ -34,8 +34,15 @@ const SECTIONS = [
   '## Verification'
 ]
 // Review findings is optional here because a human-written body and a body written before the
-// section existed may leave it out; an agent-written body needs it (see lintBody).
-const OPTIONAL = ['## Review findings', '## Not done', '## Before merge', '## After merge']
+// section existed may leave it out; an agent-written body needs it (see lintBody). Evidence-affecting
+// left the template with ADR-0064 and is still accepted on a body written before it.
+const OPTIONAL = [
+  '## Review findings',
+  '## Not done',
+  '## Before merge',
+  '## After merge',
+  '## Evidence-affecting'
+]
 const REQUIRED = SECTIONS.filter((s) => !OPTIONAL.includes(s))
 // The one visible line of Review findings, and the shape of each row in its collapsed block. The
 // reasons are the ones the table in ../../ship-unit/SKILL.md, "Sorting a finding", gives.
@@ -603,7 +610,8 @@ export function lintBody(raw, { anyAuthor = false, posted = false } = {}) {
 
   const changes = section('## Changes')
   if (changes) {
-    const outside = topText(changes)
+    // With no Evidence-affecting section, the preflight marker above Verification falls in Changes.
+    const outside = topText(changes).filter((i) => !PREFLIGHT_MARKER.test(visibleText[i].trim()))
     if (outside.length) {
       findings.push(`Changes is <details> blocks of file groups and decisions; found text outside them: "${visibleText[outside[0]].trim().slice(0, 60)}"`)
     }

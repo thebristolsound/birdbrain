@@ -58,7 +58,7 @@ export function approvalStamp(statuses) {
 
 // All readers require a dedicated workflow-token stamp for this exact head as well as the
 // live label and its maintainer actor. Status payloads omit the SHA, so the trusted stamp
-// description also names it. Evidence approval never authorizes a review override.
+// description also names it. A sign-off never authorizes a review override.
 export function breakGlassAuthorized(labels, statuses, labeler, maintainer, sha) {
   const stamp = statuses.find(
     (s) => s.context === 'merge/break-glass' && s.creator?.login === 'github-actions[bot]'
@@ -122,10 +122,6 @@ export function decide(f) {
   const approvedLabel = f.labels.includes('approved') && f.approvalStamp === 'success'
   const signedOff = approvedReview || approvedLabel
   const needs = `needs an approving review from ${f.maintainer} on this commit, or the approved label applied by ${f.maintainer} while this commit was the head`
-  const evidence = f.labels.includes('evidence-affecting') || f.issueEvidence.length > 0
-  if (evidence && !signedOff) {
-    reasons.push(`evidence-affecting with no sign-off at head: ${needs}`)
-  }
   // A PR the maintainer opened comes from a session the maintainer watched, as for the pre-pass.
   const credential = f.author === f.maintainer ? [] : credentialFiles(f.files)
   if (credential.length > 0 && !signedOff) {
@@ -143,7 +139,6 @@ export function decide(f) {
   return {
     pass: reasons.length === 0,
     agent,
-    evidence,
     credential: credential.length > 0,
     signedOff,
     reasons
@@ -206,9 +201,6 @@ function readFacts(repo, pr) {
   const labels = pr.labels.map((l) => l.name)
   const maintainer = readMaintainer()
   const machine = process.env.BIRDBRAIN_AGENT_GH_LOGIN || 'birdbrain-agent'
-  const issueEvidence = closedIssues(pr.body).filter((i) =>
-    api(`repos/${repo}/issues/${i}/labels`).some((l) => l.name === 'evidence-affecting')
-  )
   const statuses = api(`repos/${repo}/commits/${headSha}/statuses?per_page=100`)
   // A rename names its old path too, so moving a file out of a credential path still counts.
   const files = api(`repos/${repo}/pulls/${n}/files?per_page=100`).flatMap((file) =>
@@ -221,7 +213,6 @@ function readFacts(repo, pr) {
     files,
     labels,
     maintainer,
-    issueEvidence,
     prepass: trustedPrepass(statuses, [maintainer, machine]),
     fleet: fleetVerdict(statuses, machine),
     fleetRequired: fleetCovers({
@@ -252,10 +243,8 @@ function judge(repo, n) {
   const facts = readFacts(repo, pr)
   const verdict = decide(facts)
   console.log(
-    `PR #${n} at ${facts.headSha.slice(0, 12)}: agent=${verdict.agent} evidence=${verdict.evidence} credential=${verdict.credential}`
+    `PR #${n} at ${facts.headSha.slice(0, 12)}: agent=${verdict.agent} credential=${verdict.credential}`
   )
-  if (verdict.evidence && facts.issueEvidence.length)
-    console.log(`evidence-affecting through issue(s) #${facts.issueEvidence.join(', #')}`)
   if (verdict.pass) console.log('merge-gate: pass')
   for (const r of verdict.reasons) console.log(`merge-gate: blocked: ${r}`)
   return { number: pr.number, headSha: facts.headSha, verdict }

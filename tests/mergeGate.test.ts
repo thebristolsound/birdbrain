@@ -23,14 +23,13 @@ const base = {
   files: [] as string[],
   labels: [] as string[],
   maintainer: 'owner',
-  issueEvidence: [] as number[],
   prepass: 'absent',
   reviews: [] as Array<{ state: string; user: string; commit: string }>,
   approvalStamp: 'absent'
 }
 
 describe('merge-gate decide', () => {
-  it('passes a PR with no agent label and no evidence label', () => {
+  it('passes a PR with no agent label', () => {
     expect(decide(base).pass).toBe(true)
   })
 
@@ -45,54 +44,8 @@ describe('merge-gate decide', () => {
     expect(decide({ ...base, author: 'owner', labels: ['agent-authored'] }).pass).toBe(true)
   })
 
-  it('blocks an evidence-affecting PR with no sign-off', () => {
-    const verdict = decide({ ...base, labels: ['evidence-affecting'] })
-    expect(verdict.pass).toBe(false)
-    expect(verdict.reasons[0]).toContain('no sign-off at head')
-  })
-
-  it('treats a closed issue with the evidence label as evidence-affecting', () => {
-    expect(decide({ ...base, issueEvidence: [7] }).pass).toBe(false)
-  })
-
-  it('accepts an approving review from the maintainer on the head commit', () => {
-    const reviews = [{ state: 'APPROVED', user: 'owner', commit: HEAD }]
-    expect(decide({ ...base, labels: ['evidence-affecting'], reviews }).pass).toBe(true)
-  })
-
-  it('rejects an approval on an older commit or from someone else', () => {
-    const stale = [{ state: 'APPROVED', user: 'owner', commit: 'b'.repeat(40) }]
-    const other = [{ state: 'APPROVED', user: 'someone', commit: HEAD }]
-    expect(decide({ ...base, labels: ['evidence-affecting'], reviews: stale }).pass).toBe(false)
-    expect(decide({ ...base, labels: ['evidence-affecting'], reviews: other }).pass).toBe(false)
-  })
-
-  it('accepts the approved label only with the sign-off stamp on the head commit', () => {
-    const labels = ['evidence-affecting', 'approved']
-    expect(decide({ ...base, labels, approvalStamp: 'success' }).pass).toBe(true)
-    expect(decide({ ...base, labels }).pass).toBe(false)
-    expect(decide({ ...base, labels: ['evidence-affecting'], approvalStamp: 'success' }).pass).toBe(
-      false
-    )
-  })
-
-  it('lets a later change request withdraw an approval on the same commit', () => {
-    const reviews = [
-      { state: 'APPROVED', user: 'owner', commit: HEAD },
-      { state: 'COMMENTED', user: 'owner', commit: HEAD },
-      { state: 'CHANGES_REQUESTED', user: 'owner', commit: HEAD }
-    ]
-    expect(decide({ ...base, labels: ['evidence-affecting'], reviews }).pass).toBe(false)
-  })
-
-  it('needs both a pre-pass and a sign-off on an evidence-affecting agent PR', () => {
-    const labels = ['agent-pr', 'evidence-affecting', 'approved']
-    const verdict = decide({ ...base, labels, approvalStamp: 'success', prepass: 'failure' })
-    expect(verdict.pass).toBe(false)
-    expect(verdict.reasons).toHaveLength(1)
-    expect(decide({ ...base, labels, approvalStamp: 'success', prepass: 'success' }).pass).toBe(
-      true
-    )
+  it('reads the evidence-affecting label as no gate of its own', () => {
+    expect(decide({ ...base, labels: ['evidence-affecting'] }).pass).toBe(true)
   })
 })
 
@@ -130,6 +83,33 @@ describe('merge-gate on changes that reach the release credentials', () => {
     }
   })
 
+  it('rejects an approval from someone else', () => {
+    const files = ['.github/workflows/ci.yml']
+    const other = [{ state: 'APPROVED', user: 'someone', commit: HEAD }]
+    expect(decide({ ...base, files, reviews: other }).pass).toBe(false)
+  })
+
+  it('lets a later change request withdraw an approval on the same commit', () => {
+    const files = ['.github/workflows/ci.yml']
+    const reviews = [
+      ...approve,
+      { state: 'COMMENTED', user: 'owner', commit: HEAD },
+      { state: 'CHANGES_REQUESTED', user: 'owner', commit: HEAD }
+    ]
+    expect(decide({ ...base, files, reviews }).pass).toBe(false)
+  })
+
+  it('needs both a pre-pass and a sign-off on such an agent PR', () => {
+    const files = ['.github/workflows/ci.yml']
+    const labels = ['agent-pr', 'approved']
+    const verdict = decide({ ...base, files, labels, approvalStamp: 'success', prepass: 'failure' })
+    expect(verdict.pass).toBe(false)
+    expect(verdict.reasons).toHaveLength(1)
+    expect(
+      decide({ ...base, files, labels, approvalStamp: 'success', prepass: 'success' }).pass
+    ).toBe(true)
+  })
+
   it('accepts the stamped approved label as the sign-off', () => {
     const files = ['.github/workflows/ci.yml']
     const labels = ['approved']
@@ -140,15 +120,6 @@ describe('merge-gate on changes that reach the release credentials', () => {
   it("passes such a PR opened under the maintainer's account", () => {
     const files = ['.github/workflows/release.yml']
     expect(decide({ ...base, author: 'owner', files }).pass).toBe(true)
-  })
-
-  it('gives an evidence-affecting PR that also touches a workflow one reason for each', () => {
-    const files = ['.github/workflows/ci.yml']
-    const verdict = decide({ ...base, files, labels: ['evidence-affecting'] })
-    expect(verdict.reasons).toHaveLength(2)
-    expect(decide({ ...base, files, labels: ['evidence-affecting'], reviews: approve }).pass).toBe(
-      true
-    )
   })
 })
 
@@ -217,8 +188,9 @@ describe('merge-gate review fleet (ADR-0057)', () => {
 
   it('lets break-glass stand in for the fleet, and nothing else', () => {
     expect(decide({ ...covered, breakGlass: true }).pass).toBe(true)
-    const evidence = { ...covered, breakGlass: true, labels: ['evidence-affecting'] }
-    expect(decide(evidence).pass).toBe(false)
+    const files = ['.github/workflows/ci.yml']
+    const credential = { ...covered, author: 'someone', breakGlass: true, files }
+    expect(decide(credential).pass).toBe(false)
   })
 
   it('does not require the fleet on a PR it does not cover', () => {

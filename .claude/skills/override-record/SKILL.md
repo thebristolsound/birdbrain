@@ -62,8 +62,8 @@ severity band.
 
 ## 3. Classify against ADR-0007 rule 3 — before anything is filed
 
-**Findings against the evidence gate itself may not be deferred.** That is the Evidence impact
-section, the known-answer test, and backward verification of existing packages. Deferring one
+**Findings against the evidence gate itself may not be deferred.** That is the known-answer
+test or its written justification, and backward verification of existing packages (ADR-0064). Deferring one
 would merge an admitted gap in exactly the obligations ADR-0004 and ADR-0005 exist to enforce.
 
 If any finding is of that kind, **stop before filing anything** and put it to the human: it
@@ -92,10 +92,10 @@ than duplicating.
 
 Each issue carries: the finding verbatim (its failure scenario is the valuable part), the
 `file:line`, a link to the pre-pass comment, and a line saying it was deferred at the merge of
-PR #N. Label `bug` when it describes a defect, and `evidence-affecting` when the touched paths
-are on the list in `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` — note that
-an evidence-*affecting* finding is not the same as a rule-3 evidence-*gate* finding and may be
-deferred normally.
+PR #N. Label `bug` when it describes a defect. No `evidence-affecting` label: it gates nothing
+since ADR-0064. A finding on a path in
+`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` is not the same as a rule-3
+evidence-*gate* finding and may be deferred normally.
 
 ## 6. Compose and post
 

@@ -86,9 +86,9 @@ The directory you start in may be another checkout on another commit.
     file still covers it;
   - every other test the change adds or edits, with the setup and mocks that test runs under
     and the helpers it calls directly. What those helpers call in turn is not assigned.
-- For a change to a `blocking` evidence-path file, check that the body has an Evidence impact
-  section, that a known-answer test or written justification covers the changed behaviour, and
-  whether a package exported by an earlier version would stop verifying.
+- For a change to a `blocking` evidence-path file, check that a known-answer test, or a written
+  justification in the body, covers the changed behaviour, and whether a package exported by an
+  earlier version would stop verifying. No Evidence impact section is owed (ADR-0064).
 - For each touched workflow, name each job that holds a credential, as item 4 under "What to
   read first" defines both, then check what the pull request's author controls in that job:
   code it runs from the pull request's tree, and pull request text that reaches a `run:`

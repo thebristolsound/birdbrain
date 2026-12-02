@@ -6,9 +6,9 @@
 # takes the label off again.
 #
 # Why the exemptions: on 2026-10-23 the 176 issues this workflow had closed included 36
-# `evidence-affecting` ones (one `security`), 10 waiting on the maintainer and 42 nobody had
+# labelled as touching evidence (one `security`), 10 waiting on the maintainer and 42 nobody had
 # triaged. Their 14 quiet days measured the maintainer's attention, not whether the defect was
-# real.
+# real. The evidence label left the exempt list with the label itself on 2026-12-02 (ADR-0064).
 #
 # Env in: GH_TOKEN (github.token, issues: write), GITHUB_REPOSITORY, DRY_RUN (`true` prints the
 # plan and writes nothing; anything else acts). Uses only `gh api`, so the test stubs one command.
@@ -18,7 +18,7 @@ repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 dry_run="${DRY_RUN:-true}"
 creator='birdbrain-agent'
 label='stale'
-exempt=(queued agent-wip evidence-affecting security court-admissibility blocker
+exempt=(queued agent-wip security court-admissibility blocker
   severity:blocking ready-for-human needs-triage)
 
 now="$(date -u +%s)"

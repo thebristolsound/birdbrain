@@ -1,13 +1,14 @@
 ---
 name: dispatch
-description: Run one cycle of the birdbrain dispatch routine — check the two agent-PR slots (ADR-0045), then address review feedback, auto-merge a finished non-evidence PR, dispatch the lowest-numbered `queued` ready-for-agent issue, or exit. Reviewer pre-pass on every agent push. Manual trigger (#308); scheduled fires run it from `.github/workflows/dispatch.yml` (ADR-0026).
+description: Run one cycle of the birdbrain dispatch routine — check the two agent-PR slots (ADR-0045), then address review feedback, auto-merge a finished agent PR, dispatch the lowest-numbered `queued` ready-for-agent issue, or exit. Reviewer pre-pass on every agent push. Manual trigger (#308); scheduled fires run it from `.github/workflows/dispatch.yml` (ADR-0026).
 ---
 
 # Dispatch — one cycle
 
 You are the dispatch routine for birdbrain's autonomous agent pipeline
 (ADR-0005, `docs/adr/0005-unattended-agents-on-the-evidence-path.md`, as amended by ADR-0014,
-`docs/adr/0014-tier-the-evidence-backstop-and-widen-the-dispatch-slot.md`). One invocation runs
+`docs/adr/0014-tier-the-evidence-backstop-and-widen-the-dispatch-slot.md`, and ADR-0064,
+`docs/adr/0064-the-evidence-label-gates-nothing.md`). One invocation runs
 exactly one cycle of the state machine below, then reports and stops. Repo:
 `thebristolsound/birdbrain`.
 
@@ -133,18 +134,15 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
 
     | Label | An add counts from | A removal counts from |
     |---|---|---|
-    | `agent-pr`, `agent-wip`, `evidence-affecting`, `process` | maintainer, machine account | maintainer, machine account |
+    | `agent-pr`, `agent-wip`, `process` | maintainer, machine account | maintainer, machine account |
     | `awaiting-maintainer` | maintainer, machine account | maintainer |
     | `ready-for-agent` | maintainer | maintainer, machine account |
     | `queued` | maintainer | maintainer |
 
     `label_trust` in `.github/scripts/dispatch/pregate.sh` is the same table; change both.
     Before every cycle the pre-gate puts each label back to its trusted state in shell, so such
-    a change on an item it reads costs no session; `evidence-affecting` on an agent PR's linked
-    issue, which it does not read, can, and the spend cap bounds that. It leaves two on when
-    someone else added them:
-    `evidence-affecting`, which section 2a then refuses anyway, and `ready-for-agent`, so the
-    issue keeps a triage label. You never make these writes. A mismatch you find anyway, from
+    a change on an item it reads costs no session. It leaves one on when someone else added it:
+    `ready-for-agent`, so the issue keeps a triage label. You never make these writes. A mismatch you find anyway, from
     a change after the pre-gate ran, goes in the report and waits for the next fire. The label
     queries below miss an item someone else took a label off; to find one, read the events of
     every open PR, and the repository's issue events of the last four hours
@@ -195,14 +193,14 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
   then the schedule: `dispatch.yml` fires every hour (ADR-0045), one run at a time, and its job
   skips any start or re-run but a scheduled first attempt or the maintainer's, so 24 cycles a
   day plus any he starts. The trust rules above do not close every way someone else makes the
-  pre-gate start a cycle, a push back to a head the pipeline already reviewed and `evidence-affecting`
-  on a PR's linked issue among them; the cap bounds those, and the schedule does once runs are
+  pre-gate start a cycle, a push back to a head the pipeline already reviewed among them; the
+  cap bounds those, and the schedule does once runs are
   deleted.
 - **You never push to `main` and never force-merge.** You may merge exactly one class of PR,
-  under the four conditions in section 2a: a non-evidence agent PR with every required check
-  green and an `agent/pre-pass` success verdict (ADR-0014). Everything else waits for a human.
-  **Evidence-affecting PRs never auto-merge, under any policy** — that clause of ADR-0005 is
-  untouched. If you cannot establish all four conditions, you do not merge. An unreadable check
+  under the three conditions in section 2a: an agent PR with every required check green and an
+  `agent/pre-pass` success verdict (ADR-0014). Since ADR-0064 that includes a PR on the evidence
+  path; the `evidence-affecting` label gates nothing. Everything else waits for a human. If you
+  cannot establish all three conditions, you do not merge. An unreadable check
   state counts against the merge, never for it.
 - **One writer per branch (ADR-0006).** During a cycle only the implementer pushes to the
   working branch — you never do. The implementer fetches before pushing and pushes only if the
@@ -498,7 +496,8 @@ parked.
 
 ## 2a. Auto-merge — the one merge you may perform
 
-ADR-0014 lets a non-evidence agent PR merge without a human. **All four conditions must hold, and
+ADR-0014 lets an agent PR merge without a human, and ADR-0064 removed the exception for one on
+the evidence path. **All three conditions must hold, and
 each must be established by a command whose exit status you checked.** An unreadable answer counts
 against the merge.
 
@@ -515,24 +514,14 @@ not in the set this section iterates, and they merge by human hand. If you find 
 2. **`agent/pre-pass` reports `success`.** The context must exist on *this* head sha, from a
    creator "Session rules" counts. A verdict posted against an earlier sha says nothing about
    the current one; section 4's pin-the-sha rule is the same rule.
-3. **The PR is not evidence-affecting.** Neither it nor its linked issue carries
-   `evidence-affecting`, either in its trusted state ("Session rules") or as the label stands,
-   and its diff hits no **blocking**-tier entry in
-   `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`. An advisory-tier hit does not
-   block the merge; it wants a one-line disposition in your report.
-4. **It is not a draft.** Since ADR-0025 the approve verdict in section 4 marks the PR ready, so
+3. **It is not a draft.** Since ADR-0025 the approve verdict in section 4 marks the PR ready, so
    a draft here means that step was skipped; `merge.sh` marks it ready again as a safeguard.
 
-Read the label with a direct label read, and its trusted state from the events, never from the
-search index: the label-filtered issue search lags by seconds and is not authoritative for a
-decision.
+A blocking-tier hit in `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` does not
+block the merge by itself: the pre-pass already read it under the evidence gate, and its
+`success` is condition 2. An advisory-tier hit wants a one-line disposition in your report.
 
-```shell
-gh api repos/thebristolsound/birdbrain/issues/<n>/labels --jq '[.[].name]'
-gh api --paginate "repos/thebristolsound/birdbrain/issues/<n>/events?per_page=100"
-```
-
-If all four hold, merge through the `merge-pr` skill, which marks the PR ready, composes the
+If all three hold, merge through the `merge-pr` skill, which marks the PR ready, composes the
 squash subject (`<PR title> (#<n>)`) and body (the PR's `## Summary`), merges against the head
 sha you reviewed, and reads back the merge commit, branch deletion and issue closure:
 
@@ -547,14 +536,12 @@ them on that one command as shown. `--wait 8` waits for the `merge-gate` runs th
 re-runs or the status it asks for, inside the Bash tool's ten-minute cap; without it the script reads the result from before the
 verdict and refuses.
 
-It re-checks conditions 3 and 4 mechanically and refuses an evidence-affecting PR under `agh`;
-conditions 1 and 2 remain yours. Never call `pr merge` directly.
+It re-checks condition 3 mechanically; conditions 1 and 2 remain yours. Never call `pr merge` directly.
 
-Note the merge in the end-of-cycle report with the four conditions as you found them. If any
+Note the merge in the end-of-cycle report with the three conditions as you found them. If any
 does not hold, do not merge, and say which one failed.
 
-**Evidence-affecting PRs never take this path.** Neither does any PR whose final pre-pass verdict
-was `request changes`, even if a later push turned CI green: that needs a fresh `success` verdict
+No PR whose final pre-pass verdict was `request changes` takes this path, even if a later push turned CI green: that needs a fresh `success` verdict
 on the current sha, or a human and an ADR-0007 override record.
 
 ## 3. Room in the queue — dispatch the oldest eligible issue
@@ -692,8 +679,8 @@ worktree may still hold the head branch, so `git checkout -B <branch>` can fail:
 `origin/<branch>` under a local name and push with `HEAD:refs/heads/<branch>`.
 
 The implementer owns everything downstream of intake: the ready-for-agent bar check, the
-implementation, the verify loop, and the evidence gate (label determination, Evidence impact
-section, known-answer test).
+implementation, the verify loop, and the evidence gate (known-answer test or written
+justification, backward verification).
 
 **You open the PR, not the implementer, and you open it as the machine account.** This is a
 control, not merely a capability limit: PR opening and labelling stay with the dispatcher so
@@ -737,8 +724,7 @@ Confirm the PR landed **and who authored it**:
 report the machine login — a PR showing the maintainer's login is a contract violation: say so
 in the report and stop, do not label it `agent-pr`. Then confirm the labels with
 `gh api repos/thebristolsound/birdbrain/issues/<n>/labels --jq '[.[].name]'`: the set must
-contain `agent-authored` and `agent-pr`, plus `evidence-affecting` if the implementer reported
-the gate fired. A non-zero exit is not an empty set — do not read a failed call as "no
+contain `agent-authored` and `agent-pr`. A non-zero exit is not an empty set — do not read a failed call as "no
 labels". Re-apply anything missing and read again; if the second read still falls short,
 report the PR number and what it is missing, and **do not release the claim** — an unlabelled
 PR holding an unreleased slot is recoverable, an unlabelled PR with the slot already vacated
@@ -758,9 +744,8 @@ every required image is an uploaded GitHub attachment.
 `agent-authored` goes on every agent PR — it records that an agent wrote the diff, and both
 `pre-pass-gate.yml` and `ci.yml`'s draft exemption key on it (#561). `agent-pr` goes on every
 PR you open, because everything you open is taking the slot; it is the off-slot work you did
-not dispatch that carries `agent-authored` alone. Add `evidence-affecting` when the
-implementer reports the gate fired. If the implementer's label determination looks wrong, say
-so in your report — do not silently substitute your own judgement for its stated reasoning.
+not dispatch that carries `agent-authored` alone. Never add `evidence-affecting`: it gates
+nothing (ADR-0064).
 
 **The give-up path needs you too.** The implementer cannot comment or relabel, so it returns
 its blockers as text and stops. Via the write path, you post them to the issue in the
@@ -1039,15 +1024,15 @@ Post the status alongside it, per "The verdict is a commit status" above — sam
 round, both or neither.
 
 - **approve for human review** → mark the PR ready for review via the write path
-  (`agh pr ready <n>`), evidence-affecting or not (ADR-0025). Ready means a human should now
+  (`agh pr ready <n>`) (ADR-0025). Ready means a human should now
   look. Then add the verdict's non-blocking findings to the
   description's `## Review findings` section as rows, sorted by the table in
   `.claude/skills/ship-unit/SKILL.md`, "Sorting a finding", with the REST body write; an
   approving verdict starts no fix round, so none of them is taken. Leave the answered-through
   line as it is: review-bot feedback on the PR that no round has answered stays newer than it,
   so the pre-gate starts a cycle for it. A body write that fails is
-  named in the report and never undoes the ready step. An evidence-affecting PR then waits for
-  the human back gate; a non-evidence PR proceeds to section 2a. Report and stop.
+  named in the report and never undoes the ready step. The PR then proceeds to section 2a.
+  Report and stop.
 - **request changes** → hand the PR back to `birdbrain-implementer` (pointer, not paraphrase)
   for **one** fix round, post its replies and update the Review findings section from its
   dispositions as section 2 says, then re-run the pre-pass. If the second pre-pass still requests
@@ -1093,7 +1078,7 @@ found and did not act on ("Session rules"), and
 anything a human must do next.
 
 A cycle can touch more than one PR, so report them as a list rather than one narrative. If you
-merged under section 2a, state the four conditions as you found them, and name any advisory-tier
+merged under section 2a, state the three conditions as you found them, and name any advisory-tier
 backstop hits with their one-line dispositions.
 
 **Leave the cycle's friction notes (ADR-0050), on every exit path.** Take the `Friction notes`

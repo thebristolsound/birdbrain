@@ -93,7 +93,7 @@ Two `gh` traps that produce wrong numbers rather than errors. **`gh api --jq` re
 
 Five canonical triage roles using their default label strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
-Two further labels gate dispatch (ADR-0028). `queued` is the maintainer's hand-picked dispatch list: the frontier is `ready-for-agent` and `queued` together, never `ready-for-agent` alone. `process` marks work about the agent pipeline itself (dispatch, gates, ADRs, Vale, CI, skills) and is frozen: never queue it, never dispatch it. `.github/workflows/stale-agent-issues.yml` warns on machine-filed issues untouched for 7 days and closes them at the next weekly run, except those carrying `queued`, `agent-wip`, `evidence-affecting`, `security`, `court-admissibility`, `blocker`, `severity:blocking`, `ready-for-human` or `needs-triage` (ADR-0053).
+Two further labels gate dispatch (ADR-0028). `queued` is the maintainer's hand-picked dispatch list: the frontier is `ready-for-agent` and `queued` together, never `ready-for-agent` alone. `process` marks work about the agent pipeline itself (dispatch, gates, ADRs, Vale, CI, skills) and is frozen: never queue it, never dispatch it. `.github/workflows/stale-agent-issues.yml` warns on machine-filed issues untouched for 7 days and closes them at the next weekly run, except those carrying `queued`, `agent-wip`, `security`, `court-admissibility`, `blocker`, `severity:blocking`, `ready-for-human` or `needs-triage` (ADR-0053).
 
 ### Domain docs
 
@@ -121,8 +121,9 @@ limits and obtain explicit maintainer authorization.
 
 Unattended jobs working a `ready-for-agent` issue, and any session that opens or labels an agent
 PR, follow [Background jobs](docs/agents/background-jobs.md): the wait-for-confirmation opt-out,
-the `agent-authored` / `agent-pr` / `evidence-affecting` labels, diff coverage, PR bodies computed
-at head (ADR-0018), and the ADR-0005 gates. Interactive sessions are not covered by that opt-out.
+the `agent-authored` / `agent-pr` labels, diff coverage, PR bodies computed at head (ADR-0018),
+and the evidence-path review rule (ADR-0064). Interactive sessions are not covered by that
+opt-out.
 
 ### Interactive sessions: standing approvals (project-local carve-out)
 
@@ -159,9 +160,9 @@ Commit messages, PR bodies and issue or PR comments each have one shape, held wi
 in a skill: `.claude/skills/post-commit-message/`, `post-pr-body/`, `post-comment/`. Write the
 text to a file, run the skill's `scripts/check.sh <file>`, then pass the file (`git commit -F`,
 `--body-file`, `--input`). The maintainer merges by applying the `merge` label, which enables
-auto-merge with the composed message once the `merge-gate` check passes; an `evidence-affecting`
-PR also needs the maintainer's approving review or `approved` label at head (ADR-0041), and a
-PR the review fleet covers needs `review/fleet` success at head or the maintainer's
+auto-merge with the composed message once the `merge-gate` check passes; a PR from another
+account that changes a release-credential file also needs the maintainer's approving review or
+`approved` label at head (ADR-0048), and a PR the review fleet covers needs `review/fleet` success at head or the maintainer's
 `break-glass` label (ADR-0057). Scripted
 merges, the dispatcher's included, go through `.claude/skills/merge-pr/scripts/merge.sh <n>`
 (ADR-0022).
@@ -196,10 +197,10 @@ Codex's GitHub reviewer reads this section; every reviewer applies it.
 
 - A change to a `blocking` file in the include list of
   `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` can change what a capture, hash,
-  signature, timestamp, manifest chain, export or verification proves. Flag it when the PR
-  description has no Evidence impact section, when no known-answer test or written
-  justification covers the changed behaviour, or when a package exported by an earlier version
-  would stop verifying. Safe path: all three present (ADR-0004, ADR-0014).
+  signature, timestamp, manifest chain, export or verification proves. Flag it when neither a
+  known-answer test nor a written justification in the PR description covers the changed
+  behaviour, or when a package exported by an earlier version would stop verifying. Safe path:
+  both covered (ADR-0004, ADR-0064). No label or sign-off is involved.
 
 ### Missing input fails
 

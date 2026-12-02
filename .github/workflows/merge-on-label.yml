@@ -32,10 +32,8 @@ name: Merge on label
 #
 # Serialize requests and withdrawals; queue: max retains pending withdrawals instead of
 # replacing them. Each run still re-reads the state it acts on because queue arrival can vary.
-# - `issue-evidence`, when an issue gains `evidence-affecting`, cancels the merge request of
-#   every open PR that closes it: merge-gate cannot see an issue label change until it next runs.
 #
-# `withdraw`, `cancel` and `issue-evidence` take contents: write. Without it GitHub refuses to
+# `withdraw` and `cancel` take contents: write. Without it GitHub refuses to
 # turn auto-merge off ("Resource not accessible by integration"), and a push left it armed
 # (#1753, 2026-10-07). None of them checks out code, so the wider token writes only what the
 # step's own gh calls do.
@@ -43,11 +41,9 @@ name: Merge on label
 on:
   pull_request_target:
     types: [labeled, unlabeled, synchronize, edited]
-  issues:
-    types: [labeled]
 
 concurrency:
-  group: merge-on-label-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: merge-on-label-${{ github.event.pull_request.number }}
   queue: max
 
 permissions:
@@ -244,40 +240,6 @@ jobs:
             gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto
             echo "auto-merge disabled"
           fi
-
-  issue-evidence:
-    if: github.event_name == 'issues' && github.event.label.name == 'evidence-affecting'
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Cancel merge requests on PRs that close this issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ github.event.issue.number }}
-        run: |
-          set -euo pipefail
-          # Only a first line starting "Closes" names closed issues, as merge-gate reads it.
-          prs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" | jq -r --arg n "$ISSUE" '
-            .[] | ((.body // "") | split("\n")[0] // "") as $first
-            | select(($first | startswith("Closes ")) and ($first | test("#" + $n + "\\b")))
-            | .number')"
-          for pr in $prs; do
-            labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" --jq '.[].name')"
-            if printf '%s\n' "$labels" | grep -qx merge; then
-              gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --remove-label merge >/dev/null
-              echo "#$pr: removed merge"
-            fi
-            auto="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null')"
-            if [ "$auto" = "true" ]; then
-              gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --disable-auto
-              printf 'Merge request cancelled: issue #%s is now evidence-affecting, so this change needs the maintainer sign-off before it merges.\n' "$ISSUE" > comment.md
-              gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file comment.md
-            fi
-          done
 
   withdraw:
     if: github.event_name == 'pull_request_target' && github.event.pull_request.state == 'open' && (github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.body))

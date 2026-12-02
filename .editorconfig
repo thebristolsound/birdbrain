@@ -13,8 +13,8 @@ trim_trailing_whitespace = true
 trim_trailing_whitespace = false
 
 # The byte-exact known-answer fixtures .gitattributes marks -text, the files under
-# tests/fixtures and the design exports are stored as received: an editor must not rewrite them.
-[{tests/shared/verify/fixtures/**,tests/main/services/fixtures/thumbnails/*.png,tests/main/services/fixtures/*.mhtml,tests/fixtures/**,docs/design-handoff/**}]
+# tests/fixtures are stored as received: an editor must not rewrite them.
+[{tests/shared/verify/fixtures/**,tests/main/services/fixtures/thumbnails/*.png,tests/main/services/fixtures/*.mhtml,tests/fixtures/**}]
 charset = unset
 end_of_line = unset
 indent_style = unset

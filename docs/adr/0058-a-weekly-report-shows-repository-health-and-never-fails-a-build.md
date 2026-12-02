@@ -17,7 +17,8 @@ stale-branch budget is 81, the runner's first reading of 81 of 102 branches; the
 local estimate from branch tips.
 
 **Amended 2026-12-02:** the report retired the plan-status signal when the repository
-removed its working plans. The report now measures fourteen signals.
+removed its working plans. The report now measures fourteen signals and counts any broken
+relative link in its scan as outside the budget.
 
 ## Context
 

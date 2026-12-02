@@ -94,16 +94,16 @@ describe('linkTargets', () => {
 
 describe('resolveLink', () => {
   it('resolves against the linking file, dropping the anchor and the query', () => {
-    expect(resolveLink('docs/plans/a.md', '../adr/0001-x.md')).toBe('docs/adr/0001-x.md')
-    expect(resolveLink('docs/plans/a.md', 'b.md#L56')).toBe('docs/plans/b.md')
-    expect(resolveLink('docs/plans/a.md', './b.md?plain=1')).toBe('docs/plans/b.md')
+    expect(resolveLink('docs/specs/a.md', '../adr/0001-x.md')).toBe('docs/adr/0001-x.md')
+    expect(resolveLink('docs/specs/a.md', 'b.md#L56')).toBe('docs/specs/b.md')
+    expect(resolveLink('docs/specs/a.md', './b.md?plain=1')).toBe('docs/specs/b.md')
     expect(resolveLink('README.md', 'docs/README.md')).toBe('docs/README.md')
     expect(resolveLink('docs/a.md', 'my%20file.md')).toBe('docs/my file.md')
   })
 
   it('resolves a leading slash from the repository root, and a folder without its slash', () => {
-    expect(resolveLink('docs/plans/a.md', '/CONTEXT.md')).toBe('CONTEXT.md')
-    expect(resolveLink('docs/plans/a.md', '../adr/')).toBe('docs/adr')
+    expect(resolveLink('docs/specs/a.md', '/CONTEXT.md')).toBe('CONTEXT.md')
+    expect(resolveLink('docs/specs/a.md', '../adr/')).toBe('docs/adr')
     expect(resolveLink('docs/a.md', './')).toBe('docs')
     expect(resolveLink('README.md', './')).toBe('.')
   })
@@ -128,11 +128,10 @@ describe('resolveLink', () => {
 describe('broken relative links', () => {
   const tree = {
     'README.md': '[docs](docs/README.md) [gone](docs/gone.md) [site](https://example.com)\n',
-    'docs/README.md': '[adr folder](adr/) [plan](plans/a.md#top) [root](../README.md)\n',
+    'docs/README.md': '[adr folder](adr/) [spec](specs/a.md#top) [root](../README.md)\n',
     'docs/adr/0001-x.md': '[code](../../src/main/a.ts) [outside](../../../other/x.md)\n',
-    'docs/plans/a.md': '[self](#top) [missing code](src/main/a.ts#L5)\n',
+    'docs/specs/a.md': '[self](#top) [missing code](src/main/a.ts#L5)\n',
     'docs/archive/old.md': '[dead](nowhere.md)\n',
-    'docs/design-handoff/bundle.md': '[dead](nowhere.md)\n',
     'website/content/docs/page.md': '[dead](nowhere.md)\n',
     'src/main/a.ts': 'export const a = 1\n',
     'src/main/notes.md': '[dead](nowhere.md)\n'
@@ -142,7 +141,7 @@ describe('broken relative links', () => {
     expect(brokenLinks(ctxOf(tree))).toEqual([
       { from: 'README.md', target: 'docs/gone.md' },
       { from: 'docs/adr/0001-x.md', target: '../../../other/x.md' },
-      { from: 'docs/plans/a.md', target: 'src/main/a.ts#L5' }
+      { from: 'docs/specs/a.md', target: 'src/main/a.ts#L5' }
     ])
   })
 

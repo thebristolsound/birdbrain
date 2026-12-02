@@ -168,17 +168,17 @@ describe('committed design-font licences', () => {
     expect(licenceBody).toContain('SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007')
   })
 
-  it.each([
-    '.design-sync/fonts/inter/files',
-    '.design-sync/fonts/jetbrains-mono/files'
-  ])('%s/OFL.txt carries the licence and each family copyright there', (folder) => {
-    const fonts = readdirSync(join(ROOT, folder)).filter((name) => FONT_FILE.test(name))
-    const familyOf = (name: string) => FAMILIES.find((family) => name.startsWith(`${family}-`))
-    expect(fonts.length).toBeGreaterThan(0)
-    expect(fonts.filter((name) => familyOf(name) === undefined)).toEqual([])
+  it.each(['.design-sync/fonts/inter/files', '.design-sync/fonts/jetbrains-mono/files'])(
+    '%s/OFL.txt carries the licence and each family copyright there',
+    (folder) => {
+      const fonts = readdirSync(join(ROOT, folder)).filter((name) => FONT_FILE.test(name))
+      const familyOf = (name: string) => FAMILIES.find((family) => name.startsWith(`${family}-`))
+      expect(fonts.length).toBeGreaterThan(0)
+      expect(fonts.filter((name) => familyOf(name) === undefined)).toEqual([])
 
-    const families = FAMILIES.filter((family) => fonts.some((name) => familyOf(name) === family))
-    const text = readFileSync(join(ROOT, folder, 'OFL.txt'), 'utf8')
-    expect(text).toBe(`${families.map(copyrightLine).join('\n')}\n${licenceBody}`)
-  })
+      const families = FAMILIES.filter((family) => fonts.some((name) => familyOf(name) === family))
+      const text = readFileSync(join(ROOT, folder, 'OFL.txt'), 'utf8')
+      expect(text).toBe(`${families.map(copyrightLine).join('\n')}\n${licenceBody}`)
+    }
+  )
 })

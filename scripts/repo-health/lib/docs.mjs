@@ -7,10 +7,8 @@ import { posix } from 'node:path'
 import { compareDocuments, LEFT, RIGHT } from '../../lint-agents-md.mjs'
 import { Unmeasured } from './unmeasured.mjs'
 
-const BUDGET_SOURCE = 'the value at f2bd1b03 on 2026-11-24, so any growth shows'
-
-// Superseded documents and imported design bundles keep the links they had.
-const LINK_EXCLUDED = ['docs/archive/', 'docs/design-handoff/']
+// Superseded documents keep the links they had.
+const LINK_EXCLUDED = 'docs/archive/'
 const FENCE = /^\s*(`{3,}|~{3,})/
 const INLINE_CODE = /`[^`\n]*`/g
 // [text](target) and ![alt](target). The target is bare or wrapped in <...>,
@@ -69,7 +67,7 @@ export const resolveLink = (from, target) => {
 const isLinkSource = (path) =>
   path.endsWith('.md') &&
   (!path.includes('/') || path.startsWith('docs/')) &&
-  !LINK_EXCLUDED.some((prefix) => path.startsWith(prefix))
+  !path.startsWith(LINK_EXCLUDED)
 
 export const brokenLinks = (ctx) => {
   const sources = ctx.paths.filter(isLinkSource)
@@ -127,8 +125,8 @@ export const DOCS_SIGNALS = [
     label: 'Broken relative links in `docs/` and root Markdown',
     unit: 'count',
     better: 'lower',
-    budget: 2,
-    why: BUDGET_SOURCE,
+    budget: 0,
+    why: 'retained Markdown has no broken relative links',
     needs: 'tree',
     measure: (ctx) => {
       const broken = brokenLinks(ctx)

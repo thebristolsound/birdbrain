@@ -46,7 +46,11 @@ style and test-id attributes, logging calls, and text that reads as code. It fou
 - **Missed by the filter:** a check after the audit found four shown strings the filter dropped
   because they contain a semicolon. They are not judged here: `dataTableModel.ts:359`,
   `CommandPalette.tsx:265`, `notify.ts:249` and a fragment of the verifier's merge-entry message
-  in `evidencePackage.ts:1154`.
+  in `evidencePackage.ts:1154`. The semicolon alone did not drop a string: `dataTableModel.ts:355`
+  and `:357` and `notify.ts:268` and `:269` have one too, passed the check and are Keeps. The script
+  that measured the strings is not in the repository, so these counts cannot be re-run from it.
+- **Keep strings are mostly counted, not listed.** Each area's Counts table counts its Keeps, and
+  its tables list only some of them.
 
 ## Totals
 
@@ -78,7 +82,7 @@ audit's evidence, not read again.
 
 | # | Finding | Area | Checked |
 | --- | --- | --- | --- |
-| 1 | When a snapshot restore leaves the database unreadable, the message ends "Restart Birdbrain." The code's comment beside the file restore says startup would migrate a damaged file, and that path tells the Operator "Do not restart Birdbrain: restore a backup now." | E | Checked: both messages and the comment, `ipcHandlers.ts:1704-1711` and `:1766-1772`. |
+| 1 | When a snapshot restore leaves the database unreadable, the message ends "Restart Birdbrain." The code's comment beside the file restore says startup would migrate a damaged file, and that path tells the Operator "Do not restart Birdbrain: restore a backup now." The snapshot path's own comment gives its reason for "restart": that path returns without reopening the database, so every later call in the session fails with "Database not initialized", and the word ties that failure to the restore. Both reasons hold, so the message has to choose between them. | E | Checked: both messages and both comments, `ipcHandlers.ts:1704-1711` and `:1764-1772`. |
 | 2 | `report.html` still says an unsigned entry "is covered by chain linkage and by any timestamp appended later". #1460 (`9850b59e`) took that claim out of the Certification. | F | Checked: `reportHtml.ts:948`. Reported: the same claim in `VERIFY.md` and `verify.sh`. |
 | 3 | The signing key ships inside the package. `VERIFY.md` says the key is not an independent trust anchor (`verifyRunbook.ts:139-140`). `report.html` and the Certification say signatures bind entries to the installation without that half, and `verify.sh` prints the key's fingerprint without saying to compare it with one obtained outside the package. | F | Checked: the `VERIFY.md` wording. Reported: the other three. The area audit overstated this finding; `VERIFY.md` already states the limit. |
 | 4 | The Certification says a timestamp asserts "the time at which" the content existed. A token shows only that the content existed no later than that time. | F | Checked: `certification.ts:475`. |
@@ -168,8 +172,9 @@ Two notes that apply across sections:
   `docs/plans/2026-10-02-database-restore-path.md` (slice 4, not shipped) has every restore save a
   copy of the current database first. The database recovery brief repeats it ("The restore
   confirmations and the published guides stop saying that no copy is kept"). That brief,
-  `docs/specs/2026-11-30-database-recovery-ui-brief.md`, is on
-  `origin/matt/list-scheduled-specs-missing-mocks` and not yet on `main`. Neither restore keeps a
+  `docs/specs/2026-11-30-database-recovery-ui-brief.md`, is in pull request #2325, which has not
+  merged. If that pull request changes the brief, the restore verdicts below that cite it need
+  reading again. Neither restore keeps a
   copy today, so the proposed confirmations below say so. Slice 4 makes that clause false, and
   the slice must rewrite it in the same pull request.
 - **"Device" and "computer".** The Network and Operator tabs say "this device"; the VPN warning
@@ -430,7 +435,7 @@ undone" paragraph, in the same pull request.
 | Docs | 0 |
 | Fix | 24 |
 
-No string moves to the docs whole. Parts of seven Shorten rows go to `features.mdx` or are
+No string moves to the docs whole. Parts of six Shorten rows go to `features.mdx` or are
 already in `tester-guide.mdx`: the snapshot confirmation and the card's description, the proxy
 examples, the Persona import details, the reason no repair is possible, and the names of the
 credential stores.
@@ -705,8 +710,8 @@ Most serious first.
 Of the 1,298 words in view today, 844 stay in view after these verdicts and 24 move into one
 tip: 454 words leave view, 35 percent. The share is smaller than the first tranche's 59 percent
 because 39 strings are corrections, most of them consequences that stay in view, and because
-four rows grow: the relay field's scope, the invite that ends with the Owner's app, and the
-three join-card rows that replace 14 internal messages (106 words) with 30 words of their own.
+five rows grow: the relay field's scope, the invite that ends with the Owner's app, and the
+three join-card rows that replace 14 internal messages (102 words) with 30 words of their own.
 How-it-works text in two Fix rows (the ledger footer's Seq and `merge` sentences, and the relay
 card's first two sentences) leaves the screen for `features.mdx`; the second is there already.
 Counts per string assign every worklist line of a multi-line string its row's verdict. The Keep
@@ -765,8 +770,9 @@ Not in the worklist: `DataExplorer.tsx`, the screen's shell, was in no area's li
 "Keyword hits" and "Manifest ledger" (`DataExplorer.tsx:82`, `:84`) take the same corrections, and
 its empty state "No exceptions among the verified rows." (`DataExplorer.tsx:765`) uses
 "verified" for rows that were checked; "No exceptions among the rows checked so far." says it.
-Also not listed: `capturedTitle`'s third case, "Created ‹…›; its parent Exhibit is not in this
-case's inventory" (`dataTableModel.ts:359`), which is a Keep like its two neighbours.
+Also not judged: `capturedTitle`'s last case, "Created ‹…›; its parent Exhibit is not in this
+case's inventory" (`dataTableModel.ts:359`), which the filter dropped. The two cases before it
+(`:355`, `:357`) are Keeps.
 
 ### Found browsers (Settings → Capture)
 
@@ -1053,7 +1059,7 @@ name a term two ways, or use an em dash in place of a sentence break.
 | Today | Words | Verdict | Becomes, or why |
 | --- | --- | --- | --- |
 | "Couldn't verify the site's certificate" (`notify.ts:170`) | 5 | Fix | "Couldn't re-fetch the site's certificate chain". The code re-fetches the chain from the site after the Capture is stored, as corroboration only (`captureLifecycle.ts:535-551`, ADR-0002). It verifies nothing about the Capture, and `CONTEXT.md` rules out an unqualified "verify". An error-level toast. |
-| "Couldn't read saved settings — restored defaults and turned trusted timestamping off" (`notify.ts:229`) | 11 | Fix | "Couldn't read saved settings. Using defaults with timestamping off; nothing is sent until an Egress is chosen." The same fallback also sets the Egress to unavailable (`settings.ts:227`, `250`). Then Birdbrain sends nothing on any routed path (`egress.ts:15-29`). The label leaves out that consequence. |
+| "Couldn't read saved settings — restored defaults and turned trusted timestamping off" (`notify.ts:229`) | 11 | Fix | "Couldn't read saved settings. Using defaults with timestamping off; nothing but Shared Case sync is sent until an Egress is chosen." The same fallback also sets the Egress to unavailable (`settings.ts:227`, `250`). Then Birdbrain sends nothing on any routed path (`egress.ts:15-29`); Shared Case sync does not read the Egress (`egress.ts:9-10`), as the Network row in area A says. The label leaves out that consequence. |
 | "Couldn't match the new selector against existing captures" (`notify.ts:203`) | 8 | Fix | "Couldn't match a Selector against existing Captures". The same code fires for an edited pattern and for a rescan (`selectorLifecycle.ts:142`, `168`), and neither involves a new Selector. |
 | "Saved settings were invalid — restored defaults" (`notify.ts:207`) | 6 | Fix | "Saved settings were invalid. Using defaults, except the Egress and timestamping choice." That path keeps a declined timestamping switch and a readable Egress (`settings.ts:232-238`), and it does not rewrite the file. |
 | "Couldn't check other members' records in a shared case, so its trusted timestamps come from …" (`notify.ts:213`) | 18 | Fix | "Couldn't read other members' records in a Shared Case. Trusted time shows only timestamps this computer recorded." "Trusted timestamps come from this computer alone" reads as if this computer issued them. A TSA issues them. The fallback reads this installation's own chain (`trustedTime.ts:85-86`, `108-110`). |
@@ -1167,7 +1173,7 @@ Most serious first. Each item gives its evidence.
    says. A stopped session closes the launched browser and deletes its profile
    (`session.ts:98-105`, `index.ts:760`, `launchedBrowser/service.ts:276-284`). The popup asks
    nothing and says nothing of it. "Stop session" also shows when no session runs. This is a
-   user-visible defect in a `blocking` file, and it would be worth filing.
+   user-visible defect in a `blocking` file. Filed as #2335.
 2. **The popup's "Nothing you capture or select leaves Birdbrain" is false.** After each Capture,
    the app sends the Content Hash to the TSA (DigiCert by default, on by default:
    `settings.ts:49-50`, `captureLifecycle.ts:1712`). It re-fetches the site's certificate chain
@@ -1203,9 +1209,10 @@ Most serious first. Each item gives its evidence.
 7. **The card's "Recapture" is not a Recapture.** It runs another extension Capture
    (`background.ts:1540-1551`). `CONTEXT.md` defines Recapture as a background Capture that
    supersedes the original. Becomes "Capture again". `features.mdx:19-20` follows.
-8. **The settings fail-closed notice leaves out that nothing is sent.** When the settings file
+8. **The settings fail-closed notice leaves out what stops.** When the settings file
    cannot be read, the Egress becomes unavailable as well as timestamping off (`settings.ts:227`,
-   `250`; `egress.ts:15-29`). The notice (`notify.ts:229`) names only timestamping.
+   `250`; `egress.ts:15-29`), so nothing but Shared Case sync is sent. The notice (`notify.ts:229`)
+   names only timestamping.
 9. **The options page's token notes are false.** The token is not issued "on first contact". The
    app makes it when it first starts (`serverToken.ts:22-43`) and returns it with every status
    reply (`captureServer.ts:236-239`), so "Capture a page to trigger it" is wrong
@@ -1236,7 +1243,8 @@ Most serious first. Each item gives its evidence.
 
 Items 1, 3 and 4 need code, not only copy. Each is user-visible, and 3 and 4 are
 evidence-affecting, so each would justify its own issue. Per ADR-0028, at most two are filed per
-pull request. This audit filed nothing.
+pull request. This audit filed nothing; at the maintainer's instruction, items 1, 3 and 4 were
+filed afterwards as #2335, #2336 and #2337.
 
 ### Counts
 
@@ -1283,12 +1291,15 @@ a proposal.
 Most of the area never shows. The routes, established before any string was judged:
 
 - **A refused IPC call** (`IpcFailure`, `src/main/ipcWrap.ts:37-46`, `:119-122`) reaches the
-  renderer as `{ ok: false, error }`, and the preload turns it back into an Error
+  renderer as `{ ok: false, error }`. The preload rejects with a plain refusal object
+  (`src/preload/index.ts:9-23`), and the renderer's bridge adapter turns it back into an Error
   (`src/shared/bridgeAdapter.ts:8-16`). The message shows only where a call site prints
   `error.message`. A mutation without its own handler toasts "Couldn't ‹action›."
   (`src/renderer/lib/queryClient.ts:10-17`, `:35-38`) and drops the message, so most refusals
   in `ipcHandlers.ts` are not shown.
-- **Any other throw in a handler**, apart from four SQLite codes, is rethrown (`ipcWrap.ts:123-129`). Electron rejects the call
+- **Any other throw in a handler** is rethrown unless it carries a SQLite code (`ipcWrap.ts:123-129`).
+  Three codes get a message of their own, and any other `SQLITE_` code is refused with SQLite's own
+  message (`ipcWrap.ts:47-61`). Electron rejects the call
   with "Error invoking remote method '‹channel›': Error: ‹message›"
   (`tests/preload/refusalSeam.test.ts:36`), and that whole line is what the call sites below
   print. See Routes R1.
@@ -1732,8 +1743,8 @@ Evidence impact section. ADR-0043 gives it its heading and its "not a legal decl
 
 Tests that pin this text: `tests/main/services/certification.test.ts` (`:296` "not a legal
 declaration", `:304-305` self-asserted, `:344-349`, `:439`, `:480` the trusted-time prose "All 1
-exhibit in this export carry an", `:406` "RFC 3161 TSA", `:603-695` "Not contacted", `:736-758`
-no coverage claim), `tests/main/services/export.test.ts:3227`, and the known answers.
+exhibit in this export carry an", `:603-695` "Not contacted", `:736-758` no coverage claim;
+`:406` asserts only that "RFC 3161 TSA" is absent from one case), `tests/main/services/export.test.ts:3227`, and the known answers.
 
 | Today | Words | Verdict | Becomes, or why |
 | --- | --- | --- | --- |
@@ -1767,7 +1778,7 @@ run the shell blocks, so prose changes are safe and block changes are not), and 
 | "The signing key … is installation-local and is **not** an independent trust anchor; it defeats casual tampering. The independent anchor for *timestamped* captures is the RFC 3161 timestamp, verified in ‹step 6›." (`:138-141`) | (above) | Fix | "The signing key belongs to the installation that wrote the chain, and its public half is enclosed. A signature shows that whoever held the private key signed the entry. The Operator holds that key and can write a new chain that passes every step here, and anyone who rewrites this package can enclose a key of their own, so compare the SHA-256 ‹step 2› prints with one you obtained from the Operator outside this package. A Timestamp Token is the one check that does not rest on the Operator: ‹step 6› shows the authority saw a capture's Content Hash no later than the time in the token. It dates that hash only, not the Manifest Entry or the chain around it." |
 | "| manifest.jsonl | Signed, hash-linked audit chain (root of trust) |" (`:213`) | (above) | Fix | "The Manifest: signed, hash-linked entries, the root of trust for every step below". `CONTEXT.md` avoids "audit log" for the Manifest. |
 | "| tsa-root.pem | Self-signed TSA root — the trust anchor for ‹step 6› …|" (`:216`) | (above) | Fix | "A copy of the authority's self-signed root. It becomes the anchor for ‹step 6› only once ‹step 6a› checks its fingerprint against a source outside this package." The table contradicts 6a (`:444-449`). |
-| Package contents table (`:209-229`) | (above) | Fix | Add one row: "report.html, certification.html, notes.md, VERIFY.md: documents with no signed entry of their own. ‹Step 1› checks them against the unsigned index; only the Package Hash in export-entry.json binds them, which Birdbrain's verifier checks and no step here recomputes." `verify.sh` already says so in its header (`verifyScript.ts:898-903`), and so does `report.html` (`reportHtml.ts:1631-1635`). |
+| Package contents table (`:209-229`) | (above) | Fix | Add one row: "report.html, certification.html, notes.md, VERIFY.md: documents with no signed entry of their own. ‹Step 1› checks them against the unsigned index; only the Package Hash in export-entry.json binds them, which Birdbrain's verifier checks and no step here recomputes." `verify.sh`'s header says so for report.html only (`verifyScript.ts:898-906`), and `report.html` says so (`reportHtml.ts:1631-1635`). |
 | "**This is the authenticity step the binary does NOT perform.**" (`:442`) | (above) | Shorten | "**Birdbrain's verifier does not do this step**: it checks each token's imprint, not the authority's signature." "Authenticity" reads as the page's (`CONTEXT.md`, Package Verification). |
 | "canonical proof of trusted time" (`:490`), "it is what proves trusted time for this package" (`:575`), "proof of trusted time" (`:90`) | (above) | Shorten | "the check that shows the authority signed the token". |
 | "The bytes are exactly as the TSA emitted and signed them." (`:567-568`) | (above) | Fix | "The bytes are as the authority sent them." The next paragraph says the `certificates` set sits outside the data the signature covers (`:571-573`). |
@@ -1798,7 +1809,7 @@ note "signed entr(ies) verified under"), `tests/main/services/sharedCaseExport.t
 | "…so the era that would excuse the absence cannot be read, and the Birdbrain verifier enclosed beside this script rejects such an index outright" (`verifyScript.ts:1347`) | part of 5,823 | Fix | "…and Birdbrain's verifier rejects such an index outright". No verifier is enclosed: `PACKAGE_ROOT_FILES` (`evidence-package-layout/lib/paths.ts:44-56`) and the export's `add()` calls (`export.ts:1406-1501`) name none. The shell comment at `:1321-1322` makes the same claim. |
 | "‹n› pre-signing entr(ies) carry no signature - covered by ‹steps 3, 4 and 6›" (`:1237`) | (above) | Fix | "‹n› pre-signing entr(ies) carry no signature, so ‹step 2› does not cover them". The #1460 claim again. |
 | "entries ‹a› to ‹b›: ‹n› signed entr(ies) verified under ‹key› (SHA-256 ‹…›)" (`:1194`) | (above) | Fix | Keep the line, and after the last run add once: "Compare each SHA-256 above with one obtained from the Operator outside this package: anyone who rewrites the package can enclose a key of their own." Step 6a already does this for the TSA root (`:1725`); nothing does it for the signing key. |
-| PASS block: "That is an integrity and internal-consistency result. It becomes a trusted-time claim…" (`:1851-1868`) | (above) | Fix | Add after the first sentence of each branch: "The signatures show that the holder of the enclosed key signed the chain, not who that was. report.html, certification.html and notes.md were checked only against the unsigned index." The header says both (`:898-906`); the printed verdict, which is what a recipient reads, says neither. |
+| PASS block: "That is an integrity and internal-consistency result. It becomes a trusted-time claim…" (`:1851-1868`) | (above) | Fix | Add after the first sentence of each branch: "The signatures show that the holder of the enclosed key signed the chain, not who that was. report.html, certification.html and notes.md were checked only against the unsigned index." The header says the second for report.html only (`:898-906`) and does not say the first; the printed verdict, which is what a recipient reads, says neither. The header needs both sentences too. |
 | "entry ‹n› is unsigned but follows a signed entry: rewriting a signed entry as an unsigned one needs no private key, so this is tampering" (`:1222`) | (above) | Shorten | "…needs no private key, so the package fails". The tool sees the pattern, not who made it. |
 | "…every package at or above version ‹n› was sealed with a signed export entry, so the file was removed rather than never written" (`:1341`) | (above) | Fix | "…so either the file was removed or the index was changed." The index is unsigned, and `VERIFY.md` says its version is a claim, not a date (`verifyRunbook.ts:191-194`). |
 | "verify.sh - Birdbrain evidence package, by-hand verification (see VERIFY.md)" (`:1109`) | (above) | Shorten | "verify.sh - checks this Birdbrain Evidence Package with standard tools (VERIFY.md explains each step)". A script is not "by hand". |
@@ -1872,7 +1883,8 @@ errors are caught in `trustedTime.ts`), so they are counted as not shown.
 
 Tests that pin this text: `tests/shared/verify/evidencePackage.test.ts` (for example "no
 trustworthy timestamp", "for TSA authenticity"), `tests/verifier/binary.test.ts` (`:245-879`),
-`tests/main/services/importedCasePackage.test.ts` ("index edited", `:1107`),
+`tests/shared/verify/evidencePackage.test.ts:394` ("head does not match the verified manifest",
+without "(index edited)"),
 `tests/shared/verify/manifestSchema3.test.ts` and `exhibitNumbers.test.ts` ("not a tamper verdict"),
 `manifestSchema5.test.ts` ("not which address the site saw"), `manifestSchema6.test.ts` ("their
 values are not").
@@ -1951,7 +1963,7 @@ packages keep them (see "Older packages keep the false sentences").
     imports neither), and the file's own comment says legacy `.html` Captures "still
     fetch remote subresources" (`:13-15`). That is a missing "where data goes" on the cover, and,
     while the Egress is not Direct, traffic that leaves directly (`CONTEXT.md`, Egress). The
-    behaviour is outside a copy audit; it may be a defect worth filing under ADR-0028.
+    behaviour is outside a copy audit. Filed as #2340.
 13. **The Certification names an unnamed issuer "RFC 3161 TSA" and leaves its time blank**
     (`certification.ts:500-501`), where `report.html` and the PDF print the shared fallback
     phrases (`trustedTimeDisclosure.ts:11-16`).

@@ -20,8 +20,8 @@
 #      waits after SIGTERM before it sends SIGKILL).
 # The cycle and the setup of its clone run in sandbox.sh. The setup script is the clone's, before
 # any cycle has run in it. This file and the steps it calls come from its own checkout, which a
-# sandbox sees read-only at /steps or not at all, and what runs after the cycle runs in a sandbox
-# of its own that holds only the plain files the cycle left.
+# sandbox sees read-only at /steps or not at all. The steps that read what the cycle left, the
+# scrub and the friction notes, run in a sandbox of their own that holds only its plain files.
 # Stdout: one line, the phase's result. pregate prints `run` or `idle: <reason>`, and
 #         cycle-check prints `running` while the cycle has not ended.
 # Exit: 0 when the phase passed; 2 on a usage error; 1 otherwise, with the reason as the last
@@ -184,9 +184,9 @@ recorded_session_pids() {
   session_pids "$pid"
 }
 
-# The running processes that were started with DISPATCH_RUN_DIR naming run directory $1:
-# sandbox.sh, its proxy and the outer bwrap. Inside the sandbox the variable is a short name, so
-# no process of the cycle itself is found this way. They are in a process namespace that ends
+# The running processes that were started with DISPATCH_RUN_DIR naming run directory $1: the
+# launcher, timeout, sandbox.sh, its proxy and bwrap. Inside the sandbox the variable is a short
+# name, so no process of the cycle itself is found this way. They are in a process namespace that ends
 # with the outer bwrap, and that bwrap ends with sandbox.sh.
 marked_pids() {
   grep -lzxFs -- "DISPATCH_RUN_DIR=$1" /proc/[0-9]*/environ 2> /dev/null \
@@ -590,12 +590,15 @@ case "$phase" in
     if [ -e "$run_dir/cycle.launched" ] && [ ! -e "$run_dir/dispatch" ] && [ ! -e "$kept" ]; then
       if [ -L "$work" ] || [ -L "$work/.dispatch" ] || [ ! -d "$work/.dispatch" ]; then
         : > "$run_dir/keep.failed"
-      elif ! { mkdir -p "$after/box/work" && mv "$work/.dispatch" "$kept" \
-        && find -P "$kept" ! -type f ! -type d -delete; }; then
-        rm -rf "$kept" || true
+      elif ! { mkdir -p "$after/box/work" && mv "$work/.dispatch" "$kept"; }; then
         : > "$run_dir/keep.failed"
       fi
     fi
+    # On every attempt: an earlier one may have stopped between the move and the end of this.
+    if [ -e "$kept" ] && ! find -P "$kept" ! -type f ! -type d -delete; then
+      : > "$run_dir/keep.failed"
+    fi
+    [ ! -e "$run_dir/keep.failed" ] || rm -rf "$kept" || true
     rm -rf "${run_dir:?}/box" "${run_dir:?}/tmp" || note "Could not remove $run_dir/box"
     if [ -e "$run_dir/keep.failed" ]; then
       note "Failed: the cycle left no .dispatch folder that can be kept, so nothing of it is kept"
@@ -613,7 +616,8 @@ case "$phase" in
         note "Cleanup step failed; see $run_dir/cleanup.log"
         code=1
       fi
-      if [ "$mode" = cycle ] && [ -d "$kept" ] && [ ! -e "$run_dir/friction.done" ]; then
+      if [ "$mode" = cycle ] && [ -d "$kept" ] && [ ! -e "$run_dir/keep.failed" ] \
+        && [ ! -e "$run_dir/friction.done" ]; then
         if (load_identity && GITHUB_SHA="$(cat "$run_dir/base")" sandboxed "$after" bash "$boxed_steps/friction.sh") > "$run_dir/friction.log" 2>&1; then
           : > "$run_dir/friction.done"
         else
@@ -621,9 +625,13 @@ case "$phase" in
         fi
       fi
     fi
-    if [ -d "$kept" ]; then
-      (sandboxed "$after" bash "$boxed_steps/scrub.sh") > "$run_dir/scrub.log" 2>&1 < /dev/null \
-        || note "Scrub failed; check $run_dir/dispatch before sharing it"
+    if [ -d "$kept" ] && [ ! -e "$run_dir/keep.failed" ]; then
+      # The scrub needs no network, so its box has none and needs no proxy to start.
+      if ! (SANDBOX_OFFLINE=1 bash "$sandbox" "$after" bash "$boxed_steps/scrub.sh") \
+        > "$run_dir/scrub.log" 2>&1 < /dev/null; then
+        note "Failed: the scrub did not pass; see $run_dir/scrub.log, and check $run_dir/dispatch before sharing it"
+        code=1
+      fi
       if mv "$kept" "$run_dir/dispatch"; then
         [ ! -f "$run_dir/dispatch/summary.md" ] || cat "$run_dir/dispatch/summary.md" >> "$summary"
         rm -rf "$after" || true

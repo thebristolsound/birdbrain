@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { spawnSync } from 'child_process'
 import { createServer as createHttpServer, request } from 'http'
 import { connect, createServer, type AddressInfo, type Server } from 'net'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { tmpdir, userInfo } from 'os'
 import { join, resolve } from 'path'
 import {
@@ -174,6 +182,8 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
   it('passes only the named variables on, and no exported function', () => {
     const result = run('env; git --version', {
       GH_TOKEN: 'the-machine-token',
+      GITHUB_REPOSITORY: 'a-fork/birdbrain',
+      GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
       SSH_AUTH_SOCK: '/run/agent',
       DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/bus',
       A_SECRET: 'the maintainer',
@@ -182,6 +192,9 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
 
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).toContain('GH_TOKEN=the-machine-token')
+    expect(result.stdout).toContain('GITHUB_REPOSITORY=a-fork/birdbrain')
+    // finish adds the cycle's summary to the run's from here.
+    expect(result.stdout).toContain('GITHUB_STEP_SUMMARY=/box/work/.dispatch/summary.md')
     expect(result.stdout).not.toMatch(/SSH_AUTH_SOCK|DBUS|A_SECRET|BASH_FUNC|the maintainer/)
     expect(result.stdout).toContain('git version')
   })
@@ -224,11 +237,26 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).not.toContain('reached')
     expect(result.stdout).not.toContain('direct 0')
-    // The relay was ready for the first command, and the proxy answered it.
+    // The proxy answered a request from inside the box.
     expect(result.stdout).toContain('response 403')
     expect(readFileSync(join(runDir, 'net', 'refused.log'), 'utf8')).toContain(
       'example.invalid:443'
     )
+  })
+
+  it('starts with no network at all, and no proxy, when told the command needs none', () => {
+    const result = run(
+      `ls /run; (exec 3<> /dev/tcp/127.0.0.1/3128) 2> /dev/null && echo reached
+       curl -s -m 3 https://github.com/ > /dev/null; echo "curl $?"; echo ok > /box/work/written`,
+      { SANDBOX_OFFLINE: '1', PATH: '/usr/bin:/bin' }
+    )
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).not.toContain('egress.sock')
+    expect(result.stdout).not.toContain('reached')
+    expect(result.stdout).not.toContain('curl 0')
+    expect(existsSync(join(runDir, 'net', 'egress.sock'))).toBe(false)
+    expect(readFileSync(join(runDir, 'box', 'work', 'written'), 'utf8')).toBe('ok\n')
   })
 
   it('gives the account and the machine names of its own', () => {

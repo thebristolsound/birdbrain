@@ -4,9 +4,11 @@
 # read, a comment can ask it for.
 #
 # The command sees the system's programs, the few tools named below, the steps of this checkout
-# at /steps, and three folders of its run: box/work (its clone), box/home and tmp. The maintainer's home folder, the desktop session, the
-# keyring, SSH keys and agents, other checkouts and every local socket are not there. Its
-# network holds only the proxy in egress-proxy.mjs. Its processes end when this script does.
+# at /steps, and three folders of its run: box/work (its clone), box/home and tmp. The
+# maintainer's home folder, the desktop session and its secret store, SSH keys and agents, other
+# checkouts and every local socket are not there. The kernel's own keyrings are, as for any
+# process of this account. Its network holds only the proxy in egress-proxy.mjs, or nothing at
+# all with SANDBOX_OFFLINE=1. Its processes end when this script does.
 #
 # Usage: sandbox.sh <run directory> <command> [argument...]
 # Env: only the variables in `pass` below reach the command, and DISPATCH_RUN_DIR keeps its
@@ -66,8 +68,11 @@ bwrap="$(tool_path bwrap)"
 node="$(tool_path node)"
 [ -n "$bwrap" ] || die "bwrap is not on PATH"
 add_tool node "$node"
-add_tool socat "$(tool_path socat)"
-add_tool gh "$(tool_path gh)"
+offline="${SANDBOX_OFFLINE:-}"
+if [ -z "$offline" ]; then
+  add_tool socat "$(tool_path socat)"
+  add_tool gh "$(tool_path gh)"
+fi
 for optional in vale jq; do
   file="$(tool_path "$optional")"
   [ -z "$file" ] || add_tool "$optional" "$file"
@@ -88,16 +93,26 @@ for dir in .github/scripts .claude/skills/post-comment .claude/skills/post-pr-bo
   [ ! -d "$repo/$dir" ] || binds+=(--ro-bind "$repo/$dir" "/steps/$dir")
 done
 
-socket="$run_dir/net/egress.sock"
-rm -f "$socket"
-exec {keep}> >(exec "$node" "$here/egress-proxy.mjs" "$socket" 2>> "$run_dir/net/refused.log")
-for _ in $(seq 1 100); do
-  [ ! -S "$socket" ] || break
-  sleep 0.1
-done
-[ -S "$socket" ] || die "the egress proxy did not start"
+# The command runs behind a relay to the proxy, or directly when the box has no network.
+run=("$@")
+net=()
+if [ -z "$offline" ]; then
+  socket="$run_dir/net/egress.sock"
+  rm -f "$socket"
+  exec {keep}> >(exec "$node" "$here/egress-proxy.mjs" "$socket" 2>> "$run_dir/net/refused.log")
+  for _ in $(seq 1 100); do
+    [ ! -S "$socket" ] || break
+    sleep 0.1
+  done
+  [ -S "$socket" ] || die "the egress proxy did not start"
+  net=(--ro-bind "$socket" /run/egress.sock)
+  # shellcheck disable=SC2016 # the inner shell expands its own arguments
+  run=(/bin/bash -c '/tools/bin/socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress.sock 2> /dev/null &
+    for _ in $(seq 1 100); do (: < /dev/tcp/127.0.0.1/3128) 2> /dev/null && exec "$@"; sleep 0.05; done
+    echo "sandbox: the network relay did not start" >&2; exit 1' _ "$@")
+fi
 
-pass=" GH_TOKEN BIRDBRAIN_AGENT_GH_LOGIN BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES CLAUDE_CODE_OAUTH_TOKEN GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL DISPATCH_HOST DISPATCH_RUN_DIR DISPATCH_RUN_ID DISPATCH_MODEL DISPATCH_EFFORT GITHUB_SHA GITHUB_STEP_SUMMARY RUN_URL RUN_ID STARTED LOGIN TARGET_ISSUE JOB_STATUS "
+pass=" GH_TOKEN BIRDBRAIN_AGENT_GH_LOGIN BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES CLAUDE_CODE_OAUTH_TOKEN GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL DISPATCH_HOST GITHUB_REPOSITORY DISPATCH_RUN_DIR DISPATCH_RUN_ID DISPATCH_MODEL DISPATCH_EFFORT GITHUB_SHA GITHUB_STEP_SUMMARY RUN_URL RUN_ID STARTED LOGIN TARGET_ISSUE JOB_STATUS "
 while IFS= read -r name; do
   case "$pass" in
     *" $name "*) ;;
@@ -148,18 +163,14 @@ set +e
     fd="${fd##*/}"
     [ "$fd" -le 2 ] || eval "exec $fd>&-"
   done
-  # shellcheck disable=SC2016 # the inner shell expands its own arguments
   exec "$bwrap" \
     --unshare-user --unshare-all --disable-userns --die-with-parent --new-session --cap-drop ALL --hostname dispatch \
     --ro-bind /usr /usr "${mask[@]}" "${links[@]}" "${etc[@]}" \
     --setenv DISPATCH_RUN_DIR "/runs/${run_dir##*/}" \
     --proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /run --dir /var \
     --bind "$box" /box --bind "$run_dir/tmp" /tmp \
-    --ro-bind "$socket" /run/egress.sock "${binds[@]}" --chdir /box/work \
-    -- /bin/bash -c '/tools/bin/socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/egress.sock 2> /dev/null &
-      for _ in $(seq 1 100); do (: < /dev/tcp/127.0.0.1/3128) 2> /dev/null && exec "$@"; sleep 0.05; done
-      echo "sandbox: the network relay did not start" >&2; exit 1' _ "$@"
+    "${net[@]}" "${binds[@]}" --chdir /box/work -- "${run[@]}"
 )
 status=$?
-exec {keep}>&-
+[ -z "${keep:-}" ] || exec {keep}>&-
 exit "$status"

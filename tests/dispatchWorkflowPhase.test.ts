@@ -9,6 +9,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -47,6 +48,7 @@ const STEP_BODIES: Record<string, string> = {
 if [ -f "$plan/gate.out" ]; then cat "$plan/gate.out" >> "$GITHUB_OUTPUT"; fi`,
   '.github/scripts/dispatch/run.sh': `mkdir -p .dispatch
 echo report > .dispatch/report.md
+if [ -f "$plan/run.summary" ]; then echo "the cycle's summary line" >> "$GITHUB_STEP_SUMMARY"; fi
 if [ -f "$plan/run.deaf" ]; then bash -c 'trap "" TERM; echo $$ > "$1/pid-deaf"; while :; do sleep 0.2; done' _ "$plan"; fi
 if [ -f "$plan/run.leave" ]; then (while :; do sleep 0.2; done) > /dev/null 2>&1 & echo $! > "$plan/pid-left"; fi
 if [ -f "$plan/run.apart" ]; then setsid bash -c 'echo $$ > "$1/pid-apart"; while :; do sleep 0.2; done' _ "$plan" > /dev/null 2>&1 & fi
@@ -332,7 +334,9 @@ beforeEach(() => {
     `#!/usr/bin/env bash
 box="$1/box"
 shift
-echo "\${SANDBOX_CLAUDE_BIN:-none} $*" >> '${plan}/sandboxed'
+echo "\${SANDBOX_OFFLINE:+offline }\${SANDBOX_CLAUDE_BIN:-none} $*" >> '${plan}/sandboxed'
+[ -z "\${GITHUB_STEP_SUMMARY:-}" ] || export GITHUB_STEP_SUMMARY="$box/work/.dispatch/summary.md"
+[ ! -f '${plan}/sandbox.fails' ] || [ -z "\${SANDBOX_OFFLINE:-}" ] || exit 1
 echo "$box" >> '${plan}/boxes'
 case "$box" in */after/box) [ ! -e "\${box%/after/box}/box" ] || touch '${plan}/box-seen' ;; esac
 env > '${plan}/env-sandbox'
@@ -1260,7 +1264,7 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(result.status, result.stderr).toBe(0)
         expect(calls().slice(-2)).toEqual(['cleanup ', 'scrub '])
         expect(readFileSync(join(plan, 'sandboxed'), 'utf8')).toMatch(
-          /^\S+ bash \/steps\/\.github\/scripts\/dispatch\/scrub\.sh$/m
+          /^offline none bash \/steps\/\.github\/scripts\/dispatch\/scrub\.sh$/m
         )
         const seen = stepEnv('cleanup')
         expect(seen.JOB_STATUS).toBe('success')
@@ -1631,11 +1635,6 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         const boxes = () => readFileSync(join(plan, 'boxes'), 'utf8').trim().split('\n')
         const before = boxes().length
         expect(new Set(boxes())).toEqual(new Set([join(runDir(), 'box')]))
-        const planted = join(runDir(), 'box', 'home', 'bin')
-        mkdirSync(planted, { recursive: true })
-        writeFileSync(join(planted, 'bash'), `#!/bin/sh\ntouch '${plan}/planted'\n`, {
-          mode: 0o755
-        })
 
         pass(['finish'], RUN, { MODE: 'cycle', JOB_STATUS: 'success' })
 
@@ -1668,6 +1667,49 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(readFileSync(secret, 'utf8')).toBe('the maintainer')
       })
 
+      it('removes the links on a repeat that an earlier finish moved out but did not clear', async () => {
+        const secret = join(root, 'secret')
+        writeFileSync(secret, 'the maintainer')
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        // Where a finish stopped after the move and before the links were gone.
+        const kept = join(runDir(), 'after', 'box', 'work', '.dispatch')
+        mkdirSync(join(kept, '..'), { recursive: true })
+        renameSync(join(workDir(), '.dispatch'), kept)
+        symlinkSync(secret, join(kept, 'summary.md'))
+
+        pass(['finish'], RUN, { JOB_STATUS: 'success' })
+
+        expect(readdirSync(join(runDir(), 'dispatch')).sort()).toEqual(['report.md', 'scrubbed'])
+        expect(left('summary.md')).not.toContain('the maintainer')
+      })
+
+      it("adds the cycle's own summary to the run's", async () => {
+        writeFileSync(join(plan, 'run.summary'), '')
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+
+        pass(['finish'], RUN, { JOB_STATUS: 'success' })
+
+        expect(left('summary.md')).toContain("the cycle's summary line")
+      })
+
+      it('fails, and still keeps the run, when the scrub cannot run', async () => {
+        writeFileSync(join(plan, 'sandbox.fails'), '')
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+
+        const result = phase('finish', RUN, { JOB_STATUS: 'success' })
+
+        expect(result.status).toBe(1)
+        expect(left('summary.md')).toMatch(/^Failed: the scrub did not pass/m)
+        expect(readdirSync(join(runDir(), 'dispatch'))).toEqual(['report.md'])
+        expect(left('status')).toBe('success\n')
+      })
+
       it('does not follow a link in place of .dispatch', async () => {
         const outside = join(root, 'outside')
         mkdirSync(outside)
@@ -1694,7 +1736,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         pass(['finish', 'finish'], RUN, { MODE: 'cycle', JOB_STATUS: 'success' })
 
         expect(calls().filter((call) => call.startsWith('friction'))).toEqual(['friction '])
-        expect(stepEnv('friction').GITHUB_SHA).toMatch(/^[0-9a-f]{40}$/)
+        // The commit the clone was made at, not this checkout's.
+        expect(stepEnv('friction').GITHUB_SHA).toBe('a1'.repeat(20))
         expect(stepEnv('friction').GH_TOKEN).toBe(TOKEN)
       })
 

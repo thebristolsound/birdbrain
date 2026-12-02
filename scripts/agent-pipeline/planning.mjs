@@ -139,6 +139,23 @@ export function collectPlanning(read, repo = REPO) {
 }
 
 export function validatePlanning(report, snapshot, current) {
+  for (const input of [snapshot, current]) {
+    if (
+      input?.schemaVersion !== 1 ||
+      typeof input.repo !== 'string' ||
+      !/^[\w.-]+\/[\w.-]+$/.test(input.repo) ||
+      !Array.isArray(input.queue) ||
+      !Array.isArray(input.triage) ||
+      !/^[a-f0-9]{64}$/.test(input.digest ?? '')
+    ) {
+      throw new Error('incomplete planning snapshot')
+    }
+    const digest = createHash('sha256')
+      .update(JSON.stringify({ repo: input.repo, queue: input.queue, triage: input.triage }))
+      .digest('hex')
+    if (input.digest !== digest)
+      throw new Error('planning snapshot digest does not match its inputs')
+  }
   if (snapshot.digest !== current.digest)
     throw new Error('planning inputs changed; report is stale')
   if (report?.schemaVersion !== 1 || report.inputDigest !== snapshot.digest) {

@@ -23,6 +23,16 @@ const fixture =
     throw new Error(`unexpected read: ${path}`)
   }
 describe('read-only queue planning', () => {
+  it('rejects missing and corrupted input snapshots before accepting an empty report', () => {
+    const report = { schemaVersion: 1, queue: [], triage: [] }
+    expect(() => validatePlanning(report, {}, {})).toThrow('incomplete planning snapshot')
+    const snapshot = collectPlanning(fixture())
+    const identified = { ...report, inputDigest: snapshot.digest }
+    expect(() => validatePlanning(identified, snapshot, {})).toThrow('incomplete planning snapshot')
+    expect(() => validatePlanning(identified, { ...snapshot, queue: [] }, snapshot)).toThrow(
+      'snapshot digest'
+    )
+  })
   it('does not collect blocked work as model input', () => {
     const base = fixture([{ state: 'open' }])
     const read = (args: string[]) => {
@@ -71,7 +81,9 @@ describe('read-only queue planning', () => {
       triage: []
     }
     expect(validatePlanning(report, snapshot, collectPlanning(fixture()))).toBe(report)
-    expect(() => validatePlanning(report, snapshot, { digest: 'changed' })).toThrow('stale')
+    expect(() =>
+      validatePlanning(report, snapshot, collectPlanning(fixture([], ['needs-triage'])))
+    ).toThrow('stale')
     expect(() =>
       validatePlanning({ ...report, queue: [...report.queue, ...report.queue] }, snapshot, snapshot)
     ).toThrow('duplicate')

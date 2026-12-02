@@ -439,6 +439,12 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   provisioning dependencies. The hostile-dependency fixture preserved the outside canary,
   exported no Git history, and failed before capture. All eighteen task-pipeline tests passed
   with Linux probes enabled; TypeScript and ESLint passed.
+- Shipped locally: planning reports require complete versioned input snapshots and recomputed
+  content digests. Completing a run requires valid matching caller, lock, and start records;
+  absent IDs cannot compare equal and release a lock. Both missing-record regressions failed
+  before their fixes. All twenty pipeline tests passed with Linux probes enabled. The stale
+  input test now changes a complete collected snapshot, rather than passing a partial record.
+  An earlier preflight was stopped after these reproductions because its head was superseded.
 - In flight: final clean-head preflight. Its result belongs in `.preflight/verification.md`,
   not in a tracked verification block that would move the measured head.
   Model planning is blocked because the selected T3 harness has no verified confined tool

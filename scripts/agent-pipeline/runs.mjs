@@ -3,6 +3,13 @@ import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const key = (value) => createHash('sha256').update(value).digest('hex')
+const validRun = (run) =>
+  run?.schemaVersion === 1 &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(run.id ?? '') &&
+  typeof run.allocation === 'string' &&
+  run.allocation.trim().length > 0 &&
+  typeof run.startedAt === 'string' &&
+  Number.isFinite(Date.parse(run.startedAt))
 
 export function startRun(directory, allocation) {
   if (typeof allocation !== 'string' || !allocation.trim()) throw new Error('missing allocation')
@@ -23,11 +30,22 @@ export function startRun(directory, allocation) {
 }
 
 export function finishRun(directory, run, report) {
+  if (!validRun(run)) throw new Error('run ownership or report missing')
   const owner = JSON.parse(readFileSync(join(directory, 'run.lock'), 'utf8'))
   const start = JSON.parse(
     readFileSync(join(directory, `${key(run.allocation)}.start.json`), 'utf8')
   )
-  if (owner.id !== run.id || start.id !== run.id || !report?.trim()) {
+  if (
+    [owner, start].some(
+      (record) =>
+        !validRun(record) ||
+        record.id !== run.id ||
+        record.allocation !== run.allocation ||
+        record.startedAt !== run.startedAt
+    ) ||
+    typeof report !== 'string' ||
+    !report.trim()
+  ) {
     throw new Error('run ownership or report missing')
   }
   writeFileSync(

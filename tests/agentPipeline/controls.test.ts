@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -20,6 +28,21 @@ afterEach(() =>
 )
 
 describe('persistent task allocations', () => {
+  it('retains a lock when recorded run IDs are missing, even if the caller also lacks one', () => {
+    for (const missingCallerId of [false, true]) {
+      const dir = temp()
+      const run = startRun(dir, 'one')
+      if (missingCallerId) delete run.id
+      for (const name of readdirSync(dir)) {
+        const record = JSON.parse(readFileSync(join(dir, name), 'utf8'))
+        delete record.id
+        writeFileSync(join(dir, name), JSON.stringify(record))
+      }
+      expect(() => finishRun(dir, run, 'report')).toThrow('ownership')
+      expect(existsSync(join(dir, 'run.lock'))).toBe(true)
+      expect(readdirSync(dir).some((name) => name.endsWith('.report.json'))).toBe(false)
+    }
+  })
   it('retains unfinished allocations and rejects a different finisher', () => {
     const dir = temp()
     const run = startRun(dir, 'planning:2026-W49')

@@ -441,15 +441,10 @@ export function DataExplorer() {
     [rows, selectNode]
   )
 
-  // A pick in the view's columns moves the rail with it, opening the category
-  // so the selected row is visible.
-  const selectIndicator = useCallback(
-    (category: string, subcategory: string | null) => {
-      selectNode(
-        subcategory === null
-          ? indicatorCategoryKey(category)
-          : indicatorSubcategoryKey(category, subcategory)
-      )
+  const selectIndicatorSubcategory = useCallback(
+    (category: string, subcategory: string) => {
+      selectNode(indicatorSubcategoryKey(category, subcategory))
+      // Open the category in the rail so the selected row is visible.
       setExpandedKeys(['indicators', indicatorCategoryKey(category)], true)
     },
     [selectNode, setExpandedKeys]
@@ -666,7 +661,7 @@ export function DataExplorer() {
             category={indicatorPick.category}
             subcategory={indicatorPick.subcategory}
             railPicks={railPicks}
-            onSelect={selectIndicator}
+            onSelectSubcategory={selectIndicatorSubcategory}
           />
         ) : node === 'unreviewed' ? (
           <UnreviewedView caseId={caseId} onTotal={reportUnreviewed} />

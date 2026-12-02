@@ -53,16 +53,14 @@ function Harness() {
         category={pick.category}
         subcategory={pick.subcategory}
         railPicks={railPicks}
-        onSelect={(category, subcategory) => setPick({ category, subcategory })}
+        onSelectSubcategory={(category, subcategory) => setPick({ category, subcategory })}
       />
     </>
   )
 }
 
-// Walks the three-column browse path to the item row that carries the source
-// URL button: category -> subcategory -> item.
 async function openSourceUrl() {
-  fireEvent.click(await screen.findByText('emails'))
+  fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
   fireEvent.click(await screen.findByText('personal'))
   fireEvent.click(await screen.findByText(SOURCE_URL))
 }
@@ -94,6 +92,19 @@ afterEach(() => {
 // The IOC browser that was the whole Data screen before #1149; these tests
 // moved with it and cover the same behaviour under its new name.
 describe('IndicatorsView', () => {
+  it('uses the rail for category selection and lists the selected subcategories', async () => {
+    renderExplorer()
+
+    await screen.findByPlaceholderText('Search indicators...')
+    expect(screen.queryByText('Categories')).toBeNull()
+    expect(screen.getByText('Select a category in the Indicators tree')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
+
+    expect(await screen.findByRole('button', { name: /personal/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /emails/ })).toBeNull()
+  })
+
   it('reports a failed shell launch when an extracted source URL cannot be opened', async () => {
     renderExplorer()
 

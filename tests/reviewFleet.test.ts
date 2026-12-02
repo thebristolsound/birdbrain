@@ -141,6 +141,7 @@ describe('eligible', () => {
     draft: false,
     head: { repo: { full_name: REPO } },
     user: { login: MAINTAINER },
+    labels: [{ name: 'review:fleet' }],
     ...over
   })
   const who = { maintainer: MAINTAINER, machine: MACHINE, repo: REPO }
@@ -156,6 +157,12 @@ describe('eligible', () => {
     expect(eligible(pr({ head: { repo: null } }), who).why).toBe('fork')
     expect(eligible(pr({ state: 'closed' }), who).why).toBe('closed')
     expect(eligible(pr({ user: { login: 'dependabot[bot]' } }), who).ok).toBe(false)
+  })
+
+  it('skips a PR without the review:fleet label', () => {
+    expect(eligible(pr({ labels: [] }), who).why).toBe('no review:fleet label')
+    expect(eligible(pr({ labels: undefined }), who).ok).toBe(false)
+    expect(eligible(pr({ labels: [{ name: 'review:requested' }] }), who).ok).toBe(false)
   })
 })
 
@@ -451,6 +458,37 @@ describe('Codex', () => {
     expect(body).toContain('F1: CONFIRMED | REFUTED')
     expect(body).not.toContain('F2: CONFIRMED')
     expect(relayBody(reviewed(), SHA)).not.toContain('CONFIRMED')
+  })
+
+  it('asks for each ruling in an inline comment, which is the text Codex publishes', () => {
+    const body = relayBody(reviewed({ ...allDone, correctness: pass([blocking]) }), SHA)
+    expect(body).toContain('Post one inline review comment for each finding')
+    expect(body).toContain('A refutation is a required result')
+    expect(body).not.toContain('End your review with')
+    expect(relayBody(reviewed(), SHA)).not.toContain('inline review comment')
+  })
+
+  it('reads a refutation posted as an inline comment, and does not block on that comment', () => {
+    const title = '**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow)</sub></sub>  F1'
+    const comment = {
+      id: 21,
+      user: { login: CODEX },
+      commit_id: SHA,
+      created_at: NOW,
+      path: 'src/a.ts',
+      line: 4,
+      body: `${title}**\n\nF1: REFUTED - the guard is at line 3.`
+    }
+    const sources = { reviews: [], comments: [], reviewComments: [comment] }
+    const rulings = parseRulings(codexTexts(sources, SHA, RELAY_AT))
+    const found = codexFindings([comment], SHA)
+    const state = {
+      ...reviewed({ ...allDone, correctness: pass([blocking]) }),
+      claudeVerify: { 21: { ruling: 'CONFIRMED', reason: 'r' } }
+    }
+    expect(rulings).toEqual({ F1: 'REFUTED' })
+    expect(decide(facts({ state, rulings, codexFindings: found })).status).toBe('success')
+    expect(decide(facts({ state, rulings: {}, codexFindings: found })).status).toBe('failure')
   })
 
   it('mentions nobody but Codex, once, whatever a finding says', () => {
@@ -986,7 +1024,7 @@ describe('merge request ordering', () => {
   it('serializes PR runs without replacing pending withdrawals', () => {
     const workflow = readFileSync(join(WORKFLOWS, 'merge-on-label.yml'), 'utf8')
     expect(workflow).toMatch(
-      /^concurrency:\n {2}group: merge-on-label-\$\{\{ github.event.pull_request.number \|\| github.event.issue.number \}\}\n {2}queue: max$/m
+      /^concurrency:\n {2}group: merge-on-label-\$\{\{ github.event.pull_request.number \}\}\n {2}queue: max$/m
     )
   })
 
@@ -1490,7 +1528,7 @@ describe('plan persists verification before handing off paid work', () => {
           {
             state: 'open',
             draft: false,
-            labels: [],
+            labels: [{ name: 'review:fleet' }],
             user: { login: MAINTAINER },
             head: { sha: SHA, repo: { full_name: REPO } }
           }

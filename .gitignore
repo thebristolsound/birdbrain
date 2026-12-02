@@ -107,7 +107,14 @@ coverage/
 .codex
 .cursor
 .zed
-.kilo
+.kilo/*
+# Shared Kilo agent definitions and permissions.
+!.kilo/kilo.json
+# Load the repository hooks in Kilo sessions.
+!.kilo/plugin/
+.kilo/plugin/*
+# The adapter delegates checks to the shared Claude scripts.
+!.kilo/plugin/birdbrain-hooks.js
 .macroscope
 .sandcastle
 .specify
@@ -163,7 +170,6 @@ report-*.html
 /.cache/stryker/
 /.cache/stryker-tmp/
 
-# The dispatch cycle's scratch directory (.github/scripts/dispatch/run.sh). The local host
-# (scripts/dispatch-workflow/phase.sh) moves it into its run directory at the end, and a run
-# that was killed can leave it behind.
+# The dispatch cycle's scratch directory (.github/scripts/dispatch/run.sh). A
+# run that was killed can leave it behind.
 .dispatch/

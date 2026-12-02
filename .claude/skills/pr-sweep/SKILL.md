@@ -1,13 +1,13 @@
 ---
 name: pr-sweep
-description: Maintainer-present sweep of every open PR — pre-pass each, dispatch fixes, merge the approved ones including evidence-affecting, until main holds every mergeable PR.
+description: Maintainer-present sweep of every open PR — pre-pass each, dispatch fixes, merge the approved ones, until main holds every mergeable PR.
 disable-model-invocation: true
 ---
 
 # pr-sweep
 
 The maintainer is in the session and has asked for the whole open-PR queue to land. Their
-presence is the human review that ADR-0005 reserves evidence-affecting merges for, so
+presence is the human review that ADR-0048 reserves release-credential changes for, so
 `merge.sh` runs under `gh` and merges them. That authority is the maintainer's, which is why
 this skill is user-invoked: the dispatch routine and any unattended job keep the
 `dispatch` skill's rules.
@@ -107,7 +107,7 @@ then set the status (`.claude/skills/pr-sweep/scripts/post-status.sh <n> success
   set `success` on the same sha. No new code round.
 - **No Summary and no Verification** (a dependabot or human body): write the body in the
   `post-pr-body` layout yourself (the Merge risk notice, Summary, Proof, Screenshots, Blast
-  radius, Changes and Evidence-affecting) and append the block
+  radius and Changes) and append the block
   `.claude/skills/post-pr-body/scripts/verification-from-ci.sh <n>` prints from the
   required checks at head. No local preflight: CI already ran that loop at this sha.
 - **Code blockers**: post `failure` and move the PR to **fix**.
@@ -132,8 +132,9 @@ way. When it exits green, or red on merge-gate alone (`--wait` below re-runs it)
 `mergeable` settled to `MERGEABLE` (it reads `UNKNOWN` for a few seconds after any merge; poll)
 and a `success` pre-pass on head.
 
-An evidence-affecting PR also needs the sign-off merge-gate reads: apply the label at the
-reviewed head with `BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh pr edit <n> --add-label approved`. An
+A PR that changes a release-credential file and was not opened under the maintainer's account
+also needs the sign-off merge-gate reads (ADR-0048; the evidence label needs none since
+ADR-0064): apply the label at the reviewed head with `BIRDBRAIN_MAINTAINER_LABEL_OK=1 gh pr edit <n> --add-label approved`. An
 approving review is refused on the maintainer's own PRs, and the prefix is the label hook's
 path for a session the maintainer invoked.
 

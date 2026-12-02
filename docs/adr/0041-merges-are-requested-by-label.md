@@ -46,6 +46,12 @@ from the pull request's branch, and stale red runs describe that job, not the st
 workflow with `statuses: write` can forge the status, as one with `checks: write` can forge the
 job's check.
 
+**Amended 2026-12-02:** the maintainer removed the `merge-gate` job, because it failed on every
+pull request that was only waiting and filled the pull request list with red checks. The status is
+now the only `merge-gate` report. A branch cut before the removal still holds `merge-gate.yml` and
+runs the job until it merges `main` in, so the scripts that re-run a red `merge-gate` run stay
+until no such branch is open.
+
 ## Context
 
 The `main` ruleset requires one approving review from a code owner, and `CODEOWNERS` names only

@@ -75,8 +75,7 @@ const routes = (
       state,
       creator: { login: by }
     }))
-  ],
-  [`${API}/issues/829/labels`]: []
+  ]
 })
 
 let stub: GhStub | undefined

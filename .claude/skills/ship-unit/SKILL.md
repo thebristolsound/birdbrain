@@ -32,13 +32,13 @@ This skill is for a session the maintainer started and handed one change to. A j
    Verification block names the pushed head.
 5. **Review.** Wait for CI, `review/fleet` and Codex with the harness's pull request watcher,
    then sort every finding by the table below. Done when `review/fleet` and every required
-   check but `merge-gate` are green at head, and each finding has its row in the description's
-   Review findings section and, when it came on a thread, its reply there. `merge-gate` is left out here because on an
-   `evidence-affecting` pull request it stays red until the sign-off step 6 asks for; step 7
-   waits for it.
+   check, `merge-gate` included, are green at head, and each finding has its row in the
+   description's Review findings section and, when it came on a thread, its reply there. The
+   `evidence-affecting` label gates nothing (ADR-0064), so no label holds `merge-gate` here.
 6. **Hand over.** Ask the maintainer with `AskUserQuestion`: the link, the head sha, what you
-   proved, and what is still theirs. On an `evidence-affecting` pull request that is their
-   approving review or their `approved` label at head (ADR-0041); on every pull request it is
+   proved, and what is still theirs. On a pull request that changes a release-credential file
+   (below) that is also their approving review or their `approved` label at head (ADR-0041,
+   ADR-0048), which `merge-gate` does not ask of their account; on every pull request it is
    the merge. Say which review the pull request had, the review fleet's verdict at head, and
    name both conditions `merge-gate` did not apply. It drops two for a pull request opened
    under the maintainer's account, on the premise that the maintainer watched the session, and
@@ -61,8 +61,8 @@ This skill is for a session the maintainer started and handed one change to. A j
 
 ## A new head is expensive
 
-Every push costs a full `pnpm preflight`, a review fleet round, and on an
-`evidence-affecting` pull request a new approval. Spend heads on purpose:
+Every push costs a full `pnpm preflight`, a review fleet round, and on a pull request that
+changes a release-credential file a new approval. Spend heads on purpose:
 
 - **A pushed branch only gains commits.** Answer a finding with a new commit, and leave
   rebasing and amending to the time before the first push.

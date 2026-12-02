@@ -10,10 +10,9 @@
 #         CLAUDE_CODE_OAUTH_TOKEN_EXPIRES (variable, YYYY-MM-DD, optional): fails
 #         when past, warns inside WARN_DAYS, notes when unset. The GitHub token
 #         has the same variable and identity.sh fails on it the same way.
-#         CLAUDE_TOKEN_SOURCE (optional): token, the default, or login. The local
-#         dispatch host (scripts/dispatch-workflow/phase.sh) sets login to probe the account
-#         the CLI holds in its config directory; the token variable must then be
-#         unset, and the expiry variable, which describes the token, is not read.
+#         CLAUDE_TOKEN_SOURCE (optional): token, the default, or login, which probes
+#         the account the CLI holds in its config directory; the token variable must
+#         then be unset, and the expiry variable, which describes the token, is not read.
 # Exit 1 on any failure, with the reason on stderr and the credential redacted.
 set -euo pipefail
 

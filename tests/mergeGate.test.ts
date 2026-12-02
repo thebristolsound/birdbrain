@@ -198,12 +198,25 @@ describe('merge-gate review fleet (ADR-0057)', () => {
   })
 
   it('covers same-repository PRs by the maintainer or the machine while enabled', () => {
-    const who = { enabled: true, maintainer: 'owner', machine: 'bot', sameRepo: true }
+    const who = {
+      enabled: true,
+      maintainer: 'owner',
+      machine: 'bot',
+      sameRepo: true,
+      labels: ['review:fleet']
+    }
     expect(fleetCovers({ ...who, author: 'owner' })).toBe(true)
     expect(fleetCovers({ ...who, author: 'bot' })).toBe(true)
     expect(fleetCovers({ ...who, author: 'dependabot[bot]' })).toBe(false)
     expect(fleetCovers({ ...who, author: 'owner', sameRepo: false })).toBe(false)
     expect(fleetCovers({ ...who, author: 'owner', enabled: false })).toBe(false)
+  })
+
+  it('covers a PR only while it carries the review:fleet label', () => {
+    const who = { enabled: true, maintainer: 'owner', machine: 'bot', sameRepo: true }
+    expect(fleetCovers({ ...who, author: 'owner', labels: [] })).toBe(false)
+    expect(fleetCovers({ ...who, author: 'bot', labels: ['review:requested'] })).toBe(false)
+    expect(fleetCovers({ ...who, author: 'owner', labels: ['merge', 'review:fleet'] })).toBe(true)
   })
 
   it("reads only the machine account's newest review/fleet status", () => {

@@ -141,6 +141,7 @@ describe('eligible', () => {
     draft: false,
     head: { repo: { full_name: REPO } },
     user: { login: MAINTAINER },
+    labels: [{ name: 'review:fleet' }],
     ...over
   })
   const who = { maintainer: MAINTAINER, machine: MACHINE, repo: REPO }
@@ -156,6 +157,12 @@ describe('eligible', () => {
     expect(eligible(pr({ head: { repo: null } }), who).why).toBe('fork')
     expect(eligible(pr({ state: 'closed' }), who).why).toBe('closed')
     expect(eligible(pr({ user: { login: 'dependabot[bot]' } }), who).ok).toBe(false)
+  })
+
+  it('skips a PR without the review:fleet label', () => {
+    expect(eligible(pr({ labels: [] }), who).why).toBe('no review:fleet label')
+    expect(eligible(pr({ labels: undefined }), who).ok).toBe(false)
+    expect(eligible(pr({ labels: [{ name: 'review:requested' }] }), who).ok).toBe(false)
   })
 })
 
@@ -1521,7 +1528,7 @@ describe('plan persists verification before handing off paid work', () => {
           {
             state: 'open',
             draft: false,
-            labels: [],
+            labels: [{ name: 'review:fleet' }],
             user: { login: MAINTAINER },
             head: { sha: SHA, repo: { full_name: REPO } }
           }

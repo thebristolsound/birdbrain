@@ -92,10 +92,19 @@ export function fleetVerdict(statuses, machine) {
   return mine.state
 }
 
-// The PRs the review fleet reads: same-repository heads the maintainer or the machine opened.
-// Forks and Dependabot get no fleet run, so requiring one would block them for good.
-export function fleetCovers({ enabled, author, maintainer, machine, sameRepo }) {
-  return enabled && sameRepo && (author === maintainer || author === machine)
+// The label that asks the review fleet to read a PR (ADR-0057, amended 2026-12-02).
+export const FLEET_LABEL = 'review:fleet'
+
+// The PRs the review fleet reads: same-repository heads the maintainer or the machine opened,
+// while they carry the request label. Forks and Dependabot get no fleet run, so requiring one
+// would block them for good.
+export function fleetCovers({ enabled, author, maintainer, machine, sameRepo, labels }) {
+  return (
+    enabled &&
+    sameRepo &&
+    labels.includes(FLEET_LABEL) &&
+    (author === maintainer || author === machine)
+  )
 }
 
 // The maintainer's effective review: the newest that approves, requests changes or was
@@ -220,7 +229,8 @@ function readFacts(repo, pr) {
       author: pr.user?.login,
       maintainer,
       machine,
-      sameRepo: pr.head.repo?.full_name === repo
+      sameRepo: pr.head.repo?.full_name === repo,
+      labels
     }),
     breakGlass: breakGlassAuthorized(
       labels,

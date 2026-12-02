@@ -33,6 +33,7 @@ type Facts = {
   autoMerge?: boolean
   fleet?: string
   fleetEnabled?: boolean
+  fleetRequested?: boolean
   breakGlass?: boolean
 }
 
@@ -53,7 +54,8 @@ function facts(over: Facts = {}) {
       author: over.author ?? 'owner',
       maintainer: 'owner',
       machine: 'birdbrain-agent',
-      sameRepo: !(over.crossRepo ?? false)
+      sameRepo: !(over.crossRepo ?? false),
+      labels: over.fleetRequested === false ? [] : ['review:fleet']
     }),
     breakGlass: over.breakGlass ?? false
   }
@@ -192,6 +194,7 @@ describe('decideNext', () => {
   it('reads the fleet as merge-gate does: not where it is off, uncovered or overridden', () => {
     expect(next({ fleet: 'failure', breakGlass: true })).toBe('next: merge')
     expect(next({ fleet: 'absent', fleetEnabled: false })).toBe('next: merge')
+    expect(next({ fleet: 'absent', fleetRequested: false })).toBe('next: merge')
     const outside = { author: 'contributor', crossRepo: true, fleet: 'absent' }
     const fresh = [{ state: 'APPROVED', user: 'owner', commit: HEAD }]
     expect(next({ ...outside, reviews: fresh })).toBe('next: merge')

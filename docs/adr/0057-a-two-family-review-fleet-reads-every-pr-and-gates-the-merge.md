@@ -21,6 +21,23 @@ completed review, or exceed three verification starts at the head. New starts re
 ID and attempt. Old records without that identity cannot recover. Sweeps and comment events
 never request recovery. This does not enable same-head finder re-reviews or reset their state.
 
+**Finder allocation amendment, 2026-12-02:** deleting a state comment no longer grants a fresh
+finder allocation. The planner reads the complete authenticated commit-status history. An
+existing state or prior review evidence blocks a new finder claim at that head. Only complete
+known no-model statuses, such as waiting for the daily cap, do not count as paid-review evidence.
+An unreadable history stops planning. This also holds a stacked head whose old scope no longer
+covers the proposed merge. It needs a substantive commit or Matt's recorded override until
+generation-bound same-head review and its separate attempt ledger are implemented and proven.
+An agent never invents a commit or deletes records to obtain another allocation.
+
+The current merge gate binds fleet success to the commit, not to a description or linked-source
+snapshot. A linked issue or contract-comment edit starts neither merge workflow. An already
+armed auto-merge can therefore retain its old green verdict while another check finishes.
+Continuous source freshness is not established. The planned live armed-merge test and a
+generation-identifying repeat Codex review remain activation prerequisites. No new trigger or
+automatic disarming mechanism is added by this amendment; that needs the follow-up decision
+recorded in the approved plan.
+
 Amends [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), whose hourly schedule this
 replaces, and [ADR-0041](0041-merges-are-requested-by-label.md), whose merge rule gains a
 requirement. Supersedes
@@ -224,10 +241,9 @@ Three facts shaped the design:
   timeout fails the status, or the maintainer applies `break-glass`.
 - Codex's reply format cannot be enforced. An answer that rules on nothing fails closed, so
   false reds are expected until the relay's wording settles.
-- A head is reviewed once. To review it again the maintainer deletes its state comment, and the
-  next plan claims the head as new and counts it against the daily cap. A relay posted before
-  the new claim, and Codex's rulings on it, no longer count, because finding IDs restart with
-  each review.
+- A finder claim requires a head with no prior review evidence. Deleting comments cannot reset
+  that allocation. A relay before a historical claim cannot rule on its reused finding IDs.
+  Description-only finder recovery remains unavailable under the amendment above.
 - One push costs four Claude passes, a Codex review, and one more Claude pass when Codex finds
   anything. At the October rate of about 2.4 qualifying PRs a day plus agent PRs and their fix
   rounds, the default cap of 40 heads a day is not the limit on a normal day.

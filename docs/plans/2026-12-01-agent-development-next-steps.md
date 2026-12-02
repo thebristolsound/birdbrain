@@ -412,7 +412,18 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   acceptance or a full build. The CLI takes the existing full-suite lock. Model replay and
   its schedule remain blocked by the unverified model-tool router. Replay-mode instructions
   end at a local patch, and changed configurations cannot clear an unfinished case lock.
-- In flight: final fleet prerequisite accounting and verification. The no-write planning snapshot
+- Shipped locally: finder claims now consult complete authenticated commit-status history.
+  Deleted state comments and an existing scope cannot reset the head's allocation. Known
+  no-model statuses remain eligible for a first claim. A fixture GitHub reproduction against
+  the previous commit returned `action=review`; the same saved inputs now return `action=none`
+  and a failed status. The broader fleet and spending-guard suites passed 485 tests across
+  eleven files. Three stack fixtures now expect failure instead of an automatic same-head
+  paid review, matching the approved generation prerequisite. The initial targeted run passed
+  127 tests, including the real planner CLI.
+  No live GitHub writes or paid runs occurred. The generation carrier, linked-source identity,
+  exempt-edit validator, and separate verification ledger remain unimplemented; same-head
+  finder recovery stays unavailable. The decision now records the armed auto-merge limitation.
+- In flight: the no-write planning dry run and full final verification. The first planning snapshot
   stopped on a GitHub TLS timeout and produced no partial report.
   Model planning is blocked because the selected T3 harness has no verified confined tool
   router. The skill reports this prerequisite instead of starting an unrestricted session.

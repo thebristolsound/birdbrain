@@ -15,9 +15,8 @@
 //   gate <pr>               recompute and post the status
 //   sweep                   recompute every open PR's status; print the PRs owed paid work
 //
-// To review a head again, delete its state comment. The next plan claims the head as new and
-// counts it against the daily cap: the passes run again and a new relay goes out. The earlier
-// relay and Codex's rulings on it no longer count.
+// A missing state on a previously reviewed head fails closed. Same-head finder recovery needs
+// proven generation support; until then use a substantive commit or a maintainer override.
 //
 // Env: GH_TOKEN; MACHINE (the machine login); MAINTAINER; REVIEW_FLEET_ENABLED,
 // REVIEW_FLEET_DAILY_CAP, REVIEW_FLEET_CODEX_TIMEOUT_MINUTES (repository variables).
@@ -121,6 +120,32 @@ export function capUsed(comments, machine, since) {
   return comments.filter(
     (c) => c.user?.login === machine && c.created_at >= since && (c.body ?? '').includes(STATE_MARK)
   ).length
+}
+
+export function canClaimReview(state, statuses, machine) {
+  if (state) return false
+  if (
+    !machine ||
+    !Array.isArray(statuses) ||
+    statuses.some(
+      (status) =>
+        !status ||
+        typeof status.context !== 'string' ||
+        !status.creator?.login ||
+        !['pending', 'success', 'failure', 'error'].includes(status.state)
+    )
+  ) {
+    throw new Error('review allocation history is unreadable')
+  }
+  return statuses.every((status) => {
+    if (status.context !== CONTEXT || status.creator.login !== machine) return true
+    if (status.state === 'success' && status.description === BREAK_GLASS_DESCRIPTION) return true
+    return (
+      status.state === 'pending' &&
+      (status.description === 'owed a review' ||
+        /^held by the daily cap \(\d+ of \d+ heads in 24 hours\)$/.test(status.description ?? ''))
+    )
+  })
 }
 
 // The newest relay comment for this head from the maintainer's token, as {id, at}, or null.
@@ -367,8 +392,7 @@ export function decide(f) {
 
   const claude = state.claude.findings ?? []
   const claudeBlocking = claude.filter((x) => x.severity === 'BLOCKING')
-  // A relay older than the claim asked about an earlier review of this head (the retry path in
-  // the header), and finding IDs restart with each review, so its rulings are not these.
+  // Historical relays can predate the retained claim. Reused finding IDs cannot identify it.
   const stale = f.relay && Date.parse(f.relay.at) < Date.parse(state.startedAt)
   const relay = stale ? null : f.relay
   if (!relay) {
@@ -732,6 +756,7 @@ function gather(repo, n, e, pr, sha = pr.head.sha) {
     sha,
     found,
     status: statuses.find((st) => st.context === CONTEXT && st.creator?.login === e.machine),
+    statuses,
     relay,
     breakGlass,
     codexDone: relay ? codexAnswered({ reviews, comments }, sha, relay.at) : false,
@@ -749,7 +774,22 @@ function gather(repo, n, e, pr, sha = pr.head.sha) {
 }
 
 function judge(g, state, e) {
-  return decide({ ...g, state, now: new Date().toISOString(), codexTimeout: e.codexTimeout })
+  const verdict = decide({
+    ...g,
+    state,
+    now: new Date().toISOString(),
+    codexTimeout: e.codexTimeout
+  })
+  if (verdict.owed === 'review' && !canClaimReview(state, g.statuses, e.machine)) {
+    return {
+      status: 'failure',
+      owed: null,
+      reasons: ['same-head finder generation is unavailable'],
+      description:
+        'review history exists at this head; use a substantive commit or maintainer override'
+    }
+  }
+  return verdict
 }
 
 function postStatus(repo, sha, verdict) {

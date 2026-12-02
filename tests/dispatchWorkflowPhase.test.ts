@@ -661,6 +661,16 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(existsSync(join(workDir(), '.github'))).toBe(true)
       })
 
+      it('fails when it cannot record the commit of the clone', () => {
+        mkdirSync(join(runDir(), 'base.new'), { recursive: true })
+
+        const result = phase('toolchain')
+
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('could not record the commit of the clone')
+        expect(existsSync(join(runDir(), 'base'))).toBe(false)
+      })
+
       it('fails when it cannot clone the repository', () => {
         const result = phase('toolchain', RUN, { DISPATCH_CLONE_URL: join(root, 'absent') })
 
@@ -1744,6 +1754,20 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
 
         rmSync(join(plan, 'sandbox.fails'))
         pass(['finish'], RUN, { JOB_STATUS: 'success' })
+        expect(readdirSync(join(runDir(), 'dispatch')).sort()).toEqual(['report.md', 'scrubbed'])
+      })
+
+      it('posts friction notes once when a repeat scrubs what a failed scrub left', async () => {
+        writeFileSync(join(plan, 'sandbox.fails'), '')
+        counted()
+        pass(['cycle-start'])
+        await until(() => existsSync(join(runDir(), 'cycle.exit')))
+        expect(phase('finish', RUN, { MODE: 'cycle', JOB_STATUS: 'success' }).status).toBe(1)
+        rmSync(join(plan, 'sandbox.fails'))
+
+        pass(['finish'], RUN, { MODE: 'cycle', JOB_STATUS: 'success' })
+
+        expect(calls().filter((call) => call.startsWith('friction'))).toEqual(['friction '])
         expect(readdirSync(join(runDir(), 'dispatch')).sort()).toEqual(['report.md', 'scrubbed'])
       })
 

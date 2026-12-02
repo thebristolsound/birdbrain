@@ -17,7 +17,8 @@
 #      claude-token beside the machine identity file),
 #      DISPATCH_MODEL, DISPATCH_EFFORT, DISPATCH_TIMEOUT_MINUTES (default 110),
 #      DISPATCH_KEEP_DAYS (default 7), DISPATCH_STOP_SECONDS (default 90: how long finish
-#      waits after SIGTERM before it sends SIGKILL).
+#      waits after SIGTERM before it sends SIGKILL), GITHUB_REPOSITORY (default
+#      thebristolsound/birdbrain), DISPATCH_CLONE_URL (default that repository on GitHub).
 # The cycle and the setup of its clone run in sandbox.sh. The setup script is the clone's, before
 # any cycle has run in it. This file and the steps it calls come from its own checkout, which a
 # sandbox sees read-only at /steps or not at all. The steps that read what the cycle left, the
@@ -374,7 +375,8 @@ case "$phase" in
       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0 \
         git clone --quiet --branch main "${DISPATCH_CLONE_URL:-https://github.com/${GITHUB_REPOSITORY:-thebristolsound/birdbrain}}" "$work" \
         2> "$run_dir/clone.log" || fail "could not clone the repository; see $run_dir/clone.log"
-      git -C "$work" rev-parse HEAD > "$run_dir/base.new" && mv "$run_dir/base.new" "$run_dir/base"
+      { git -C "$work" rev-parse HEAD > "$run_dir/base.new" && mv "$run_dir/base.new" "$run_dir/base"; } \
+        || fail "could not record the commit of the clone in $run_dir/base"
       note "Clone: main at $(cut -c1-8 "$run_dir/base")"
     fi
     # The steps and the pre-gate's rules come from this checkout, whatever it is, so say so.

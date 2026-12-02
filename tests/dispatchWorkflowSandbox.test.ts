@@ -271,7 +271,7 @@ describe.skipIf(!canSandbox)('scripts/dispatch-workflow/sandbox.sh', () => {
 
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout).not.toContain('egress.sock')
-    // It needs neither tool, so it starts where they are missing.
+    // Neither tool comes into a box with no network.
     expect(result.stdout).not.toMatch(/^(socat|gh)$/m)
     expect(result.stdout).not.toContain('reached')
     expect(result.stdout).not.toContain('curl 0')

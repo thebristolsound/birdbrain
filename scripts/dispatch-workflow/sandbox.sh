@@ -15,6 +15,8 @@
 # Env: of the caller's variables, only those in `pass` below reach the command, and
 #      DISPATCH_RUN_DIR keeps its last part only: the rest is a path of the maintainer's. This
 #      script sets the others the command sees, such as HOME, PATH and the proxy's.
+#      SANDBOX_CLAUDE_BIN names a Claude binary to bring in, and SANDBOX_OFFLINE=1 starts the
+#      command with no network.
 # Exit: the command's status, or 1 with a reason when the sandbox cannot start.
 set -euo pipefail
 

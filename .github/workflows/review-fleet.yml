@@ -37,6 +37,10 @@ on:
         description: 'The PR to advance'
         type: string
         required: true
+      recover_verification:
+        description: 'Maintainer only: recover a cancelled or timed-out verification'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -97,6 +101,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           MACHINE: ${{ steps.identity.outputs.login }}
+          RECOVER_VERIFICATION: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_verification }}
         run: node .github/scripts/review-fleet/fleet.mjs plan "$GITHUB_REPOSITORY" "$PR"
 
   legs:

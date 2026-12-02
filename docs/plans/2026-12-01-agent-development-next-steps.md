@@ -2,7 +2,8 @@
 
 **Status:** active. The maintainer approved the scope and count limits on 2026-12-01. Three
 council rounds are complete; all members support implementation subject to the runtime
-prerequisites below. No implementation has started.
+prerequisites below. Interrupted-verification recovery and authoring guidance are implemented;
+the remaining slices and runtime prerequisites are still open.
 
 ## Scope and authorization
 
@@ -349,11 +350,21 @@ and verified separately. These choices reduce mechanisms without adding outcomes
 
 ## Handoff
 
-- Shipped: this revised plan. No application, workflow, or script implementation has started.
-- In flight: implementation remains authorized and has not started; council judgment is complete.
-- Next command: `mise exec -- pnpm test tests/reviewFleet.test.ts tests/reviewFleetScope.test.ts`.
-- Next implementation step: inspect `tests/reviewFleet.test.ts` and
-  `tests/reviewFleetScope.test.ts`, select the baseline command, and reproduce reported failures.
+- Shipped locally: maintainer-only recovery for an Actions verification attempt conclusively
+  cancelled or timed out, retaining the three-start counter and recording run identity. New
+  regression tests first failed twice, then passed, including a real CLI invocation against
+  a fixture GitHub executable. Runtime/source guidance and stacked-child guidance now match
+  the existing source-only review contract.
+- Validation: the original fleet baseline passed 161 tests. The expanded fleet, history,
+  authorization, policy, and spending-guard run passed 474 tests across nine files. Prose,
+  formatting, ESLint, and shell syntax checks passed. Full final preflight is still owed.
+- In flight: finish the first commit and then extend existing outcome readers. Same-head
+  finder re-review and its separate persistent ledger remain unimplemented and inactive.
+  No live cancellation or historical line-count mismatch has been reproduced; the recovery
+  regression covers the saved interrupted state, not the original platform cancellation.
+- Next command after the recovery commit: `mise exec -- pnpm test tests/reviewOutcomes.test.ts`.
+- Next implementation step: read fleet observations without inventing human dispositions,
+  then feed the descriptive health section. Keep unresolved fleet prerequisites explicit.
 - Open prerequisites: same-head Codex generation support, safe armed auto-merge behavior, and
   tested planner, replay, and capture isolation in the selected harness. These prerequisites
   block their mechanisms, not the independent no-model slices. No model schedule or external

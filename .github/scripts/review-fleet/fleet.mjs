@@ -237,6 +237,29 @@ const listMap = (value) =>
 
 const minutesSince = (at, now) => (Date.parse(now) - Date.parse(at)) / 60000
 
+function canRecoverVerification(state, asked, recovery) {
+  const previous = state.verify
+  const run = recovery?.run
+  return (
+    recovery?.requested === true &&
+    typeof recovery.maintainer === 'string' &&
+    recovery.maintainer.length > 0 &&
+    recovery.actor === recovery.maintainer &&
+    previous?.for === asked &&
+    Number.isInteger(previous.attempts) &&
+    previous.attempts > 0 &&
+    previous.attempts < MAX_VERIFY_ATTEMPTS &&
+    /^[1-9]\d*$/.test(previous.runId ?? '') &&
+    String(run?.id) === previous.runId &&
+    Number.isInteger(previous.runAttempt) &&
+    previous.runAttempt > 0 &&
+    run?.run_attempt === previous.runAttempt &&
+    run?.path === '.github/workflows/review-fleet.yml' &&
+    run?.status === 'completed' &&
+    ['cancelled', 'timed_out'].includes(run?.conclusion)
+  )
+}
+
 // What a review read: the pull request's base branch when the passes ran, and the commit their
 // review scope starts from, which is the merge base of the head with that branch. A base other
 // than main means the passes read only the change above it.
@@ -376,7 +399,14 @@ export function decide(f) {
     const asked = f.codexFindings.map((x) => x.id).join(',')
     const checking = `Claude checking ${unverified.length} Codex finding(s)`
     const run = state.verify
-    if (state.verifyFailedFor === asked) {
+    if (f.recovery?.requested) {
+      if (canRecoverVerification(state, asked, f.recovery)) {
+        return out('pending', checking, 'verify')
+      }
+      reasons.push(
+        'verification recovery needs the maintainer, a terminated run and unused attempts'
+      )
+    } else if (state.verifyFailedFor === asked) {
       reasons.push('the Claude check of Codex did not finish')
     } else if (run?.for === asked) {
       // Started for these findings and no result recorded: wait, then fail. Never start it again.
@@ -595,9 +625,16 @@ export function mergeFinders(state, outputs, scopes = {}) {
 
 // Mark the check of these Codex findings started. plan writes this before the paid pass runs,
 // so a pass that records no result is bounded by its start time and the attempt count.
-export function startVerify(state, ids, now) {
+export function startVerify(state, ids, now, identity = {}) {
   const attempts = (state.verify?.attempts ?? 0) + 1
-  return { ...state, verify: { for: ids.join(','), startedAt: now, attempts } }
+  const verify = { for: ids.join(','), startedAt: now, attempts }
+  if (/^[1-9]\d*$/.test(identity.runId ?? '') && Number.isInteger(identity.runAttempt)) {
+    verify.runId = identity.runId
+    verify.runAttempt = identity.runAttempt
+  }
+  const started = { ...state, verify }
+  delete started.verifyFailedFor
+  return started
 }
 
 export function mergeVerify(state, output, ids) {
@@ -794,6 +831,20 @@ function plan(repo, n) {
   if (!ok.ok) return none(ok.why)
   const g = gather(repo, n, e, pr)
   const state = g.found?.state ?? null
+  if (process.env.RECOVER_VERIFICATION === 'true') {
+    const actor = process.env.GITHUB_TRIGGERING_ACTOR
+    if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || actor !== e.maintainer) {
+      throw new Error('only a maintainer workflow_dispatch may recover verification')
+    }
+    if (!state?.verify) throw new Error('verification recovery has no recorded attempt')
+    const runId = state?.verify?.runId
+    g.recovery = {
+      requested: true,
+      actor,
+      maintainer: e.maintainer,
+      run: /^[1-9]\d*$/.test(runId ?? '') ? readOne(`repos/${repo}/actions/runs/${runId}`) : null
+    }
+  }
   const verdict = judge(g, state, e)
   console.log(
     `review-fleet: #${n} at ${g.sha.slice(0, 12)}: ${verdict.status} (${verdict.description})`
@@ -817,7 +868,12 @@ function plan(repo, n) {
   if (verdict.owed === 'verify') {
     // Like the claim: the start is on the record before any paid step.
     const ids = g.codexFindings.map((x) => x.id)
-    const started = startVerify(state, ids, new Date().toISOString())
+    const started = startVerify(state, ids, new Date().toISOString(), {
+      runId: process.env.GITHUB_RUN_ID,
+      runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT)
+    })
+    // The recovery request authorized the previous attempt only, never this new run.
+    delete g.recovery
     publish(repo, n, g, started, judge(g, started, e))
     return output({ action: 'verify', legs: JSON.stringify([VERIFY_LEG]), sha: g.sha })
   }

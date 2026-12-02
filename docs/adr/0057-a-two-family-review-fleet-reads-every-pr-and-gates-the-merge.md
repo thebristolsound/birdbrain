@@ -13,6 +13,14 @@ section's counts are checked.
 lines, and Codex publishes its inline comments and a fixed summary, so those lines did not arrive
 ([measurement and test](https://github.com/thebristolsound/birdbrain/pull/2326#issuecomment-7329810044)).
 
+**Amended 2026-12-02:** the maintainer approved the pipeline improvement plan after council
+judgment. Decision 4 gains explicit recovery of an interrupted verification: a maintainer-only
+manual run may request it when the recorded Actions run attempt conclusively ended cancelled
+or timed out. The request cannot restart a running check, recover a successful or failed
+completed review, or exceed three verification starts at the head. New starts retain their run
+ID and attempt. Old records without that identity cannot recover. Sweeps and comment events
+never request recovery. This does not enable same-head finder re-reviews or reset their state.
+
 Amends [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), whose hourly schedule this
 replaces, and [ADR-0041](0041-merges-are-requested-by-label.md), whose merge rule gains a
 requirement. Supersedes

@@ -129,11 +129,17 @@ asserted.
 Every sentence is one the review fleet can settle from its inputs: the diff and the repository
 at head, and the issues, pull requests, comments and reviews of this repository that the body
 names as a bare `#N` outside a code span or links by URL
-(`.github/scripts/review-fleet/inputs.mjs`). A statement about
-anything else, such as a chat, an agent thread or an earlier review round, stays unchecked, and
-one unchecked item fails `review/fleet` (ADR-0057). The one exception is who raised each finding
-in the Review findings rows, which the fleet reads as a record (ADR-0060). Link the source, move the sentence to a PR
-comment, or leave it out. No linter checks this: read each sentence for it before you post.
+(`.github/scripts/review-fleet/inputs.mjs`). Unfinished source work fails `review/fleet`
+(ADR-0057). A chat, agent thread, or earlier review
+round is not a source input: link a readable source contract or leave that source claim out.
+Test runs, browser observations, and other runtime results stay explicitly unverified by the
+source-only passes in `runtime_limitations`; they do not replace the required checks. The
+Review findings rows record review history under ADR-0060. No linter classifies these claims:
+check each sentence before posting.
+
+When a stacked parent merges, rewrite the child's description for its current base and diff
+before its next push. A description edit alone does not start another fleet review. Same-head
+re-review remains unavailable until its generation and merge-safety prerequisites pass.
 
 ## Screenshots for visual changes
 

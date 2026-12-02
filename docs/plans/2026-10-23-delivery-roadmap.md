@@ -37,19 +37,13 @@ when passive capture and Personas ship and the Persona plan is done. The maintai
 [stage 2 plan](2026-10-31-capture-engine-stage-2.md) orders the work and lists its gates, and the
 [orchestration handoff](2026-11-05-stage-2-orchestration-handoff.md) holds its log.
 
-Merged so far: the schema 7 verifier, in `v1.0.1-beta.26`, and clicked Captures in the launched
-browser (#2068, fixed in #2140) and the Persona on Duplicate and received rows (#2091), in
-`v1.0.1-beta.27`. The only open PR that names one of the issues below is #2325, which writes design
-briefs.
+Merged so far, as the stage 2 plan and the handoff record: the schema 7 verifier (#2031), clicked Captures in
+the launched browser (#2068, fixed in #2140), five of the designer's verdicts (#2069), the Persona on
+Duplicate and received rows (#2091), and #1824's remainder (#2093). What is left is the handoff's
+slice table: #1833, #600, #1499, #1831's hand checks, the rest of the designer's review and its CI
+job, and the Persona disclosure (#543).
 
-| What is left | State on 2026-12-01 |
-|---|---|
-| #1833, a profile per Persona | Ready for an agent, not queued |
-| #600, passive capture | Ready for an agent, not queued |
-| #1499, Recapture and add-URL through a Persona's session | Open, no PR |
-| #1831, the Linux hand checks, the rest of the designer's review and the CI job | Open |
-
-The maintainer owes these answers; the handoff holds the detail of each:
+The handoff also records answers the maintainer owes:
 
 - Does #1833 merge before #600, as #600's brief orders the three report files?
 - Should a Capture of a tab hidden behind another bring that tab to the front (#1832)?
@@ -102,23 +96,29 @@ The maintainer owes these answers; the handoff holds the detail of each:
 
 ## Defect lane
 
-Slot 2 works defects in this order, one at a time, beside whichever programme is current. Severity
-labels order the rest of the lane (maintainer, 2026-12-01, [record](https://github.com/thebristolsound/birdbrain/pull/2332#issuecomment-7325348701)).
+Slot 2 works defects in this order, one at a time, beside whichever programme is current. The
+fixed list comes first, and every other defect follows by its severity label (maintainer,
+2026-12-01, [record](https://github.com/thebristolsound/birdbrain/pull/2333#issuecomment-7331419989)):
 
-1. The verifier defects still open, because every package any programme ships depends on them:
-   #1278, and #1517, which waits on the maintainer. #1453, #1472, #1674, #1725 and #1172 are closed,
-   and so is the selection-bar security defect, #992.
-2. The other evidence-affecting defects the stale-agent-issues workflow closed without a fix,
+1. The verifier defects, because every package any programme ships depends on them: #1453,
+   #1472 then #1278, #1674, #1725, #1517 and #1172.
+2. The selection-bar security defect, #992.
+3. The other evidence-affecting defects the stale-agent-issues workflow closed without a fix,
    reopened as the maintainer picks them (ADR-0053).
-3. Other defects, by severity label.
-4. Small unfinished plans, between programmes: database restore slices 2 to 5, renderer query
+4. Every other defect, by its severity label.
+5. Small unfinished plans, between programmes: database restore slices 2 to 5, renderer query
    layer PRs 5 and 6 (after its call-site list is updated), the three open tasks of the UI bug
    audit, the open design-gap tickets, and the copy cut slices left in
    `2026-11-16-consolidation-and-copy-handoff.md` (C0 to C4, C6 and C7).
 
+A closed item is skipped.
+
 ## Tooling lane
 
-The local dispatch host (#2331) is the one active effort.
+The local dispatch host (#2331) holds the lane. Beside it run two of the maintainer's exceptions
+under rule 6: the guard on the dispatch list label (#2332, ruling 1 of the
+[record](https://github.com/thebristolsound/birdbrain/pull/2332#issuecomment-7325348701)) and the request for Codex's rulings in inline comments (#2342,
+[record](https://github.com/thebristolsound/birdbrain/pull/2333#issuecomment-7331419989)).
 
 ## Next programmes, in order
 
@@ -136,3 +136,8 @@ design is approved, so it does not hold back the capture engine's writer steps.
 
 Each carries a `parked` Status line: anchored notes phase 2, the Manifest chain reader, the
 Hunchly import, the review-quality benchmark, the Doc curator, and slop audit phases 2 to 10.
+
+## Done but still open
+
+These issues describe work that is on `main` and can be closed: #1535, #803, #922, #481, #698,
+#271, #268, #269 and #1449.

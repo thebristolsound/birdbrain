@@ -367,13 +367,14 @@ case "$phase" in
 
     # As dispatch.yml does, the cycle works in a clone of the published default branch. A local
     # clone would carry this machine's unpublished branches, so it comes from GitHub, with no
-    # credential and none of the maintainer's git settings.
-    if [ ! -d "$work/.git" ]; then
-      rm -rf "$work"
+    # credential and none of the maintainer's git settings. It counts as made once its commit is
+    # recorded: a clone that was cut off already has .git.
+    if [ ! -s "$run_dir/base" ] || [ ! -d "$work/.git" ]; then
+      rm -rf "$work" "$run_dir/base"
       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0 \
         git clone --quiet --branch main "${DISPATCH_CLONE_URL:-https://github.com/${GITHUB_REPOSITORY:-thebristolsound/birdbrain}}" "$work" \
         2> "$run_dir/clone.log" || fail "could not clone the repository; see $run_dir/clone.log"
-      git -C "$work" rev-parse HEAD > "$run_dir/base"
+      git -C "$work" rev-parse HEAD > "$run_dir/base.new" && mv "$run_dir/base.new" "$run_dir/base"
       note "Clone: main at $(cut -c1-8 "$run_dir/base")"
     fi
     # The steps and the pre-gate's rules come from this checkout, whatever it is, so say so.
@@ -452,7 +453,8 @@ case "$phase" in
     # takes a second look at the other runs.
     refuse_beside_another
     [ ! -e "$run_dir/status" ] || fail "run $RUN_ID has already ended; it launches no cycle"
-    [ -d "$work/.git" ] || fail "the toolchain phase has not made the clone of run $RUN_ID"
+    [ -d "$work/.git" ] && [ -s "$run_dir/base" ] \
+      || fail "the toolchain phase has not made the clone of run $RUN_ID"
     # The cycle's own home: the trust record that makes the clone's hooks apply, the machine
     # identity the dispatch skill sources, and git's way to the machine token. Written in the
     # sandbox, because the setup that ran there may have left a link in place of any of them.

@@ -634,6 +634,33 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         )
       })
 
+      it('clones again over a clone that was cut off before its commit was recorded', () => {
+        mkdirSync(join(workDir(), '.git'), { recursive: true })
+
+        const result = phase('toolchain')
+
+        expect(result.status, result.stderr).toBe(0)
+        const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).stdout
+        expect(left('base')).toBe(head)
+        expect(existsSync(join(workDir(), '.github'))).toBe(true)
+      })
+
+      it('clones the repository the run is set to, when no clone address is given', () => {
+        const result = phase('toolchain', RUN, {
+          DISPATCH_CLONE_URL: '',
+          GITHUB_REPOSITORY: 'a-fork/birdbrain',
+          // The fork leads to the test's repository, and the default one to nothing.
+          GIT_CONFIG_COUNT: '2',
+          GIT_CONFIG_KEY_0: `url.${repo}.insteadOf`,
+          GIT_CONFIG_VALUE_0: 'https://github.com/a-fork/birdbrain',
+          GIT_CONFIG_KEY_1: `url.${join(root, 'absent')}.insteadOf`,
+          GIT_CONFIG_VALUE_1: 'https://github.com/thebristolsound/birdbrain'
+        })
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(existsSync(join(workDir(), '.github'))).toBe(true)
+      })
+
       it('fails when it cannot clone the repository', () => {
         const result = phase('toolchain', RUN, { DISPATCH_CLONE_URL: join(root, 'absent') })
 
@@ -928,6 +955,11 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         rmSync(workDir(), { recursive: true })
 
         const result = phase('cycle-start')
+        mkdirSync(join(workDir(), '.git'), { recursive: true })
+        rmSync(join(runDir(), 'base'))
+        const cutOff = phase('cycle-start')
+        expect(cutOff.status).toBe(1)
+        expect(cutOff.stderr).toContain('the toolchain phase has not made the clone')
 
         expect(result.status).toBe(1)
         expect(result.stderr).toContain('the toolchain phase has not made the clone')
@@ -1574,7 +1606,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         )
       })
 
-      it.each([
+      // Closed folders stop no one running as root, so the test would pass without the opening.
+      it.skipIf(process.getuid?.() === 0).each([
         ['the output folder', (dispatch: string) => chmodSync(dispatch, 0o555)],
         ['the clone', (dispatch: string) => chmodSync(join(dispatch, '..'), 0o555)],
         [

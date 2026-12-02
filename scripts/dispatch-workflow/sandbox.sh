@@ -6,13 +6,15 @@
 # The command sees the system's programs, the few tools named below, the steps of this checkout
 # at /steps, and three folders of its run: box/work (its clone), box/home and tmp. The
 # maintainer's home folder, the desktop session and its secret store, SSH keys and agents, other
-# checkouts and every local socket are not there. The kernel's own keyrings are, as for any
-# process of this account. Its network holds only the proxy in egress-proxy.mjs, or nothing at
-# all with SANDBOX_OFFLINE=1. Its processes end when this script does.
+# checkouts and every local socket but the proxy's are not there. The kernel's own keyrings
+# are, as for any process of this account. Its network holds only the proxy in
+# egress-proxy.mjs, or nothing at all with SANDBOX_OFFLINE=1. Its processes end when this
+# script does.
 #
 # Usage: sandbox.sh <run directory> <command> [argument...]
-# Env: only the variables in `pass` below reach the command, and DISPATCH_RUN_DIR keeps its
-#      last part only: the rest is a path of the maintainer's.
+# Env: of the caller's variables, only those in `pass` below reach the command, and
+#      DISPATCH_RUN_DIR keeps its last part only: the rest is a path of the maintainer's. This
+#      script sets the others the command sees, such as HOME, PATH and the proxy's.
 # Exit: the command's status, or 1 with a reason when the sandbox cannot start.
 set -euo pipefail
 

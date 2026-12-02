@@ -61,7 +61,6 @@
       "gh api repos/thebristolsound/birdbrain/": "allow",
       "gh api repos/thebristolsound/birdbrain/ *": "allow",
       "gh api /user": "allow",
-      "gh api /user *": "allow",
       "pnpm typecheck": "allow",
       "pnpm typecheck *": "allow",
       "pnpm coverage:diff": "allow",

@@ -356,13 +356,21 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   a fixture GitHub executable. Runtime/source guidance and stacked-child guidance now match
   the existing source-only review contract.
 - Validation: the original fleet baseline passed 161 tests. The expanded fleet, history,
-  authorization, policy, and spending-guard run passed 474 tests across nine files. Prose,
-  formatting, ESLint, and shell syntax checks passed. Full final preflight is still owed.
-- In flight: finish the first commit and then extend existing outcome readers. Same-head
+  authorization, policy, and spending-guard run passed 474 tests across nine files. All six
+  TypeScript projects passed. Prose, formatting, ESLint, and shell syntax checks passed.
+  Full final preflight is still owed.
+- Shipped locally: `scripts/review-outcomes.mjs --fleet` reads authenticated fleet snapshots
+  and their displayed cross-model rulings. Generation keys include the state comment ID.
+  Retained, dropped, unknown, pending, and unreadable counts stay separate. Human history
+  rows with no finding identity stay unjoined; false-failure classification and review
+  latency remain unknown because current records do not establish them. The legacy pre-pass
+  reader is unchanged. The two outcome suites passed 34 tests, and a no-write GitHub run
+  produced a local JSON report for tasks created since 2026-11-25.
+- In flight: connect the outcomes to descriptive weekly reporting. Same-head
   finder re-review and its separate persistent ledger remain unimplemented and inactive.
   No live cancellation or historical line-count mismatch has been reproduced; the recovery
   regression covers the saved interrupted state, not the original platform cancellation.
-- Next command after the recovery commit: `mise exec -- pnpm test tests/reviewOutcomes.test.ts`.
+- Next command: `mise exec -- pnpm test tests/repoHealth`.
 - Next implementation step: read fleet observations without inventing human dispositions,
   then feed the descriptive health section. Keep unresolved fleet prerequisites explicit.
 - Open prerequisites: same-head Codex generation support, safe armed auto-merge behavior, and

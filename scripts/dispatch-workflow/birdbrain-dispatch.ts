@@ -12,6 +12,11 @@
 //   mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/birdbrain-dispatch"
 //   touch "${XDG_STATE_HOME:-$HOME/.local/state}/birdbrain-dispatch/ledger.jsonl"
 //
+// The cycle runs in sandbox.sh beside this file, which needs bwrap and socat, and holds a Claude
+// token made for it, never the login of the maintainer's own CLI. Once:
+//   claude setup-token    # save the token as ~/.config/birdbrain-agent/claude-token, mode 600
+// `checkout` is where the phases run from. The cycle works in a clone of its own.
+//
 // One fire by hand:
 //   t3 workflow start birdbrain-dispatch --key report-1 \
 //     --input '{"mode":"report","checkout":"<absolute path of a checkout>"}'

@@ -224,8 +224,24 @@ handing its body to the dispatcher. A change with no visual effect carries none.
    description changes during the upload; retain the attachment comment and reconcile manually.
    Append `extension` to the command for the real extension's disconnected popup and options
    pages. That adapter also requires system Chromium. It builds both extension targets and
-   records a 480 by 700 viewport. Other extension states, docs, and unsupported app screens
-   retain the manual capture and draft fallback.
+   records a 480 by 700 viewport. Other extension states and unsupported app screens retain
+   the manual capture and draft fallback.
+
+   For docs, provision `mint@4.2.952` outside the workspace with
+   `pnpm --dir <temporary-tools-dir> --ignore-workspace dlx --package mint@4.2.952 --shell-mode 'command -v mint && mint dev --help'`.
+   The printed binary is inside the tools' `node_modules/.bin/`. Use that `node_modules`
+   directory with `node scripts/agent-pipeline/provision-docs.mjs <mint-modules> <new-runtime-home>`.
+   This downloads only the vendor preview client, without loading repository content.
+   Set `BIRDBRAIN_MINT_MODULES` and `BIRDBRAIN_MINT_HOME` to those two directories and append
+   `docs` to the capture command. The adapter copies only the provisioned preview, runs with
+   network blocked, and captures Overview. Its manifest records the CLI and client versions.
+   An uncached client or failed renderer stops capture. Search requiring a Mintlify login and
+   other pages retain the manual fallback. Workspace dependency overrides must not enter this
+   vendor environment: the current YAML override breaks Mintlify's front-matter parser.
+
+   Run the Linux isolation and PNG probes with
+   `BIRDBRAIN_PIPELINE_PROBES=1 pnpm test tests/agentPipeline`. These opt-in probes require the
+   host tools above. Their default skip on other hosts does not activate any adapter.
 4. **When capture or upload is blocked.** Report the attempted command, its error and the
    missing screen. A capture blocker stops the PR-opening handoff; an upload blocker leaves
    the existing PR in draft. Resolve the blocker and supply the pair before marking the work

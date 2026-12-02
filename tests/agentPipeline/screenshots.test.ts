@@ -36,39 +36,52 @@ describe('screenshot artifact boundary', () => {
     }
     expect(() => validateManifest({ ...manifest, scenarios: ['../secret'] }, identity)).toThrow()
     expect(() => validateManifest({ ...manifest, adapter: 'docs' }, identity)).toThrow()
+    const docs = {
+      ...manifest,
+      adapter: 'docs',
+      scenarios: ['overview'],
+      runtime: { schemaVersion: 1, mint: '4.2.952', client: '0.0.4415' }
+    }
+    expect(validateManifest(docs, identity)).toEqual(['overview-before.png', 'overview-after.png'])
+    expect(() => validateManifest({ ...docs, runtime: { mint: 'wrong' } }, identity)).toThrow(
+      'runtime'
+    )
   })
-  it('stages only decoder-validated regular PNGs into a new trusted directory', () => {
-    const dir = temp()
-    const names = validateManifest(manifest, identity)
-    sandbox({
-      output: dir,
-      modules: resolve('node_modules'),
-      command: ['/runtime/node'],
-      args: [
-        '-e',
-        `
+  it.skipIf(process.env.BIRDBRAIN_PIPELINE_PROBES !== '1')(
+    'stages only decoder-validated regular PNGs into a new trusted directory',
+    () => {
+      const dir = temp()
+      const names = validateManifest(manifest, identity)
+      sandbox({
+        output: dir,
+        modules: resolve('node_modules'),
+        command: ['/runtime/node'],
+        args: [
+          '-e',
+          `
       const sharp = require('/modules/sharp')
       Promise.all(${JSON.stringify(names)}.map(name => sharp({create:{width:1440,height:900,
         channels:3,background:'#ffffff'}}).png().toFile('/output/'+name)))
         .catch(error => { console.error(error); process.exitCode=1 })
     `
-      ]
-    })
-    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
-    const staged = stageArtifacts(dir, identity, resolve('node_modules'))
-    directories.push(staged.directory)
-    expect(staged.paths).toHaveLength(6)
-    expect(readFileSync(staged.paths[0])).toEqual(readFileSync(join(dir, names[0])))
-    writeFileSync(join(dir, 'extra'), 'host file')
-    expect(() => stageArtifacts(dir, identity, resolve('node_modules'))).toThrow('unexpected')
-    rmSync(join(dir, 'extra'))
-    rmSync(join(dir, names[0]))
-    symlinkSync('/etc/passwd', join(dir, names[0]))
-    expect(() => stageArtifacts(dir, identity, resolve('node_modules'))).toThrow()
-    rmSync(join(dir, names[0]))
-    writeFileSync(join(dir, names[0]), 'not a PNG')
-    expect(() => stageArtifacts(dir, identity, resolve('node_modules'))).toThrow(
-      'isolated worker failed'
-    )
-  })
+        ]
+      })
+      writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
+      const staged = stageArtifacts(dir, identity, resolve('node_modules'))
+      directories.push(staged.directory)
+      expect(staged.paths).toHaveLength(6)
+      expect(readFileSync(staged.paths[0])).toEqual(readFileSync(join(dir, names[0])))
+      writeFileSync(join(dir, 'extra'), 'host file')
+      expect(() => stageArtifacts(dir, identity, resolve('node_modules'))).toThrow('unexpected')
+      rmSync(join(dir, 'extra'))
+      rmSync(join(dir, names[0]))
+      symlinkSync('/etc/passwd', join(dir, names[0]))
+      expect(() => stageArtifacts(dir, identity, resolve('node_modules'))).toThrow()
+      rmSync(join(dir, names[0]))
+      writeFileSync(join(dir, names[0]), 'not a PNG')
+      expect(() => stageArtifacts(dir, identity, resolve('node_modules'))).toThrow(
+        'isolated worker failed'
+      )
+    }
+  )
 })

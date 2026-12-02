@@ -40,7 +40,7 @@ describe('persistent task allocations', () => {
   })
 })
 
-describe('real bubblewrap boundaries', () => {
+describe.skipIf(process.env.BIRDBRAIN_PIPELINE_PROBES !== '1')('real bubblewrap boundaries', () => {
   it('kills a worker and its descendants at the deadline', async () => {
     const output = temp()
     expect(() =>

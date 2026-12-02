@@ -396,7 +396,13 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   isolated system Chromium, and captures its disconnected popup and options page. Two actual
   before/after pairs in `.preflight/extension-smoke-2/` passed isolated PNG decoding. Worker
   deadlines now use SIGKILL; a regression checks that a descendant cannot write after timeout.
-- In flight: the docs adapter, then replay controls. The no-write planning snapshot
+- Shipped locally: the docs adapter renders Overview offline with provisioned Mintlify CLI
+  4.2.952 and preview client 0.0.4415. Its actual pair in `.preflight/docs-smoke-5/` passed
+  isolated PNG decoding. The vendor environment lives outside the workspace because its
+  front-matter dependency fails under the workspace YAML override. The capture copies only
+  vendor preview data into a disposable home, records versions, and terminates the server
+  process group. All ten task/control/artifact tests passed with Linux probes enabled.
+- In flight: replay controls and final fleet prerequisite accounting. The no-write planning snapshot
   stopped on a GitHub TLS timeout and produced no partial report.
   Model planning is blocked because the selected T3 harness has no verified confined tool
   router. The skill reports this prerequisite instead of starting an unrestricted session.

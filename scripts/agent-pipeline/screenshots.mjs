@@ -36,6 +36,12 @@ const ADAPTERS = {
     height: 700,
     driver: 'extension-worker.mjs',
     build: ['node_modules/vite/bin/vite.js', 'build', '--config', 'extension/vite.config.ts']
+  },
+  docs: {
+    scenarios: ['overview'],
+    width: 1440,
+    height: 900,
+    driver: 'docs-worker.mjs'
   }
 }
 
@@ -44,7 +50,9 @@ export function validateManifest(manifest, identity) {
   if (
     manifest?.schemaVersion !== 1 ||
     Object.keys(manifest).sort().join(',') !==
-      'adapter,base,fixture,head,scenarios,schemaVersion,theme,viewport' ||
+      (manifest.adapter === 'docs'
+        ? 'adapter,base,fixture,head,runtime,scenarios,schemaVersion,theme,viewport'
+        : 'adapter,base,fixture,head,scenarios,schemaVersion,theme,viewport') ||
     !adapter ||
     !SHA.test(manifest.head) ||
     !SHA.test(manifest.base) ||
@@ -57,6 +65,13 @@ export function validateManifest(manifest, identity) {
     JSON.stringify(manifest.scenarios) !== JSON.stringify(adapter.scenarios)
   ) {
     throw new Error('unsupported or stale screenshot manifest')
+  }
+  if (
+    manifest.adapter === 'docs' &&
+    (manifest.runtime?.mint !== '4.2.952' ||
+      !/^\d+\.\d+\.\d+$/.test(manifest.runtime?.client ?? ''))
+  ) {
+    throw new Error('missing pinned docs runtime')
   }
   return adapter.scenarios.flatMap((scenario) =>
     ['before', 'after'].map((side) => `${scenario}-${side}.png`)
@@ -130,9 +145,32 @@ export function assertCurrentPair(manifest, current) {
   validateManifest(manifest, current)
 }
 
-export function capturePair(repository, base, head, output, kind = 'app') {
+export function capturePair(repository, base, head, output, kind = 'app', mintModules, mintHome) {
   const adapter = ADAPTERS[kind]
   if (!adapter) throw new Error(`unsupported screenshot adapter: ${kind}`)
+  let runtime
+  if (
+    kind === 'docs' &&
+    (!mintModules ||
+      !mintHome ||
+      JSON.parse(readFileSync(join(mintModules, 'mint/package.json'))).version !== '4.2.952')
+  ) {
+    throw new Error('docs capture requires provisioned mint@4.2.952 modules')
+  }
+  if (kind === 'docs') {
+    runtime = JSON.parse(readFileSync(join(mintHome, 'runtime.json')))
+    if (
+      runtime.schemaVersion !== 1 ||
+      runtime.mint !== '4.2.952' ||
+      runtime.client !==
+        readFileSync(
+          join(mintHome, '.mintlify/previews/shared/mint/mint-version.txt'),
+          'utf8'
+        ).trim()
+    ) {
+      throw new Error('docs preview runtime does not match its provision record')
+    }
+  }
   if (!SHA.test(base) || !SHA.test(head)) throw new Error('capture requires full commit SHAs')
   mkdirSync(output, { recursive: false })
   const temporary = mkdtempSync(join(tmpdir(), 'birdbrain-capture-'))
@@ -161,12 +199,24 @@ export function capturePair(repository, base, head, output, kind = 'app') {
         join(repository, 'node_modules'),
         join(work, 'node_modules')
       ])
-      sandbox({
-        work,
-        command: ['/runtime/node'],
-        args: adapter.build,
-        timeout: 300_000
-      })
+      let home
+      if (kind === 'docs') {
+        home = join(temporary, `${side}-home`)
+        mkdirSync(join(home, '.mintlify/previews'), { recursive: true })
+        execFileSync('cp', [
+          '-a',
+          '--reflink=auto',
+          join(resolve(mintHome), '.mintlify/previews/shared'),
+          join(home, '.mintlify/previews/shared')
+        ])
+      }
+      if (adapter.build)
+        sandbox({
+          work,
+          command: ['/runtime/node'],
+          args: adapter.build,
+          timeout: 300_000
+        })
       if (kind === 'extension')
         sandbox({
           work,
@@ -180,6 +230,8 @@ export function capturePair(repository, base, head, output, kind = 'app') {
       sandbox({
         work,
         input,
+        modules: kind === 'docs' ? mintModules : undefined,
+        home,
         output: resolve(output),
         command: ['/usr/bin/xvfb-run'],
         args: [
@@ -204,6 +256,7 @@ export function capturePair(repository, base, head, output, kind = 'app') {
       fixture: 'invented-v1',
       scenarios: adapter.scenarios
     }
+    if (runtime) manifest.runtime = runtime
     writeFileSync(join(output, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
     return manifest
   } finally {
@@ -215,7 +268,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [base, head, output, kind = 'app'] = process.argv.slice(2)
   if (!output)
     throw new Error(
-      'usage: node scripts/agent-pipeline/screenshots.mjs <base-sha> <head-sha> <new-output> [app|extension]'
+      'usage: node scripts/agent-pipeline/screenshots.mjs <base-sha> <head-sha> <new-output> [app|extension|docs]'
     )
-  capturePair(process.cwd(), base, head, output, kind)
+  capturePair(
+    process.cwd(),
+    base,
+    head,
+    output,
+    kind,
+    process.env.BIRDBRAIN_MINT_MODULES,
+    process.env.BIRDBRAIN_MINT_HOME
+  )
 }

@@ -59,10 +59,8 @@ function Harness() {
   )
 }
 
-// Walks the three-column browse path to the item row that carries the source
-// URL button: category -> subcategory -> item.
 async function openSourceUrl() {
-  fireEvent.click(await screen.findByText('emails'))
+  fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
   fireEvent.click(await screen.findByText('personal'))
   fireEvent.click(await screen.findByText(SOURCE_URL))
 }

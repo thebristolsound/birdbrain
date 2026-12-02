@@ -77,6 +77,10 @@ function run(r: GhRoutes, ...args: string[]) {
 
 const states = (posts: ReturnType<typeof run>['posts']) => posts.map((p) => p.state)
 
+// An agent PR the machine account opened, with no pre-pass: one the gate blocks.
+const MACHINE = process.env.BIRDBRAIN_AGENT_GH_LOGIN || 'birdbrain-agent'
+const BLOCKING = { labels: [{ name: 'agent-pr' }], user: { login: MACHINE } }
+
 describe('gate.mjs --status', () => {
   it('posts pending, then success, and exits 0 on a PR that may merge', () => {
     const { status, stderr, posts } = run(routes(pr(1)), SHA, '1')
@@ -88,11 +92,11 @@ describe('gate.mjs --status', () => {
   })
 
   it('posts pending with the reason and still exits 0 on a blocked PR', () => {
-    const blocked = pr(1, { labels: [{ name: 'evidence-affecting' }] })
+    const blocked = pr(1, BLOCKING)
     const { status, posts } = run(routes(blocked), SHA, '1')
     expect(status).toBe(0)
     expect(states(posts)).toEqual(['pending', 'pending'])
-    expect(posts[1].description).toMatch(/^Blocked: evidence-affecting with no sign-off/)
+    expect(posts[1].description).toMatch(/^Blocked: agent PR without a success agent\/pre-pass/)
     expect(posts[1].description?.length).toBeLessThanOrEqual(140)
   })
 
@@ -114,16 +118,15 @@ describe('gate.mjs --status', () => {
   })
 
   it('holds a passing PR while another open PR on the same commit is blocked', () => {
-    const blocked = pr(2, { labels: [{ name: 'evidence-affecting' }] })
+    const blocked = pr(2, BLOCKING)
     const { posts } = run(routes(pr(1), blocked), SHA, '1')
     expect(states(posts)).toEqual(['pending', 'pending'])
     expect(posts[1].description).toMatch(/^Blocked: #2: /)
   })
 
   it('releases the remaining PR when the blocked one on its commit closes', () => {
-    const labels = [{ name: 'evidence-affecting' }]
-    const r = routes(pr(1), pr(2, { labels }))
-    r[`repos/${REPO}/pulls/2`] = [pr(2, { labels, state: 'closed' })]
+    const r = routes(pr(1), pr(2, BLOCKING))
+    r[`repos/${REPO}/pulls/2`] = [pr(2, { ...BLOCKING, state: 'closed' })]
     const { status, stderr, posts } = run(r, SHA, '2')
     expect(status, stderr).toBe(0)
     expect(states(posts)).toEqual(['pending', 'success'])
@@ -131,7 +134,7 @@ describe('gate.mjs --status', () => {
 
   it('does not let a fork PR hold a PR into main from this repository', () => {
     const own = pr(1, { head: { sha: SHA, repo: { full_name: REPO } }, base: { ref: 'main' } })
-    const fork = pr(2, { labels: [{ name: 'evidence-affecting' }] })
+    const fork = pr(2, BLOCKING)
     const { status, stderr, posts } = run(routes(own, fork), SHA, '2')
     expect(status, stderr).toBe(0)
     expect(states(posts)).toEqual(['pending', 'success'])
@@ -162,10 +165,9 @@ describe('gate.mjs --status', () => {
   })
 
   it('judges the PRs left on a commit when another moves off it mid-run', () => {
-    const labels = [{ name: 'evidence-affecting' }]
     const r: GhRoutes = {
-      ...routes(pr(1), pr(2, { labels })),
-      [`repos/${REPO}/pulls/2`]: [pr(2, { labels, head: { sha: OTHER } })]
+      ...routes(pr(1), pr(2, BLOCKING)),
+      [`repos/${REPO}/pulls/2`]: [pr(2, { ...BLOCKING, head: { sha: OTHER } })]
     }
     r[`repos/${REPO}/commits/${OTHER}/statuses?per_page=100`] = []
     const { status, stderr, posts } = run(r, SHA)

@@ -22,6 +22,36 @@ label must stand. The push in decision 2 removes `break-glass` with `approved` a
 withdrawal. Editing an open pull request's description removes its merge request and disables
 auto-merge. The sign-off and review override stay bound to the unchanged commit.
 
+**Amended 2026-11-30:** `merge-gate-status.yml` posts `merge-gate` as a commit status from the
+workflow token, defined on the default branch. GitHub notifies whoever starts a workflow run that
+fails, and the job failed on every event of a pull request that was only waiting, so the verdict
+is now `pending` with its reason until the pull request may merge. Four rules hold:
+
+- The gate posts `pending` before it reads anything, so a run that cannot read the pull request
+  leaves no earlier `success` standing. A run that fails before that post, or still waits in the
+  queue, does.
+- A status belongs to a commit, so it is `success` only when every open pull request with that
+  head that counts may merge. Closing one, or pushing it off the commit, judges the commit again
+  for the others. Anyone can open a fork pull request on a commit, so a fork does not count beside
+  a pull request into `main` from this repository, which lands the same change. The fork then shows
+  that verdict, and only the maintainer can request its merge. A fork can still hold another fork.
+- A `merge-gate` status counts only from `github-actions[bot]`. The ruleset takes the check from
+  that app, and `merge.sh` and `pregate.sh` make the same test, because `--admin` skips the ruleset.
+- A `review/fleet` or `agent/pre-pass` status starts the gate. The stamps of decision 1 start it
+  from `merge-on-label.yml`, because a status that the workflow token posts starts no workflow.
+
+The `merge-gate` job stays beside the status until a later change removes it. While both report,
+GitHub needs both to pass. The consequences below about a job conclusion, a job definition taken
+from the pull request's branch, and stale red runs describe that job, not the status. A branch
+workflow with `statuses: write` can forge the status, as one with `checks: write` can forge the
+job's check.
+
+**Amended 2026-12-02:** the maintainer removed the `merge-gate` job, because it failed on every
+pull request that was only waiting and filled the pull request list with red checks. The status is
+now the only `merge-gate` report. A branch cut before the removal still holds `merge-gate.yml` and
+runs the job until it merges `main` in, so the scripts that re-run a red `merge-gate` run stay
+until no such branch is open.
+
 ## Context
 
 The `main` ruleset requires one approving review from a code owner, and `CODEOWNERS` names only

@@ -62,15 +62,13 @@ review_bots='["chatgpt-codex-connector[bot]","Copilot","copilot-pull-request-rev
 # (unlabeled) count: m is the maintainer, p the pipeline. A label's trusted state
 # is the one the newest counted event set, and an item with no counted event
 # does not carry it. This step puts a label back on when its trusted state is
-# on, and takes it off when that state is off and strip is set. Two are never
-# taken off: evidence-affecting, which no automation removes, and
-# ready-for-agent, which would leave the issue with no triage label.
+# on, and takes it off when that state is off and strip is set. One is never
+# taken off: ready-for-agent, which would leave the issue with no triage label.
 # "Session rules" in the skill holds the same table; change both.
 label_trust="$(jq -n -c --arg park "$AWAITING_MAINTAINER_LABEL" '{
   "agent-pr": {labeled: "mp", unlabeled: "mp", strip: true},
   "agent-wip": {labeled: "mp", unlabeled: "mp", strip: true},
   ($park): {labeled: "mp", unlabeled: "m", strip: true},
-  "evidence-affecting": {labeled: "mp", unlabeled: "mp", strip: false},
   "ready-for-agent": {labeled: "m", unlabeled: "mp", strip: false},
   "queued": {labeled: "m", unlabeled: "m", strip: true},
   "process": {labeled: "mp", unlabeled: "mp", strip: true}
@@ -374,9 +372,8 @@ for n in $(jq -r '.[].number' <<<"$pulls"); do
   reconcile PR "$n" agent-pr "$(jq -c '.["agent-pr"]' <<<"${states[$n]}")" "$names"
   jq -e '.["agent-pr"].on' <<<"${states[$n]}" >/dev/null || continue
   prs="$(jq -c --argjson n "$n" '. + [$n]' <<<"$prs")"
-  for l in "$AWAITING_MAINTAINER_LABEL" evidence-affecting; do
-    reconcile PR "$n" "$l" "$(jq -c --arg l "$l" '.[$l]' <<<"${states[$n]}")" "$names"
-  done
+  reconcile PR "$n" "$AWAITING_MAINTAINER_LABEL" \
+    "$(jq -c --arg l "$AWAITING_MAINTAINER_LABEL" '.[$l]' <<<"${states[$n]}")" "$names"
 done
 
 # Open issues that carry a claim or both queue labels, or had a label change
@@ -430,12 +427,13 @@ fi
 
 # The required checks merge.sh would refuse commit $1 on, as it reads them: a
 # required check with no check run or status of its name, or any of them not
-# green, whoever posted it. Deciding section 2a over one runs a cycle that
+# green, whoever posted it, except that a merge-gate status counts only from the
+# workflow token, as the ruleset requires. Deciding section 2a over one runs a cycle that
 # refuses on every fire, and a branch workflow can create a failing check run
 # under any name, so this step holds 2a instead; a hold costs nothing. Empty
 # when the rules or the checks cannot be read, which reads as "run".
 merge_refusal() {
-  local runs st
+  local runs st gate
   [ -n "$required" ] || return 0
   # The $c is jq's.
   # shellcheck disable=SC2016
@@ -443,10 +441,15 @@ merge_refusal() {
       | {name, green: (.status == "completed" and (.conclusion as $c
           | ["success", "skipped", "neutral"] | index($c)) != null)}]')" \
     && st="$(gh api "repos/$R/commits/$1/status?per_page=100" \
-      --jq '[.statuses[] | {name: .context, green: (.state == "success")}]')" \
+      --jq '[.statuses[] | select(.context != "merge-gate")
+        | {name: .context, green: (.state == "success")}]')" \
+    && gate="$(list "repos/$R/commits/$1/statuses?per_page=100" \
+      | jq -c '[.[] | select(.context == "merge-gate" and .creator.login == "github-actions[bot]")
+        | {name: .context, green: (.state == "success")}][:1]')" \
     || return 0
-  jq -n -r --argjson req "$required" --argjson runs "$runs" --argjson st "$st" '
-    ($runs + $st) as $all
+  jq -n -r --argjson req "$required" --argjson runs "$runs" --argjson st "$st" \
+    --argjson gate "$gate" '
+    ($runs + $st + $gate) as $all
     | [$req[] as $n | [$all[] | select(.name == $n)] as $m
         | if ($m | length) == 0 then "\($n) (missing)" else ($m[] | select(.green | not) | $n) end]
     | unique | join(", ")'
@@ -495,7 +498,7 @@ for n in $(jq -r '.[]' <<<"$prs"); do
     success) ;;
     # cleanup.sh posts failure on a pre-pass its own run interrupted, and posts
     # no verdict comment with it. Read as a verdict, that failure is terminal
-    # and the review is never retried, so a non-evidence PR can never earn the
+    # and the review is never retried, so the PR can never earn the
     # success section 2a requires.
     failure)
       if [[ "$desc" == "$CLEANUP_FAILURE_PREFIX"* ]]; then
@@ -544,9 +547,8 @@ for n in $(jq -r '.[]' <<<"$prs"); do
   fi
   # On a success verdict the pipeline's own comment is necessarily newer than
   # the head, and the skill classifies pipeline-authored activity as
-  # non-actionable. Counting it would run a full cycle every fire against an
-  # evidence PR that is only waiting on a human, which cannot auto-merge and so
-  # never stops. On a failure verdict the fix round is still owed, so the
+  # non-actionable. Counting it would run a full cycle every fire against a
+  # PR that is only waiting on the maintainer, and so never stops. On a failure verdict the fix round is still owed, so the
   # pipeline's own verdict counts there.
   after="$head_at"
   than="its head ($head_at)"
@@ -587,35 +589,29 @@ for n in $(jq -r '.[]' <<<"$prs"); do
   if [ -n "$newest" ] && [[ "$newest" > "$after" ]]; then
     start "$n" "PR #$n has activity at $newest newer than $than" || continue
   fi
-  # Section 2a never merges a PR carrying evidence-affecting, in its trusted
-  # state or as it stands (merge.sh refuses on the second), so this step starts
-  # no 2a cycle for one. It does not read the linked issue's label, on which
-  # merge.sh and the skill refuse too: a cycle started over that refuses and
-  # writes nothing, and the spend cap bounds how often it repeats.
   if [ "$state" = success ] && [ "$draft" = false ]; then
-    if jq -e '.["evidence-affecting"].on' <<<"$st" >/dev/null; then
-      echo "PR #$n is evidence-affecting; section 2a never merges it" >> "$summary"
-    elif jq -e '[.labels[].name] | index("evidence-affecting")' <<<"$pr" >/dev/null; then
-      echo "PR #$n carries evidence-affecting from outside the trust list; section 2a does not merge it" >> "$summary"
-    else
-      refused="$(merge_refusal "$sha")"
-      if [ "$refused" = merge-gate ]; then
-        # The verdict that made this PR mergeable is a commit status, which reruns nothing, so
-        # merge-gate still holds its pre-verdict result (ADR-0041). Re-run its last attempt and
-        # leave the merge to the next fire, which reads the fresh result.
-        gate_run="$(gh api "repos/$R/commits/$sha/check-runs?per_page=100" \
-          --jq '[.check_runs[] | select(.name == "merge-gate") | .details_url][0] // ""' \
-          | sed -n 's|.*/actions/runs/\([0-9]*\).*|\1|p')"
-        if [ -n "$gate_run" ] && gh api -X POST "repos/$R/actions/runs/$gate_run/rerun" >/dev/null; then
-          echo "PR #$n is approved, ready and non-evidence; merge-gate was stale, so its run $gate_run was re-run for the next fire" >> "$summary"
-        else
-          echo "PR #$n is approved, ready and non-evidence, but merge-gate is not green and could not be re-run" >> "$summary"
-        fi
-      elif [ -n "$refused" ]; then
-        echo "PR #$n is approved, ready and non-evidence, but merge.sh would refuse it: required check(s) $refused not green at its head" >> "$summary"
+    refused="$(merge_refusal "$sha")"
+    if [ "$refused" = merge-gate ] || [ "$refused" = 'merge-gate (missing)' ]; then
+      # The verdict that made this PR mergeable is a commit status, which reruns nothing, so
+      # merge-gate may still hold its pre-verdict result (ADR-0041). Re-run its red run, or have
+      # the status judged again when no run is red, and leave the merge to the next fire,
+      # which reads the fresh result.
+      gate_run="$(gh api "repos/$R/commits/$sha/check-runs?per_page=100" \
+        --jq '[.check_runs[] | select(.name == "merge-gate" and .status == "completed" and .conclusion != "success")
+          | .details_url][0] // ""' \
+        | sed -n 's|.*/actions/runs/\([0-9]*\).*|\1|p')"
+      if [ -n "$gate_run" ] && gh api -X POST "repos/$R/actions/runs/$gate_run/rerun" >/dev/null; then
+        echo "PR #$n is approved and ready; merge-gate was stale, so its run $gate_run was re-run for the next fire" >> "$summary"
+      elif [ -z "$gate_run" ] && gh api -X POST "repos/$R/actions/workflows/merge-gate-status.yml/dispatches" \
+        -f ref=main -f "inputs[sha]=$sha" >/dev/null; then
+        echo "PR #$n is approved and ready; merge-gate was not green, so it is judged again for the next fire" >> "$summary"
       else
-        start "$n" "PR #$n is approved, ready and non-evidence; section 2a may merge it" || continue
+        echo "PR #$n is approved and ready, but merge-gate is not green and could not be judged again" >> "$summary"
       fi
+    elif [ -n "$refused" ]; then
+      echo "PR #$n is approved and ready, but merge.sh would refuse it: required check(s) $refused not green at its head" >> "$summary"
+    else
+      start "$n" "PR #$n is approved and ready; section 2a may merge it" || continue
     fi
   fi
 done

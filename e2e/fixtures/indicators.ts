@@ -31,13 +31,10 @@ export async function expectIndicatorsListed(
     window.location.hash = `/cases/${id}/data`
   }, caseId)
   await page.waitForURL(/#\/cases\/.+\/data/)
-  await page
-    .getByRole('tree', { name: 'Case data' })
-    .getByRole('treeitem', { name: /^Indicators/ })
-    .click()
+  const tree = page.getByRole('tree', { name: 'Case data' })
+  await tree.getByRole('treeitem', { name: /^Indicators/ }).click()
   for (const { category, subcategory, value } of indicators) {
-    // The view's columns are buttons; the rail's nodes are tree items, so these match the view.
-    await page.getByRole('button', { name: new RegExp(`^${category}\\s*\\d`) }).click()
+    await tree.getByRole('treeitem', { name: new RegExp(`^${category}\\s*\\d`) }).click()
     await page.getByRole('button', { name: new RegExp(`^${subcategory}\\s*\\d`) }).click()
     await expect(page.getByText(value, { exact: true })).toBeVisible({ timeout: 10000 })
   }

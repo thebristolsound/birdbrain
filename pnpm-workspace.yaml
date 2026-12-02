@@ -12,7 +12,7 @@ onlyBuiltDependencies:
   - sharp
 
 overrides:
-  tar: ^7.5.21
+  tar: ^8.0.2
   # Transitive-only advisory fixes (none of these are direct dependencies; each
   # is pulled in by a devDependency's own subtree). Pinned to the lowest patched
   # version per advisory rather than "latest" to keep the bump minimal. See
@@ -40,3 +40,7 @@ supportedArchitectures:
   cpu:
     - x64
     - arm64
+
+patchedDependencies:
+  # Remove once node-gyp can download headers using tar 8.
+  node-gyp@12.4.0: patches/node-gyp@12.4.0.patch

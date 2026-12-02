@@ -18,33 +18,31 @@ Edit the right-hand column to match the vocabulary you use.
 
 | Label                | Meaning                                                                                                                                                    |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `evidence-affecting` | This issue is an Evidence-Affecting Change (see `CONTEXT.md`). Applied at triage; triggers the evidence gate in [ADR-0005](../adr/0005-unattended-agents-on-the-evidence-path.md). |
+| `evidence-affecting` | Retired ([ADR-0064](../adr/0064-the-evidence-label-gates-nothing.md)). It gates nothing and is no longer applied; it stays only on older issues and PRs. |
 | `agent-authored`     | PR-only label recording that an agent wrote the diff. It goes on every agent PR, slot or not (#561, `.claude/skills/dispatch/SKILL.md`); the dispatch routine applies it, because that routine opens every agent PR ([ADR-0027](../adr/0027-agent-prs-are-opened-by-a-machine-account.md)). `.github/workflows/pre-pass-gate.yml` and the draft exemption in `.github/workflows/ci.yml` both key on it, so a PR that lacks it reports `agent/pre-pass success — "Not an agent PR"` and no reviewer is ever waiting on it. |
 | `agent-pr`           | PR-only label marking a dispatch slot. It goes on an agent PR that takes a slot, alongside `agent-authored`; agent work that takes no slot — work run off the slot, and the process-doc changes of `.claude/skills/dispatch/SKILL.md` §3 — carries `agent-authored` alone. The routine counts open PRs carrying it, together with `agent-wip` issues, against a capacity of three ([ADR-0014](../adr/0014-tier-the-evidence-backstop-and-widen-the-dispatch-slot.md)). |
 | `queued`             | Issue-only label naming the maintainer's hand-picked dispatch list ([ADR-0028](../adr/0028-dispatch-works-a-hand-picked-queue.md)). The frontier is `ready-for-agent` and `queued` together; the routine never dispatches an unqueued issue. Applied by the maintainer only. |
 | `process`            | Work about the agent pipeline itself: dispatch, gates, ADRs, Vale, CI, skills. Frozen under ADR-0028: never queued, never dispatched, fixed by hand when it blocks delivery. |
 | `agent-wip`          | Issue-only label claiming a dispatch slot for a cycle whose PR does not exist yet ([ADR-0006](../adr/0006-claim-the-dispatch-slot-at-dispatch-time.md)). Applied by the dispatch routine before it spawns an implementer; removed when the draft PR opens or the give-up path runs. A claim older than 4 hours with no open agent PR is stale and may be cleared. |
-| `approved`           | PR-only label: the maintainer's sign-off on an `evidence-affecting` PR the maintainer opened, where GitHub will not accept an approving review from the author ([ADR-0041](../adr/0041-merges-are-requested-by-label.md)). Applying it makes `merge-on-label.yml` post a `merge/approved` status on the head commit of that moment, and `merge-gate` counts the label only with that status on the current head; an `approved` from anyone else is removed, and every push removes it. Applied by the maintainer only. |
-| `merge`              | PR-only label: the maintainer's merge request. `merge-on-label.yml` composes the squash message and enables auto-merge as the machine account, and GitHub merges once every required check, `merge-gate` included, is green ([ADR-0041](../adr/0041-merges-are-requested-by-label.md)). Removed on every push and on a refused request. Applied by the maintainer only; the dispatcher never applies it. `.claude/hooks/guard-maintainer-labels.sh` blocks an agent from adding `merge`, `approved` or `break-glass` through `gh` or `agh`; when the maintainer asks an agent to apply one, the agent prefixes the command with `BIRDBRAIN_MAINTAINER_LABEL_OK=1`. |
-| `break-glass`        | PR-only label: the maintainer's override of the review fleet ([ADR-0057](../adr/0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)). While it stands, `merge-gate` accepts the PR without a `review/fleet` success at head, and the fleet posts a status that says no review ran. It stands in for nothing else: the sign-off on an `evidence-affecting` PR is still required. It counts only when the maintainer applied it last and the workflow token posted its own `merge/break-glass` success stamp on the exact head. `merge-on-label.yml` also removes it on every push and reports removal errors. Applied by the maintainer only. |
+| `approved`           | PR-only label: the maintainer's sign-off on a PR that changes a release-credential file ([ADR-0048](../adr/0048-changes-that-reach-release-credentials-need-sign-off.md)), for use where GitHub will not accept an approving review from the author ([ADR-0041](../adr/0041-merges-are-requested-by-label.md)). Applying it makes `merge-on-label.yml` post a `merge/approved` status on the head commit of that moment, and `merge-gate` counts the label only with that status on the current head; an `approved` from anyone else is removed, and every push removes it. Applied by the maintainer only. |
+| `merge`              | PR-only label: the maintainer's merge request. `merge-on-label.yml` composes the squash message and enables auto-merge as the machine account, and GitHub merges once every required check, `merge-gate` included, is green ([ADR-0041](../adr/0041-merges-are-requested-by-label.md)). Removed on every push and on a refused request. Applied by the maintainer only; the dispatcher never applies it. `.claude/hooks/guard-maintainer-labels.sh` blocks an agent from adding `merge`, `approved`, `break-glass` or `queued` through `gh` or `agh`; when the maintainer asks an agent to apply one, the agent puts `BIRDBRAIN_MAINTAINER_LABEL_OK=1` directly before the `gh` or `agh` command. |
+| `break-glass`        | PR-only label: the maintainer's override of the review fleet ([ADR-0057](../adr/0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)). While it stands, `merge-gate` accepts the PR without a `review/fleet` success at head, and the fleet posts a status that says no review ran. It stands in for nothing else: the sign-off on a release-credential change is still required. It counts only when the maintainer applied it last and the workflow token posted its own `merge/break-glass` success stamp on the exact head. `merge-on-label.yml` also removes it on every push and reports removal errors. Applied by the maintainer only. |
 
-| `severity:blocking`, `severity:should-fix`, `severity:polish` | Issue-only. The harm to a user: must be fixed before release, a real defect with a workaround or limited reach, or cosmetic. A triage session sets it from the `jev-severity` skill (`.claude/skills/jev-severity/SKILL.md`) and leaves an issue unlabelled when Jev's confidence is under 0.50. It does not gate dispatch, and it is not the `evidence-affecting` call. |
+| `severity:blocking`, `severity:should-fix`, `severity:polish` | Issue-only. The harm to a user: must be fixed before release, a real defect with a workaround or limited reach, or cosmetic. A triage session sets it from the `jev-severity` skill (`.claude/skills/jev-severity/SKILL.md`) and leaves an issue unlabelled when Jev's confidence is under 0.50. It does not gate dispatch. |
 | `size:XS` to `size:XXL` | PR-only. Changed lines in the diff: XS under 10, S under 30, M under 100, L under 500, XL under 1,000, XXL 1,000 or more. Test files are left out of the count unless the PR changes nothing else. `.github/workflows/pr-size.yml` sets it on every push and removes the old size; never apply it by hand. |
 | `next: review`, `next: approve`, `next: merge`, `next: unstick`, `next: fix`, `next: wait`, `next: merging` | PR-only. Who acts next on an open, non-draft PR, with the reason in its `next-action` commit status. `.github/workflows/pr-next.yml` sets exactly one and clears it when the PR closes; never apply one by hand. The rules are in `docs/specs/2026-10-30-pr-next-action-labels-design.md`. |
 | `pr:needs-verification` | PR-only. Review is done and checks are green, but the change needs a run in the built app (`.claude/skills/run-birdbrain/`) or the extension loaded in Chrome, with screenshots posted on the PR, before merge. The reviewer applies it; whoever posts the screenshots removes it. |
 | `via-agent` | Issue-only. An agent session or a scheduled run filed the issue, not a person. A session that files an issue under the maintainer's account applies it at filing; the machine account's issues are already told apart by their creator (`stale-agent-issues.yml`). |
 | `duplicate`, `invalid`, `question` | Close reasons beside `wontfix`. Apply one when closing an issue for that reason, with a comment naming the original issue for `duplicate`. |
 
-The `evidence-affecting` call is made by the human triaging the issue, not by the agent working
-it; the agent opening a PR for a labelled issue copies the label onto the PR. The label is the
-gate's primary trigger; the PR-diff path-list backstop
-(`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`, in force until a maintained
-list supersedes it) exists to catch triage misses, not to replace the call.
+Triage makes no `evidence-affecting` call (ADR-0064). Review reads the PR diff against the path
+list (`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`), and a blocking-tier change
+owes a known-answer test or a written justification.
 
 ## The ready-for-agent bar
 
 `ready-for-agent` is a claim about the issue, not a hope about the agent. An issue earns the
-label only when all four hold:
+label only when all three hold:
 
 1. **Acceptance criteria.** Observable outcomes an agent can verify — not "improve" or
    "clean up". If two reasonable readers could disagree about whether a PR closes the issue,
@@ -55,8 +53,6 @@ label only when all four hold:
    applies), stated in the issue.
 3. **Starting files.** The files or modules where the work begins. The agent may range wider,
    but an issue whose starting point needs discovery is research, not a ready task.
-4. **Evidence-affecting call made.** Explicitly decided yes or no. If yes, the
-   `evidence-affecting` label is on the issue before the agent starts.
 
 An agent picking up a `ready-for-agent` issue checks this bar at intake. If any point fails —
 or turns out mid-work to have been wrong — the give-up path applies: comment the findings on
@@ -65,7 +61,7 @@ mis-specified issue is the failure mode this bar exists to prevent.
 
 ### Read the history before you apply the label
 
-The four points above are about the issue. This step is about you, and it binds every reader who
+The three points above are about the issue. This step is about you, and it binds every reader who
 applies triage labels — a triage session, a backlog survey, a readiness assessment, or a human
 doing frontier hygiene.
 

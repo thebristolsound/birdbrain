@@ -128,28 +128,6 @@ there is none. -->
 
 </details>
 
-## Evidence-affecting
-
-No
-
-<!-- Yes when the change meets the assurance-baseline definition in CONTEXT.md, quoted verbatim:
-An evidence-affecting change includes acquisition, parsing, extraction, storage, hashing,
-signing, trusted time, manifests, verification, redaction, export, reporting, AI analysis, and
-software distribution when it can alter an evidentiary result or its interpretation.
-If Yes, keep this collapsed subsection and fill every field; otherwise delete it.
-<details>
-<summary>What could change for evidence, and how that is checked</summary>
-
-### Evidence impact
-
-- Evidentiary result or interpretation that could change:
-- What verification proves and does not prove after this change:
-- Backward verification preserved (existing evidence packages still verify):
-- Known-answer test added or extended, or why none applies:
-
-</details>
--->
-
 <!-- Paste .preflight/verification.md verbatim below, marker line included, generated at the
 head sha under review. It already wraps the step list in a <details> block under a plain
 summary line. For a PR nobody preflighted locally (dependabot, a human author), paste what

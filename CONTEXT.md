@@ -48,7 +48,7 @@ _Avoid_: backup, dump, case file.
 
 ### Acquisition
 
-Clauses marked _Planned_ describe decisions in [`ADR-0034`](docs/adr/0034-the-app-acquires-and-the-extension-is-a-companion.md), [`ADR-0035`](docs/adr/0035-one-transaction-record-per-capture.md), and [`ADR-0037`](docs/adr/0037-passive-capture-returns-in-the-launched-browser.md) that no build implements yet. Until they ship, the extension acquires every operator-witnessed Capture itself. Under **Background Job** and **Batch**, and in the relationship that names them, _Planned_ marks what the [batch capture throughput design](docs/specs/2026-11-09-batch-capture-throughput-design.md) adds and no build implements yet.
+Clauses marked _Planned_ describe decisions in [`ADR-0034`](docs/adr/0034-the-app-acquires-and-the-extension-is-a-companion.md), [`ADR-0035`](docs/adr/0035-one-transaction-record-per-capture.md), and [`ADR-0037`](docs/adr/0037-passive-capture-returns-in-the-launched-browser.md) that no build implements yet. Until they ship, the extension acquires every operator-witnessed Capture itself. Under **Background Job** and **Batch**, and in the relationship that names them, _Planned_ marks what the [batch capture throughput design](docs/specs/2026-11-09-batch-capture-throughput-design.md) adds and no build implements yet. Under **Media Retrieval**, _Planned_ marks what [`ADR-0063`](docs/adr/0063-a-media-retrieval-is-an-exhibit-and-may-use-an-external-downloader.md) decides and no build implements yet.
 
 **Capture**:
 The primary artifacts taken from one observation of a single web page, stored on disk under its Case directory and indexed in the database: MHTML and, as available, a screenshot today, and for a `background` Capture a Transaction Record, unless recording it failed, and a PDF of the page, printed after everything else, unless the print failed, was over a size limit, or would have shown a page the window navigated to after the save. Legacy Captures may be HTML only. A `background` Capture's Manifest Entry carries an inventory: which artifacts the Capture holds and why any is absent, what the Transaction Record lacks, the Image Source Pinning counts, and the screenshot's size and whether it was scaled down, cut short, or trimmed. A `launched` Capture carries the same inventory, with a Transaction Record when recording began before the page's document request and a PDF unless the print failed; a launched browser pins no image, so its Image Source Pinning counts are zero. A `duplicate` of one carries its source's inventory and copies its Transaction Record and PDF. _Planned:_ Captures acquired by the other Capture Methods carry the inventory and a PDF too.
@@ -101,6 +101,10 @@ _Avoid_: run, bulk job.
 **Duplicate**:
 A byte-for-byte copy of a Capture whose integrity verifies at the moment of copying, stored in the same Case as its own Capture with a Manifest Entry linking back to the source. It observed nothing and is never a second sighting of the page.
 _Avoid_: copy, clone, second capture.
+
+**Media Retrieval**:
+_Planned._ A request the Operator starts, after a Capture is stored, for one media file that Capture's page referenced, stored as an Exhibit of its own that names the Capture. It is a second retrieval, made at a later moment and often by a different program, and never shows what the page played during the Capture.
+_Avoid_: rich capture, media capture, video capture, download (as the term).
 
 **Consent Suppression**:
 The record that maintained consent/cookie-notice filter lists were active while a background Recapture rendered. Absent for operator-witnessed Captures and for renders where the filter engine was unavailable.

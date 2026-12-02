@@ -19,8 +19,8 @@ this file only adds the duties CLAUDE.md does not cover.
   here" cleanups, no unrequested features. If you notice something worth fixing, mention it in
   the PR description — do not fix it.
 - The issue should meet the ready-for-agent bar: acceptance criteria, a named verification
-  path, starting files, and an explicit evidence-affecting call (the checklist is maintained in
-  `docs/agents/triage-labels.md`; the four elements listed here are the bar). If it does not
+  path, and starting files (the checklist is maintained in `docs/agents/triage-labels.md`; the
+  three elements listed here are the bar). If it does not
   and you cannot proceed safely, do not guess: take the give-up path. You cannot write to
   GitHub yourself (see "Opening the PR"), so return your specific blockers as your final
   output, stating that the issue needs a blockers comment and its `ready-for-agent` label
@@ -46,8 +46,8 @@ this file only adds the duties CLAUDE.md does not cover.
 - Comments explain *why*, only when non-obvious. Match surrounding style; don't introduce new
   patterns.
 - **Pin every claim the diff adds, or cut it.** Each sentence you add to evidence-facing text,
-  operator-facing copy, a code comment asserting a guarantee, or the PR body's Evidence impact
-  section is pinned by a test or a command you ran. State a behaviour once; other sites point
+  operator-facing copy, a code comment asserting a guarantee, or the PR body's evidence-path
+  justification is pinned by a test or a command you ran. State a behaviour once; other sites point
   at it. Most review rounds that stalled did so on false sentences, not wrong code.
 
 ## Verify loop — run it, report real output
@@ -162,29 +162,22 @@ unaffected; only tests of shell semantics are. Do not change the tool shell to c
 
 ## Evidence gate
 
-Check two triggers: the issue carries the `evidence-affecting` label, OR your diff
-(`git diff --name-only origin/main...HEAD`) touches any path in the evidence-affecting path
-list (`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`, until a maintained list
-supersedes it). If either fires:
+The gate fires when your diff (`git diff --name-only origin/main...HEAD`) touches a
+`blocking`-tier path in the evidence-affecting path list
+(`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`, until a maintained list
+supersedes it). No label is involved: the `evidence-affecting` label gates nothing and nobody
+applies it (ADR-0064). If the gate fires:
 
-1. The **pull request** itself must carry the `evidence-affecting` label. In Claude Code on
-   the web you cannot apply it yourself — see "Opening the PR" under Finishing — so state in
-   your body that the gate fired and that the dispatcher must apply it, and never write a
-   present-tense claim that the label is present (rule 4). Issue labels and PR labels are
-   independent: a path-list match never labels anything on its own, and a label on the linked
-   issue does not propagate to the PR. The reviewer's backstop reads the PR's labels, so an
-   unlabelled PR is a compliance failure even when the linked issue is labelled correctly.
-2. Add an **Evidence impact** section to the PR: what evidentiary result or interpretation
-   could change, what verification proves and does not prove after your change, and whether
-   backward verification of existing evidence packages is preserved.
-3. Extend a known-answer test covering the affected method — or justify its absence explicitly
-   in that section. Silence is not an option; "no KAT needed because X" is.
+1. Keep backward verification: packages that earlier versions exported must still verify. Run
+   the verify tests that cover them.
+2. Extend a known-answer test covering the changed behaviour, or justify its absence in a
+   sentence of the PR description. Silence is not an option; "no KAT needed because X" is. The
+   reviewer pre-pass reads a missing test or justification as a blocking finding.
+3. The PR body owes no Evidence impact section.
 4. Everything you write — gate artifacts, the PR body, commit messages, reply text — asserts
    only actions **you** took and states you observed **after** taking them. Never write a present-tense claim about a state another actor owns (a label the
    dispatcher applies, a check CI will run) — state the action you performed, or name the
    handoff explicitly so the reviewer knows whose control it is.
-
-Evidence-affecting PRs are never merged without human review. Do not weaken that.
 
 ## Finishing
 
@@ -214,8 +207,8 @@ Evidence-affecting PRs are never merged without human review. Do not weaken that
   `ci.yml`'s draft exemption both key on it, so a PR without it reports `agent/pre-pass
   success — "Not an agent PR"` and gets no reviewer. `agent-pr` **as well** when this PR takes
   the strict-serial dispatch slot; it marks the slot the routine queries
-  (`docs/agents/triage-labels.md`), and off-slot work does not carry it (#561). Plus
-  `evidence-affecting` when the gate fired.
+  (`docs/agents/triage-labels.md`), and off-slot work does not carry it (#561). Nothing else:
+  the `evidence-affecting` label gates nothing (ADR-0064).
 
   Getting this wrong is not cosmetic. Wave 1 batch 1 opened five PRs with no `agent-pr`,
   four of them evidence-affecting, and every gate that keys on a label read them as
@@ -248,8 +241,7 @@ Evidence-affecting PRs are never merged without human review. Do not weaken that
   `labelIds` field, so `gh` issues a second `updatePullRequest` mutation and the PR does
   briefly exist unlabelled. **Verify rather than assert**, and treat every outcome. Read the
   set with `gh api repos/thebristolsound/birdbrain/issues/<n>/labels --jq '[.[].name]'`. It
-  satisfies the contract when it contains `agent-authored`, contains `evidence-affecting` if
-  and only if the gate fired, and does not contain `agent-pr`.
+  satisfies the contract when it contains `agent-authored` and does not contain `agent-pr`.
 
   A non-zero exit is not an empty set. Do not read a failed call as "no labels", and do not
   pipe it through anything that swallows the exit status. On a failed read, retry once; if
@@ -262,12 +254,11 @@ Evidence-affecting PRs are never merged without human review. Do not weaken that
   The body follows the shape the preloaded `post-pr-body` skill states
   (`.claude/skills/post-pr-body/template.md`): `Closes #N` on line 1, the Merge risk notice, then
   Summary, Review findings (`No review findings yet.` on a new PR), Proof, Screenshots, Blast
-  radius, Changes, Evidence-affecting (with the Evidence
-  impact fields when the gate fired) and Verification (the preflight block verbatim), with the
+  radius, Changes and Verification (the preflight block verbatim), with the
   optional Not done, Before merge and After merge sections where the template puts them, at
   most 40 non-blank top-layer lines above Verification, and exactly this attribution line last.
   The top layer is plain language for a reader outside the repository; the proof table, file
-  groups, the impact fields and the preflight steps sit inside `<details>` blocks, as every
+  groups and the preflight steps sit inside `<details>` blocks, as every
   GitHub post in this repository does. The attribution line:
 
   `Pull request description generated by Claude Code`
@@ -295,9 +286,8 @@ Evidence-affecting PRs are never merged without human review. Do not weaken that
   --artefacts` in your worktree. It clears build and test outputs and keeps the tree, which
   goes when the PR merges, so a fix round can still land in it. It also keeps
   `.preflight/verification.md`, which the stop hook reads when you finish.
-- An agent PR merges only on a pre-pass `success`. An evidence-affecting PR is merged by a
-  human, never by the dispatcher (ADR-0014); the dispatcher marks either kind ready for review on
-  the approve verdict (ADR-0025).
+- An agent PR merges only on a pre-pass `success`, whatever paths it touches (ADR-0064); the
+  dispatcher marks it ready for review on the approve verdict (ADR-0025).
 - Never push to main/master, never force-push, never merge. If you cannot finish mid-work,
   take the same give-up path as at intake: return exactly where you stopped, what you found,
   and what blocks you, stating that it needs posting to the issue and the `ready-for-agent`

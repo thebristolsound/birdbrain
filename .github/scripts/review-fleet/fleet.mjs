@@ -25,7 +25,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { STACKED_REVIEW, breakGlassAuthorized, lastLabeler } from '../merge/gate.mjs'
+import { FLEET_LABEL, STACKED_REVIEW, breakGlassAuthorized, lastLabeler } from '../merge/gate.mjs'
 import { validOutput } from './output.mjs'
 
 export const CODEX = 'chatgpt-codex-connector[bot]'
@@ -75,10 +75,13 @@ export function redact(text) {
 }
 
 // Who the fleet reads. A fork's head never runs next to the paid credentials, and Dependabot's
-// events carry none.
+// events carry none. A PR is read only while it carries the request label.
 export function eligible(pr, { maintainer, machine, repo }) {
   if (pr.state !== 'open') return { ok: false, why: 'closed' }
   if (pr.draft) return { ok: false, why: 'draft' }
+  if (!(pr.labels ?? []).some((l) => l.name === FLEET_LABEL)) {
+    return { ok: false, why: `no ${FLEET_LABEL} label` }
+  }
   if ((pr.head?.repo?.full_name ?? '') !== repo) return { ok: false, why: 'fork' }
   const author = pr.user?.login
   if (author !== maintainer && author !== machine) return { ok: false, why: `opened by ${author}` }
@@ -445,7 +448,8 @@ export function relayBody(state, sha) {
     }
     lines.push(
       '',
-      'End your review with exactly one line per finding, in this form, followed by a one-sentence reason:',
+      // Codex publishes its inline comments and a fixed summary, so a closing line never arrives.
+      'Post one inline review comment for each finding, whether you agree with it or not, on the line it names or the nearest changed line. A refutation is a required result: post it as its own inline comment too. Give a refutation severity P2, and give a confirmation the severity the defect deserves. Start the text of the comment, on its own line after the title, with the ruling in this form, followed by a one-sentence reason. A ruling written only in your closing summary is not received.',
       '',
       '```',
       ...blocking.map((x) => `${x.id}: CONFIRMED | REFUTED`),

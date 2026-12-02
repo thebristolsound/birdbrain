@@ -26,7 +26,6 @@ type Facts = {
   prepass?: string
   reviews?: Array<{ state: string; user: string; commit: string }>
   approvalStamp?: string
-  issueEvidence?: number[]
   files?: string[]
   draft?: boolean
   crossRepo?: boolean
@@ -34,6 +33,7 @@ type Facts = {
   autoMerge?: boolean
   fleet?: string
   fleetEnabled?: boolean
+  fleetRequested?: boolean
   breakGlass?: boolean
 }
 
@@ -45,7 +45,6 @@ function facts(over: Facts = {}) {
     files: over.files ?? [],
     labels: over.labels ?? [],
     maintainer: 'owner',
-    issueEvidence: over.issueEvidence ?? [],
     prepass: over.prepass ?? 'absent',
     approvalStamp: over.approvalStamp ?? 'absent',
     reviews: over.reviews ?? [],
@@ -55,7 +54,8 @@ function facts(over: Facts = {}) {
       author: over.author ?? 'owner',
       maintainer: 'owner',
       machine: 'birdbrain-agent',
-      sameRepo: !(over.crossRepo ?? false)
+      sameRepo: !(over.crossRepo ?? false),
+      labels: over.fleetRequested === false ? [] : ['review:fleet']
     }),
     breakGlass: over.breakGlass ?? false
   }
@@ -194,6 +194,7 @@ describe('decideNext', () => {
   it('reads the fleet as merge-gate does: not where it is off, uncovered or overridden', () => {
     expect(next({ fleet: 'failure', breakGlass: true })).toBe('next: merge')
     expect(next({ fleet: 'absent', fleetEnabled: false })).toBe('next: merge')
+    expect(next({ fleet: 'absent', fleetRequested: false })).toBe('next: merge')
     const outside = { author: 'contributor', crossRepo: true, fleet: 'absent' }
     const fresh = [{ state: 'APPROVED', user: 'owner', commit: HEAD }]
     expect(next({ ...outside, reviews: fresh })).toBe('next: merge')
@@ -207,16 +208,8 @@ describe('decideNext', () => {
     }
   })
 
-  it('asks for sign-off on an evidence-affecting PR, and stops asking once it is given', () => {
-    const labels = ['evidence-affecting', 'review:passed']
-    expect(decideNext(facts({ labels }))).toEqual({
-      label: 'next: approve',
-      reason: 'evidence-affecting; needs your sign-off at aaaaaaa'
-    })
-    expect(next({ labels, reviews: [{ state: 'APPROVED', user: 'owner', commit: HEAD }] })).toBe(
-      'next: merge'
-    )
-    expect(next({ issueEvidence: [12], labels: ['review:passed'] })).toBe('next: approve')
+  it('asks no sign-off for the evidence-affecting label alone', () => {
+    expect(next({ labels: ['evidence-affecting', 'review:passed'] })).toBe('next: merge')
   })
 
   it('asks for a review of an outside PR nobody has approved at head', () => {

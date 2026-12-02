@@ -15,23 +15,19 @@ import {
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
 
-// The extracted-data (IOC) browser: the whole of the pre-#1149 Data screen,
-// now the Indicators group of the rail (R21, X39). The selection is the rail's,
-// so a pick in either place shows in both. Its own search and the whole-case
-// Reprocess trigger stay in its header (Q12); there is no per-file re-extract.
 export function IndicatorsView({
   caseId,
   category: selectedCategory,
   subcategory: selectedSubcategory,
   railPicks,
-  onSelect
+  onSelectSubcategory
 }: {
   caseId: string
   category: string | null
   subcategory: string | null
   // Bumped on every rail click, a re-pick of the current node included.
   railPicks: number
-  onSelect: (category: string, subcategory: string | null) => void
+  onSelectSubcategory: (category: string, subcategory: string) => void
 }) {
   const [reprocessing, setReprocessing] = useState(false)
   const [searchInput, setSearchInput] = useState('')
@@ -212,30 +208,14 @@ export function IndicatorsView({
             <p className="text-sm font-medium text-text-secondary">No data extracted yet</p>
           </div>
         </div>
+      ) : !selectedCategory ? (
+        <div className="flex flex-1 items-center justify-center p-6 text-sm text-text-muted">
+          Select a category in the Indicators tree
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1 divide-x divide-border">
-          {/* Column 1: Categories */}
-          <Column title="Categories" className="w-64 shrink-0">
-            {categories.map(({ category, count }) => (
-              <DirRow
-                key={category}
-                selected={selectedCategory === category}
-                onClick={() => onSelect(category, null)}
-              >
-                <span className="flex-1 truncate text-sm font-medium">{category}</span>
-                <Badge variant={selectedCategory === category ? 'accent' : 'secondary'}>
-                  {count.toLocaleString()}
-                </Badge>
-                <ChevronRight size={12} strokeWidth={1.8} className="shrink-0 text-text-faint" />
-              </DirRow>
-            ))}
-          </Column>
-
-          {/* Column 2: Subcategories */}
-          <Column title={selectedCategory ?? 'Subcategories'} className="w-64 shrink-0">
-            {!selectedCategory ? (
-              <EmptyState>Select a category</EmptyState>
-            ) : loadingSubcategories ? (
+          <Column title={selectedCategory} className="w-64 shrink-0">
+            {loadingSubcategories ? (
               <EmptyState>Loading…</EmptyState>
             ) : subcategories.length === 0 ? (
               <EmptyState>No subcategories</EmptyState>
@@ -244,7 +224,7 @@ export function IndicatorsView({
                 <DirRow
                   key={subcategory}
                   selected={selectedSubcategory === subcategory}
-                  onClick={() => onSelect(selectedCategory, subcategory)}
+                  onClick={() => onSelectSubcategory(selectedCategory, subcategory)}
                 >
                   <span className="flex-1 truncate text-sm">{subcategory}</span>
                   <Badge variant={selectedSubcategory === subcategory ? 'accent' : 'secondary'}>
@@ -256,17 +236,16 @@ export function IndicatorsView({
             )}
           </Column>
 
-          {/* Column 3: Items */}
           <Column
             title={selectedSubcategory ?? 'Items'}
             subtitle={
-              selectedCategory && selectedSubcategory && !loadingItems && items.length > 0
+              selectedSubcategory && !loadingItems && items.length > 0
                 ? `${items.length.toLocaleString()} unique`
                 : undefined
             }
             className="min-w-0 flex-1"
           >
-            {!selectedCategory || !selectedSubcategory ? (
+            {!selectedSubcategory ? (
               <EmptyState>Select a subcategory</EmptyState>
             ) : loadingItems ? (
               <EmptyState>Loading…</EmptyState>

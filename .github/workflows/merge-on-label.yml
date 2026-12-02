@@ -5,7 +5,8 @@ name: Merge on label
 # the machine account, so GitHub merges once every required check, merge-gate included, is
 # green. The machine account performs the merge so the push workflows on main run; a merge
 # made with this workflow's own token would not trigger them. The job then re-runs every red
-# merge-gate run on the head, which would otherwise keep blocking the merge.
+# merge-gate run on the head, which would otherwise keep blocking the merge, and starts
+# merge-gate-status.yml to post a fresh verdict.
 #
 # pull_request_target, because the request needs the machine account's secret and Dependabot
 # PRs get none under pull_request. Neither job checks out or runs the PR's code: the checkout
@@ -25,14 +26,14 @@ name: Merge on label
 # - `stamp`, when the maintainer applies `approved`, posts a `merge/approved` status on the
 #   commit that was the head when the label went on. merge-gate counts the label only with that
 #   stamp on the current head, so the sign-off names one commit however the head later moves.
-#   An `approved` from anyone else is removed.
+#   An `approved` from anyone else is removed. Both stamp jobs then start merge-gate-status.yml,
+#   which is what their actions: write is for: the label's own event may be judged before the
+#   stamp exists, and a status this workflow's token writes starts no workflow.
 #
 # Serialize requests and withdrawals; queue: max retains pending withdrawals instead of
 # replacing them. Each run still re-reads the state it acts on because queue arrival can vary.
-# - `issue-evidence`, when an issue gains `evidence-affecting`, cancels the merge request of
-#   every open PR that closes it: merge-gate cannot see an issue label change until it next runs.
 #
-# `withdraw`, `cancel` and `issue-evidence` take contents: write. Without it GitHub refuses to
+# `withdraw` and `cancel` take contents: write. Without it GitHub refuses to
 # turn auto-merge off ("Resource not accessible by integration"), and a push left it armed
 # (#1753, 2026-10-07). None of them checks out code, so the wider token writes only what the
 # step's own gh calls do.
@@ -40,11 +41,9 @@ name: Merge on label
 on:
   pull_request_target:
     types: [labeled, unlabeled, synchronize, edited]
-  issues:
-    types: [labeled]
 
 concurrency:
-  group: merge-on-label-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: merge-on-label-${{ github.event.pull_request.number }}
   queue: max
 
 permissions:
@@ -129,6 +128,9 @@ jobs:
             || refuse "GitHub would not enable auto-merge; read the pull request's merge box"
           echo "auto-merge enabled at ${SHA:0:12} with subject: $(cat "$out/subject.txt")"
 
+          GH_TOKEN="$AGENT_TOKEN" gh workflow run merge-gate-status.yml --repo "$GITHUB_REPOSITORY" -f sha="$SHA" \
+            || echo "::warning::could not start merge-gate-status.yml; start it by hand or the merge may stay blocked"
+
           # Every event that ran merge-gate on this head left its own result, and a red one from
           # before the sign-off keeps the PR blocked after later runs pass (#1844). Re-run each
           # red run so it judges the PR as it stands now, as merge.sh does.
@@ -161,6 +163,12 @@ jobs:
 
   stamp:
     if: github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'approved'
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: write
+      issues: write
+      statuses: write
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -181,9 +189,16 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context=merge/approved \
             -f description="Signed off by $SENDER on this commit" >/dev/null
           echo "stamped merge/approved on ${SHA:0:12}"
+          gh workflow run merge-gate-status.yml --repo "$GITHUB_REPOSITORY" -f sha="$SHA"
 
   stamp-override:
     if: github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'break-glass'
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: write
+      issues: write
+      statuses: write
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -202,6 +217,7 @@ jobs:
           fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context=merge/break-glass \
             -f description="Review override by $SENDER on $SHA" >/dev/null
+          gh workflow run merge-gate-status.yml --repo "$GITHUB_REPOSITORY" -f sha="$SHA"
           echo "stamped merge/break-glass on ${SHA:0:12}"
 
   cancel:
@@ -224,40 +240,6 @@ jobs:
             gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto
             echo "auto-merge disabled"
           fi
-
-  issue-evidence:
-    if: github.event_name == 'issues' && github.event.label.name == 'evidence-affecting'
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Cancel merge requests on PRs that close this issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ github.event.issue.number }}
-        run: |
-          set -euo pipefail
-          # Only a first line starting "Closes" names closed issues, as merge-gate reads it.
-          prs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" | jq -r --arg n "$ISSUE" '
-            .[] | ((.body // "") | split("\n")[0] // "") as $first
-            | select(($first | startswith("Closes ")) and ($first | test("#" + $n + "\\b")))
-            | .number')"
-          for pr in $prs; do
-            labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" --jq '.[].name')"
-            if printf '%s\n' "$labels" | grep -qx merge; then
-              gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --remove-label merge >/dev/null
-              echo "#$pr: removed merge"
-            fi
-            auto="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null')"
-            if [ "$auto" = "true" ]; then
-              gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --disable-auto
-              printf 'Merge request cancelled: issue #%s is now evidence-affecting, so this change needs the maintainer sign-off before it merges.\n' "$ISSUE" > comment.md
-              gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file comment.md
-            fi
-          done
 
   withdraw:
     if: github.event_name == 'pull_request_target' && github.event.pull_request.state == 'open' && (github.event.action == 'synchronize' || (github.event.action == 'edited' && github.event.changes.body))

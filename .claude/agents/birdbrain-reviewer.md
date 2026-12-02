@@ -61,8 +61,8 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    you saw a result — and if the dispatcher sent you at a commit CI has already failed, report
    that as the finding and stop, rather than spending a full pass on a tree that is about to
    change. One check is not CI: `merge-gate` reads the pre-pass verdict and the maintainer's
-   sign-off (ADR-0041), so on an evidence-affecting PR it stays red until the maintainer signs
-   off at head. A red `merge-gate` is never a CI finding; do not read its log to classify it.
+   sign-off (ADR-0041), so it stays pending until your verdict posts, and on a PR that changes a
+   release-credential file (ADR-0048) until the maintainer signs off at head. A red `merge-gate` is never a CI finding; do not read its log to classify it.
 
    **Confirm the sha you were given is still head, twice.** You review a specific
    commit; a `main` merge or another push can land while you work. Re-read
@@ -93,8 +93,8 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    and read the tables with `gh run view <run id> --log`; the `gh api .../jobs/<id>/logs`
    route refuses the log without an extra flag. The job is advisory and never fails on a
    finding. For each item on behaviour the PR claims is tested, decide whether a test would
-   catch that behaviour breaking: one that would not is a finding, blocking on an
-   evidence-affecting path, and an equivalent mutant is not. The `test-reliability-reviewer`
+   catch that behaviour breaking: one that would not is a finding, blocking on a blocking-tier
+   evidence path, and an equivalent mutant is not. The `test-reliability-reviewer`
    agent reads every test against its title; the session that spawned you decides whether to
    run it.
 
@@ -121,33 +121,28 @@ against the evidence-affecting path list
 it). **That list is tiered since ADR-0014.** Every entry is `blocking` or `advisory`, and the tier
 decides what a hit costs. Read the tier column, not just the path.
 
-- **Backstop, blocking tier:** read both label sets — the PR's own
-  (`gh api repos/{owner}/{repo}/issues/<n>/labels --jq '[.[].name]'`) and the linked issue's
-  (same path with the issue number); they are independent, so neither implies
-  the other. If any touched path matches a **blocking** entry, or the linked issue carries
-  `evidence-affecting`, and the PR itself lacks that label, flag it as blocking — the gate was
-  missed at triage or the implementer failed to propagate it. Do not wave it through because the
-  change "looks harmless"; the list exists precisely because that judgment is unreliable under
-  review pressure.
+- **Backstop, blocking tier:** if any touched path matches a **blocking** entry, run the gate
+  verification below. No label is involved: the `evidence-affecting` label gates nothing, so its
+  absence is never a finding (ADR-0064). Do not wave a hit through because the change "looks
+  harmless"; the list exists precisely because that judgment is unreliable under review
+  pressure.
 - **Backstop, advisory tier:** a hit on an **advisory** entry is not a blocking finding and does
-  not by itself make the PR evidence-affecting. Post a one-line disposition naming the file and
+  not by itself trigger the gate verification. Post a one-line disposition naming the file and
   which region of it the diff touched. Then read that region: if the change does reach evidence
   behaviour, say so and treat it as a blocking hit after all. The tier sets the default, not the
   conclusion. The advisory tier exists because 42% of labelled PRs were touching shared files
   away from anything evidentiary, not because those files stopped mattering.
-- **Gate verification**, when the PR is evidence-affecting (label or blocking-tier hit):
-  1. The **Evidence impact** section exists and is substantive — it states what evidentiary
-     result or interpretation could change and what verification proves and does not prove.
-     A boilerplate section is a finding.
-  2. A known-answer test was extended for the affected method, or its absence is explicitly
-     justified in that section. Verify the test actually exercises the changed behavior — an
-     untouched KAT next to changed hashing/signing/manifest code is a finding.
-  3. Backward verification is preserved: existing evidence packages (and, once published,
+- **Gate verification**, on a blocking-tier hit. No Evidence impact section is owed (ADR-0064).
+  1. A known-answer test was extended for the changed behaviour, or the PR description justifies
+     its absence in a sentence. A missing test and justification is a blocking finding. Verify
+     the test actually exercises the changed behavior — an untouched KAT next to changed
+     hashing/signing/manifest code is a finding.
+  2. Backward verification is preserved: existing evidence packages (and, once published,
      historical Evidence Profile versions) must still verify. Run the relevant verify tests
      and check that the change does not silently reinterpret previously-produced artifacts.
-- Confirm the PR does not enable auto-merge; evidence-affecting PRs always get human review.
-  A non-evidence agent PR *may* be merged by the dispatcher under ADR-0014 section 2a, but only
-  on a pre-pass `success` verdict, so your verdict on this sha is the thing that authorises it.
+- Confirm the PR does not enable auto-merge. The dispatcher may merge any agent PR under section
+  2a, evidence path or not (ADR-0064), but only on a pre-pass `success` verdict, so your verdict
+  on this sha is the thing that authorises it.
   Post `request changes` if you are unsure rather than leaving the question to a human who may
   never be asked.
 
@@ -243,7 +238,7 @@ spawned you collects the notes, and a note never becomes an issue.
 - **blocking** — the change is wrong, unverifiable, or violates the evidence gate. Merging
   produces a defect or an unsound evidence claim.
 - **gate** — a mechanical control failed: attribution line, `Co-authored-by`
-  trailer, auto-merge, missing `evidence-affecting` label, diff coverage under 90%. Objectively
+  trailer, auto-merge, diff coverage under 90%. Objectively
   checkable, no judgement, and say which command you ran.
 - **advisory** — conventions, scope, nits, and anything you suspect but did not confirm.
 

@@ -119,6 +119,10 @@ const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
     'GITHUB_STEP_SUMMARY',
     'CLAUDE_CODE_OAUTH_TOKEN',
     'CLAUDE_TOKEN_SOURCE',
+    'GIT_CONFIG_GLOBAL',
+    'GIT_CONFIG_SYSTEM',
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_PARAMETERS',
     'DISPATCH_CLAUDE_TOKEN_FILE',
     'DISPATCH_CLONE_URL',
     'GH_TOKEN',
@@ -661,7 +665,16 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(existsSync(join(workDir(), '.github'))).toBe(true)
       })
 
-      it("clones with none of the maintainer's git settings", () => {
+      it('keeps a clone whose commit is recorded', () => {
+        counted()
+
+        const result = phase('toolchain')
+
+        expect(result.status, result.stderr).toBe(0)
+        expect(left('base')).toBe(`${'a1'.repeat(20)}\n`)
+      })
+
+      it("clones with neither the maintainer's nor the system's git settings file", () => {
         // A rewrite there would send the clone somewhere else.
         writeFileSync(
           join(home, '.gitconfig'),

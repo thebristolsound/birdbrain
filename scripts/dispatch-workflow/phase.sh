@@ -369,7 +369,8 @@ case "$phase" in
 
     # As dispatch.yml does, the cycle works in a clone of the published default branch. A local
     # clone would carry this machine's unpublished branches, so it comes from GitHub, with no
-    # credential and none of the maintainer's git settings. It counts as made once its commit is
+    # credential and neither the maintainer's nor the system's git settings file. Settings given
+    # in the environment still apply. It counts as made once its commit is
     # recorded: a clone that was cut off already has .git.
     if [ ! -s "$run_dir/base" ] || [ ! -d "$work/.git" ]; then
       rm -rf "$work" "$run_dir/base"

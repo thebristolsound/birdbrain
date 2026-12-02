@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'child_process'
 import { createServer as createHttpServer, request } from 'http'
 import { connect, createServer, type AddressInfo, type Server } from 'net'
@@ -137,9 +137,19 @@ describe('scripts/dispatch-workflow/egress-proxy.mjs', () => {
       slow.close()
     })
 
-    it('refuses any other host without dialling it', async () => {
-      expect((await tunnel('192.168.1.1:443')).status).toBe(403)
-      expect(dialled).toEqual([])
+    it('refuses any other host without dialling it, and logs no text it was sent', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect((await tunnel('192.168.1.1:443')).status).toBe(403)
+        expect((await tunnel('a/secret=1:443')).status).toBe(403)
+        expect(dialled).toEqual([])
+        expect(logged.mock.calls.map(([line]) => line)).toEqual([
+          'refused: 192.168.1.1:443',
+          'refused: not a host and a port'
+        ])
+      } finally {
+        logged.mockRestore()
+      }
     })
 
     it('refuses a plain request', async () => {

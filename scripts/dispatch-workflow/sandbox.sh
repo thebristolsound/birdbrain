@@ -147,10 +147,9 @@ for dir in bin sbin lib lib64; do
   fi
 done
 
-# Exported functions are not variables, and bash would take one ahead of a program.
-while IFS= read -r name; do export -nf "${name?}"; done < <(declare -Fx | sed 's/.* //')
-# bash also hands on environment entries whose names are not variables, which the filter above
-# never sees, so the command starts from an empty environment that holds only what is left.
+# bash also hands on exported functions and environment entries whose names are not variables,
+# which the filter above never sees, so the command starts from an empty environment that holds
+# only the variables left.
 clean=()
 while IFS= read -r name; do clean+=("$name=${!name}"); done < <(compgen -e)
 

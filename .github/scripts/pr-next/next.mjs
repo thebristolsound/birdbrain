@@ -236,7 +236,8 @@ function readFacts(repo, n, ctx) {
       author,
       maintainer: ctx.maintainer,
       machine: ctx.machine,
-      sameRepo: !pr.isCrossRepository
+      sameRepo: !pr.isCrossRepository,
+      labels
     }),
     breakGlass: breakGlassAuthorized(
       labels,

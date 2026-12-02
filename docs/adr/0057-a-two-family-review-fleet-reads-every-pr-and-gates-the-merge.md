@@ -13,17 +13,15 @@ section's counts are checked.
 lines, and Codex publishes its inline comments and a fixed summary, so those lines did not arrive
 ([measurement and test](https://github.com/thebristolsound/birdbrain/pull/2326#issuecomment-7329810044)).
 
-**Amended 2026-12-02:** the fleet is switched off. In a Claude Code session on 2026-12-02 the
-maintainer judged it more review than the repository needs, after a measurement of the week
-starting 2026-11-26 found the fleet's Claude passes used about half of the Claude usage the
-maintainer's plan carried, roughly as much as every interactive session on the maintainer's
-machine. `REVIEW_FLEET_ENABLED` is `false`, so every fleet job stops before a paid step and
-`merge-gate` no longer requires `review/fleet` (decisions 5 and 6). The other `merge-gate` rules stand:
-a success `agent/pre-pass` at head on a PR the machine account opened, and the maintainer's
-sign-off at head on an evidence-affecting PR or a PR from another account that changes a
-credential path. Review on request through `review:requested`
-([ADR-0046](0046-scheduled-review-of-maintainer-prs.md)) is the remaining model review of
-maintainer PRs. Setting the variable back to anything but `false` restores the fleet unchanged.
+**Amended 2026-12-02:** the fleet reads a PR only on request, and on a cheaper model. In a
+Claude Code session on 2026-12-02 the maintainer judged a fleet run on every PR more review than
+the repository needs, after a measurement of the week starting 2026-11-26 found the fleet's
+Claude passes used about half of the Claude usage the maintainer's plan carried, roughly as much
+as every interactive session on the maintainer's machine. Decision 1 now covers a PR only while
+it carries the `review:fleet` label, and `merge-gate` requires `review/fleet` only on such a PR
+(decision 5); removing the label drops the requirement. `REVIEW_FLEET_MODEL` is
+`claude-sonnet-5-5` in place of decision 2's `claude-opus-5-5`. `REVIEW_FLEET_ENABLED` stays the
+off switch of decision 6. The other `merge-gate` rules stand.
 
 Amends [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), whose hourly schedule this
 replaces, and [ADR-0041](0041-merges-are-requested-by-label.md), whose merge rule gains a

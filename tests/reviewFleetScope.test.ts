@@ -382,7 +382,7 @@ describe('the status the fleet posts once the base changes', () => {
           {
             state: 'open',
             draft: false,
-            labels: [],
+            labels: [{ name: 'review:fleet' }],
             user: { login: MAINTAINER },
             head: { sha: SHA, repo: { full_name: REPO } },
             base: { ref: base }

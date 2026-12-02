@@ -105,9 +105,10 @@ Scheduled Dispatch runs every hour with two slots, under the spend cap; Doc cura
 A weekly T3 Code task on the maintainer's machine runs the `curate-friction` skill, which opens at
 most one pull request of wording and hook fixes and never merges
 ([ADR-0062](docs/adr/0062-a-weekly-task-drafts-the-friction-fixes.md)).
-The review fleet runs four Claude passes and a Codex review on every non-draft PR the maintainer
-or the machine account opens, on each push, has each model family check the other's findings,
-and posts the `review/fleet` status that `merge-gate` requires
+The review fleet runs four Claude passes and a Codex review on a non-draft PR the maintainer or
+the machine account opens, on each push while the PR carries the `review:fleet` label, has each
+model family check the other's findings, and posts the `review/fleet` status that `merge-gate`
+then requires
 ([ADR-0057](docs/adr/0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)). Its
 limits are the `REVIEW_FLEET_*` repository variables. PR review now runs only when the
 maintainer applies `review:requested` (ADR-0046). A weekly Repo health run measures the codebase

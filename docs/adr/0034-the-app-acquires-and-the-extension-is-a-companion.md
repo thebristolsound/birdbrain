@@ -41,6 +41,8 @@ later launch in it uses port mode too, and returning to the pipe means ending th
 mode is allowed with a Persona once a Persona can be used in a launched browser. A Capture taken
 in port mode stays a `launched` Capture, witnessed by the Operator, and its signed Manifest Entry
 states the browser connection; a verifier release learns that field before any build writes it.
+The field is `browserConnection`, with the values `pipe` and `port`, and every `launched`
+Capture written once port mode ships states it, `pipe` included.
 The warning says that a program under any user account on the machine could take over the
 browser and read its cookies, including any account the Operator signs in to.
 

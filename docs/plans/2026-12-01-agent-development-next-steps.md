@@ -1,16 +1,16 @@
 # Improve the agent development pipeline
 
-**Status:** active. The maintainer approved the scope and count limits on 2026-12-01, then
-paused implementation for council judgment. Council round 1 requires revisions. No
-implementation has started.
+**Status:** active. The maintainer approved the scope and count limits on 2026-12-01. Three
+council rounds are complete; all members support implementation subject to the runtime
+prerequisites below. No implementation has started.
 
 ## Scope and authorization
 
 The seven authorized outcomes are pipeline measurements, fleet repairs, queue proposals,
 review scoring, implementer replays, screenshot automation, and triage briefs. The maintainer
 approved the complete plan and its count limits, satisfying the size gate in
-[ADR-0016](../adr/0016-convention-shaped-plans-proceed-without-approval.md). The council pause
-remains in force. This revision changes mechanisms without adding outcomes.
+[ADR-0016](../adr/0016-convention-shaped-plans-proceed-without-approval.md). The requested council
+judgment is complete. These revisions change mechanisms without adding outcomes.
 
 No new dependency, schema migration, or app behavior change is proposed. Keep process work out
 of Dispatch under [ADR-0028](../adr/0028-dispatch-works-a-hand-picked-queue.md). Matt still
@@ -120,11 +120,14 @@ compatibility, and proof that descriptive pipeline values cannot trigger health 
   or Matt's authorized break-glass override. Test those outcomes, not an automatic reset.
 - [ ] Store the head's verification attempts in a versioned machine-authored ledger comment,
   separate from generation comments, with append-only start entries and run identities. Read
-  the complete generation and ledger history before claiming work. Only an initial head with
-  no prior review evidence may initialize zero. A missing, malformed, inconsistent, or
+  the complete generation, ledger, and head commit-status history before claiming work.
+  Deleted comments must not make a previously reviewed head appear new. Only an initial head
+  with no prior review evidence may initialize zero. A missing, malformed, inconsistent, or
   unreadable existing ledger is unknown allocation and fails closed, never a fresh zero.
   Create, persist, and read back a start before launching paid work; test failed writes,
   deleted ledgers, duplicate requests, and interrupted runs. Artifacts are not the ledger.
+  Unknown allocation uses the exhausted-head recovery: a substantive new commit or Matt's
+  break-glass decision with a recorded explanation, never silent reinitialization.
 - [ ] Reproduce the line-count mismatch with the historical commits if available. Use the
   same scope and diff policy for counts and model input. If not reproduced, say so and retain
   a known-answer stack/diff fixture instead of claiming a repair.
@@ -171,6 +174,11 @@ compatibility, and proof that descriptive pipeline values cannot trigger health 
   check before a replacement gate verdict arrives. The pull request must remain open and the
   edit must start no paid work. Reinvoking the gate alone does not prove this. If the merge
   path cannot enforce that result, block same-head recovery and retain the explicit fallback.
+  Disabling recovery alone does not close this race: a source edit starts no current merge
+  workflow, so an already green status may remain usable by armed auto-merge. If the test fails,
+  document that limitation in gate guidance and do not claim continuous source freshness for
+  auto-merge. Fixing that remaining gap requires an explicit follow-up decision; no new trigger
+  or automatic disarming mechanism is silently added here.
 - [ ] Keep privileged merge-entry scripts on the trusted default branch and pass pull request
   text as data through environment variables or files. No source body becomes shell code.
 - [ ] Record the stacked-child description update in authoring guidance. Test base changes,
@@ -331,6 +339,8 @@ The first round returned revise from GPT and Opus. The third delegate returned n
 Accepted findings: end-to-end review generations; no paid edit loops or outside-reporter spend
 triggers; persistent caps; candidate and capture isolation; upload validation; reuse of existing
 outcome records; descriptive metrics without false budgets; and producers before consumers.
+All three members subsequently supported implementation. The final handoff includes the two
+wording corrections about armed auto-merge limitations and recovery from unknown allocations.
 
 Choose manual re-review over automatic description reviews, retaining description-only recovery.
 Keep recursive source loading unless a measured amendment is justified. Retain the approved
@@ -340,11 +350,11 @@ and verified separately. These choices reduce mechanisms without adding outcomes
 ## Handoff
 
 - Shipped: this revised plan. No application, workflow, or script implementation has started.
-- In flight: fresh council judgment; the implementation pause remains in force.
-- Next command: `mise exec -- bash .claude/hooks/vale-prose.sh --base origin/main`, then commit
-  the revision and request fresh read-only judgments from the same council members.
-- Next implementation step after council: inspect `tests/reviewFleet.test.ts` and
+- In flight: implementation remains authorized and has not started; council judgment is complete.
+- Next command: `mise exec -- pnpm test tests/reviewFleet.test.ts tests/reviewFleetScope.test.ts`.
+- Next implementation step: inspect `tests/reviewFleet.test.ts` and
   `tests/reviewFleetScope.test.ts`, select the baseline command, and reproduce reported failures.
 - Open prerequisites: same-head Codex generation support, safe armed auto-merge behavior, and
-  tested planner, replay, and capture isolation in the selected harness. No model schedule or
-  external publication starts during council judgment.
+  tested planner, replay, and capture isolation in the selected harness. These prerequisites
+  block their mechanisms, not the independent no-model slices. No model schedule or external
+  publication has started.

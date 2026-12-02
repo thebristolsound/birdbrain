@@ -18,12 +18,15 @@
     },
     {
       "family": "JetBrains Mono Variable",
-      "src": "docs/design-handoff/2026-09-14-design-project-export/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts/jetbrains-mono-latin-wght-normal.woff2",
+      "src": ".design-sync/fonts/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2",
       "weight": "100 800",
       "style": "normal"
     }
   ],
-  "fontLicense": "extension/src/fonts/OFL.txt",
+  "fontLicenses": {
+    "OFL.txt": "extension/src/fonts/OFL.txt",
+    "JetBrains-Mono-OFL.txt": ".design-sync/fonts/jetbrains-mono/files/OFL.txt"
+  },
   "assets": {
     "Logos": {
       "tile": "l",

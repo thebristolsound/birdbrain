@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 // Entry point for the repository health report: a handful of repository-level
-// numbers (suppressions, unused code, deferred dependency decisions, plans with no
-// status, broken links, skipped tests, coverage and red runs on main, branches
+// numbers (suppressions, unused code, deferred dependency decisions, broken
+// links, skipped tests, coverage and red runs on main, branches
 // left behind), each with a budget.
 //
 // Why this exists: the Health workflow watches the scheduled automation, and
-// nothing watched the codebase. `pnpm knip` ran nowhere, 74 of 124 plans had no
-// documented status, and all three audit exceptions shared one expiry date with
-// nobody counting down. Decision: docs/adr/0058. Plan:
-// docs/plans/2026-11-20-repo-health-report.md.
+// nothing watched the codebase. `pnpm knip` ran nowhere, and nobody tracked
+// the expiry dates of audit exceptions. Decision: docs/adr/0058.
 //
 // The report is advisory. A signal outside its budget is something to look at, not
 // a failed build, so a finding never changes the exit status. A signal that could

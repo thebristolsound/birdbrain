@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   DOCS_SIGNALS,
-  PLAN_STATUSES,
   brokenLinks,
   linkTargets,
-  planStatus,
   resolveLink
   // @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
 } from '../../scripts/repo-health/lib/docs.mjs'
@@ -48,49 +46,6 @@ describe('agent instruction drift', () => {
       expect(() => measure('agent-instruction-drift', ctx)).toThrow(Unmeasured)
       expect(() => measure('agent-instruction-drift', ctx)).toThrow(reason)
     }
-  })
-})
-
-describe('planStatus', () => {
-  it('reads the first word of the status line, whatever its case or what follows', () => {
-    expect(planStatus('# Plan\n\n**Status:** active\n')).toBe('active')
-    expect(planStatus('# Plan\n**Status:** Active - waiting on review\n')).toBe('active')
-    expect(planStatus('# Plan\n**Status:** done, merged as #12\n')).toBe('done')
-    expect(planStatus('# Plan\n**Status:** parked.\n')).toBe('parked')
-    expect(planStatus('# Plan\n**Status:** Approved\n')).toBe('approved')
-  })
-
-  it('returns null without the line, and an empty word for an empty or odd one', () => {
-    expect(planStatus('# Plan\n\nStatus: active\n')).toBeNull()
-    expect(planStatus('# Plan\n**Status endpoint**: /status\n')).toBeNull()
-    expect(planStatus('# Plan\n**Status:**\n\nactive work below\n')).toBe('')
-    expect(planStatus('# Plan\n**Status:** 2026-10-04 merged\n')).toBe('')
-  })
-
-  it('accepts the four values docs/README.md documents', () => {
-    expect(PLAN_STATUSES).toEqual(['active', 'done', 'parked', 'abandoned'])
-  })
-})
-
-describe('plans without a documented status', () => {
-  it('counts plans with no status line or a value outside the documented four', () => {
-    const ctx = ctxOf({
-      'docs/plans/2026-01-01-a.md': '# A\n**Status:** active\n',
-      'docs/plans/2026-01-02-b.md': '# B\n**Status:** Approved\n',
-      'docs/plans/2026-01-03-c.md': '# C\n\nNo status here.\n',
-      'docs/plans/2026-01-04-d.md': '# D\n**Status:** Parked 2026-02-01\n',
-      'docs/plans/2026-01-05-e.md': '# E\n**Status:** abandoned\n',
-      'docs/plans/2026-01-06-f.md': '# F\n**Status:**\n',
-      'docs/plans/assets/notes.md': '# Not a plan\n',
-      'docs/specs/2026-01-01-x-design.md': '# Spec\n'
-    })
-    expect(measure('plans-without-status', ctx)).toEqual({ value: 3, note: 'of 6 plan(s)' })
-  })
-
-  it('is not measured when it finds no plans, so a moved folder cannot read as zero', () => {
-    const ctx = ctxOf({ 'docs/README.md': '# Docs\n' })
-    expect(() => measure('plans-without-status', ctx)).toThrow(Unmeasured)
-    expect(() => measure('plans-without-status', ctx)).toThrow('no plans were found')
   })
 })
 

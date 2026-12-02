@@ -378,15 +378,23 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   and optional `cost: {kind: 'reported' | 'estimated', usd: number}`. Duplicate identities,
   absent provenance, and invalid amounts fail. Cohort cost stays unknown when reported costs
   are incomplete. It neither reads private transcripts nor publishes a ledger.
-- In flight: commit the reporting slice, then implement bounded planning inputs and task
-  isolation. A basic bubblewrap process probe passed; that is not a file or network canary.
+- Shipped locally: bounded queue and triage collection with direct label and dependency reads,
+  open agent-branch claim exclusion, cited report validation, stale-input rejection, and
+  persistent allocation records. Seven tests passed, including real bubblewrap probes that
+  deny host file reads, writes to inputs, inherited credentials, symlink escape, and host
+  loopback access. The worker uses installed Node 24 rather than the Electron test executable.
+  TypeScript and ESLint passed. The command sandbox is available for capture and replay;
+  it does not constrain the model's other tools.
+- In flight: the no-write planning snapshot, then screenshot artifact controls and adapters.
+  Model planning is blocked because the selected T3 harness has no verified confined tool
+  router. The skill reports this prerequisite instead of starting an unrestricted session.
   Same-head
   finder re-review and its separate persistent ledger remain unimplemented and inactive.
   No live cancellation or historical line-count mismatch has been reproduced; the recovery
   regression covers the saved interrupted state, not the original platform cancellation.
-- Next command: `git status --short`, then implement and run task-runner file/network canaries.
-- Next implementation step: collect a read-only queue/triage snapshot and constrain the model
-  to snapshot inputs. Keep unresolved fleet and model-runtime prerequisites explicit.
+- Next command: `git status --short`, then implement screenshot snapshot and artifact controls.
+- Next implementation step: build and capture inside the tested command sandbox. Keep the
+  unresolved model-runtime prerequisite explicit; it also applies to replay implementation.
 - Open prerequisites: same-head Codex generation support, safe armed auto-merge behavior, and
   tested planner, replay, and capture isolation in the selected harness. These prerequisites
   block their mechanisms, not the independent no-model slices. No model schedule or external

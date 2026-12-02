@@ -39,6 +39,31 @@ A reduction that requires more intervention is not success. Record unavailable h
 usage as unknown, and identify any provisional limits as maintainer-selected allocations.
 Calibrate those allocations in a separately authorized supervised rollout.
 
+### Approved local tasks, 2026-12-01
+
+The maintainer approved the seven outcomes and count limits in
+[the pipeline plan](../plans/2026-12-01-agent-development-next-steps.md), then authorized
+implementation after three council rounds. This is an explicit count-limit exception, like
+ADR-0062. It introduces no monetary ceiling or new paid credential.
+
+The weekly planning allocation is one session, at most five queue proposals and three triage
+briefs, with no subagents or fix round. The weekly replay controller skips unchanged
+configurations. A changed configuration may attempt each of three pinned smoke cases once,
+with no fix round or nested agents. A new configuration does not replenish an exhausted case.
+Both tasks save available usage and maintainer interventions locally. After eight eligible
+runs, retain a task only if Matt used its output and maintenance did not exceed the work saved.
+
+Activation requires two no-model pipeline baselines and a harness that confines every model
+tool to the approved inputs. Command isolation does not establish model-tool isolation.
+`scripts/agent-pipeline/runs.mjs` persists allocations before work and retains unfinished locks.
+The collector reads GitHub but applies no labels and publishes nothing. Its report validator
+rechecks the live snapshot and enforces the five/three maxima.
+
+The current T3 harness has no verified route for confining all planner tools to a snapshot.
+Model planning and its schedule remain inactive until that prerequisite passes. The no-write
+collector and command-sandbox probes can run independently. Matt inspects held allocations
+before releasing their lock; scheduled work never deletes them to obtain another attempt.
+
 ## Consequences
 
 Scheduled implementation and documentation curation remain unavailable during the pause;

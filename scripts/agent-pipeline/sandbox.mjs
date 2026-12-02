@@ -3,8 +3,8 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 // Authentication stays in the controller. Workers receive only explicit mounts and environment.
-export function sandbox({ work, input, output, command, args = [], timeout = 60_000 }) {
-  for (const dir of [work, input, output].filter(Boolean)) {
+export function sandbox({ work, input, output, modules, command, args = [], timeout = 60_000 }) {
+  for (const dir of [work, input, output, modules].filter(Boolean)) {
     if (!lstatSync(dir).isDirectory() || realpathSync(dir) !== resolve(dir)) {
       throw new Error(`sandbox mount must be a real directory: ${dir}`)
     }
@@ -55,6 +55,7 @@ export function sandbox({ work, input, output, command, args = [], timeout = 60_
   if (work) mounts.push('--bind', resolve(work), '/work')
   if (input) mounts.push('--ro-bind', resolve(input), '/input')
   if (output) mounts.push('--bind', resolve(output), '/output')
+  if (modules) mounts.push('--ro-bind', resolve(modules), '/modules')
   const result = spawnSync(
     'bwrap',
     [

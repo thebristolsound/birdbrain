@@ -208,6 +208,21 @@ handing its body to the dispatcher. A change with no visual effect carries none.
 
    A fix round that changes a screen again takes a new after shot at the new head and runs
    step 3 for it; the before shot stays.
+
+   The local app adapter can produce dashboard, capture, and settings pairs:
+   `node scripts/agent-pipeline/screenshots.mjs <full-base-sha> <full-head-sha> <new-output-dir>`.
+   It exports both commits, builds and captures serially in bubblewrap, and records invented
+   fixture inputs in `manifest.json`. Dependencies must already match both lockfiles. It
+   requires Linux, Node 24, bubblewrap, and Xvfb. A failed capture leaves no valid manifest.
+
+   Before attaching generated files, call `stageArtifacts` from that module with the live
+   base/head identity and the installed `node_modules` directory. It accepts only the expected
+   regular PNGs, decodes them under isolation, and returns paths in a fresh trusted directory.
+   Recheck both commits before posting and before editing the description. Read the latest
+   description and replace only its screenshot rows, preserving concurrent author edits.
+   The adapter does not publish or provide an atomic GitHub description update. Stop if the
+   description changes during the upload; retain the attachment comment and reconcile manually.
+   Extension, docs, and unsupported app screens retain the manual capture and draft fallback.
 4. **When capture or upload is blocked.** Report the attempted command, its error and the
    missing screen. A capture blocker stops the PR-opening handoff; an upload blocker leaves
    the existing PR in draft. Resolve the blocker and supply the pair before marking the work

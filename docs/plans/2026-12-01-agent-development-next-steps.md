@@ -385,7 +385,15 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   loopback access. The worker uses installed Node 24 rather than the Electron test executable.
   TypeScript and ESLint passed. The command sandbox is available for capture and replay;
   it does not constrain the model's other tools.
-- In flight: the no-write planning snapshot, then screenshot artifact controls and adapters.
+- Shipped locally: the app screenshot adapter exported and built two actual commits, then
+  captured dashboard, an invented capture with an image, and settings under bubblewrap/Xvfb.
+  Three pairs in `.preflight/screenshot-smoke-3/` passed isolated PNG decoding. The snapshot
+  contains no Git history. Artifact staging rejects stale bases and heads, unknown screens,
+  unexpected files, symlinks, and malformed images. Nine task/control/artifact tests passed;
+  TypeScript passed. Disabling GLX inside Xvfb avoids a reproduced graphics-library crash;
+  no host graphics setting changed. Publishing remains the existing separate procedure.
+- In flight: extension and docs adapters, then replay controls. The no-write planning snapshot
+  stopped on a GitHub TLS timeout and produced no partial report.
   Model planning is blocked because the selected T3 harness has no verified confined tool
   router. The skill reports this prerequisite instead of starting an unrestricted session.
   Same-head

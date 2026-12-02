@@ -25,7 +25,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { STACKED_REVIEW, breakGlassAuthorized, lastLabeler } from '../merge/gate.mjs'
+import { FLEET_LABEL, STACKED_REVIEW, breakGlassAuthorized, lastLabeler } from '../merge/gate.mjs'
 import { validOutput } from './output.mjs'
 
 export const CODEX = 'chatgpt-codex-connector[bot]'
@@ -75,10 +75,13 @@ export function redact(text) {
 }
 
 // Who the fleet reads. A fork's head never runs next to the paid credentials, and Dependabot's
-// events carry none.
+// events carry none. A PR is read only while it carries the request label.
 export function eligible(pr, { maintainer, machine, repo }) {
   if (pr.state !== 'open') return { ok: false, why: 'closed' }
   if (pr.draft) return { ok: false, why: 'draft' }
+  if (!(pr.labels ?? []).some((l) => l.name === FLEET_LABEL)) {
+    return { ok: false, why: `no ${FLEET_LABEL} label` }
+  }
   if ((pr.head?.repo?.full_name ?? '') !== repo) return { ok: false, why: 'fork' }
   const author = pr.user?.login
   if (author !== maintainer && author !== machine) return { ok: false, why: `opened by ${author}` }

@@ -3,9 +3,8 @@ name: Stale agent issues
 # Warns, then closes, issues the machine account (birdbrain-agent) filed that nobody has touched.
 # Decision record: docs/adr/0028 rule 4, as amended by docs/adr/0053. An issue untouched for 7
 # days gets the `stale` label and a warning; one still untouched at the next weekly run closes as
-# "not planned". An issue carrying `queued`, `agent-wip`, `evidence-affecting`, `security`,
-# `court-admissibility`, `blocker`, `severity:blocking`, `ready-for-human` or `needs-triage` is
-# exempt. The logic and its exempt list live in .github/scripts/stale/run.sh.
+# "not planned". An issue carrying `queued`, `agent-wip`, `security`, `court-admissibility`,
+# `blocker`, `severity:blocking`, `ready-for-human` or `needs-triage` is exempt. The logic and its exempt list live in .github/scripts/stale/run.sh.
 
 on:
   schedule:

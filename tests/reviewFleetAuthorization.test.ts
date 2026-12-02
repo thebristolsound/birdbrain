@@ -18,7 +18,7 @@ function readers(stamps: unknown[], enabled = 'true', olderEvents = 0) {
       `#!/usr/bin/env node
 const a = process.argv.slice(2)
 const sha = '${sha}'
-const labels = [{ name: 'break-glass' }]
+const labels = [{ name: 'break-glass' }, { name: 'review:fleet' }]
 const statuses = JSON.parse(process.env.STAMPS)
 const pr = { state: 'open', draft: false, head: { sha, repo: { full_name: '${repo}' } },
   labels, user: { login: 'thebristolsound' }, body: '' }

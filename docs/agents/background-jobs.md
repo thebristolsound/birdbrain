@@ -21,12 +21,11 @@ CLAUDE.md or other repos.
 
 ## Labels
 
-**Label it, or the gates cannot see it.** `agent-authored` always, `agent-pr` as well only if
-the PR takes a dispatch slot, `evidence-affecting` when the gate fired at the **blocking** tier
-(the path list is tiered since ADR-0014; an advisory-tier hit is not a label).
+**Label it, or the gates cannot see it.** `agent-authored` always, and `agent-pr` as well only
+if the PR takes a dispatch slot. `evidence-affecting` is no longer applied (ADR-0064).
 `pre-pass-gate.yml` and `ci.yml`'s draft exemption both key on those labels, so an unlabelled
 agent PR reports `agent/pre-pass success — "Not an agent PR"` and no reviewer is ever waiting
-on it. Wave 1 batch 1 shipped five such PRs, four evidence-affecting, and a hand-run pre-pass
+on it. Wave 1 batch 1 shipped five such PRs, four of them on the evidence path, and a hand-run pre-pass
 found twelve blocking defects behind the green badges. `gh pr create --label` is not atomic,
 so verify with `gh api repos/{owner}/{repo}/issues/<n>/labels` rather than asserting it.
 
@@ -53,10 +52,11 @@ the body in the same round with no new code pass.
 ## Gates
 
 The gates in `docs/adr/0005-unattended-agents-on-the-evidence-path.md` still apply, as amended by
-`docs/adr/0014-tier-the-evidence-backstop-and-widen-the-dispatch-slot.md`: WIP of one agent PR
-(ADR-0028) with every branch cut from `main` and never from another cycle's branch,
-`evidence-affecting` PRs never auto-merge and always get human review, non-evidence agent PRs may
-merge on all required checks green plus an `agent/pre-pass` success verdict, and the give-up path
+`docs/adr/0014-tier-the-evidence-backstop-and-widen-the-dispatch-slot.md` and
+`docs/adr/0064-the-evidence-label-gates-nothing.md`: WIP of one agent PR
+(ADR-0028) with every branch cut from `main` and never from another cycle's branch, agent PRs
+merge on all required checks green plus an `agent/pre-pass` success verdict, evidence path
+included, a blocking-tier change carries a known-answer test or a written justification, and the give-up path
 (comment findings on the issue, relabel `needs-info`/`ready-for-human`, vacate the slot) whenever
 the issue fails the ready-for-agent bar at intake or mid-work.
 

@@ -16,7 +16,7 @@ export const BODY_CAP = 7000
 export const QUESTIONS = {
   route: choice('Which triage label fits this issue?', {
     'ready-for-agent':
-      'Fully specified: acceptance criteria a reader could verify, a named way to prove the change works, the files or modules where work starts, and an explicit evidence-affecting call. An unattended coding agent could complete it.',
+      'Fully specified: acceptance criteria a reader could verify, a named way to prove the change works, and the files or modules where work starts. An unattended coding agent could complete it.',
     'ready-for-human':
       'Needs judgement, design, product decisions, credentials, external accounts, or discovery an unattended agent cannot do.',
     'needs-info': 'Cannot be worked until the reporter supplies missing facts.'

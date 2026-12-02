@@ -15,7 +15,8 @@ Source: the [live-store encryption design](2026-10-11-live-store-encryption-desi
 Birdbrain keeps every Case in plain files: one database and a folder of Captures. A copy of that
 data folder, taken from a cloud drive, a network share or an unlocked disk, can be read by anyone.
 Birdbrain will encrypt both. The operating system's credential store holds the key and opens the
-app without a prompt. A recovery code the Operator keeps is the only other way in.
+app without a prompt. A recovery code the Operator keeps always opens it too. On Linux with no
+credential store, a passphrase typed at every launch takes the credential store's place.
 
 The screens carry two risks: an Operator who loses both the credential store and the code loses the
 live store, and one who thinks encryption covers more than it does takes a risk they did not choose.
@@ -38,8 +39,8 @@ live store, and one who thinks encryption covers more than it does takes a risk 
 ## Ruled
 
 1. New installations start encrypted. They have no off switch.
-2. Birdbrain shows a recovery code once, as groups of characters. The Operator types it back before
-   encryption starts. Birdbrain never stores it.
+2. Birdbrain shows a recovery code once. The Operator types it back before encryption starts.
+   Birdbrain never stores it.
 3. On Linux with no credential store, Birdbrain asks for a passphrase at every launch. The recovery
    code still applies. Leaving the data unencrypted is not offered.
 4. An existing installation gets a prompt at launch. The Operator can defer it a fixed number of
@@ -49,10 +50,11 @@ live store, and one who thinks encryption covers more than it does takes a risk 
    store, and that exports remain the backup Birdbrain recommends.
 7. Evidence Packages, Case Archives and every other export leave decrypted.
 8. Sync refuses a member whose installation does not report encryption. The Members screen says
-   which member is blocked and why. The report is self-declared, so no text may say that a member's
-   copy is encrypted.
+   which member is blocked. The report is self-declared, so no text may say that a member's copy is
+   encrypted.
 9. The restore dialog accepts both a plain and an encrypted database file.
-10. A sealed file that fails its check is an integrity failure and is never skipped silently.
+10. A sealed file that fails its check is an integrity failure and is never skipped silently. The
+    one exception is a resumed conversion, which reads such a file as plaintext.
 
 Approved in the design, and not in the ADR:
 
@@ -61,6 +63,7 @@ Approved in the design, and not in the ADR:
 12. When the credential store cannot give the key, as after an operating system reinstall, the app
     asks for the recovery code.
 13. A database backup can be restored only with the key or the recovery code.
+14. The recovery code is shown as groups of characters.
 
 ## Proposed, not ruled
 
@@ -142,7 +145,8 @@ a passphrase, or turn encryption off. Draw none of them.
    window before the database opens. Do the two share one window design? When the database cannot be
    read, how does the Operator learn whether it is damaged or the key is missing?
 7. The proposal reads settings before this window opens, so it could follow the saved theme. The
-   recovery window cannot. Should both follow the operating system's setting?
+   recovery window could too, since settings come after the database today only by call order.
+   Should both follow the saved theme, or the operating system's setting?
 8. How does the Members strip name a blocked member without reading as an accusation?
 
 ## Out of scope

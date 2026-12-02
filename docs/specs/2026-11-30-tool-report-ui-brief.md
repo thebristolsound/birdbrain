@@ -48,8 +48,10 @@ or that the tool wrote the file. Do not call a record a lead, hit, match, result
     earlier one exists.
 11. Only the installation that authored an Exhibit can anchor a reading. On another member's Exhibit
     with no reading the tab shows an unanchored preview and offers no **Read as tool report**.
-12. The tab says that the fitting Source Class is "commercial or aggregator report" and points to
-    the existing control. Birdbrain does not set it.
+12. The tab says that the fitting Source Class is "commercial or aggregator report". Birdbrain does
+    not set it. The adapter design points to the Source Class control, but the released app has
+    none: only development builds handle `investigation:setSourceClass` (`ipcHandlers.ts`), and no
+    screen calls it. Draw no link to a control.
 13. Every field is plain text. No address in the list is a link.
 
 ## Surfaces and states
@@ -83,8 +85,8 @@ fails its check, which is neither an empty list nor an unknown file.
 | Could not be checked | "File committed; automatic report reading could not be checked" |
 | Over the size limit | "File committed; too large for automatic report reading" |
 
-The two quoted notices are ruled wording. In every row but the second, the file stays committed and
-the notice must not read as a failed commit.
+The two quoted notices are ruled wording. In every row the file stays committed. Every row but the
+second shows a notice, and the notice must not read as a failed commit.
 
 ## Questions for the designer
 

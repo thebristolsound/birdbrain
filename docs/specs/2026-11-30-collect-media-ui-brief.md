@@ -3,12 +3,12 @@
 Date: 2026-11-30
 Audience: the designer working in the "Birdbrain UI" design project. Engineering contact: the
 maintainer.
-Status: not approved. The design is a draft, its fourteen review answers are unread and open to a
-veto, and its pull request is a draft. First the maintainer reads those answers and approves the
-design. Frames drawn before that can change.
-Source: [#2309](https://github.com/thebristolsound/birdbrain/issues/2309), draft pull request
-[#2312](https://github.com/thebristolsound/birdbrain/pull/2312), and the [capture media design at
-`4afeaec9`][design]. The design is not on `main`. Code was read at `4fb2a2ef1`.
+Status: not approved. The design merged on 2026-12-01 with its status still Draft, and its
+fourteen review answers are unread and open to a veto. First the maintainer reads those answers and
+approves the design. Frames drawn before that can change.
+Source: [#2309](https://github.com/thebristolsound/birdbrain/issues/2309), pull request
+[#2312](https://github.com/thebristolsound/birdbrain/pull/2312), and the
+[capture media design][design]. Code was read at `4fb2a2ef1`.
 
 ## The problem
 
@@ -132,4 +132,4 @@ tab, and Part 1.
 Frames for each state in dark and light with invented data (Persona "Harbor Desk", Case "Ferry
 Line", site `ferrylog.example`), and wording for the picker's lines and every refusal.
 
-[design]: https://github.com/thebristolsound/birdbrain/blob/4afeaec95302170ee916e1bce7866ff8dee07610/docs/specs/2026-11-30-capture-media-design.md
+[design]: 2026-11-30-capture-media-design.md

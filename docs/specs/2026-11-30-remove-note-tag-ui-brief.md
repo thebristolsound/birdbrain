@@ -17,7 +17,8 @@ An Operator tags a Note from selected text. Nothing in the app removes that tag 
 
 - **Note header** (`NoteWorkspaceDetail.tsx`): title, age, the linked Capture's chip, two icon
   buttons. It shows no tags. #859 adds them there, and not in the list rows, as ruled on 2026-11-27.
-- **Capture tags** (`TagEditorPopover.tsx`): **Add** opens a popover that lists the applied tags as
+- **Capture tags** (`CaptureDetailsPanel.tsx`, `TagEditorPopover.tsx`): **Add** in the details panel
+  opens a popover that lists the applied tags as
   badges with a small cross, then the tags to add. Clicking a badge removes it, with no
   confirmation.
 - Tagging a Note also tags its Capture when it has one, as ruled. The toast then says

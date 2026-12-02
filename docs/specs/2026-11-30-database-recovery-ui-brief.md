@@ -26,10 +26,12 @@ Two moments can cost an Operator every Case:
 - Settings has **Backup Database**, **Restore Database** ("Restore from File") and
   **Pre-Migration Snapshots**, a list of up to three automatic copies taken before upgrades
   (`DbUtilities.tsx`). Each snapshot row shows its schema versions, age, size, and file name.
-- Both restores ask first. The snapshot confirmation is 129 words, and it says Birdbrain keeps no
+- Both restores ask first. The snapshot confirmation is 134 words, and it says Birdbrain keeps no
   copy of the current database. The
   [copy cut plan](../plans/2026-11-16-ui-copy-cut.md) lists it as the longest string in the app.
-- A refused file restore names the reason and ends "Nothing was changed."
+- A file restore refused for the file itself names the reason and ends "Nothing was changed." A
+  restore refused because another program has the database open ends "then try the restore again"
+  (`ipcHandlers.ts`).
 
 ## Part 1: startup recovery
 
@@ -62,8 +64,10 @@ Open choices. Only the second has a recommendation on record:
   whether the no-snapshot state is a dead end without one.
 
 Constraint: a native message box can hold text and buttons and cannot hold a list, so the list needs
-a small window of its own. Draw it to follow the operating system's light or dark setting, since the
-saved theme is not loaded yet. Assume no access to any Case data, name, or count.
+a small window of its own. Assume no access to any Case data, name, or count. The saved theme is
+read after the database today, but only by call order: settings do not read the database, and the
+encryption design moves them ahead of its own window. Following the operating system's light or dark
+setting is a proposal, not a constraint.
 
 ## Part 2: a copy before each restore
 
@@ -86,7 +90,8 @@ Surfaces to draw:
 - **The snapshot list**, now holding two kinds of copy: before an upgrade, and before a restore. The
   card's "Pre-Migration Snapshots" title no longer fits both.
 - **Results**: restored, naming the copy that was saved; refused because the copy could not be
-  saved; restore failed with the database intact; restore failed with the database unreadable.
+  saved; refused because another program has the database open; restore failed with the database
+  intact; restore failed with the database unreadable.
 - **Empty list**: no copies of either kind.
 
 ## Questions for the designer

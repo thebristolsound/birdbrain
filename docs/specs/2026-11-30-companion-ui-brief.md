@@ -25,8 +25,8 @@ possibly one pairing step.
   page status, one line of refusal text, and **Stop session** beside **Capture now**.
 - **Right-click menu**: "Capture Full Page" and "Capture Full Page (Scrolling)".
 - **Toast and capture card** on the page (`toast.ts`): "Capturing page...", then a card headed
-  "Captured to ‹Case›" with a facts line. Some refusals: "Capture stopped — nothing saved", "Page
-  navigated during capture — nothing saved".
+  "Captured to ‹Case›" with a facts line. Some refusals, sent from `background.ts`: "Capture stopped
+  — nothing saved", "Page navigated during capture — nothing saved".
 - **Options page** (`OptionsApp.tsx`), 520 pixels: Connection, an access token, Screenshots.
 - **Capture details**: an extension Capture has no method label.
 

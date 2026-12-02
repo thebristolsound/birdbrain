@@ -15,7 +15,7 @@ Keep every tool call under four minutes so your prompt cache stays warm. Run any
 (preflight, a mutation run, a slow test file) with `run_in_background` and a new log path:
 `bash -c 'echo $$ > "$1.pid"; <command> > "$1" 2>&1; echo $? > "$1.status"' -- "<log>"`
 Wait for it in repeated calls, with the tool timeout at 240000:
-`timeout 210 bash -c 'until [ -s "$1.status" ]; do kill -0 "$(cat "$1.pid")" || { sleep 2; [ -s "$1.status" ] || exit 3; }; sleep 5; done; cat "$1.status"' -- "<log>"`
+`timeout 210 bash -c 'until [ -s "$1.status" ]; do kill -0 "$(cat "$1.pid")" || { sleep 15; [ -s "$1.status" ] || kill -0 "$(cat "$1.pid")" || exit 3; }; sleep 5; done; cat "$1.status"' -- "<log>"`
 Exit 0 prints the command's own status, and anything but 0 there is a failed run. Exit 3 means
 the command died or never started: report it as failed. Exit 124 means it is still running:
 call again, and after an hour of 124 stop it and report it as hung.

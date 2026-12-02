@@ -35,7 +35,7 @@ dialog closes, and nothing lists them. A batch of 25 took long enough that the C
 | Held | Queued in an earlier run of the app, or brought back by a restore |
 | Running | One of seven phases: loading, scrolling, settling, artifacts, Transaction Record, PDF, storing |
 | Stored | The Capture exists. It can carry a warning |
-| Skipped | Refused by a rule: excluded, refused address, or its link source changed |
+| Skipped | Refused by a rule: an excluded address; a refused address; its Case is archived or not found; or its link source was refused, for one of seven reasons in `recapture.ts`, from a different address to a source that does not verify |
 | Failed | Timed out, could not render, could not store, its link source could not be checked, or the app closed |
 | Cancelled | The Operator cancelled it |
 

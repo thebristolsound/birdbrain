@@ -44,8 +44,9 @@ Draw each in dark and light.
 
 [Confirmed by the maintainer](https://github.com/thebristolsound/birdbrain/pull/2325#issuecomment-7319760995):
 this is an advisory, since the extension still connects and nothing has failed. In the
-[palette spec](2026-11-17-palette-contrast-overhaul-design.md) that is a hollow ring with neutral
-words, and no word in the bar.
+[palette spec](2026-11-17-palette-contrast-overhaul-design.md) that is a hollow ring, an icon or a
+bar in the warning mark color, with words in secondary text. The spec names a word in the bar only
+for the problem tier; whether an advisory shows one there is open.
 
 ## Questions for the designer
 

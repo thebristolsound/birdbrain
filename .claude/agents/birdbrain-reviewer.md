@@ -61,7 +61,7 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    you saw a result — and if the dispatcher sent you at a commit CI has already failed, report
    that as the finding and stop, rather than spending a full pass on a tree that is about to
    change. One check is not CI: `merge-gate` reads the pre-pass verdict and the maintainer's
-   sign-off (ADR-0041), so on an evidence-affecting PR it stays red until the maintainer signs
+   sign-off (ADR-0041), so on an evidence-affecting PR it stays red or pending until the maintainer signs
    off at head. A red `merge-gate` is never a CI finding; do not read its log to classify it.
 
    **Confirm the sha you were given is still head, twice.** You review a specific

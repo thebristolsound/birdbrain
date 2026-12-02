@@ -1,0 +1,20 @@
+name: Review signal
+
+# Tells merge-gate-status.yml that the maintainer submitted or dismissed a review. A
+# pull_request_review run on a fork or Dependabot PR holds a read-only token and cannot post the
+# `merge-gate` status, so this run only finishes, and the workflow_run it causes does the work from
+# the default branch. It holds no permission and reads nothing from the PR.
+
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: github.event.review.user.login == 'thebristolsound'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "the maintainer's review changed"

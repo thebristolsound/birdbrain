@@ -157,7 +157,8 @@ unaffected; only tests of shell semantics are. Do not change the tool shell to c
   follow-up candidate in your reply. "Would not work as written" alone is not
   a complete disposition. For changes to shared surfaces beyond the issue's scope, default to
   proposing the follow-up; apply in-PR only when the human reviewer asks.
-- After any applied change: separate commit, full verify loop, trailer check, push.
+- Commit each applied change separately, with the trailer check. When the round's last one is
+  committed, run the full verify loop once and push once.
 
 ## Evidence gate
 

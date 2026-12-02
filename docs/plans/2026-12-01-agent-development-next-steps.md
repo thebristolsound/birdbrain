@@ -423,8 +423,14 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   No live GitHub writes or paid runs occurred. The generation carrier, linked-source identity,
   exempt-edit validator, and separate verification ledger remain unimplemented; same-head
   finder recovery stays unavailable. The decision now records the armed auto-merge limitation.
-- In flight: the no-write planning dry run and full final verification. The first planning snapshot
-  stopped on a GitHub TLS timeout and produced no partial report.
+- Shipped locally: the no-write planning collection completed with 93 eligible queue inputs and
+  12 triage inputs in `.preflight/planning-snapshot-2.json` (638,094 bytes). These are inputs,
+  not ranked proposals or adopted briefs. The collector now uses unfiltered REST listing leads
+  before direct eligibility reads, bounds intermediate lists, and avoids loading blocked
+  conversations. Six tests passed; the new blocked-conversation regression failed before its
+  fix. A fresh run of the optimized collector stopped on a dependency-read TLS timeout and
+  saved no partial result. The earlier complete snapshot remains a dated input artifact.
+- In flight: archive isolation checks and full final verification.
   Model planning is blocked because the selected T3 harness has no verified confined tool
   router. The skill reports this prerequisite instead of starting an unrestricted session.
   Same-head

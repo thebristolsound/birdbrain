@@ -23,6 +23,35 @@ const fixture =
     throw new Error(`unexpected read: ${path}`)
   }
 describe('read-only queue planning', () => {
+  it('does not collect blocked work as model input', () => {
+    const base = fixture([{ state: 'open' }])
+    const read = (args: string[]) => {
+      if (args[0].endsWith('/issues/1')) return { ...issue(1), body: 'x'.repeat(1024 * 1024 + 1) }
+      if (args[0].includes('/comments?')) throw new Error('blocked comments fetched')
+      return base(args)
+    }
+    expect(collectPlanning(read).queue).toEqual([])
+  })
+  it('uses listing leads without fetching unrelated conversations', () => {
+    const base = fixture()
+    const read = (args: string[]) => {
+      if (args[0].includes('/issues?')) return [{ ...issue(1), labels: [] }]
+      if (args[0].includes('/issues/1')) throw new Error('unrelated conversation fetched')
+      return base(args)
+    }
+    expect(collectPlanning(read).queue).toEqual([])
+  })
+  it('refuses oversized conversations and ambiguous readiness', () => {
+    const base = fixture()
+    expect(() =>
+      collectPlanning((args: string[]) =>
+        args[0].includes('/comments?') ? [{ body: 'x'.repeat(1024 * 1024 + 1) }] : base(args)
+      )
+    ).toThrow('byte ceiling')
+    const mixed = collectPlanning(fixture([], ['ready-for-agent', 'needs-triage']))
+    expect(mixed.queue).toEqual([])
+    expect(mixed.triage).toHaveLength(1)
+  })
   it('collects live eligibility and validates bounded, cited reports', () => {
     const snapshot = collectPlanning(fixture())
     expect(snapshot.queue.map((row: { number: number }) => row.number)).toEqual([1])

@@ -9,13 +9,16 @@ const named = (labels) => labels.map((label) => label.name)
 
 export function collectPlanning(read, repo = REPO) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('invalid repository')
-  const pages = (endpoint) => {
+  const pages = (endpoint, ceiling = 32 * 1024 * 1024) => {
     const all = []
+    let bytes = 0
     for (let page = 1; page <= 20; page++) {
       const rows = read([
         `${endpoint}${endpoint.includes('?') ? '&' : '?'}per_page=100&page=${page}`
       ])
       if (!Array.isArray(rows)) throw new Error(`incomplete list: ${endpoint}`)
+      bytes += Buffer.byteLength(JSON.stringify(rows))
+      if (bytes > ceiling) throw new Error(`list exceeds its byte ceiling: ${endpoint}`)
       all.push(...rows)
       if (rows.length < 100) return all
     }
@@ -32,11 +35,33 @@ export function collectPlanning(read, repo = REPO) {
     triage: []
   }
   const seen = new Set()
+  let sourceBytes = 0
   for (const listed of issues) {
     if (!Number.isSafeInteger(listed.number) || listed.number < 1 || seen.has(listed.number)) {
       throw new Error('invalid or duplicate issue listing')
     }
     seen.add(listed.number)
+    // The unfiltered REST listing supplies leads. Final eligibility still uses direct reads.
+    if (
+      Array.isArray(listed.labels) &&
+      listed.labels.every((label) => label && typeof label.name === 'string')
+    ) {
+      const lead = named(listed.labels)
+      if (
+        lead.includes('process') ||
+        !lead.some((name) => ['ready-for-agent', 'needs-triage'].includes(name))
+      )
+        continue
+      if (
+        !lead.includes('needs-triage') &&
+        (lead.some((name) =>
+          ['queued', 'agent-wip', 'needs-info', 'ready-for-human', 'wontfix'].includes(name)
+        ) ||
+          listed.assignees?.length ||
+          claimed.has(listed.number))
+      )
+        continue
+    }
     const endpoint = `repos/${repo}/issues/${listed.number}`
     // Direct reads avoid the label-search index lag. Re-run before accepting a model report.
     const issue = read([endpoint])
@@ -51,33 +76,53 @@ export function collectPlanning(read, repo = REPO) {
       throw new Error(`incomplete issue: ${listed.number}`)
     }
     const names = named(labels)
-    if (issue.state !== 'open' || names.includes('process')) continue
+    if (
+      issue.state !== 'open' ||
+      names.includes('process') ||
+      !names.some((name) => ['ready-for-agent', 'needs-triage'].includes(name))
+    )
+      continue
+    let queueEligible =
+      names.includes('ready-for-agent') &&
+      !names.some((name) =>
+        [
+          'needs-triage',
+          'needs-info',
+          'ready-for-human',
+          'wontfix',
+          'queued',
+          'agent-wip'
+        ].includes(name)
+      ) &&
+      issue.assignees.length === 0 &&
+      !claimed.has(issue.number)
+    if (queueEligible) {
+      const dependencies = pages(`${endpoint}/dependencies/blocked_by`)
+      if (!dependencies.every((dep) => ['open', 'closed'].includes(dep.state))) {
+        throw new Error(`unknown dependency state: ${issue.number}`)
+      }
+      queueEligible = dependencies.every((dep) => dep.state === 'closed')
+    }
+    if (!queueEligible && !names.includes('needs-triage')) continue
     const source = {
       number: issue.number,
       title: issue.title,
       body: issue.body ?? '',
       url: `https://github.com/${repo}/issues/${issue.number}`,
       updatedAt: issue.updated_at,
-      comments: pages(`${endpoint}/comments`).map(({ id, body, user, updated_at }) => ({
-        id,
-        body,
-        author: user?.login,
-        updatedAt: updated_at
-      }))
+      comments: pages(`${endpoint}/comments`, 1024 * 1024).map(
+        ({ id, body, user, updated_at }) => ({
+          id,
+          body,
+          author: user?.login,
+          updatedAt: updated_at
+        })
+      )
     }
+    sourceBytes += Buffer.byteLength(JSON.stringify(source))
+    if (sourceBytes > 1024 * 1024) throw new Error('snapshot exceeds 1 MiB')
     if (names.includes('needs-triage')) snapshot.triage.push(source)
-    if (
-      !names.includes('ready-for-agent') ||
-      names.some((name) => ['queued', 'agent-wip'].includes(name)) ||
-      issue.assignees.length ||
-      claimed.has(issue.number)
-    )
-      continue
-    const dependencies = pages(`${endpoint}/dependencies/blocked_by`)
-    if (!dependencies.every((dep) => ['open', 'closed'].includes(dep.state))) {
-      throw new Error(`unknown dependency state: ${issue.number}`)
-    }
-    if (dependencies.every((dep) => dep.state === 'closed')) snapshot.queue.push(source)
+    if (queueEligible) snapshot.queue.push(source)
   }
   if (Buffer.byteLength(JSON.stringify(snapshot)) > 1024 * 1024)
     throw new Error('snapshot exceeds 1 MiB')

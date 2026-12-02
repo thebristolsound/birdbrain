@@ -87,7 +87,7 @@ export function sandbox({ work, input, output, modules, command, args = [], time
       command[0],
       ...args
     ],
-    { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024 }
+    { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 }
   )
   if (result.error) throw new Error(`isolated worker unavailable: ${result.error.message}`)
   if (result.status !== 0) {

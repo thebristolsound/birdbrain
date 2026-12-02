@@ -222,7 +222,10 @@ handing its body to the dispatcher. A change with no visual effect carries none.
    description and replace only its screenshot rows, preserving concurrent author edits.
    The adapter does not publish or provide an atomic GitHub description update. Stop if the
    description changes during the upload; retain the attachment comment and reconcile manually.
-   Extension, docs, and unsupported app screens retain the manual capture and draft fallback.
+   Append `extension` to the command for the real extension's disconnected popup and options
+   pages. That adapter also requires system Chromium. It builds both extension targets and
+   records a 480 by 700 viewport. Other extension states, docs, and unsupported app screens
+   retain the manual capture and draft fallback.
 4. **When capture or upload is blocked.** Report the attempted command, its error and the
    missing screen. A capture blocker stops the PR-opening handoff; an upload blocker leaves
    the existing PR in draft. Resolve the blocker and supply the pair before marking the work

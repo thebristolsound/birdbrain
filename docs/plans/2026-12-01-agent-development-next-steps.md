@@ -392,7 +392,11 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   unexpected files, symlinks, and malformed images. Nine task/control/artifact tests passed;
   TypeScript passed. Disabling GLX inside Xvfb avoids a reproduced graphics-library crash;
   no host graphics setting changed. Publishing remains the existing separate procedure.
-- In flight: extension and docs adapters, then replay controls. The no-write planning snapshot
+- Shipped locally: the extension adapter builds both targets, loads the real extension into
+  isolated system Chromium, and captures its disconnected popup and options page. Two actual
+  before/after pairs in `.preflight/extension-smoke-2/` passed isolated PNG decoding. Worker
+  deadlines now use SIGKILL; a regression checks that a descendant cannot write after timeout.
+- In flight: the docs adapter, then replay controls. The no-write planning snapshot
   stopped on a GitHub TLS timeout and produced no partial report.
   Model planning is blocked because the selected T3 harness has no verified confined tool
   router. The skill reports this prerequisite instead of starting an unrestricted session.

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
+import { setTimeout } from 'node:timers/promises'
 // @ts-expect-error - local script has no declarations
 import { sandbox } from '../../scripts/agent-pipeline/sandbox.mjs'
 // @ts-expect-error - local script has no declarations
@@ -40,6 +41,26 @@ describe('persistent task allocations', () => {
 })
 
 describe('real bubblewrap boundaries', () => {
+  it('kills a worker and its descendants at the deadline', async () => {
+    const output = temp()
+    expect(() =>
+      sandbox({
+        output,
+        command: ['/runtime/node'],
+        timeout: 100,
+        args: [
+          '-e',
+          `
+      require('child_process').spawn('/runtime/node', ['-e',
+        "setTimeout(()=>require('fs').writeFileSync('/output/survived','bad'),300)"], {stdio:'ignore'})
+      setInterval(()=>{},1000)
+    `
+        ]
+      })
+    ).toThrow('unavailable')
+    await setTimeout(400)
+    expect(() => readFileSync(join(output, 'survived'))).toThrow()
+  })
   it('confines hostile reads, writes, inherited secrets, and symlink targets', () => {
     const host = temp()
     const work = temp()

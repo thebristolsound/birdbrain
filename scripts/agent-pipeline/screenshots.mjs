@@ -22,27 +22,43 @@ import { exportSnapshot } from './snapshot.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SHA = /^[a-f0-9]{40}$/
-const SCENARIOS = ['dashboard', 'capture', 'settings']
+const ADAPTERS = {
+  app: {
+    scenarios: ['dashboard', 'capture', 'settings'],
+    width: 1440,
+    height: 900,
+    driver: 'capture-worker.mjs',
+    build: ['node_modules/electron-vite/bin/electron-vite.js', 'build']
+  },
+  extension: {
+    scenarios: ['popup', 'options'],
+    width: 480,
+    height: 700,
+    driver: 'extension-worker.mjs',
+    build: ['node_modules/vite/bin/vite.js', 'build', '--config', 'extension/vite.config.ts']
+  }
+}
 
 export function validateManifest(manifest, identity) {
+  const adapter = ADAPTERS[manifest?.adapter]
   if (
     manifest?.schemaVersion !== 1 ||
     Object.keys(manifest).sort().join(',') !==
       'adapter,base,fixture,head,scenarios,schemaVersion,theme,viewport' ||
-    manifest.adapter !== 'app' ||
+    !adapter ||
     !SHA.test(manifest.head) ||
     !SHA.test(manifest.base) ||
     manifest.head !== identity.head ||
     manifest.base !== identity.base ||
-    manifest.viewport?.width !== 1440 ||
-    manifest.viewport?.height !== 900 ||
+    manifest.viewport?.width !== adapter.width ||
+    manifest.viewport?.height !== adapter.height ||
     manifest.theme !== 'dark' ||
     manifest.fixture !== 'invented-v1' ||
-    JSON.stringify(manifest.scenarios) !== JSON.stringify(SCENARIOS)
+    JSON.stringify(manifest.scenarios) !== JSON.stringify(adapter.scenarios)
   ) {
     throw new Error('unsupported or stale screenshot manifest')
   }
-  return SCENARIOS.flatMap((scenario) =>
+  return adapter.scenarios.flatMap((scenario) =>
     ['before', 'after'].map((side) => `${scenario}-${side}.png`)
   )
 }
@@ -76,6 +92,7 @@ export function stageArtifacts(directory, identity, modules) {
   }
   const manifest = JSON.parse(read('manifest.json', 16_384).toString())
   const names = validateManifest(manifest, identity)
+  const { width, height } = manifest.viewport
   const actual = readdirSync(directory).sort()
   if (JSON.stringify(actual) !== JSON.stringify(['manifest.json', ...names].sort())) {
     throw new Error('unexpected artifact files')
@@ -89,9 +106,9 @@ export function stageArtifacts(directory, identity, modules) {
       const sharp = require('/modules/sharp')
       ;(async () => {
         for (const name of ${JSON.stringify(names)}) {
-          const image = sharp('/input/' + name, {limitInputPixels: 1440 * 900})
+          const image = sharp('/input/' + name, {limitInputPixels: ${width} * ${height}})
           const info = await image.metadata()
-          if (info.format !== 'png' || info.width !== 1440 || info.height !== 900 || info.pages > 1) {
+          if (info.format !== 'png' || info.width !== ${width} || info.height !== ${height} || info.pages > 1) {
             throw Error('invalid PNG dimensions or format')
           }
           await image.raw().toBuffer()
@@ -113,14 +130,16 @@ export function assertCurrentPair(manifest, current) {
   validateManifest(manifest, current)
 }
 
-export function captureApp(repository, base, head, output) {
+export function capturePair(repository, base, head, output, kind = 'app') {
+  const adapter = ADAPTERS[kind]
+  if (!adapter) throw new Error(`unsupported screenshot adapter: ${kind}`)
   if (!SHA.test(base) || !SHA.test(head)) throw new Error('capture requires full commit SHAs')
   mkdirSync(output, { recursive: false })
   const temporary = mkdtempSync(join(tmpdir(), 'birdbrain-capture-'))
   try {
     const input = join(temporary, 'driver')
     mkdirSync(input)
-    writeFileSync(join(input, 'capture-worker.mjs'), readFileSync(join(HERE, 'capture-worker.mjs')))
+    writeFileSync(join(input, adapter.driver), readFileSync(join(HERE, adapter.driver)))
     const lock = execFileSync('git', ['-C', repository, 'show', `${head}:pnpm-lock.yaml`])
     for (const [side, sha] of [
       ['before', base],
@@ -145,9 +164,19 @@ export function captureApp(repository, base, head, output) {
       sandbox({
         work,
         command: ['/runtime/node'],
-        args: ['node_modules/electron-vite/bin/electron-vite.js', 'build'],
+        args: adapter.build,
         timeout: 300_000
       })
+      if (kind === 'extension')
+        sandbox({
+          work,
+          command: ['/bin/sh'],
+          args: [
+            '-c',
+            'BUILD_TARGET=content node node_modules/vite/bin/vite.js build --config extension/vite.config.ts'
+          ],
+          timeout: 300_000
+        })
       sandbox({
         work,
         input,
@@ -158,7 +187,7 @@ export function captureApp(repository, base, head, output) {
           '-s',
           '-screen 0 1440x900x24 -extension GLX',
           '/runtime/node',
-          '/input/capture-worker.mjs',
+          `/input/${adapter.driver}`,
           side
         ],
         timeout: 120_000
@@ -167,13 +196,13 @@ export function captureApp(repository, base, head, output) {
     }
     const manifest = {
       schemaVersion: 1,
-      adapter: 'app',
+      adapter: kind,
       base,
       head,
-      viewport: { width: 1440, height: 900 },
+      viewport: { width: adapter.width, height: adapter.height },
       theme: 'dark',
       fixture: 'invented-v1',
-      scenarios: SCENARIOS
+      scenarios: adapter.scenarios
     }
     writeFileSync(join(output, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
     return manifest
@@ -183,10 +212,10 @@ export function captureApp(repository, base, head, output) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [base, head, output] = process.argv.slice(2)
+  const [base, head, output, kind = 'app'] = process.argv.slice(2)
   if (!output)
     throw new Error(
-      'usage: node scripts/agent-pipeline/screenshots.mjs <base-sha> <head-sha> <new-output>'
+      'usage: node scripts/agent-pipeline/screenshots.mjs <base-sha> <head-sha> <new-output> [app|extension]'
     )
-  captureApp(process.cwd(), base, head, output)
+  capturePair(process.cwd(), base, head, output, kind)
 }

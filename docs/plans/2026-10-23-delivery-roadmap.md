@@ -37,19 +37,8 @@ when passive capture and Personas ship and the Persona plan is done. The maintai
 [stage 2 plan](2026-10-31-capture-engine-stage-2.md) orders the work and lists its gates, and the
 [orchestration handoff](2026-11-05-stage-2-orchestration-handoff.md) holds its log.
 
-Merged so far, as the stage 2 plan and the handoff record: the schema 7 verifier (#2031), clicked Captures in
-the launched browser (#2068, fixed in #2140), five of the designer's verdicts (#2069), the Persona on
-Duplicate and received rows (#2091), and #1824's remainder (#2093). What is left is the handoff's
-slice table: #1833, #600, #1499, #1831's hand checks, the rest of the designer's review and its CI
-job, and the Persona disclosure (#543).
-
-The handoff also records answers the maintainer owes:
-
-- Does #1833 merge before #600, as #600's brief orders the three report files?
-- Should a Capture of a tab hidden behind another bring that tab to the front (#1832)?
-- Does the duplicate window for manual Captures leave out the launched browser (#1832)?
-- Is the cookie import button's hover text accepted (#1824)?
-- When are the acceptance criteria for the Persona disclosure written (#543)?
+The stage 2 plan records what has merged. The handoff's slice table records what is left, and its
+log and "Open questions" record the answers the maintainer owes.
 
 ## Shipped programmes
 
@@ -96,8 +85,8 @@ The handoff also records answers the maintainer owes:
 
 ## Defect lane
 
-Slot 2 works defects in this order, one at a time, beside whichever programme is current. The
-fixed list comes first, and every other defect follows by its severity label (maintainer,
+Slot 2 works defects in this order, one at a time, beside whichever programme is current. Items 1
+to 3 come first, and every other defect follows them by its severity label (maintainer,
 2026-12-01, [record](https://github.com/thebristolsound/birdbrain/pull/2333#issuecomment-7331419989)):
 
 1. The verifier defects, because every package any programme ships depends on them: #1453,
@@ -105,20 +94,18 @@ fixed list comes first, and every other defect follows by its severity label (ma
 2. The selection-bar security defect, #992.
 3. The other evidence-affecting defects the stale-agent-issues workflow closed without a fix,
    reopened as the maintainer picks them (ADR-0053).
-4. Every other defect, by its severity label.
-5. Small unfinished plans, between programmes: database restore slices 2 to 5, renderer query
+4. Small unfinished plans, between programmes: database restore slices 2 to 5, renderer query
    layer PRs 5 and 6 (after its call-site list is updated), the three open tasks of the UI bug
    audit, the open design-gap tickets, and the copy cut slices left in
    `2026-11-16-consolidation-and-copy-handoff.md` (C0 to C4, C6 and C7).
 
-A closed item is skipped.
+A closed item is skipped. Item 4 runs between programmes, as before.
 
 ## Tooling lane
 
-The local dispatch host (#2331) holds the lane. Beside it run two of the maintainer's exceptions
-under rule 6: the guard on the dispatch list label (#2332, ruling 1 of the
-[record](https://github.com/thebristolsound/birdbrain/pull/2332#issuecomment-7325348701)) and the request for Codex's rulings in inline comments (#2342,
-[record](https://github.com/thebristolsound/birdbrain/pull/2333#issuecomment-7331419989)).
+The local dispatch host (#2331) holds the lane. The guard on the dispatch list label (#2332) and
+the request for Codex's rulings in inline comments (#2342) run beside it until they merge, and
+nothing is parked for them (maintainer, 2026-12-01, [record](https://github.com/thebristolsound/birdbrain/pull/2333#issuecomment-7332708732)).
 
 ## Next programmes, in order
 

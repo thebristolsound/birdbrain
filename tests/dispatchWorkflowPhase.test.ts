@@ -674,14 +674,15 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         expect(left('base')).toBe(`${'a1'.repeat(20)}\n`)
       })
 
-      it("clones with neither the maintainer's nor the system's git settings file", () => {
+      it.each([
+        ["the maintainer's", 'GIT_CONFIG_GLOBAL'],
+        ["the system's", 'GIT_CONFIG_SYSTEM']
+      ])('clones without reading %s git settings file', (_title, variable) => {
         // A rewrite there would send the clone somewhere else.
-        writeFileSync(
-          join(home, '.gitconfig'),
-          `[url "${join(root, 'absent')}"]\n\tinsteadOf = ${repo}\n`
-        )
+        const settings = join(root, 'settings')
+        writeFileSync(settings, `[url "${join(root, 'absent')}"]\n\tinsteadOf = ${repo}\n`)
 
-        const result = phase('toolchain')
+        const result = phase('toolchain', RUN, { [variable]: settings })
 
         expect(result.status, result.stderr).toBe(0)
         expect(existsSync(join(workDir(), '.github'))).toBe(true)
@@ -1607,7 +1608,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
           GH_TOKEN: 'own-gh',
           GITHUB_TOKEN: 'own-github',
           CLAUDE_CODE_OAUTH_TOKEN: 'own-claude',
-          ANTHROPIC_API_KEY: 'own-key'
+          ANTHROPIC_API_KEY: 'own-key',
+          ANTHROPIC_AUTH_TOKEN: 'own-auth',
+          ANTHROPIC_BASE_URL: 'https://own-gateway.example'
         }
         // mise sets what a maintainer put in its configuration.
         writeFileSync(
@@ -1617,6 +1620,8 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         counted()
         pass(['toolchain'], RUN, own)
         expect(Object.values(stepEnv('sandbox')).join()).not.toContain('own-')
+        pass(['credential'], RUN, own)
+        expect(Object.values(stepEnv('claude-token')).join()).not.toContain('own-')
         pass(['cycle-start'], RUN, own)
         await until(() => existsSync(join(runDir(), 'cycle.exit')))
         expect(Object.values(stepEnv('run')).join()).not.toContain('own-')

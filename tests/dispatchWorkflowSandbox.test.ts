@@ -137,7 +137,7 @@ describe('scripts/dispatch-workflow/egress-proxy.mjs', () => {
       slow.close()
     })
 
-    it('refuses any other host without dialling it, and logs no text it was sent', async () => {
+    it('refuses any other host without dialling it, and logs only a host and port', async () => {
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       try {
         expect((await tunnel('192.168.1.1:443')).status).toBe(403)

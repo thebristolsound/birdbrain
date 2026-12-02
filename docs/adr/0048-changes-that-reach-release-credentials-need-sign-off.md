@@ -43,9 +43,10 @@ comes from a session the maintainer watched.
 - **Dependabot's action bumps wait for the maintainer.** They edit `.github/workflows/`, so each
   one needs an approving review before the `merge` label merges it. On 2026-10-10 the gate
   blocked #1743, a bump to `claude.yml`, with the new reason.
-- **The job definition still comes from the PR's branch.** ADR-0041 records that a
-  same-repository branch could replace the `merge-gate` job, and this decision does not change
-  that. The rule script is read from the default branch.
+- **A branch workflow can still forge the verdict.** The `merge-gate` status workflow and its
+  rule script run from the default branch, but ADR-0041 records that a branch workflow holding
+  `statuses: write` can post a `merge-gate` status of its own. This decision does not change
+  that.
 - **Workflows already hold other secrets.** The same rule covers changes that would reach
   `BIRDBRAIN_AGENT_GH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `TYPESAFE_API_KEY` and
   `RELEASES_REPO_TOKEN`, which any `paid-runs` job could already read.

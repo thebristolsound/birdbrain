@@ -430,7 +430,13 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   conversations. Six tests passed; the new blocked-conversation regression failed before its
   fix. A fresh run of the optimized collector stopped on a dependency-read TLS timeout and
   saved no partial result. The earlier complete snapshot remains a dated input artifact.
-- In flight: archive isolation checks and full final verification.
+- Shipped locally: archive extraction now runs inside the command sandbox, receiving the Git
+  archive on standard input. Capture rejects a snapshot that supplies `node_modules` before
+  provisioning dependencies. The hostile-dependency fixture preserved the outside canary,
+  exported no Git history, and failed before capture. All eighteen task-pipeline tests passed
+  with Linux probes enabled; TypeScript and ESLint passed.
+- In flight: final clean-head preflight. Its result belongs in `.preflight/verification.md`,
+  not in a tracked verification block that would move the measured head.
   Model planning is blocked because the selected T3 harness has no verified confined tool
   router. The skill reports this prerequisite instead of starting an unrestricted session.
   Same-head

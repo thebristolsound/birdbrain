@@ -192,6 +192,11 @@ export function capturePair(repository, base, head, output, kind = 'app', mintMo
       }
       const work = join(temporary, side)
       exportSnapshot(repository, sha, work)
+      if (readdirSync(work).includes('node_modules')) {
+        throw new Error(
+          'snapshot supplies node_modules; provisioned dependencies cannot be replaced'
+        )
+      }
       // Reflinks have independent writes. Hard links would let candidate code modify host dependencies.
       execFileSync('cp', [
         '-a',

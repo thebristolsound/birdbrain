@@ -29,6 +29,15 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('PasteUrlsDialog', () => {
+  it('closes when Cancel is clicked', async () => {
+    const onOpenChange = vi.fn()
+    render(<PasteUrlsDialog caseId="case-1" open onOpenChange={onOpenChange} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
   it('closes when the queue of the opening on screen finishes', async () => {
     const onOpenChange = vi.fn()
     render(<PasteUrlsDialog caseId="case-1" open onOpenChange={onOpenChange} />)

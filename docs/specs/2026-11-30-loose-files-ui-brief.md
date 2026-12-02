@@ -25,8 +25,8 @@ CSV of matches has three labels.
 | All Selectors | Signals: "Export all matches (CSV)" | Every match in the Case |
 | One Tag | Menu, "Export…": "Evidence Package…", "Copy as markdown" | Opens the dialog, or copies text |
 
-A Note has none. A Capture also holds a page PDF and a Transaction Record, and no loose control
-offers either.
+A Note has none. A background or launched Capture also holds a page PDF and a Transaction Record,
+and no loose control offers either.
 
 ## Already drawn: do not redraw
 

@@ -39,7 +39,7 @@ beside the Capture. The Egress is in the signed entry only.
 
 | Fact | Values |
 | --- | --- |
-| Artifact inventory | Page archive, screenshot, Transaction Record, PDF: present, or the reason it is absent. Screenshot size, and whether it was scaled down, cut short, or trimmed |
+| Artifact inventory | Page archive and screenshot: always present, since the record has no absent form for either (`schemas.ts`). Transaction Record and PDF: present, or the reason it is absent. Screenshot size, and whether it was scaled down, cut short, or trimmed |
 | What the Transaction Record lacks | About a dozen counts: served from cache, cancelled, failed, still in flight, body left out, targets not recorded, and more. The credential headers whose values were replaced, by name. The size limits it was kept under |
 | Scroll-to-load | Ran or did not. Ended because it found nothing to scroll, reached the height limit, the page stopped growing, or time ran out. The last height. Whether it lifted a scroll lock |
 | Bound TLS Details | The browser's summary of the connection that carried the page, or the reason there is none |

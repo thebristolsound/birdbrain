@@ -388,6 +388,9 @@ const KNOWN_ANSWERS: KnownAnswer[] = [
   capture('both Persona fields', PERSONA_FIELDS, 7),
   capture('a clicked launched Capture', launchedFields(), 7),
   capture('a passive launched Capture', passiveFields('selector-match'), 7),
+  capture('browserConnection pipe', { browserConnection: 'pipe' }, 8),
+  capture('browserConnection port', { browserConnection: 'port' }, 8),
+  capture('a launched Capture in port mode', launchedFields({ browserConnection: 'port' }), 8),
   // Fields of several schemas on one entry: the highest decides.
   capture('exhibitNumber and Egress', { exhibitNumber: 7, egressKind: 'proxy' }, 5),
   capture('exhibitNumber and link provenance', { exhibitNumber: 7, ...LINK_FIELDS }, 6),
@@ -454,7 +457,7 @@ const KNOWN_ANSWERS: KnownAnswer[] = [
     name: 'capture: Egress, caller asks for 99',
     input: { ...CAPTURE, egressKind: 'proxy' },
     opts: { minReaderSchemaVersion: 99 },
-    stamp: 7,
+    stamp: 8,
     readFrom: 5
   }
 ]
@@ -551,10 +554,10 @@ describe('Manifest Entry known answers: the stamp and the reader', () => {
     rmSync(caseDir, { recursive: true, force: true })
   })
 
-  it('reads up to schema version 7', () => {
+  it('reads up to schema version 8', () => {
     // A bump adds a column to every answer below: record the new answers
     // beside the old ones, which must not move.
-    expect(MANIFEST_SCHEMA_VERSION).toBe(7)
+    expect(MANIFEST_SCHEMA_VERSION).toBe(8)
   })
 
   it('has a frozen answer for every case and no case without one', () => {

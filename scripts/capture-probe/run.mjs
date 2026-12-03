@@ -1,5 +1,5 @@
 // Runs the capture engine probe's off and on passes and compares what the page observed (D15 of
-// docs/plans/2026-10-10-capture-engine-first-slice.md). The off pass loads the fixture with no CDP
+// https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md). The off pass loads the fixture with no CDP
 // domain enabled; the on pass loads `about:blank`, then sends `Network.enable`,
 // `Network.configureDurableMessages` and `Target.setAutoAttach` on the page as a background
 // render does, then loads it. It does not run the app's code. It fails when

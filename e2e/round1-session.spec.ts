@@ -10,7 +10,7 @@ type Page = import('@playwright/test').Page
 type ElectronApplication = import('@playwright/test').ElectronApplication
 
 // Steps 1 to 7 of the observed-session script
-// (docs/plans/2026-09-05-observed-tester-sessions.md), by machine. The script is
+// (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-05-observed-tester-sessions.md), by machine. The script is
 // walked by a person once per tester; this spec walks the same path on every build
 // so a candidate whose path is broken is caught before it costs a tester's visit.
 // The capture goes in through the Hono server, as every other spec does: the

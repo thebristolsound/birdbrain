@@ -1,7 +1,7 @@
 // Lens 2, the hunk demoter. For every blocking-tier file a PR touches, ask Jev whether the
 // changed lines can alter an evidentiary result, and record the answers as the `jev/evidence-hunks`
 // commit status on the head sha. Observe only: the status is always `success` and never required.
-// Plan: docs/plans/2026-09-25-jev-shadow-lenses.md. Record: docs/adr/0031.
+// Plan: https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-25-jev-shadow-lenses.md. Record: docs/adr/0031.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'

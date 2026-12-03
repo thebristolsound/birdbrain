@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Test reliability probe: asks whether the unit tests would fail if the lines a branch changed
 // were wrong. Diff coverage shows that a changed line ran; this shows whether an assertion
-// depends on it. Plan: docs/plans/2026-10-25-test-reliability-reviewer.md. How to read the
+// depends on it. Plan: https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-25-test-reliability-reviewer.md. How to read the
 // output: "Test reliability probe" in docs/agents/testing.md.
 //
 // Usage: node scripts/test-reliability/cli.mjs [--base <ref>] [--max-mutants <n>]

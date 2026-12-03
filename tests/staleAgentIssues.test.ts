@@ -126,7 +126,8 @@ describe.skipIf(!HAS_JQ)('stale-agent-issues run.sh', () => {
     'blocker',
     'severity:blocking',
     'ready-for-human',
-    'needs-triage'
+    'needs-triage',
+    'plan'
   ])('never warns an issue carrying %s', (label) => {
     const { status, writes } = run([
       { number: 1, updatedAt: ago(60 * DAY), labels: ['bug', label] }
@@ -135,9 +136,9 @@ describe.skipIf(!HAS_JQ)('stale-agent-issues run.sh', () => {
     expect(writes).toEqual([])
   })
 
-  it('never closes a warned issue that has since gained an exempt label, and clears the warning', () => {
+  it.each(['security', 'plan'])('clears the warning after an issue gains %s', (label) => {
     const { status, writes } = run(
-      [{ number: 1, updatedAt: ago(8 * DAY), labels: ['stale', 'security'] }],
+      [{ number: 1, updatedAt: ago(8 * DAY), labels: ['stale', label] }],
       { labelledAt: { 1: ago(8 * DAY) } }
     )
     expect(status).toBe(0)

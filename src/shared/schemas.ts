@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { DEFAULT_TSA_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import {
   BOUND_TLS_ABSENCES,
+  BROWSER_CONNECTIONS,
   BROWSER_FAMILIES,
   CAPTURE_METHODS,
   CERTIFICATE_TRANSPARENCY_COMPLIANCES,
@@ -749,6 +750,10 @@ const ManifestCaptureEntrySchema = z
     browserVersion: z.string().min(1).optional(),
     browserFamily: z.enum(BROWSER_FAMILIES).optional(),
     passiveRule: z.enum(PASSIVE_CAPTURE_RULES).optional(),
+    // How the engine connected to the browser (schema 8, ADR-0034 as amended
+    // on 2026-12-01): `pipe` or `port`. OMITTED when absent, so an entry
+    // without it keeps its body.
+    browserConnection: z.enum(BROWSER_CONNECTIONS).optional(),
     personaId: personaIdField.optional(),
     personaLabel: personaLabelField.optional(),
     sizeBytes: z.number(),
@@ -852,6 +857,10 @@ const ManifestCaptureEntrySchema = z
       path: ['passiveRule']
     }
   )
+  // The same version rule for the browser connection: a schema-7 reader's
+  // strict capture shape has no `browserConnection`. No refine ties it to a
+  // Capture Method, for the reason the launched browser's values give.
+  .refine(...readerGate(CAPTURE_RULES.browserConnection))
   .refine(...readerGate(CAPTURE_RULES.persona))
   .refine(personaLabelNeedsId.check, personaLabelNeedsId.issue)
   // The recapture and duplicate links name the method that makes them (#1000),

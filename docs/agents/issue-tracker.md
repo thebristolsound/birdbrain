@@ -13,6 +13,16 @@ Issues and PRDs for this repo live as GitHub issues in `thebristolsound/birdbrai
 
 Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone.
 
+## Working plans
+
+Use the existing tracking issue as the plan. Apply `plan` and keep the steps, completion criteria,
+and next action in its body. Use sub-issues for slices you track independently. Link the issue from
+each implementing pull request and update the plan before handing work to another person or session.
+Keep scratch drafts outside the worktree, and move accepted decisions into a spec or ADR.
+
+The `plan` label exempts the issue from the stale-issue workflow. It grants no dispatch authority.
+See [ADR-0065](../adr/0065-keep-working-plans-in-github-issues.md).
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

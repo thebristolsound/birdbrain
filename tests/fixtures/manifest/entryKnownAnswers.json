@@ -3,12 +3,12 @@
     "capture": {
       "stamp": 2,
       "entryHash": "c993dd9744c9f98bc096939e5d37c7f5b0490b47098dd961a01def5cc2a68ebf",
-      "admittedAt": [1, 2, 3, 4, 5, 6, 7],
+      "admittedAt": [1, 2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -16,12 +16,12 @@
     "capture: no screenshot or text": {
       "stamp": 2,
       "entryHash": "ea7b0d8ac5cdc0d6b293c187a393010944fced0901c04fb79bae0b11d01a77f3",
-      "admittedAt": [1, 2, 3, 4, 5, 6, 7],
+      "admittedAt": [1, 2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -29,12 +29,12 @@
     "capture: every schema-2 optional field": {
       "stamp": 2,
       "entryHash": "92bccc8c8fa5acfef8cd5c004f49e02bbabf971581c40f4835f5d7562028aff6",
-      "admittedAt": [1, 2, 3, 4, 5, 6, 7],
+      "admittedAt": [1, 2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -42,12 +42,12 @@
     "capture: a Duplicate": {
       "stamp": 2,
       "entryHash": "9e75a5ac0a148c8b802c879c7e2d80fb2b5269bf9b67beabd9d6991617091caf",
-      "admittedAt": [1, 2, 3, 4, 5, 6, 7],
+      "admittedAt": [1, 2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -55,12 +55,12 @@
     "deletion": {
       "stamp": 2,
       "entryHash": "c5629ff7e2be85d834e1f824e29a29eadb301bc4ec90568fbb6f7d25d22c3e29",
-      "admittedAt": [1, 2, 3, 4, 5, 6, 7],
+      "admittedAt": [1, 2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -68,12 +68,12 @@
     "timestamp": {
       "stamp": 2,
       "entryHash": "5713e9eb4bca47883efda1034f99488838276812efcb3ceb90f62370dfb5f7b8",
-      "admittedAt": [2, 3, 4, 5, 6, 7],
+      "admittedAt": [2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -81,12 +81,12 @@
     "export": {
       "stamp": 2,
       "entryHash": "ccfb4833b0fa16d984f8f0d10f8c7db64ab261dafea5b8b66548fcf5e90fa488",
-      "admittedAt": [2, 3, 4, 5, 6, 7],
+      "admittedAt": [2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -94,12 +94,12 @@
     "archive-export": {
       "stamp": 2,
       "entryHash": "96e36dbbfdafa380fb7dc981a792b73aa19944477c0b1030821373b8ea19a477",
-      "admittedAt": [2, 3, 4, 5, 6, 7],
+      "admittedAt": [2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -107,12 +107,12 @@
     "import": {
       "stamp": 2,
       "entryHash": "c7a6dabed0fe83c578114011c8776210c4c6c4b5e686e6eb3e65f073fd95fa87",
-      "admittedAt": [2, 3, 4, 5, 6, 7],
+      "admittedAt": [2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -120,12 +120,12 @@
     "exhibit": {
       "stamp": 3,
       "entryHash": "a3088330cefd3f04fe332992d9597cacebf6760c68f528a10b944465fc085431",
-      "admittedAt": [3, 4, 5, 6, 7],
+      "admittedAt": [3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1, 2], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -133,12 +133,12 @@
     "derivation": {
       "stamp": 3,
       "entryHash": "f59fba8a9fe3aacd552c982495dfc3b086d2509edcf4a0c2282c2687dbcc9b57",
-      "admittedAt": [3, 4, 5, 6, 7],
+      "admittedAt": [3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1, 2], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -146,12 +146,12 @@
     "renumber": {
       "stamp": 3,
       "entryHash": "c8423ea92cef66992b91399efe27234f91da6fbcad6de453b4246463fb44b863",
-      "admittedAt": [3, 4, 5, 6, 7],
+      "admittedAt": [3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1, 2], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -159,12 +159,12 @@
     "merge": {
       "stamp": 4,
       "entryHash": "d7d06f18dc1436801e71232fa3d6301c6c48410c2da282570e8578dd5d9cd5c1",
-      "admittedAt": [4, 5, 6, 7],
+      "admittedAt": [4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1, 2, 3], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -172,12 +172,12 @@
     "member-add": {
       "stamp": 4,
       "entryHash": "951ffeb0b4dc9b5ebb614e004f4aa269401fefd224ad12eebb2aee6c561e79bd",
-      "admittedAt": [4, 5, 6, 7],
+      "admittedAt": [4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1, 2, 3], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -185,12 +185,12 @@
     "member-revoke": {
       "stamp": 4,
       "entryHash": "19547c8a6795a6e8637d2aef64d1d8f214966baf2b53cb00209c1eb3409d4849",
-      "admittedAt": [4, 5, 6, 7],
+      "admittedAt": [4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1, 2, 3], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -198,12 +198,12 @@
     "exclude": {
       "stamp": 4,
       "entryHash": "a27a8e06a3495e27f8a2c332ac08024f41b73a2f2472903f746d0a6b6d8b164f",
-      "admittedAt": [4, 5, 6, 7],
+      "admittedAt": [4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1, 2, 3], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -211,7 +211,7 @@
     "capture: exhibitNumber": {
       "stamp": 3,
       "entryHash": "08d597bba4ee087509223d081944796fcc509d037d93ea0ab770a5391e149af7",
-      "admittedAt": [3, 4, 5, 6, 7],
+      "admittedAt": [3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -220,7 +220,7 @@
         { "at": [1, 2], "with": [
           "schemaVersion: `exhibitNumber` on a capture entry requires schemaVersion 3"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -228,7 +228,7 @@
     "capture: egressKind": {
       "stamp": 5,
       "entryHash": "29d3930b8608cb58e0970fb25d55fab4d189f5df68b04cbf462fc7ce47444f56",
-      "admittedAt": [5, 6, 7],
+      "admittedAt": [5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -237,7 +237,7 @@
         { "at": [1, 2, 3, 4], "with": [
           "schemaVersion: the Egress fields on a capture entry require schemaVersion 5"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -245,7 +245,7 @@
     "capture: egressKind and egressLabel": {
       "stamp": 5,
       "entryHash": "f720cd43f87c838534b72690d2b2755cd876afd8fce597a8f0e4a741f8729b70",
-      "admittedAt": [5, 6, 7],
+      "admittedAt": [5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -254,7 +254,7 @@
         { "at": [1, 2, 3, 4], "with": [
           "schemaVersion: the Egress fields on a capture entry require schemaVersion 5"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -262,7 +262,7 @@
     "capture: userAgent": {
       "stamp": 5,
       "entryHash": "4a55d7615861180119ba2c89d129d0133b705fb15cdfd864dbe1433f68d0f8d2",
-      "admittedAt": [5, 6, 7],
+      "admittedAt": [5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -271,7 +271,7 @@
         { "at": [1, 2, 3, 4], "with": [
           "schemaVersion: the Egress fields on a capture entry require schemaVersion 5"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -279,7 +279,7 @@
     "capture: tlsSkipped": {
       "stamp": 5,
       "entryHash": "919ebade492f76911c7b288603bf4953bf7abe1318512722d459db50bf3a35e0",
-      "admittedAt": [5, 6, 7],
+      "admittedAt": [5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -288,7 +288,7 @@
         { "at": [1, 2, 3, 4], "with": [
           "schemaVersion: the Egress fields on a capture entry require schemaVersion 5"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -296,7 +296,7 @@
     "capture: every Egress field": {
       "stamp": 5,
       "entryHash": "21bb1cd0ae37233b3561460d21da8d7f124980e6c08f7bb52cebd5c90756ad7f",
-      "admittedAt": [5, 6, 7],
+      "admittedAt": [5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -305,7 +305,7 @@
         { "at": [1, 2, 3, 4], "with": [
           "schemaVersion: the Egress fields on a capture entry require schemaVersion 5"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -313,7 +313,7 @@
     "capture: inventory": {
       "stamp": 6,
       "entryHash": "1ae734d93de2c282a9f325776493ab20f167962dd7f6ac1faed19b1b6a3b8c78",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -322,7 +322,7 @@
         { "at": [1, 2, 3, 4, 5], "with": [
           "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -330,7 +330,7 @@
     "capture: scrollToLoad": {
       "stamp": 6,
       "entryHash": "663974e72b29db595f3cb21f91e6c5a01b9581a5bd9f7a92d06cbd03ce702bad",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -339,7 +339,7 @@
         { "at": [1, 2, 3, 4, 5], "with": [
           "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -347,7 +347,7 @@
     "capture: transactionRecordHash": {
       "stamp": 6,
       "entryHash": "a6f362b2ed88c110063cdf58837b1f4456802c241bfe022b659a57b2d71d5411",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -356,7 +356,7 @@
         { "at": [1, 2, 3, 4, 5], "with": [
           "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -364,7 +364,7 @@
     "capture: pdfHash": {
       "stamp": 6,
       "entryHash": "9de7d7b8a2d668bd78b3bf3e0c0f7ab0d8d6acd0f9fd3b136ede33178e634cf1",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -373,7 +373,7 @@
         { "at": [1, 2, 3, 4, 5], "with": [
           "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -381,7 +381,7 @@
     "capture: boundTls": {
       "stamp": 6,
       "entryHash": "0b3e90fce9bc807391592bb6d98b40234f2a6f8538af64261ed6e8fed58ea0cb",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -390,7 +390,7 @@
         { "at": [1, 2, 3, 4, 5], "with": [
           "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -398,7 +398,7 @@
     "capture: boundTlsAbsent": {
       "stamp": 6,
       "entryHash": "ca31b2beca0ecff930b302e639df6132c8b5a5c388fc8f0c6f58d27784647247",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -407,7 +407,7 @@
         { "at": [1, 2, 3, 4, 5], "with": [
           "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -415,7 +415,7 @@
     "capture: every capture engine field": {
       "stamp": 6,
       "entryHash": "539db27717937cce3979a3a02ce1fa8132592fbce11dcf96c27be742a698cbf6",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -424,7 +424,7 @@
         { "at": [1, 2, 3, 4, 5], "with": [
           "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -432,7 +432,7 @@
     "capture: link provenance": {
       "stamp": 6,
       "entryHash": "09e6d206243446dcc93c93cd1e484b2d1dc8a9dc9d9ab09d40e5c10cad9bd2f1",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -441,7 +441,7 @@
         { "at": [1, 2, 3, 4, 5], "with": [
           "schemaVersion: the link provenance fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -449,7 +449,7 @@
     "capture: method launched": {
       "stamp": 7,
       "entryHash": "5ee1e7e6f987dd0f2de1a6243f619a284fe729a46388500bc6bf4ca69953b6a6",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -458,7 +458,7 @@
         { "at": [1, 2, 3, 4, 5, 6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -466,7 +466,7 @@
     "capture: method launched-passive": {
       "stamp": 7,
       "entryHash": "016c9496ba732d9fe3df840e74157af63db081de9520345fda0f72eaa057b8c7",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -475,7 +475,7 @@
         { "at": [1, 2, 3, 4, 5, 6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -483,7 +483,7 @@
     "capture: browserProduct": {
       "stamp": 7,
       "entryHash": "414defd4260cf2540a77d17cd7dfbec815059a93df77b096151215d3361e542f",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -492,7 +492,7 @@
         { "at": [1, 2, 3, 4, 5, 6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -500,7 +500,7 @@
     "capture: browserProduct and browserVersion": {
       "stamp": 7,
       "entryHash": "e271a9e4e895b713871dcce0a1e9442afcd72daaf7139769e84a7ad58f7be256",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -509,7 +509,7 @@
         { "at": [1, 2, 3, 4, 5, 6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -517,7 +517,7 @@
     "capture: browserFamily": {
       "stamp": 7,
       "entryHash": "7bf22cd935a216a534b6fc0713b346fcf792b1c4339497f9eec693f2c56b1fc1",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -526,7 +526,7 @@
         { "at": [1, 2, 3, 4, 5, 6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -534,7 +534,7 @@
     "capture: passiveRule on a Duplicate": {
       "stamp": 7,
       "entryHash": "309b908b410f3a8b019a7ce97c76714c4f1d7840eac7852eb6091578b8fe714d",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -543,7 +543,7 @@
         { "at": [1, 2, 3, 4, 5, 6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -551,7 +551,7 @@
     "capture: a stage-2 Transaction Record absence": {
       "stamp": 7,
       "entryHash": "8ea5b68b23540ed4e5e9c8039d5833793f9a383226cc4c91041f82cf22eaa1ed",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -565,7 +565,7 @@
         { "at": [6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -573,7 +573,7 @@
     "capture: a stage-2 PDF absence": {
       "stamp": 7,
       "entryHash": "984a16d8f9549eb7036c0ded566437929967b9ae717cc3dda4736c50fa19f7bf",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -587,7 +587,7 @@
         { "at": [6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -595,7 +595,7 @@
     "capture: servedByServiceWorker": {
       "stamp": 7,
       "entryHash": "2d231ec8f1cb1e4bbc7ba5d32dfa74fed67389476e7e384920cdd484726ee8e0",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -609,7 +609,7 @@
         { "at": [6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -617,7 +617,7 @@
     "capture: requestBodiesWithheld": {
       "stamp": 7,
       "entryHash": "9009c90d6b72b0fe7f7821c01b8bb5500e318dbf4df36fa6a80257515553acd2",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -631,7 +631,7 @@
         { "at": [6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -639,7 +639,7 @@
     "capture: httpCacheDisabled": {
       "stamp": 7,
       "entryHash": "9962f72c35393835323c32c0810ac013c9a5a0fc98412f12f8fc39283d5ab203",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -653,7 +653,7 @@
         { "at": [6], "with": [
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -661,7 +661,7 @@
     "capture: personaId": {
       "stamp": 7,
       "entryHash": "da674688c9e0da283a7f2aeab3c5c59667fe5716ce14de0c8c7ab77e9f7c169a",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -670,7 +670,7 @@
         { "at": [1, 2, 3, 4, 5, 6], "with": [
           "schemaVersion: the Persona fields require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -678,7 +678,7 @@
     "capture: both Persona fields": {
       "stamp": 7,
       "entryHash": "c0c6a8b5cea2a7669bce7e020106eb855a92b84b17678115454df0d482fd2251",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -687,7 +687,7 @@
         { "at": [1, 2, 3, 4, 5, 6], "with": [
           "schemaVersion: the Persona fields require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -695,7 +695,7 @@
     "capture: a clicked launched Capture": {
       "stamp": 7,
       "entryHash": "f5919b0f064303096dff0a5bf88b368033ad36da0e51fb365b83a91e9f1423d0",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -712,7 +712,7 @@
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7",
           "schemaVersion: the Persona fields require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -720,7 +720,7 @@
     "capture: a passive launched Capture": {
       "stamp": 7,
       "entryHash": "234d5bb9bf7304615f0ff8b8a95c305a3213906e618afabf4f4e1d62349d1ffb",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -737,7 +737,72 @@
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7",
           "schemaVersion: the Persona fields require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
+          "schemaVersion: too_big"
+        ] }
+      ]
+    },
+    "capture: browserConnection pipe": {
+      "stamp": 8,
+      "entryHash": "8ac0b15cf937bb74a9cc6c629561827dadca2c66c522285d8ea2bc5162b102cc",
+      "admittedAt": [8],
+      "refused": [
+        { "at": [0], "with": [
+          "schemaVersion: too_small",
+          "schemaVersion: the browser connection on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [1, 2, 3, 4, 5, 6, 7], "with": [
+          "schemaVersion: the browser connection on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [9], "with": [
+          "schemaVersion: too_big"
+        ] }
+      ]
+    },
+    "capture: browserConnection port": {
+      "stamp": 8,
+      "entryHash": "0c1e167ec35a3c77568161e0610fff9a734bf41ae99a0c49778e1f140538a713",
+      "admittedAt": [8],
+      "refused": [
+        { "at": [0], "with": [
+          "schemaVersion: too_small",
+          "schemaVersion: the browser connection on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [1, 2, 3, 4, 5, 6, 7], "with": [
+          "schemaVersion: the browser connection on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [9], "with": [
+          "schemaVersion: too_big"
+        ] }
+      ]
+    },
+    "capture: a launched Capture in port mode": {
+      "stamp": 8,
+      "entryHash": "2c307d761c46784a9cfba423ffcc0267099da04ed059e12c109ceab02ba99793",
+      "admittedAt": [8],
+      "refused": [
+        { "at": [0], "with": [
+          "schemaVersion: too_small",
+          "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6",
+          "schemaVersion: the launched browser values on a capture entry require schemaVersion 7",
+          "schemaVersion: the browser connection on a capture entry requires schemaVersion 8",
+          "schemaVersion: the Persona fields require schemaVersion 7"
+        ] },
+        { "at": [1, 2, 3, 4, 5], "with": [
+          "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6",
+          "schemaVersion: the launched browser values on a capture entry require schemaVersion 7",
+          "schemaVersion: the browser connection on a capture entry requires schemaVersion 8",
+          "schemaVersion: the Persona fields require schemaVersion 7"
+        ] },
+        { "at": [6], "with": [
+          "schemaVersion: the launched browser values on a capture entry require schemaVersion 7",
+          "schemaVersion: the browser connection on a capture entry requires schemaVersion 8",
+          "schemaVersion: the Persona fields require schemaVersion 7"
+        ] },
+        { "at": [7], "with": [
+          "schemaVersion: the browser connection on a capture entry requires schemaVersion 8"
+        ] },
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -745,7 +810,7 @@
     "capture: exhibitNumber and Egress": {
       "stamp": 5,
       "entryHash": "cb10d15431119c230aec2527d06db22613bc953f693799f08c6b8b1a42ea24af",
-      "admittedAt": [5, 6, 7],
+      "admittedAt": [5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -759,7 +824,7 @@
         { "at": [3, 4], "with": [
           "schemaVersion: the Egress fields on a capture entry require schemaVersion 5"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -767,7 +832,7 @@
     "capture: exhibitNumber and link provenance": {
       "stamp": 6,
       "entryHash": "6fe907991101a4fef15a386c0f0040fead7e0de3fb586b8acd5f6560684d363d",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -781,7 +846,7 @@
         { "at": [3, 4, 5], "with": [
           "schemaVersion: the link provenance fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -789,7 +854,7 @@
     "capture: Egress and capture engine": {
       "stamp": 6,
       "entryHash": "772735f551787c01e1318e7dabd6e367d8160435f3cd0dab70b4f0a0c12973ef",
-      "admittedAt": [6, 7],
+      "admittedAt": [6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -803,7 +868,7 @@
         { "at": [5], "with": [
           "schemaVersion: the capture engine fields on a capture entry require schemaVersion 6"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -811,7 +876,7 @@
     "capture: Egress and Persona": {
       "stamp": 7,
       "entryHash": "50caee6cc3d1fe4a1e38cd391fb97df816db0f2cbe6bca7a8700f19db17783f7",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -825,7 +890,7 @@
         { "at": [5, 6], "with": [
           "schemaVersion: the Persona fields require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -833,7 +898,7 @@
     "capture: a field of every schema": {
       "stamp": 7,
       "entryHash": "53e76e65e2d171fa264b2b07b09aeb9d340e1f9eb06974d0d4a0f201679aabb2",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -869,7 +934,7 @@
           "schemaVersion: the launched browser values on a capture entry require schemaVersion 7",
           "schemaVersion: the Persona fields require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -877,7 +942,7 @@
     "timestamp: subject": {
       "stamp": 4,
       "entryHash": "2a85aada3501277f077f058f0b4f4e6179612dd471044e8e9b7eace92e7374f3",
-      "admittedAt": [4, 5, 6, 7],
+      "admittedAt": [4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1], "with": [
           "schemaVersion: too_small",
@@ -886,7 +951,7 @@
         { "at": [2, 3], "with": [
           "schemaVersion: `subject` requires schemaVersion 4"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -894,7 +959,7 @@
     "exhibit: memberCode": {
       "stamp": 4,
       "entryHash": "10fdf88e18db12fda8f4ec129c0d708c81a3b1e863b793f1e2dc7945bf6d7019",
-      "admittedAt": [4, 5, 6, 7],
+      "admittedAt": [4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1, 2], "with": [
           "schemaVersion: too_small",
@@ -903,7 +968,7 @@
         { "at": [3], "with": [
           "schemaVersion: `memberCode` requires schemaVersion 4"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -911,7 +976,7 @@
     "exhibit: personaId": {
       "stamp": 7,
       "entryHash": "e8ecb226c2dce607adf8408cf52b31cc82a08c664bbd6beb78dbfc7dee56ea15",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0, 1, 2], "with": [
           "schemaVersion: too_small",
@@ -920,7 +985,7 @@
         { "at": [3, 4, 5, 6], "with": [
           "schemaVersion: the Persona fields require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -928,7 +993,7 @@
     "exhibit: Persona and memberCode": {
       "stamp": 7,
       "entryHash": "c07cfb6f5ba37aa3ef5e3ad6961f7aebd72735ee7b1745ce639e98359c3feb7d",
-      "admittedAt": [7],
+      "admittedAt": [7, 8],
       "refused": [
         { "at": [0, 1, 2], "with": [
           "schemaVersion: too_small",
@@ -942,7 +1007,7 @@
         { "at": [4, 5, 6], "with": [
           "schemaVersion: the Persona fields require schemaVersion 7"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -950,12 +1015,12 @@
     "deletion: caller asks for 3": {
       "stamp": 3,
       "entryHash": "4688daa5d30bd5476335ddfb2ccf60aa16d67a8bbb32cbc2e46012c5c5a813cc",
-      "admittedAt": [1, 2, 3, 4, 5, 6, 7],
+      "admittedAt": [1, 2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -963,12 +1028,12 @@
     "timestamp: caller asks for 3": {
       "stamp": 3,
       "entryHash": "14310e065ab3188f52511cbbe0d24945923d5f6040870c1715aa764b137280ca",
-      "admittedAt": [2, 3, 4, 5, 6, 7],
+      "admittedAt": [2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -976,7 +1041,7 @@
     "timestamp: subject, caller asks for 3": {
       "stamp": 4,
       "entryHash": "2a85aada3501277f077f058f0b4f4e6179612dd471044e8e9b7eace92e7374f3",
-      "admittedAt": [4, 5, 6, 7],
+      "admittedAt": [4, 5, 6, 7, 8],
       "refused": [
         { "at": [0, 1], "with": [
           "schemaVersion: too_small",
@@ -985,7 +1050,7 @@
         { "at": [2, 3], "with": [
           "schemaVersion: `subject` requires schemaVersion 4"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -993,20 +1058,20 @@
     "capture: caller asks for 1": {
       "stamp": 2,
       "entryHash": "c993dd9744c9f98bc096939e5d37c7f5b0490b47098dd961a01def5cc2a68ebf",
-      "admittedAt": [1, 2, 3, 4, 5, 6, 7],
+      "admittedAt": [1, 2, 3, 4, 5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
     },
     "capture: Egress, caller asks for 99": {
-      "stamp": 7,
-      "entryHash": "19fdd60cc46ec9f44bd9b6ffe45e1d8dbca6e1922f931e575057174a6e2dd7e2",
-      "admittedAt": [5, 6, 7],
+      "stamp": 8,
+      "entryHash": "01026731ee1a87d887702a3465a2e46c69c6ad9fc54d309aa6c64c3b6f2dae24",
+      "admittedAt": [5, 6, 7, 8],
       "refused": [
         { "at": [0], "with": [
           "schemaVersion: too_small",
@@ -1015,7 +1080,7 @@
         { "at": [1, 2, 3, 4], "with": [
           "schemaVersion: the Egress fields on a capture entry require schemaVersion 5"
         ] },
-        { "at": [8], "with": [
+        { "at": [9], "with": [
           "schemaVersion: too_big"
         ] }
       ]
@@ -1186,6 +1251,21 @@
       "name": "capture: a passive launched Capture",
       "keys": ["contentHash", "screenshotHash", "textHash", "inventory", "transactionRecordHash", "boundTls", "browserProduct", "browserVersion", "browserFamily", "passiveRule", "personaId", "personaLabel"],
       "digest": "a529427239e1c66e444c3762ba86880ec032e86a7dfc1d5747f985ef28eef475"
+    },
+    {
+      "name": "capture: browserConnection pipe",
+      "keys": ["contentHash", "screenshotHash", "textHash"],
+      "digest": "7e6d25f143a9ca3e5cf408521d07d25e94b906b8631a43e41429b187eed069d3"
+    },
+    {
+      "name": "capture: browserConnection port",
+      "keys": ["contentHash", "screenshotHash", "textHash"],
+      "digest": "7e6d25f143a9ca3e5cf408521d07d25e94b906b8631a43e41429b187eed069d3"
+    },
+    {
+      "name": "capture: a launched Capture in port mode",
+      "keys": ["contentHash", "screenshotHash", "textHash", "inventory", "scrollToLoad", "transactionRecordHash", "boundTls", "pdfHash", "browserProduct", "browserVersion", "browserFamily", "personaId", "personaLabel"],
+      "digest": "83163c6d90235fd994da12a42df57d716203c949726bc56103839b756d0c7685"
     },
     {
       "name": "capture: exhibitNumber and Egress",

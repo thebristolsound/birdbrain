@@ -1,4 +1,4 @@
-// The capture engine probe (D15 of docs/plans/2026-10-10-capture-engine-first-slice.md): does
+// The capture engine probe (D15 of https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md): does
 // enabling the CDP Network domain change what a page can observe, do CDP bodies match the served
 // payloads, and does printToPDF work offscreen? Taken from "The probe" in
 // docs/specs/2026-10-02-capture-engine-probe-spike.md, as an ES module, with `history.length`

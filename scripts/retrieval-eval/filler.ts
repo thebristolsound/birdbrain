@@ -1,6 +1,6 @@
 /**
  * Generated filler pages that bring the synthetic evaluation Case up to its
- * target size (docs/plans/2026-10-09-case-retrieval-first-slice.md, D10).
+ * target size (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md, D10).
  *
  * Deterministic: page `i` is the same on every run, so two runs of the
  * evaluation measure the same Case. The pages carry the decoy words the target

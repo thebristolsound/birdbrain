@@ -1,6 +1,6 @@
 /**
  * The synthetic evaluation Case's target pages and its one pooled file
- * (docs/plans/2026-10-09-case-retrieval-first-slice.md, D10).
+ * (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md, D10).
  *
  * Every page, person, address and host is invented. Hosts are subdomains of
  * example.com, example.net and example.org, which RFC 2606 reserves, and IP

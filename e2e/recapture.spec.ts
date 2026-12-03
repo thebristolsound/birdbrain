@@ -230,7 +230,7 @@ test.describe('Recapture (background capture)', () => {
     expect(sibling!.method).toBe('background')
   })
 
-  // D4 to D6 and D9 of docs/plans/2026-10-10-capture-engine-first-slice.md.
+  // D4 to D6 and D9 of https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md.
   test('records how Scroll-to-load ended and the screenshot facts, signed and mirrored', async ({
     page
   }) => {

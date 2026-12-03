@@ -90,7 +90,7 @@ audit's evidence, not read again.
 | 6 | The popup's Stop capture button also ends the Capture Session, which closes a launched browser. | D | Checked: `handleStopSession()` in `PopupApp.tsx` calls `stopSession()` after `STOP_CAPTURE`, and the launched browser service's `sessionEnded()` calls `closeBrowser()`. |
 | 7 | The popup says "Nothing you capture or select leaves Birdbrain." The app sends each Capture's hash to the timestamp authority, re-fetches certificate chains from the site, and syncs Shared Cases to Members. | D | Checked: the wording, `PopupApp.tsx:491`. |
 | 8 | The extension's scrolling screenshot stops when it reaches a byte budget and records nothing about the stop. | D | Checked: the loop in `content.ts:340-356`, and the card's "Full page" label in `toast.ts:294`. |
-| 9 | Three strings say an invite expires in 24 hours or "stays valid until" a time. An invite also ends when the Owner's app quits. | B | Checked: `memberModel.ts:233`, `:406`, `:1171` against the comment in `inviteRegistry.ts`. |
+| 9 | Four strings say an invite lasts 24 hours or stays valid until a time. An invite also ends when the Owner's app quits. | B | Checked: `memberModel.ts:233`, `:406`, `:1171`, `:1190` against the comment in `inviteRegistry.ts`. |
 | 10 | The recovery card says it "Makes a separate Case from the copy on this machine." Nothing does that yet; the button is drawn disabled. | B | Checked: `memberModel.ts:210` and the comment in `RecoveryCard.tsx`. |
 | 11 | "No headers were recorded for this capture." shows when a Capture's `headers` field is empty. Background and launched Captures keep their response headers in the Transaction Record. | C | Checked: the condition, `HeadersTlsTab.tsx:110`. Reported: where those Captures keep headers. |
 | 12 | Changing the storage location says only "Restart required for storage location change to take effect." Existing Case folders are not moved, so every Capture then reads as missing. | A | Checked: the notice, `StorageConfig.tsx:88`; the setting is only saved, `index.ts:690-696` starts storage at the new path, and `captureStore.ts` joins stored relative paths onto it. |
@@ -145,9 +145,11 @@ Each slice follows the plan's shape: one pull request, ten files or fewer, befor
 screenshots, and the tests and docs it breaks. A slice that touches a `blocking` file carries the
 `evidence-affecting` label and an Evidence impact section.
 
-- **Corrections first.** The Fix rows in files that are not `blocking`: the popup and options page,
-  the notices' one wording per event, the Sharing renderer strings, and Settings outside
-  `settings/db/` and `OperatorConfig.tsx`.
+- **Corrections first.** The Fix rows in files that are not `blocking`: the options page, the app
+  notices in `notify.ts`, the Sharing renderer strings, and Settings outside `settings/db/` and
+  `OperatorConfig.tsx`. The popup's Fix rows (`PopupApp.tsx`, `pageStatus.ts`) and one wording per
+  event, which also changes extension and main-process files (area D, section 9), touch `blocking`
+  files and carry the `evidence-affecting` label wherever they land.
 - **The IPC prefix.** `IpcFailure` on the routes area E names. A code change with no new wording.
 - **Settings and Diagnostics.** The Shorten and Cut rows of area A. `OperatorConfig.tsx` and
   `settings/db/` are `blocking`.
@@ -195,7 +197,7 @@ on Cases that an earlier build or the Tables tab archived.
 
 | Today | Words | Verdict | Becomes, or why |
 | --- | --- | --- | --- |
-| "This will permanently delete ALL archived cases, their captures, tags, selectors, and notes. This cannot be undone." (`DbUtilities.tsx:319`) | 17 | Fix | "Deletes every archived Case, with its Captures, Selectors and Notes, from the database. Tags and the files on disk stay. This cannot be undone." Tags are installation-wide (`CONTEXT.md`), and the purge removes only their applications (`removeCaseDependents`, `workingRowRepo.ts:352`; `tags` has no `case_id`). `purgeArchived` (`dbAdmin.ts:618`) deletes no file. An Operator who purges to get rid of material would think the files are gone. |
+| "This will permanently delete ALL archived cases, their captures, tags, selectors, and notes. This cannot be undone." (`DbUtilities.tsx:319`) | 17 | Fix | "Deletes every archived Case from the database with all its records: Captures, Exhibits, Selectors, Notes, pooled files and the rest. Tags and the files on disk stay. This cannot be undone." Tags are installation-wide (`CONTEXT.md`), and the purge removes only their applications (`removeCaseDependents`, `workingRowRepo.ts:352`; `tags` has no `case_id`). The Case's other tables cascade from `cases`, `exhibits` and `staging_files` included (`migrations.ts:964`, `:846`), so imported Exhibits and pooled files go too. `purgeArchived` (`dbAdmin.ts:618`) deletes no file. An Operator who purges to get rid of material would think the files are gone. |
 | "Permanently delete all archived cases and their captures from the database." (`DbUtilities.tsx:310`) | 11 | Cut | Restates the card title. The confirmation carries the consequence. |
 | "This will replace your current database with the selected backup file. All current data will be lost. The app will…" (`DbUtilities.tsx:380`) | 24 | Fix | "Replaces the database with the file you choose next, and keeps no copy of the current one. Records not in that file leave the app; capture files stay on disk." Two parts are false. No file is selected yet: the picker opens after this dialog (`ipcHandlers.ts:1666-1667`). "All current data" overstates the loss, because `restoreDatabase` replaces `birdbrain.db` alone (`dbRestore.ts:97`). The restart moves to the result line. The "keeps no copy" clause becomes false once slice 4 ships (see the note at the top). |
 | "Replace the current database with a backup file. Requires app restart." (`DbUtilities.tsx:371`) | 11 | Cut | Restates the title and the button, "Restore from File". The result line asks for the restart. |
@@ -243,7 +245,7 @@ embeds the Operator's identity word for word. Every change below is `evidence-af
 | "Required. Recorded in every capture's audit manifest and export report." (`OperatorConfig.tsx:110`) | 10 | Fix | "Written into every Manifest Entry, so exports and Shared Cases carry it." The Manifest belongs to the Case, not to a Capture, and `CONTEXT.md` calls it Manifest. Every entry type carries `operatorName` (`schemas.ts:756` and the others). The join request sends it to another installation (`joinHandshake.ts:158`). "Required" repeats the asterisk on the label. |
 | "Optional. Included in the export report." (`OperatorConfig.tsx:129`, `:149`, 2 strings) | 12 | Fix | "Goes into exports and Case Archives." The line is missing where the data goes. Role and organization also go into the Certification (`certification.ts:686-690`), into `evidence.json` (`export.ts:1616-1620`) and into the Case Archive header (`caseArchive.ts:452-454`). The two fields can share one line. |
 | "e.g. Independent Research Group" (`OperatorConfig.tsx:145`) | 4 | Shorten | "Independent Research Group" The writing guide rules out "e.g.", and a placeholder is already an example. |
-| "With this off, nothing is sent to a timestamp authority and captures made while it is off assert no trusted time; they are…" (`OperatorConfig.tsx:162`) | 35 | Fix | "With this off, nothing is sent to the timestamp authority. Captures made meanwhile are stamped once it is back on, with that later time. Existing trusted timestamps are kept." Stamping does resume: pending Captures go through the retry tick (`timestampWorker.ts:58-66`). The token then dates the Content Hash when it is issued, not at capture time. Claim discipline asks the line to say both what is stamped and when. Rule 5 makes the wording the maintainer's. |
+| "With this off, nothing is sent to a timestamp authority and captures made while it is off assert no trusted time; they are…" (`OperatorConfig.tsx:162`) | 35 | Fix | "With this off, nothing is sent to the timestamp authority. Captures made meanwhile are stamped once it is back on, with that later time. Existing trusted timestamps are kept." Stamping does resume: pending Captures go through the retry tick (`timestampWorker.ts:288-299`, `:313-322`). The token then dates the Content Hash when it is issued, not at capture time. Claim discipline asks the line to say both what is stamped and when. Rule 5 makes the wording the maintainer's. |
 | "RFC 3161 timestamp server. Defaults to DigiCert. Each request discloses the capture content hash, this device's IP address…" (`OperatorConfig.tsx:215`) | 26 | Fix | "Each request sends this authority a hash, never content, and it sees the address your Egress sends from. Defaults to DigiCert." The request goes through `egressFetch` (`timestamp.ts:12`, `:54`), so under a proxy or Tor the authority sees the proxy's address, not this computer's. "Timestamp server" is close to the TSA terms that `CONTEXT.md` lists to avoid ("time server, timestamp service"), and the label already names it. A receipt stamp in a Shared Case sends an Entry Hash, so the line says "a hash" rather than "the capture content hash". |
 | "Not in use while trusted timestamping is off. Nothing is sent to this endpoint." (`OperatorConfig.tsx:216`) | 14 | Shorten | "Not in use while trusted timestamping is off." The switch above already says that nothing is sent. |
 | "Stable device identifier - stamped on every capture and export. Cannot be changed." (`OperatorConfig.tsx:234`) | 12 | Fix | "Written into every Manifest Entry, so exports and Shared Cases carry it. Cannot be changed." The ID identifies the installation, not the device (`CONTEXT.md`: one person on two machines is two members). `CONTEXT.md` reserves "stamped" for a trusted timestamp. Entries carry this ID as `operatorId` (`captureLifecycle.ts:1562` and others). |
@@ -284,7 +286,7 @@ establishes (#622), so under rule 5 their wording is the maintainer's.
 | "To reconcile, delete the capture again from its case. That appends a fresh signed deletion entry and removes the row…" (`DiagnosticsPanel.tsx:209`) | 51 | Shorten | "To reconcile, delete the Capture again from its Case. That signs a new deletion entry and removes the row; the first entry stays in the Manifest." The reason no repair is possible goes to the docs. `features.mdx` already says the Manifest is append-only. |
 | ": the finding asserts a valid chain, and these chains did not verify." (`DiagnosticsPanel.tsx:232`) | 12 | Fix | Remove the clause, so the line reads "Nothing is claimed about deletions in that Case." A Case also lands on this list when its Manifest is missing or unreadable (`deletionReconciliation.ts:114`, `:125`), and each row already gives its own reason. |
 | "No OS credential store (Keychain, DPAPI, or a Linux Secret Service) was available when this installation's signing key was…" (`DiagnosticsPanel.tsx:404`) | 27 | Shorten | "Stored unencrypted: no OS credential store was available when it was made. Anything that can read this user's files can sign with it." The consequence that matters is what a readable key does to the Manifest's assurance (writing guide, claim discipline), so the wording is the maintainer's. The names of the credential stores go to `features.mdx`. |
-| "No capture is sent to a timestamp authority, and captures made while it is off assert no trusted time; timestamps already…" (`DiagnosticsPanel.tsx:427`) | 29 | Fix | "Nothing is sent to the timestamp authority. New Captures stay unstamped until you turn it on under Settings → Operator." No Capture is ever sent, only a hash. The current line also leaves out that Captures made while timestamping is off are stamped once it is back on (`timestampWorker.ts:58-66`). |
+| "No capture is sent to a timestamp authority, and captures made while it is off assert no trusted time; timestamps already…" (`DiagnosticsPanel.tsx:427`) | 29 | Fix | "Nothing is sent to the timestamp authority. New Captures stay unstamped until you turn it on under Settings → Operator." No Capture is ever sent, only a hash. The current line also leaves out that Captures made while timestamping is off are stamped once it is back on (`timestampWorker.ts:288-299`, `:313-322`). |
 | "None recorded. Data extraction runs are logged here with their duration." (`DiagnosticsPanel.tsx:464`) | 11 | Shorten | "None recorded." Field-index builds are logged here too (`captureLifecycle.ts:1166`). The second sentence is therefore incomplete, and it explains how the log works. |
 | "Describe what happened, then save a bundle to attach to your issue." (`ReportProblemDialog.tsx:92`) | 12 | Cut | The title and the fields already say this. Where the file goes is stated once, further down the dialog. |
 | "your description below, when you made it, your app version, platform, and installation identifier, and the log entry ID…" (`ReportProblemDialog.tsx:33`) | 27 | Shorten | "your description, the date, app version, platform, installation ID, and the error's log entry ID if any" |
@@ -303,7 +305,7 @@ stays. `FoundBrowsers.tsx` also shows on the Capture tab, but it belongs to the 
 
 | Today | Words | Verdict | Becomes, or why |
 | --- | --- | --- | --- |
-| "Restart required for storage location change to take effect." (`StorageConfig.tsx:88`) | 9 | Fix | "Restart to use it. Existing Cases are not moved, so Birdbrain will not find their files." Nothing moves the Case folders (`index.ts:688-697`), and every Capture path resolves against the current root (`captureStore.ts:217-255`). After the restart, every existing Capture reads as missing, and **Find & Clean Orphans** then offers to delete its row (`findOrphans`, `dbAdmin.ts:640`). |
+| "Restart required for storage location change to take effect." (`StorageConfig.tsx:88`) | 9 | Fix | "Restart to use it. Existing Cases are not moved, so Birdbrain will not find their files." Nothing moves the Case folders (`index.ts:688-697`), and every Capture path resolves against the current root (`captureStore.ts:217-255`). After the restart, every existing Capture reads as missing, and **Find & Clean Orphans** then offers to delete the row of each one outside a Shared Case (`findOrphans`, `dbAdmin.ts:640`, `:667-671`). |
 | "Locked: auto-capture is set to capture every page." (`CapturePreferences.tsx:174`) | 8 | Fix | "Locked by a setting from an earlier build." Nothing captures every page in this build, as the line above it says. Only an earlier build could store the `auto` mode: this switch writes only `notify` or `per-case` (`CapturePreferences.tsx:154`). `CONTEXT.md` lists "auto-capture" among its flagged ambiguities and gives other words for each meaning. The switch's own label, "Auto-capture", has the same problem, and renaming it is the maintainer's decision. |
 | "e.g. *.google.com or facebook.com" (`CapturePreferences.tsx:91`) | 4 | Cut | The line under the field already gives the three pattern forms, each with an example. |
 | "Disable animations throughout the app" (`AppearanceConfig.tsx:99`) | 5 | Cut | Restates "Reduce motion". |
@@ -355,8 +357,8 @@ Most serious first.
    location change to take effect." (`StorageConfig.tsx:88`) does not say that existing Cases stay
    in the old folder. `index.ts:688-697` starts storage at the new path and moves nothing.
    `captureStore.ts:217-255` resolves every Capture path against the new root. After the restart,
-   every Capture reads as missing, and `findOrphans` (`dbAdmin.ts:640`) reports each one as an
-   orphan that **Clean** deletes.
+   every Capture reads as missing, and `findOrphans` (`dbAdmin.ts:640`) reports each one outside a
+   Shared Case as an orphan that **Clean** deletes; it skips Shared Cases (`dbAdmin.ts:667-671`).
 2. **The Egress lines leave out that Shared Case sync ignores the Egress, and they use "route".**
    This affects the 71-word paragraph (`NetworkConfig.tsx:198`), the line shown when the Egress
    cannot be read (`NetworkConfig.tsx:206`) and the status row "Egress unknown · nothing sent"
@@ -371,7 +373,9 @@ Most serious first.
 4. **The purge confirmation names the wrong data.** `DbUtilities.tsx:319` says Tags are deleted.
    Tags are installation-wide, and `removeCaseDependents` (`workingRowRepo.ts:352`) removes only
    their applications. The confirmation also does not say that the Case's files stay on disk,
-   which they do because `purgeArchived` (`dbAdmin.ts:618`) deletes rows only.
+   which they do because `purgeArchived` (`dbAdmin.ts:618`) deletes rows only. It leaves out the
+   Case's other Exhibits and its pooled files, whose rows cascade from `cases`
+   (`migrations.ts:964`, `:846`).
 5. **The file-restore confirmation states two things that are false.** `DbUtilities.tsx:380`
    refers to "the selected backup file" before any file is chosen (`ipcHandlers.ts:1666-1667`),
    and it says "All current data will be lost" although only `birdbrain.db` is replaced
@@ -384,7 +388,7 @@ Most serious first.
    while timestamping is off "are timestamped if you turn it back on" but not that the token
    then dates the hash at that later time. `DiagnosticsPanel.tsx:427` says "No capture is sent",
    although only a hash is ever sent, and it leaves out that stamping resumes
-   (`timestampWorker.ts:58-66`).
+   (`timestampWorker.ts:288-299`, `:313-322`).
 8. **Checking for updates automatically also downloads them.** `UpdatesConfig.tsx:192` describes
    only the check. `updater.ts:163-167` downloads any available update while the switch is on,
    and the line names no host.
@@ -458,7 +462,7 @@ tranche words.
 
 1,657 words in view become 1,228, a cut of 26 percent. The cut is smaller than the first
 tranche's because most of what stays here is errors, results and consequences. Two of the
-longest strings carry most of it: the snapshot confirmation goes from 134 words (129 in the
+longest strings carry a quarter of it: the snapshot confirmation goes from 134 words (129 in the
 plan's count) to 49, and the Egress paragraph from 71 to 45. Nine Fix rows add words, because
 each adds the missing destination or consequence.
 
@@ -496,7 +500,7 @@ these files is `blocking`.
 | "Egress is set to ‹…›. That covers captures, not sync: connections to members leave this computer …" (`memberModel.ts:342`) | 77 | Shorten | "Sync does not use the Egress: it connects from this computer directly. Members receive every network address this computer has, a system VPN's included, and the relay sees the one you reach it from. No setting changes this. If these addresses must stay private, do not share or join a Case on this computer." A consequence, so it stays in view. The notice also shows on the join card (`JoinCaseCard.tsx:72`), where "do not share this Case" does not fit. An unreadable Egress prints today as "Egress is set to Unavailable" (`memberModel.ts:132`), so the new line does not name the Egress. |
 | "A fingerprint identifies this installation's signing key, not a person. Read it aloud to a peer …" (`memberModel.ts:190`) | 31 | Tooltip | "Identifies this installation's signing key, not a person. To show it is you, read it to a member over a channel you already trust." On the "Key fingerprint" label. Nobody acts on it on this card; the join request carries the step when it matters. "Peer" is on Member's _Avoid_ list. |
 | "A member is an installation. One person on two machines appears twice, with two Member Codes. …" (`memberModel.ts:198`) | 32 | Fix | "One person on two computers is two members, with two Member Codes. Selectors, the Staging Pool and TSA settings are not synced." The app has no to-do items: nothing in `src/` stores or shows one. The list comes from decision 17 of the Shared Cases design (`docs/specs/2026-09-19-collaborative-cases-design.md:61`). What syncs is the six tables in `workingRowRepo.ts:15-22`. |
-| "Peers connect to each other directly. When a direct connection fails, this relay carries the …" (`memberModel.ts:203`) | 53 | Fix | "Carries the connection when members cannot connect directly. It sees which installations connect, when, and how much data passes, but not Case content, which is encrypted between members. Case files on this disk are not encrypted by Birdbrain." The field's placeholder, "default relays", becomes "n0's public relays". Nothing on the card names who runs the default relays (`irohTransport.ts:205-206`); `features.mdx:348` does. The first sentence's mechanism is in `features.mdx` already. The last sentence is true today and kept word for word. It becomes false when live-store encryption ships, and the live-store encryption UI brief (`docs/specs/2026-11-30-live-store-encryption-ui-brief.md`) already lists it for rewording. "Case files" is close to "case file", which `CONTEXT.md` lists to avoid for a Case Archive, so that rewording can say "this Case's files". |
+| "Peers connect to each other directly. When a direct connection fails, this relay carries the …" (`memberModel.ts:203`) | 53 | Fix | "Carries the connection when members cannot connect directly. It sees which installations connect, when, and how much data passes, but not Case content, which is encrypted between members. Case files on this disk are not encrypted by Birdbrain." The field's placeholder, "default relays", becomes "n0's public relays". Nothing on the card names who runs the default relays (`irohTransport.ts:205-206`); `features.mdx:348` does. The first sentence's mechanism is in `features.mdx` already. The last sentence is true today and kept word for word. It becomes false when live-store encryption ships, and the live-store encryption UI brief (`docs/specs/2026-11-30-live-store-encryption-ui-brief.md`, in pull request #2325, which has not merged) already lists it for rewording. "Case files" is close to "case file", which `CONTEXT.md` lists to avoid for a Case Archive, so that rewording can say "this Case's files". |
 | "Restart Birdbrain to use a changed relay address." (`RelayCard.tsx:53`) | 8 | Fix | "Applies to every Shared Case on this computer, after a restart." The field sits in one Case's settings and writes the installation-wide `sharingRelayUrl` (`irohTransport.ts:78-84`), so a change moves every Shared Case's connections to that relay. `tester-guide.mdx:177-178` says so; the screen does not. |
 | "Try syncing again after the relay answers." (`memberModel.ts:219`) | 7 | Cut | The relay banner's Retry button is beside it. |
 | "Create a new Case from my copy" (`memberModel.ts:208`) | 7 | Cut | Goes with the Recovery card; see the next row. |
@@ -570,8 +574,8 @@ what an export holds, so their wording is the maintainer's.
 | "Their notes, and tags" (`memberModel.ts:466`) | 4 | Shorten | "Their Notes and Tags" The comma is a slip; the form with Exhibits keeps its list commas. |
 | "Recorded in your Manifest as member-revoke. Cannot be undone; their installation cannot rejoin …" (`memberModel.ts:272`) | 15 | Keep | Cannot be undone, and true: `addMember` refuses an installation already on the roster, revoked or not (`membership.ts:225-231`). |
 | "At the last verification, the entry, bytes, and hash verified." (`memberModel.ts:266`) | 10 | Keep | What a check found (rule 5). It shows only when the Capture's last check passed and the chain verdict is valid (`CaptureSharingDetails.tsx:72-80`); the dated form at `CaptureSharingDetails.tsx:77` is the same line. |
-| "The Exhibit stays in the Case and in every member's copy; exports list it as excluded." (`memberModel.ts:268`) | 16 | Fix | "It stays in every member's copy, and exports still enclose it, marked excluded." The banner's line; see the next row. |
-| "The Exhibit stays in the Case and in every member's copy. Exports will list it as excluded, …" (`memberModel.ts:276`) | 29 | Fix | "Exports still enclose it, marked excluded with your name and the time. It stays in every member's copy." An excluded Exhibit ships with its bytes: the Certification titles its list "Exclusions (enclosed, not omitted)" (`certification.ts:772`), and `reportHtml.ts:263-264` and `verifyRunbook.ts:689-691` say the same. Under the action "Exclude from export", today's "rather than leave it out silently" lets an Operator believe the Exhibit stays out of the package. The confirm's "Only ‹author› can delete it." stays: only the author writes `deletion` (`captureLifecycle.ts:1254`). |
+| "The Exhibit stays in the Case and in every member's copy; exports list it as excluded." (`memberModel.ts:268`) | 16 | Fix | "It stays in every member's copy. Exports list it as excluded and still enclose it unless a selection leaves it out." The banner's line; see the next row. |
+| "The Exhibit stays in the Case and in every member's copy. Exports will list it as excluded, …" (`memberModel.ts:276`) | 29 | Fix | "Exports list it as excluded, with your name and the time, and still enclose it unless a selection leaves it out. It stays in every member's copy." An excluded Exhibit ships with its bytes: the Certification titles its list "Exclusions (enclosed, not omitted)" (`certification.ts:772`), and `reportHtml.ts:263-264` and `verifyRunbook.ts:689-691` say the same. A selection export can leave it out like any other Exhibit and still lists the exclusion (`reportHtml.ts:279-283`, `certification.ts:773`). Under the action "Exclude from export", today's "rather than leave it out silently" lets an Operator believe the Exhibit stays out of the package. The confirm's "Only ‹author› can delete it." stays: only the author writes `deletion` (`captureLifecycle.ts:1254`). |
 | "· received by you ‹…› in merge #‹…›" (`CaptureSharingDetails.tsx:62`) | 5 | Keep | Names the `merge` entry that brought this Capture here. |
 
 ### Manifest ledger on the Data screen
@@ -615,10 +619,11 @@ That is a defect of the notices, not of this copy.
 - 13 Tailwind class strings: `CaseRoleLine.tsx:25`, `CaseSettingsView.tsx:17`, six in
   `MemberCodeChip.tsx`, `MemberCodeField.tsx:34`, three in `MembersList.tsx`,
   `NetworkNotice.tsx:34`.
-- 2 constants nothing reads: `chainNoteVerified`, "Verified chain · Seq is the entry index"
-  (`memberModel.ts:283`), and `joinFingerprintLead` (`memberModel.ts:264`). A test asserts the
-  first is not shown (`ManifestLedgerSharing.test.tsx:54`). It holds a bare "Verified"; deleting
-  both keeps them off every screen.
+- 2 constants nothing under `src/` reads: `chainNoteVerified`, "Verified chain · Seq is the entry
+  index" (`memberModel.ts:283`), and `joinFingerprintLead` (`memberModel.ts:264`). Only tests name
+  the first: `ManifestLedgerSharing.test.tsx:54` asserts it is absent, on a broken chain only, and
+  `memberModel.test.ts:980` pins its text, so deleting it changes that test. It holds a bare
+  "Verified"; deleting both keeps them off every screen.
 - 56 main-process messages that end in the log or in a sync outcome's `detail`, which no screen
   reads (`sharingService.ts:415`, `:549`): `session.ts` (9), `receivedEvidence.ts` (9),
   `workingRows.ts` (11; one shows only as "Referenced record does not exist",
@@ -636,8 +641,9 @@ That is a defect of the notices, not of this copy.
 Most serious first.
 
 1. **The exclusion copy says the opposite of what an export does.** An excluded Exhibit ships
-   with its bytes, listed as excluded (`certification.ts:772`, `reportHtml.ts:263-264`,
-   `verifyRunbook.ts:689-691`; design `docs/specs/2026-09-19-collaborative-cases-design.md:119`).
+   with its bytes unless a selection leaves it out, and is listed as excluded either way
+   (`certification.ts:772`, `:773`, `reportHtml.ts:263-264`, `verifyRunbook.ts:689-691`; design
+   `docs/specs/2026-09-19-collaborative-cases-design.md:119`).
    The action reads "Exclude from export", and the confirm ends "rather than leave it out
    silently" (`memberModel.ts:276-277`, `:268`). Corrected wording is in "Revoke and exclude".
    Two more say the same thing and are the maintainer's: the label "Exclude from export" and
@@ -653,9 +659,9 @@ Most serious first.
    connection and the relay did not answer" and "the relay URL is in Settings". No dial was
    tried (`irohTransport.ts:211-214`, `sharingService.ts:291-294`), and the relay field is only
    on a Shared Case's Members tab (`MembersTab.tsx:222`).
-4. **Invites end when the Owner quits Birdbrain, and three strings say they last 24 hours.**
-   `inviteRegistry.ts:5-7` holds them in memory only. `memberModel.ts:232-233`, `:406-407` and
-   `:1190` say otherwise or leave it out.
+4. **Invites end when the Owner quits Birdbrain, and four strings say they last 24 hours or stay
+   valid until a time.** `inviteRegistry.ts:5-7` holds them in memory only.
+   `memberModel.ts:232-233`, `:406-407`, `:1171` and `:1190` say otherwise or leave it out.
 5. **"They scan it from the Join screen":** the Join screen has no scanner
    (`memberModel.ts:239`, `JoinCaseCard.tsx:95`).
 6. **The not-shared card overclaims signing and states a limit nothing enforces.** "Every
@@ -710,8 +716,9 @@ Most serious first.
 Of the 1,298 words in view today, 844 stay in view after these verdicts and 24 move into one
 tip: 454 words leave view, 35 percent. The share is smaller than the first tranche's 59 percent
 because 39 strings are corrections, most of them consequences that stay in view, and because
-five rows grow: the relay field's scope, the invite that ends with the Owner's app, and the
-three join-card rows that replace 14 internal messages (102 words) with 30 words of their own.
+seven rows grow: the relay field's scope, the invite that ends with the Owner's app, the
+not-shared card (39 words to about 42), the ledger's order line (8 to 9), and the three join-card
+rows that replace 14 internal messages (102 words) with 30 words of their own.
 How-it-works text in two Fix rows (the ledger footer's Seq and `merge` sentences, and the relay
 card's first two sentences) leaves the screen for `features.mdx`; the second is there already.
 Counts per string assign every worklist line of a multi-line string its row's verdict. The Keep
@@ -767,7 +774,7 @@ the Manifest ledger, Indicators and Unreviewed Captures. Everything under
 | Labels of three words or fewer with an avoided term (see the Fix list for each) | – | Fix | "Indicators" → "Extracted Data"; "Search indicators..." → "Search Extracted Data…"; "‹n› indicators extracted" → "‹n› values extracted"; "‹n› pages" → "‹n› Captures"; "Keyword Hits" and "Keyword hit(s)" → "Selector matches"; "Manifest Ledger" → "Manifest"; the table's accessible name "Artifacts" → "Files". |
 
 Not in the worklist: `DataExplorer.tsx`, the screen's shell, was in no area's list. Its titles
-"Keyword hits" and "Manifest ledger" (`DataExplorer.tsx:82`, `:84`) take the same corrections, and
+"Keyword hits" and "Manifest ledger" (`DataExplorer.tsx:83`, `:85`) take the same corrections, and
 its empty state "No exceptions among the verified rows." (`DataExplorer.tsx:765`) uses
 "verified" for rows that were checked; "No exceptions among the rows checked so far." says it.
 Also not judged: `capturedTitle`'s last case, "Created ‹…›; its parent Exhibit is not in this
@@ -860,8 +867,8 @@ engine work. No file here is `blocking`.
    indicators..." (`IndicatorsView.tsx:116`), "‹n› indicators extracted" (`IndicatorsView.tsx:105`)
    use a word on the Extracted Datum `_Avoid_` list. "‹n› pages" (`IndicatorsView.tsx:163`, `:284`) counts
    Captures (`extractedDataRepo.ts:79`), and "page" is on the Capture list. "Keyword Hits"
-   (`dataTreeModel.ts:338`, `DataExplorer.tsx:82`) uses "keyword" (Selector) and "hit" (Persisted
-   Match, Finding). "Manifest Ledger" (`dataTreeModel.ts:367`, `DataExplorer.tsx:84`) uses
+   (`dataTreeModel.ts:338`, `DataExplorer.tsx:83`) uses "keyword" (Selector) and "hit" (Persisted
+   Match, Finding). "Manifest Ledger" (`dataTreeModel.ts:367`, `DataExplorer.tsx:85`) uses
    "ledger" (Manifest). The table's accessible name "Artifacts" (`ArtifactTable.tsx:135`) uses
    "artifact" (Exhibit). Replacements are in the Data table's last row. Every one is in a
    `blocking` file, and `features.mdx:231`, `e2e/data-indicators.spec.ts` and four unit test
@@ -935,8 +942,8 @@ Counting notes. The capture card's template (`toast.ts:245`) is 241 words in the
 all CSS. Only "View in Birdbrain" and "Recapture" are in view, so the counts take it as 4 words.
 The options page's screenshot note is one constant spread over four worklist rows
 (`OptionsApp.tsx:111-114`, 53 words). The worklist misses one notice: `staging.discard_failed`,
-"Couldn't delete a pooled file; it stays in the pool" (`notify.ts:249`, 10 words). Keep is the
-verdict for that one; it is not in the counts.
+"Couldn't delete a pooled file; it stays in the pool" (`notify.ts:249`, 10 words), which the
+filter dropped. It is not judged here and is not in the counts.
 
 ### 1. Extension popup
 
@@ -1052,7 +1059,9 @@ the content script, which only logs them. All seven count as not shown.
 
 ### 7. App notices
 
-`src/renderer/lib/notify.ts` is not on the include list. It holds 117 labels, one line each.
+`src/renderer/lib/notify.ts` is not on the include list. It holds 125 labels, one line each
+(`notify.ts:118-289`). The worklist holds 117 of them: seven are under four words, and the filter
+missed `notify.ts:249`.
 Most are outcomes and stay as they are. The table lists the labels that are wrong, overstate,
 name a term two ways, or use an em dash in place of a sentence break.
 
@@ -1102,8 +1111,8 @@ demonstration case" (`cases.ts:123`) is replaced by "Couldn't delete demo case."
 
 ### 9. One event, several wordings
 
-**The missing Operator name: one wording, not ten.** The main process words it five ways, plus a
-sixth with no tail:
+**The missing Operator name: one wording, not ten.** The main process words it four ways, plus a
+fifth with no tail:
 
 - "Operator name required. Configure your name in Birdbrain settings before capturing."
   (`captureServer.ts:73-74`). The extension shows it after "Capture rejected: " and the
@@ -1185,7 +1194,7 @@ Most serious first. Each item gives its evidence.
    labels the image "Full page" (`toast.ts:294`). The stitch actually stops at a 100 MB raw
    bitmap budget (`content.ts:349-352`, `constants.ts:38`), about three screens on a 2x display,
    and reports nothing. The note can be corrected now. The card needs `content.ts` to report the
-   cut, which makes this evidence-affecting and worth filing.
+   cut, which makes this evidence-affecting. Filed as #2336.
 4. **"Picking here switches the Birdbrain app too" is false while a launched browser is open.**
    The session refuses the switch without saying so (`session.ts:129-133`; pinned at
    `launchedBrowser/service.ts:496`). The route still answers with the picked Case
@@ -1300,9 +1309,10 @@ Most of the area never shows. The routes, established before any string was judg
 - **Any other throw in a handler** is rethrown unless it carries a SQLite code (`ipcWrap.ts:123-129`).
   Three codes get a message of their own, and any other `SQLITE_` code is refused with SQLite's own
   message (`ipcWrap.ts:47-61`). Electron rejects the call
-  with "Error invoking remote method '‹channel›': Error: ‹message›"
-  (`tests/preload/refusalSeam.test.ts:36`), and that whole line is what the call sites below
-  print. See Routes R1.
+  with "Error invoking remote method '‹channel›': Error: ‹message›", and that whole line is what
+  the call sites below print. The citation for that prefix is the stub of Electron in
+  `tests/preload/refusalSeam.test.ts:36`, which models it; no test checks it against Electron
+  itself. See Routes R1.
 - **The Capture log** (status group, Capture log popover) prints an event's `error`,
   `skipReason`, `screenshotWarning` and `warning` (`CaptureHealth.tsx:98-103`). Background Job
   failures reach it as `err.message` (`recapture.ts:737-745`); extension and launched-browser
@@ -1314,8 +1324,9 @@ Most of the area never shows. The routes, established before any string was judg
 - **The Chrome extension** prints the Capture Server's error text after "Capture rejected: "
   or "Selector rejected: " for a 400 only (`extension/src/background.ts:622`, `:969`) and its
   own text for 403, 404 and 500. The in-page selection bar prints every error text verbatim
-  (`background.ts:995-1023`). The capture card's two routes are replaced by the extension's
-  own text (`background.ts:1532`, `:1565`).
+  (`background.ts:995-1023`). The capture card's two routes show none of their own text: the
+  extension ignores a failed card fetch (`background.ts:942-946`) and replaces a failed tag change
+  with its own text (`:1565`).
 - **Native boxes**: the startup and crash boxes in `src/main/index.ts` and the signing key box in
   `signingKey.ts`. A startup throw other than the three named ones shows only the generic box,
   so its message is not shown.
@@ -1365,7 +1376,7 @@ being edited (`DbTables.tsx:93`, `:103`). A change to a string in `db/` is `evid
 
 | Today | Words | Verdict | Becomes, or why |
 | --- | --- | --- | --- |
-| "The snapshot could not be restored, and the database file it was writing over is no …" (`ipcHandlers.ts:1770-1772`) | 29 | Fix | "The snapshot could not be restored, and the database file is no longer readable. Do not restart Birdbrain: restore a backup now. See Diagnostics → Log." See Fix list, item 1. |
+| "The snapshot could not be restored, and the database file it was writing over is no …" (`ipcHandlers.ts:1770-1772`) | 29 | Fix | "The snapshot could not be restored, and the database file is no longer readable. Do not restart Birdbrain: restore a backup now. See Diagnostics → Log." See Fix list, item 1, which also gives the snapshot path's own reason for "Restart"; which reason the message follows is the maintainer's. |
 | "The chosen file could not be copied. See the log for details." (`ipcHandlers.ts:1660`) | 12 | Shorten | "The chosen file could not be copied. See Diagnostics → Log." The log is a tab of Settings → Diagnostics (`DiagnosticsPanel.tsx:355`). |
 | "The chosen file could not be upgraded to this version of Birdbrain. See the log for details." (`ipcHandlers.ts:1662-1663`) | 17 | Shorten | "The chosen file could not be upgraded to this version of Birdbrain. See Diagnostics → Log." |
 | "The restore could not replace the database. Your database is still open, as it was …" (`ipcHandlers.ts:1708-1709`) | 21 | Shorten | "The restore could not replace the database. Your database is still open, as it was before. See Diagnostics → Log." |
@@ -1539,9 +1550,13 @@ These are not wording faults, but they decide what an Operator reads.
    (`ipcHandlers.ts:1704-1705`), and that `initDatabase` on a truncated or zero-length file builds
    a fresh, empty schema (`ipcHandlers.ts:1754-1761`). The file restore says "Do not restart
    Birdbrain: restore a backup now." for the same state (`ipcHandlers.ts:1710-1711`), and a file
-   restore works with no database open (`:1705`). Becomes: "The snapshot could not be restored,
-   and the database file is no longer readable. Do not restart Birdbrain: restore a backup now.
-   See Diagnostics → Log."
+   restore works with no database open (`:1705`). The snapshot path's own comment gives the other
+   side (`ipcHandlers.ts:1764-1768`): the path returns without `initDatabase`, so later calls in
+   the session fail with "Database not initialized", and "Restart" ties that failure to the
+   restore. The file restore leaves the same state (`dbRestore.ts:171`) and its message drops that
+   tie. Which reason the message follows is the maintainer's. If it is the migration, the message
+   becomes: "The snapshot could not be restored, and the database file is no longer readable. Do
+   not restart Birdbrain: restore a backup now. See Diagnostics → Log."
 2. **The signing key box implies the key can be protected later.** "If that is not intended,
    install and unlock a Secret Service provider and restart Birdbrain" (`signingKey.ts:103-104`).
    After "Continue unprotected" the key is written in plaintext (`signingKey.ts:224`) and every
@@ -1620,8 +1635,10 @@ Birdbrain, so the screen tests (1, 7 and 8 of the plan) do not apply and length 
 Each string was checked, in this order, against the writing guide's claim discipline (each
 statement of what a mechanism proves also says what it does not; no unqualified assurance word; no
 language about legal proceedings), against the code that produces the fact, against `CONTEXT.md`,
-and for readability. No string in the area uses that language; the few such words
-that exist are in code comments only (`certification.ts:379`, `:458`), which ship nowhere.
+and for readability. No string in the area uses that language. The Certification's "not a legal
+declaration" (`certification.ts:603`) is ADR-0043's sentence and says what the document is not.
+The other such words are in code comments only (`certification.ts:379`, `:458`), which ship
+nowhere.
 
 ### Every change here is evidence-affecting
 
@@ -1663,7 +1680,8 @@ it is the maintainer's.
 - **`VERIFY.md` changes with the package's version.** It prints the schema the package needs, the
   schema the writing build reads, the app version, and `EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION`
   (`verifyRunbook.ts:94-108`, `:182-196`). `tests/main/services/verifyRunbook.test.ts:35-88` pins
-  those sentences by number.
+  the first three by number. It reads only the "Manifest schema version" section (`:25-30`), not
+  the `:182-196` sentences.
 - **Step numbers are guarded.** `tests/main/services/verifyProcedure.test.ts` fails on a step
   number written by hand in `verifyScript.ts`, `verifyRunbook.ts` or `reportHtml.ts`. Every
   proposal below that says "step 2" or "step 6" has to be built with `stepRef()`.
@@ -1686,7 +1704,7 @@ Tests that pin this text: `tests/main/services/export.test.ts` (for example `:29
 statement in the `packageSentences` list), `tests/main/services/reportCaptureEngine.test.ts`
 (`:137` the "rulings of" row, and the inventory, Transaction Record and TLS blocks),
 `tests/main/services/reportCitationInvariants.test.ts` (`:95-106` the closed set of companion
-files, `:429-431` the step titles, `:459` the Wayback note title),
+files, `:422-432` the step titles, `:459` the Wayback note title),
 `tests/main/services/importedCasePackage.test.ts:977` ("Integrity at verification … Verified"),
 `tests/main/services/certification.test.ts:146` (reads the report's signature rows),
 `tests/main/services/sharedCaseExport.test.ts`, and the known answers.
@@ -1724,7 +1742,7 @@ files, `:429-431` the step titles, `:459` the Wayback note title),
 | "the captures, the manifest or the packaged artefacts" (`reportHtml.ts:1664`) | 8 | Shorten | "artifacts": the writing guide asks for American spelling. The same applies to every shown "artefact" (about ten), "organisation" (`:1219`), "behaviour" (`:1344`) and "labelled" (`:1225`). The statement itself stays (ADR-0043); see Fix list item 22. |
 | Exhibit plate (`reportHtml.ts:1862`): "Capture SHA-256 (full)" (`:1877`), "Stored artefacts" | 40 | Fix | "Content Hash (SHA-256)" (`CONTEXT.md` avoids "capture hash"); "Stored artifacts". |
 | "Responses recorded without their body: every body the launched browser returned as text, …(rulings of…" (`reportHtml.ts:2065`) | 42 | Shorten | Drop "(rulings of 2026-10-17 and 2026-10-26 on durable messages and character sets)". It points a recipient at records they cannot read. |
-| "Each other member's chain is enclosed beside manifest.jsonl‹…›, and the package is signed by the exporting member's installation key." (`reportHtml.ts:2745`) | 19 | Fix | "…, and the export entry and this member's chain are signed with the exporting member's installation key." No signature covers "the package" as such. |
+| "Each other member's chain is enclosed beside manifest.jsonl‹…›, and the package is signed by the exporting member's installation key." (`reportHtml.ts:2745`) | 19 | Fix | "…, and the export entry and this member's chain are signed with the exporting member's installation key." The new wording names what the key signs: the export entry, whose Package Hash covers every packaged file except evidence.json and export-entry.json (`export.ts:861`, `:1669-1674`). No signature covers the zip itself. |
 | "No RFC 3161 token attesting this capture's content digest is recorded; the manifest does not state whether one was ever requested…" (`reportHtml.ts:990-992`) | 35 | Keep | Wording settled by #1169: it never claims a token was requested. |
 | "The manifest holds an entry written by a newer Birdbrain … That is not a finding of alteration." (`reportHtml.ts:850-852`, `:917-919`) | 34 each | Keep | States what the result is not (X25). |
 | "Corroboration only — archive.org references, not bound to the capture … It does not establish what the archived page contained…" (`reportHtml.ts:1774`) | 102 | Keep | Says what a Wayback Ref shows and does not. |
@@ -1743,17 +1761,19 @@ Evidence impact section. ADR-0043 gives it its heading and its "not a legal decl
 
 Tests that pin this text: `tests/main/services/certification.test.ts` (`:296` "not a legal
 declaration", `:304-305` self-asserted, `:344-349`, `:439`, `:480` the trusted-time prose "All 1
-exhibit in this export carry an", `:603-695` "Not contacted", `:736-758` no coverage claim;
-`:406` asserts only that "RFC 3161 TSA" is absent from one case), `tests/main/services/export.test.ts:3227`, and the known answers.
+exhibit in this export carry an", `:603-695` "Not contacted", `:736-758` no coverage claim,
+`:1243-1247` the end of the process statement, and `:1168-1170` and `:1267-1269`, which pin the
+whole document's SHA-256, so every wording change here moves them; `:406` asserts only that
+"RFC 3161 TSA" is absent from one case) and the known answers.
 
 | Today | Words | Verdict | Becomes, or why |
 | --- | --- | --- | --- |
-| "Each web page was captured as a self-contained MHTML archive. The captured bytes / were hashed with SHA-256 and recorded in a hash-chained append-only manifest, so that / any later alteration of a capture or of the manifest is detectable. Where enabled, the / capture content hash was submitted to an RFC 3161 Time-Stamping Authority and the / returned timestamp token was retained alongside the capture." (`certification.ts:332-336`, five strings) | 61 | Fix | "Each web page was saved as an MHTML archive (older Captures as HTML), and every file an exhibit holds was hashed with SHA-256. Each hash is recorded in a hash-chained Manifest, and entries written since per-entry signing began are signed with this installation's key. A change made without that key is detectable; the Operator, who holds it, could write a new consistent chain. Where trusted timestamping was on, each exhibit's Content Hash was sent to the Time-Stamping Authority named above, and the RFC 3161 token it returned was kept." "Any later alteration … is detectable" is false against the key holder (`SECURITY.md:22`), and "each web page … MHTML" is false for legacy HTML Captures and other Exhibit kinds, which this document also counts. |
+| "Each web page was captured as a self-contained MHTML archive. The captured bytes / were hashed with SHA-256 and recorded in a hash-chained append-only manifest, so that / any later alteration of a capture or of the manifest is detectable. Where enabled, the / capture content hash was submitted to an RFC 3161 Time-Stamping Authority and the / returned timestamp token was retained alongside the capture." (`certification.ts:332-336`, five strings) | 61 | Fix | "Each web page was saved as an MHTML archive (older Captures as HTML), and every file an exhibit holds was hashed with SHA-256. The hash-chained Manifest records those hashes, except for an older Capture's page archive or screenshot that its entry does not name, which only evidence.json lists. Entries written since per-entry signing began are signed with this installation's key. A change made without that key is detectable; the Operator, who holds it, could write a new consistent chain. Where trusted timestamping was on, each exhibit's Content Hash was sent to the Time-Stamping Authority named above, and the RFC 3161 token it returned was kept." An export encloses an unanchored page archive always and an unanchored screenshot when screenshots are asked for (`evidence-package-contents/lib/contents.ts:234-258`). "Any later alteration … is detectable" is false against the key holder (`SECURITY.md:22`), and "each web page … MHTML" is false for legacy HTML Captures and other Exhibit kinds, which this document also counts. |
 | "All ‹n› exhibit‹s› in this export‹…› carry an RFC 3161 trusted timestamp asserting the time at which the exhibit's content digest existed." (`certification.ts:473`) | 20 | Fix | "All ‹n› exhibits in this export‹…› carry an RFC 3161 token asserting that the exhibit's Content Hash existed no later than the time in the token. This document does not check the tokens' signatures; ‹VERIFY.md step 6› does." A token is an upper bound; `report.html` and the PDF already say "no later than" (`reportHtml.ts:973`). The count comes from parsing and imprint matching only (`trustedTime.ts:58-80`). |
 | "RFC 3161 TSA" and an empty time for a token that names no issuer (`certification.ts:500-501`) | 3, not in the worklist | Fix | Use `TRUSTED_TIME_UNNAMED_TSA` and `TRUSTED_TIME_UNRECORDED_STAMPED_AT`, as `report.html` and the PDF cover do. `trustedTimeDisclosure.ts:11-16` says all three documents render these from one set of strings; this one does not. |
 | "‹label› No trusted timestamp asserted" (unstamped row, `certification.ts:520`, text at `:525`) | 13 | Shorten | Drop "No trusted timestamp asserted". The label beside it already says "Local clock". |
 | "report.html states the signature status of every exhibit individually." (`certification.ts:564`) | 9 | Fix | "report.html states the signature status of each exhibit. This document counts signatures; it does not check them (‹VERIFY.md step 2› does)." "A signature is present" reads as checked. This adds no claim about validity, so it keeps the #1460 ruling. |
-| Export statement template (`certification.ts:583`): "Signed manifest entries bind to the installation identifier, not to any named person." (`:708-709`), "Organisation (self-asserted)" (`:688`) | 258 | Fix | "Signed Manifest Entries show only that the holder of the key whose SHA-256 is printed above signed them. That key is enclosed in this package, so compare its SHA-256 with one obtained from the Operator another way." No signature binds the installation identifier; it is a field the entries carry. "Organization". |
+| Export statement template (`certification.ts:583`): "Signed manifest entries bind to the installation identifier, not to any named person." (`:708-709`), "Organisation (self-asserted)" (`:688`) | 258 | Fix | "Signed Manifest Entries show only that the holder of the key whose SHA-256 is printed above signed them. That key is enclosed in this package, so compare its SHA-256 with one obtained from the Operator another way." Each entry's signed body carries the installation identifier as `operatorId` (`manifest.ts:1038-1044`), but nothing shows that the key belongs to the installation it names. "Organization". |
 | "Export statement" (`certification.ts:595`) and "It is a factual record of the package, not a legal declaration." (`:603`) | 2, 11 | Keep | ADR-0043. |
 | "This export must not be presented as collected evidence." (Demonstration case, `certification.ts:610`) | 8 | Keep | A consequence. |
 | "Duplicates copy an earlier capture and observed nothing themselves…" (`certification.ts:256-257`) | 22 | Keep | What a Duplicate is not. |
@@ -1824,9 +1844,9 @@ note "signed entr(ies) verified under"), `tests/main/services/sharedCaseExport.t
 needs an Evidence impact section.
 
 Tests that pin this text: `tests/main/services/verifyProcedure.test.ts:51-75` (reads the titles
-from the list, so a change flows through), `tests/main/services/reportCitationInvariants.test.ts:429-431`
-(pins "Content bind (load-bearing for the evidence itself)" and "Timestamp (canonical TSA
-verification)" literally), and the known answers.
+from the list, so a change flows through), `tests/main/services/reportCitationInvariants.test.ts:422-432`
+(pins all six titles literally, "File integrity (index self-consistency)" at `:423` included), and
+the known answers.
 
 | Today | Words | Verdict | Becomes, or why |
 | --- | --- | --- | --- |
@@ -1885,7 +1905,8 @@ Tests that pin this text: `tests/shared/verify/evidencePackage.test.ts` (for exa
 trustworthy timestamp", "for TSA authenticity"), `tests/verifier/binary.test.ts` (`:245-879`),
 `tests/shared/verify/evidencePackage.test.ts:394` ("head does not match the verified manifest",
 without "(index edited)"),
-`tests/shared/verify/manifestSchema3.test.ts` and `exhibitNumbers.test.ts` ("not a tamper verdict"),
+`tests/shared/verify/manifestSchema3.test.ts`,
+`exhibitNumbers.test.ts:178` ("not a tamper verdict"),
 `manifestSchema5.test.ts` ("not which address the site saw"), `manifestSchema6.test.ts` ("their
 values are not").
 
@@ -1981,7 +2002,8 @@ packages keep them (see "Older packages keep the false sentences").
     contradicts the next paragraph, which says the `certificates` set is outside what the signature
     covers.
 19. **"The package is signed by the exporting member's installation key"** (`reportHtml.ts:2747`).
-    The entries and the export entry are signed; the package as such is not.
+    The entries and the export entry are signed. The export entry's Package Hash covers every other
+    file but evidence.json (`export.ts:861`, `:1669-1674`); no signature covers the zip itself.
 20. **Terms.** "Capture digest", "capture content digest" and "Capture SHA-256" (`pdfExport.ts:80`,
     `reportHtml.ts:973`, `:1877`; `CONTEXT.md` avoids "capture hash"); "audit chain"
     (`verifyRunbook.ts:213`; avoid "audit log"); "metadata sidecar" (`verifyRunbook.ts:402`; avoid

@@ -46,7 +46,7 @@ it('the actual planner refuses a deleted state before reading the daily cap or s
     [`${prefix}/pulls/7`]: {
       state: 'open',
       draft: false,
-      labels: [],
+      labels: [{ name: 'review:fleet' }],
       user: { login: 'owner' },
       head: { sha, repo: { full_name: 'owner/repo' } }
     },

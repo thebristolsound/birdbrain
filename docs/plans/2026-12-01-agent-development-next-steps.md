@@ -426,6 +426,13 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   superseded preflight and its owned test descendants were stopped before rerunning checks.
   Next command: `BIRDBRAIN_PIPELINE_PROBES=1 mise exec -- pnpm preflight` at the next clean head,
   then install the committed weekly controllers against `/home/matt/Projects/birdbrain`.
+- The full run on synchronized dependencies passed 13,295 tests and failed three. A deleted-state
+  fixture lacked main's new fleet request label, so it tested an ineligible pull request;
+  its label now matches the scenario. The replay boundary test combined all real snapshot
+  probes under one timeout; those assertions now run as four separate acceptance cases with
+  the same timeout. The dispatch shutdown fixture disabled both signals while waiting out
+  real grace sleeps. It now skips those sleeps only in that deliberately unkillable phase;
+  all retention and later-shutdown assertions remain. No timeout or coverage floor increased.
 
 - Shipped locally: maintainer-only recovery for an Actions verification attempt conclusively
   cancelled or timed out, retaining the three-start counter and recording run identity. New

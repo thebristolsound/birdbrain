@@ -25,10 +25,22 @@ const base = {
   maintainer: 'owner',
   prepass: 'absent',
   reviews: [] as Array<{ state: string; user: string; commit: string }>,
-  approvalStamp: 'absent'
+  approvalStamp: 'absent',
+  autoMerge: false
 }
 
 describe('merge-gate decide', () => {
+  it('requires auto-merge to be known off on fleet-labelled PRs even while the fleet is disabled', () => {
+    for (const autoMerge of [true, null, undefined]) {
+      const verdict = decide({ ...base, labels: ['review:fleet'], autoMerge, fleetRequired: false })
+      expect(verdict.pass).toBe(false)
+      expect(verdict.reasons).toContain(
+        'fleet review requires auto-merge off and a fresh maintainer merge action'
+      )
+    }
+    expect(decide({ ...base, labels: ['review:fleet'], fleetRequired: false }).pass).toBe(true)
+  })
+
   it('passes a PR with no agent label', () => {
     expect(decide(base).pass).toBe(true)
   })

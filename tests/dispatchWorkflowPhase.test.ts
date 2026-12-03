@@ -1483,7 +1483,9 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
         const result = phase('finish', RUN, {
           JOB_STATUS: 'cancelled',
           DISPATCH_STOP_SECONDS: '1',
-          'BASH_FUNC_kill%%': '() { :; }'
+          'BASH_FUNC_kill%%': '() { :; }',
+          // With both signals stubbed, waiting cannot change whether this held cycle is alive.
+          'BASH_FUNC_sleep%%': '() { :; }'
         })
 
         expect(result.status).toBe(1)

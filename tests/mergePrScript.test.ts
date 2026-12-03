@@ -6,6 +6,15 @@ import { join, resolve } from 'path'
 import { HAS_JQ } from './helpers/jq'
 import { type GhStub, makeGhStub } from './helpers/ghStub'
 
+import {
+  reviewIdentity,
+  newGeneration,
+  generationUrl
+  // @ts-expect-error - trusted workflow script has no declarations
+} from '../.github/scripts/review-fleet/generation.mjs'
+// @ts-expect-error - trusted workflow script has no declarations
+import { renderState } from '../.github/scripts/review-fleet/fleet.mjs'
+
 const ROOT = resolve(__dirname, '..')
 const SCRIPT = resolve(ROOT, '.claude', 'skills', 'merge-pr', 'scripts', 'merge.sh')
 const BODY = readFileSync(
@@ -103,6 +112,78 @@ const dryRun = (r: ReturnType<typeof routes>) => invoke(r, ['--dry-run'])
 
 describe.skipIf(!HAS_JQ)('merge.sh gates on the required checks of main', () => {
   const green = ['lint', 'typecheck', 'test'].map((name) => run(name, 'success'))
+
+  it('refuses a fleet merge when the linked contract changed after the stored green gate', () => {
+    const r = routes(requiredRules(['test', 'merge-gate']), [run('test', 'success')], {
+      gate: [{ by: 'github-actions[bot]', state: 'success' }],
+      body: BODY.replaceAll('#829', '#2')
+    })
+    const p = {
+      ...r[`${API}/pulls/7`],
+      number: 7,
+      auto_merge: null,
+      user: { login: 'thebristolsound' },
+      labels: [{ name: 'review:fleet' }],
+      base: { ref: 'main', sha: 'b'.repeat(40), repo: { full_name: 'o/r' } }
+    }
+    const source = { title: 'Contract', body: 'Original acceptance', comments: 0 }
+    const identity = reviewIdentity(p, 'o/r', {
+      read: () => source,
+      list: () => [],
+      trusted: ['thebristolsound', 'birdbrain-agent']
+    })
+    const review = newGeneration(identity, {
+      runId: '123',
+      runAttempt: 1,
+      runUrl: 'https://github.com/o/r/actions/runs/123'
+    })
+    const generation = {
+      context: 'review/fleet',
+      state: 'success',
+      creator: { login: 'birdbrain-agent' },
+      target_url: generationUrl(review, 10)
+    }
+    Object.assign(r, {
+      user: { login: 'thebristolsound' },
+      [`${API}/pulls/7`]: p,
+      'repos/o/r/pulls/7': [p],
+      'repos/o/r/pulls/7/files?per_page=100': [],
+      'repos/o/r/pulls/7/reviews?per_page=100': [],
+      'repos/o/r/pulls/7/commits?per_page=100': [{ sha: SHA }],
+      'repos/o/r/issues/7/events?per_page=100': [],
+      'repos/o/r/issues/7/comments?per_page=100': [
+        {
+          id: 10,
+          user: { login: 'birdbrain-agent' },
+          body: renderState(
+            { v: 1, sha: SHA, startedAt: '2026-12-02T00:00:00Z', review },
+            { status: 'success', description: 'checked' }
+          )
+        }
+      ],
+      'repos/o/r/issues/2': [{ ...source, body: 'Changed acceptance after the green review' }],
+      [`repos/o/r/compare/${'b'.repeat(40)}...${SHA}?per_page=1`]: [
+        { merge_base_commit: { sha: 'b'.repeat(40) } }
+      ],
+      [`repos/o/r/commits/${SHA}/statuses?per_page=100`]: [generation]
+    })
+    const result = invoke(r, [])
+    expect(result.status).toBe(1)
+    expect(result.stdout, result.stderr).toContain('review/fleet is stale')
+    expect(result.stderr).toContain('fresh fleet merge gate refused; no merge was queued')
+    expect(
+      result.calls.some((call) => call.includes('/merge') || call.startsWith('pr merge'))
+    ).toBe(false)
+  })
+
+  it('refuses a fleet merge from the machine account before reading checks', () => {
+    const r = routes(requiredRules(['test']), green)
+    Object.assign(r[`${API}/pulls/7`], { labels: [{ name: 'review:fleet' }] })
+    const result = invoke(r, [])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('only thebristolsound may merge a fleet PR')
+    expect(result.calls.some((call) => call.includes('/check-runs'))).toBe(false)
+  })
 
   it('proceeds past a failing non-required check and prints it as a warning', () => {
     const result = dryRun(

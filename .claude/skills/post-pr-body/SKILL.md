@@ -129,11 +129,17 @@ asserted.
 Every sentence is one the review fleet can settle from its inputs: the diff and the repository
 at head, and the issues, pull requests, comments and reviews of this repository that the body
 names as a bare `#N` outside a code span or links by URL
-(`.github/scripts/review-fleet/inputs.mjs`). A statement about
-anything else, such as a chat, an agent thread or an earlier review round, stays unchecked, and
-one unchecked item fails `review/fleet` (ADR-0057). The one exception is who raised each finding
-in the Review findings rows, which the fleet reads as a record (ADR-0060). Link the source, move the sentence to a PR
-comment, or leave it out. No linter checks this: read each sentence for it before you post.
+(`.github/scripts/review-fleet/inputs.mjs`). Unfinished source work fails `review/fleet`
+(ADR-0057). A chat, agent thread, or earlier review
+round is not a source input: link a readable source contract or leave that source claim out.
+Test runs, browser observations, and other runtime results stay explicitly unverified by the
+source-only passes in `runtime_limitations`; they do not replace the required checks. The
+Review findings rows record review history under ADR-0060. No linter classifies these claims:
+check each sentence before posting.
+
+When a stacked parent merges, rewrite the child's description for its current base and diff
+before its next push. A description edit alone does not start another fleet review. Same-head
+re-review remains unavailable until its generation and merge-safety prerequisites pass.
 
 ## Screenshots for visual changes
 
@@ -202,6 +208,40 @@ handing its body to the dispatcher. A change with no visual effect carries none.
 
    A fix round that changes a screen again takes a new after shot at the new head and runs
    step 3 for it; the before shot stays.
+
+   The local app adapter can produce dashboard, capture, and settings pairs:
+   `node scripts/agent-pipeline/screenshots.mjs <full-base-sha> <full-head-sha> <new-output-dir>`.
+   It exports both commits, builds and captures serially in bubblewrap, and records invented
+   fixture inputs in `manifest.json`. Dependencies must already match both lockfiles. It
+   requires Linux, Node 24, bubblewrap, and Xvfb. A failed capture leaves no valid manifest.
+
+   Before attaching generated files, call `stageArtifacts` from that module with the live
+   base/head identity and the installed `node_modules` directory. It accepts only the expected
+   regular PNGs, decodes them under isolation, and returns paths in a fresh trusted directory.
+   Recheck both commits before posting and before editing the description. Read the latest
+   description and replace only its screenshot rows, preserving concurrent author edits.
+   The adapter does not publish or provide an atomic GitHub description update. Stop if the
+   description changes during the upload; retain the attachment comment and reconcile manually.
+   Append `extension` to the command for the real extension's disconnected popup and options
+   pages. That adapter also requires system Chromium. It builds both extension targets and
+   records a 480 by 700 viewport. Other extension states and unsupported app screens retain
+   the manual capture and draft fallback.
+
+   For docs, provision `mint@4.2.952` outside the workspace with
+   `pnpm --dir <temporary-tools-dir> --ignore-workspace dlx --package mint@4.2.952 --shell-mode 'command -v mint && mint dev --help'`.
+   The printed binary is inside the tools' `node_modules/.bin/`. Use that `node_modules`
+   directory with `node scripts/agent-pipeline/provision-docs.mjs <mint-modules> <new-runtime-home>`.
+   This downloads only the vendor preview client, without loading repository content.
+   Set `BIRDBRAIN_MINT_MODULES` and `BIRDBRAIN_MINT_HOME` to those two directories and append
+   `docs` to the capture command. The adapter copies only the provisioned preview, runs with
+   network blocked, and captures Overview. Its manifest records the CLI and client versions.
+   An uncached client or failed renderer stops capture. Search requiring a Mintlify login and
+   other pages retain the manual fallback. Workspace dependency overrides must not enter this
+   vendor environment: the current YAML override breaks Mintlify's front-matter parser.
+
+   Run the Linux isolation and PNG probes with
+   `BIRDBRAIN_PIPELINE_PROBES=1 pnpm test tests/agentPipeline`. These opt-in probes require the
+   host tools above. Their default skip on other hosts does not activate any adapter.
 4. **When capture or upload is blocked.** Report the attempted command, its error and the
    missing screen. A capture blocker stops the PR-opening handoff; an upload blocker leaves
    the existing PR in draft. Resolve the blocker and supply the pair before marking the work

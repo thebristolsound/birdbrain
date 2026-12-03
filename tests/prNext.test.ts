@@ -1,3 +1,8 @@
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   decideNext,
@@ -73,6 +78,35 @@ function facts(over: Facts = {}) {
 }
 
 const next = (over: Facts = {}) => decideNext(facts(over)).label
+
+it('loads the next-action CLI with only the workflow sparse checkout', () => {
+  const source = join(__dirname, '..')
+  const workflow = readFileSync(join(source, '.github/workflows/pr-next.yml'), 'utf8')
+  const checkout = /sparse-checkout: \|\n((?: {12}.+\n)+)/.exec(workflow)?.[1]
+  expect(checkout).toBeDefined()
+  const root = mkdtempSync(join(tmpdir(), 'pr-next-checkout-'))
+  try {
+    for (const path of checkout!.trim().split(/\n\s*/)) {
+      const target = join(root, path)
+      mkdirSync(dirname(target), { recursive: true })
+      cpSync(join(source, path), target, { recursive: true })
+    }
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        'await import(process.argv[1])',
+        pathToFileURL(join(root, '.github/scripts/pr-next/next.mjs')).href
+      ],
+      { cwd: root, encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.status, result.stderr).toBe(0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 describe('latestChecks', () => {
   it('judges a check by its newest run and lists older red runs', () => {

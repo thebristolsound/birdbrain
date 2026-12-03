@@ -378,6 +378,191 @@ export const formatReport = (s, { since = null, byMonth = false } = {}) => {
   return `${lines.join('\n')}\n`
 }
 
+// Fleet states are snapshots, not a record of every human action. Keep unjoined
+// description rows and missing rulings visible instead of manufacturing dispositions.
+export const tallyFleet = ({ repo, number, comments, machine, body = '' }) => {
+  if (!Array.isArray(comments)) throw new Error('no complete comment listing')
+  if (
+    !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') ||
+    !Number.isInteger(number) ||
+    number < 1 ||
+    !machine
+  ) {
+    throw new Error('fleet outcomes need repository, pull request and machine identity')
+  }
+  const generations = []
+  let unreadable = 0
+  let pending = 0
+  const seen = new Set()
+  for (const comment of comments) {
+    if (comment.user?.login !== machine) continue
+    const text = String(comment.body ?? '')
+    if (!text.startsWith('**Review fleet:')) continue
+    const last = text.trimEnd().split(/\r?\n/).at(-1)
+    const match = /^<!-- review-fleet:state (\{.*\}) -->$/.exec(last)
+    if (!match) {
+      if (text.startsWith('**Review fleet:')) unreadable++
+      continue
+    }
+    let state
+    try {
+      state = JSON.parse(match[1])
+    } catch {
+      unreadable++
+      continue
+    }
+    if (!state || typeof state !== 'object' || state.v !== 1) {
+      unreadable++
+      continue
+    }
+    const key = `${repo}/${number}/${state.sha}/${comment.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (!/^[a-f0-9]{40}$/.test(state.sha ?? '') || !Number.isInteger(comment.id)) {
+      unreadable++
+      continue
+    }
+    if (!state.claude) {
+      pending++
+      continue
+    }
+    const claude = state.claude
+    const legs = ['correctness', 'claims', 'contract', 'tests']
+    const findings = claude.findings
+    const dropped = claude.dropped ?? 0
+    if (
+      state.v !== 1 ||
+      claude.contractVersion !== 2 ||
+      !Array.isArray(findings) ||
+      !Number.isInteger(dropped) ||
+      dropped < 0 ||
+      findings.some(
+        (finding) =>
+          !/^F[1-9]\d*$/.test(finding.id ?? '') ||
+          !legs.includes(finding.leg) ||
+          !['BLOCKING', 'NON-BLOCKING'].includes(finding.severity)
+      ) ||
+      new Set(findings.map(({ id }) => id)).size !== findings.length
+    ) {
+      unreadable++
+      continue
+    }
+    const observations = findings.map((finding) => {
+      const rows = text
+        .split(/\r?\n/)
+        .filter((line) =>
+          line.startsWith(`| ${finding.id} | ${finding.leg} | ${finding.severity} |`)
+        )
+      const rulings = rows.map((line) => /\| (CONFIRMED|REFUTED) \|$/.exec(line)?.[1])
+      const ruling = rows.length === 1 ? (rulings[0] ?? null) : null
+      return {
+        ...finding,
+        key: `${key}/${finding.id}`,
+        ruling,
+        provenance: { comment: comment.id, actor: machine, kind: 'cross-model' }
+      }
+    })
+    generations.push({ key, sha: state.sha, comment: comment.id, dropped, findings: observations })
+  }
+  const unjoinedHumanRecords = String(body ?? '')
+    .split(/\r?\n/)
+    .filter((line) => /^- (?:Taken:|Not taken,)/.test(line)).length
+  return { repo, number, generations, unreadable, pending, unjoinedHumanRecords }
+}
+
+export const summarizeFleet = (tallies) => {
+  const generations = tallies.flatMap((tally) => tally.generations)
+  const findings = generations.flatMap((generation) => generation.findings)
+  const dropped = sum(generations, (generation) => generation.dropped)
+  const lens = ['correctness', 'claims', 'contract', 'tests'].map((name) => {
+    const own = findings.filter((finding) => finding.leg === name)
+    const confirmed = own.filter((finding) => finding.ruling === 'CONFIRMED').length
+    const refuted = own.filter((finding) => finding.ruling === 'REFUTED').length
+    const adjudicated = confirmed + refuted
+    const descriptions = own.map((finding) => JSON.stringify([finding.file, finding.plain]))
+    return {
+      lens: name,
+      retained: own.length,
+      confirmed,
+      refuted,
+      unknown: own.length - adjudicated,
+      adjudicatedShare: own.length ? adjudicated / own.length : null,
+      refutedShare: adjudicated ? refuted / adjudicated : null,
+      repeatedDescriptions: descriptions.length - new Set(descriptions).size,
+      dropped: dropped ? null : 0
+    }
+  })
+  return {
+    prs: tallies.length,
+    generations: generations.length,
+    retained: findings.length,
+    dropped,
+    unreadable: sum(tallies, (tally) => tally.unreadable),
+    pending: sum(tallies, (tally) => tally.pending),
+    unjoinedHumanRecords: sum(tallies, (tally) => tally.unjoinedHumanRecords),
+    falseFailedReviews: null,
+    falseFailureReason: 'no explicit generation-linked human failure classifications',
+    latencyMs: null,
+    latencyReason: 'saved generations have no verified review-completion timestamp',
+    denominator: 'retained findings; rates use adjudicated retained findings only',
+    lenses: lens
+  }
+}
+
+export const formatFleetReport = (summary) => {
+  const rate = (value) => (value === null ? 'unknown' : `${(100 * value).toFixed(1)}%`)
+  return [
+    '# Fleet outcomes',
+    '',
+    `${summary.prs} pull requests; ${summary.generations} readable review snapshots; ` +
+      `${summary.unreadable} unreadable and ${summary.pending} pending.`,
+    '',
+    `${summary.retained} retained findings; ${summary.dropped} dropped. ` +
+      `${summary.unjoinedHumanRecords} human history rows could not be joined to findings.`,
+    '',
+    'Rulings are cross-model observations, not human acceptance or measured precision. ' +
+      'Rates describe adjudicated retained findings only. Per-lens dropped counts are unknown ' +
+      'when the fleet truncated its list.',
+    '',
+    '| Lens | Retained | Confirmed | Refuted | Unknown | Adjudicated share | Refuted share |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...summary.lenses.map(
+      (lens) =>
+        `| ${lens.lens} | ${lens.retained} | ${lens.confirmed} | ` +
+        `${lens.refuted} | ${lens.unknown} | ${rate(lens.adjudicatedShare)} | ${rate(lens.refutedShare)} |`
+    ),
+    '',
+    `False failed reviews: unknown (${summary.falseFailureReason}).`,
+    `Review latency: unknown (${summary.latencyReason}).`,
+    ''
+  ].join('\n')
+}
+
+export const listOutcomePulls = (read, repo, since = null, dateField = 'created_at') => {
+  const pulls = []
+  for (let page = 1; page <= 50; page++) {
+    const rows = read(
+      `repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`
+    )
+    if (
+      !Array.isArray(rows) ||
+      rows.some(
+        (pr) =>
+          !Number.isInteger(pr?.number) ||
+          !Array.isArray(pr.labels) ||
+          !Number.isFinite(Date.parse(pr.created_at)) ||
+          !Number.isFinite(Date.parse(pr.updated_at))
+      )
+    ) {
+      throw new Error('incomplete pull request listing')
+    }
+    pulls.push(...rows.filter((pr) => !since || Date.parse(pr[dateField]) >= Date.parse(since)))
+    if (rows.length < 100 || (since && Date.parse(rows.at(-1).updated_at) < Date.parse(since)))
+      return pulls
+  }
+  throw new Error('pull request listing exceeds 50 pages')
+}
+
 export const parseArgs = (argv) => {
   const args = { repo: 'thebristolsound/birdbrain', since: null, byMonth: false, json: false }
   for (let i = 0; i < argv.length; i += 1) {
@@ -385,6 +570,7 @@ export const parseArgs = (argv) => {
     else if (argv[i] === '--since') args.since = argv[(i += 1)]
     else if (argv[i] === '--by-month') args.byMonth = true
     else if (argv[i] === '--json') args.json = true
+    else if (argv[i] === '--fleet') args.fleet = true
     else throw new Error(`unknown argument: ${argv[i]}`)
   }
   if (!/^[\w.-]+\/[\w.-]+$/.test(args.repo ?? '')) {
@@ -399,15 +585,44 @@ export const parseArgs = (argv) => {
 const gh = (...args) =>
   JSON.parse(execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 1 << 28 }))
 
-const main = () => {
-  const args = parseArgs(process.argv.slice(2))
+export const main = (
+  argv,
+  { request = gh, stdout = (text) => process.stdout.write(text) } = {}
+) => {
+  const args = parseArgs(argv)
   const [owner] = args.repo.split('/')
+  if (args.fleet) {
+    const prs = listOutcomePulls((path) => request('api', path), args.repo, args.since).filter(
+      (pr) => pr.labels.some(({ name }) => ['agent-pr', 'agent-authored'].includes(name))
+    )
+    const tallies = prs.map((pr) => {
+      const comments = request(
+        'api',
+        '--paginate',
+        '--slurp',
+        `repos/${args.repo}/issues/${pr.number}/comments?per_page=100`
+      )
+      if (!Array.isArray(comments) || comments.length === 0 || !comments.every(Array.isArray)) {
+        throw new Error(`incomplete comments for #${pr.number}`)
+      }
+      return tallyFleet({
+        repo: args.repo,
+        number: pr.number,
+        body: pr.body,
+        comments: comments.flat(),
+        machine: process.env.BIRDBRAIN_AGENT_GH_LOGIN || 'birdbrain-agent'
+      })
+    })
+    const summary = summarizeFleet(tallies)
+    stdout(args.json ? `${JSON.stringify(summary, null, 2)}\n` : formatFleetReport(summary))
+    return
+  }
   const trusted = [process.env.BIRDBRAIN_AGENT_GH_LOGIN || 'birdbrain-agent', owner]
   const search = ['--label', 'agent-pr', '--state', 'all', '--limit', '1000']
   if (args.since) search.push('--search', `created:>=${args.since}`)
-  const prs = gh('pr', 'list', '-R', args.repo, ...search, '--json', 'number,state,createdAt')
+  const prs = request('pr', 'list', '-R', args.repo, ...search, '--json', 'number,state,createdAt')
   const tallies = prs.map((pr) => {
-    const pages = gh(
+    const pages = request(
       'api',
       '--paginate',
       '--slurp',
@@ -416,14 +631,12 @@ const main = () => {
     return tallyPullRequest({ ...pr, comments: pages.flat(), trusted })
   })
   const summary = summarize(tallies)
-  process.stdout.write(
-    args.json ? `${JSON.stringify(summary, null, 2)}\n` : formatReport(summary, args)
-  )
+  stdout(args.json ? `${JSON.stringify(summary, null, 2)}\n` : formatReport(summary, args))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    main()
+    main(process.argv.slice(2))
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1

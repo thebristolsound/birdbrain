@@ -497,19 +497,29 @@ if (a.includes('-X')) {
     ])
   })
 
-  it('posts that a review is owed when main does not hold what was below', () => {
+  it('fails the reviewed head when main does not hold what was below', () => {
     const r = run('main', { ...landed, [MAIN]: listing({ 'app.ts': 'v1' }) })
     expect(r.status, r.stderr).toBe(0)
-    expect(r.posted).toEqual([['state=pending', `description=${OWED}`]])
+    expect(r.posted).toEqual([
+      [
+        'state=failure',
+        'description=review history exists at this head; use a substantive commit or maintainer override'
+      ]
+    ])
   })
 
   it.each([
     ['cut short', listing({ 'app.ts': 'parent' }, true)],
     ['not there', 'missing']
-  ])('posts that a review is owed when a tree is %s', (_, answer) => {
+  ])('fails the reviewed head when a tree is %s', (_, answer) => {
     const r = run('main', { ...landed, [FROM]: answer })
     expect(r.status, r.stderr).toBe(0)
-    expect(r.posted).toEqual([['state=pending', `description=${OWED}`]])
+    expect(r.posted).toEqual([
+      [
+        'state=failure',
+        'description=review history exists at this head; use a substantive commit or maintainer override'
+      ]
+    ])
   })
 
   it('posts nothing, and fails, when a tree cannot be read for another reason', () => {

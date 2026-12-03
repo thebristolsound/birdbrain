@@ -42,7 +42,7 @@ Calibrate those allocations in a separately authorized supervised rollout.
 ### Approved local tasks, 2026-12-01
 
 The maintainer approved the seven outcomes and count limits in
-[the pipeline plan](../plans/2026-12-01-agent-development-next-steps.md), then authorized
+[the pipeline plan](https://github.com/thebristolsound/birdbrain/blob/4732ca6378c5d3c582487e0fb8ecfd740ed4c183/docs/plans/2026-12-01-agent-development-next-steps.md), then authorized
 implementation after three council rounds. This is an explicit count-limit exception, like
 ADR-0062. It introduces no monetary ceiling or new paid credential.
 

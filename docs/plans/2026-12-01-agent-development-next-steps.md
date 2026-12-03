@@ -351,6 +351,20 @@ and verified separately. These choices reduce mechanisms without adding outcomes
 
 ## Handoff
 
+- Resume on 2026-12-02: the maintainer asked to finish the remaining mechanisms and approved a
+  repository-owned Codex app-server controller for model planning and replay. Keep the live
+  review fleet disabled while completing this work.
+- Shipped locally: a separate authenticated head-level verification journal now reserves and
+  reads back each start before paid handoff, retains the three-start ceiling across report
+  generations, and rejects lost stores, duplicate requests, failed writes and stale results.
+  Legacy heads without a journal cannot recover another verification. Schema-valid machine
+  journals are excluded from automatic source conversations. The focused regression run
+  passed 78 tests and all six TypeScript projects passed. The broader fleet run passed 439
+  tests and timed out one authorization test under concurrent host load; its seven-test file
+  passed alone. Final preflight follows the remaining slices.
+- Next command for this resume: finish the isolated Codex controller and run its boundary
+  probes before the approved model sessions. Generation-aware finder recovery remains next.
+
 - Shipped locally: maintainer-only recovery for an Actions verification attempt conclusively
   cancelled or timed out, retaining the three-start counter and recording run identity. New
   regression tests first failed twice, then passed, including a real CLI invocation against

@@ -21,6 +21,16 @@ completed review, or exceed three verification starts at the head. New starts re
 ID and attempt. Old records without that identity cannot recover. Sweeps and comment events
 never request recovery. This does not enable same-head finder re-reviews or reset their state.
 
+**Verification journal amendment, 2026-12-02:** new heads create a separate machine-authored
+version 1 attempt journal before their finder claim. Each verification appends its run ID,
+run attempt, finding digest, generation identity and start time, then reads the authenticated
+journal back before handing off paid work. The three-start ceiling belongs to the head.
+Replacing a report cannot reset it. Missing or inconsistent journals and legacy heads with no
+journal cannot start another verification; use a substantive commit or Matt's recorded override.
+Late results from an earlier run cannot update a journal-backed report. Journal records stay
+out of automatically attached source conversations; an explicit source reference still reads
+them. This amendment does not enable or schedule the fleet.
+
 **Finder allocation amendment, 2026-12-02:** deleting a state comment no longer grants a fresh
 finder allocation. The planner reads the complete authenticated commit-status history. An
 existing state or prior review evidence blocks a new finder claim at that head. Only complete

@@ -14,6 +14,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
 import { HAS_JQ } from './helpers/jq'
+// @ts-expect-error - trusted workflow script has no type declarations
+import { ledgerBody, newLedger } from '../.github/scripts/review-fleet/ledger.mjs'
 import {
   BREAK_GLASS_DESCRIPTION,
   CODEX,
@@ -1510,7 +1512,7 @@ describe('plan persists verification before handing off paid work', () => {
       const data = join(dir, 'data.json')
       const saved = join(dir, 'saved.md')
       const out = join(dir, 'output')
-      const state = reviewed()
+      const state = { ...reviewed(), attemptLedgerId: 9 }
       const comment = {
         id: 7,
         user: { login: MACHINE },
@@ -1528,6 +1530,11 @@ describe('plan persists verification before handing off paid work', () => {
         ],
         [`repos/${REPO}/issues/7/comments?per_page=100`]: [
           comment,
+          {
+            id: 9,
+            user: { login: MACHINE },
+            body: ledgerBody(newLedger({ repo: REPO, pr: 7, head: SHA }))
+          },
           {
             id: 8,
             user: { login: MAINTAINER },
@@ -1559,7 +1566,12 @@ const a = process.argv.slice(2)
 if (a.includes('-X')) {
   if (a.includes('PATCH')) {
     if (fs.existsSync(process.env.GITHUB_OUTPUT) && fs.readFileSync(process.env.GITHUB_OUTPUT, 'utf8').includes('action=verify')) throw new Error('paid handoff preceded durable start')
-    fs.writeFileSync(process.env.SAVED, fs.readFileSync(0, 'utf8'))
+    const body = fs.readFileSync(0, 'utf8')
+    if (a.some(arg => arg.endsWith('/issues/comments/9'))) {
+      const data = JSON.parse(fs.readFileSync(process.env.DATA,'utf8'))
+      data['repos/${REPO}/issues/7/comments?per_page=100'].find(c => c.id === 9).body = body
+      fs.writeFileSync(process.env.DATA,JSON.stringify(data))
+    } else fs.writeFileSync(process.env.SAVED, body)
   }
   console.log('{}')
 } else {
@@ -1583,7 +1595,9 @@ if (a.includes('-X')) {
               DATA: data,
               SAVED: saved,
               GITHUB_OUTPUT: out,
-              REVIEW_FLEET_ENABLED: 'true'
+              REVIEW_FLEET_ENABLED: 'true',
+              GITHUB_RUN_ID: '123',
+              GITHUB_RUN_ATTEMPT: '1'
             }
           }
         )
@@ -1597,11 +1611,9 @@ if (a.includes('-X')) {
       expect(persisted.verify).toMatchObject({ for: '11', attempts: 1 })
       expect(Number.isFinite(Date.parse(persisted.verify.startedAt))).toBe(true)
       expect(readFileSync(out, 'utf8')).toContain('action=verify')
-      responses[`repos/${REPO}/issues/7/comments?per_page=100`][0].body = readFileSync(
-        saved,
-        'utf8'
-      )
-      writeFileSync(data, JSON.stringify(responses))
+      const updated = JSON.parse(readFileSync(data, 'utf8'))
+      updated[`repos/${REPO}/issues/7/comments?per_page=100`][0].body = readFileSync(saved, 'utf8')
+      writeFileSync(data, JSON.stringify(updated))
       writeFileSync(out, '')
       const second = run()
       expect(second.status, second.stderr).toBe(0)

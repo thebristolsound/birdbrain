@@ -2,6 +2,9 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+// @ts-expect-error - trusted workflow script has no type declarations
+import { ledgerBody } from '../.github/scripts/review-fleet/ledger.mjs'
 import { describe, expect, it } from 'vitest'
 import {
   decide,
@@ -117,7 +120,10 @@ it('checks the actual Actions conclusion and saves the recovered start before ha
   const comment = {
     id: 7,
     user: { login: 'machine' },
-    body: renderState(stopped(), { status: 'failure', description: 'interrupted' })
+    body: renderState(
+      { ...stopped(), attemptLedgerId: 9 },
+      { status: 'failure', description: 'interrupted' }
+    )
   }
   const responses: Record<string, unknown> = {
     [`${prefix}/pulls/7`]: {
@@ -129,6 +135,27 @@ it('checks the actual Actions conclusion and saves the recovered start before ha
     },
     [`${prefix}/issues/7/comments?per_page=100`]: [
       comment,
+      {
+        id: 9,
+        user: { login: 'machine' },
+        body: ledgerBody({
+          schemaVersion: 1,
+          repo,
+          pr: 7,
+          head: sha,
+          starts: [
+            {
+              runId: '123',
+              runAttempt: 1,
+              generation: '7',
+              startedAt: at,
+              findingsDigest: createHash('sha256')
+                .update(JSON.stringify([11]))
+                .digest('hex')
+            }
+          ]
+        })
+      },
       {
         id: 8,
         user: { login: 'owner' },
@@ -166,7 +193,12 @@ const a = process.argv.slice(2)
 if (a.includes('-X')) {
   if (a.includes('PATCH')) {
     if (fs.existsSync(process.env.GITHUB_OUTPUT)) throw new Error('handoff before persistence')
-    fs.writeFileSync(process.env.SAVED, fs.readFileSync(0, 'utf8'))
+    const body = fs.readFileSync(0, 'utf8')
+    if (a.some(arg => arg.endsWith('/issues/comments/9'))) {
+      const data = JSON.parse(fs.readFileSync(process.env.DATA,'utf8'))
+      data['${prefix}/issues/7/comments?per_page=100'].find(c => c.id === 9).body = body
+      fs.writeFileSync(process.env.DATA, JSON.stringify(data))
+    } else fs.writeFileSync(process.env.SAVED, body)
   }
   console.log('{}')
 } else {
@@ -209,7 +241,7 @@ if (a.includes('-X')) {
       'machine',
       sha
     ).state
-    expect(saved.verify).toMatchObject({ attempts: 2, runId: '456', runAttempt: 1 })
+    expect(saved.verify, result.stdout).toMatchObject({ attempts: 2, runId: '456', runAttempt: 1 })
     expect(saved.verifyFailedFor).toBeUndefined()
     expect(readFileSync(join(dir, 'output'), 'utf8')).toContain('action=verify')
   } finally {

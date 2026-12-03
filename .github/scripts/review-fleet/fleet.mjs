@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { STACKED_REVIEW, breakGlassAuthorized, lastLabeler } from '../merge/gate.mjs'
 import { validOutput } from './output.mjs'
+import { ledgerBody, newLedger, readLedger, reserveVerification } from './ledger.mjs'
 
 export const CODEX = 'chatgpt-codex-connector[bot]'
 export const CONTEXT = 'review/fleet'
@@ -742,6 +743,14 @@ function gather(repo, n, e, pr, sha = pr.head.sha) {
   const reviewComments = api(`repos/${repo}/pulls/${n}/comments?per_page=100`)
   const relay = relayFor(comments, e.maintainer, sha)
   const found = readState(comments, e.machine, sha)
+  const identity = { repo, pr: Number(n), head: sha }
+  let attemptLedger = null
+  let ledgerError = null
+  try {
+    attemptLedger = readLedger(comments, e.machine, identity)
+  } catch (error) {
+    ledgerError = error.message
+  }
   const scope = found?.state?.claude?.scope
   const base = pr.base?.ref
   const statuses = api(`repos/${repo}/commits/${sha}/statuses?per_page=100`)
@@ -757,6 +766,9 @@ function gather(repo, n, e, pr, sha = pr.head.sha) {
     found,
     status: statuses.find((st) => st.context === CONTEXT && st.creator?.login === e.machine),
     statuses,
+    identity,
+    attemptLedger,
+    ledgerError,
     relay,
     breakGlass,
     codexDone: relay ? codexAnswered({ reviews, comments }, sha, relay.at) : false,
@@ -780,6 +792,29 @@ function judge(g, state, e) {
     now: new Date().toISOString(),
     codexTimeout: e.codexTimeout
   })
+  if (
+    g.ledgerError ||
+    (state?.attemptLedgerId && g.attemptLedger?.id !== state.attemptLedgerId) ||
+    (state?.attemptLedgerId &&
+      (state.verify?.attempts ?? 0) !== g.attemptLedger?.ledger.starts.length) ||
+    (verdict.owed === 'verify' &&
+      (!g.attemptLedger || state?.attemptLedgerId !== g.attemptLedger.id))
+  ) {
+    return {
+      status: 'failure',
+      owed: null,
+      reasons: ['verification allocation is unknown'],
+      description: 'verification journal unavailable; use a new commit or maintainer override'
+    }
+  }
+  if (verdict.owed === 'review' && g.attemptLedger) {
+    return {
+      status: 'failure',
+      owed: null,
+      reasons: ['a head journal already exists'],
+      description: 'review allocation already exists at this head'
+    }
+  }
   if (verdict.owed === 'review' && !canClaimReview(state, g.statuses, e.machine)) {
     return {
       status: 'failure',
@@ -824,7 +859,7 @@ function rerunRedGates(repo, sha) {
 
 function writeComment(repo, n, id, body) {
   const path = id ? `repos/${repo}/issues/comments/${id}` : `repos/${repo}/issues/${n}/comments`
-  gh(['api', '-X', id ? 'PATCH' : 'POST', path, '-F', 'body=@-'], body)
+  return JSON.parse(gh(['api', '-X', id ? 'PATCH' : 'POST', path, '-F', 'body=@-'], body))
 }
 
 // Post the verdict and, when the head has a state comment, bring it up to date.
@@ -899,7 +934,22 @@ function plan(repo, n) {
       return none(why)
     }
     // The state comment claims the head before any paid step, and is what the cap counts.
-    const claimed = { v: 1, sha: g.sha, startedAt: new Date().toISOString() }
+    const ledger = newLedger(g.identity)
+    const posted = writeComment(repo, n, null, ledgerBody(ledger))
+    const saved = readLedger(
+      [readOne(`repos/${repo}/issues/comments/${posted.id}`)],
+      e.machine,
+      g.identity
+    )
+    if (!saved || JSON.stringify(saved.ledger) !== JSON.stringify(ledger)) {
+      throw new Error('head verification journal could not be read back')
+    }
+    const claimed = {
+      v: 1,
+      sha: g.sha,
+      startedAt: new Date().toISOString(),
+      attemptLedgerId: saved.id
+    }
     const running = { status: 'pending', description: 'Claude passes running' }
     writeComment(repo, n, null, renderState(claimed, running))
     postStatus(repo, g.sha, running)
@@ -908,10 +958,25 @@ function plan(repo, n) {
   if (verdict.owed === 'verify') {
     // Like the claim: the start is on the record before any paid step.
     const ids = g.codexFindings.map((x) => x.id)
+    const reservation = reserveVerification({
+      found: g.attemptLedger,
+      identity: g.identity,
+      generation: state.generation ?? String(g.found.id),
+      findings: ids,
+      runId: process.env.GITHUB_RUN_ID,
+      runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+      now: new Date().toISOString(),
+      write: (id, body) => writeComment(repo, n, id, body),
+      read: () =>
+        readLedger(api(`repos/${repo}/issues/${n}/comments?per_page=100`), e.machine, g.identity)
+    })
     const started = startVerify(state, ids, new Date().toISOString(), {
       runId: process.env.GITHUB_RUN_ID,
       runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT)
     })
+    started.verify.attempts = reservation.ledger.starts.length
+    started.attemptLedgerId = g.attemptLedger.id
+    g.attemptLedger = { ...g.attemptLedger, ledger: reservation.ledger }
     // The recovery request authorized the previous attempt only, never this new run.
     delete g.recovery
     publish(repo, n, g, started, judge(g, started, e))
@@ -929,6 +994,16 @@ function record(repo, n, sha, dir, kind) {
   if (!g.found) throw new Error(`no state comment for ${sha}; the plan job claims the head first`)
   let state = g.found.state
   if (kind === 'verify') {
+    if (state.attemptLedgerId) {
+      const latest = g.attemptLedger?.ledger.starts.at(-1)
+      if (
+        g.attemptLedger?.id !== state.attemptLedgerId ||
+        latest?.runId !== process.env.GITHUB_RUN_ID ||
+        latest?.runAttempt !== Number(process.env.GITHUB_RUN_ATTEMPT)
+      ) {
+        throw new Error('verification result belongs to an obsolete or unknown allocation')
+      }
+    }
     state = mergeVerify(
       state,
       readLeg(dir, VERIFY_LEG),

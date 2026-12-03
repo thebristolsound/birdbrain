@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { closedIssues } from '../merge/gate.mjs'
 import { RELAY_MARK, STATE_MARK } from './fleet.mjs'
+import { isLedgerRecord } from './ledger.mjs'
 
 // Going over a limit stops the pass before the paid call, with the limit in the message.
 // Nothing is dropped to fit. A source is one issue, pull request, comment or review.
@@ -172,7 +173,12 @@ export function trustedComments(sources, repo, list, trusted, limit = MAX_COMMEN
       source.comments_total === 0 ? [] : list(`repos/${repo}/issues/${n}/comments?per_page=100`)
     if (!Array.isArray(all)) throw new Error(`could not read the comments of ${source.path}`)
     const comments = all
-      .filter((c) => trusted.includes(c.user?.login) && !fleetRecord(String(c.body ?? '')))
+      .filter(
+        (c) =>
+          trusted.includes(c.user?.login) &&
+          !fleetRecord(String(c.body ?? '')) &&
+          !(c.user.login === trusted[1] && isLedgerRecord(String(c.body ?? '')))
+      )
       .map((c) => ({
         id: c.id,
         author: c.user.login,

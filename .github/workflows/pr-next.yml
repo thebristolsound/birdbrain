@@ -61,6 +61,8 @@ jobs:
             .github/CODEOWNERS
             .github/scripts/merge
             .github/scripts/pr-next
+            .github/scripts/review-fleet
+            .claude/skills/post-pr-body/scripts
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Clear the label from a closed PR

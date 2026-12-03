@@ -27,7 +27,7 @@ export function checkedResponse(text, names) {
   const item = (value) => {
     if (!value || !['message', 'reasoning', 'function_call'].includes(value.type)) {
       throw new BoundaryError(
-        `model returned an unapproved output item: ${identifier(value?.type)}`
+        `model returned an unapproved output item: ${identifier(value?.type)}${value?.name ? ':' + identifier(value.name) : ''}`
       )
     }
     if (value.type === 'function_call' && !allowed.has(value.name)) {

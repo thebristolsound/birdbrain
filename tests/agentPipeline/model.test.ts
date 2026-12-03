@@ -66,6 +66,12 @@ describe('model transport tool boundary', () => {
     expect(() =>
       checkedResponse('data: {"type":"response.in_progress"}\n', ['pipeline_read'])
     ).toThrow('incomplete')
+    expect(() =>
+      checkedResponse(
+        event({ type: 'custom_tool_call', name: 'apply_patch', input: 'private-payload-canary' }),
+        ['pipeline_read']
+      )
+    ).toThrow('unapproved output item: custom_tool_call:apply_patch')
   })
   it('forwards only a checked response to the app server and never follows an upstream redirect', async () => {
     let forwarded: Record<string, unknown> | undefined

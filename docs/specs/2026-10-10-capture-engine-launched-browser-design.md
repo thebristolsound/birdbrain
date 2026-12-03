@@ -428,9 +428,11 @@ refusal is open question Q2, and the stage-2 plan assigns the step that builds t
 ruled that the refusal count is no longer a condition for the fallback ([ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md), amended
 2026-12-01). The Operator chooses port mode at a Capture Session's first launch, and it holds
 for the session. The launcher picks a free loopback port, waits for `/json/version` on it,
-connects to the browser's WebSocket, and checks with `SystemInfo.getProcessInfo` that the
-browser process behind the port is the one it started. A port another program holds, or a
-listener that is not that browser, closes the browser and fails the launch.
+connects to the browser's WebSocket, and checks that the browser process id
+`SystemInfo.getProcessInfo` reports is the id of the process it started. A port another program
+holds, or a listener that reports another browser process, closes the browser and fails the
+launch. The id comes from the listener's own answer, so the check catches another browser on the
+port and does not stop a program that answers with the expected id.
 
 Whatever the transport, the engine never sends `Emulation.setAutomationOverride` (experimental in
 `devtools-protocol` 0.0.1716261): hiding the automation flag presents a browser that did not exist,

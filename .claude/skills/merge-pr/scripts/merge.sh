@@ -214,12 +214,7 @@ if [ "$fleet" -eq 1 ]; then
   node "$root/.github/scripts/merge/gate.mjs" "$base_repo" "$n" \
     || fail "the fresh fleet merge gate refused; no merge was queued"
   gh api "repos/$base_repo/pulls/$n" > "$work/current.json" || fail "cannot re-read the PR"
-  node -e '
-const fs=require("fs")
-const before=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))
-const now=JSON.parse(fs.readFileSync(process.argv[2],"utf8"))
-if(now.state!=="open"||now.draft||now.auto_merge!==null||now.head.sha!==before.head.sha||now.body!==before.body||now.base.ref!==before.base.ref||now.base.sha!==before.base.sha||!now.labels.some(l=>l.name==="review:fleet")) process.exit(1)
-' "$work/pr.json" "$work/current.json" || fail "PR identity changed or auto-merge is armed"
+  node "$root/.github/scripts/merge/identity.mjs" "$work/pr.json" "$work/current.json" || fail "PR identity changed or auto-merge is armed"
   gh api -X PUT "repos/$base_repo/pulls/$n/merge" -f "sha=$head_sha" -f merge_method=squash \
     -f "commit_title=$(cat "$work/subject.txt")" -F "commit_message=@$work/body.txt" > "$work/merged.json" \
     || fail "GitHub refused the immediate merge; no merge was queued"

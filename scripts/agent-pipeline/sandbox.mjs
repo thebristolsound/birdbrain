@@ -1,6 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { lstatSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
+
+export function systemMounts(root = '/') {
+  return ['/bin', '/lib', '/lib64'].flatMap((target) => [
+    target === '/lib64' ? '--ro-bind-try' : '--ro-bind',
+    join(root, target),
+    target
+  ])
+}
 
 // Authentication stays in the controller. Workers receive only explicit mounts and environment.
 export function sandbox({
@@ -37,15 +45,7 @@ export function sandbox({
     '--ro-bind',
     '/usr',
     '/usr',
-    '--symlink',
-    'usr/bin',
-    '/bin',
-    '--symlink',
-    'usr/lib',
-    '/lib',
-    '--symlink',
-    'usr/lib',
-    '/lib64',
+    ...systemMounts(),
     '--proc',
     '/proc',
     '--dev',

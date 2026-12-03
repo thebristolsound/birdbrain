@@ -485,7 +485,7 @@ process.exit(failed ? 1 : 0)
 
     const result = run()
     expect(result.status, result.stderr).toBe(1)
-    expect(result.stdout).toContain('docs/plans/draft.md')
+    expect(result.stderr).toContain('docs/plans/draft.md')
     const block = readFileSync(join(repo, DEFAULT_OUT), 'utf8')
     expect(block).toContain('`bash scripts/check-working-plans.sh` - fail (exit 1)')
   })

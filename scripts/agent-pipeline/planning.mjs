@@ -196,3 +196,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     mode: 0o600
   })
 }
+
+// Refresh only selected issues within the original, dated collection cohort.
+export function recheckPlanning(report, snapshot, read) {
+  validatePlanning(report, snapshot, snapshot)
+  const selected = new Set([...report.queue, ...report.triage].map((row) => row.number))
+  const fresh = collectPlanning((args) => {
+    if (args[0].startsWith(`repos/${snapshot.repo}/issues?state=open&`)) {
+      return args[0].endsWith('page=1') ? [...selected].map((number) => ({ number })) : []
+    }
+    return read(args)
+  }, snapshot.repo)
+  const current = { ...snapshot }
+  for (const kind of ['queue', 'triage'])
+    current[kind] = snapshot[kind].flatMap((source) =>
+      !selected.has(source.number)
+        ? [source]
+        : fresh[kind].filter((row) => row.number === source.number)
+    )
+  current.digest = createHash('sha256')
+    .update(JSON.stringify({ repo: current.repo, queue: current.queue, triage: current.triage }))
+    .digest('hex')
+  return validatePlanning(report, snapshot, current)
+}

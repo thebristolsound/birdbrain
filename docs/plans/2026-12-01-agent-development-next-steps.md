@@ -362,8 +362,16 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   passed 78 tests and all six TypeScript projects passed. The broader fleet run passed 439
   tests and timed out one authorization test under concurrent host load; its seven-test file
   passed alone. Final preflight follows the remaining slices.
-- Next command for this resume: finish the isolated Codex controller and run its boundary
-  probes before the approved model sessions. Generation-aware finder recovery remains next.
+- Shipped locally: the pinned Codex app-server controller now confines every task tool through
+  bubblewrap. Its gateway replaces backend tool definitions, buffers responses and rejects
+  unapproved calls before the client sees them. The real installed client passed a free
+  interception probe with zero forwarded model requests. Filesystem probes denied host reads
+  and planner writes. The controller enforces weekly planning allocation and one replay
+  attempt per case, rechecks selected issues, and saves reports before releasing locks.
+  The pipeline suites passed 27 tests with Linux probes and all six TypeScript projects
+  passed. No actual model allocation or schedule has started at this checkpoint.
+- Next command for this resume: `mise exec -- node scripts/agent-pipeline/jobs.mjs plan`.
+  Run the approved replay allocation afterward. Generation-aware finder recovery remains next.
 
 - Shipped locally: maintainer-only recovery for an Actions verification attempt conclusively
   cancelled or timed out, retaining the three-start counter and recording run identity. New

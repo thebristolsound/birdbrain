@@ -26,24 +26,26 @@ implementation can pass. It mounts source read-only; the capture-proof CLI gets 
 writable fixtures. Results do not measure browser navigation, app capture, whole-project
 builds, or typechecking. Use the reported scope when interpreting a result.
 
-The selected T3 harness has no verified confined model-tool router. Stop before starting an
-implementer session or scheduling one. Command-sandbox probes alone do not satisfy that
-prerequisite. Run those probes with
-`BIRDBRAIN_PIPELINE_PROBES=1 pnpm test tests/agentPipeline` on the supported Linux host.
+Matt approved the repository-owned Codex app-server controller on 2026-12-02. Run
+`node scripts/agent-pipeline/jobs.mjs probe` to test its boundary without forwarding a model
+request, then `node scripts/agent-pipeline/jobs.mjs replay` for the bounded configuration run.
+The controller pins Codex CLI 0.173.0 and uses the existing login outside candidate mounts.
+Its gateway offers only controller tools and buffers responses, rejecting unapproved calls
+before Codex receives them. Candidate reads and commands run inside bubblewrap. A protocol
+change, missing login, failed probe or unknown allocation stops the run without a fallback.
 
-Once that router passes its probes, use a fresh isolated session per case. The controller uses
-`candidateInput` rather than giving the model the corpus. Supply only the starting archive,
-pinned contract, replay instructions,
-and allowed source paths. Keep merged commits, oracle answers, host sessions, and model
-authentication outside every worker mount. Set `execution_mode: replay` in trusted task data.
-Pin the exact model, toolchain, prompt, instructions, and corpus with `fingerprint`.
+The controller uses a fresh isolated session per case and `candidateInput` rather than giving
+the model the corpus. Only the starting archive, pinned contract, replay instructions and
+allowed source paths reach it. Merged commits, oracle answers, host sessions and credentials
+stay outside every worker mount. Trusted task data sets `execution_mode: replay`.
+The fingerprint includes the exact model, toolchain, prompt, instructions, corpus and controller.
+An unchanged completed configuration starts no model. A changed configuration gets one attempt
+per case, with no fix round, nested agent, comparison sweep or publishing tool.
 
-Before the one model attempt, call `startRun` in a persistent case directory under
-`~/.local/state/birdbrain-pipeline/replay/`. Use the configuration fingerprint as its allocation.
-A failed or interrupted attempt retains its lock across later configurations and weeks. Matt
-inspects and releases it. A completed unchanged fingerprint skips. No automatic retry, fix
-round, nested agent, or publishing tool is part of the allocation.
-
-Save the local report before `finishRun`: oracle checks, scope, duration, available usage,
-and maintainer interventions. Keep absent usage unknown. Fix rounds are not applicable.
-The weekly model schedule stays inactive until these controls and two pipeline baselines pass.
+Before paid work, the controller claims persistent configuration and case allocations under
+`~/.local/state/birdbrain-pipeline/replay/`. Failed or interrupted attempts retain their locks
+across configurations and weeks. Matt inspects and releases them. Each report precedes release
+of its allocation and records oracle checks, scope, duration, available usage and interventions.
+Missing usage stays unknown; fix rounds are not applicable. A failed case is a measured outcome,
+not authorization to repair and rerun it. Schedules need the boundary probes and two pipeline
+baselines before activation. The controller's CLI returns only a trusted summary and report path.

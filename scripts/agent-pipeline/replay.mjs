@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -11,6 +19,7 @@ import { sandbox } from './sandbox.mjs'
 import { exportSnapshot } from './snapshot.mjs'
 import { scanTree } from './replay/tree.mjs'
 import { proofCliResults } from './replay-proof.mjs'
+import { runtimeDigest } from './model.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const corpus = JSON.parse(readFileSync(join(HERE, 'replay/corpus.json'))).cases
@@ -30,7 +39,7 @@ export function fingerprint({ model, prompt, instructions, toolchain, cases = co
     .digest('hex')
 }
 
-export function replayDecision(completed, current, held = false) {
+export function replayDecision(completed, current, held = false, ready = false) {
   if (held)
     return { action: 'blocked', reason: 'unfinished allocation requires maintainer inspection' }
   if (!/^[a-f0-9]{64}$/.test(current)) throw new Error('invalid replay fingerprint')
@@ -43,6 +52,8 @@ export function replayDecision(completed, current, held = false) {
     throw new Error('unknown replay completion record')
   if (completed?.fingerprint === current)
     return { action: 'skip', reason: 'configuration unchanged' }
+  if (ready)
+    return { action: 'replay', reason: 'configuration changed; controller allocation required' }
   return {
     action: 'blocked',
     reason: 'model tool confinement has not passed; no replay session started'
@@ -60,15 +71,38 @@ export function candidateInput(task) {
   }
 }
 
-export function weeklyReplayCheck(repository, stateDirectory, model = 'gpt-6.1-sol') {
-  const current = fingerprint({
+export function replayConfigurationFingerprint(
+  repository,
+  model,
+  toolchain = `${process.version}/${process.platform}/${process.arch}`
+) {
+  return fingerprint({
     model,
-    toolchain: `${process.version}/${process.platform}/${process.arch}`,
+    toolchain,
     prompt: readFileSync(join(repository, '.claude/agents/birdbrain-implementer.md'), 'utf8'),
     instructions:
       readFileSync(join(repository, 'CLAUDE.md'), 'utf8') +
       readFileSync(join(repository, '.claude/skills/replay-implementer/SKILL.md'), 'utf8')
   })
+}
+
+export function weeklyReplayCheck(repository, stateDirectory, model = 'gpt-6.1-sol') {
+  const proofPath = join(dirname(stateDirectory), 'isolation.json')
+  let toolchain
+  let ready = false
+  if (existsSync(proofPath)) {
+    const proof = JSON.parse(readFileSync(proofPath, 'utf8'))
+    toolchain = runtimeDigest()
+    ready =
+      proof.schemaVersion === 1 &&
+      proof.runtimeDigest === toolchain &&
+      proof.hostReadDenied === true &&
+      proof.planningWriteDenied === true &&
+      proof.unapprovedCallDenied === true &&
+      proof.appServerIntercepted === true &&
+      proof.modelRequestsForwarded === 0
+  }
+  const current = replayConfigurationFingerprint(repository, model, toolchain)
   const list = (path) => {
     try {
       return readdirSync(path)
@@ -78,14 +112,16 @@ export function weeklyReplayCheck(repository, stateDirectory, model = 'gpt-6.1-s
     }
   }
   const entries = list(stateDirectory)
-  const held = corpus.some((task) => list(join(stateDirectory, task.id)).includes('run.lock'))
+  const held =
+    entries.includes('run.lock') ||
+    corpus.some((task) => list(join(stateDirectory, task.id)).includes('run.lock'))
   let completed = null
   if (entries.includes('completed.json'))
     completed = JSON.parse(readFileSync(join(stateDirectory, 'completed.json')))
   else if (entries.length && !held)
     throw new Error('replay state exists without a completion record')
   return {
-    ...replayDecision(completed, current, held),
+    ...replayDecision(completed, current, held, ready),
     fingerprint: current,
     model,
     stateDirectory,

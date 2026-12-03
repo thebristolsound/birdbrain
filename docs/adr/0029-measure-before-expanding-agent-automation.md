@@ -59,9 +59,16 @@ tool to the approved inputs. Command isolation does not establish model-tool iso
 The collector reads GitHub but applies no labels and publishes nothing. Its report validator
 rechecks the live snapshot and enforces the five/three maxima.
 
-The current T3 harness has no verified route for confining all planner tools to a snapshot.
-Model planning and its schedule remain inactive until that prerequisite passes. The no-write
-collector and command-sandbox probes can run independently. Matt inspects held allocations
+Matt selected the isolated repository-owned Codex controller on 2026-12-02. It uses the existing
+Codex login outside the worker, pins the tested app-server version, replaces the model's tools
+at a loopback gateway and rejects unapproved calls before the client receives them. Every
+task tool enters bubblewrap. Planning gets snapshot reads; replay also gets isolated commands.
+The controller's free boundary probe must pass for its current runtime digest before model
+work starts. The controller never falls back to an unrestricted harness.
+
+The controller saves local reports before releasing allocations. It rechecks selected planning
+issues and independently verifies replay patches. Interrupted or failed allocations retain
+their locks, including across weeks and configuration changes. Matt inspects held allocations
 before releasing their lock; scheduled work never deletes them to obtain another attempt.
 
 ## Consequences

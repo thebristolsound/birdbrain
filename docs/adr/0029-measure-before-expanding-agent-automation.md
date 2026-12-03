@@ -79,6 +79,17 @@ the exported controller's isolation probe. Reports and locks survive release cha
 explicit maintainer-authorized collection resume retains the same allocation. Any additional
 model attempt needs a separate count-limit exception; the weekly timers never grant one.
 
+**Controller repair, 2026-12-03:** the gateway also removes the client's native-tool catalog
+from request input. If the backend still emits an unapproved function or custom call, the
+gateway returns a tool error to the backend within the same task. It forwards none of that
+response to Codex and executes no rejected call. A bounded denial count stops repeated
+attempts. The audit counts upstream requests separately from client requests. Backend client
+errors retain their status, so the client cannot turn one rejected request into repeated
+transport retries. The installed app-server regression exercises denial followed by an
+isolated read and completion without a model call. The maintainer-authorized planning repair
+then completed with five queue proposals and three triage briefs, all rechecked against live
+issue eligibility. Earlier failed allocations remain in the audit history.
+
 ## Consequences
 
 Scheduled implementation and documentation curation remain unavailable during the pause;

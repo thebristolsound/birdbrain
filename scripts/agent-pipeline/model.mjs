@@ -109,13 +109,14 @@ export async function runModel({
   model = 'gpt-6.1-sol',
   dryRun = false,
   outputSchema,
+  transport,
   timeout = 30 * 60_000
 }) {
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('missing model task')
   runtimeDigest()
   const temporary = mkdtempSync(join(tmpdir(), 'birdbrain-model-'))
   const tools = writable ? [readTool, execTool] : [readTool]
-  const gateway = await modelGateway({ tools, model, dryRun })
+  const gateway = await modelGateway({ tools, model, dryRun, transport })
   let child
   let deadline
   const startedAt = Date.now()

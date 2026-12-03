@@ -6,10 +6,43 @@ const MAX_BYTES = 16 * 1024 * 1024
 class BoundaryError extends Error {}
 const identifier = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value) ? value : 'invalid'
+function events(text) {
+  return text
+    .split(/\r?\n\r?\n/)
+    .filter(Boolean)
+    .flatMap((block) => {
+      const data = block
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''))
+        .join('\n')
+      return data && data !== '[DONE]' ? [JSON.parse(data)] : []
+    })
+}
+
+export function blockedCalls(text, names) {
+  const complete = events(text).find((event) => event.type === 'response.completed')?.response
+  if (!Array.isArray(complete?.output)) throw new BoundaryError('missing completed model output')
+  const bad = complete.output.filter(
+    (item) =>
+      item.type === 'custom_tool_call' ||
+      (item.type === 'function_call' &&
+        (!names.includes(item.name) || (item.namespace && item.namespace !== 'functions')))
+  )
+  if (!bad.length) return null
+  const calls = complete.output.filter((item) =>
+    ['custom_tool_call', 'function_call'].includes(item.type)
+  )
+  for (const call of calls)
+    if (typeof call.call_id !== 'string' || !call.call_id)
+      throw new BoundaryError('rejected tool call has no protocol identity')
+  return { output: complete.output, calls, bad }
+}
 export function modelRequest(text, tools, model) {
   const body = JSON.parse(text)
   if (body.model !== model || !Array.isArray(body.input))
     throw new BoundaryError('unexpected model request')
+  body.input = body.input.filter((item) => item?.type !== 'additional_tools')
   body.tools = tools.map(({ name, description, inputSchema }) => ({
     type: 'function',
     name,
@@ -72,8 +105,10 @@ export async function modelGateway({ tools, model, transport = fetch, dryRun = f
   const shutdown = new globalThis.AbortController()
   const audit = {
     requests: 0,
+    upstreamRequests: 0,
     toolNames: tools.map(({ name }) => name),
     rejected: 0,
+    denied: [],
     boundaryFailures: []
   }
   const server = createServer(async (req, res) => {
@@ -89,19 +124,62 @@ export async function modelGateway({ tools, model, transport = fetch, dryRun = f
       const headers = { ...req.headers, host: 'chatgpt.com', 'content-type': 'application/json' }
       delete headers['content-length']
       delete headers.connection
-      const upstream = await transport('https://chatgpt.com/backend-api/codex/responses', {
-        method: 'POST',
-        headers,
-        body,
-        redirect: 'error',
-        signal: globalThis.AbortSignal.any([
-          shutdown.signal,
-          globalThis.AbortSignal.timeout(600_000)
-        ])
-      })
-      if (!upstream.ok) throw new Error(`model backend returned HTTP ${upstream.status}`)
-      // Buffer before forwarding: even an unexpected built-in call must never reach Codex.
-      const response = checkedResponse(await bounded(upstream.body), audit.toolNames)
+      let request = JSON.parse(body)
+      let response
+      for (let attempt = 0; ; attempt++) {
+        audit.upstreamRequests++
+        const upstream = await transport('https://chatgpt.com/backend-api/codex/responses', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(request),
+          redirect: 'error',
+          signal: globalThis.AbortSignal.any([
+            shutdown.signal,
+            globalThis.AbortSignal.timeout(600_000)
+          ])
+        })
+        if (!upstream.ok) {
+          const payload = await bounded(upstream.body)
+          let detail
+          try {
+            detail = JSON.parse(payload).error?.message ?? 'unspecified backend error'
+          } catch {
+            detail = 'non-JSON backend error'
+          }
+          detail = String(detail)
+            .replace(/(sk-ant-|ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_.-]+/g, '$1<REDACTED>')
+            .slice(0, 500)
+          const ErrorType = upstream.status < 500 ? BoundaryError : Error
+          throw new ErrorType(`model backend returned HTTP ${upstream.status}: ${detail}`)
+        }
+        const raw = await bounded(upstream.body)
+        const denied = blockedCalls(raw, audit.toolNames)
+        if (!denied) {
+          response = checkedResponse(raw, audit.toolNames)
+          break
+        }
+        if (attempt >= 10 || audit.denied.length + denied.bad.length > 100)
+          throw new BoundaryError('denied tool ceiling exhausted')
+        audit.denied.push(...denied.bad.map((call) => identifier(call.name)))
+        // Continue the same model task with error results. Rejected calls never reach Codex.
+        request = {
+          ...request,
+          input: [
+            ...request.input,
+            ...denied.output,
+            ...denied.calls.map((call) => ({
+              type:
+                call.type === 'custom_tool_call'
+                  ? 'custom_tool_call_output'
+                  : 'function_call_output',
+              call_id: call.call_id,
+              output:
+                'Tool denied without execution. Use only these function tools: ' +
+                audit.toolNames.join(', ')
+            }))
+          ]
+        }
+      }
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       res.end(response)
     } catch (error) {

@@ -109,6 +109,21 @@ function asTransportError(err: unknown): unknown {
   return new TransportError(err.message, transportFailure(err.message))
 }
 
+// A handshake rejects with the QUIC error's display text, not the debug text
+// above. Probed on 1.2.0: a peer that went silent, a peer that closed, and a
+// peer whose ALPN is not this one's.
+const HANDSHAKE_FAILURES: ReadonlyArray<[RegExp, TransportFailure]> = [
+  [/^timed out$/, 'TIMED_OUT'],
+  [/^aborted by peer: /, 'CONNECTION_CLOSED'],
+  [/^TransportError\(/, 'CONNECTION_LOST']
+]
+
+function handshakeFailure(err: unknown): TransportError {
+  const message = err instanceof Error ? err.message : String(err)
+  const failure = HANDSHAKE_FAILURES.find(([shape]) => shape.test(message))?.[1]
+  return new TransportError(message, failure ?? 'TRANSPORT_FAILED')
+}
+
 class IrohStream implements ByteStream {
   private ended = false
 
@@ -263,7 +278,18 @@ export class IrohTransport implements Transport {
     incoming: IrohModule.Incoming,
     onStream: (stream: ByteStream, peerNodeId: string) => void
   ): Promise<void> {
-    const connection = await (await incoming.accept()).connect()
+    let connection: IrohModule.Connection
+    try {
+      connection = await (await incoming.accept()).connect()
+    } catch (err) {
+      // A teammate that sleeps, quits or loses its network while connecting
+      // ends here. At info, so it raises no toast: nothing on this computer
+      // failed, and the teammate's next round dials again.
+      if (!this.closed) {
+        logger.info('sharing', 'sharing.connection_failed', undefined, handshakeFailure(err))
+      }
+      return
+    }
     const peerNodeId = connection.remoteId().toString()
     const fromNode = this.servingByNode.get(peerNodeId) ?? 0
     if (fromNode >= MAX_CONNECTIONS_PER_NODE) {

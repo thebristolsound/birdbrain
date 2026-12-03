@@ -58,9 +58,9 @@ export type TransportFailure =
   | 'STREAM_CLOSED'
   | 'TRANSPORT_FAILED'
 
-// A stream read or write the network refused. The message is the binding's
-// own text, which a failed sync session's detail still shows; the log keeps
-// only the name and `code`.
+// A handshake, or a stream read or write, the network refused. The message is
+// the binding's own text, which a failed sync session's detail still shows;
+// the log keeps only the name and `code`.
 export class TransportError extends Error {
   constructor(
     message: string,

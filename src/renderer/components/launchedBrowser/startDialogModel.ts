@@ -84,8 +84,7 @@ export const PORT_MODE_WARNING =
   'read its cookies, including any account you sign in to.'
 export const PORT_MODE_TIP =
   'Another process on this machine could connect to the port and take over the browser. The ' +
-  'panel header shows ‘Port mode’ for the whole Capture Session. Pages still can tell the ' +
-  'browser is driven by software.'
+  'panel header shows ‘Port mode’ for the whole Capture Session.'
 
 export interface PortModeControl {
   checked: boolean

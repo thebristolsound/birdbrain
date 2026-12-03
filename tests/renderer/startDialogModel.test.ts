@@ -262,12 +262,12 @@ describe('sessionConnectionOf', () => {
 
 describe('the port mode tooltip', () => {
   // The feasibility assessment cut the drawn clause: no source says another signal replaces it.
-  it('keeps the drawn text without "port mode changes which signal, not whether"', () => {
+  it('keeps the drawn text without a claim that pages still see automation', () => {
     expect(PORT_MODE_TIP).not.toContain('which signal')
+    expect(PORT_MODE_TIP).not.toContain('driven by software')
     expect(PORT_MODE_TIP).toBe(
       'Another process on this machine could connect to the port and take over the browser. ' +
-        'The panel header shows ‘Port mode’ for the whole Capture Session. Pages still can ' +
-        'tell the browser is driven by software.'
+        'The panel header shows ‘Port mode’ for the whole Capture Session.'
     )
   })
 })

@@ -113,6 +113,9 @@ export function effectiveReview(reviews, maintainer) {
 
 export function decide(f) {
   const reasons = []
+  if (f.labels.includes(FLEET_LABEL) && f.autoMerge !== false) {
+    reasons.push('fleet review requires auto-merge off and a fresh maintainer merge action')
+  }
   // The reviewer pre-pass stands in for the maintainer's attention on PRs the machine account
   // opened. A PR opened under the maintainer's account comes from a session the maintainer
   // watched, so its agent label alone does not demand one.
@@ -248,6 +251,7 @@ function readFacts(repo, pr) {
     prepass: trustedPrepass(statuses, [maintainer, machine]),
     fleet,
     fleetRequired,
+    autoMerge: pr.auto_merge === null ? false : pr.auto_merge ? true : null,
     breakGlass: breakGlassAuthorized(
       labels,
       statuses,

@@ -77,6 +77,26 @@ The live fleet stays off. The repeat-Codex prerequisite has no runtime result, a
 merge triggers still cannot close the armed-auto-merge race described above. These mechanisms
 must not activate by setting variables around those prerequisites.
 
+**Manual merge amendment, 2026-12-03:** Matt selected a fresh manual merge for fleet PRs
+to close the pending-check path that retained an old green contract snapshot. While a PR
+carries `review:fleet`, the merge-label job disables auto-merge and refuses the request.
+Applying that label, or enabling auto-merge on a labelled PR, also requests disarming. The
+merge gate refuses an armed or unreadable auto-merge state even while the fleet is disabled.
+
+The maintainer uses `.claude/skills/merge-pr/scripts/merge.sh` through `gh`. The script checks
+the authenticated maintainer, disables any existing auto-merge before checking required
+statuses, and reads live contracts through the gate immediately before its merge request.
+It binds the request to the checked head, rechecks the PR body and base, and uses the immediate
+REST merge endpoint. A refusal queues nothing. The dispatcher cannot take this path. A stored
+green status alone grants no automatic fleet merge. External contract edits and the final
+merge remain separate GitHub operations; this policy establishes a fresh manual check, not
+an atomic lock on linked issues. Direct use of GitHub's merge controls bypasses this local
+procedure and remains the maintainer's responsibility.
+
+This amendment replaces the armed-auto-merge activation prerequisite with the manual policy
+and its acceptance tests. Generation-bound same-head review still requires the repeat-Codex
+canary. The fleet remains disabled. Neither prerequisite authorizes enabling it globally.
+
 Amends [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), whose hourly schedule this
 replaces, and [ADR-0041](0041-merges-are-requested-by-label.md), whose merge rule gains a
 requirement. Supersedes

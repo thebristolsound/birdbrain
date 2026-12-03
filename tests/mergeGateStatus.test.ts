@@ -34,6 +34,7 @@ type Pr = {
 const pr = (number: number, over: Partial<Pr> = {}) => ({
   number,
   state: 'open',
+  auto_merge: null,
   head: { sha: SHA, repo: { full_name: 'fork/r' } },
   labels: [],
   user: { login: 'someone' },

@@ -1031,90 +1031,106 @@ describe('merge request ordering', () => {
   })
 
   it.each([
-    [false, true],
-    [true, true],
-    [false, false],
-    [true, false]
-  ])('checks a changed body (%s) only while merge is requested (%s)', (changed, requested) => {
-    const dir = mkdtempSync(join(tmpdir(), 'merge-request-order-'))
-    try {
-      mkdirSync(join(dir, '.github'))
-      writeFileSync(join(dir, '.github/CODEOWNERS'), `* @${MAINTAINER}\n`)
-      symlinkSync(join(__dirname, '..', '.claude'), join(dir, '.claude'), 'dir')
-      const log = join(dir, 'calls')
-      const edited = join(dir, 'edited')
-      const body = join(__dirname, '../.claude/skills/post-pr-body/scripts/fixtures/pass-filled.md')
-      writeFileSync(
-        join(dir, 'gh'),
-        `#!/usr/bin/env bash
+    [false, true, false],
+    [true, true, false],
+    [false, false, false],
+    [true, false, false],
+    [false, true, true],
+    [true, true, true]
+  ])(
+    'checks a changed body (%s), merge request (%s), and fleet policy (%s)',
+    (changed, requested, fleet) => {
+      const dir = mkdtempSync(join(tmpdir(), 'merge-request-order-'))
+      try {
+        mkdirSync(join(dir, '.github'))
+        writeFileSync(join(dir, '.github/CODEOWNERS'), `* @${MAINTAINER}\n`)
+        symlinkSync(join(__dirname, '..', '.claude'), join(dir, '.claude'), 'dir')
+        const log = join(dir, 'calls')
+        const edited = join(dir, 'edited')
+        const body = join(
+          __dirname,
+          '../.claude/skills/post-pr-body/scripts/fixtures/pass-filled.md'
+        )
+        writeFileSync(
+          join(dir, 'gh'),
+          `#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 if [ "$1" = api ]; then
   case "$2" in
-    user)
-      [ "$CHANGE_ON_LOGIN" = 0 ] || touch "$EDITED"
-      echo birdbrain-agent ;;
-    */labels) [ "$REQUESTED" = 0 ] || echo merge ;;
+    user) echo birdbrain-agent ;;
+    */labels)
+      [ "$REQUESTED" = 0 ] || echo merge
+      [ "$FLEET" = 0 ] || echo review:fleet ;;
     */pulls/7)
       if [ "$4" = .title ]; then echo 'fix(posting): test request';
       elif [ -f "$EDITED" ]; then echo 'Changed description';
-      else cat "$BODY"; fi ;;
+      else cat "$BODY"; [ "$CHANGE_AFTER_READ" = 0 ] || touch "$EDITED"; fi ;;
   esac
 fi
+if [ "$1 $2" = "pr view" ]; then echo true; fi
 exit 0
 `
-      )
-      chmodSync(join(dir, 'gh'), 0o755)
-      const result = spawnSync(
-        'bash',
-        [
-          '-c',
-          stepScript('merge-on-label.yml', 'request', 'Enable auto-merge as the machine account')
-        ],
-        {
-          cwd: dir,
-          encoding: 'utf8',
-          env: {
-            ...process.env,
-            PATH: `${dir}:${process.env.PATH}`,
-            GH_LOG: log,
-            CHANGE_ON_LOGIN: changed ? '1' : '0',
-            REQUESTED: requested ? '1' : '0',
-            EDITED: edited,
-            BODY: body,
-            PR: '7',
-            SHA,
-            SENDER: MAINTAINER,
-            AUTHOR: MAINTAINER,
-            DRAFT: 'false',
-            BASE: 'main',
-            AGENT_TOKEN: 'test-token',
-            AGENT_LOGIN: MACHINE,
-            GITHUB_REPOSITORY: REPO
-          }
-        }
-      )
-      const calls = readFileSync(log, 'utf8')
-      if (!requested) {
-        expect(result.status, result.stderr).toBe(0)
-        expect(result.stdout).toContain('the merge label is gone; nothing enabled')
-        expect(calls).not.toContain('--auto --squash')
-        expect(calls).not.toContain('pr comment')
-        expect(calls).not.toContain('--remove-label merge')
-      } else if (changed) {
-        expect(result.status).toBe(1)
-        expect(result.stdout).toContain(
-          'description changed while the merge request was being checked'
         )
-        expect(calls).not.toContain('--auto --squash')
-        expect(calls).toContain('--remove-label merge')
-      } else {
-        expect(result.status, result.stderr).toBe(0)
-        expect(calls).toContain('--auto --squash')
+        chmodSync(join(dir, 'gh'), 0o755)
+        const result = spawnSync(
+          'bash',
+          [
+            '-c',
+            stepScript('merge-on-label.yml', 'request', 'Enable auto-merge as the machine account')
+          ],
+          {
+            cwd: dir,
+            encoding: 'utf8',
+            env: {
+              ...process.env,
+              PATH: `${dir}:${process.env.PATH}`,
+              GH_LOG: log,
+              CHANGE_AFTER_READ: changed ? '1' : '0',
+              REQUESTED: requested ? '1' : '0',
+              FLEET: fleet ? '1' : '0',
+              EDITED: edited,
+              BODY: body,
+              PR: '7',
+              SHA,
+              SENDER: MAINTAINER,
+              AUTHOR: MAINTAINER,
+              DRAFT: 'false',
+              BASE: 'main',
+              AGENT_TOKEN: 'test-token',
+              AGENT_LOGIN: MACHINE,
+              GITHUB_REPOSITORY: REPO
+            }
+          }
+        )
+        const calls = readFileSync(log, 'utf8')
+        if (fleet) {
+          expect(result.status, result.stderr).toBe(1)
+          expect(result.stdout).toContain('fresh maintainer merge')
+          expect(calls).toContain('--disable-auto')
+          expect(calls).not.toContain('--auto --squash')
+          expect(calls).not.toContain('workflow run')
+        } else if (!requested) {
+          expect(result.status, result.stderr).toBe(0)
+          expect(result.stdout).toContain('the merge label is gone; nothing enabled')
+          expect(calls).not.toContain('--auto --squash')
+          expect(calls).not.toContain('pr comment')
+          expect(calls).not.toContain('--remove-label merge')
+        } else if (changed) {
+          expect(result.status).toBe(1)
+          expect(result.stdout).toContain(
+            'description changed while the merge request was being checked'
+          )
+          expect(calls).not.toContain('--auto --squash')
+          expect(calls).toContain('--remove-label merge')
+        } else {
+          expect(result.status, result.stderr).toBe(0)
+          expect(calls).toContain('--auto --squash')
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
       }
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
     }
-  })
+  )
 })
 
 // leg.sh up to and including a stubbed `claude`: `gh pr view` answers from `pr` through its

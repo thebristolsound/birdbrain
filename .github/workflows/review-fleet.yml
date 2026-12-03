@@ -1,9 +1,10 @@
 name: Review fleet
 
-# Every non-draft PR the maintainer or the machine account opens from this repository gets four
-# adversarial Claude passes and a Codex review, each family checks the other's findings, and
-# .github/scripts/review-fleet/fleet.mjs decides the `review/fleet` status from the checked
-# findings (ADR-0057). merge-gate requires that status at head. No model writes to the PR.
+# Every non-draft PR the maintainer or the machine account opens from this repository, while it
+# carries the review:fleet label, gets four adversarial Claude passes and a Codex review, each
+# family checks the other's findings, and .github/scripts/review-fleet/fleet.mjs decides the
+# `review/fleet` status from the checked findings (ADR-0057). merge-gate requires that status at
+# head on a PR with the label. No model writes to the PR.
 #
 #   plan    decides what the head is owed and posts the status. Owed a review, it posts the
 #           head's state comment first, which claims the head and is what the daily cap counts.
@@ -64,7 +65,8 @@ jobs:
   plan:
     # The spend guard (#1310, as ADR-0057 amends it for this workflow): every job that reads a
     # secret names who may start its attempt, so a re-run by anyone else runs nothing paid. A
-    # label event counts only for break-glass, and an issue comment only from Codex, on a PR.
+    # label event counts only for break-glass and review:fleet, and an issue comment only from
+    # Codex, on a PR.
     if: >-
       vars.REVIEW_FLEET_ENABLED != 'false'
       && (github.triggering_actor == 'thebristolsound'
@@ -73,7 +75,8 @@ jobs:
         || github.triggering_actor == 'github-actions[bot]')
       && ((github.event_name == 'pull_request_target'
           && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
-            || github.event.label.name == 'break-glass'))
+            || github.event.label.name == 'break-glass'
+            || github.event.label.name == 'review:fleet'))
         || (github.event_name == 'issue_comment' && github.event.issue.pull_request
           && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
         || github.event_name == 'workflow_dispatch')

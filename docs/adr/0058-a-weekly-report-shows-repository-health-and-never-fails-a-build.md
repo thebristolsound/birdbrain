@@ -25,6 +25,10 @@ correcting those budgets is settled: only unused exports moved, from 281 to 280.
 stale-branch budget is 81, the runner's first reading of 81 of 102 branches; the 80 below was a
 local estimate from branch tips.
 
+**Amended 2026-12-02:** the report retired the plan-status signal when the repository
+removed its working plans. The report now measures fourteen signals and counts any broken
+relative link in its scan as outside the budget.
+
 ## Context
 
 The Health workflow (`.github/workflows/health.yml`) watches the scheduled automation: its
@@ -51,7 +55,7 @@ the maintainer about drift the way a dead credential should.
 ## Decision
 
 1. **One command measures the signals.** `pnpm repo-health` (`scripts/repo-health/`) computes
-   fifteen repository-level numbers in five families: code, dependencies, docs, tests and
+   fourteen repository-level numbers in five families: code, dependencies, docs, tests and
    repository. Each signal has a budget, written in code beside the measurement with the reason
    for it. A budget changes by pull request.
 2. **A signal has three statuses, and only one is good.** `within` is a value on the allowed
@@ -128,7 +132,7 @@ that needs more of the maintainer's attention is not a saving.
   budget and a trend has no file, and two of the signals read `.github/`.
 - **Commit the previous values to the repository.** The workflow would need write access to the
   code, and nothing would force the file to be kept current.
-- **A single grade or colour.** A mapping from fifteen numbers to one colour is a heuristic on
+- **A single grade or colour.** A mapping from these numbers to one colour is a heuristic on
   top of heuristics. The issue title carries two counts instead: how many signals are outside
   their budget and how many were not measured.
 - **Count `as any`, `@ts-expect-error` and `TODO`.** Every `any` hit was prose and the lint rule

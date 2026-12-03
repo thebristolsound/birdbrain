@@ -526,8 +526,8 @@ them. Every match was classified on 2026-09-11 by comparing it against the
 maintainer's own addresses.
 
 - **Three files carry the maintainer's own address, all on `@proton.me`:**
-  `SECURITY.md`, `docs/plans/2026-04-09-settings-enforcement.md` and
-  `docs/plans/2026-05-03-capture-detail-polish-r2-impl.md`, 8 occurrences
+  `SECURITY.md`, [`docs/plans/2026-04-09-settings-enforcement.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-04-09-settings-enforcement.md) and
+  [`docs/plans/2026-05-03-capture-detail-polish-r2-impl.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-05-03-capture-detail-polish-r2-impl.md), 8 occurrences
   between them. That domain left the rewrite scope under the 2026-09-09 ruling
   because `SECURITY.md` publishes it deliberately, so these are already out of
   scope and nothing here changes that.
@@ -564,7 +564,7 @@ a prep pass re-derived at `origin/main` c2d730c8 on 2026-09-27 and 2026-09-28.
 They replace the outcomes of Decisions 1, 2 and 5, amend Decision 4, leave
 Decision 3 as it stands, and record the settings the cutover (#271) checks
 against. The running plan is
-`docs/plans/2026-09-27-public-repo-ultracode-prep.md`.
+[`docs/plans/2026-09-27-public-repo-ultracode-prep.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-27-public-repo-ultracode-prep.md).
 
 ### The evidence that reopened the rewrite
 

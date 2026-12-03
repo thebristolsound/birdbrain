@@ -1,0 +1,58 @@
+diff --git a/lib/install.js b/lib/install.js
+index 3580cdd003b210dd1a93baa759c7cddb05e8c79d..2237a2cf8c32bf1d6cd8e51179d8f607a24e7a1a 100644
+--- a/lib/install.js
++++ b/lib/install.js
+@@ -203,9 +203,11 @@ async function install (gyp, argv) {
+     // there can be file errors from tar if parallel installs
+     // are happening (not uncommon with multiple native modules) so
+     // extract the tarball to a temp directory first and then copy over
+-    const tarExtractDir = await fs.mkdtemp(path.join(os.tmpdir(), 'node-gyp-tmp-'))
++    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'node-gyp-tmp-'))
++    const tarExtractDir = path.join(tempDir, 'headers')
+ 
+     try {
++      await fs.mkdir(tarExtractDir)
+       if (shouldDownloadTarball) {
+         if (tarPath) {
+           await tar.extract({
+@@ -223,6 +225,9 @@ async function install (gyp, argv) {
+               throw new Error(`${res.status} response downloading ${release.tarballUrl}`)
+             }
+ 
++            // tar 8 takes a file or input directly. Finish checksumming the entire
++            // download before extraction, which can stop at the end of the archive.
++            const archivePath = path.join(tempDir, 'headers.tar.gz')
+             await pipeline(
+               res.body,
+               // content checksum
+@@ -231,13 +236,15 @@ async function install (gyp, argv) {
+                 contentShasums[filename] = checksum
+                 log.verbose('content checksum', filename, checksum)
+               }),
+-              tar.extract({
+-                strip: 1,
+-                cwd: tarExtractDir,
+-                filter: isValid,
+-                onwarn
+-              })
++              createWriteStream(archivePath)
+             )
++            await tar.extract({
++              file: archivePath,
++              strip: 1,
++              cwd: tarExtractDir,
++              filter: isValid,
++              onwarn
++            })
+           } catch (err) {
+           // something went wrong downloading the tarball?
+             if (err.code === 'ENOTFOUND') {
+@@ -281,7 +288,7 @@ async function install (gyp, argv) {
+     } finally {
+       try {
+         // try to cleanup temp dir
+-        await fs.rm(tarExtractDir, { recursive: true, maxRetries: 3 })
++        await fs.rm(tempDir, { recursive: true, maxRetries: 3 })
+       } catch {
+         log.warn('failed to clean up temp tarball extract directory')
+       }

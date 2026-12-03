@@ -41,7 +41,7 @@ src/renderer/components/     # UI organized by feature — see "UI components" b
 extension/src/               # Chrome extension source (background, content, popup, options, toast, utils/api, utils/headers)
 tests/                       # Vitest unit tests
 e2e/                         # Playwright E2E tests
-docs/                        # Local working notes — see docs/README.md for layout (reference/, specs/, plans/, archive/)
+docs/                        # Project decisions and contributor guides (see docs/README.md)
 ```
 
 Packages are deep modules - see [src/packages/README.md](../../src/packages/README.md) before adding or importing one.
@@ -64,7 +64,7 @@ A handler refuses a call by throwing `IpcFailure(message, code)`. The preload re
 
 A new invoke channel touches `src/shared/ipc.ts` (the `IPC_CHANNELS` constant and its `IpcInvokeContract` entry) and its handler. The handler goes in the domain's module under `src/main/ipc/` when the domain has one, and in `src/main/ipcHandlers.ts` otherwise. A new event touches `IPC_CHANNELS`, its `IpcEventContract` entry and the bridge test's `ROOT_LEVEL_LEAVES`.
 
-Handler logic is moving out of `registerIpcHandlers` one domain at a time. A domain module under `src/main/ipc/` exports a function that takes its ports (the Electron `dialog` or `shell` calls it makes, or another domain's functions) and returns an `IpcHandlers` table keyed by channel (`src/main/ipc/handlers.ts`). Each handler takes an `IpcCaller`, which sends an event to the window that made the call, and then the channel's contract arguments. `registerIpcHandlers` builds each table and passes it to `registerHandlers`. A test calls a handler from the table with fake ports and needs no Electron mock; `tests/main/ipc/revealFiles.test.ts` is the example. `docs/plans/2026-11-16-ipc-contract-handoff.md` lists which domains have moved.
+Handler logic is moving out of `registerIpcHandlers` one domain at a time. A domain module under `src/main/ipc/` exports a function that takes its ports (the Electron `dialog` or `shell` calls it makes, or another domain's functions) and returns an `IpcHandlers` table keyed by channel (`src/main/ipc/handlers.ts`). Each handler takes an `IpcCaller`, which sends an event to the window that made the call, and then the channel's contract arguments. `registerIpcHandlers` builds each table and passes it to `registerHandlers`. A test calls a handler from the table with fake ports and needs no Electron mock; `tests/main/ipc/revealFiles.test.ts` is the example.
 
 ### Logging
 

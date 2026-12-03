@@ -11,7 +11,7 @@ auto-merge" means for an Evidence-Affecting Change, and amends the `main` rulese
 [ADR-0008](0008-public-release-decisions.md) selected under Decision 4. The squash message rule of
 [ADR-0022](0022-one-shape-per-posting-surface.md) and the machine account of
 [ADR-0027](0027-agent-prs-are-opened-by-a-machine-account.md) are unchanged. Nothing is built; the
-plan is `docs/plans/2026-10-06-label-to-merge.md`.
+plan is [`docs/plans/2026-10-06-label-to-merge.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-06-label-to-merge.md).
 
 **Amended 2026-11-10:** [ADR-0057](0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)
 adds a requirement to the `merge-gate` rule of decision 1. On a pull request the review fleet
@@ -45,6 +45,12 @@ GitHub needs both to pass. The consequences below about a job conclusion, a job 
 from the pull request's branch, and stale red runs describe that job, not the status. A branch
 workflow with `statuses: write` can forge the status, as one with `checks: write` can forge the
 job's check.
+
+**Amended 2026-12-02:** the maintainer removed the `merge-gate` job, because it failed on every
+pull request that was only waiting and filled the pull request list with red checks. The status is
+now the only `merge-gate` report. A branch cut before the removal still holds `merge-gate.yml` and
+runs the job until it merges `main` in, so the scripts that re-run a red `merge-gate` run stay
+until no such branch is open.
 
 ## Context
 

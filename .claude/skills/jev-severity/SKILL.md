@@ -54,8 +54,8 @@ Jev and the author differ, then the rows under 0.50 confidence.
 - A disagreement at 0.80 or higher is a real second opinion. Bring it to the maintainer with
   Jev's reasoning restated in the finding's own words. Under 0.50 it is a coin flip; say so.
 - **Evidence near 1.00 on a row the author marked `no`** is the row to re-read first. The
-  `evidence-affecting` label is still the human's call (`docs/agents/triage-labels.md`); the
-  score says where to look, not what to apply.
+  score says where to look; it applies no label, and the `evidence-affecting` label gates
+  nothing since ADR-0064.
 - **False claim over 0.60** is the tool lying to a user about their evidence. On this
   product that is the worst copy class, whatever bucket it lands in.
 

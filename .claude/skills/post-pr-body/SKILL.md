@@ -94,10 +94,10 @@ line. The layout follows the maintainer's work template, adapted to this reposit
    `| Decision | Grade | Source |` table, one row per choice a reviewer could question,
    graded "in production here", "vendor-documented pattern" or "own judgment". No prose or
    test output outside the blocks.
-11. `## Evidence-affecting`: `Yes` or `No` on its own line. When Yes, a `<details>` block holding
-   the `### Evidence impact` subsection with the four fields from the template. The definition
-   and the tiered path list are in `CONTEXT.md` and
-   `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`.
+11. `## Evidence-affecting`: no longer written (ADR-0064). The linter still accepts it here on a
+   description written before 2026-12-02. A change to a blocking-tier path in
+   `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` names its known-answer test, or
+   its written justification for having none, in the Changes table.
 12. `## Verification`: the block `pnpm preflight` wrote to `.preflight/verification.md`,
    pasted verbatim including its `<!-- preflight ... -->` marker, generated at the head sha
    under review (ADR-0018). When the new head only merged the base in and the diff against the

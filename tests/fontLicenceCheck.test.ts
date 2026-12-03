@@ -153,7 +153,7 @@ describe('font-licence-check CLI', () => {
   })
 })
 
-// The four licence files #1624 adds hold the OFL-1.1 text of the @fontsource
+// The licence files hold the OFL-1.1 text of the @fontsource
 // packages the fonts were copied from, plus the copyright line of every family
 // in the folder. extension/src/fonts belongs to #1363 and is not asserted here.
 describe('committed design-font licences', () => {
@@ -162,27 +162,23 @@ describe('committed design-font licences', () => {
     readFileSync(join(ROOT, 'node_modules', '@fontsource-variable', family, 'LICENSE'), 'utf8')
   const copyrightLine = (family: string) => upstream(family).split('\n')[0]
   const licenceBody = upstream('inter').split('\n').slice(1).join('\n')
-  const exportFonts = (bundle: string) =>
-    `docs/design-handoff/${bundle}/_ds/birdbrain-ui-9632b0b0-024d-4a3c-94db-688afdd4768f/fonts`
 
   it('rests on one OFL-1.1 body shared by both upstream packages', () => {
     expect(upstream('jetbrains-mono').split('\n').slice(1).join('\n')).toBe(licenceBody)
     expect(licenceBody).toContain('SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007')
   })
 
-  it.each([
-    '.design-sync/fonts/inter/files',
-    '.design-sync/fonts/jetbrains-mono/files',
-    exportFonts('2026-09-14-design-project-export'),
-    exportFonts('2026-09-19-shared-case-members')
-  ])('%s/OFL.txt carries the licence and each family copyright there', (folder) => {
-    const fonts = readdirSync(join(ROOT, folder)).filter((name) => FONT_FILE.test(name))
-    const familyOf = (name: string) => FAMILIES.find((family) => name.startsWith(`${family}-`))
-    expect(fonts.length).toBeGreaterThan(0)
-    expect(fonts.filter((name) => familyOf(name) === undefined)).toEqual([])
+  it.each(['.design-sync/fonts/inter/files', '.design-sync/fonts/jetbrains-mono/files'])(
+    '%s/OFL.txt carries the licence and each family copyright there',
+    (folder) => {
+      const fonts = readdirSync(join(ROOT, folder)).filter((name) => FONT_FILE.test(name))
+      const familyOf = (name: string) => FAMILIES.find((family) => name.startsWith(`${family}-`))
+      expect(fonts.length).toBeGreaterThan(0)
+      expect(fonts.filter((name) => familyOf(name) === undefined)).toEqual([])
 
-    const families = FAMILIES.filter((family) => fonts.some((name) => familyOf(name) === family))
-    const text = readFileSync(join(ROOT, folder, 'OFL.txt'), 'utf8')
-    expect(text).toBe(`${families.map(copyrightLine).join('\n')}\n${licenceBody}`)
-  })
+      const families = FAMILIES.filter((family) => fonts.some((name) => familyOf(name) === family))
+      const text = readFileSync(join(ROOT, folder, 'OFL.txt'), 'utf8')
+      expect(text).toBe(`${families.map(copyrightLine).join('\n')}\n${licenceBody}`)
+    }
+  )
 })

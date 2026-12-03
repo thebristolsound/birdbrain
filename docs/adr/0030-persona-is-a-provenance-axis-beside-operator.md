@@ -36,7 +36,7 @@ too old to read them says so instead of reporting a broken record. "Optional Man
 and the considered options say so.
 
 Resolves #542 and #544 under map #541. Grilled and confirmed by the maintainer on 2026-09-19;
-the working plan is `docs/plans/2026-09-19-persona-cookie-import.md`.
+the working plan is [`docs/plans/2026-09-19-persona-cookie-import.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md).
 
 ## Context
 

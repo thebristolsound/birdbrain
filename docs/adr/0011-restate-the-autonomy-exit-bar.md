@@ -15,12 +15,12 @@ reads.
 
 ## Context
 
-Phase 3 of the autonomy plan (`docs/plans/2026-07-31-agent-autonomy.md`) set the exit bar for
+Phase 3 of the autonomy plan ([`docs/plans/2026-07-31-agent-autonomy.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-07-31-agent-autonomy.md)) set the exit bar for
 scheduled operation as **4 of the last 5 issues mergeable with ≤1 review round** (#309). It was
 chosen before the pipeline had produced any evidence about how it fails.
 
 Three measurements against that bar have now been recorded in
-`docs/plans/2026-08-10-pilot-part-two-ledger.md`: 2 of 5 literal and 0 of 5 annotated on
+[`docs/plans/2026-08-10-pilot-part-two-ledger.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-10-pilot-part-two-ledger.md): 2 of 5 literal and 0 of 5 annotated on
 2026-08-12, and 0 of 5 on 2026-08-16 under the restated-exclusion reading. Every reading on
 record fails. The measurement is not the interesting part — three facts about the *instrument*
 are.

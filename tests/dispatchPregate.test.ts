@@ -79,7 +79,6 @@ const GATE_LABELS = [
   'agent-pr',
   'agent-wip',
   'awaiting-maintainer',
-  'evidence-affecting',
   'ready-for-agent',
   'queued',
   'process'
@@ -1470,7 +1469,7 @@ type Subject = {
   untrustedAdd?: Outcome
 }
 
-const MERGE = `PR #${PR} is approved, ready and non-evidence; section 2a may merge it`
+const MERGE = `PR #${PR} is approved and ready; section 2a may merge it`
 const PARKED_TIMES: [string, string] = [PARKED_AT, LABEL_AFTER_PARK]
 
 const SUBJECTS: Record<string, Subject> = {
@@ -1528,26 +1527,6 @@ const SUBJECTS: Record<string, Subject> = {
     remover: MAINTAINER,
     strip: true,
     times: PARKED_TIMES
-  },
-  'evidence-affecting': {
-    noun: 'PR',
-    n: PR,
-    world: (events, on) =>
-      fixtures({
-        labels: on ? [...UNPARKED, 'evidence-affecting'] : UNPARKED,
-        state: 'success',
-        draft: false,
-        events,
-        comments: []
-      }),
-    whenOn: { run: 'false', reason: NOTHING_OWED },
-    whenOff: { run: 'true', reason: MERGE },
-    adder: PIPELINE,
-    remover: MAINTAINER,
-    strip: false,
-    times: ['2026-09-19T09:00:00Z', LABEL_AFTER_PARK],
-    // The pre-gate leaves the label on, and merge.sh refuses a PR that carries it.
-    untrustedAdd: { run: 'false', reason: NOTHING_OWED }
   },
   'ready-for-agent': {
     noun: 'Issue',
@@ -1685,36 +1664,12 @@ describe.skipIf(!HAS_JQ)('pregate.sh reads every label in its trusted state', ()
     if (summary) expect(result.summary).toContain(summary)
   })
 
-  // Review round 4's own body on #1629: removing evidence-affecting from an approved, ready
-  // agent PR made the pre-gate run section 2a on every fire, and 2a could merge it.
-  it('does not run section 2a after another account removes evidence-affecting', () => {
-    const opened: LabelEvent = {
-      event: 'labeled',
-      label: 'evidence-affecting',
-      by: PIPELINE,
-      at: '2026-09-19T09:00:00Z'
-    }
-    const removed: LabelEvent = {
-      event: 'unlabeled',
-      label: 'evidence-affecting',
-      by: COLLABORATOR,
-      at: LABEL_AFTER_PARK
-    }
-    const approved = (labels: string[], events: LabelEvent[]) =>
-      fixtures({ labels, state: 'success', draft: false, comments: [], events })
-    const first = run(approved(UNPARKED, [opened, removed]))
-    expect(first.status, first.stderr).toBe(0)
-    expect(first.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
-    expect(first.writes).toEqual([
-      `POST repos/${REPO}/issues/${PR}/labels labels[]=evidence-affecting`
-    ])
-    expect(first.summary).toContain(`PR #${PR} is evidence-affecting; section 2a never merges it`)
-    const putBack: LabelEvent = { ...opened, at: APPLIED_AGAIN_AT }
-    for (let fire = 0; fire < 2; fire++) {
-      const next = run(approved([...UNPARKED, 'evidence-affecting'], [opened, removed, putBack]))
-      expect(next.outputs).toEqual({ run: 'false', reason: NOTHING_OWED })
-      expect(next.writes).toEqual([])
-    }
+  it('runs section 2a on an approved, ready PR that carries evidence-affecting', () => {
+    const labels = [...UNPARKED, 'evidence-affecting']
+    const result = run(fixtures({ labels, state: 'success', draft: false, comments: [] }))
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ run: 'true', reason: MERGE })
+    expect(result.writes).toEqual([])
   })
 
   it('reads a second page of recent label events while the first is all recent', () => {
@@ -1761,7 +1716,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh reads every label in its trusted state', ()
 describe.skipIf(!HAS_JQ)('pregate.sh counts agent/pre-pass only from trusted creators', () => {
   const FORGED_AT = '2026-09-20T12:30:00Z'
   const INTERRUPTED = 'Dispatch run ended (failure) before the pre-pass reported.'
-  const MERGE = `PR #${PR} is approved, ready and non-evidence; section 2a may merge it`
+  const MERGE = `PR #${PR} is approved and ready; section 2a may merge it`
   const RETRY = `PR #${PR} head ${SHA.slice(0, 8)} has a pre-pass an earlier run interrupted; the review is owed a retry`
   const owed = (state: string) =>
     `PR #${PR} head ${SHA.slice(0, 8)} has agent/pre-pass=${state}; a verdict is owed`
@@ -1774,7 +1729,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh counts agent/pre-pass only from trusted cre
     at: VERDICT_AT,
     description: '1 blocking: a false claim'
   }
-  // A ready, non-evidence agent PR whose head the pipeline pushed.
+  // A ready agent PR whose head the pipeline pushed.
   const ready = (statuses: Status[]) =>
     run(fixtures({ labels: UNPARKED, statuses, draft: false, comments: [] }))
 
@@ -1842,7 +1797,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh counts agent/pre-pass only from trusted cre
 // a failing check run under any name. Deciding section 2a over one ran a cycle on every fire.
 describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refuse', () => {
   const MAIN_SHA = 'feedc0de00000000000000000000000000000000'
-  const MERGE = `PR #${PR} is approved, ready and non-evidence; section 2a may merge it`
+  const MERGE = `PR #${PR} is approved and ready; section 2a may merge it`
   type Check = { name: string; status?: string; conclusion?: string | null }
   const green = (name: string): Check => ({ name, conclusion: 'success' })
   // Main green with lint and test required, and the PR head's check runs and combined status.
@@ -1888,7 +1843,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refus
         })
   })
   const held = (checks: string) =>
-    `PR #${PR} is approved, ready and non-evidence, but merge.sh would refuse it: required check(s) ${checks} not green at its head`
+    `PR #${PR} is approved and ready, but merge.sh would refuse it: required check(s) ${checks} not green at its head`
 
   it('re-runs a stale merge-gate instead of holding the PR on it', () => {
     const fx = withChecks([
@@ -2020,9 +1975,8 @@ describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refus
     expect(result.outputs).toEqual({ run: 'true', reason: MERGE })
   })
 
-  // Review round 5 on #1629, R2: evidence-affecting on the linked issue, which the pre-gate does
-  // not read, so this is the approved, ready, green PR it would merge on every fire. The spend
-  // cap now bounds it.
+  // Review round 5 on #1629, R2: an approved, ready, green PR the pre-gate would start section 2a
+  // for on every fire. The spend cap bounds it.
   it('bounds the review round 5 reproduction R2 with the spend cap', () => {
     expectCapped(withChecks([green('lint'), green('test')]), MERGE)
   })

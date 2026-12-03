@@ -5,7 +5,7 @@ sensitive-content and credential audit). The raw inventory, scan output, and cre
 in the maintainer's custody, outside the repository, as the 2026-09-28 amendment to ADR-0008
 rules ("Pre-cutover evidence"). This page holds no credential value or fingerprint, no personal
 address, no username taken from a path, and no workspace name. The runbook that uses it is
-`docs/plans/2026-09-28-public-cutover-runbook.md`.
+[`docs/plans/2026-09-28-public-cutover-runbook.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-28-public-cutover-runbook.md).
 
 ## Scope and tools
 

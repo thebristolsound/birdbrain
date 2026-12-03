@@ -121,7 +121,6 @@ describe.skipIf(!HAS_JQ)('stale-agent-issues run.sh', () => {
   it.each([
     'queued',
     'agent-wip',
-    'evidence-affecting',
     'security',
     'court-admissibility',
     'blocker',
@@ -138,7 +137,7 @@ describe.skipIf(!HAS_JQ)('stale-agent-issues run.sh', () => {
 
   it('never closes a warned issue that has since gained an exempt label, and clears the warning', () => {
     const { status, writes } = run(
-      [{ number: 1, updatedAt: ago(8 * DAY), labels: ['stale', 'evidence-affecting'] }],
+      [{ number: 1, updatedAt: ago(8 * DAY), labels: ['stale', 'security'] }],
       { labelledAt: { 1: ago(8 * DAY) } }
     )
     expect(status).toBe(0)

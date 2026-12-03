@@ -48,7 +48,7 @@ Five things the 2026-10-12 mock could not take into account:
 - A probe measured the launched browser on Linux and merged after the brief. Its findings that
   touch the panel are under "What the probe measured" below.
 - The maintainer's rulings of 2026-10-31 are recorded in the stage-2 plan
-  (`docs/plans/2026-10-31-capture-engine-stage-2.md`, on the `docs/capture-engine-stage-2` branch
+  ([`docs/plans/2026-10-31-capture-engine-stage-2.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md), on the `docs/capture-engine-stage-2` branch
   in PR #2033, not merged on 2026-11-01). Most concern the signed record, its verifier, and the
   export report; the rest order the work. One of them, ruling 3, changes a copy rule (see "Copy
   rules") and the service-worker half of one string in `1k`: the chip tooltip's "cached or
@@ -185,7 +185,7 @@ from its first request**, meaning the engine recorded its current page from that
 request, so a Capture of a tab without that flag carries no Transaction Record and no Bound TLS
 Details; the **Capture Session panel**, the **start dialog**, and the **tab picker**; the
 **retrieval slice**, the first piece of Case search
-(`docs/plans/2026-10-09-case-retrieval-first-slice.md`): search over link targets, image alt text,
+([`docs/plans/2026-10-09-case-retrieval-first-slice.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md)): search over link targets, image alt text,
 and mail headers beside the Extracted Text search, an unreviewed view on the Data screen, and
 opening a hit on the Text or Links tab. Those parts have shipped. Its **field records** are the
 per-Capture link and header records it builds and searches; and **Extracted Data** is the parsed
@@ -695,9 +695,9 @@ size, and the constraint behind each row.
 ## References
 
 - The mock under revision:
-  [`docs/design-handoff/2026-10-12-launched-browser/`](../design-handoff/2026-10-12-launched-browser/),
-  its [`README.md`](../design-handoff/2026-10-12-launched-browser/README.md) and
-  [`ENGINEERING_REVIEW.md`](../design-handoff/2026-10-12-launched-browser/ENGINEERING_REVIEW.md).
+  [`docs/design-handoff/2026-10-12-launched-browser/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-12-launched-browser),
+  its [`README.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-12-launched-browser/README.md) and
+  [`ENGINEERING_REVIEW.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-12-launched-browser/ENGINEERING_REVIEW.md).
 - The verdicts this brief restates: the
   [feasibility assessment](2026-10-12-launched-browser-and-investigation-feasibility-assessment.md).
 - The brief the mock answered: [launched browser and Case investigation UI
@@ -710,12 +710,12 @@ size, and the constraint behind each row.
 - The measurements: the [launched browser probe
   spike](2026-10-11-capture-engine-launched-browser-probe-spike.md).
 - The 2026-10-31 rulings and open question 4: the stage-2 plan,
-  `docs/plans/2026-10-31-capture-engine-stage-2.md`, on the `docs/capture-engine-stage-2` branch in
+  [`docs/plans/2026-10-31-capture-engine-stage-2.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md), on the `docs/capture-engine-stage-2` branch in
   PR #2033 and not merged on 2026-11-01. This brief uses its rulings 3 and 8 and its question 4.
 - The retrieval slice: [Case retrieval, first
-  slice](../plans/2026-10-09-case-retrieval-first-slice.md).
+  slice](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md).
 - The accepted investigation mock, for the header string and the withheld drawings:
-  [`docs/design-handoff/2026-10-06-case-investigation-view/`](../design-handoff/2026-10-06-case-investigation-view/README.md).
+  [`docs/design-handoff/2026-10-06-case-investigation-view/`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-06-case-investigation-view/README.md).
 - Decisions the copy rests on: app traffic routing and the no-VPN warning (ADR-0032), passive
   capture in the launched browser (ADR-0037), the withheld mark in Case search (ADR-0044), and no
   request body in a launched browser's record (ADR-0051), under [`docs/adr/`](../adr/).

@@ -72,21 +72,19 @@ is enforced by Prettier/ESLint — `pnpm format` fixes style rather than debatin
 
 Birdbrain's value rests on its forensic guarantees. The canonical definition lives in
 [`CONTEXT.md`](CONTEXT.md) under "Assurance baseline" and is quoted verbatim here — if
-that sentence changes, this copy and the one in the PR template change with it:
+that sentence changes, this copy changes with it:
 
 > An evidence-affecting change includes acquisition, parsing, extraction, storage,
 > hashing, signing, trusted time, manifests, verification, redaction, export,
 > reporting, AI analysis, and software distribution when it can alter an evidentiary
 > result or its interpretation.
 
-These changes get closer review, must state their evidence impact in the PR, and are
-never merged without human review. Changes that are not evidence-affecting may merge on green
-once reviewed ([`docs/adr/0014-tier-the-evidence-backstop-and-widen-the-dispatch-slot.md`](docs/adr/0014-tier-the-evidence-backstop-and-widen-the-dispatch-slot.md)).
-The PR template walks you through this; the path
-inventory lives in
-[`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`](docs/specs/2026-07-31-evidence-affecting-paths-assessment.md)
-and the review gates in
-[`docs/adr/0005-unattended-agents-on-the-evidence-path.md`](docs/adr/0005-unattended-agents-on-the-evidence-path.md).
+A change to one of these paths needs a known-answer test that covers the changed behaviour, or
+a written justification in the PR description for why none applies, and must keep packages
+that earlier versions exported verifying. Review checks both
+([`docs/adr/0064-the-evidence-label-gates-nothing.md`](docs/adr/0064-the-evidence-label-gates-nothing.md)).
+The path inventory lives in
+[`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`](docs/specs/2026-07-31-evidence-affecting-paths-assessment.md).
 
 Run the suite in its strict form when your change touches one of these paths:
 

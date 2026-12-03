@@ -1,4 +1,4 @@
-// Branch-commit shape for agent sessions (docs/plans/2026-08-29-agent-posting-controls.md).
+// Branch-commit shape for agent sessions (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-29-agent-posting-controls.md).
 // Run by .claude/skills/post-commit-message/scripts/check.sh before `git commit` executes.
 // Branch commits vanish at squash (the repo setting is BLANK), so the body is a short "why"
 // for the reviewer, not a record.

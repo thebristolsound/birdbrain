@@ -14,8 +14,9 @@ Project decisions, specs, and contributor guides.
 ## Working plans and mock bundles
 
 Keep implementation plans, temporary checklists, and prototype bundles outside the worktree.
-Save work another contributor needs to resume in its issue or PR. Put accepted decisions in an
-ADR or spec, and put procedures that contributors still run in an agent guide or published docs.
+Use the [tracking issue](agents/issue-tracker.md#working-plans) for the shared implementation plan.
+Put accepted decisions in an ADR or spec, and put procedures that contributors still run in an
+agent guide or published docs.
 Use the [tester-build checklist](agents/pre-ship-validation.md) before handing out a release.
 Use the [design system](../design-system/README.md) and implemented UI for current design.
 The [historical mock index](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff)

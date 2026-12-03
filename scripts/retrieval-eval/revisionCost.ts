@@ -1,6 +1,5 @@
 /**
- * What the Case revision triggers cost (docs/plans/2026-10-10-case-investigation-
- * engine.md, CI-9's done-when): a whole-Case reprocess, a Case Archive import, and
+ * What the Case revision triggers cost (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-case-investigation-engine.md, CI-9's done-when): a whole-Case reprocess, a Case Archive import, and
  * the field build an import starts, each timed on a copy of the built profile with
  * the revision triggers and on a copy with every one of them removed by DROP
  * TRIGGER, with the change-log rows each wrote counted.

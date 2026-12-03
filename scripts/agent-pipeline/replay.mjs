@@ -74,16 +74,23 @@ export function candidateInput(task) {
 export function replayConfigurationFingerprint(
   repository,
   model,
-  toolchain = `${process.version}/${process.platform}/${process.arch}`
+  toolchain = `${process.version}/${process.platform}/${process.arch}`,
+  policies = replayPolicies(repository)
 ) {
   return fingerprint({
     model,
     toolchain,
-    prompt: readFileSync(join(repository, '.claude/agents/birdbrain-implementer.md'), 'utf8'),
+    ...policies
+  })
+}
+
+export function replayPolicies(repository, controller = repository) {
+  return {
+    prompt: readFileSync(join(controller, '.claude/agents/birdbrain-implementer.md'), 'utf8'),
     instructions:
       readFileSync(join(repository, 'CLAUDE.md'), 'utf8') +
-      readFileSync(join(repository, '.claude/skills/replay-implementer/SKILL.md'), 'utf8')
-  })
+      readFileSync(join(controller, '.claude/skills/replay-implementer/SKILL.md'), 'utf8')
+  }
 }
 
 export function weeklyReplayCheck(repository, stateDirectory, model = 'gpt-6.1-sol') {

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // @ts-expect-error - local script has no declarations
 import { planJob, weekAllocation } from '../../scripts/agent-pipeline/jobs.mjs'
+// @ts-expect-error - local script has no declarations
+import { startRun } from '../../scripts/agent-pipeline/runs.mjs'
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })))
 const temp = () => {
@@ -108,6 +110,59 @@ describe.skipIf(process.env.BIRDBRAIN_PIPELINE_PROBES !== '1')(
       expect(existsSync(join(state, 'planning/run.lock'))).toBe(true)
       await expect(planJob(process.cwd(), state, dependencies)).rejects.toThrow('unfinished')
       expect(sessions).toBe(1)
+    })
+    it('resumes an explicitly identified failed collection, preserving its original allocation', async () => {
+      const state = temp(),
+        directory = join(state, 'planning')
+      const run = startRun(directory, weekAllocation())
+      writeFileSync(
+        join(directory, `${run.id}.failure.json`),
+        JSON.stringify({
+          status: 'failed',
+          report: null,
+          reason: 'gh api repos/owner/repo failed: TLS handshake timeout'
+        })
+      )
+      let sessions = 0
+      const dependencies = {
+        resumeId: run.id,
+        ensureProbe: async () => {},
+        read: read(() => false),
+        model: async ({ inputs }: { inputs: { digest: string } }) => {
+          sessions++
+          return {
+            text: JSON.stringify({
+              schemaVersion: 1,
+              inputDigest: inputs.digest,
+              queue: [],
+              triage: []
+            })
+          }
+        }
+      }
+      const result = await planJob(process.cwd(), state, dependencies)
+      expect(result.report).toContain(run.id)
+      expect(existsSync(join(directory, `${run.id}.failure.json`))).toBe(true)
+      expect(existsSync(join(directory, `${run.id}.model-start.json`))).toBe(true)
+      expect(sessions).toBe(1)
+    })
+    it('cannot resume collection once a model allocation was persisted', async () => {
+      const state = temp(),
+        directory = join(state, 'planning')
+      const run = startRun(directory, weekAllocation())
+      writeFileSync(
+        join(directory, `${run.id}.failure.json`),
+        JSON.stringify({
+          status: 'failed',
+          report: null,
+          reason: 'gh api repos/owner/repo failed'
+        })
+      )
+      writeFileSync(join(directory, `${run.id}.model-start.json`), '{}')
+      await expect(planJob(process.cwd(), state, { resumeId: run.id })).rejects.toThrow(
+        'no model claim'
+      )
+      expect(existsSync(join(directory, 'run.lock'))).toBe(true)
     })
   }
 )

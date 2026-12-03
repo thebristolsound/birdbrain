@@ -372,6 +372,21 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   passed. No actual model allocation or schedule has started at this checkpoint.
 - Next command for this resume: `mise exec -- node scripts/agent-pipeline/jobs.mjs plan`.
   Run the approved replay allocation afterward. Generation-aware finder recovery remains next.
+- Supervised model rollout: all three replay sessions ran once. Filename and response-header
+  patches passed their independent oracles; the capture-proof patch failed its nine-check
+  oracle. Its case and configuration locks remain held, with no repair or retry. Main merged
+  between the first and second cases, so this transition run does not represent one stable
+  prompt configuration. Future runs pin all instructions before starting any case and retain
+  candidate source artifacts and the model summary for inspection.
+- Planning collection stopped on a GitHub TLS timeout before a model started. Matt explicitly
+  authorized resuming the same weekly allocation, preserving its failure record and lock.
+  The resume path checks original ownership, accepts only a failed collection and refuses any
+  allocation with a persisted model start. Transient read failures get at most three attempts;
+  model sessions do not retry. Report completion now verifies that its report exists and holds
+  a nonempty JSON object before releasing a lock. The absent-report defect was reproduced
+  before its correction.
+- Next command: `mise exec -- node scripts/agent-pipeline/jobs.mjs resume-plan
+  ~/.local/state/birdbrain-pipeline 8ca1685a-79f5-4f37-ade1-53d155af0828`.
 
 - Shipped locally: maintainer-only recovery for an Actions verification attempt conclusively
   cancelled or timed out, retaining the three-start counter and recording run identity. New

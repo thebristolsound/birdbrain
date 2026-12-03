@@ -49,7 +49,11 @@ describe('persistent task allocations', () => {
     expect(() => startRun(dir, 'planning:2026-W50')).toThrow()
     expect(() => finishRun(dir, { ...run, id: 'someone-else' }, 'report')).toThrow('ownership')
     expect(() => finishRun(dir, run, '')).toThrow('report')
-    finishRun(dir, run, 'local-report.json')
+    const report = join(dir, 'local-report.json')
+    expect(() => finishRun(dir, run, report)).toThrow('ENOENT')
+    expect(() => startRun(dir, 'another')).toThrow()
+    writeFileSync(report, '{"status":"completed"}')
+    finishRun(dir, run, report)
     expect(() => startRun(dir, 'planning:2026-W49')).toThrow()
     // The failed duplicate retains its newly acquired lock, even for a new fingerprint.
     expect(() => startRun(dir, 'changed-fingerprint')).toThrow()
@@ -57,7 +61,9 @@ describe('persistent task allocations', () => {
   it('keeps the next allocation possible after a completed run, with durable reports', () => {
     const dir = temp()
     const run = startRun(dir, 'one')
-    finishRun(dir, run, 'report')
+    const report = join(dir, 'report')
+    writeFileSync(report, '{"status":"completed"}')
+    finishRun(dir, run, report)
     expect(startRun(dir, 'two').id).not.toBe(run.id)
     expect(() => startRun(dir, '')).toThrow('allocation')
   })

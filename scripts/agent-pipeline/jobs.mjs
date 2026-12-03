@@ -16,11 +16,17 @@ import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { collectPlanning, recheckPlanning } from './planning.mjs'
 import { createGh } from '../repo-health/lib/gh.mjs'
-import { startRun, finishRun } from './runs.mjs'
+import { startRun, finishRun, resumeRun } from './runs.mjs'
 import { runModel, taskTools, runtimeDigest } from './model.mjs'
 import { modelGateway } from './model-gateway.mjs'
 import { exportSnapshot } from './snapshot.mjs'
-import { corpus, candidateInput, replayConfigurationFingerprint } from './replay.mjs'
+import { sandbox } from './sandbox.mjs'
+import {
+  corpus,
+  candidateInput,
+  replayConfigurationFingerprint,
+  replayPolicies
+} from './replay.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const DEFAULT_STATE = join(homedir(), '.local/state/birdbrain-pipeline')
@@ -161,7 +167,7 @@ const planSchema = {
 export async function planJob(repository, stateRoot = DEFAULT_STATE, dependencies = {}) {
   const directory = join(stateRoot, 'planning')
   const allocation = weekAllocation()
-  if (existsSync(join(directory, 'run.lock')))
+  if (existsSync(join(directory, 'run.lock')) && !dependencies.resumeId)
     throw new Error('unfinished planning allocation needs maintainer inspection')
   const previous = join(
     directory,
@@ -178,18 +184,53 @@ export async function planJob(repository, stateRoot = DEFAULT_STATE, dependencie
       throw new Error('unknown planning completion record')
     return { status: 'skipped', reason: 'weekly allocation completed', report: record.report }
   }
-  const run = startRun(directory, allocation)
+  let run
+  if (dependencies.resumeId) {
+    run = resumeRun(directory, allocation, dependencies.resumeId)
+    const failed = json(join(directory, `${run.id}.failure.json`))
+    if (
+      failed.status !== 'failed' ||
+      failed.report !== null ||
+      !failed.reason?.startsWith('gh api repos/') ||
+      existsSync(join(directory, `${run.id}.model-start.json`))
+    )
+      throw new Error('only a failed collection with no model claim can resume')
+    writeFileSync(
+      join(directory, `${run.id}.resume-${Date.now()}.json`),
+      JSON.stringify({ resumedAt: new Date().toISOString(), id: run.id }),
+      { flag: 'wx', mode: 0o600 }
+    )
+  } else run = startRun(directory, allocation)
   const temporary = mkdtempSync(join(tmpdir(), 'birdbrain-plan-job-'))
   const report = join(directory, `${run.id}.json`)
   try {
     await (dependencies.ensureProbe ?? requireProbe)(stateRoot)
-    const read = dependencies.read ?? createGh()
+    const rawRead = dependencies.read ?? createGh()
+    const read = (args) => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return rawRead(args)
+        } catch (error) {
+          if (attempt >= 3 || !/TLS handshake timeout|connection reset by peer/.test(error.message))
+            throw error
+        }
+      }
+    }
     const snapshot = collectPlanning(read)
     const head = execFileSync('git', ['-C', repository, 'rev-parse', 'HEAD'], {
       encoding: 'utf8'
     }).trim()
     const work = join(temporary, 'snapshot')
     exportSnapshot(repository, head, work)
+    writeFileSync(
+      join(directory, `${run.id}.model-start.json`),
+      JSON.stringify({
+        id: run.id,
+        snapshotDigest: snapshot.digest,
+        startedAt: new Date().toISOString()
+      }),
+      { flag: 'wx', mode: 0o600 }
+    )
     const result = await (dependencies.model ?? runModel)({
       work,
       inputs: snapshot,
@@ -237,8 +278,11 @@ export async function planJob(repository, stateRoot = DEFAULT_STATE, dependencie
   }
 }
 
-export function replayFingerprint(repository) {
-  return replayConfigurationFingerprint(repository, 'gpt-6.1-sol', runtimeDigest())
+export function replayFingerprint(
+  repository,
+  policies = replayPolicies(repository, join(HERE, '../..'))
+) {
+  return replayConfigurationFingerprint(repository, 'gpt-6.1-sol', runtimeDigest(), policies)
 }
 function replayCommand(repository, args) {
   let text
@@ -258,7 +302,8 @@ function replayCommand(repository, args) {
 export async function replayJob(repository, stateRoot = DEFAULT_STATE, dependencies = {}) {
   const directory = join(stateRoot, 'replay')
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const current = replayFingerprint(repository)
+  const policies = replayPolicies(repository, join(HERE, '../..'))
+  const current = replayFingerprint(repository, policies)
   const held =
     existsSync(join(directory, 'run.lock')) ||
     corpus.some((task) => existsSync(join(directory, task.id, 'run.lock')))
@@ -290,15 +335,11 @@ export async function replayJob(repository, stateRoot = DEFAULT_STATE, dependenc
       try {
         const work = join(temporary, 'candidate')
         exportSnapshot(repository, task.start, work)
-        const instructions = readFileSync(
-          join(repository, '.claude/agents/birdbrain-implementer.md'),
-          'utf8'
-        )
         const result = await (dependencies.model ?? runModel)({
           work,
           inputs: candidateInput(task),
           writable: true,
-          prompt: `Trusted execution_mode: replay.\n${instructions}\nFor this run, inspect /input/task.json. Implement that frozen defect in /work, changing only the listed source files. There is no Git repository, push, PR, dependency installation, full preflight, subagent, or fix round in replay mode. Use the installed Node 24 runtime for any local checks. The controller runs its independent oracle after you finish. Return a local patch and a brief account of checks and limitations. Do not read host files or fetch GitHub.`
+          prompt: `Trusted execution_mode: replay.\n${policies.prompt}\n${policies.instructions}\nFor this run, inspect /input/task.json. Implement that frozen defect in /work, changing only the listed source files. There is no Git repository, push, PR, dependency installation, full preflight, subagent, or fix round in replay mode. Use the installed Node 24 runtime for any local checks. The controller runs its independent oracle after you finish. Return a local patch and a brief account of checks and limitations. Do not read host files or fetch GitHub.`
         })
         save(report, {
           schemaVersion: 1,
@@ -307,6 +348,22 @@ export async function replayJob(repository, stateRoot = DEFAULT_STATE, dependenc
           fingerprint: current,
           result
         })
+        const stager = join(temporary, 'stager')
+        mkdirSync(stager)
+        copyFileSync(join(HERE, 'replay/tree.mjs'), join(stager, 'tree.mjs'))
+        const candidate = report.replace(/\.json$/, '.candidate.json')
+        save(
+          candidate,
+          JSON.parse(
+            sandbox({
+              work,
+              input: stager,
+              readOnlyWork: true,
+              command: ['/runtime/node'],
+              args: ['/input/tree.mjs', JSON.stringify(task.allowed)]
+            })
+          )
+        )
         const oracle = replayCommand(repository, ['verify', task.id, work])
         if (typeof oracle.passed !== 'boolean') throw new Error('missing replay oracle result')
         save(report, {
@@ -319,6 +376,8 @@ export async function replayJob(repository, stateRoot = DEFAULT_STATE, dependenc
           tokenUsage: result.tokenUsage,
           durationMs: result.durationMs,
           toolCalls: result.calls,
+          summary: result.text,
+          candidate,
           interventions: [],
           humanTime: null,
           fixRounds: null
@@ -362,11 +421,13 @@ export async function replayJob(repository, stateRoot = DEFAULT_STATE, dependenc
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [action, stateRoot = DEFAULT_STATE] = process.argv.slice(2)
+  const [action, stateRoot = DEFAULT_STATE, resumeId] = process.argv.slice(2)
   try {
     let result
     if (action === 'probe') result = await probe(stateRoot)
     else if (action === 'plan') result = await planJob(process.cwd(), stateRoot)
+    else if (action === 'resume-plan' && resumeId)
+      result = await planJob(process.cwd(), stateRoot, { resumeId })
     else if (action === 'replay') result = await replayJob(process.cwd(), stateRoot)
     else throw new Error('usage: jobs.mjs probe|plan|replay [persistent-state-directory]')
     console.log(JSON.stringify(result))

@@ -48,6 +48,9 @@ export function finishRun(directory, run, report) {
   ) {
     throw new Error('run ownership or report missing')
   }
+  const saved = JSON.parse(readFileSync(report, 'utf8'))
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !Object.keys(saved).length)
+    throw new Error('run report is empty')
   writeFileSync(
     join(directory, `${key(run.allocation)}.report.json`),
     JSON.stringify({
@@ -58,4 +61,17 @@ export function finishRun(directory, run, report) {
     { flag: 'wx', mode: 0o600 }
   )
   unlinkSync(join(directory, 'run.lock'))
+}
+
+export function resumeRun(directory, allocation, id) {
+  const owner = JSON.parse(readFileSync(join(directory, 'run.lock'), 'utf8'))
+  const start = JSON.parse(readFileSync(join(directory, `${key(allocation)}.start.json`), 'utf8'))
+  if (
+    !validRun(owner) ||
+    owner.id !== id ||
+    owner.allocation !== allocation ||
+    JSON.stringify(owner) !== JSON.stringify(start)
+  )
+    throw new Error('unknown resume ownership')
+  return owner
 }

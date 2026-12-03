@@ -97,6 +97,25 @@ This amendment replaces the armed-auto-merge activation prerequisite with the ma
 and its acceptance tests. Generation-bound same-head review still requires the repeat-Codex
 canary. The fleet remains disabled. Neither prerequisite authorizes enabling it globally.
 
+**Runtime checks, 2026-12-03:** the maintainer authorized exactly two Codex requests on
+[a disposable draft](https://github.com/thebristolsound/birdbrain/pull/2359). Codex produced
+[the first ruling](https://github.com/thebristolsound/birdbrain/pull/2359#discussion_r4780336618)
+and [a fresh second ruling](https://github.com/thebristolsound/birdbrain/pull/2359#discussion_r4780359171)
+at the same full head, with distinct generation IDs and review IDs. The production readers
+accepted each response for its own generation and rejected the old response for the second.
+The first response put its generation tag inside the ruling sentence. The parser now accepts
+one exact tag either inline or on its own line; missing, multiple, and mismatched tags still
+leave the response undecided. The first request used the configured work account, the second
+the verified maintainer connection; Codex completed both. The draft closes without merging.
+
+A local execution of the old and new merge-label steps against simulated GitHub state also
+reproduced the armed race. After a contract edit and the last pending check completed, the old
+step left auto-merge armed and the simulated PR merged. The new step disarmed it, refused the
+request, and left the PR open, with no model work. This checks the workflow path locally;
+it does not claim a live GitHub race experiment. The manual-policy code must reach the default
+branch before generation recovery can activate. The fleet and both generation flags remain
+inactive here.
+
 Amends [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), whose hourly schedule this
 replaces, and [ADR-0041](0041-merges-are-requested-by-label.md), whose merge rule gains a
 requirement. Supersedes

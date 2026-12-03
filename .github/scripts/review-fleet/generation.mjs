@@ -215,7 +215,10 @@ export function generationVerdict(status, comments, machine, identity) {
 export function generationRulings(texts, generation) {
   if (!UUID.test(generation ?? '')) return []
   return texts.filter((text) => {
-    const ids = [...String(text).matchAll(/^Review generation: ([a-f0-9-]+)$/gm)]
-    return ids.length === 1 && ids[0][1] === generation
+    // Codex also puts this tag in a ruling sentence. Multiple tags stay ambiguous.
+    const parts = String(text).split('Review generation:')
+    if (parts.length !== 2) return false
+    const marker = /^ ([a-f0-9-]+)(?=$|[\s.,;:!?])/.exec(parts[1])
+    return marker?.[1] === generation
   })
 }

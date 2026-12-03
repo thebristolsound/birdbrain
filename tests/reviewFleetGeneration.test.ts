@@ -150,6 +150,22 @@ describe('review generation at merge authorization', () => {
 })
 
 describe('generation-bound Codex responses', () => {
+  it('accepts the live bot sentence format only when it carries one exact generation', () => {
+    const current = review(),
+      old = review()
+    const answer = `F1: CONFIRMED. Review generation: ${current.generation}. The reserved name is returned.`
+    expect(generationRulings([answer], current.generation)).toEqual([answer])
+    expect(generationRulings([answer], old.generation)).toEqual([])
+    for (const ambiguous of [
+      answer + ` Review generation: ${old.generation}`,
+      answer + ` Review generation: ${current.generation}`,
+      answer + ' Review generation: unknown',
+      answer.replace(current.generation, current.generation + '-extra'),
+      answer.replace(current.generation, current.generation + 'a')
+    ])
+      expect(generationRulings([ambiguous], current.generation)).toEqual([])
+  })
+
   it('leaves a late reused F1 undecided unless the response names this exact generation', () => {
     const old = review(),
       current = review()

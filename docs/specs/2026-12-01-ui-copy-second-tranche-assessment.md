@@ -3,7 +3,7 @@
 **Date:** 2026-12-01
 
 **Status:** Open. This assessment proposes verdicts for the copy that the first tranche of
-[the UI copy cut](../plans/2026-11-16-ui-copy-cut.md) left, and for two kinds of copy that plan
+[the UI copy cut](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-16-ui-copy-cut.md) left, and for two kinds of copy that plan
 never measured: the main process's messages and the documents Birdbrain writes into an export. It
 changes nothing. Decision 6 of the plan says a later tranche's verdicts wait for a ruling of their
 own, so every verdict below is a proposal.
@@ -166,12 +166,12 @@ Area: Settings (Database, Network, Operator, Personas, Diagnostics, Capture, Sto
 Appearance, Updates, About), the report dialog, the status control and launch control, context
 menus, search, layout, shared UI primitives, the extension install steps, Selector origins, the
 error boundary and the not-found page. Worklist: 232 strings, 2,170 words. Code read at
-`97bf36c0`. Verdicts are proposals, as in `docs/plans/2026-11-16-ui-copy-cut.md`.
+`97bf36c0`. Verdicts are proposals, as in [`docs/plans/2026-11-16-ui-copy-cut.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-16-ui-copy-cut.md).
 
 Two notes that apply across sections:
 
 - **Restores and the copy kept before them.** Ruling 2 of
-  `docs/plans/2026-10-02-database-restore-path.md` (slice 4, not shipped) has every restore save a
+  [`docs/plans/2026-10-02-database-restore-path.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-02-database-restore-path.md) (slice 4, not shipped) has every restore save a
   copy of the current database first. The database recovery brief repeats it ("The restore
   confirmations and the published guides stop saying that no copy is kept"). That brief,
   `docs/specs/2026-11-30-database-recovery-ui-brief.md`, is in pull request #2325, which has not
@@ -728,7 +728,7 @@ count includes lines not listed above because their reason does not matter.
 
 Second-tranche proposals for `src/renderer/components/data/`,
 `src/renderer/components/launchedBrowser/` and `src/renderer/components/investigate/`, judged
-against the nine tests in `docs/plans/2026-11-16-ui-copy-cut.md`. Code references are to
+against the nine tests in [`docs/plans/2026-11-16-ui-copy-cut.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-16-ui-copy-cut.md). Code references are to
 `97bf36c0`. Strings the plan's "Launch dialog" and "Capture Session panel and its dialogs" tables
 already list (26 worklist entries, 268 words) are skipped, and so are their shipped results
 ("New profile, deleted on close", "Sites can tell that software drives this browser.", "Choose an

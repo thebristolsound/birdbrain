@@ -1,7 +1,7 @@
 # Feasibility assessment: "birdbrain experimental" design handoff
 
 **Audience:** the design side of the prototype loop, and whoever implements the first slice.
-**Reviewed:** the handoff bundle extracted at [`docs/design-handoff/2026-08-10-birdbrain-prototype/`](../design-handoff/2026-08-10-birdbrain-prototype/), whose `github.md` records a sync against `thebristolsound/birdbrain@main` tree `37dbf57` — the same tree this assessment was audited against. Every code claim below was checked against that tree, not taken from the bundle.
+**Reviewed:** the handoff bundle extracted at [`docs/design-handoff/2026-08-10-birdbrain-prototype/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-08-10-birdbrain-prototype), whose `github.md` records a sync against `thebristolsound/birdbrain@main` tree `37dbf57` — the same tree this assessment was audited against. Every code claim below was checked against that tree, not taken from the bundle.
 
 This is Deliverable A from the bundle's `ENGINEERING_REVIEW.md`: an Accept / Modify / Reject verdict, size, and data-model notes for each of the 15 checklist items, plus a verdict on the `style_sync_patch/` bundle. Anything marked Modify names the constraint, per the review brief's request — no redesigns here.
 

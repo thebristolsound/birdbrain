@@ -31,7 +31,7 @@ A survey of existing tools found that `commitlint` (v21.2.2) lints a message fil
 commit exists, that no tool lints PR body section structure locally and GitHub has no
 required-section feature, and that Claude Code has an `attribution` setting (since v2.0.62)
 that turns the trailer off at the source. The full decision record is
-`docs/plans/2026-08-29-agent-posting-controls.md`.
+[`docs/plans/2026-08-29-agent-posting-controls.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-29-agent-posting-controls.md).
 
 ## Decision
 
@@ -166,5 +166,5 @@ line into git history.
 
 - ADR-0018 - the Verification block is computed at head; this ADR shapes the rest of the body.
 - ADR-0027 - the machine account authors every pipeline write; unchanged here.
-- `docs/plans/2026-08-29-agent-posting-controls.md` - the fifteen decisions and their facts.
+- [`docs/plans/2026-08-29-agent-posting-controls.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-29-agent-posting-controls.md) - the fifteen decisions and their facts.
 - #1068, #1117, #1125 - the merged message, PR body and comment this ADR is measured from.

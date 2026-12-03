@@ -1,7 +1,6 @@
 # Two export classes: Evidence Package and Working Copy
 
-**Amended 2026-11-19:** the export dialog no longer has a preset row. Slice 4.2 of
-[the consolidation plan](../plans/2026-11-15-chrome-capture-export-consolidation.md) replaced it
+**Amended 2026-11-19:** the export dialog no longer has a preset row. [Pull request #2239](https://github.com/thebristolsound/birdbrain/pull/2239) replaced it
 with three choices: Evidence Package, with a checkbox that leaves Operator notes out, Working
 Copy, and Case Archive. The two export classes this record decides are unchanged. The preset row
 under "Consequences" describes the dialog as it was: an Evidence Package without Notes is now

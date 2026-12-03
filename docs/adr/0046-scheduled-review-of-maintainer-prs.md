@@ -12,7 +12,7 @@ merge flow of [ADR-0041](0041-merges-are-requested-by-label.md).
 **Amended 2026-10-12:** the maintainer asked for a review he can request by label. Applying
 `review:requested` to a PR starts a fire at once and puts that PR first in the queue, past the
 one-hour wait and the other-reviewer rule. The spend cap is unchanged. Decision 6 has the
-detail; [the plan](../plans/2026-10-12-review-on-request-label.md) has the implementation.
+detail; [the plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-12-review-on-request-label.md) has the implementation.
 
 **Amended 2026-11-10:** [ADR-0057](0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)
 replaces the hourly schedule with the review fleet, which reads every PR on each push. The

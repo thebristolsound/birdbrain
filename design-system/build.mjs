@@ -228,8 +228,9 @@ for (const f of sources.fonts) {
   cpSync(src, join(dist, file))
   fonts.push({ family: f.family, file, weight: f.weight, style: f.style })
 }
-if (sources.fontLicense)
-  cpSync(join(repo, sources.fontLicense), join(dist, 'fonts', basename(sources.fontLicense)))
+for (const [file, src] of Object.entries(sources.fontLicenses)) {
+  cpSync(join(repo, src), join(dist, 'fonts', file))
+}
 
 const assetGroups = {}
 const groups = []

@@ -5,7 +5,7 @@
 **Date:** 2026-10-02
 
 Decided by the maintainer on 2026-10-02 and built on the same branch. The plan and its findings
-are in [the MCP plan](../plans/2026-10-02-birdbrain-mcp-read-only.md).
+are in [the MCP plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-02-birdbrain-mcp-read-only.md).
 
 ## Context
 

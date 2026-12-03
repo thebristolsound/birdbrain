@@ -1,8 +1,7 @@
-# Pre-ship validation gate — tester builds
+# Validate a tester build
 
-**Date:** 2026-08-15
-**Status:** Active — run this before every build handed to a tester
-**Owner:** Matt Donovan
+Run this checklist before handing a build to a tester.
+
 **Decided in:** [#291](https://github.com/thebristolsound/birdbrain/issues/291) (2026-08-12), written as [#415](https://github.com/thebristolsound/birdbrain/issues/415), under map [#284](https://github.com/thebristolsound/birdbrain/issues/284)
 
 ## What this gate is for
@@ -38,7 +37,7 @@ either run section 5 first on a snapshot, or roll the VM back between them.
       `birdbrain-extension.zip`.
 - [ ] The previous beta's installers are still downloadable (section 5 needs them) — that is
       the tag immediately below the candidate in
-      <https://github.com/thebristolsound/birdbrain-releases/releases>, not a version named
+      <https://github.com/thebristolsound/birdbrain/releases>, not a version named
       here. Naming one dates this document at every release, which is how the previous
       version of this line came to point at a build two releases old.
 
@@ -59,11 +58,12 @@ rather than `success` is **not** a pass:
 - [ ] `e2e` — Playwright against the built app
 
 The `Security` workflow (`.github/workflows/security.yml`) runs on the same triggers and
-must be green on the same commit, all three jobs:
+must be green on the same commit:
 
 - [ ] `Secret scan (full history)` — gitleaks over the whole history
 - [ ] `Dependency audit` — dependency advisories
 - [ ] `Registry publish guard` — `package.json` still marked private
+- [ ] `Font licence check` — tracked font folders carry licence files
 
 Notes worth knowing before you read a green tick as meaning more than it does:
 
@@ -78,19 +78,8 @@ Notes worth knowing before you read a green tick as meaning more than it does:
   gh workflow run security.yml --ref <tag>
   ```
 
-  **The tag has to have been cut after #445 merged.** Dispatch reads the trigger from the
-  workflow file *at the ref you name*, not from `main`, so a tag whose tree predates #445 has
-  no `workflow_dispatch` to fire and the command is refused before any run starts:
-
-  ```
-  $ gh workflow run ci.yml --ref v1.0.1-beta.18
-  could not create workflow dispatch event: HTTP 422: Workflow does not have 'workflow_dispatch' trigger
-  ```
-
-  Every tag up to and including `v1.0.1-beta.18` is in that state, so for those the
-  push-to-`main`-first path above is the only one. Either way, a green run on a *different*
-  commit is not evidence about this build. Note that `gh run rerun` is still not a substitute
-  — it only replays the commit its original run used.
+  A tag must contain the workflow dispatch trigger. A green run on a different commit does
+  not verify the candidate. Rerunning another run replays its original commit.
 - A dispatched run is not identical to the `push` run it stands in for. `github.event_name` is
   `workflow_dispatch`, and `github.base_ref` is empty; two steps in either workflow read
   those — the diff-coverage step (the next note) and the `changes` job's path filter — and
@@ -285,7 +274,7 @@ upgrade demonstrates.
 private source repository baked into its `app-update.yml`, so electron-updater's
 unauthenticated GitHub provider could never reach a feed and no gate run could exercise the
 update mechanism (#567). Builds from `1.0.1-beta.18` onward point at the public
-`thebristolsound/birdbrain-releases` feed, so an upgrade between two of them tests what a
+`thebristolsound/birdbrain` release feed, so an upgrade between two of them tests what a
 tester will actually do. A manual install-over-the-top proves the data survives; it proves
 nothing about the mechanism that is meant to deliver the upgrade.
 

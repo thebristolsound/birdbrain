@@ -22,7 +22,7 @@ hesitates and what they believe the tool has proved, and two watched half hours 
 
 So the round-1 handoff is a **labelled public beta on the releases repository**, the invited
 component shrinks to **two observed, scripted sessions**
-(`docs/plans/2026-09-05-observed-tester-sessions.md`), and the public is the beta pool.
+([`docs/plans/2026-09-05-observed-tester-sessions.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-05-observed-tester-sessions.md)), and the public is the beta pool.
 People who want an open-source Hunchly alternative test it because they want it.
 
 ## Destination
@@ -96,7 +96,7 @@ database by construction.
 ### Pre-ship gate
 
 Gate v1 is unchanged for the public build:
-[`docs/plans/2026-08-15-pre-ship-validation-gate.md`](../plans/2026-08-15-pre-ship-validation-gate.md).
+[Tester-build checklist](../agents/pre-ship-validation.md).
 CI green, CI-built artifacts only, the smoke checklist on Windows NSIS and Ubuntu AppImage
 (its first step now also run by machine before upload), the verifier against the
 timestamp fixture plus a live capture, verify, export, re-verify pass, and the upgrade-path

@@ -8,7 +8,7 @@ Status: draft for the designer. It asks for a review of built screens, not for a
 ## What this brief asks
 
 The launcher step of the launched browser (#1831) merged as PR #2056 on 2026-11-04. It was built
-from your 2026-11-01 revision (`docs/design-handoff/2026-11-01-launched-browser-revision/`:
+from your 2026-11-01 revision ([`docs/design-handoff/2026-11-01-launched-browser-revision/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-01-launched-browser-revision):
 `Launched Browser.dc.html`, `HANDOFF.md`, `ENGINEERING_REVIEW.md`) with the Modify constraints of
 the [revision feasibility assessment](2026-11-02-launched-browser-revision-feasibility-assessment.md).
 Issue #1831 stays open until you review the build. The maintainer signs off after your review.
@@ -49,7 +49,7 @@ the verdicts: the Capture control, the strip's Capture button, the tab picker, t
 
 ## Screenshots
 
-The files are in `docs/design-handoff/2026-11-04-launcher-build-review/screenshots/`.
+The files are in [`docs/design-handoff/2026-11-04-launcher-build-review/screenshots/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-04-launcher-build-review/screenshots).
 
 ### S1. Found browsers in Settings (`1a`)
 
@@ -131,7 +131,7 @@ Engineering already holds these; they need no verdict.
 
 ## Deliverable
 
-`docs/design-handoff/2026-11-04-launcher-build-review/DESIGN_REVIEW.md`, with one row per piece
+[`docs/design-handoff/2026-11-04-launcher-build-review/DESIGN_REVIEW.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-04-launcher-build-review/DESIGN_REVIEW.md), with one row per piece
 or state in the tables above: the piece, its verdict (Match, Accept as built, or Change), and for
 a Change, what to change, and why. Answer the five questions in a section of their own. A Change
 that needs a drawing goes on the canvas as a revised piece, keeping its letter, as the 2026-11-01
@@ -139,7 +139,7 @@ revision did.
 
 ## References
 
-- Revision mock and handoff: `docs/design-handoff/2026-11-01-launched-browser-revision/`
+- Revision mock and handoff: [`docs/design-handoff/2026-11-01-launched-browser-revision/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-01-launched-browser-revision)
 - [Revision UI brief](2026-11-01-launched-browser-revision-ui-brief.md)
 - [Revision feasibility assessment](2026-11-02-launched-browser-revision-feasibility-assessment.md)
 - Issue #1831 (the launcher step) and PR #2056 (its build)

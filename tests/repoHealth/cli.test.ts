@@ -315,7 +315,7 @@ describe('repositoryRoot', () => {
   it('finds the top of this repository from any folder inside it', () => {
     expect(repositoryRoot(ROOT)).toBe(ROOT)
     expect(repositoryRoot(join(ROOT, 'src', 'main'))).toBe(ROOT)
-    expect(repositoryRoot(join(ROOT, 'docs', 'plans'))).toBe(ROOT)
+    expect(repositoryRoot(join(ROOT, 'docs', 'adr'))).toBe(ROOT)
   })
 
   it('throws outside a repository', () => {

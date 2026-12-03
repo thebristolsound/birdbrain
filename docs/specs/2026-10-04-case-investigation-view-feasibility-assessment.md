@@ -2,7 +2,7 @@
 
 Date: 2026-10-04
 Reviews:
-[`docs/design-handoff/2026-10-04-case-investigation-view/`](../design-handoff/2026-10-04-case-investigation-view/),
+[`docs/design-handoff/2026-10-04-case-investigation-view/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-04-case-investigation-view),
 the Investigate section of its `Birdbrain.dc.html` and the reference drawings in
 `Case Investigation.dc.html`.
 Contract: the [Case investigation view UI brief](2026-10-03-case-investigation-view-ui-brief.md)
@@ -308,7 +308,7 @@ provider (11); and own identifiers in Settings beside Personas (12).
 ## Revision received 2026-10-06
 
 The designer revised the mock against this assessment. The accepted revision is
-[`docs/design-handoff/2026-10-06-case-investigation-view/`](../design-handoff/2026-10-06-case-investigation-view/),
+[`docs/design-handoff/2026-10-06-case-investigation-view/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-06-case-investigation-view),
 and it supersedes the 2026-10-04 bundle. Engineering read the revised source against the
 Modify items above and against
 [ADR-0042](../adr/0042-investigation-records-are-case-data-outside-the-manifest.md), but did

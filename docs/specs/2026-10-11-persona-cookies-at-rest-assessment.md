@@ -14,7 +14,7 @@ cookie encryption (#88).
 This check tests one claim, which the issue names in three places: that the operating system
 key `safeStorage` reports on protects a Persona's cookies on disk. The three places are
 ADR-0030's "No secrets beyond the browser session" paragraph, decision 8 of the
-[persona cookie import plan](../plans/2026-09-19-persona-cookie-import.md), and the comment
+[persona cookie import plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md), and the comment
 above `partitionForPersona`. Other text that makes the claim is listed under "Other text that
 repeats the claim". The issue is #1824, under map #541. Line citations are to
 `2598173f`, the commit built, and record a reading at that commit; the files this change

@@ -1,7 +1,7 @@
 # t3code browser profiles and preview browser: research
 
 Pinned note under map #541, feeding phase 3 of
-[the persona cookie-import plan](../plans/2026-09-19-persona-cookie-import.md). Research only;
+[the persona cookie-import plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md). Research only;
 nothing here is a decision.
 
 ## Question

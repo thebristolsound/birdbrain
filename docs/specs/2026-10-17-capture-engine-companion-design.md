@@ -18,7 +18,7 @@ entry shape before any build writes it),
 Transaction Record), [ADR-0002](../adr/0002-tls-capture-corroboration-only.md) as amended, and the
 [stage-2 spec](2026-10-10-capture-engine-launched-browser-design.md) with its rulings.
 
-**Brief:** CE-S3 in `docs/plans/2026-10-10-three-programme-agent-briefs.md`, filed as #1900. Ruling
+**Brief:** CE-S3 in [`docs/plans/2026-10-10-three-programme-agent-briefs.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-three-programme-agent-briefs.md), filed as #1900. Ruling
 24 of 2026-10-10 folded #635 into this stage and closed it, and closes #1667's extension half in
 favor of this stage.
 
@@ -54,7 +54,7 @@ exposes on the Operator's machine.
 
 1. **The first slice lands first.** A `companion` Capture writes the inventory, the Scroll-to-load
    outcome, the screenshot record, and the PDF that the first slice defines
-   ([first-slice plan](../plans/2026-10-10-capture-engine-first-slice.md), D4 to D6, steps 1, 6,
+   ([first-slice plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md), D4 to D6, steps 1, 6,
    and 10). This stage adds no second writer and no second inventory shape.
 2. **Stage 2 supplies the CDP client.** The maintainer ruled for a client in `src/main` with no
    runtime dependency (stage-2 decision D2), built in stage-2 step 3. The engine drives a

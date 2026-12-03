@@ -22,7 +22,7 @@ rulings 7 and 8, the
 rulings 9 and 10, and the
 [fourth](https://github.com/thebristolsound/birdbrain/issues/1843#issuecomment-6537101827)
 ruling 11. D4 of the
-[first-slice plan](../plans/2026-10-10-capture-engine-first-slice.md) states how the render
+[first-slice plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md) states how the render
 carries them out, and the
 [validation record](../specs/2026-10-26-capture-engine-first-slice-validation-assessment.md) what
 was measured.

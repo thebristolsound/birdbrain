@@ -164,7 +164,7 @@ This wording goes into the tester guide, not just this brief.
 ### Pre-ship gate (#291)
 
 No build reaches a tester until the gate passes:
-[`docs/plans/2026-08-15-pre-ship-validation-gate.md`](../plans/2026-08-15-pre-ship-validation-gate.md).
+[`docs/plans/2026-08-15-pre-ship-validation-gate.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-15-pre-ship-validation-gate.md).
 CI green, CI-built artifacts only, smoke checklist on Windows NSIS and Ubuntu AppImage,
 known-answer timestamp fixture plus a live capture → verify → export → re-verify, and an
 upgrade-path test confirming the pre-migration snapshot. Human-run, ~45 minutes.

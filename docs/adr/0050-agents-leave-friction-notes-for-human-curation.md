@@ -13,7 +13,7 @@ of pipeline finding, and they are kept out of the tracker the way that decision 
 other one out. The maintainer authorized the capture side on 2026-10-11, as
 [ADR-0029](0029-measure-before-expanding-agent-automation.md) requires. The read side waits on
 the measurement that decision asks for. Plan:
-[Agent friction notes and crib notes](../plans/2026-10-10-agent-friction-notes.md).
+[Agent friction notes and crib notes](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-agent-friction-notes.md).
 
 ## Context
 

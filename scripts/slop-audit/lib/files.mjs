@@ -17,12 +17,7 @@ import { join } from 'node:path'
 export const CODE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 
 // Directory prefixes dropped before anything else looks at the path.
-export const EXCLUDED_PREFIXES = [
-  'website/',
-  'docs/archive/',
-  'docs/design-handoff/',
-  'tests/fixtures/'
-]
+export const EXCLUDED_PREFIXES = ['website/', 'docs/archive/', 'tests/fixtures/']
 
 const LOCK_FILES = new Set(['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock'])
 const GENERATED = /\.gen\.[cm]?[jt]sx?$/

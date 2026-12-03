@@ -35,10 +35,9 @@ Before adding or importing a deep-module package, read [Packages](src/packages/R
 
 ## Documentation conventions
 
-All design docs, specs, and implementation plans live under `docs/` per the layout in `docs/README.md`. Canonical paths:
+Use the canonical paths in `docs/README.md` for tracked documentation.
 
 - **Specs / design briefs / spikes** → `docs/specs/YYYY-MM-DD-<slug>-design.md` (or `-spike.md`, `-brief.md`, `-assessment.md`) — **tracked**
-- **Implementation plans / checklists** → `docs/plans/YYYY-MM-DD-<slug>.md` — **tracked**
 - **Long-lived reference** → `website/content/docs/<topic>.mdx` (no date prefix) — **tracked**, and published to the docs site
 - **Architecture decisions** → `docs/adr/NNNN-<slug>.md` — **tracked**
 - **Superseded** → `docs/archive/` (preserve original filename) — **tracked**
@@ -47,11 +46,11 @@ Adding a long-lived reference page, and the Vale setup for prose linting, are de
 
 **Writing style.** `docs/agents/writing-guide.md` is the adopted writing standard for all repo prose: Diataxis structure for published pages plus a mechanical rulebook (voice, ordering, formatting).
 
-**`docs/plans/` is tracked (since July 2026).** Plans are still author-time working notes: they get checked off and go stale, and staleness is expected. ADRs, `CONTEXT.md`, the threat model and the code outrank any plan; read a plan as what someone intended, not as current behaviour. What a plan in a public repository must leave out is in `docs/README.md`.
+**Working plans and mock bundles.** Keep them outside the worktree. Record work to resume in its issue or PR and copy decisions the project depends on into a spec or ADR. See [Documentation conventions](docs/README.md) for historical references.
 
-**Docs may ship in the same PR as the code they describe.** The repository does not require specs, plans, ADRs, or reference docs to have their own PR or commit. Bundling a doc with the `src/**` change it documents is normal and preferred — a guide for a feature that has not merged yet is worth less on its own, and the split costs more than it returns.
+**Docs may ship in the same PR as the code they describe.** The repository does not require specs, ADRs, or reference docs to have their own PR or commit. Bundling a doc with the `src/**` change it documents is normal and preferred — a guide for a feature that has not merged yet is worth less on its own, and the split costs more than it returns.
 
-**Override for agentic tooling:** When a skill or agent specifies a different default path, treat the canonical paths above as the user-preference override. Write specs to `docs/specs/` and plans to `docs/plans/`.
+Use these paths when a skill suggests a different destination for tracked docs. Keep working plans outside the worktree even when a skill suggests a repository path.
 
 ## Documentation site
 

@@ -1,5 +1,4 @@
-// Docs hygiene signals: the two agent instruction files, the status line every
-// plan is meant to carry, and relative links that point at nothing.
+// Docs hygiene signals: drift in the agent instructions and broken relative links.
 //
 // A check for stale version mentions in prose ("the repo pins Node 20") is not
 // here: a prose pattern with an allowlist reads zero forever after one cleanup.
@@ -8,28 +7,14 @@ import { posix } from 'node:path'
 import { compareDocuments, LEFT, RIGHT } from '../../lint-agents-md.mjs'
 import { Unmeasured } from './unmeasured.mjs'
 
-const BUDGET_SOURCE = 'the value at f2bd1b03 on 2026-11-24, so any growth shows'
-
-const PLAN = /^docs\/plans\/[^/]+\.md$/
-// docs/README.md, "Conventions": the four values a plan's status line may open with.
-export const PLAN_STATUSES = ['active', 'done', 'parked', 'abandoned']
-const STATUS_LINE = /^\*\*Status:\*\*[ \t]*(.*)$/m
-
-// Superseded documents and imported design bundles keep the links they had.
-const LINK_EXCLUDED = ['docs/archive/', 'docs/design-handoff/']
+// Superseded documents keep the links they had.
+const LINK_EXCLUDED = 'docs/archive/'
 const FENCE = /^\s*(`{3,}|~{3,})/
 const INLINE_CODE = /`[^`\n]*`/g
 // [text](target) and ![alt](target). The target is bare or wrapped in <...>,
 // which is how Markdown writes one with a space in it, and may carry a title.
 const LINK = /\[(?:[^\]\\]|\\.)*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"]*")?\s*\)/g
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
-
-// The first word of a plan's status line, lower-cased, or null without the line.
-export const planStatus = (text) => {
-  const match = STATUS_LINE.exec(text)
-  if (!match) return null
-  return (/^[a-z]+/i.exec(match[1].trim())?.[0] ?? '').toLowerCase()
-}
 
 // Link targets in prose: fenced blocks and inline code are examples, not links.
 // A fence closes only on a run of its own character at least as long as the one
@@ -82,7 +67,7 @@ export const resolveLink = (from, target) => {
 const isLinkSource = (path) =>
   path.endsWith('.md') &&
   (!path.includes('/') || path.startsWith('docs/')) &&
-  !LINK_EXCLUDED.some((prefix) => path.startsWith(prefix))
+  !path.startsWith(LINK_EXCLUDED)
 
 export const brokenLinks = (ctx) => {
   const sources = ctx.paths.filter(isLinkSource)
@@ -135,31 +120,13 @@ export const DOCS_SIGNALS = [
     }
   },
   {
-    id: 'plans-without-status',
-    family: 'docs',
-    label: 'Plans without a documented status',
-    unit: 'count',
-    better: 'lower',
-    budget: 74,
-    why: BUDGET_SOURCE,
-    needs: 'tree',
-    measure: (ctx) => {
-      const plans = ctx.paths.filter((path) => PLAN.test(path))
-      if (plans.length === 0) throw new Unmeasured('no plans were found under docs/plans/')
-      const value = plans.filter(
-        (path) => !PLAN_STATUSES.includes(planStatus(ctx.read(path)))
-      ).length
-      return { value, note: `of ${plans.length} plan(s)` }
-    }
-  },
-  {
     id: 'broken-relative-links',
     family: 'docs',
     label: 'Broken relative links in `docs/` and root Markdown',
     unit: 'count',
     better: 'lower',
-    budget: 2,
-    why: BUDGET_SOURCE,
+    budget: 0,
+    why: 'retained Markdown has no broken relative links',
     needs: 'tree',
     measure: (ctx) => {
       const broken = brokenLinks(ctx)

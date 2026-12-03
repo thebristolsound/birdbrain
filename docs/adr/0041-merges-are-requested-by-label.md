@@ -11,7 +11,7 @@ auto-merge" means for an Evidence-Affecting Change, and amends the `main` rulese
 [ADR-0008](0008-public-release-decisions.md) selected under Decision 4. The squash message rule of
 [ADR-0022](0022-one-shape-per-posting-surface.md) and the machine account of
 [ADR-0027](0027-agent-prs-are-opened-by-a-machine-account.md) are unchanged. Nothing is built; the
-plan is `docs/plans/2026-10-06-label-to-merge.md`.
+plan is [`docs/plans/2026-10-06-label-to-merge.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-06-label-to-merge.md).
 
 **Amended 2026-11-10:** [ADR-0057](0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)
 adds a requirement to the `merge-gate` rule of decision 1. On a pull request the review fleet

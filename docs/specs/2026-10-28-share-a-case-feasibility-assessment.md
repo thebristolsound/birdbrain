@@ -1,14 +1,14 @@
 # Share a Case handoff feasibility assessment
 
 Date: 2026-10-28
-Reviews: [`docs/design-handoff/2026-10-28-share-a-case/`](../design-handoff/2026-10-28-share-a-case/),
+Reviews: [`docs/design-handoff/2026-10-28-share-a-case/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-28-share-a-case),
 the chosen bundle its README names (1a, 1e, 2b, 3b, 3c, 3e, 4a, 5b) and frame G.
 Contract: the [sharing discoverability brief](2026-10-27-sharing-discoverability-ui-brief.md),
 the [Shared Cases design](2026-09-19-collaborative-cases-design.md) and the
 [members feasibility assessment](2026-09-19-shared-case-members-feasibility-assessment.md), whose
 item 19 left the entry points to engineering.
 This bundle carries no `ENGINEERING_REVIEW.md`, so the format follows the round-trip protocol
-in the [members bundle's](../design-handoff/2026-09-19-shared-case-members/ENGINEERING_REVIEW.md):
+in the [members bundle's](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-09-19-shared-case-members/ENGINEERING_REVIEW.md):
 a verdict, a size, and the constraint behind any Modify. No redesigns; the designer revises the
 mock.
 

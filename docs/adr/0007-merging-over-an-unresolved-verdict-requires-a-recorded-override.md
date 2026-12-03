@@ -8,7 +8,7 @@
 
 Every agent PR gets an automated reviewer pre-pass whose verdict is `approve for human
 review` or `request changes` (ADR-0005; `.claude/skills/dispatch/SKILL.md` §4). The part-two
-ledger (`docs/plans/2026-08-10-pilot-part-two-ledger.md`) found that **six of fourteen agent
+ledger ([`docs/plans/2026-08-10-pilot-part-two-ledger.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-10-pilot-part-two-ledger.md)) found that **six of fourteen agent
 PRs merged while their final pre-pass still said `request changes`** — 43%. One of the six
 (#357) was a deliberate, disclosed override: the blocker was argued in the thread and deferred
 to filed issues #362 and #363. For the other five the record says nothing. "Merged" and "the

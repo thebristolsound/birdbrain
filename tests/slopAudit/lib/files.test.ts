@@ -14,7 +14,6 @@ describe('isExcluded', () => {
   it('drops the excluded directory prefixes', () => {
     expect(isExcluded('website/app/page.tsx')).toBe(true)
     expect(isExcluded('docs/archive/old.md')).toBe(true)
-    expect(isExcluded('docs/design-handoff/proto.js')).toBe(true)
     expect(isExcluded('tests/fixtures/sample.ts')).toBe(true)
   })
 

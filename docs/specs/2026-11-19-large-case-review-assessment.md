@@ -3,9 +3,9 @@
 **Date:** 2026-11-19
 
 **Status:** Open. This is the assessment that pass 3 of
-[the review passes plan](../plans/2026-11-15-unreviewed-surfaces-review-passes.md) asks for. It
+[the review passes plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-15-unreviewed-surfaces-review-passes.md) asks for. It
 is a review and fixes nothing. Slice 7.2 of
-[consolidation phase 7](../plans/2026-11-15-consolidation-phase-7-summary-first.md) waited for
+[consolidation phase 7](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-15-consolidation-phase-7-summary-first.md) waited for
 the verdict in the section "Verdict on slice 7.2" below, and #2240 builds the slice as that
 section advises.
 

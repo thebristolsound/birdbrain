@@ -16,6 +16,7 @@
 // Steps, in order. Every step runs even after an earlier failure, so a failing
 // run still produces a complete, honest block (success-only emission would
 // recreate the incentive to claim success):
+//   bash scripts/check-working-plans.sh
 //   pnpm lint
 //   pnpm format:check        Prettier over the code folders; ESLint checks no formatting
 //   pnpm lint:boundaries
@@ -366,6 +367,7 @@ const main = async () => {
     })
   }
 
+  await run('bash', ['scripts/check-working-plans.sh'], 'bash scripts/check-working-plans.sh')
   await run('pnpm', ['lint'], 'pnpm lint')
   await run('pnpm', ['format:check'], 'pnpm format:check')
   await run('pnpm', ['lint:boundaries'], 'pnpm lint:boundaries')

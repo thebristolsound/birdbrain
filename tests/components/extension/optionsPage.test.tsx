@@ -89,7 +89,7 @@ afterEach(() => {
 })
 
 describe('extension options page', () => {
-  it('reads the token only after the status response that issues it', async () => {
+  it('reads the token only after the status response that supplies it', async () => {
     await renderPage()
 
     expect(await screen.findByText(MASK)).toBeTruthy()
@@ -154,7 +154,7 @@ describe('extension options page', () => {
     await renderPage()
 
     expect(await screen.findByText('Not issued yet')).toBeTruthy()
-    expect(screen.getByText(/The app issues one automatically on first contact/)).toBeTruthy()
+    expect(screen.getByText('Read from the app when this page connects.')).toBeTruthy()
   })
 
   it('renders a neutral state before the first status resolves', () => {

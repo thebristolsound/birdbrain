@@ -95,9 +95,9 @@ function tokenNote(phase: Phase, token: string | null): string {
     return 'Open the desktop app; the token is read back the next time this page reaches it.'
   }
   if (phase === 'connected' && !token) {
-    return 'The app issues one automatically on first contact. Capture a page to trigger it.'
+    return 'Read from the app when this page connects.'
   }
-  return 'Issued by the app automatically on first contact and stored in this browser.'
+  return 'Read from the app and stored in this browser.'
 }
 
 function screenshotPill(phase: Phase, captureScreenshots: boolean): { text: string; dot: string } {
@@ -108,10 +108,10 @@ function screenshotPill(phase: Phase, captureScreenshots: boolean): { text: stri
 }
 
 const SCREENSHOT_COPY =
-  'Follows the capture setting in the app. MHTML and page text are always captured; very tall ' +
-  'pages fall back to a viewport shot. Full-page and scrolling captures scroll the page while ' +
-  'frames are taken — Birdbrain hides its own toast, highlights and overlays during the shot ' +
-  'so they never appear in the evidence image.'
+  'Set in the app under Settings → Capture. MHTML and page text are captured either way. ' +
+  'Very tall pages may have their screenshots cut short. Full-page and scrolling captures scroll ' +
+  'the page while frames are taken — Birdbrain hides its own toast, highlights and overlays ' +
+  'during the shot so they never appear in the evidence image.'
 
 function screenshotNote(phase: Phase): string | null {
   if (phase !== 'offline') return null
@@ -207,8 +207,7 @@ export function OptionsPage() {
       <div className="mt-3 flex gap-[9px] rounded-lg border border-border bg-canvas px-[14px] py-3">
         <Lock />
         <p className="text-[11px] leading-[1.55] text-text-muted">
-          Cases, selectors, the ignore list and the dedupe window are managed in the Birdbrain app
-          &mdash; the extension only ever holds the case you&apos;re working in.{' '}
+          Cases, Selectors and the ignore list are managed in the Birdbrain app.{' '}
           <button
             type="button"
             onClick={() => openInApp('settings')}

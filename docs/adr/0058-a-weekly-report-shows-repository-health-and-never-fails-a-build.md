@@ -4,6 +4,15 @@
 
 **Date:** 2026-11-22
 
+**Amended 2026-12-02:** the maintainer approved a descriptive pipeline section after council
+judgment. It reads existing GitHub records over seven days and reuses the review-outcome
+reader. These observations have no budgets, grades, or notifications and do not alter the
+fifteen budgeted signals or their review clock. Missing histories and unrecorded outcomes stay
+unknown. Local usage accounting remains outside the scheduled report: no private ledger is
+published, and estimates are separate from reported costs. Review this section after its own
+eight weekly reports; remove it if it informed no maintainer decision or required more upkeep
+than the work it prompted. The command still makes no model call.
+
 New automation under [ADR-0029](0029-measure-before-expanding-agent-automation.md): the
 maintainer authorized it on 2026-11-20 and chose its scope and its reporting shape that day.
 It calls no model and reads no stored credential, so it has no spend to cap. Follows the
@@ -15,6 +24,10 @@ signals. Its `knip` counts match a full local install, so the consequence below 
 correcting those budgets is settled: only unused exports moved, from 281 to 280. The
 stale-branch budget is 81, the runner's first reading of 81 of 102 branches; the 80 below was a
 local estimate from branch tips.
+
+**Amended 2026-12-02:** the report retired the plan-status signal when the repository
+removed its working plans. The report now measures fourteen signals and counts any broken
+relative link in its scan as outside the budget.
 
 ## Context
 
@@ -42,7 +55,7 @@ the maintainer about drift the way a dead credential should.
 ## Decision
 
 1. **One command measures the signals.** `pnpm repo-health` (`scripts/repo-health/`) computes
-   fifteen repository-level numbers in five families: code, dependencies, docs, tests and
+   fourteen repository-level numbers in five families: code, dependencies, docs, tests and
    repository. Each signal has a budget, written in code beside the measurement with the reason
    for it. A budget changes by pull request.
 2. **A signal has three statuses, and only one is good.** `within` is a value on the allowed
@@ -119,7 +132,7 @@ that needs more of the maintainer's attention is not a saving.
   budget and a trend has no file, and two of the signals read `.github/`.
 - **Commit the previous values to the repository.** The workflow would need write access to the
   code, and nothing would force the file to be kept current.
-- **A single grade or colour.** A mapping from fifteen numbers to one colour is a heuristic on
+- **A single grade or colour.** A mapping from these numbers to one colour is a heuristic on
   top of heuristics. The issue title carries two counts instead: how many signals are outside
   their budget and how many were not measured.
 - **Count `as any`, `@ts-expect-error` and `TODO`.** Every `any` hit was prose and the lint rule

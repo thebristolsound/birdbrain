@@ -53,9 +53,17 @@ authenticates as the machine account.
    `approved` label or a body edit that left the gate stale usually costs one call. It takes another
    when both a run and the status were stale, or when an earlier run's verdict ends the wait.
 
-The `merge` label path, `.github/workflows/merge-on-label.yml`, composes the same message with
-`scripts/compose.mjs` and enables auto-merge as the machine account; the ruleset above keeps
-that auto-merge from firing today.
+If the PR carries `review:fleet`, run the script as the maintainer through `gh`. It disables
+any existing auto-merge before reading checks. After those checks pass, it re-reads the fleet's
+linked contracts through the live merge gate and immediately requests a squash merge at the
+checked head. A changed contract refuses the request. The dispatcher cannot merge fleet PRs.
+The immediate REST request either merges or refuses; it queues no future merge. A later
+contract edit still needs a fresh maintainer invocation because the reads and merge are
+separate GitHub operations.
+
+For fleet PRs, the `merge` label path disables auto-merge and refuses. For other PRs,
+`.github/workflows/merge-on-label.yml` composes the same message with `scripts/compose.mjs`
+and enables auto-merge as the machine account; the ruleset above keeps it from firing today.
 
 The dispatcher's other conditions (a `success` pre-pass verdict on this sha, slot state) stay
 the dispatcher's to establish. The script reads no `evidence-affecting` label: it gates nothing

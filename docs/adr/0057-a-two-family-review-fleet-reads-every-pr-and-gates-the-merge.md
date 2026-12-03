@@ -13,6 +13,41 @@ section's counts are checked.
 lines, and Codex publishes its inline comments and a fixed summary, so those lines did not arrive
 ([measurement and test](https://github.com/thebristolsound/birdbrain/pull/2326#issuecomment-7329810044)).
 
+**Amended 2026-12-02:** the maintainer approved the pipeline improvement plan after council
+judgment. Decision 4 gains explicit recovery of an interrupted verification: a maintainer-only
+manual run may request it when the recorded Actions run attempt conclusively ended cancelled
+or timed out. The request cannot restart a running check, recover a successful or failed
+completed review, or exceed three verification starts at the head. New starts retain their run
+ID and attempt. Old records without that identity cannot recover. Sweeps and comment events
+never request recovery. This does not enable same-head finder re-reviews or reset their state.
+
+**Verification journal amendment, 2026-12-02:** new heads create a separate machine-authored
+version 1 attempt journal before their finder claim. Each verification appends its run ID,
+run attempt, finding digest, generation identity and start time, then reads the authenticated
+journal back before handing off paid work. The three-start ceiling belongs to the head.
+Replacing a report cannot reset it. Missing or inconsistent journals and legacy heads with no
+journal cannot start another verification; use a substantive commit or Matt's recorded override.
+Late results from an earlier run cannot update a journal-backed report. Journal records stay
+out of automatically attached source conversations; an explicit source reference still reads
+them. This amendment does not enable or schedule the fleet.
+
+**Finder allocation amendment, 2026-12-02:** deleting a state comment no longer grants a fresh
+finder allocation. The planner reads the complete authenticated commit-status history. An
+existing state or prior review evidence blocks a new finder claim at that head. Only complete
+known no-model statuses, such as waiting for the daily cap, do not count as paid-review evidence.
+An unreadable history stops planning. This also holds a stacked head whose old scope no longer
+covers the proposed merge. It needs a substantive commit or Matt's recorded override until
+generation-bound same-head review and its separate attempt ledger are implemented and proven.
+An agent never invents a commit or deletes records to obtain another allocation.
+
+The current merge gate binds fleet success to the commit, not to a description or linked-source
+snapshot. A linked issue or contract-comment edit starts neither merge workflow. An already
+armed auto-merge can therefore retain its old green verdict while another check finishes.
+Continuous source freshness is not established. The planned live armed-merge test and a
+generation-identifying repeat Codex review remain activation prerequisites. No new trigger or
+automatic disarming mechanism is added by this amendment; that needs the follow-up decision
+recorded in the approved plan.
+
 **Amended 2026-12-02:** the fleet reads a PR only on request, and on a cheaper model. In a
 Claude Code session on 2026-12-02 the maintainer judged a fleet run on every PR more review than
 the repository needs, after a measurement of the week starting 2026-11-26 found the fleet's
@@ -22,6 +57,64 @@ it carries the `review:fleet` label, and `merge-gate` requires `review/fleet` on
 (decision 5); removing the label drops the requirement. `REVIEW_FLEET_MODEL` is
 `claude-sonnet-5-5` in place of decision 2's `claude-opus-5-5`. `REVIEW_FLEET_ENABLED` stays the
 off switch of decision 6. The other `merge-gate` rules stand.
+
+**Implementation checkpoint, 2026-12-02:** generation handling is behind
+`REVIEW_FLEET_GENERATIONS=true`, which remains inactive. Each finder claim gets a distinct
+machine-authored report carrying repository, pull request, head, effective merge base,
+description and source digests, a UUID and its Actions identity. The status targets that
+comment. Paid input preparation and result recording check the same identity; the merge
+entry point authenticates the current carrier and re-reads contracts before accepting it.
+Routine history edits require valid counts and existing fixing commits. Attachment replacement
+requires a trusted upload for that head and retains screen names in the identity. Unknown
+shapes change identity. Source identity omits pagination metadata, outsider comments and known
+operational records; explicit links still load those records.
+
+The manual `rereview_finder` input additionally requires `REVIEW_FLEET_SAME_HEAD_READY=true`
+and the maintainer's dispatch. It retains the head journal and old finder claims, enforces the
+daily cap and rejects duplicate requests. Codex must echo the unique generation in each
+finding and ruling; ambiguous responses stay undecided. Neither variable is enabled here.
+The live fleet stays off. The repeat-Codex prerequisite has no runtime result, and the current
+merge triggers still cannot close the armed-auto-merge race described above. These mechanisms
+must not activate by setting variables around those prerequisites.
+
+**Manual merge amendment, 2026-12-03:** Matt selected a fresh manual merge for fleet PRs
+to close the pending-check path that retained an old green contract snapshot. While a PR
+carries `review:fleet`, the merge-label job disables auto-merge and refuses the request.
+Applying that label, or enabling auto-merge on a labelled PR, also requests disarming. The
+merge gate refuses an armed or unreadable auto-merge state even while the fleet is disabled.
+
+The maintainer uses `.claude/skills/merge-pr/scripts/merge.sh` through `gh`. The script checks
+the authenticated maintainer, disables any existing auto-merge before checking required
+statuses, and reads live contracts through the gate immediately before its merge request.
+It binds the request to the checked head, rechecks the PR body and base, and uses the immediate
+REST merge endpoint. A refusal queues nothing. The dispatcher cannot take this path. A stored
+green status alone grants no automatic fleet merge. External contract edits and the final
+merge remain separate GitHub operations; this policy establishes a fresh manual check, not
+an atomic lock on linked issues. Direct use of GitHub's merge controls bypasses this local
+procedure and remains the maintainer's responsibility.
+
+This amendment replaces the armed-auto-merge activation prerequisite with the manual policy
+and its acceptance tests. Generation-bound same-head review still requires the repeat-Codex
+canary. The fleet remains disabled. Neither prerequisite authorizes enabling it globally.
+
+**Runtime checks, 2026-12-03:** the maintainer authorized exactly two Codex requests on
+[a disposable draft](https://github.com/thebristolsound/birdbrain/pull/2359). Codex produced
+[the first ruling](https://github.com/thebristolsound/birdbrain/pull/2359#discussion_r4780336618)
+and [a fresh second ruling](https://github.com/thebristolsound/birdbrain/pull/2359#discussion_r4780359171)
+at the same full head, with distinct generation IDs and review IDs. The production readers
+accepted each response for its own generation and rejected the old response for the second.
+The first response put its generation tag inside the ruling sentence. The parser now accepts
+one exact tag either inline or on its own line; missing, multiple, and mismatched tags still
+leave the response undecided. The first request used the configured work account, the second
+the verified maintainer connection; Codex completed both. The draft closes without merging.
+
+A local execution of the old and new merge-label steps against simulated GitHub state also
+reproduced the armed race. After a contract edit and the last pending check completed, the old
+step left auto-merge armed and the simulated PR merged. The new step disarmed it, refused the
+request, and left the PR open, with no model work. This checks the workflow path locally;
+it does not claim a live GitHub race experiment. The manual-policy code must reach the default
+branch before generation recovery can activate. The fleet and both generation flags remain
+inactive here.
 
 Amends [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), whose hourly schedule this
 replaces, and [ADR-0041](0041-merges-are-requested-by-label.md), whose merge rule gains a
@@ -226,10 +319,9 @@ Three facts shaped the design:
   timeout fails the status, or the maintainer applies `break-glass`.
 - Codex's reply format cannot be enforced. An answer that rules on nothing fails closed, so
   false reds are expected until the relay's wording settles.
-- A head is reviewed once. To review it again the maintainer deletes its state comment, and the
-  next plan claims the head as new and counts it against the daily cap. A relay posted before
-  the new claim, and Codex's rulings on it, no longer count, because finding IDs restart with
-  each review.
+- A finder claim requires a head with no prior review evidence. Deleting comments cannot reset
+  that allocation. A relay before a historical claim cannot rule on its reused finding IDs.
+  Description-only finder recovery remains unavailable under the amendment above.
 - One push costs four Claude passes, a Codex review, and one more Claude pass when Codex finds
   anything. At the October rate of about 2.4 qualifying PRs a day plus agent PRs and their fix
   rounds, the default cap of 40 heads a day is not the limit on a normal day.

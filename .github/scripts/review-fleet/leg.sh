@@ -48,6 +48,10 @@ node "$here/inputs.mjs" "$R" "$in"
 # The commits past main, a patch for each, the pull requests below the head, the diff against a
 # base branch other than main, and the repository's files before the change.
 node "$here/history.mjs" "$R" "$PR" "$PR_DIR" "$in"
+if [ -n "${REVIEW_GENERATION:-}" ]; then
+  node "$here/fleet.mjs" generation-input "$R" "$PR" "$SHA" "$in"
+  cp "$in/generation.json" "$OUT/generation.json"
+fi
 # The scope this pass reads goes with its output, so the head's record says what was reviewed.
 mv "$in/scope.json" "$OUT/scope.json"
 if [ "$leg" = verify-codex ]; then

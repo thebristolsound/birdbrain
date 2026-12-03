@@ -19,7 +19,7 @@ dry_run="${DRY_RUN:-true}"
 creator='birdbrain-agent'
 label='stale'
 exempt=(queued agent-wip security court-admissibility blocker
-  severity:blocking ready-for-human needs-triage)
+  severity:blocking ready-for-human needs-triage plan)
 
 now="$(date -u +%s)"
 warn_before=$((now - 7 * 86400))

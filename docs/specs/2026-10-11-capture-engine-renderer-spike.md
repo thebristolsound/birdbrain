@@ -10,7 +10,7 @@ condition, so step 1 waits for a maintainer ruling (see "Rulings this asks for")
 citation on this page points into that commit.
 
 This spike answers the seven questions of step 0 in
-[the first-slice plan](../plans/2026-10-10-capture-engine-first-slice.md) (Step 0, `:778`). A
+[the first-slice plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md) (Step 0, `:778`). A
 scratch change made `renderPageInHiddenWindow` load `about:blank`, send `Network.enable` with the
 probe's limits, load the target, and record every `Network` event that `wc.debugger` emitted. The
 recorded streams are in

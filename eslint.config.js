@@ -39,8 +39,6 @@ export default tseslint.config(
       // Stryker's sandbox copies of the tree, present while pnpm test:mutation runs.
       '.cache/stryker-tmp/',
       'Python/',
-      // Checked-in prototype artifacts, not app code — see docs/design-handoff/.
-      'docs/**/*.js',
       'tests/**/*.js',
       'tests/**/*.d.ts',
       'extension/src/**/*.js',

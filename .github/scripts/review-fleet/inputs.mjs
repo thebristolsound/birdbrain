@@ -4,8 +4,10 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { closedIssues } from '../merge/gate.mjs'
-import { RELAY_MARK, STATE_MARK } from './fleet.mjs'
+import { closedIssues } from '../merge/references.mjs'
+import { RELAY_MARK, STATE_MARK } from './markers.mjs'
+import { isLedgerRecord } from './ledger.mjs'
+import { operationalRecord, uploadRecord } from './records.mjs'
 
 // Going over a limit stops the pass before the paid call, with the limit in the message.
 // Nothing is dropped to fit. A source is one issue, pull request, comment or review.
@@ -152,13 +154,26 @@ export function prepareInputs(pr, repo, read) {
   return sources
 }
 
-// The fleet's own records on a pull request: a head's state comment, whose last line is the
-// state, and the relay that asks Codex. Each is one comment per head and says nothing a source
-// contract does; a description that links one still gets it, as its own source.
-const STATE_LINE = new RegExp(`^<!-- ${STATE_MARK} \\{.*\\} -->$`)
-const RELAY_LINE = new RegExp(`^<!-- ${RELAY_MARK} [0-9a-f]{40} -->$`, 'm')
-const fleetRecord = (body) =>
-  STATE_LINE.test(body.trimEnd().split(/\r?\n/).pop()) || RELAY_LINE.test(body)
+// Automatically attached conversations omit complete fleet records. Explicit links still load them.
+const STATE_LINE = new RegExp('^<!-- ' + STATE_MARK + ' (\\{.*\\}) -->$')
+const RELAY_LINE = new RegExp('^<!-- ' + RELAY_MARK + ' [0-9a-f]{40}(?: [a-f0-9-]{36})? -->$', 'm')
+const fleetRecord = (body) => {
+  const state = STATE_LINE.exec(body.trimEnd().split(/\r?\n/).pop())
+  if (state) {
+    try {
+      const value = JSON.parse(state[1])
+      return (
+        value?.v === 1 &&
+        /^[a-f0-9]{40}$/.test(value.sha ?? '') &&
+        /^\*\*Review fleet: (pending|success|failure|error)\*\* at `/.test(body) &&
+        body.split('\n')[0].includes('at `' + value.sha.slice(0, 12) + '`.')
+      )
+    } catch {
+      return false
+    }
+  }
+  return body.startsWith('@codex review\n') && RELAY_LINE.test(body)
+}
 
 // Each issue and pull request among the sources gains the comments `trusted` accounts wrote on
 // it. Any other author's comment is untrusted text and stays out; `comments_total` counts them
@@ -172,7 +187,16 @@ export function trustedComments(sources, repo, list, trusted, limit = MAX_COMMEN
       source.comments_total === 0 ? [] : list(`repos/${repo}/issues/${n}/comments?per_page=100`)
     if (!Array.isArray(all)) throw new Error(`could not read the comments of ${source.path}`)
     const comments = all
-      .filter((c) => trusted.includes(c.user?.login) && !fleetRecord(String(c.body ?? '')))
+      .filter(
+        (c) =>
+          trusted.includes(c.user?.login) &&
+          !fleetRecord(String(c.body ?? '')) &&
+          !uploadRecord(c.body) &&
+          !(
+            c.user.login === trusted[1] &&
+            (isLedgerRecord(String(c.body ?? '')) || operationalRecord(c.body))
+          )
+      )
       .map((c) => ({
         id: c.id,
         author: c.user.login,

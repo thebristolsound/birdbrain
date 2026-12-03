@@ -4,7 +4,7 @@
 
 **Date:** 2026-09-29
 
-The plan behind this record is [the Mintlify migration plan](../plans/2026-09-29-mintlify-migration.md).
+The plan behind this record is [the Mintlify migration plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-29-mintlify-migration.md).
 
 ## Context
 

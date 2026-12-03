@@ -193,6 +193,8 @@ export class FakeIrohNetwork {
   onlineFails = false
   // When true, the next `acceptNext()` throws, as when the endpoint's driver stops.
   acceptFails = false
+  // The binding's text for why the next handshakes fail on the listener's side.
+  handshakeFailsWith: string | null = null
   // Incoming connections the listener refused.
   refused = 0
   // Every connection either side made, so a test can see them closed.
@@ -295,7 +297,12 @@ class FakeEndpoint {
     far.peer = near
     this.net.connections.push(near, far)
     target.incoming.push({
-      accept: async () => ({ connect: async () => far }),
+      accept: async () => ({
+        connect: async () => {
+          if (this.net.handshakeFailsWith !== null) throw new Error(this.net.handshakeFailsWith)
+          return far
+        }
+      }),
       refuse: async () => {
         this.net.refused += 1
         near.close()

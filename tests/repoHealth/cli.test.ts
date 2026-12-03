@@ -70,6 +70,9 @@ const recordingGh = (issues: unknown[] | Error = []) => {
       return {}
     }
     const endpoint = args[args.length - 1]
+    if (endpoint === 'repos/o/r/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1') {
+      return []
+    }
     if (endpoint !== ISSUES) throw new Error(`gh api ${endpoint} failed (exit 1): Not Found`)
     if (issues instanceof Error) throw issues
     return [issues]
@@ -315,7 +318,7 @@ describe('repositoryRoot', () => {
   it('finds the top of this repository from any folder inside it', () => {
     expect(repositoryRoot(ROOT)).toBe(ROOT)
     expect(repositoryRoot(join(ROOT, 'src', 'main'))).toBe(ROOT)
-    expect(repositoryRoot(join(ROOT, 'docs', 'plans'))).toBe(ROOT)
+    expect(repositoryRoot(join(ROOT, 'docs', 'adr'))).toBe(ROOT)
   })
 
   it('throws outside a repository', () => {

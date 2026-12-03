@@ -13,7 +13,7 @@ other entry it could for those three browsers ([Windows host](#windows-host)); P
 parts of P8 and P18 that send key presses, did not run there. No macOS row is measured. On
 2026-11-05 the maintainer ruled that clicked Captures do not wait for a macOS run, and that
 Birdbrain does not offer the launched browser on macOS until a macOS run and the reference tests
-pass there (ruling 2 in `docs/plans/2026-10-31-capture-engine-stage-2.md`).
+pass there (ruling 2 in [`docs/plans/2026-10-31-capture-engine-stage-2.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md)).
 
 Answers the P questions of the
 [stage-2 design spec](2026-10-10-capture-engine-launched-browser-design.md) (Open questions, line
@@ -626,7 +626,7 @@ the pipe runs' zeros count. A maintainer run on macOS, or a follow-up issue, fil
 The ruling on decision D1 asks for the pipe measured on Windows and macOS before the clicked-Capture
 step (spec, lines 405-409 and 1291-1294). On 2026-11-05 the maintainer ruled that stage-2 step 4
 does not wait on the macOS answer, and that the launched browser is not offered on macOS until it
-passes (ruling 2 in `docs/plans/2026-10-31-capture-engine-stage-2.md`).
+passes (ruling 2 in [`docs/plans/2026-10-31-capture-engine-stage-2.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md)).
 
 ### P8: When the pipe closes
 
@@ -1535,7 +1535,7 @@ settled for Linux on the builds measured.
   runs fired; not measured on macOS. Edge relaunches itself without the pipe when `__COMPAT_LAYER`
   is set in its environment (#2070). The maintainer ruled on 2026-11-05 that stage-2 step 4 does
   not wait on the macOS answer, and that the launched browser is not offered on macOS until it
-  passes (ruling 2 in `docs/plans/2026-10-31-capture-engine-stage-2.md`).
+  passes (ruling 2 in [`docs/plans/2026-10-31-capture-engine-stage-2.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md)).
 - **The keyboard shortcut** (lines 907-911): works under X11 with no desktop (P17); Wayland and
   desktop sessions are not measured.
 - **Where the CDP client runs** (decision D4): measured, not settled. Fetching every body moved the

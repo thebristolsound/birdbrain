@@ -7,6 +7,7 @@ import { closeDatabase } from '@main/services/db/core'
 import { resetInstallationId } from '@main/services/installationId'
 import { getSettings, initSettings, updateSettings } from '@main/services/settings'
 import { resetSigningKey } from '@main/services/signingKey'
+import { logger } from '@main/services/logger'
 import { SharingError } from '@main/services/sharing/errors'
 import {
   IrohTransport,
@@ -117,6 +118,10 @@ describe('the Iroh transport over a stand-in binding (#1809)', () => {
     binding = net.binding()
   })
 
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   const start = (fill: number): Promise<IrohTransport> =>
     IrohTransport.start({ binding, secretKey: key(fill), relayUrl: '' })
 
@@ -204,6 +209,65 @@ describe('the Iroh transport over a stand-in binding (#1809)', () => {
     }
     await expect.poll(() => net.refused).toBe(1)
     for (const t of [...dialers, listener]) await t.close()
+  })
+
+  // The messages are the ones @number0/iroh 1.2.0 rejected an incoming
+  // connection with, and one it has not been seen to use.
+  it.each([
+    ['timed out', 'TIMED_OUT'],
+    [
+      'aborted by peer: the application or application protocol caused the connection to be ' +
+        'closed during the handshake',
+      'CONNECTION_CLOSED'
+    ],
+    [
+      'TransportError(Error { code: Code::crypto(78), frame: None, reason: "peer doesn\'t ' +
+        'support any known protocol", crypto: Some(NoApplicationProtocol) })',
+      'CONNECTION_LOST'
+    ],
+    ['something new', 'TRANSPORT_FAILED']
+  ])('logs a handshake that fails with "%s" at info, so it raises no toast', async (text, code) => {
+    const info = vi.spyOn(logger, 'info')
+    const warn = vi.spyOn(logger, 'warn')
+    const listener = await start(1)
+    const dialer = await start(2)
+    const onStream = vi.fn()
+    await listener.listen(onStream)
+    net.handshakeFailsWith = text
+    await dialer.dial(listener.ticket)
+    await expect.poll(() => info.mock.calls.length + warn.mock.calls.length).toBe(1)
+    expect(info).toHaveBeenCalledWith(
+      'sharing',
+      'sharing.connection_failed',
+      undefined,
+      expect.any(TransportError)
+    )
+    expect(info.mock.calls[0][3]).toMatchObject({ code, message: text })
+    // The listener goes on accepting.
+    net.handshakeFailsWith = null
+    const stream = await dialer.openStream(await dialer.dial(listener.ticket))
+    await stream.write(Buffer.from('x'))
+    await expect.poll(() => onStream.mock.calls.length).toBe(1)
+    await dialer.close()
+    await listener.close()
+  })
+
+  it("warns when this app's own code fails on an incoming stream", async () => {
+    const info = vi.spyOn(logger, 'info')
+    const warn = vi.spyOn(logger, 'warn')
+    const listener = await start(1)
+    const dialer = await start(2)
+    const bug = new TypeError('x is undefined')
+    await listener.listen(() => {
+      throw bug
+    })
+    const stream = await dialer.openStream(await dialer.dial(listener.ticket))
+    await stream.write(Buffer.from('x'))
+    await expect.poll(() => warn.mock.calls.length).toBe(1)
+    expect(warn).toHaveBeenCalledWith('sharing', 'sharing.connection_failed', undefined, bug)
+    expect(info).not.toHaveBeenCalled()
+    await dialer.close()
+    await listener.close()
   })
 
   it('closes an incoming connection that opens no stream in time', async () => {

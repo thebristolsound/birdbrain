@@ -1,6 +1,6 @@
 /**
  * Builds the synthetic evaluation Case and measures Case search on it
- * (docs/plans/2026-10-09-case-retrieval-first-slice.md, D10, steps 1 and 6).
+ * (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md, D10, steps 1 and 6).
  *
  * The Case is produced by the product's own pipeline, as the demo fixture is:
  * the target pages under `pages/` and the generated filler pages are served to

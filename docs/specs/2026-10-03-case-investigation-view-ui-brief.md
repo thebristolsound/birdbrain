@@ -564,6 +564,6 @@ A mock in the "Birdbrain UI" design project covering the ten surfaces and sevent
 first-slice parts first, then the AI layer, then later parts. Deliver it the way the Shared Case
 members mock came back: a dated bundle under `docs/design-handoff/` with an `ENGINEERING_REVIEW.md`,
 following
-[that bundle's review file](../design-handoff/2026-09-19-shared-case-members/ENGINEERING_REVIEW.md).
+[that bundle's review file](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-09-19-shared-case-members/ENGINEERING_REVIEW.md).
 Engineering answers with a verdict, a size, and the constraint behind each numbered surface and
 state, as the Shared Case members feasibility assessment did.

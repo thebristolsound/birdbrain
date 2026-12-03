@@ -104,4 +104,4 @@ about.
   `artifact` stays avoided.
 
 The rulings behind each consequence are in
-`docs/plans/2026-08-30-exhibit-model-rulings.md`.
+[`docs/plans/2026-08-30-exhibit-model-rulings.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-30-exhibit-model-rulings.md).

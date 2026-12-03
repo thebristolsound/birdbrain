@@ -7,6 +7,8 @@
 // signal that could not be read, which is never shown as zero and never counted
 // as within budget.
 
+import { renderPipeline } from './pipeline.mjs'
+
 export const SCHEMA_VERSION = 1
 export const STATUSES = ['within', 'outside', 'not measured']
 
@@ -73,12 +75,20 @@ export const titleOf = ({ counts, signals }) =>
 
 // The block holds numbers, a commit, a timestamp and status names only, so
 // nothing in it can close the comment early.
-export const encodeState = ({ measuredAt, commit, signals }) => {
+export const encodeState = ({ measuredAt, commit, signals, pipeline }) => {
   const state = {
     schemaVersion: SCHEMA_VERSION,
     measuredAt,
     commit,
-    signals: Object.fromEntries(signals.map(({ id, value, status }) => [id, { value, status }]))
+    signals: Object.fromEntries(signals.map(({ id, value, status }) => [id, { value, status }])),
+    ...(pipeline
+      ? {
+          pipeline: {
+            measuredAt: pipeline.until,
+            values: Object.fromEntries(pipeline.metrics.map(({ id, value }) => [id, value]))
+          }
+        }
+      : {})
   }
   return `${STATE_OPEN}\n${JSON.stringify(state)}\n${STATE_CLOSE}`
 }
@@ -166,7 +176,9 @@ export const renderText = (report, state = null) => {
     const detail = detailOf(signal)
     return `  ${cells.join('  ')}${detail.length > 0 ? `: ${detail.join('; ')}` : ''}`
   })
-  return [...head, ...rows].map((line) => `repo-health: ${line}`).join('\n')
+  return [...head, ...rows, ...renderPipeline(report.pipeline, state?.pipeline)]
+    .map((line) => `repo-health: ${line}`)
+    .join('\n')
 }
 
 export const renderJson = (report) => JSON.stringify(report, null, 2)
@@ -209,6 +221,7 @@ export const renderMarkdown = (
     '| --- | --- | ---: | ---: | ---: | --- | --- |',
     ...rows.map((row) => `| ${row} |`),
     ...(notes.length > 0 ? ['', 'Notes:', '', ...notes] : []),
+    ...renderPipeline(report.pipeline, state?.pipeline),
     ...(runUrl ? ['', `Run: ${runUrl}`] : []),
     '',
     encodeState(report),

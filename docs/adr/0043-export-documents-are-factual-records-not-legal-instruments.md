@@ -11,8 +11,7 @@ line. Supersedes the goal of a template for a person to sign in
 instead.
 
 **Amended 2026-11-19:** the export dialog no longer has the preset that the last consequence
-below names. Slice 4.2 of
-[the consolidation plan](../plans/2026-11-15-chrome-capture-export-consolidation.md) made an
+below names. [Pull request #2239](https://github.com/thebristolsound/birdbrain/pull/2239) made an
 Evidence Package without Notes a checkbox under the Evidence Package choice, so that
 consequence, which leaves the preset's name to ADR-0010, has nothing left to refer to.
 

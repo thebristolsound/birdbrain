@@ -14,7 +14,7 @@ seeding section also records that the at-rest assessment of 2026-10-11 made the 
 at-rest wording true.
 
 **Amended by the [launched-browser probe](2026-10-11-capture-engine-launched-browser-probe-spike.md)
-([stage 2 plan](../plans/2026-10-31-capture-engine-stage-2.md), open question 4):**
+([stage 2 plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md), open question 4):**
 [Attach before request](#attach-before-request) and the sections it feeds take four of the probe's
 findings. Two contradicted the design (the setup order, and tabs opened by Ctrl-click or
 middle-click), one adds a requirement (a service worker attaches twice), and one is a gap (a shared
@@ -35,7 +35,7 @@ and ADR-0034 (Persona),
 [ADR-0002](../adr/0002-tls-capture-corroboration-only.md) and
 [ADR-0013](../adr/0013-passive-capture-scoped-to-a-declared-window.md) as amended.
 
-**Brief:** CE-S2 in `docs/plans/2026-10-10-three-programme-agent-briefs.md`, which had not merged
+**Brief:** CE-S2 in [`docs/plans/2026-10-10-three-programme-agent-briefs.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-three-programme-agent-briefs.md), which had not merged
 to `main` when this spec was written. This spec folds in #599 and #600, names #1505 as
 superseded (the maintainer closed it on 2026-10-10), and requires #598 to land first, as CE-10.
 
@@ -251,7 +251,7 @@ launches the browser and shows the Capture Session panel. The first tab is `abou
 - **The Operator chooses the Persona when launching the browser** (decision D21, ruled
   2026-10-10), from a picker that defaults to none, and the choice holds for that browser's life.
   The persona plan chose a per-job picker with no app-wide state
-  (`docs/plans/2026-09-19-persona-cookie-import.md`, decision 6). A launched browser holds one
+  ([`docs/plans/2026-09-19-persona-cookie-import.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md), decision 6). A launched browser holds one
   browser profile for its whole life, so the launch is the job: the same value chooses the browser
   profile and stamps every Capture taken in it. The threat-model delta (#546) updates its
   wrong-persona mitigation for that.
@@ -480,7 +480,7 @@ Serves E1.
    they start, attach the same way, and `Runtime.runIfWaitingForDebugger`, in that order without
    waiting between them, then waits for every answer within a bound. The code of step 4 of the PR
    split defines the bound as a constant, as the first slice's step 9 defines its child setup bound
-   ([first-slice plan](../plans/2026-10-10-capture-engine-first-slice.md), D17). Each setup
+   ([first-slice plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md), D17). Each setup
    command is sent before the resume. The first slice sends `Target.setAutoAttach` on the same
    session types (D17, The attach, items 2 and 3); the probe sent it on page and iframe sessions
    only, so a target that a dedicated worker or a service worker starts was not measured. A
@@ -1506,7 +1506,7 @@ verifier.
   persona plan's decision 6, a per-job picker for Recapture and add-URL, to a job that takes many
   Captures, and the threat-model delta (#546) updates the wrong-persona mitigation: one choice
   stamps every Capture taken in that browser, where the plan's picker sets the stamp of one render
-  (`docs/plans/2026-09-19-persona-cookie-import.md`, decision 6 and Phase 6).
+  ([`docs/plans/2026-09-19-persona-cookie-import.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md), decision 6 and Phase 6).
 - **D22. Telling the browsers apart.** Ruled 2026-10-10 with D19: the same UI brief covers how the
   Operator tells the launched browser from the everyday one at a glance, beyond the Capture
   Session panel. The launched Chrome has the same icon as the everyday Chrome (see
@@ -1523,7 +1523,7 @@ verifier.
   counts the exchanges a service worker served. The request bodies a launched browser withholds
   (ADR-0051) are a count on the signed entry, and no request id or URL enters the Manifest.
   #1830 no longer waits on the probe issue #1828.
-- **Probe findings on attach.** The [stage 2 plan](../plans/2026-10-31-capture-engine-stage-2.md)
+- **Probe findings on attach.** The [stage 2 plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md)
   asks whether the probe's contradictions of its step 4 should be ruled on and folded into this
   spec before step 4 starts (open question 4). Merging the change that added this entry is the
   maintainer's ruling on all four. Each gives what the design said, what the launched-browser
@@ -1560,7 +1560,7 @@ verifier.
     and its fetch on a `shared_worker` session attached on the browser connection (P5). Change:
     resumed unrecorded and listed in What the guarantee does not cover. Schema 7 has no value for
     it, so this departs from ADR-0035 as D17 of the
-    [first-slice plan](../plans/2026-10-10-capture-engine-first-slice.md) did. The rulings of
+    [first-slice plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md) did. The rulings of
     2026-10-31 on the shape of schema 7 leave what they defer to a later number (stage 2 plan,
     Rulings 2 and 5), so a count needs schema 8 at the earliest.
 

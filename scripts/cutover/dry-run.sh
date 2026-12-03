@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Read-only rehearsal of the public cutover runbook
-# (docs/plans/2026-09-28-public-cutover-runbook.md). It makes every check the runbook can make
+# (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-28-public-cutover-runbook.md). It makes every check the runbook can make
 # without changing anything, prints GO or NO-GO per check, and exits 1 when any check is NO-GO.
 #
 # Every GitHub read goes through get(), which is `gh api --method GET`. git only reads the remote

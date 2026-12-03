@@ -9,7 +9,7 @@ const sha = 'a'.repeat(40)
 const repo = 'thebristolsound/birdbrain'
 
 // Exercise the real readers with read-only API fixtures. Unexpected writes fail the stub.
-function readers(stamps: unknown[], enabled = 'true', olderEvents = 0) {
+function readers(stamps: unknown[], enabled = 'true', olderEvents = 0, autoMergeKnown = true) {
   const dir = mkdtempSync(join(tmpdir(), 'override-readers-'))
   try {
     const gh = join(dir, 'gh')
@@ -20,8 +20,9 @@ const a = process.argv.slice(2)
 const sha = '${sha}'
 const labels = [{ name: 'break-glass' }, { name: 'review:fleet' }]
 const statuses = JSON.parse(process.env.STAMPS)
-const pr = { state: 'open', draft: false, head: { sha, repo: { full_name: '${repo}' } },
+const pr = { state: 'open', draft: false, auto_merge: null, head: { sha, repo: { full_name: '${repo}' } },
   labels, user: { login: 'thebristolsound' }, body: '' }
+if (process.env.AUTO_MERGE_KNOWN === 'false') delete pr.auto_merge
 let result
 if (a[0] === 'pr' && a[1] === 'view') {
   result = { state: 'OPEN', isDraft: false, author: pr.user, labels, headRefOid: sha,
@@ -48,6 +49,7 @@ console.log(JSON.stringify(result))
       PATH: `${dir}:${process.env.PATH}`,
       STAMPS: JSON.stringify(stamps),
       OLDER_EVENTS: String(olderEvents),
+      AUTO_MERGE_KNOWN: String(autoMergeKnown),
       REVIEW_FLEET_ENABLED: enabled
     }
     const run = (script: string, args: string[]) =>
@@ -111,6 +113,12 @@ describe('head-specific override authorization in every reader', () => {
     expect(gate.status, gate.stderr).toBe(0)
     expect(next.stdout).toContain('next: merge')
     expect(fleet.stdout).toContain('success (break-glass applied')
+  })
+
+  it('rejects an unknown auto-merge state even with an authorized review override', () => {
+    const { gate } = readers([stamp()], 'true', 0, false)
+    expect(gate.status, gate.stderr).toBe(1)
+    expect(gate.stdout).toContain('fleet review requires auto-merge off')
   })
 
   it('accepts the override only with its own trusted stamp for this head', () => {

@@ -6,7 +6,7 @@ adds the slice's own search, are recorded.
 **Audience:** Maintainer and implementers of the retrieval first slice.
 
 This assessment records how the
-[Case retrieval first slice plan](../plans/2026-10-09-case-retrieval-first-slice.md) measures its
+[Case retrieval first slice plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md) measures its
 work (D10, step 1), and the results of each run. The baseline measures today's search before any
 step of the slice lands. Step 6 repeats the run on the same Case and adds the slice's own search.
 

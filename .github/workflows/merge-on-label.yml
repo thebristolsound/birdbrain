@@ -3,7 +3,8 @@ name: Merge on label
 # The maintainer requests a merge by applying `merge` (ADR-0041). The `request` job composes
 # the squash subject and body the way merge-pr does (ADR-0022) and enables GitHub auto-merge as
 # the machine account, so GitHub merges once every required check, merge-gate included, is
-# green. The machine account performs the merge so the push workflows on main run; a merge
+# green. Fleet-labelled PRs refuse this path and require the manual merge script.
+# The machine account performs the merge so the push workflows on main run; a merge
 # made with this workflow's own token would not trigger them. The job then re-runs every red
 # merge-gate run on the head, which would otherwise keep blocking the merge, and starts
 # merge-gate-status.yml to post a fresh verdict.
@@ -40,7 +41,7 @@ name: Merge on label
 
 on:
   pull_request_target:
-    types: [labeled, unlabeled, synchronize, edited]
+    types: [labeled, unlabeled, synchronize, edited, auto_merge_enabled]
 
 concurrency:
   group: merge-on-label-${{ github.event.pull_request.number }}
@@ -102,6 +103,21 @@ jobs:
           [ "$BASE" = "main" ] || refuse "the base branch is $BASE, not main"
           [ -n "$AGENT_TOKEN" ] || refuse "the machine account token is not available to this run"
 
+          login="$(GH_TOKEN="$AGENT_TOKEN" gh api user --jq .login)"
+          [ "$login" = "${AGENT_LOGIN:-birdbrain-agent}" ] || refuse "the machine account token authenticates as $login"
+          # Fleet reviews name mutable contracts. They require a fresh manual merge, so no
+          # pending check may later merge a PR under an older green source snapshot.
+          labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')"
+          if grep -qx 'review:fleet' <<< "$labels"; then
+            auto="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+            case "$auto" in
+              true) GH_TOKEN="$AGENT_TOKEN" gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto ;;
+              false) ;;
+              *) refuse "cannot read the auto-merge state" ;;
+            esac
+            refuse "fleet review requires a fresh maintainer merge through .claude/skills/merge-pr/scripts/merge.sh; auto-merge is disabled"
+          fi
+
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$out/body.md"
           title="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .title)"
           if [ "$AUTHOR" = "dependabot[bot]" ]; then
@@ -115,8 +131,6 @@ jobs:
               || refuse "the description has no Summary section to build the merge message from"
           fi
 
-          login="$(GH_TOKEN="$AGENT_TOKEN" gh api user --jq .login)"
-          [ "$login" = "${AGENT_LOGIN:-birdbrain-agent}" ] || refuse "the machine account token authenticates as $login"
           # The run may have queued behind a removal; enable nothing the maintainer took back.
           gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name' | grep -qx merge \
             || { echo "the merge label is gone; nothing enabled"; exit 0; }
@@ -144,6 +158,27 @@ jobs:
               echo "::warning::could not re-run red merge-gate run $run; re-run it by hand or the merge stays blocked"
             fi
           done
+
+  disarm-fleet:
+    if: github.event_name == 'pull_request_target' && ((github.event.action == 'labeled' && github.event.label.name == 'review:fleet') || (github.event.action == 'auto_merge_enabled' && contains(github.event.pull_request.labels.*.name, 'review:fleet')))
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fleet review requires a fresh manual merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          auto="$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          case "$auto" in
+            true) gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto ;;
+            false) ;;
+            *) echo "cannot read the auto-merge state" >&2; exit 1 ;;
+          esac
 
   reject:
     if: github.event_name == 'pull_request_target' && github.event.action == 'labeled' && github.event.label.name == 'merge' && github.event.sender.login != 'thebristolsound'

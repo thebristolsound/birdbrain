@@ -8,7 +8,7 @@ Amends [ADR-0030](0030-persona-is-a-provenance-axis-beside-operator.md) (its "Th
 one attribute" and "No secrets beyond the browser session" paragraphs) and
 [ADR-0034](0034-the-app-acquires-and-the-extension-is-a-companion.md) (its paragraph "Background
 Captures stay in Electron's hidden window"), together with the
-[persona cookie import plan](../plans/2026-09-19-persona-cookie-import.md) and
+[persona cookie import plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-09-19-persona-cookie-import.md) and
 [the stage-2 spec](../specs/2026-10-10-capture-engine-launched-browser-design.md). The source is
 the maintainer's ruling 72 of 2026-10-10, which adopted option 2 of the
 [browser cookie import research](../specs/2026-10-10-browser-cookie-import-research.md); the

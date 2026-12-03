@@ -12,15 +12,13 @@ ADR-0030 are unchanged. The evidence is
 
 **Amended 2026-11-17:** VPN rule 2 no longer has the top bar print whether a VPN is seen. The
 maintainer ruled on 2026-11-15 that the top bar shows the advisory as a mark with no word, and on
-2026-11-17 that the mark is a hollow ring (decision 2 of
-[the consolidation plan](../plans/2026-11-15-chrome-capture-export-consolidation.md)). The rule
+2026-11-17 that the mark is a hollow ring ([pull request #2239](https://github.com/thebristolsound/birdbrain/pull/2239)). The rule
 below carries the amended text. The warning before a contact, and VPN rules 1, 3 and 4, are
 unchanged.
 
 **Amended 2026-11-19:** VPN rule 3 now has the launch dialog carry the warning for a Capture
 Session that starts there. The maintainer ruled on 2026-11-15 that a launch may carry the VPN
-warning inside the launch dialog, with no second dialog, for launches only (decision 3 of
-[the consolidation plan](../plans/2026-11-15-chrome-capture-export-consolidation.md)). The rule
+warning inside the launch dialog, with no second dialog, for launches only ([pull request #2239](https://github.com/thebristolsound/birdbrain/pull/2239)). The rule
 below carries the amended text. The warning before every other first contact, and VPN rules 1,
 2 and 4, are unchanged.
 

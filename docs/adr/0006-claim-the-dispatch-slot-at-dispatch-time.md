@@ -18,7 +18,7 @@ claimed, because the pilot showed the existing marker does not actually enforce 
 Under ADR-0005 the slot marker is an open PR labelled `agent-pr`. But a cycle starts at
 dispatch, not at PR-open, and the implementer works for up to an hour in between. During that
 window the slot reads as free to every other session. The part-two ledger
-(`docs/plans/2026-08-10-pilot-part-two-ledger.md`, finding 1) recorded three collisions in
+([`docs/plans/2026-08-10-pilot-part-two-ledger.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-10-pilot-part-two-ledger.md), finding 1) recorded three collisions in
 fourteen cycles, each a different face of the same hole:
 
 - **#339 / #341** — two cycles dispatched into the window; duplicate PRs.

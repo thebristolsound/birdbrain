@@ -65,6 +65,8 @@ jobs:
           sparse-checkout: |
             .github/CODEOWNERS
             .github/scripts/merge
+            .github/scripts/review-fleet
+            .claude/skills/post-pr-body/scripts
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Judge the commit
@@ -75,6 +77,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           REVIEW_FLEET_ENABLED: ${{ vars.REVIEW_FLEET_ENABLED }}
+          REVIEW_FLEET_GENERATIONS: ${{ vars.REVIEW_FLEET_GENERATIONS }}
         run: node .github/scripts/merge/gate.mjs --status "$GITHUB_REPOSITORY" "$SHA" ${PR:+"$PR"}
 
   # The old head is another commit, so its verdict comes from a run in that commit's own group.

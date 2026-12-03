@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Launch smoke for the artifact electron-builder just wrote under dist/.
 //
-// The pre-ship gate (docs/plans/2026-08-15-pre-ship-validation-gate.md, section 3)
+// The pre-ship gate (docs/agents/pre-ship-validation.md, section 3)
 // opens with "install -> launch" on the CI-built installer, and until now that step
 // was human-run only. This script does that step by machine on the exact artifact:
 // on Windows it silent-installs the NSIS .exe and launches the installed program; on

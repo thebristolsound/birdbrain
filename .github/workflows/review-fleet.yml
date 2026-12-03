@@ -38,6 +38,14 @@ on:
         description: 'The PR to advance'
         type: string
         required: true
+      recover_verification:
+        description: 'Maintainer only: recover a cancelled or timed-out verification'
+        type: boolean
+        default: false
+      rereview_finder:
+        description: 'Maintainer only: new same-head generation after runtime prerequisites pass'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,6 +61,8 @@ env:
   MAINTAINER: thebristolsound
   MACHINE: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
   REVIEW_FLEET_ENABLED: ${{ vars.REVIEW_FLEET_ENABLED }}
+  REVIEW_FLEET_GENERATIONS: ${{ vars.REVIEW_FLEET_GENERATIONS }}
+  REVIEW_FLEET_SAME_HEAD_READY: ${{ vars.REVIEW_FLEET_SAME_HEAD_READY }}
   REVIEW_FLEET_DAILY_CAP: ${{ vars.REVIEW_FLEET_DAILY_CAP }}
   REVIEW_FLEET_CODEX_TIMEOUT_MINUTES: ${{ vars.REVIEW_FLEET_CODEX_TIMEOUT_MINUTES }}
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -83,6 +93,7 @@ jobs:
       action: ${{ steps.plan.outputs.action }}
       legs: ${{ steps.plan.outputs.legs }}
       sha: ${{ steps.plan.outputs.sha }}
+      generation: ${{ steps.plan.outputs.generation }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,6 +111,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           MACHINE: ${{ steps.identity.outputs.login }}
+          RECOVER_VERIFICATION: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_verification }}
+          REREVIEW_FINDER: ${{ github.event_name == 'workflow_dispatch' && inputs.rereview_finder }}
         run: node .github/scripts/review-fleet/fleet.mjs plan "$GITHUB_REPOSITORY" "$PR"
 
   legs:
@@ -145,6 +158,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           SHA: ${{ needs.plan.outputs.sha }}
+          REVIEW_GENERATION: ${{ needs.plan.outputs.generation }}
           PR_DIR: ${{ github.workspace }}/pr
           OUT: ${{ runner.temp }}/fleet/${{ matrix.leg }}
           REVIEW_FLEET_MODEL: ${{ vars.REVIEW_FLEET_MODEL }}
@@ -198,6 +212,7 @@ jobs:
           MACHINE: ${{ steps.identity.outputs.login }}
           SHA: ${{ needs.plan.outputs.sha }}
           ACTION: ${{ needs.plan.outputs.action }}
+          REVIEW_GENERATION: ${{ needs.plan.outputs.generation }}
           DIR: ${{ runner.temp }}/fleet
         run: |
           mkdir -p "$DIR"
@@ -225,6 +240,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.plan.outputs.sha }}
+          REVIEW_GENERATION: ${{ needs.plan.outputs.generation }}
         run: node .github/scripts/review-fleet/fleet.mjs relay-body "$GITHUB_REPOSITORY" "$PR" "$SHA" > "$RUNNER_TEMP/relay.md"
       - name: Ask Codex
         env:

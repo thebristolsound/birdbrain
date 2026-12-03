@@ -5,7 +5,7 @@
 **Audience:** Maintainer and implementers of the Case investigation engine first slice.
 
 This assessment records the measurements the
-[engine plan](../plans/2026-10-10-case-investigation-engine.md) sends here (E21). CI-E starts the
+[engine plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-case-investigation-engine.md) sends here (E21). CI-E starts the
 evaluation proper: its method, the key-backed fake's runs and the synthetic engine Case. CI-9
 merged first, so this file opens with the one measurement CI-9's done-when asks for: what the Case
 revision triggers cost.

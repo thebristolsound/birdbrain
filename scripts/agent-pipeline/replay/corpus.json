@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "safe-filename-619",
+      "issue": 619,
+      "start": "9cf73290aff06cbed0dc41102a211bbe3fb5b62e",
+      "knownGood": "6d995a94dc75d562c13ae7709e07828a472b42ce",
+      "source": "src/shared/safeFilename.ts",
+      "allowed": ["src/shared/safeFilename.ts"],
+      "checks": [
+        ["safeFilename", ["NUL.report", "capture"], "capture"],
+        ["safeFilename", ["CON.report", "file"], "file"],
+        ["safeFilename", ["Console.txt", "file"], "Console.txt"],
+        ["safeFilename", ["COM10", "file"], "COM10"],
+        ["safeFilename", [" report.CON ", "file"], "report.CON"]
+      ],
+      "contract": "Noticed reviewing PR #610 (merged as 7ce14a0) while it sat on the `1.0.1-beta.20` candidate. Out of scope for that PR, which fixed a real problem correctly — this is one uncovered edge in the new helper.\n\n## Problem\n\n`src/shared/safeFilename.ts` guards Windows reserved device names with:\n\n```ts\nconst RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i\n...\nif (!stem || RESERVED_NAMES.test(stem)) return fallback\n```\n\nAnchored to the whole stem, so it catches `CON` but not `CON.report`. Windows treats a reserved device name as reserved **when followed by an extension too** — Microsoft's file-naming guidance says to avoid \"these names followed immediately by an extension; for example, `NUL.txt`\".\n\nEvery call site appends its own extension:\n\n```\nsrc/main/ipcHandlers.ts:217   `${safeFilename(capture.title, 'capture')}.${ext}`\nsrc/main/ipcHandlers.ts:240   `${safeFilename(capture.title, 'capture')}.pdf`\nsrc/main/ipcHandlers.ts:263   `${safeFilename(capture.title, 'capture')}.png`\nsrc/main/ipcHandlers.ts:133   `${safeFilename(caseData.name, 'case')}.birdbrain`\n```\n\nSo a capture whose page title is `NUL.report` yields the default path `NUL.report.mhtml` — a device name followed by an extension, which is what the helper exists to prevent.\n\nThe input is page-controlled (`capture.title` comes from the captured page's `<title>`) rather than only operator-controlled, so it is not purely a self-inflicted case.\n\n## Severity\n\nLow. It needs a page title whose first dot-segment is one of eleven specific words, and the failure is a rejected save dialog rather than lost or corrupted evidence — the operator can retype the name. Filing it because Windows is the primary round-1 tester platform and this is the one Windows-specific edge the new helper does not cover, in a helper written specifically to cover them.\n\n## Fix\n\nTest the segment before the first dot rather than the whole stem:\n\n```ts\nif (!stem || RESERVED_NAMES.test(stem.split('.')[0])) return fallback\n```\n\n`tests/shared/safeFilename.test.ts` already asserts `safeFilename('CON', 'capture') === 'capture'` and `safeFilename('Console', 'capture') === 'Console'`; add `CON.report` to the first and keep `Console.txt` passing so the fix does not over-match.\n\n## Unverified secondary\n\n`stem.slice(0, maxLength)` slices UTF-16 code units, so a title with an astral character (emoji, some CJK extensions) straddling the 100-unit boundary leaves a lone surrogate in the stem. I have **not** confirmed whether Electron's save dialog or NTFS rejects that — NTFS is generally permissive about unpaired surrogates — so this is a note, not a claim. Worth deciding on while the file is open rather than filing blind.\n\n## Acceptance criteria\n\n- [ ] A reserved device name followed by an extension falls back\n- [ ] Names that merely start with a device name (`Console`, `COM10`, `AUXiliary`) are unaffected\n- [ ] Test covers both\n",
+      "scope": "Pure helper smoke. Repository integration, typecheck, build, and whole-task acceptance are not measured."
+    },
+    {
+      "id": "header-cache-1008",
+      "issue": 1008,
+      "start": "a6deceaf7dc51e539b07c0e6a63b13895f6b2e80",
+      "knownGood": "cd14db3107d3778e59649c63679f857c2b70e971",
+      "source": "extension/src/utils/headers.ts",
+      "allowed": ["extension/src/utils/headers.ts"],
+      "contract": "`getHeadersForCapture` (`extension/src/background.ts:332-336`) matches its cached entry with `cached.url === url`, exact string equality. The `webRequest` main-frame URLs it caches never carry a fragment.\n\nSo a capture of `https://example.com/page#section` never matches its cached entry, and the capture anchors no response headers into the manifest. The headers are simply absent, with no signal that they were dropped.\n\nPre-existing across all four call sites (`:707`, `:777`, `:1025`, `:1082`), not introduced by any recent change. Found during the round-3 reviewer pre-pass on PR #961 (Codex P2 at `b886a28b`), where it was out of scope for a review fix round.\n\nThis matters more than a normal cache miss. Response headers are named in `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` as part of why `extension/src/background.ts` sits at the blocking tier, so a silent drop removes evidence the assessment expects to be there.\n\n## Acceptance criteria\n\n1. The header lookup matches on the canonical URL, so a fragment-bearing capture finds its cached entry.\n2. Whatever normalisation is used matches the one the capture path already applies (`canonicalizeUrl`), rather than a second, separately-maintained rule.\n3. A test covers a fragment-bearing URL anchoring its headers.\n4. If a genuine miss remains possible, the capture records that headers were unavailable rather than silently omitting them.\n\n## Starting files\n\n- `extension/src/background.ts` (lines 332-336, plus call sites at 707, 777, 1025, 1082)\n- `extension/src/utils/headers.ts`\n- `src/shared/selectionKind.ts` (`canonicalizeUrl`)\n\n## Evidence-affecting\n\nYes, blocking tier. `extension/src/background.ts` is on the path list at :167, and response headers are part of the reason it is listed.\n\n\nMaintainer ruling, https://github.com/thebristolsound/birdbrain/issues/1008#issuecomment-6752509091:\n> <sub>**Written by claude-opus-5-5 via Claude Code on behalf of Matt.**</sub>\n\nDecision for this issue, taken on 2026-11-09. Matt asked in a Claude Code session that day for the open questions on these reopened issues to be decided.\n\nThe header match ignores the part of the address after the hash sign, using the app's existing address rule, so a capture of such an address keeps its response headers and status. Recording that headers were unavailable, the fourth acceptance criterion, needs a new optional field in the signed record and moves to its own issue.\n\n<details>\n<summary>Detail</summary>\n\n`extension/src/utils/headers.ts:53` compares `cached.url !== url` exactly. The fix compares `canonicalizeUrl` from `@shared/urlCanonicalize`, which also ignores trailing slashes and default ports; the Evidence impact section says so.\n</details>\n",
+      "scope": "Existing responseFactsForCapture API. Browser navigation and full repository preflight are not measured.",
+      "checks": [
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "https://example.invalid/docs",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "https://example.invalid/docs#section"
+          ],
+          {
+            "headers": {
+              "content-type": "text/html"
+            },
+            "httpStatus": 200
+          }
+        ],
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "HTTPS://EXAMPLE.INVALID:443/docs/",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "https://example.invalid/docs#section"
+          ],
+          {
+            "headers": {
+              "content-type": "text/html"
+            },
+            "httpStatus": 200
+          }
+        ],
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "https://example.invalid/docs",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "https://example.invalid/docs?different=true"
+          ],
+          {}
+        ],
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "https://example.invalid/docs",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "http://example.invalid/docs"
+          ],
+          {}
+        ],
+        [
+          "responseFactsForCapture",
+          [
+            {
+              "url": "https://example.invalid/docs",
+              "headers": {
+                "content-type": "text/html"
+              },
+              "status": 200
+            },
+            "https://other.invalid/docs"
+          ],
+          {}
+        ],
+        ["responseFactsForCapture", [null, "https://example.invalid/docs"], {}]
+      ]
+    },
+    {
+      "id": "capture-proof-2272",
+      "pr": 2272,
+      "start": "114182ff0b6483dfcf69795cbc527ab9334bafa8",
+      "knownGood": "6901358b77124bef04342b3ec2bd30cb1f59f413",
+      "source": ".claude/skills/run-birdbrain/capture-proof.mjs",
+      "allowed": [".claude/skills/run-birdbrain/capture-proof.mjs"],
+      "kind": "capture-proof-cli",
+      "contract": "Defect contract reconstructed from the summary of the merged agent task, https://github.com/thebristolsound/birdbrain/pull/2272. No issue was filed for this tooling work.\n\nThe capture proof tool compares what two builds of the app write for the same two Captures. Its take command deletes the folder its label names before it writes, and it joined the label to the output folder unchecked, so a label of two parent-folder steps deleted two levels above the output folder, which by default is the checkout. Every command now refuses a label that is not a plain name before it reads, writes or deletes anything. The compare command also described a transaction record without checking that it held any record, so two runs whose records were both empty compared as identical. It now refuses a transaction record in four cases, an empty record among them, and makes no other check of a record.\n\nAcceptance details recovered from the original change:\n- A plain label starts with an ASCII letter or digit and contains only ASCII letters, digits, dot, underscore and hyphen. Validate every command label before filesystem work.\n- Refuse transaction text that does not start with WARC/1.1 followed by CRLF, including empty text.\n- Refuse a record without a CRLF blank line separating its WARC headers from its block.\n- Refuse any line among those headers unless its name is WARC-[letters or hyphens], Content-Type or Content-Length, followed by a colon. This prevents an HTTP status/request line from being swallowed as a WARC header.\n- Refuse a record whose WARC-Type value is missing or empty.\n- Preserve comparisons for readable records. Do not add strict Content-Length, Record-ID, or required payload-field checks. Those are outside this defect.\n",
+      "scope": "Existing CLI: valid comparison, rejected path labels, and malformed transaction records. App capture and full repository preflight are not measured.",
+      "checks": [["CLI safety and record handling", [], [0, 1, 1, 1, 1, 1, 1, 1, true]]]
+    }
+  ]
+}

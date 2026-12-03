@@ -15,23 +15,31 @@
 //   gate <pr>               recompute and post the status
 //   sweep                   recompute every open PR's status; print the PRs owed paid work
 //
-// To review a head again, delete its state comment. The next plan claims the head as new and
-// counts it against the daily cap: the passes run again and a new relay goes out. The earlier
-// relay and Codex's rulings on it no longer count.
+// A missing state on a previously reviewed head fails closed. Same-head finder recovery needs
+// proven generation support; until then use a substantive commit or a maintainer override.
 //
 // Env: GH_TOKEN; MACHINE (the machine login); MAINTAINER; REVIEW_FLEET_ENABLED,
 // REVIEW_FLEET_DAILY_CAP, REVIEW_FLEET_CODEX_TIMEOUT_MINUTES (repository variables).
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FLEET_LABEL, STACKED_REVIEW, breakGlassAuthorized, lastLabeler } from '../merge/gate.mjs'
 import { validOutput } from './output.mjs'
+import { ledgerBody, newLedger, readLedger, reserveVerification } from './ledger.mjs'
+import { STATE_MARK, RELAY_MARK } from './markers.mjs'
+import {
+  liveIdentity,
+  identityFromInputs,
+  newGeneration,
+  sameIdentity,
+  generationUrl,
+  generationRulings
+} from './generation.mjs'
+export { STATE_MARK, RELAY_MARK } from './markers.mjs'
 
 export const CODEX = 'chatgpt-codex-connector[bot]'
 export const CONTEXT = 'review/fleet'
-export const STATE_MARK = 'review-fleet:state'
-export const RELAY_MARK = 'review-fleet:relay'
 export const BREAK_GLASS = 'break-glass'
 export const FINDER_LEGS = ['correctness', 'claims', 'contract', 'tests']
 export const VERIFY_LEG = 'verify-codex'
@@ -126,9 +134,35 @@ export function capUsed(comments, machine, since) {
   ).length
 }
 
+export function canClaimReview(state, statuses, machine) {
+  if (state) return false
+  if (
+    !machine ||
+    !Array.isArray(statuses) ||
+    statuses.some(
+      (status) =>
+        !status ||
+        typeof status.context !== 'string' ||
+        !status.creator?.login ||
+        !['pending', 'success', 'failure', 'error'].includes(status.state)
+    )
+  ) {
+    throw new Error('review allocation history is unreadable')
+  }
+  return statuses.every((status) => {
+    if (status.context !== CONTEXT || status.creator.login !== machine) return true
+    if (status.state === 'success' && status.description === BREAK_GLASS_DESCRIPTION) return true
+    return (
+      status.state === 'pending' &&
+      (status.description === 'owed a review' ||
+        /^held by the daily cap \(\d+ of \d+ heads in 24 hours\)$/.test(status.description ?? ''))
+    )
+  })
+}
+
 // The newest relay comment for this head from the maintainer's token, as {id, at}, or null.
-export function relayFor(comments, maintainer, sha) {
-  const mark = `<!-- ${RELAY_MARK} ${sha} -->`
+export function relayFor(comments, maintainer, sha, generation) {
+  const mark = `<!-- ${RELAY_MARK} ${sha}${generation ? ` ${generation}` : ''} -->`
   const hits = comments.filter((c) => c.user?.login === maintainer && (c.body ?? '').includes(mark))
   const last = hits[hits.length - 1]
   return last ? { id: last.id, at: last.created_at } : null
@@ -144,12 +178,13 @@ function firstLine(body) {
 }
 
 // Codex's inline findings on this head. The P badge is its severity; P0 and P1 block.
-export function codexFindings(reviewComments, sha) {
+export function codexFindings(reviewComments, sha, after = '') {
   return reviewComments
     .filter(
       (c) =>
         c.user?.login === CODEX &&
         !c.in_reply_to_id &&
+        (!after || (c.created_at ?? '') > after) &&
         (c.commit_id === sha || c.original_commit_id === sha)
     )
     .map((c) => ({
@@ -239,6 +274,29 @@ const listMap = (value) =>
   Object.values(value).every(stringList)
 
 const minutesSince = (at, now) => (Date.parse(now) - Date.parse(at)) / 60000
+
+function canRecoverVerification(state, asked, recovery) {
+  const previous = state.verify
+  const run = recovery?.run
+  return (
+    recovery?.requested === true &&
+    typeof recovery.maintainer === 'string' &&
+    recovery.maintainer.length > 0 &&
+    recovery.actor === recovery.maintainer &&
+    previous?.for === asked &&
+    Number.isInteger(previous.attempts) &&
+    previous.attempts > 0 &&
+    previous.attempts < MAX_VERIFY_ATTEMPTS &&
+    /^[1-9]\d*$/.test(previous.runId ?? '') &&
+    String(run?.id) === previous.runId &&
+    Number.isInteger(previous.runAttempt) &&
+    previous.runAttempt > 0 &&
+    run?.run_attempt === previous.runAttempt &&
+    run?.path === '.github/workflows/review-fleet.yml' &&
+    run?.status === 'completed' &&
+    ['cancelled', 'timed_out'].includes(run?.conclusion)
+  )
+}
 
 // What a review read: the pull request's base branch when the passes ran, and the commit their
 // review scope starts from, which is the merge base of the head with that branch. A base other
@@ -347,8 +405,7 @@ export function decide(f) {
 
   const claude = state.claude.findings ?? []
   const claudeBlocking = claude.filter((x) => x.severity === 'BLOCKING')
-  // A relay older than the claim asked about an earlier review of this head (the retry path in
-  // the header), and finding IDs restart with each review, so its rulings are not these.
+  // Historical relays can predate the retained claim. Reused finding IDs cannot identify it.
   const stale = f.relay && Date.parse(f.relay.at) < Date.parse(state.startedAt)
   const relay = stale ? null : f.relay
   if (!relay) {
@@ -379,7 +436,14 @@ export function decide(f) {
     const asked = f.codexFindings.map((x) => x.id).join(',')
     const checking = `Claude checking ${unverified.length} Codex finding(s)`
     const run = state.verify
-    if (state.verifyFailedFor === asked) {
+    if (f.recovery?.requested) {
+      if (canRecoverVerification(state, asked, f.recovery)) {
+        return out('pending', checking, 'verify')
+      }
+      reasons.push(
+        'verification recovery needs the maintainer, a terminated run and unused attempts'
+      )
+    } else if (state.verifyFailedFor === asked) {
       reasons.push('the Claude check of Codex did not finish')
     } else if (run?.for === asked) {
       // Started for these findings and no result recorded: wait, then fail. Never start it again.
@@ -430,9 +494,15 @@ export function relayBody(state, sha) {
   const lines = [
     '@codex review',
     '',
-    `<!-- ${RELAY_MARK} ${sha} -->`,
+    `<!-- ${RELAY_MARK} ${sha}${state.review ? ` ${state.review.generation}` : ''} -->`,
     `Review fleet request for \`${sha.slice(0, 12)}\` (ADR-0057). Review this pull request at that commit as you usually do, and be adversarial: look for what is wrong.`
   ]
+  if (state.review)
+    lines.push(
+      '',
+      `Review generation: ${state.review.generation}`,
+      'Include that exact generation line in every finding and ruling. Replies without it cannot rule on this generation.'
+    )
   if (blocking.length) {
     lines.push(
       '',
@@ -598,9 +668,16 @@ export function mergeFinders(state, outputs, scopes = {}) {
 
 // Mark the check of these Codex findings started. plan writes this before the paid pass runs,
 // so a pass that records no result is bounded by its start time and the attempt count.
-export function startVerify(state, ids, now) {
+export function startVerify(state, ids, now, identity = {}) {
   const attempts = (state.verify?.attempts ?? 0) + 1
-  return { ...state, verify: { for: ids.join(','), startedAt: now, attempts } }
+  const verify = { for: ids.join(','), startedAt: now, attempts }
+  if (/^[1-9]\d*$/.test(identity.runId ?? '') && Number.isInteger(identity.runAttempt)) {
+    verify.runId = identity.runId
+    verify.runAttempt = identity.runAttempt
+  }
+  const started = { ...state, verify }
+  delete started.verifyFailedFor
+  return started
 }
 
 export function mergeVerify(state, output, ids) {
@@ -652,6 +729,7 @@ function env() {
   return {
     machine: process.env.MACHINE || 'birdbrain-agent',
     maintainer: process.env.MAINTAINER || 'thebristolsound',
+    generations: process.env.REVIEW_FLEET_GENERATIONS === 'true',
     ...settings(process.env)
   }
 }
@@ -682,8 +760,30 @@ function gather(repo, n, e, pr, sha = pr.head.sha) {
   const comments = api(`repos/${repo}/issues/${n}/comments?per_page=100`)
   const reviews = api(`repos/${repo}/pulls/${n}/reviews?per_page=100`)
   const reviewComments = api(`repos/${repo}/pulls/${n}/comments?per_page=100`)
-  const relay = relayFor(comments, e.maintainer, sha)
   const found = readState(comments, e.machine, sha)
+  const relay = relayFor(comments, e.maintainer, sha, found?.state.review?.generation)
+  let currentReview = null,
+    identityError = null
+  if (e.generations || found?.state.review) {
+    try {
+      currentReview = liveIdentity(pr, repo, {
+        read: readOne,
+        list: api,
+        trusted: [e.maintainer, e.machine],
+        comments
+      })
+    } catch (error) {
+      identityError = error.message
+    }
+  }
+  const identity = { repo, pr: Number(n), head: sha }
+  let attemptLedger = null
+  let ledgerError = null
+  try {
+    attemptLedger = readLedger(comments, e.machine, identity)
+  } catch (error) {
+    ledgerError = error.message
+  }
   const scope = found?.state?.claude?.scope
   const base = pr.base?.ref
   const statuses = api(`repos/${repo}/commits/${sha}/statuses?per_page=100`)
@@ -696,15 +796,44 @@ function gather(repo, n, e, pr, sha = pr.head.sha) {
   )
   return {
     sha,
+    comments,
+    currentReview,
+    identityError,
     found,
     status: statuses.find((st) => st.context === CONTEXT && st.creator?.login === e.machine),
+    statuses,
+    identity,
+    attemptLedger,
+    ledgerError,
     relay,
     breakGlass,
-    codexDone: relay ? codexAnswered({ reviews, comments }, sha, relay.at) : false,
+    codexDone: relay
+      ? codexAnswered({ reviews, comments }, sha, relay.at) &&
+        (!found?.state.review ||
+          generationRulings(
+            codexTexts({ reviews, comments, reviewComments }, sha, relay.at),
+            found.state.review.generation
+          ).length > 0)
+      : false,
     rulings: relay
-      ? parseRulings(codexTexts({ reviews, comments, reviewComments }, sha, relay.at))
+      ? parseRulings(
+          found?.state.review
+            ? generationRulings(
+                codexTexts({ reviews, comments, reviewComments }, sha, relay.at),
+                found.state.review.generation
+              )
+            : codexTexts({ reviews, comments, reviewComments }, sha, relay.at)
+        )
       : {},
-    codexFindings: codexFindings(reviewComments, sha),
+    codexFindings: codexFindings(
+      found?.state.review
+        ? reviewComments.filter(
+            (comment) => generationRulings([comment.body], found.state.review.generation).length
+          )
+        : reviewComments,
+      sha,
+      found?.state.review ? (relay?.at ?? '9999') : ''
+    ),
     base,
     // Read only when it decides something: a narrow review of a head whose base is now main.
     covers:
@@ -715,14 +844,64 @@ function gather(repo, n, e, pr, sha = pr.head.sha) {
 }
 
 function judge(g, state, e) {
-  return decide({ ...g, state, now: new Date().toISOString(), codexTimeout: e.codexTimeout })
+  if (
+    !g.breakGlass &&
+    (g.identityError ||
+      (state && (e.generations || state.review) && !sameIdentity(state.review, g.currentReview)))
+  ) {
+    return {
+      status: 'failure',
+      owed: null,
+      reasons: ['review identity changed or is unreadable'],
+      description: 'review contract changed; a maintainer re-review or new commit is required'
+    }
+  }
+  const verdict = decide({
+    ...g,
+    state,
+    now: new Date().toISOString(),
+    codexTimeout: e.codexTimeout
+  })
+  if (
+    g.ledgerError ||
+    (state?.attemptLedgerId && g.attemptLedger?.id !== state.attemptLedgerId) ||
+    (state?.attemptLedgerId &&
+      (state.verify?.attempts ?? 0) !== g.attemptLedger?.ledger.starts.length) ||
+    (verdict.owed === 'verify' &&
+      (!g.attemptLedger || state?.attemptLedgerId !== g.attemptLedger.id))
+  ) {
+    return {
+      status: 'failure',
+      owed: null,
+      reasons: ['verification allocation is unknown'],
+      description: 'verification journal unavailable; use a new commit or maintainer override'
+    }
+  }
+  if (verdict.owed === 'review' && g.attemptLedger) {
+    return {
+      status: 'failure',
+      owed: null,
+      reasons: ['a head journal already exists'],
+      description: 'review allocation already exists at this head'
+    }
+  }
+  if (verdict.owed === 'review' && !canClaimReview(state, g.statuses, e.machine)) {
+    return {
+      status: 'failure',
+      owed: null,
+      reasons: ['same-head finder generation is unavailable'],
+      description:
+        'review history exists at this head; use a substantive commit or maintainer override'
+    }
+  }
+  return verdict
 }
 
-function postStatus(repo, sha, verdict) {
+function postStatus(repo, sha, verdict, target = process.env.RUN_URL) {
   const args = ['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`]
   args.push('-f', `state=${verdict.status}`, '-f', `context=${CONTEXT}`)
   args.push('-f', `description=${verdict.description}`)
-  if (process.env.RUN_URL) args.push('-f', `target_url=${process.env.RUN_URL}`)
+  if (target) args.push('-f', `target_url=${target}`)
   gh(args)
 }
 
@@ -750,7 +929,7 @@ function rerunRedGates(repo, sha) {
 
 function writeComment(repo, n, id, body) {
   const path = id ? `repos/${repo}/issues/comments/${id}` : `repos/${repo}/issues/${n}/comments`
-  gh(['api', '-X', id ? 'PATCH' : 'POST', path, '-F', 'body=@-'], body)
+  return JSON.parse(gh(['api', '-X', id ? 'PATCH' : 'POST', path, '-F', 'body=@-'], body))
 }
 
 // Post the verdict and, when the head has a state comment, bring it up to date.
@@ -770,8 +949,13 @@ function publish(repo, n, g, state, verdict) {
     })
     throw error
   }
-  const same = g.status?.state === verdict.status && g.status?.description === verdict.description
-  if (!same) postStatus(repo, g.sha, verdict)
+  const target =
+    state?.review && g.found ? generationUrl(state.review, g.found.id) : process.env.RUN_URL
+  const same =
+    g.status?.state === verdict.status &&
+    g.status?.description === verdict.description &&
+    (!state?.review || g.status?.target_url === target)
+  if (!same) postStatus(repo, g.sha, verdict, target)
   if (!same && verdict.status === 'success') rerunRedGates(repo, g.sha)
 }
 
@@ -797,7 +981,49 @@ function plan(repo, n) {
   if (!ok.ok) return none(ok.why)
   const g = gather(repo, n, e, pr)
   const state = g.found?.state ?? null
-  const verdict = judge(g, state, e)
+  if (process.env.RECOVER_VERIFICATION === 'true') {
+    const actor = process.env.GITHUB_TRIGGERING_ACTOR
+    if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || actor !== e.maintainer) {
+      throw new Error('only a maintainer workflow_dispatch may recover verification')
+    }
+    if (!state?.verify) throw new Error('verification recovery has no recorded attempt')
+    const runId = state?.verify?.runId
+    g.recovery = {
+      requested: true,
+      actor,
+      maintainer: e.maintainer,
+      run: /^[1-9]\d*$/.test(runId ?? '') ? readOne(`repos/${repo}/actions/runs/${runId}`) : null
+    }
+  }
+  let verdict = judge(g, state, e)
+  if (process.env.REREVIEW_FINDER === 'true') {
+    if (
+      !e.generations ||
+      process.env.REVIEW_FLEET_SAME_HEAD_READY !== 'true' ||
+      process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
+      process.env.GITHUB_TRIGGERING_ACTOR !== e.maintainer
+    )
+      throw new Error('same-head review prerequisites and a maintainer dispatch are required')
+    if (
+      !state?.review ||
+      !g.currentReview ||
+      g.identityError ||
+      g.ledgerError ||
+      state.attemptLedgerId !== g.attemptLedger?.id ||
+      (state.verify?.attempts ?? 0) !== g.attemptLedger?.ledger.starts.length ||
+      g.attemptLedger.ledger.starts.length >= MAX_VERIFY_ATTEMPTS ||
+      g.comments.some(
+        (comment) =>
+          readState([comment], e.machine, g.sha)?.state.review?.runId === process.env.GITHUB_RUN_ID
+      )
+    )
+      throw new Error('same-head allocation is unknown, exhausted or already claimed')
+    verdict = {
+      status: 'pending',
+      description: 'maintainer requested a new generation',
+      owed: 'review'
+    }
+  }
   console.log(
     `review-fleet: #${n} at ${g.sha.slice(0, 12)}: ${verdict.status} (${verdict.description})`
   )
@@ -811,21 +1037,95 @@ function plan(repo, n) {
       return none(why)
     }
     // The state comment claims the head before any paid step, and is what the cap counts.
-    const claimed = { v: 1, sha: g.sha, startedAt: new Date().toISOString() }
+    let saved = g.attemptLedger
+    if (!saved) {
+      const ledger = newLedger(g.identity)
+      const posted = writeComment(repo, n, null, ledgerBody(ledger))
+      saved = readLedger(
+        [readOne(`repos/${repo}/issues/comments/${posted.id}`)],
+        e.machine,
+        g.identity
+      )
+      if (!saved || JSON.stringify(saved.ledger) !== JSON.stringify(ledger))
+        throw new Error('head verification journal could not be read back')
+    }
+    const claimed = {
+      v: 1,
+      sha: g.sha,
+      startedAt: new Date().toISOString(),
+      attemptLedgerId: saved.id
+    }
+    if (e.generations) {
+      claimed.review = newGeneration(g.currentReview, {
+        runId: process.env.GITHUB_RUN_ID,
+        runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+        runUrl: process.env.RUN_URL
+      })
+      if (saved.ledger.starts.length) claimed.verify = { attempts: saved.ledger.starts.length }
+    }
     const running = { status: 'pending', description: 'Claude passes running' }
-    writeComment(repo, n, null, renderState(claimed, running))
-    postStatus(repo, g.sha, running)
-    return output({ action: 'review', legs: JSON.stringify(FINDER_LEGS), sha: g.sha })
+    const claim = writeComment(repo, n, null, renderState(claimed, running))
+    if (claimed.review) {
+      const readBack = readState(
+        [readOne(`repos/${repo}/issues/comments/${claim.id}`)],
+        e.machine,
+        g.sha
+      )
+      if (JSON.stringify(readBack?.state) !== JSON.stringify(claimed))
+        throw new Error('finder claim could not be read back')
+    }
+    postStatus(
+      repo,
+      g.sha,
+      running,
+      claimed.review ? generationUrl(claimed.review, claim.id) : process.env.RUN_URL
+    )
+    return output({
+      action: 'review',
+      legs: JSON.stringify(FINDER_LEGS),
+      sha: g.sha,
+      generation: claimed.review?.generation ?? ''
+    })
   }
   if (verdict.owed === 'verify') {
     // Like the claim: the start is on the record before any paid step.
     const ids = g.codexFindings.map((x) => x.id)
-    const started = startVerify(state, ids, new Date().toISOString())
+    const reservation = reserveVerification({
+      found: g.attemptLedger,
+      identity: g.identity,
+      generation: state.review?.generation ?? String(g.found.id),
+      findings: ids,
+      runId: process.env.GITHUB_RUN_ID,
+      runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+      now: new Date().toISOString(),
+      write: (id, body) => writeComment(repo, n, id, body),
+      read: () =>
+        readLedger(api(`repos/${repo}/issues/${n}/comments?per_page=100`), e.machine, g.identity)
+    })
+    const started = startVerify(state, ids, new Date().toISOString(), {
+      runId: process.env.GITHUB_RUN_ID,
+      runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT)
+    })
+    started.verify.attempts = reservation.ledger.starts.length
+    started.attemptLedgerId = g.attemptLedger.id
+    g.attemptLedger = { ...g.attemptLedger, ledger: reservation.ledger }
+    // The recovery request authorized the previous attempt only, never this new run.
+    delete g.recovery
     publish(repo, n, g, started, judge(g, started, e))
-    return output({ action: 'verify', legs: JSON.stringify([VERIFY_LEG]), sha: g.sha })
+    return output({
+      action: 'verify',
+      legs: JSON.stringify([VERIFY_LEG]),
+      sha: g.sha,
+      generation: state.review?.generation ?? ''
+    })
   }
   publish(repo, n, g, state, verdict)
-  output({ action: verdict.owed ?? 'none', legs: '[]', sha: g.sha })
+  output({
+    action: verdict.owed ?? 'none',
+    legs: '[]',
+    sha: g.sha,
+    generation: state?.review?.generation ?? ''
+  })
 }
 
 // kind is the plan's action: `review` records the finder passes, `verify` the check of Codex.
@@ -835,13 +1135,44 @@ function record(repo, n, sha, dir, kind) {
   const g = gather(repo, n, e, pr, sha)
   if (!g.found) throw new Error(`no state comment for ${sha}; the plan job claims the head first`)
   let state = g.found.state
+  if (
+    state.review &&
+    (process.env.REVIEW_GENERATION !== state.review.generation ||
+      !sameIdentity(state.review, g.currentReview))
+  )
+    throw new Error('result belongs to an obsolete review generation')
   if (kind === 'verify') {
+    if (
+      state.review &&
+      JSON.stringify(readLeg(dir, VERIFY_LEG, 'generation.json')) !== JSON.stringify(state.review)
+    )
+      throw new Error('verification result has no matching generation receipt')
+    if (state.attemptLedgerId) {
+      const latest = g.attemptLedger?.ledger.starts.at(-1)
+      if (
+        g.attemptLedger?.id !== state.attemptLedgerId ||
+        latest?.runId !== process.env.GITHUB_RUN_ID ||
+        latest?.runAttempt !== Number(process.env.GITHUB_RUN_ATTEMPT)
+      ) {
+        throw new Error('verification result belongs to an obsolete or unknown allocation')
+      }
+    }
     state = mergeVerify(
       state,
       readLeg(dir, VERIFY_LEG),
       g.codexFindings.map((x) => x.id)
     )
   } else if (kind === 'review') {
+    if (
+      state.review &&
+      (state.review.runId !== process.env.GITHUB_RUN_ID ||
+        state.review.runAttempt !== Number(process.env.GITHUB_RUN_ATTEMPT) ||
+        FINDER_LEGS.some(
+          (leg) =>
+            JSON.stringify(readLeg(dir, leg, 'generation.json')) !== JSON.stringify(state.review)
+        ))
+    )
+      throw new Error('finder result has no matching generation receipt')
     const each = (name) => Object.fromEntries(FINDER_LEGS.map((l) => [l, readLeg(dir, l, name)]))
     state = mergeFinders(state, each('findings.json'), each('scope.json'))
   } else {
@@ -884,6 +1215,36 @@ function sweep(repo) {
 function main([cmd, repo, ...rest]) {
   const [n, sha, dir, kind] = rest
   switch (cmd) {
+    case 'generation-input': {
+      const e = env()
+      const [pr] = api(`repos/${repo}/pulls/${n}`)
+      const g = gather(repo, n, e, pr)
+      const review = g.found?.state.review
+      if (
+        !review ||
+        review.generation !== process.env.REVIEW_GENERATION ||
+        sha !== pr.head.sha ||
+        !sameIdentity(review, g.currentReview)
+      )
+        throw new Error('paid inputs belong to an obsolete generation')
+      const local = JSON.parse(readFileSync(join(dir, 'pr.json'), 'utf8'))
+      const sources = JSON.parse(readFileSync(join(dir, 'sources.json'), 'utf8'))
+      const prepared = identityFromInputs(
+        { ...pr, title: local.title, body: local.body, base: { ...pr.base, sha: review.base.sha } },
+        repo,
+        sources,
+        {
+          trusted: [e.maintainer, e.machine],
+          comments: g.comments,
+          commits: local.commits.map((commit) => commit.oid)
+        }
+      )
+      if (!sameIdentity(review, prepared)) throw new Error('prepared review inputs changed')
+      const scope = JSON.parse(readFileSync(join(dir, 'scope.json'), 'utf8'))
+      if (scope.base !== review.base.ref || scope.from !== review.base.sha)
+        throw new Error('prepared review scope changed')
+      return writeFileSync(join(dir, 'generation.json'), JSON.stringify(review))
+    }
     case 'plan':
       return plan(repo, n)
     case 'record':
@@ -896,10 +1257,24 @@ function main([cmd, repo, ...rest]) {
       const comments = api(`repos/${repo}/issues/${n}/comments?per_page=100`)
       const found = readState(comments, env().machine, sha)
       if (!found) throw new Error(`no state comment for ${sha}`)
+      if (found.state.review && found.state.review.generation !== process.env.REVIEW_GENERATION)
+        throw new Error('obsolete relay generation')
       return process.stdout.write(relayBody(found.state, sha))
     }
     case 'codex-findings': {
-      const all = codexFindings(api(`repos/${repo}/pulls/${n}/comments?per_page=100`), sha)
+      if (!process.env.REVIEW_GENERATION) {
+        const all = codexFindings(api(`repos/${repo}/pulls/${n}/comments?per_page=100`), sha)
+        return process.stdout.write(JSON.stringify(all, null, 2))
+      }
+      const e = env()
+      const [pr] = api(`repos/${repo}/pulls/${n}`)
+      const g = gather(repo, n, e, pr, sha)
+      if (
+        g.found?.state.review &&
+        g.found.state.review.generation !== process.env.REVIEW_GENERATION
+      )
+        throw new Error('obsolete verification generation')
+      const all = g.codexFindings
       return process.stdout.write(JSON.stringify(all, null, 2))
     }
     default:

@@ -60,6 +60,22 @@ labels="$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1]
 say "PR #$n  $title"
 say "head $head_ref @ ${head_sha:0:12}  draft=$draft  labels: ${labels:-none}"
 
+# Fleet PRs cannot wait in auto-merge with a source snapshot that may change meanwhile.
+fleet=0
+case " $labels " in
+  *" review:fleet "*)
+    fleet=1
+    [ "$cli" = gh ] || fail "fleet review requires a fresh maintainer merge, never the dispatcher"
+    owner="$(awk '$1=="*" {sub(/^@/,"",$2); print $2; exit}' "$root/.github/CODEOWNERS")"
+    [ -n "$owner" ] || fail "CODEOWNERS names no maintainer"
+    [ "$(gh api user --jq .login)" = "$owner" ] || fail "only $owner may merge a fleet PR"
+    node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!Object.hasOwn(j,"auto_merge"))process.exit(1)' \
+      "$work/pr.json" || fail "cannot read the auto-merge state"
+    if [ "$dry" -eq 0 ] && [ "$(field auto_merge)" != "" ]; then
+      gh pr merge "$n" --repo "$base_repo" --disable-auto || fail "cannot disable auto-merge"
+    fi ;;
+esac
+
 # The newest verdict merge-gate posted at head; its "Judging" placeholder is not one.
 gate_status_id() {
   "$cli" api "repos/{owner}/{repo}/commits/$head_sha/statuses?per_page=100" \
@@ -193,9 +209,22 @@ if [ "$dry" -eq 1 ]; then say "dry run: stopping before 'pr ready' and 'pr merge
 #    gh would also try to switch the local branch, which fails inside a worktree; the repository's
 #    delete_branch_on_merge removes the remote branch and step 8 handles the local one.
 if [ "$draft" = "true" ]; then "$cli" pr ready "$n" || fail "could not mark ready"; fi
-# shellcheck disable=SC2086
-"$cli" pr merge "$n" --squash $admin --match-head-commit "$head_sha" --subject "$(cat "$work/subject.txt")" --body-file "$work/body.txt" \
-  || fail "merge command failed; read the PR before retrying"
+if [ "$fleet" -eq 1 ]; then
+  # Read live contracts after all other checks. REST merges now or refuses; it never queues.
+  node "$root/.github/scripts/merge/gate.mjs" "$base_repo" "$n" \
+    || fail "the fresh fleet merge gate refused; no merge was queued"
+  gh api "repos/$base_repo/pulls/$n" > "$work/current.json" || fail "cannot re-read the PR"
+  node "$root/.github/scripts/merge/identity.mjs" "$work/pr.json" "$work/current.json" || fail "PR identity changed or auto-merge is armed"
+  gh api -X PUT "repos/$base_repo/pulls/$n/merge" -f "sha=$head_sha" -f merge_method=squash \
+    -f "commit_title=$(cat "$work/subject.txt")" -F "commit_message=@$work/body.txt" > "$work/merged.json" \
+    || fail "GitHub refused the immediate merge; no merge was queued"
+  node -e 'if(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).merged!==true)process.exit(1)' \
+    "$work/merged.json" || fail "GitHub did not merge the PR; no merge was queued"
+else
+  # shellcheck disable=SC2086
+  "$cli" pr merge "$n" --squash $admin --match-head-commit "$head_sha" --subject "$(cat "$work/subject.txt")" --body-file "$work/body.txt" \
+    || fail "merge command failed; read the PR before retrying"
+fi
 
 # 7. Read back what landed rather than asserting it.
 "$cli" api "repos/{owner}/{repo}/pulls/$n" > "$work/after.json"

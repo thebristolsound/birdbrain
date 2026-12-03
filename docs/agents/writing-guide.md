@@ -83,7 +83,7 @@ Placement and naming come from [`docs/README.md`](../README.md). What each type 
 
 **Spec** (`docs/specs/YYYY-MM-DD-<slug>-design.md`) — the problem, the constraints, the approach chosen, the alternatives rejected and why, and any open questions. Written at design time and treated as immutable once approved. If the design later changes, write a new spec and move the old one to `docs/archive/`; do not quietly edit history.
 
-**Plan** (`docs/plans/YYYY-MM-DD-<slug>.md`) — an ordered, checkable task list with enough context to resume cold. Living document; staleness is expected and fine.
+**Plan** (outside the worktree) is an ordered, checkable task list with enough context to resume. Record the next unfinished step in the relevant issue or PR.
 
 **ADR** (`docs/adr/NNNN-<slug>.md`) — context, decision, consequences. One decision per record. Consequences include the bad ones. Superseding an ADR means adding a new one that names the old, not rewriting it.
 

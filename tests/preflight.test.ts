@@ -476,6 +476,20 @@ process.exit(failed ? 1 : 0)
     expect(block).toContain('`vale-prose --base` - pass (exit 0) - 0 changed Markdown files')
   })
 
+  it('fails preflight when the repository under test contains a working plan', () => {
+    prepare()
+    mkdirSync(join(repo, 'docs', 'plans'), { recursive: true })
+    writeFileSync(join(repo, 'docs', 'plans', 'draft.md'), '# Draft\n')
+    git('add', 'docs/plans/draft.md')
+    git('commit', '-qm', 'track working plan')
+
+    const result = run()
+    expect(result.status, result.stderr).toBe(1)
+    expect(result.stderr).toContain('docs/plans/draft.md')
+    const block = readFileSync(join(repo, DEFAULT_OUT), 'utf8')
+    expect(block).toContain('`bash scripts/check-working-plans.sh` - fail (exit 1)')
+  })
+
   it('refuses to stamp a result if HEAD changes during coverage', () => {
     prepare()
     mkdirSync(join(repo, '.preflight'))

@@ -16,18 +16,18 @@ Sources, with the short names this brief cites them by:
 
 - **Spec**: [Capture engine, stage 2: launched Chromium browsers](2026-10-10-capture-engine-launched-browser-design.md),
   merged in #1804.
-- **Plan**: the [Case investigation engine plan](../plans/2026-10-10-case-investigation-engine.md),
+- **Plan**: the [Case investigation engine plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-case-investigation-engine.md),
   merged in #1805.
 - **Engine spec**: the [Case investigation engine](2026-10-02-case-investigation-engine-design.md).
-- **Retrieval plan**: the [Case retrieval first slice](../plans/2026-10-09-case-retrieval-first-slice.md).
+- **Retrieval plan**: the [Case retrieval first slice](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md).
 - **Roadmap**: the
-  [agent briefs for three programmes](../plans/2026-10-10-three-programme-agent-briefs.md).
+  [agent briefs for three programmes](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-three-programme-agent-briefs.md).
 - **View brief**: the [Case investigation view UI design brief](2026-10-03-case-investigation-view-ui-brief.md),
   whose shape this brief follows.
 - **Assessment**: the
   [Case investigation view feasibility assessment](2026-10-04-case-investigation-view-feasibility-assessment.md).
 - **Mock**: the accepted investigation view bundle,
-  [`docs/design-handoff/2026-10-06-case-investigation-view/`](../design-handoff/2026-10-06-case-investigation-view/README.md),
+  [`docs/design-handoff/2026-10-06-case-investigation-view/`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-10-06-case-investigation-view/README.md),
   cited by the lines of its `README.md`.
 
 A citation such as "Spec :255-258" names lines in that document at `origin/main` `2598173f`. This
@@ -510,7 +510,7 @@ A mock in the "Birdbrain UI" design project covering the six surfaces and 22 sta
 unlabelled parts first, then the parts that wait for #600, then the port fallback, drawn only if it
 is built. Deliver it as the investigation view brief asked (View brief "Deliverable", :561-569): a
 dated bundle under `docs/design-handoff/` with an `ENGINEERING_REVIEW.md`, following
-[the Shared Case members bundle's review file](../design-handoff/2026-09-19-shared-case-members/ENGINEERING_REVIEW.md).
+[the Shared Case members bundle's review file](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-09-19-shared-case-members/ENGINEERING_REVIEW.md).
 
 Engineering answers with a feasibility pass: a verdict, a size, and the constraint behind each
 numbered surface and state. The pass on the Capture Session panel and the browser cues comes before

@@ -1,7 +1,7 @@
 # What a duplicated Capture is
 
 Written 2026-08-25 while implementing #827 (capability ticket under rulings R5, R13 and R14 of
-`docs/plans/2026-08-24-wave3-phase2-intake-rulings.md`). The mock offers Duplicate on a capture,
+[`docs/plans/2026-08-24-wave3-phase2-intake-rulings.md`](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-08-24-wave3-phase2-intake-rulings.md)). The mock offers Duplicate on a capture,
 and the app had no duplication route for any entity. Copying a string to the clipboard needs no
 definition; copying a Capture does, because a Capture is an evidence object.
 

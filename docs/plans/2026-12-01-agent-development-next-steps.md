@@ -417,6 +417,15 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   exported controller, validates units, and enables the two approved weekly timers. Six unit
   tests passed for schedules, direct commands and path injection. Installation is still owed
   after final preflight. Existing failed allocations will remain held.
+- The single authorized diagnostic planning attempt identified `custom_tool_call` as the
+  rejected item type. The gateway did not forward it. The allocation has two model-start
+  records, remains held, and cannot run a third diagnostic attempt. No ranked proposals were
+  accepted. Its fresh input snapshot and bounded transport audit are preserved locally.
+- Final verification found two new circular imports. Operational-record parsing and closed
+  issue references now live in separate leaf modules; no cycle exception was added. The
+  superseded preflight and its owned test descendants were stopped before rerunning checks.
+  Next command: `BIRDBRAIN_PIPELINE_PROBES=1 mise exec -- pnpm preflight` at the next clean head,
+  then install the committed weekly controllers against `/home/matt/Projects/birdbrain`.
 
 - Shipped locally: maintainer-only recovery for an Actions verification attempt conclusively
   cancelled or timed out, retaining the three-start counter and recording run identity. New

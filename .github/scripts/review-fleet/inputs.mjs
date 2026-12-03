@@ -4,10 +4,10 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { closedIssues } from '../merge/gate.mjs'
+import { closedIssues } from '../merge/references.mjs'
 import { RELAY_MARK, STATE_MARK } from './markers.mjs'
 import { isLedgerRecord } from './ledger.mjs'
-import { operationalRecord, uploadRecord } from './generation.mjs'
+import { operationalRecord, uploadRecord } from './records.mjs'
 
 // Going over a limit stops the pass before the paid call, with the limit in the message.
 // Nothing is dropped to fit. A source is one issue, pull request, comment or review.

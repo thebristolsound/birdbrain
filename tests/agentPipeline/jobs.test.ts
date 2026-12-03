@@ -164,5 +164,32 @@ describe.skipIf(process.env.BIRDBRAIN_PIPELINE_PROBES !== '1')(
       )
       expect(existsSync(join(directory, 'run.lock'))).toBe(true)
     })
+    it('permits only one explicitly selected diagnostic attempt and preserves both model claims', async () => {
+      const state = temp(),
+        directory = join(state, 'planning')
+      const run = startRun(directory, weekAllocation())
+      const failure = {
+        status: 'failed',
+        report: null,
+        reason: 'model returned an unapproved output item'
+      }
+      writeFileSync(join(directory, `${run.id}.failure.json`), JSON.stringify(failure))
+      writeFileSync(join(directory, `${run.id}.model-start.json`), JSON.stringify({ id: run.id }))
+      let calls = 0
+      const dependencies = {
+        resumeId: run.id,
+        diagnosticRetry: true,
+        ensureProbe: async () => {},
+        read: read(() => false),
+        model: async () => {
+          calls++
+          throw Error(failure.reason)
+        }
+      }
+      await expect(planJob(process.cwd(), state, dependencies)).rejects.toThrow('unapproved output')
+      expect(existsSync(join(directory, `${run.id}.model-start-2.json`))).toBe(true)
+      await expect(planJob(process.cwd(), state, dependencies)).rejects.toThrow('no model claim')
+      expect(calls).toBe(1)
+    })
   }
 )

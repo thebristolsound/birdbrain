@@ -3,10 +3,13 @@ import { createServer } from 'node:http'
 import { Buffer } from 'node:buffer'
 
 const MAX_BYTES = 16 * 1024 * 1024
+class BoundaryError extends Error {}
+const identifier = (value) =>
+  typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value) ? value : 'invalid'
 export function modelRequest(text, tools, model) {
   const body = JSON.parse(text)
   if (body.model !== model || !Array.isArray(body.input))
-    throw new Error('unexpected model request')
+    throw new BoundaryError('unexpected model request')
   body.tools = tools.map(({ name, description, inputSchema }) => ({
     type: 'function',
     name,
@@ -23,13 +26,15 @@ export function checkedResponse(text, names) {
   const allowed = new Set(names)
   const item = (value) => {
     if (!value || !['message', 'reasoning', 'function_call'].includes(value.type)) {
-      throw new Error('model returned an unapproved output item')
+      throw new BoundaryError(
+        `model returned an unapproved output item: ${identifier(value?.type)}`
+      )
     }
     if (value.type === 'function_call' && !allowed.has(value.name)) {
-      throw new Error('model returned an unapproved tool call')
+      throw new BoundaryError(`model returned an unapproved tool call: ${identifier(value.name)}`)
     }
     if (value.namespace && value.namespace !== 'functions')
-      throw new Error('unapproved tool namespace')
+      throw new BoundaryError('unapproved tool namespace')
   }
   let completed = false
   for (const block of text.split(/\r?\n\r?\n/)) {
@@ -40,14 +45,14 @@ export function checkedResponse(text, names) {
       .join('\n')
     if (!data || data === '[DONE]') continue
     const event = JSON.parse(data)
-    if (event.name && !allowed.has(event.name)) throw new Error('unapproved tool event')
+    if (event.name && !allowed.has(event.name)) throw new BoundaryError('unapproved tool event')
     if (event.item) item(event.item)
     if (event.response?.output) event.response.output.forEach(item)
     if (event.type === 'response.completed') completed = true
     if (event.type === 'error' || event.type === 'response.failed')
       throw new Error('model response failed')
   }
-  if (!completed) throw new Error('incomplete model response')
+  if (!completed) throw new BoundaryError('incomplete model response')
   return text
 }
 
@@ -65,16 +70,21 @@ async function bounded(stream) {
 
 export async function modelGateway({ tools, model, transport = fetch, dryRun = false }) {
   const shutdown = new globalThis.AbortController()
-  const audit = { requests: 0, toolNames: tools.map(({ name }) => name), rejected: 0 }
+  const audit = {
+    requests: 0,
+    toolNames: tools.map(({ name }) => name),
+    rejected: 0,
+    boundaryFailures: []
+  }
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/responses')
-        throw new Error('unapproved model endpoint')
+        throw new BoundaryError('unapproved model endpoint')
       if (req.headers['content-encoding'])
-        throw new Error('compressed model requests are unsupported')
+        throw new BoundaryError('compressed model requests are unsupported')
       const body = modelRequest(await bounded(req), tools, model)
       audit.requests++
-      if (dryRun) throw new Error('dry-run request captured; no upstream model call')
+      if (dryRun) throw new BoundaryError('dry-run request captured; no upstream model call')
       // Redirects cannot carry an authentication header to another host.
       const headers = { ...req.headers, host: 'chatgpt.com', 'content-type': 'application/json' }
       delete headers['content-length']
@@ -96,7 +106,11 @@ export async function modelGateway({ tools, model, transport = fetch, dryRun = f
       res.end(response)
     } catch (error) {
       audit.rejected++
-      res.writeHead(502, { 'content-type': 'application/json' })
+      if (error instanceof BoundaryError && audit.boundaryFailures.length < 20)
+        audit.boundaryFailures.push(error.message)
+      res.writeHead(error instanceof BoundaryError ? 400 : 502, {
+        'content-type': 'application/json'
+      })
       res.end(JSON.stringify({ error: { message: error.message } }))
     }
   })

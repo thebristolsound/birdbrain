@@ -49,3 +49,8 @@ of its allocation and records oracle checks, scope, duration, available usage an
 Missing usage stays unknown; fix rounds are not applicable. A failed case is a measured outcome,
 not authorization to repair and rerun it. Schedules need the boundary probes and two pipeline
 baselines before activation. The controller's CLI returns only a trusted summary and report path.
+
+The installer in `scripts/agent-pipeline/install.mjs` requires a green full preflight at its
+exact head and exports a committed controller release outside temporary worktrees. Its weekly
+Tuesday 09:00 America/Los_Angeles timer calls the controller directly. A held case prevents
+future model starts, including after a controller upgrade. Release inspection belongs to Matt.

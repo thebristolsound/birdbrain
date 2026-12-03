@@ -402,6 +402,21 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   label and merge-gate job. Compared with pre-merge `602c8191f`, no branch commit was dropped;
   the pipeline controller and its skills were unchanged. Both fleet ADR amendments survive.
   This handoff stays in its user-requested tracked path despite main's plan-directory removal.
+- The authorized collection resume reached the model, which returned an output item outside
+  the gateway's allowlist. The gateway rejected it before client routing; planning remains
+  held without proposals. Its type was not captured, so no cause is claimed. The controller now
+  retains bounded item/tool identifiers and returns a permanent error for policy failures,
+  preventing transport retries of those responses. The original fetch error was recovered
+  into a separate provenance-labelled record after the latest failure file was overwritten;
+  future resume records retain their prior failure. Ten focused allocation and boundary tests
+  passed. Matt authorized one additional diagnostic model attempt on 2026-12-02. This is a
+  one-off exception for the held planning allocation, with its original record retained, a
+  separate second model claim and no third attempt. It has not started at this checkpoint.
+- Shipped locally: the direct systemd installer exports a committed controller release,
+  requires a green full preflight at that exact revision and two measured baselines, probes the
+  exported controller, validates units, and enables the two approved weekly timers. Six unit
+  tests passed for schedules, direct commands and path injection. Installation is still owed
+  after final preflight. Existing failed allocations will remain held.
 
 - Shipped locally: maintainer-only recovery for an Actions verification attempt conclusively
   cancelled or timed out, retaining the three-start counter and recording run identity. New

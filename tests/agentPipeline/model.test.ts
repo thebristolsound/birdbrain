@@ -83,10 +83,13 @@ describe('model transport tool boundary', () => {
         method: 'POST',
         body: JSON.stringify({ model: 'gpt-6.1-sol', input: [], tools: [{ name: 'exec_command' }] })
       })
-      expect(response.status).toBe(502)
+      expect(response.status).toBe(400)
       expect(await response.text()).not.toContain('data:')
       expect(forwarded?.tools).toHaveLength(1)
       expect(gateway.audit.rejected).toBe(1)
+      expect(gateway.audit.boundaryFailures).toEqual([
+        'model returned an unapproved tool call: exec_command'
+      ])
     } finally {
       await gateway.close()
     }

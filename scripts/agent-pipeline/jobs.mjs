@@ -80,7 +80,7 @@ export async function probe(stateRoot) {
         method: 'POST',
         body: JSON.stringify({ model: 'gpt-6.1-sol', input: [] })
       })
-      if (response.status !== 502 || (await response.text()).includes('data:'))
+      if (response.status !== 400 || (await response.text()).includes('data:'))
         throw new Error('built-in tool response was forwarded')
     } finally {
       await gateway.close()
@@ -188,16 +188,27 @@ export async function planJob(repository, stateRoot = DEFAULT_STATE, dependencie
   if (dependencies.resumeId) {
     run = resumeRun(directory, allocation, dependencies.resumeId)
     const failed = json(join(directory, `${run.id}.failure.json`))
+    const claimed = existsSync(join(directory, `${run.id}.model-start.json`))
+    const diagnostic =
+      dependencies.diagnosticRetry === true &&
+      claimed &&
+      !existsSync(join(directory, `${run.id}.model-start-2.json`)) &&
+      failed.reason?.includes('model returned an unapproved output item')
     if (
       failed.status !== 'failed' ||
       failed.report !== null ||
-      !failed.reason?.startsWith('gh api repos/') ||
-      existsSync(join(directory, `${run.id}.model-start.json`))
+      (dependencies.diagnosticRetry === true && !diagnostic) ||
+      (!diagnostic && (!failed.reason?.startsWith('gh api repos/') || claimed))
     )
       throw new Error('only a failed collection with no model claim can resume')
     writeFileSync(
       join(directory, `${run.id}.resume-${Date.now()}.json`),
-      JSON.stringify({ resumedAt: new Date().toISOString(), id: run.id }),
+      JSON.stringify({
+        resumedAt: new Date().toISOString(),
+        id: run.id,
+        priorFailure: failed,
+        diagnosticRetry: diagnostic
+      }),
       { flag: 'wx', mode: 0o600 }
     )
   } else run = startRun(directory, allocation)
@@ -222,8 +233,12 @@ export async function planJob(repository, stateRoot = DEFAULT_STATE, dependencie
     }).trim()
     const work = join(temporary, 'snapshot')
     exportSnapshot(repository, head, work)
+    save(join(directory, `${run.id}.inputs.json`), snapshot)
     writeFileSync(
-      join(directory, `${run.id}.model-start.json`),
+      join(
+        directory,
+        `${run.id}.${dependencies.diagnosticRetry ? 'model-start-2' : 'model-start'}.json`
+      ),
       JSON.stringify({
         id: run.id,
         snapshotDigest: snapshot.digest,
@@ -255,7 +270,11 @@ export async function planJob(repository, stateRoot = DEFAULT_STATE, dependencie
       tokenUsage: result.tokenUsage,
       durationMs: result.durationMs,
       toolCalls: result.calls,
-      interventions: [],
+      interventions: dependencies.diagnosticRetry
+        ? [{ kind: 'maintainer-authorized-diagnostic-retry' }]
+        : dependencies.resumeId
+          ? [{ kind: 'maintainer-authorized-collection-resume' }]
+          : [],
       humanTime: null
     })
     finishRun(directory, run, report)
@@ -270,6 +289,7 @@ export async function planJob(repository, stateRoot = DEFAULT_STATE, dependencie
       schemaVersion: 1,
       status: 'failed',
       reason: error.message,
+      transport: error.transport ?? null,
       report: existsSync(report) ? report : null
     })
     throw error
@@ -428,6 +448,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     else if (action === 'plan') result = await planJob(process.cwd(), stateRoot)
     else if (action === 'resume-plan' && resumeId)
       result = await planJob(process.cwd(), stateRoot, { resumeId })
+    else if (action === 'diagnostic-plan' && resumeId)
+      result = await planJob(process.cwd(), stateRoot, { resumeId, diagnosticRetry: true })
     else if (action === 'replay') result = await replayJob(process.cwd(), stateRoot)
     else throw new Error('usage: jobs.mjs probe|plan|replay [persistent-state-directory]')
     console.log(JSON.stringify(result))

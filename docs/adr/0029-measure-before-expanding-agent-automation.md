@@ -71,6 +71,14 @@ issues and independently verifies replay patches. Interrupted or failed allocati
 their locks, including across weeks and configuration changes. Matt inspects held allocations
 before releasing their lock; scheduled work never deletes them to obtain another attempt.
 
+The two approved weekly jobs use user-level systemd timers that call an exported committed
+controller release directly. Planning runs Monday at 09:00 America/Los_Angeles; replay runs
+Tuesday at 09:00. This replaces the T3 supervisor mechanism without adding a model session.
+Installation requires a green full preflight at that revision, the two measured baselines and
+the exported controller's isolation probe. Reports and locks survive release changes. An
+explicit maintainer-authorized collection resume retains the same allocation. Any additional
+model attempt needs a separate count-limit exception; the weekly timers never grant one.
+
 ## Consequences
 
 Scheduled implementation and documentation curation remain unavailable during the pause;

@@ -58,6 +58,25 @@ it carries the `review:fleet` label, and `merge-gate` requires `review/fleet` on
 `claude-sonnet-5-5` in place of decision 2's `claude-opus-5-5`. `REVIEW_FLEET_ENABLED` stays the
 off switch of decision 6. The other `merge-gate` rules stand.
 
+**Implementation checkpoint, 2026-12-02:** generation handling is behind
+`REVIEW_FLEET_GENERATIONS=true`, which remains inactive. Each finder claim gets a distinct
+machine-authored report carrying repository, pull request, head, effective merge base,
+description and source digests, a UUID and its Actions identity. The status targets that
+comment. Paid input preparation and result recording check the same identity; the merge
+entry point authenticates the current carrier and re-reads contracts before accepting it.
+Routine history edits require valid counts and existing fixing commits. Attachment replacement
+requires a trusted upload for that head and retains screen names in the identity. Unknown
+shapes change identity. Source identity omits pagination metadata, outsider comments and known
+operational records; explicit links still load those records.
+
+The manual `rereview_finder` input additionally requires `REVIEW_FLEET_SAME_HEAD_READY=true`
+and the maintainer's dispatch. It retains the head journal and old finder claims, enforces the
+daily cap and rejects duplicate requests. Codex must echo the unique generation in each
+finding and ruling; ambiguous responses stay undecided. Neither variable is enabled here.
+The live fleet stays off. The repeat-Codex prerequisite has no runtime result, and the current
+merge triggers still cannot close the armed-auto-merge race described above. These mechanisms
+must not activate by setting variables around those prerequisites.
+
 Amends [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), whose hourly schedule this
 replaces, and [ADR-0041](0041-merges-are-requested-by-label.md), whose merge rule gains a
 requirement. Supersedes

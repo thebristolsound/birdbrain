@@ -129,7 +129,7 @@ it('checks the actual Actions conclusion and saves the recovered start before ha
     [`${prefix}/pulls/7`]: {
       state: 'open',
       draft: false,
-      labels: [],
+      labels: [{ name: 'review:fleet' }],
       user: { login: 'owner' },
       head: { sha, repo: { full_name: repo } }
     },

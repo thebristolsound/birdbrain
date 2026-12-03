@@ -387,6 +387,21 @@ and verified separately. These choices reduce mechanisms without adding outcomes
   before its correction.
 - Next command: `mise exec -- node scripts/agent-pipeline/jobs.mjs resume-plan
   ~/.local/state/birdbrain-pipeline 8ca1685a-79f5-4f37-ade1-53d155af0828`.
+- Shipped locally: generation carriers now bind fleet statuses, paid input receipts, finder
+  results, relays, cross-model rulings and the merge entry point to the reviewed contract.
+  A maintainer-only manual re-review preserves old claims and the head journal; missing stores,
+  exhausted heads and duplicate requests fail. Local CLI regressions exercise a fresh claim,
+  description correction, authorized re-review, rejected outsider and duplicate requests,
+  a stale result and a lost journal. The merge-entry regression rejects a changed linked
+  contract before a new fleet status exists. The focused fleet and gate suites passed 305
+  tests, and the expanded acceptance tests passed 37. The new end-to-end generation test also
+  passed. All six TypeScript projects passed. Generation variables remain inactive and the
+  live fleet stays off. No live repeat-Codex or armed-auto-merge probe ran; the known missing
+  source-edit trigger still blocks activation.
+- Integration: merged main at `63021b2cb`, preserving the opt-in fleet and the retired evidence
+  label and merge-gate job. Compared with pre-merge `602c8191f`, no branch commit was dropped;
+  the pipeline controller and its skills were unchanged. Both fleet ADR amendments survive.
+  This handoff stays in its user-requested tracked path despite main's plan-directory removal.
 
 - Shipped locally: maintainer-only recovery for an Actions verification attempt conclusively
   cancelled or timed out, retaining the three-start counter and recording run identity. New

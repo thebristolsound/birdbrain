@@ -8,6 +8,14 @@ import {
   gateStatus
   // @ts-expect-error - workflow script with no type declarations; the tsconfigs exclude .github/
 } from '../.github/scripts/merge/gate.mjs'
+import {
+  reviewIdentity,
+  newGeneration,
+  generationUrl
+  // @ts-expect-error - workflow script has no declarations
+} from '../.github/scripts/review-fleet/generation.mjs'
+// @ts-expect-error - workflow script has no declarations
+import { renderState } from '../.github/scripts/review-fleet/fleet.mjs'
 
 const HAS_JQ = spawnSync('jq', ['--version']).status === 0
 const ROOT = resolve(__dirname, '..')
@@ -82,6 +90,63 @@ const MACHINE = process.env.BIRDBRAIN_AGENT_GH_LOGIN || 'birdbrain-agent'
 const BLOCKING = { labels: [{ name: 'agent-pr' }], user: { login: MACHINE } }
 
 describe('gate.mjs --status', () => {
+  it('rejects a linked source edit at the real merge entry point while the old fleet status stays green', () => {
+    const p = {
+      ...pr(1),
+      title: 'A change',
+      body: 'Closes #2',
+      labels: [{ name: 'review:fleet' }],
+      user: { login: 'thebristolsound' },
+      head: { sha: SHA, repo: { full_name: REPO } },
+      base: { ref: 'main', sha: OTHER }
+    }
+    const source = { title: 'Contract', body: 'Keep the original behavior.', comments: 0 }
+    const identity = reviewIdentity(p, REPO, {
+      read: () => source,
+      list: () => [],
+      trusted: ['thebristolsound', MACHINE]
+    })
+    const review = newGeneration(identity, {
+      runId: '123',
+      runAttempt: 1,
+      runUrl: `https://github.com/${REPO}/actions/runs/123`
+    })
+    const record = {
+      id: 10,
+      user: { login: MACHINE },
+      body: renderState(
+        { v: 1, sha: SHA, startedAt: '2026-12-02T00:00:00Z', review },
+        { status: 'success', description: 'checked' }
+      )
+    }
+    const r = {
+      ...routes(p),
+      [`repos/${REPO}/commits/${SHA}/statuses?per_page=100`]: [
+        {
+          context: 'review/fleet',
+          creator: { login: MACHINE },
+          state: 'success',
+          target_url: generationUrl(review, 10)
+        }
+      ],
+      [`repos/${REPO}/issues/1/comments?per_page=100`]: [record],
+      [`repos/${REPO}/compare/${OTHER}...${SHA}?per_page=1`]: [
+        { merge_base_commit: { sha: OTHER } }
+      ],
+      [`repos/${REPO}/pulls/1/commits?per_page=100`]: [{ sha: SHA }],
+      [`repos/${REPO}/issues/2`]: [source]
+    }
+    const before = run(r, SHA, '1')
+    expect(before.status, before.stderr).toBe(0)
+    expect(states(before.posts)).toEqual(['pending', 'success'])
+    stub?.cleanup()
+    r[`repos/${REPO}/issues/2`] = [{ ...source, body: 'An outside reporter changed the contract.' }]
+    const after = run(r, SHA, '1')
+    expect(after.status, after.stderr).toBe(0)
+    expect(states(after.posts)).toEqual(['pending', 'pending'])
+    expect(after.posts[1].description).toContain('review/fleet is stale')
+    expect(stub?.calls().some((call) => call.includes('workflow run'))).toBe(false)
+  })
   it('posts pending, then success, and exits 0 on a PR that may merge', () => {
     const { status, stderr, posts } = run(routes(pr(1)), SHA, '1')
     expect(status, stderr).toBe(0)

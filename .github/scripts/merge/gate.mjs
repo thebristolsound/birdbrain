@@ -13,6 +13,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { liveIdentity, generationVerdict } from '../review-fleet/generation.mjs'
 
 const AGENT_LABELS = ['agent-pr', 'agent-authored']
 
@@ -211,6 +212,33 @@ function readFacts(repo, pr) {
   const maintainer = readMaintainer()
   const machine = process.env.BIRDBRAIN_AGENT_GH_LOGIN || 'birdbrain-agent'
   const statuses = api(`repos/${repo}/commits/${headSha}/statuses?per_page=100`)
+  const fleetRequired = fleetCovers({
+    enabled: (process.env.REVIEW_FLEET_ENABLED ?? '').trim().toLowerCase() !== 'false',
+    author: pr.user?.login,
+    maintainer,
+    machine,
+    sameRepo: pr.head.repo?.full_name === repo,
+    labels
+  })
+  let fleet = fleetVerdict(statuses, machine)
+  const status = statuses.find(
+    (row) => row.context === 'review/fleet' && row.creator?.login === machine
+  )
+  if (
+    fleetRequired &&
+    fleet === 'success' &&
+    (process.env.REVIEW_FLEET_GENERATIONS === 'true' ||
+      /#issuecomment-/.test(status?.target_url ?? ''))
+  ) {
+    const comments = api(`repos/${repo}/issues/${n}/comments?per_page=100`)
+    const identity = liveIdentity(pr, repo, {
+      read: (path) => api(path)[0] ?? null,
+      list: api,
+      trusted: [maintainer, machine],
+      comments
+    })
+    fleet = generationVerdict(status, comments, machine, identity)
+  }
   // A rename names its old path too, so moving a file out of a credential path still counts.
   const files = api(`repos/${repo}/pulls/${n}/files?per_page=100`).flatMap((file) =>
     file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]
@@ -223,15 +251,8 @@ function readFacts(repo, pr) {
     labels,
     maintainer,
     prepass: trustedPrepass(statuses, [maintainer, machine]),
-    fleet: fleetVerdict(statuses, machine),
-    fleetRequired: fleetCovers({
-      enabled: (process.env.REVIEW_FLEET_ENABLED ?? '').trim().toLowerCase() !== 'false',
-      author: pr.user?.login,
-      maintainer,
-      machine,
-      sameRepo: pr.head.repo?.full_name === repo,
-      labels
-    }),
+    fleet,
+    fleetRequired,
     breakGlass: breakGlassAuthorized(
       labels,
       statuses,

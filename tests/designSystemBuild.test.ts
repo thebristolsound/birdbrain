@@ -11,7 +11,7 @@ const LOGO = 'src/renderer/assets/logo.png'
 interface Sources {
   css: string
   fonts: { src: string }[]
-  fontLicense?: string
+  fontLicenses: Record<string, string>
   assets: Record<string, { files: { src: string }[] }>
 }
 
@@ -28,7 +28,7 @@ function copyProducer(to: string): void {
   const files = [
     sources.css,
     ...sources.fonts.map(({ src }) => src),
-    ...(sources.fontLicense ? [sources.fontLicense] : []),
+    ...Object.values(sources.fontLicenses),
     ...Object.values(sources.assets).flatMap(({ files }) => files.map(({ src }) => src))
   ]
   for (const file of files) {
@@ -74,6 +74,13 @@ describe('design-system/build.mjs --check', () => {
     const { status, stdout } = check(repo)
     expect(stdout).toContain('no findings')
     expect(status).toBe(0)
+    const fonts = join(repo, 'design-system', 'dist', 'project', 'fonts')
+    expect(readFileSync(join(fonts, 'OFL.txt'))).toEqual(
+      readFileSync(join(repo, 'extension', 'src', 'fonts', 'OFL.txt'))
+    )
+    expect(readFileSync(join(fonts, 'JetBrains-Mono-OFL.txt'))).toEqual(
+      readFileSync(join(repo, '.design-sync', 'fonts', 'jetbrains-mono', 'files', 'OFL.txt'))
+    )
   })
 
   it('fails when a logo changes but keeps its size', () => {

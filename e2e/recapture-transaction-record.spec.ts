@@ -16,7 +16,7 @@ import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import { readWarc, type WarcRecord } from '../src/packages/transaction-record/warcReader'
 import { pdfPath } from '../src/packages/evidence-package-layout/index'
 
-// Step 9 of docs/plans/2026-10-10-capture-engine-first-slice.md: a background capture records
+// Step 9 of https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md: a background capture records
 // the Transaction Record, its inventory part, and Bound TLS Details, against fixture servers on
 // loopback reached through CE-2's switch. Every body is invented.
 
@@ -693,7 +693,7 @@ test.describe('Transaction Record of a background capture', () => {
     ).toBe(true)
   })
 
-  // Step 10 of docs/plans/2026-10-10-capture-engine-first-slice.md.
+  // Step 10 of https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-10-capture-engine-first-slice.md.
   test('prints the PDF after collection, and the PDF verifies in an exported package', async ({
     page,
     electronApp

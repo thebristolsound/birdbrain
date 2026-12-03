@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures/electronApp'
 
-// The unreviewed view (docs/plans/2026-10-09-case-retrieval-first-slice.md, D8): a Capture
+// The unreviewed view (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md, D8): a Capture
 // no note names, listed under its From address on the Data screen, opens in the Text tab
 // with the address marked, as a search hit opens. The page, person and addresses are
 // invented.

@@ -1,5 +1,5 @@
 // Builds the synthetic retrieval-evaluation Case and measures Case search on
-// it (docs/plans/2026-10-09-case-retrieval-first-slice.md, D10). Arguments
+// it (https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-09-case-retrieval-first-slice.md, D10). Arguments
 // after the script name pass through: `--eval-captures=<n>` and
 // `--eval-phase=build|measure|all|revision-cost`.
 //

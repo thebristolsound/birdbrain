@@ -45,6 +45,7 @@ const REFUSALS: Record<string, string> = {
   'capture.linkProvenance': 'the link provenance fields on a capture entry require schemaVersion 6',
   'capture.launchedBrowser':
     'the launched browser values on a capture entry require schemaVersion 7',
+  'capture.browserConnection': 'the browser connection on a capture entry requires schemaVersion 8',
   'capture.persona': 'the Persona fields require schemaVersion 7',
   'timestamp.subject': '`subject` requires schemaVersion 4',
   'exhibit.memberCode': '`memberCode` requires schemaVersion 4',
@@ -94,6 +95,7 @@ const CARRYING: Record<string, Record<string, unknown>> = {
     method: 'launched-passive',
     passiveRule: 'every-page'
   },
+  'capture.browserConnection': { browserConnection: 'port' },
   'capture.persona': PERSONA_FIELDS,
   'timestamp.subject': { subject: 'entry' },
   'exhibit.memberCode': { memberCode: 'AB' },

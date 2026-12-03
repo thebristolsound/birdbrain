@@ -22,6 +22,30 @@ follows the Egress, and is refused while another launched browser is running.
 both of a Persona's browser sessions reads a cookie file or a browser installed on the Operator's
 machine. "Background Captures stay in Electron's hidden window" names both sources.
 
+**Amended 2026-12-01:** the pipe proved problematic, so Birdbrain builds the port fallback that
+ruling 37 allows. In a Claude Code session on 2026-12-01, the maintainer reported that Google
+refused a passkey sign-in in a browser Birdbrain launched, with the page "Couldn't sign you in.
+This browser or app may not be secure." The same Chrome 158 on Windows, started by hand on a
+fixed `--remote-debugging-port`, signed in. A probe on that machine read `navigator.webdriver` as
+`true` over the pipe and `false` on a fixed port, as
+[the stage-2 spec's browser connection table](../specs/2026-10-10-capture-engine-launched-browser-design.md#the-browser-connection)
+predicts. In the same session the maintainer chose the fallback as ruling 37 describes it: the
+pipe stays the default, and the Operator opts in to port mode for one Capture Session, behind a
+warning that another program could take over the browser. In a Capture Session in port mode,
+Birdbrain is no longer the only program that can drive the browser. Edge 158 and Brave on
+Chromium 158 measured the same as Chrome. The maintainer ruled the following in the same
+session. The count of bot-challenge refusals is no longer a condition for building the fallback,
+because the report already answers what the count was meant to measure. The Operator chooses
+port mode at the first launch of a Capture Session, and the mode holds for the whole session: a
+later launch in it uses port mode too, and returning to the pipe means ending the session. Port
+mode is allowed with a Persona once a Persona can be used in a launched browser. A Capture taken
+in port mode stays a `launched` Capture, witnessed by the Operator, and its signed Manifest Entry
+states the browser connection; a verifier release learns that field before any build writes it.
+The field is `browserConnection`, with the values `pipe` and `port`, and every `launched`
+Capture written once port mode ships states it, `pipe` included.
+The warning says that a program under any user account on the machine could take over the
+browser and read its cookies, including any account the Operator signs in to.
+
 Amends [ADR-0002](0002-tls-capture-corroboration-only.md) (binding is no longer deferred where
 the engine attaches before the request) and
 [ADR-0030](0030-persona-is-a-provenance-axis-beside-operator.md) (the `persona-window` method and

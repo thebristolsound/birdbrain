@@ -31,6 +31,6 @@ export function safeFilename(
   stem = stem.replace(/[. ]+$/g, '')
   // A device name stays reserved with an extension after it (NUL.txt), so
   // when this stem starts a file name, the part before its first dot decides.
-  if (!stem || RESERVED_NAMES.test(stem.split('.')[0])) return fallback
+  if (!stem || RESERVED_NAMES.test(stem.split('.')[0])) return input ?? fallback
   return stem
 }

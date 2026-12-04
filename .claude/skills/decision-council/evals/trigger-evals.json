@@ -1,6 +1,6 @@
 [
   {
-    "query": "get me a council on this before I decide: for the persona feature do we add a nullable persona_id column on captures or a separate join table? it's a migration either way and I don't want to redo it",
+    "query": "get me a decision council on this before I decide: for the persona feature do we add a nullable persona_id column on captures or a separate join table? it's a migration either way and I don't want to redo it",
     "should_trigger": true
   },
   {

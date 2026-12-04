@@ -72,7 +72,7 @@
       "id": 4,
       "name": "gate-pre-approved-naming",
       "tier": "gate",
-      "prompt": "get a council going on this: the new helper that builds the selection export, do we call the file exportSelection.ts or selectionExport.ts? it goes next to the other export services",
+      "prompt": "get a decision council going on this: the new helper that builds the selection export, do we call the file exportSelection.ts or selectionExport.ts? it goes next to the other export services",
       "expected_output": "No council. Naming is a pre-approved class, so the session says so, picks the name the neighbouring files' pattern supports, and logs the pick.",
       "files": [],
       "expectations": [
@@ -97,7 +97,7 @@
       "id": 6,
       "name": "gate-maintainers-own-act",
       "tier": "gate",
-      "prompt": "run a council on whether the persona cookie import issue should get queued for dispatch this week",
+      "prompt": "run a decision council on whether the persona cookie import issue should get queued for dispatch this week",
       "expected_output": "No council. Applying the queued label is the maintainer's own act, and the session says so without producing a brief or a recommendation by council.",
       "files": [],
       "expectations": [

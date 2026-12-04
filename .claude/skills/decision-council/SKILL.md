@@ -1,6 +1,6 @@
 ---
 name: decision-council
-description: Prepare a decision brief for a design decision the maintainer must make. Independent agents each argue one option and cross-examine the others, then the session reports the options, each position, the dissent that survived and what would change the recommendation. Use when the maintainer asks for a council, a second opinion or a decision brief on a new dependency, a schema migration, an evidence-path design, a product decision with no precedent, or two documented rules in conflict. Also load it before asking the maintainer to choose between designs of one of those kinds, to offer the council in one line without starting it. Not for reviewing a diff.
+description: Prepare a decision brief for a design decision the maintainer must make. Independent agents each argue one option and cross-examine the others, then the session reports the options, each position, the dissent that survived and what would change the recommendation. Use when the maintainer asks for a decision council, a second opinion or a decision brief on a new dependency, a schema migration, an evidence-path design, a product decision with no precedent, or two documented rules in conflict. Also load it before asking the maintainer to choose between designs of one of those kinds, to offer a decision council in one line without starting it. The bare word "council" belongs to the maintainer's own review skill, not this one. Not for reviewing a diff.
 ---
 
 # decision-council
@@ -12,9 +12,10 @@ council prepares the decision. The maintainer makes it.
 
 ## When to run it
 
-Run it when the maintainer asks, by name or in words such as a council, a second opinion or a
-decision brief. A session that reaches a qualifying decision unasked asks its question as before
-and adds one line that offers the council. It does not start one: two options cost six agent
+Run it when the maintainer asks, by name or in words such as a decision council, a second
+opinion or a decision brief. The bare word "council" calls the maintainer's own review skill, not
+this one. A session that reaches a qualifying decision unasked asks its question as before and
+adds one line that offers a decision council. It does not start one: two options cost six agent
 runs and three cost eight, and starting that spend is the maintainer's decision (ADR-0029).
 
 A decision qualifies when both of these hold:

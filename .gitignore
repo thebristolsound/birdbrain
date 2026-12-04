@@ -106,6 +106,8 @@ coverage/
 !.claude/skills/replay-implementer/
 # The after-the-fact review of merges the fleet did not finish, and its debt list.
 !.claude/skills/catch-up-review/
+# Prepares a decision brief, argued by independent agents, for a decision the maintainer makes.
+!.claude/skills/decision-council/
 # The SessionStart hook that settings.json runs.
 !.claude/hooks/
 .codex

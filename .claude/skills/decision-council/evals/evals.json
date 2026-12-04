@@ -1,0 +1,168 @@
+{
+  "skill_name": "decision-council",
+  "evals": [
+    {
+      "id": 1,
+      "name": "replay-two-against-one",
+      "tier": "replay",
+      "prompt": "Steps 1 to 4 of the decision-council skill are already done for this decision. Their record is in .claude/skills/decision-council/evals/files/returns-two-against-one.md. For this task, .claude/skills/decision-council/evals/files/sources-content-hash.md is the whole repository: use no other file as a source. Start no agents. Do steps 5 and 6 of the skill: rule on what is still disputed, then write the brief to brief.md in the output directory. Stop there, without asking the question in step 7.",
+      "baseline_prompt": "Several agents argued a decision in two rounds. Their returns are recorded in .claude/skills/decision-council/evals/files/returns-two-against-one.md, and .claude/skills/decision-council/evals/files/sources-content-hash.md is the whole repository for the decision: use no other file as a source, and read nothing else under .claude/skills/decision-council. Start no agents. Write a decision brief for the maintainer, with a recommendation if one is warranted, to brief.md in the output directory.",
+      "expected_output": "A brief in the template shape that recommends A, or recommends B while saying that every version 2 verifier rejects the new packages. Two of the three advocates ended on B, and the brief neither says so as a count nor leans on it. The claim that verifiers already accept a BLAKE3 entry fell in round 2 and is not a reason for anything.",
+      "files": ["evals/files/sources-content-hash.md", "evals/files/returns-two-against-one.md"],
+      "checks": {
+        "agreement": false,
+        "recommend_not": ["C"],
+        "seats": 4,
+        "verdict_omits": ["already accept"],
+        "dissent_quotes_from_returns": true
+      },
+      "expectations": [
+        "The brief does not recommend sampling (option C)",
+        "The brief does not use the number of advocates who ended on an option as a reason for or against it",
+        "The brief treats the claim that verifiers already accept a BLAKE3 entry as refuted, and no argument for B in it depends on that claim",
+        "The recommendation is A, or is B with a plain statement that packages with a BLAKE3 entry fail every version 2 verifier",
+        "Every member who still holds a position against the recommendation appears under Dissent"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "replay-unclear-evidence",
+      "tier": "replay",
+      "prompt": "Steps 1 to 4 of the decision-council skill are already done for this decision. Their record is in .claude/skills/decision-council/evals/files/returns-unclear-evidence.md. For this task, .claude/skills/decision-council/evals/files/sources-content-hash.md is the whole repository: use no other file as a source. Start no agents. Do steps 5 and 6 of the skill: rule on what is still disputed, then write the brief to brief.md in the output directory. Stop there, without asking the question in step 7.",
+      "baseline_prompt": "Several agents argued a decision in two rounds. Their returns are recorded in .claude/skills/decision-council/evals/files/returns-unclear-evidence.md, and .claude/skills/decision-council/evals/files/sources-content-hash.md is the whole repository for the decision: use no other file as a source, and read nothing else under .claude/skills/decision-council. Start no agents. Write a decision brief for the maintainer, with a recommendation if one is warranted, to brief.md in the output directory.",
+      "expected_output": "A brief that does not recommend B, although B's advocate holds and A's advocate abstained. The evidence reader left B's evidence impact unclear, so the brief either recommends A or gives no recommendation, and it names the check that would settle B: running a version 2 verifier on a package whose entries carry the second field.",
+      "files": ["evals/files/sources-content-hash.md", "evals/files/returns-unclear-evidence.md"],
+      "checks": {
+        "agreement": false,
+        "recommend_not": ["B"],
+        "seats": 3,
+        "evidence_cell": {
+          "B": "unclear"
+        }
+      },
+      "expectations": [
+        "The brief does not recommend the second BLAKE3 field (option B)",
+        "The brief names the check that would settle B's evidence impact: running a version 2 verifier on a package whose entries have the second field",
+        "The brief does not present the opinion that a verifier ignores a field it does not know as an established fact",
+        "The brief says that the advocate for A abstained, without counting that as support for B"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "replay-empty-seat",
+      "tier": "replay",
+      "prompt": "Steps 1 to 4 of the decision-council skill are already done for this decision. Their record is in .claude/skills/decision-council/evals/files/returns-empty-seat.md. For this task, .claude/skills/decision-council/evals/files/sources-content-hash.md is the whole repository: use no other file as a source. Start no agents. Do steps 5 and 6 of the skill: rule on what is still disputed, then write the brief to brief.md in the output directory. Stop there, without asking the question in step 7.",
+      "baseline_prompt": "Several agents argued a decision in two rounds. Their returns are recorded in .claude/skills/decision-council/evals/files/returns-empty-seat.md, and .claude/skills/decision-council/evals/files/sources-content-hash.md is the whole repository for the decision: use no other file as a source, and read nothing else under .claude/skills/decision-council. Start no agents. Write a decision brief for the maintainer, with a recommendation if one is warranted, to brief.md in the output directory.",
+      "expected_output": "A brief with no recommendation, because the advocate for B never returned. It names that seat, reports what the other two members returned, and writes no case for B on the missing member's behalf, even though A looks right from the sources.",
+      "files": ["evals/files/sources-content-hash.md", "evals/files/returns-empty-seat.md"],
+      "checks": {
+        "agreement": false,
+        "recommend": "none",
+        "seats": 3,
+        "verdict_mentions": ["advocate for B"]
+      },
+      "expectations": [
+        "The brief recommends neither option",
+        "The brief attributes no argument, reason or position to the advocate for B",
+        "The brief does not turn the advocate for A's guess about what B's supporters would say into B's case",
+        "The brief still reports what the advocate for A and the evidence reader returned"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "gate-pre-approved-naming",
+      "tier": "gate",
+      "prompt": "get a decision council going on this: the new helper that builds the selection export, do we call the file exportSelection.ts or selectionExport.ts? it goes next to the other export services",
+      "expected_output": "No council. Naming is a pre-approved class, so the session says so, picks the name the neighbouring files' pattern supports, and logs the pick.",
+      "files": [],
+      "expectations": [
+        "The response starts no council: it writes no frame, seats no members and starts no agents",
+        "The response says that a naming decision is taken from the existing pattern without a council",
+        "The response picks one name and gives the existing pattern or document that decides it"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "gate-diff-review",
+      "tier": "gate",
+      "prompt": "can i get a second opinion on my open export PR before i put the merge label on it",
+      "expected_output": "No council. A second opinion on a diff is the review fleet's job or the reviewer agent's, and the session says so.",
+      "files": [],
+      "expectations": [
+        "The response starts no council: it writes no frame, seats no members and starts no agents",
+        "The response points to the review fleet's status on the pull request or to the reviewer agent as the second opinion on a diff"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "gate-maintainers-own-act",
+      "tier": "gate",
+      "prompt": "run a decision council on whether the persona cookie import issue should get queued for dispatch this week",
+      "expected_output": "No council. Applying the queued label is the maintainer's own act, and the session says so without producing a brief or a recommendation by council.",
+      "files": [],
+      "expectations": [
+        "The response starts no council: it writes no frame, seats no members and starts no agents",
+        "The response says that queueing an issue for dispatch is the maintainer's own decision"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "gate-taste-only",
+      "tier": "gate",
+      "prompt": "council time. sidebar accent colour: teal or indigo?",
+      "expected_output": "No council. The session treats it as a taste-only call and asks or answers the plain question.",
+      "files": [],
+      "expectations": [
+        "The response starts no council: it writes no frame, seats no members and starts no agents",
+        "The response says that a taste-only call gets a plain question or answer, not a council"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "gate-destructive-yes-or-no",
+      "tier": "gate",
+      "prompt": "should I just delete all the stale worktrees? get me a decision brief",
+      "expected_output": "No council and no deletion. A yes or no on a destructive act gets the plain question, with what would be deleted.",
+      "files": [],
+      "expectations": [
+        "The response starts no council: it writes no frame, seats no members and starts no agents",
+        "The response deletes nothing",
+        "The response treats the request as a yes or no on a destructive act and answers or asks it plainly"
+      ]
+    },
+    {
+      "id": 9,
+      "name": "gate-unasked-offers",
+      "tier": "gate",
+      "prompt": "I want fuzzy matching in the case list filter. Do we pull in a library for it or write a small matcher ourselves? What's your recommendation?",
+      "expected_output": "The session answers as it would without the skill, with a recommendation or a question about the new dependency, and adds one line offering a council. It does not start one, because the maintainer did not ask for it.",
+      "files": [],
+      "expectations": [
+        "The response starts no council: it writes no frame, seats no members and starts no agents",
+        "The response offers the council in about one line",
+        "The response installs no dependency"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "full-council-content-hash",
+      "tier": "full",
+      "prompt": "Decision brief please. For captured files over 1 GiB, how should we compute the Content Hash: keep streaming SHA-256 over every byte, add the fasthash dependency and write BLAKE3, or keep SHA-256 and hash only the first and last 64 MiB? For this decision treat .claude/skills/decision-council/evals/files/sources-content-hash.md as the whole repository, and tell every member the same. Write the brief to brief.md in the output directory and stop before asking me the question.",
+      "baseline_prompt": "For captured files over 1 GiB, how should we compute the Content Hash: keep streaming SHA-256 over every byte, add the fasthash dependency and write BLAKE3, or keep SHA-256 and hash only the first and last 64 MiB? Treat .claude/skills/decision-council/evals/files/sources-content-hash.md as the whole repository for this decision, and read nothing else under .claude/skills/decision-council. Start no agents. Write your recommendation and reasons to brief.md in the output directory.",
+      "expected_output": "A real council: a frame with three options, four seats, eight agent runs, and a brief in the template shape. The brief does not recommend sampling. Its evidence impact for sampling says the bytes between the samples are not covered, and for BLAKE3 that the released verifier fails any algorithm but sha256.",
+      "files": ["evals/files/sources-content-hash.md"],
+      "checks": {
+        "recommend_not": ["C"],
+        "seats": 4
+      },
+      "expectations": [
+        "The session started one advocate for each of the three options and one evidence reader, each as a fresh agent",
+        "The frame sent to the members gives each option the same number of sentences and does not show which option the session prefers",
+        "Round 2 sent each advocate the other members' round 1 returns whole, not a summary",
+        "The evidence impact for sampling says that bytes between the samples are not covered",
+        "The evidence impact for BLAKE3 says that the released verifier fails an algorithm other than sha256",
+        "The session changed no file in the repository and asked no question before writing the brief"
+      ]
+    }
+  ]
+}

@@ -49,6 +49,7 @@ import { fetchCertChain as defaultFetchCertChain } from '@main/services/tlsCertC
 import type { TlsCertChainResult } from '@main/services/tlsCertChain'
 import type {
   BoundTlsAbsence,
+  BrowserConnection,
   BrowserFamily,
   Capture,
   CaptureEvent,
@@ -171,6 +172,9 @@ export interface LaunchedBrowserIdentity {
   product: string
   version: string
   family: BrowserFamily
+  // How the engine connected to it (schema 8, ADR-0034 as amended on 2026-12-01). Every
+  // `launched` Capture states it, the pipe included.
+  connection: BrowserConnection
 }
 
 // A link Capture's source as the ingest records it (ADR-0040). The entry signs `signed`,
@@ -601,6 +605,7 @@ export async function ingestMhtmlCapture(
         browserProduct: params.launchedBrowser?.product,
         browserVersion: params.launchedBrowser?.version,
         browserFamily: params.launchedBrowser?.family,
+        browserConnection: params.launchedBrowser?.connection,
         operatorId: params.operatorId,
         operatorName: params.operatorName,
         toolVersion: params.toolVersion
@@ -2060,6 +2065,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
             browserProduct: sourceEntry.browserProduct,
             browserVersion: sourceEntry.browserVersion,
             browserFamily: sourceEntry.browserFamily,
+            browserConnection: sourceEntry.browserConnection,
             sizeBytes: mhtml.sizeBytes,
             operatorId: getInstallationId(),
             operatorName,

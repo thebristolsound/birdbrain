@@ -55,13 +55,57 @@ describe('buildLaunchArgs', () => {
     }
   })
 
-  it('holds no excluded switch and no debugging port', () => {
+  it('holds no excluded switch and no debugging port over the pipe', () => {
     for (const egress of [DIRECT, TOR, HTTP_PROXY]) {
       expect(excludedIn(buildLaunchArgs({ profileDir: PROFILE, egress }))).toEqual([])
     }
     expect(EXCLUDED_SWITCHES).toEqual(
       expect.arrayContaining(['--remote-debugging-port', '--proxy-bypass-list'])
     )
+  })
+
+  it('pins the port list: the fixed port in place of the pipe, every other switch unchanged', () => {
+    const port = { kind: 'port', port: 9333 } as const
+    expect(buildLaunchArgs({ profileDir: PROFILE, egress: DIRECT, connection: port })).toEqual([
+      `--user-data-dir=${PROFILE}`,
+      '--remote-debugging-port=9333',
+      ...ALWAYS.slice(2)
+    ])
+    expect(buildLaunchArgs({ profileDir: PROFILE, egress: TOR, connection: port })).toEqual([
+      `--user-data-dir=${PROFILE}`,
+      '--remote-debugging-port=9333',
+      ...ALWAYS.slice(2, -1),
+      '--proxy-server=socks5://127.0.0.1:9050',
+      '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+      'about:blank'
+    ])
+  })
+
+  it('passes the pipe when asked for it, as when no connection is named', () => {
+    expect(
+      buildLaunchArgs({ profileDir: PROFILE, egress: DIRECT, connection: { kind: 'pipe' } })
+    ).toEqual(ALWAYS)
+  })
+
+  it('holds no other excluded switch in port mode: no automation switches', () => {
+    for (const egress of [DIRECT, TOR, HTTP_PROXY]) {
+      const args = buildLaunchArgs({
+        profileDir: PROFILE,
+        egress,
+        connection: { kind: 'port', port: 9333 }
+      })
+      expect(excludedIn(args)).toEqual(['--remote-debugging-port=9333'])
+      expect(args.map(switchName)).not.toContain('--enable-automation')
+      expect(args.map(switchName)).not.toContain('--disable-blink-features')
+      expect(args.map(switchName)).not.toContain('--remote-allow-origins')
+    }
+  })
+
+  // Chrome turns on the automation flag for port 0, as it does for the pipe.
+  it.each([0, -1, 65_536, 1.5, Number.NaN])('refuses port %s', (port) => {
+    expect(() =>
+      buildLaunchArgs({ profileDir: PROFILE, egress: DIRECT, connection: { kind: 'port', port } })
+    ).toThrow(expect.objectContaining({ code: 'BROWSER_PORT_INVALID' }))
   })
 
   it('keeps a profile path with spaces as one argument', () => {

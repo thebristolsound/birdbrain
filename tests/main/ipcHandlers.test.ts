@@ -583,6 +583,7 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       family: 'chromium',
       label: 'Chromium',
       caseId: 'case-1',
+      connection: 'pipe',
       version: '154.0.8037.97',
       extensionWarnings: [],
       sessionStartedAt: 1_000,
@@ -711,14 +712,49 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     expect(listed.map(({ executablePath }) => executablePath)).not.toContain(edgePath)
   })
 
+  const PIPE = { connection: 'pipe' }
+
   it('launches a listed browser and returns the status the service reports', async () => {
     settings.setLaunchedBrowserExecutable(chosenPath)
     const service = fakeService()
     register(service)
-    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))).toEqual(OPEN)
-    expect(service.launch).toHaveBeenCalledWith(
-      expect.objectContaining({ family: 'chromium', label: 'Chromium', executablePath: chosenPath })
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE))).toEqual(
+      OPEN
     )
+    expect(service.launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        family: 'chromium',
+        label: 'Chromium',
+        executablePath: chosenPath
+      }),
+      { connection: 'pipe' }
+    )
+  })
+
+  it('passes port mode on to the service', async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const service = fakeService()
+    register(service)
+    expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, { connection: 'port' }))
+    expect(service.launch).toHaveBeenCalledWith(expect.anything(), { connection: 'port' })
+  })
+
+  it('refuses a launch that names no known connection, starting nothing', async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const service = fakeService()
+    register(service)
+    for (const options of [
+      undefined,
+      null,
+      {},
+      { connection: 'Port' },
+      { connection: 0 },
+      'port'
+    ]) {
+      const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, options))
+      expect(res).toMatchObject({ ok: false, code: 'BAD_REQUEST' })
+    }
+    expect(service.launch).not.toHaveBeenCalled()
   })
 
   it('starts nothing for a path that no listed browser has', async () => {
@@ -726,7 +762,7 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     register(service)
     // An executable on disk that Settings never chose, and values that are not a path at all.
     for (const path of [chosenPath, '/bin/sh', 7, null]) {
-      const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, path))
+      const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, path, PIPE))
       expect(res).toMatchObject({ ok: false, code: 'BROWSER_NOT_FOUND' })
     }
     expect(service.launch).not.toHaveBeenCalled()
@@ -742,12 +778,12 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       .mockRejectedValueOnce(coded)
       .mockRejectedValueOnce(new EgressUnavailableError())
     register(fakeService({ launch }))
-    expect(refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))).toEqual({
+    expect(refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE))).toEqual({
       ok: false,
       error: 'Chromium is still starting.',
       code: 'BROWSER_ALREADY_RUNNING'
     })
-    expect(refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))).toEqual({
+    expect(refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE))).toEqual({
       ok: false,
       error: new EgressUnavailableError().message,
       code: 'EGRESS_UNAVAILABLE'
@@ -758,7 +794,9 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     settings.setLaunchedBrowserExecutable(chosenPath)
     const defect = new TypeError('defect')
     register(fakeService({ launch: vi.fn(async () => Promise.reject(defect)) }))
-    await expect(invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath)).rejects.toBe(defect)
+    await expect(invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE)).rejects.toBe(
+      defect
+    )
   })
 
   it('refuses a launch with no operator name before any browser starts', async () => {
@@ -774,7 +812,7 @@ describe('ipcHandlers — launched browser (#1831)', () => {
         subscribeEgressChange: () => () => {}
       })
     )
-    const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))
+    const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE))
     expect(res).toMatchObject({ ok: false, code: 'NO_OPERATOR_NAME' })
     expect(res.error).toContain('Operator name required')
     expect(launch).not.toHaveBeenCalled()
@@ -826,7 +864,12 @@ describe('ipcHandlers — launched browser (#1831)', () => {
   })
 
   it('cancels a launch that is starting and returns the status', async () => {
-    const starting: LaunchedBrowserStatus = { ...OPEN, state: 'starting', step: 'browser' }
+    const starting: LaunchedBrowserStatus = {
+      state: 'starting',
+      browser: (OPEN as Extract<LaunchedBrowserStatus, { state: 'open' | 'closing' | 'closed' }>)
+        .browser,
+      step: 'browser'
+    }
     const service = fakeService({ status: vi.fn((): LaunchedBrowserStatus => starting) })
     register(service)
     expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CANCEL_LAUNCH))).toEqual(starting)

@@ -18,14 +18,20 @@ import {
 } from '@renderer/lib/api/launchedBrowser'
 import { useAppStore } from '@renderer/stores/appStore'
 import { cn } from '@renderer/lib/utils'
+import { InfoTip } from '@renderer/components/launchedBrowser/InfoTip'
 import {
   NO_BROWSER_REFUSAL,
   CASES_UNREAD_REFUSAL,
   NO_CASE_REFUSAL,
+  PORT_MODE_HINT,
+  PORT_MODE_LABEL,
+  PORT_MODE_TIP,
+  PORT_MODE_WARNING,
   UNREADABLE_EGRESS_REFUSAL,
   busyRefusal,
   egressKindName,
   launchSteps,
+  portModeControl,
   refusalFor,
   unavailableRefusal,
   type LaunchRefusal,
@@ -121,6 +127,8 @@ export function StartDialog() {
   const [typedName, setTypedName] = useState('')
   const [nameError, setNameError] = useState('')
   const [warning, setWarning] = useState<SessionWarning | null>(null)
+  // The Operator's choice of port mode, for a launch that starts a Capture Session.
+  const [portChosen, setPortChosen] = useState(false)
   // Counts the questions put to main, so an answer that arrives after a later question is dropped.
   const lastAsk = useRef(0)
 
@@ -134,12 +142,14 @@ export function StartDialog() {
     setTypedName('')
     setNameError('')
     setWarning(null)
+    setPortChosen(false)
     lastAsk.current += 1
     cancelled.current = false
     close()
   }
 
   const caseName = cases.find(({ id }) => id === caseId)?.name ?? ''
+  const portMode = portModeControl(status, sessionActive, portChosen)
   const browser =
     browsers?.find(({ executablePath }) => executablePath === selectedPath) ?? browsers?.[0]
   const egress = settings?.egress
@@ -253,6 +263,7 @@ export function StartDialog() {
     cancelled.current = false
     setRefusal(null)
     setLaunching({ browser, egress: knownEgress })
+    const connection = portMode.checked ? 'port' : 'pipe'
     let launchSent = false
     try {
       // A launch starts or joins a Capture Session, so it passes the VPN warning first
@@ -285,7 +296,7 @@ export function StartDialog() {
         return
       }
       launchSent = true
-      await launchBrowser(browser.executablePath)
+      await launchBrowser(browser.executablePath, { connection })
       dismiss()
     } catch (error) {
       // A cancelled attempt closes the dialog: when main says the launch was cancelled, and
@@ -517,6 +528,11 @@ export function StartDialog() {
                   )}
                 </dd>
               </dl>
+              <PortModeOption
+                checked={portMode.checked}
+                disabled={portMode.joined}
+                onChange={setPortChosen}
+              />
               {shownRefusal && (
                 <RefusalCard
                   refusal={shownRefusal}
@@ -556,6 +572,59 @@ function EgressValue({ egress }: { egress: KnownEgress }) {
       <span className="font-semibold">{egressKindName(egress)}</span>
       {egress.kind !== 'direct' && ` · ${egress.label}`}
     </span>
+  )
+}
+
+// State 17 (`1t`): the opt-in, and while it is on, the takeover warning on the danger rule. A
+// launch that joins a running Capture Session shows the session's mode, disabled.
+function PortModeOption({
+  checked,
+  disabled,
+  onChange
+}: {
+  checked: boolean
+  disabled: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="mt-3 flex flex-col gap-1.5 text-[11px] leading-[1.5]">
+      <label
+        className={cn(
+          'flex items-start gap-1.5 rounded border border-border bg-card px-2.5 py-[7px]',
+          disabled && 'opacity-70'
+        )}
+      >
+        <input
+          type="checkbox"
+          data-testid="launch-port-mode"
+          className="mt-0.5"
+          checked={checked}
+          disabled={disabled}
+          aria-describedby="launch-port-mode-hint"
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>
+          <span className="font-semibold text-text-primary">{PORT_MODE_LABEL}</span>
+          <br />
+          <span id="launch-port-mode-hint" className="text-text-muted">
+            {PORT_MODE_HINT}
+          </span>
+        </span>
+      </label>
+      {checked && (
+        <div
+          role="note"
+          data-testid="launch-port-mode-warning"
+          className="rounded border border-l-[3px] border-border border-l-danger-fg bg-card px-2.5 py-[7px]"
+        >
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-text-primary">Port mode</span>
+            <InfoTip text={PORT_MODE_TIP} />
+          </div>
+          <div className="text-text-muted">{PORT_MODE_WARNING}</div>
+        </div>
+      )}
+    </div>
   )
 }
 

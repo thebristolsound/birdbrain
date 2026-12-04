@@ -60,6 +60,7 @@ const SUMMARY: LaunchedBrowserSummary = {
   label: 'Google Chrome',
   caseId: 'case-1',
   version: null,
+  connection: 'pipe',
   extensionWarnings: [],
   sessionStartedAt: null,
   tabs: []
@@ -464,6 +465,9 @@ describe('StartDialog (S2)', () => {
         'ProfileNew profile, deleted on close' +
         egressRow +
         'OperatorA. Marsh' +
+        // State 17's opt-in, off (ADR-0034, amended 2026-12-01).
+        'Use a loopback port for this Capture Session' +
+        'Use when a site refuses to sign you in over the default connection.' +
         'Cancel' +
         button
     )
@@ -510,7 +514,9 @@ describe('StartDialog (S2)', () => {
     expect(within(body).getByText('from its last launch')).toBeDefined()
     await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
     fireEvent.click(launchButton('Launch'))
-    await waitFor(() => expect(launch).toHaveBeenCalledWith(CHROME.executablePath))
+    await waitFor(() =>
+      expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'pipe' })
+    )
   })
 
   it('offers a choice between two browsers, and the choice takes the focus', async () => {
@@ -582,7 +588,9 @@ describe('StartDialog (S2)', () => {
       await ready()
       fireEvent.change(field, { target: { value: ' A. Marsh ' } })
       fireEvent.click(launchButton('Launch'))
-      await waitFor(() => expect(launch).toHaveBeenCalledWith(CHROME.executablePath))
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'pipe' })
+      )
       expect(saveSettings).toHaveBeenCalledExactlyOnceWith({ operatorName: ' A. Marsh ' })
       expect(saveSettings.mock.invocationCallOrder[0]).toBeLessThan(
         activateCase.mock.invocationCallOrder[0]
@@ -775,7 +783,9 @@ describe('StartDialog (S2)', () => {
     it('asks main again on the press, answers that the Operator continued, then launches', async () => {
       const { checkVpnWarning, answerVpnWarning, activateCase, launch } = await warned()
       fireEvent.click(launchButton('Launch without VPN'))
-      await waitFor(() => expect(launch).toHaveBeenCalledWith(CHROME.executablePath))
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'pipe' })
+      )
       expect(checkVpnWarning).toHaveBeenCalledTimes(2)
       expect(checkVpnWarning).toHaveBeenLastCalledWith({ caseId: 'case-1' }, 'session')
       expect(answerVpnWarning).toHaveBeenCalledExactlyOnceWith({
@@ -1114,7 +1124,9 @@ describe('StartDialog (S2)', () => {
       expect(within(body).queryByRole('button', { name: 'Set up a proxy' })).toBeNull()
       expect(muteBox(body)).toBeNull()
       fireEvent.click(launchButton('Launch'))
-      await waitFor(() => expect(launch).toHaveBeenCalledWith(CHROME.executablePath))
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'pipe' })
+      )
       expect(checkVpnWarning).toHaveBeenCalledTimes(2)
       expect(answerVpnWarning).not.toHaveBeenCalled()
     })
@@ -1143,7 +1155,9 @@ describe('StartDialog (S2)', () => {
       expect(launch).not.toHaveBeenCalled()
 
       fireEvent.click(named)
-      await waitFor(() => expect(launch).toHaveBeenCalledWith(CHROME.executablePath))
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'pipe' })
+      )
       expect(saveSettings).toHaveBeenCalledExactlyOnceWith({ operatorName: 'A. Marsh' })
       expect(answerVpnWarning).toHaveBeenCalledExactlyOnceWith({
         caseId: 'case-1',
@@ -1351,7 +1365,9 @@ describe('StartDialog (S2)', () => {
       target: { value: BRAVE.executablePath }
     })
     fireEvent.click(launchButton('Launch'))
-    await waitFor(() => expect(launch).toHaveBeenCalledWith(BRAVE.executablePath))
+    await waitFor(() =>
+      expect(launch).toHaveBeenCalledWith(BRAVE.executablePath, { connection: 'pipe' })
+    )
     expect(activateCase).toHaveBeenCalledWith('case-1')
     expect(activateCase.mock.invocationCallOrder[0]).toBeLessThan(
       launch.mock.invocationCallOrder[0]
@@ -1533,5 +1549,74 @@ describe('StartDialog (S2)', () => {
     expect(useAppStore.getState().startDialogCaseId).toBeNull()
     expect(launch).not.toHaveBeenCalled()
     expect(activateCase).not.toHaveBeenCalled()
+  })
+
+  // State 17 (ADR-0034, amended 2026-12-01).
+  describe('port mode', () => {
+    const WARNING =
+      'Other programs on this computer, under any user account, could take over this browser ' +
+      'and read its cookies, including any account you sign in to.'
+
+    it('is off by default, warns once turned on, and launches in port mode', async () => {
+      const { launch } = mount({ browsers: [CHROME], egress: DIRECT })
+      open()
+      const body = await dialog()
+      const box = (await within(body).findByRole('checkbox', {
+        name: /Use a loopback port for this Capture Session/
+      })) as HTMLInputElement
+      expect(box.checked).toBe(false)
+      expect(box.disabled).toBe(false)
+      expect(within(body).queryByTestId('launch-port-mode-warning')).toBeNull()
+
+      fireEvent.click(box)
+      const warning = within(body).getByTestId('launch-port-mode-warning')
+      expect(warning.textContent).toBe('Port modei' + WARNING)
+      expect(within(warning).getByRole('img').getAttribute('title')).not.toContain('which signal')
+
+      await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
+      fireEvent.click(launchButton('Launch'))
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'port' })
+      )
+    })
+
+    it("shows a joined session's port mode, cannot be changed, and launches in it", async () => {
+      const { launch } = mount({
+        browsers: [CHROME],
+        egress: DIRECT,
+        status: { state: 'closed', browser: { ...SUMMARY, connection: 'port' } }
+      })
+      useAppStore.setState({ sessionActive: true })
+      open()
+      const body = await dialog()
+      const box = (await within(body).findByRole('checkbox', {
+        name: /Use a loopback port/
+      })) as HTMLInputElement
+      expect(box.checked).toBe(true)
+      expect(box.disabled).toBe(true)
+      expect(within(body).getByTestId('launch-port-mode-warning').textContent).toContain(WARNING)
+      await waitFor(() => expect(launchButton('Launch and join').disabled).toBe(false))
+      fireEvent.click(launchButton('Launch and join'))
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'port' })
+      )
+    })
+
+    it("shows a joined session's default connection, off and disabled", async () => {
+      mount({
+        browsers: [CHROME],
+        egress: DIRECT,
+        status: { state: 'none', sessionConnection: 'pipe' }
+      })
+      useAppStore.setState({ sessionActive: true })
+      open()
+      const body = await dialog()
+      const box = (await within(body).findByRole('checkbox', {
+        name: /Use a loopback port/
+      })) as HTMLInputElement
+      expect(box.checked).toBe(false)
+      expect(box.disabled).toBe(true)
+      expect(within(body).queryByTestId('launch-port-mode-warning')).toBeNull()
+    })
   })
 })

@@ -242,6 +242,19 @@ out="$(TEARDOWN_HOST_OS=Linux run close --branch winpath --merged "$(sha winpath
 check "off Windows, close refuses a drive-letter tree in the git 2.48 form" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "cannot see Windows trees" && [ ! -e "$fx/git-acts.log" ] && has_branch winpath'
 out="$(TEARDOWN_HOST_OS=Linux run sweep --apply 2>&1)"; rc=$?
 check "off Windows, sweep --apply refuses to prune beside a tree in the git 2.48 form" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "refused to prune" && [ ! -e "$fx/git-acts.log" ] && has_tree "/teardown-fixture/gone2" && has_branch winpath'
+# A tree registered from Windows at a WSL network path lists at that path, with any git.
+for net_form in "//wsl.localhost/Ubuntu/teardown-fixture/winpath" '//wsl$/Ubuntu/teardown-fixture/winpath'; do
+  printf 'worktree %s
+HEAD %s
+branch refs/heads/winpath
+prunable gitdir file points to non-existent location
+
+' "$net_form" "$(sha winpath)" > "$fx/wsl-record"
+  out="$(TEARDOWN_HOST_OS=Linux run sweep)"
+  check "off Windows, a tree at $net_form is a report lane" 'printf "%s" "$out" | grep -F "$net_form" | grep -E "report +tree +windows-path" >/dev/null'
+  out="$(TEARDOWN_HOST_OS=Linux run sweep --apply 2>&1)"; rc=$?
+  check "off Windows, sweep --apply refuses to prune beside a tree at $net_form" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "refused to prune" && [ ! -e "$fx/git-acts.log" ] && has_tree "/teardown-fixture/gone2" && has_branch winpath'
+done
 rm -f "$fx/wsl-record"
 run sweep --apply >/dev/null 2>&1
 check "with no drive-letter tree listed, sweep --apply prunes the gone tree" '! has_tree "/teardown-fixture/gone2" && grep -q "worktree prune" "$fx/git-acts.log"'

@@ -29,7 +29,7 @@ to notice.
 
 ## Already drawn: do not redraw
 
-Frame G of `docs/design-handoff/2026-11-17-one-row-chrome/` is the export dialog. The
+Frame G of [`docs/design-handoff/2026-11-17-one-row-chrome/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-17-one-row-chrome) is the export dialog. The
 dialog is built. Add to what is there.
 
 ## Settle first

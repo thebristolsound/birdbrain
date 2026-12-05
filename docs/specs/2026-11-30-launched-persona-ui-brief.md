@@ -18,7 +18,7 @@ hold something different from the others afterwards. Settings has to say so on o
 
 ## Already drawn: do not redraw
 
-The 2026-11-01 bundle (`docs/design-handoff/2026-11-01-launched-browser-revision/`) draws the Persona
+The 2026-11-01 bundle ([`docs/design-handoff/2026-11-01-launched-browser-revision/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-01-launched-browser-revision)) draws the Persona
 picker in the start dialog, the Persona's name in the Capture Session panel, and the refusal to
 delete a Persona whose browser is open (`1q`, state 15). Keep its names: Persona "Harbor Desk", and
 the form "Launched Chrome · Harbor Desk".

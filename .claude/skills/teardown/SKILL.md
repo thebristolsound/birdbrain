@@ -26,10 +26,10 @@ in `.preflight/`: `verification.md`, which the implementer's stop hook
 goes when its PR merges, through `merge.sh`. `--merged <sha>` states the merged head instead
 of asking GitHub, which can lag a merge by seconds.
 
-Close refuses the main checkout, the tree your shell stands in, and a tree under
-`~/.t3/worktrees/` unless `--t3code` is passed. Off Windows it refuses a tree whose path
-starts with a drive letter. `--artefacts` removes no tree, so it accepts the
-tree your shell stands in, and on the Actions host the main checkout. It exits 1 on any refusal and prints why.
+Close refuses the main checkout, the tree your shell stands in, and a t3code tree (under
+`~/.t3/worktrees/`, or named `t3-*` under `~/worktrees/birdbrain/`) unless `--t3code` is passed.
+Off Windows it refuses a tree whose path starts with a drive letter. `--artefacts` removes no
+tree, so it accepts the tree your shell stands in, and on the Actions host the main checkout. It exits 1 on any refusal and prints why.
 
 ## Sweep everything
 

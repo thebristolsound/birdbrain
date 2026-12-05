@@ -68,6 +68,12 @@ echo p > "$fx/scratch/own-orphan/p.txt"; g -C "$fx/scratch/own-orphan" add p.txt
 g -C "$m" worktree add -q --detach "$fx/scratch/dead-orphan" main 2>/dev/null
 g -C "$m" worktree lock --reason "birdbrain preflight pid=$dead created=now" "$fx/scratch/dead-orphan"
 echo q > "$fx/scratch/dead-orphan/q.txt"; g -C "$fx/scratch/dead-orphan" add q.txt; g -C "$fx/scratch/dead-orphan" commit -qm dead-orphan
+# With no root variables set: T3 Code's default root, its trees beside the scratch root (its
+# worktreesDirectory set to ~/worktrees), and a scratch tree under the default scratch root.
+mkdir -p "$fx/home/.t3/worktrees/birdbrain" "$fx/home/worktrees/birdbrain/scratch"
+tree "$fx/home/.t3/worktrees/birdbrain/t3dflt" t3dflt
+tree "$fx/home/worktrees/birdbrain/t3-named" t3named
+g -C "$m" worktree add -q --detach "$fx/home/worktrees/birdbrain/scratch/home-dflt" main 2>/dev/null
 g -C "$m" branch br-merged main; g -C "$m" branch br-moved main; g -C "$m" branch br-nopr main
 echo s > "$m/a.txt"; g -C "$m" stash push -q -m teardown-fixture
 
@@ -87,13 +93,17 @@ pr() { printf '{"number":%s,"state":"%s","headRefName":"%s","headRefOid":"%s","i
   pr 11 MERGED br-merged "$(sha br-merged)"; echo ","
   pr 12 MERGED br-moved "$moved_old"; echo ","
   pr 13 CLOSED main "$(sha br-merged)"; echo ","
+  pr 15 MERGED t3named "$(sha t3named)"; echo ","
+  pr 17 MERGED t3dflt "$(sha t3dflt)"; echo ","
   pr 14 OPEN nopr "$(sha nopr)" | sed 's/false/true/'
   echo "]"
 } > "$fx/prs.json"
 printf '#!/bin/sh\n[ "$1 $2" = "pr list" ] || exit 1\ncat "%s"\n' "$fx/prs.json" > "$fx/bin/gh"
 chmod +x "$fx/bin/gh"
 
-run() { (cd "$m" && PATH="$fx_sh/bin:$PATH" TEARDOWN_T3_ROOT="$fx_sh/t3" TEARDOWN_TMP_ROOT="$fx_sh/tmp" TEARDOWN_SCRATCH_ROOT="$fx_sh/scratch" bash "$td" "$@"); }
+run() { (cd "$m" && PATH="$fx_sh/bin:$PATH" HOME="$fx_sh/home" TEARDOWN_T3_ROOT="$fx_sh/t3" TEARDOWN_TMP_ROOT="$fx_sh/tmp" TEARDOWN_SCRATCH_ROOT="$fx_sh/scratch" bash "$td" "$@"); }
+# The defaults: only HOME points at the fixture.
+run_home() { (cd "$m" && PATH="$fx_sh/bin:$PATH" HOME="$fx_sh/home" TEARDOWN_TMP_ROOT="$fx_sh/tmp" bash "$td" "$@"); }
 has_tree() { git -C "$m" worktree list --porcelain | grep -qx "worktree $1"; }
 has_branch() { git -C "$m" show-ref --verify --quiet "refs/heads/$1"; }
 
@@ -138,6 +148,13 @@ check "close lifts its own session's lock (the creation rule)" '[ "$rc" -eq 0 ] 
 CLAUDE_PID=1 run close "$fx/scratch/own-orphan" >/dev/null 2>&1; rc=$?
 check "close refuses another session's locked detached tree at an unreachable commit" '[ "$rc" -eq 1 ] && has_tree "$fx/scratch/own-orphan"'
 check "close --branch with no holder is a no-op" 'run close --branch nosuch | grep -q "no worktree holds nosuch"'
+run_home close "$fx/home/.t3/worktrees/birdbrain/t3dflt" >/dev/null 2>&1; rc=$?
+check "close refuses a tree under the default t3code root" '[ "$rc" -eq 1 ] && has_tree "$fx/home/.t3/worktrees/birdbrain/t3dflt"'
+run_home close --branch t3named --merged "$(sha t3named)" >/dev/null 2>&1; rc=$?
+check "close --branch --merged refuses a t3-* tree beside the scratch root" '[ "$rc" -eq 1 ] && has_tree "$fx/home/worktrees/birdbrain/t3-named" && has_branch t3named'
+out="$(run_home sweep)"
+check "sweep demotes a t3-* tree beside the scratch root" 'printf "%s" "$out" | grep -E "report +tree +merged +$fx/home/worktrees/birdbrain/t3-named .*t3code-tree" >/dev/null'
+check "sweep still offers a tree under the default scratch root" 'printf "%s" "$out" | grep -E "apply +tree +detached-scratch +$fx/home/worktrees/birdbrain/scratch/home-dflt" >/dev/null'
 
 # Apply.
 run sweep --apply >/dev/null; rc=$?
@@ -154,6 +171,7 @@ check "serena drift plus another change: kept" 'has_tree "$fx/trees/serena-real"
 check "live lock: kept" 'has_tree "$fx/trees/live"'
 check "dead lock: removed" '! has_tree "$fx/trees/deadlock"'
 check "t3code tree: kept without --t3code" 'has_tree "$fx/t3/birdbrain/t3tree"'
+check "t3-* tree beside the scratch root: kept without --t3code" 'has_tree "$fx/home/worktrees/birdbrain/t3-named"'
 check "gone directory: pruned" '! has_tree "$fx/trees/gone"'
 check "detached scratch under the tmp root: removed" '! has_tree "$fx/tmp/scratch"'
 check "detached with an unreachable commit: kept" 'has_tree "$fx/tmp/orphan"'
@@ -170,6 +188,7 @@ check "stash untouched" 'git -C "$m" stash list | grep -q teardown-fixture'
 
 run sweep --apply --t3code >/dev/null
 check "t3code tree: removed with --t3code" '! has_tree "$fx/t3/birdbrain/t3tree" && ! has_branch t3tree'
+check "t3-* tree beside the scratch root: removed with --t3code" '! has_tree "$fx/home/worktrees/birdbrain/t3-named"'
 
 # Off Windows (WSL), git lists a Windows-registered tree as Q:/... and prunable. A gone tree
 # beside it must not trigger the repository-wide prune that would drop its registration.

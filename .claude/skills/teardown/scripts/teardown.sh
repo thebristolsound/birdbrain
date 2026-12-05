@@ -41,6 +41,9 @@ foreign_path() { [ "$on_windows" -eq 0 ] && drive_path "$1"; }
 
 # The tree roots are variables so the tests can place fixture trees without touching real ones.
 t3_root="$(gitpath "${TEARDOWN_T3_ROOT:-$HOME/.t3/worktrees}")"
+# T3 Code's worktreesDirectory setting moves its trees: set to ~/worktrees, as on the
+# maintainer's Windows machine, they land beside the scratch root as birdbrain/t3-<id>.
+t3_named_root="$(gitpath "$HOME/worktrees/birdbrain")"
 tmp_root="$(gitpath "${TEARDOWN_TMP_ROOT:-/tmp}")"
 # Where the creation rule (SKILL.md) puts scratch trees: on disk, because /tmp on the
 # maintainer's machine is a shared tmpfs. Trees under /tmp from before that rule still count.
@@ -124,6 +127,11 @@ age_days() {
 
 under() { case "$1/" in "$2"/*) return 0 ;; *) return 1 ;; esac; }
 under_scratch() { under "$1" "$tmp_root" || under "$1" "$scratch_root"; }
+t3_tree() {
+  under "$1" "$t3_root" && return 0
+  under "$1" "$t3_named_root" || return 1
+  case "${1:${#t3_named_root}+1}" in [Tt]3-*) return 0 ;; *) return 1 ;; esac
+}
 tip_merged() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
 # Echoes "<apply|report> <lane> <detail>" for one tree. Apply lanes are the only ones any
@@ -244,7 +252,7 @@ if [ "$cmd" = close ]; then
     if foreign_path "$path"; then
       say "refused $path: a Windows path, and this host cannot see Windows trees; close it from Windows"; rc=1; continue
     fi
-    if under "$path" "$t3_root" && [ "$t3" -eq 0 ]; then
+    if t3_tree "$path" && [ "$t3" -eq 0 ]; then
       say "refused $path: a t3code thread tree; pass --t3code to close it"; rc=1; continue
     fi
     clean_artefacts "$path"
@@ -277,7 +285,7 @@ note() {
 gate() {
   # Demotes an apply lane to report under the t3code and age gates; echoes the reason if so.
   local path="$1" head="$2" days
-  if [ -n "$path" ] && under "$path" "$t3_root" && [ "$t3" -eq 0 ]; then echo "t3code-tree"; return; fi
+  if [ -n "$path" ] && t3_tree "$path" && [ "$t3" -eq 0 ]; then echo "t3code-tree"; return; fi
   if [ -n "$older" ]; then days="$(age_days "$path" "$head")"; [ "$days" -ge "$older" ] || echo "${days}d-old"; fi
 }
 

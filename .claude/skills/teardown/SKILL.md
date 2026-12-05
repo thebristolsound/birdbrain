@@ -61,8 +61,9 @@ merge leaves no ancestry, so `git merge-base` cannot answer it.
 Everything else is a report lane: listed and left, whatever the flags. That covers an open
 PR, no PR, a dirty tree, a lock whose process ID is alive or unnamed, the main checkout, mangled
 `\wsl.localhost` paths, a drive-letter path seen off Windows, a merged branch whose tip moved,
-and every stash entry. Git 2.47 and older under WSL lists every tree registered from Windows
-that way (2.48 and later list it under `.git/worktrees/<id>/`, which this check misses), so
+and every stash entry. Git under WSL lists a tree registered from Windows that way (from 2.48
+with the drive path under `.git/worktrees/<id>/`) or, when it was registered at a
+`//wsl.localhost/` or `//wsl$/` path, at that path; the check recognises all three, so
 while one is listed `--apply` skips `git worktree prune`, which would drop their registrations
 too, and exits 1. A t3code tree or one younger than `--older-than` shows its apply lane
 demoted, with the reason.

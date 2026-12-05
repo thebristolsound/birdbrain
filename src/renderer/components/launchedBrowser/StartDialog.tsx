@@ -372,9 +372,11 @@ export function StartDialog() {
             />
           ) : (
             <>
-              <p className="mt-1 text-text-muted">
-                Sites can tell that software drives this browser.
-              </p>
+              {!portMode.checked && (
+                <p className="mt-1 text-text-muted">
+                  Sites can tell that software drives this browser.
+                </p>
+              )}
               <dl className="mt-3 grid grid-cols-[96px_minmax(0,1fr)] items-start gap-x-3 gap-y-2">
                 {picking && (
                   <>

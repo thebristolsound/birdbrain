@@ -1556,6 +1556,8 @@ describe('StartDialog (S2)', () => {
     const WARNING =
       'Other programs on this computer, under any user account, could take over this browser ' +
       'and read its cookies, including any account you sign in to.'
+    // True over the pipe only: on a port, pages read `navigator.webdriver` as false.
+    const SITES_CAN_TELL = 'Sites can tell that software drives this browser.'
 
     it('is off by default, warns once turned on, and launches in port mode', async () => {
       const { launch } = mount({ browsers: [CHROME], egress: DIRECT })
@@ -1567,8 +1569,10 @@ describe('StartDialog (S2)', () => {
       expect(box.checked).toBe(false)
       expect(box.disabled).toBe(false)
       expect(within(body).queryByTestId('launch-port-mode-warning')).toBeNull()
+      expect(body.textContent).toContain(SITES_CAN_TELL)
 
       fireEvent.click(box)
+      expect(body.textContent).not.toContain(SITES_CAN_TELL)
       const warning = within(body).getByTestId('launch-port-mode-warning')
       expect(warning.textContent).toBe('Port modei' + WARNING)
       expect(within(warning).getByRole('img').getAttribute('title')).not.toContain('which signal')
@@ -1595,6 +1599,7 @@ describe('StartDialog (S2)', () => {
       expect(box.checked).toBe(true)
       expect(box.disabled).toBe(true)
       expect(within(body).getByTestId('launch-port-mode-warning').textContent).toContain(WARNING)
+      expect(body.textContent).not.toContain(SITES_CAN_TELL)
       await waitFor(() => expect(launchButton('Launch and join').disabled).toBe(false))
       fireEvent.click(launchButton('Launch and join'))
       await waitFor(() =>

@@ -227,7 +227,7 @@ const CODE_LABELS: Record<LogCode, string> = {
     "This installation's signing key is not protected at rest — see Settings → Diagnostics",
   'signingKey.generation_declined': 'Birdbrain quit — the signing key warning was not acknowledged',
   'settings.unreadable_timestamping_fail_closed':
-    "Couldn't read saved settings. Using defaults with timestamping off; nothing but Shared Case sync is sent until an Egress is chosen.",
+    "Couldn't read saved settings. Timestamping stays off unless switched on, and only Shared Case sync is sent unless an Egress is chosen.",
   'settings.unreadable_write_refused':
     "Couldn't read saved settings — the change applies until Birdbrain quits but was not saved",
   'settings.fresh_install_seed_failed': "Couldn't save initial settings",

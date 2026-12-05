@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, chmodSync, readFileSync } from 'fs'
+import { mkdtempSync, mkdirSync, rmSync, existsSync, chmodSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { writeFileSync } from 'fs'
@@ -588,6 +588,22 @@ describe('settings', () => {
           })
         }
       )
+
+      // The fail-closed notice's label (notify.ts) states the Egress clause conditionally,
+      // because the warning comes back after the operator has chosen one.
+      it('logs the fail-closed warning again after an Egress is chosen, timestamping still off', () => {
+        // A directory at the settings path fails every read, with no chmod for root to bypass.
+        mkdirSync(settingsFile)
+        updateSettings({ egress: { kind: 'direct' } })
+        loggerWarn.mockClear()
+        expect(getSettings()).toMatchObject({ tsaEnabled: false, egress: { kind: 'direct' } })
+        expect(loggerWarn).toHaveBeenCalledWith(
+          'settings',
+          'settings.unreadable_timestamping_fail_closed',
+          undefined,
+          expect.anything()
+        )
+      })
 
       it.skipIf(process.getuid?.() === 0)(
         'keeps a held opt-out after the file becomes readable again',

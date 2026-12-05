@@ -7,6 +7,10 @@ td="$here/teardown.sh"
 fx="$(mktemp -d)"
 fx="$(cd "$fx" && pwd -P)"
 trap 'rm -rf "$fx"' EXIT
+# On Windows git reports C:/... for what the shell calls /tmp/..., so the checks compare in
+# git's form, and the roots go in the shell's form to prove teardown.sh converts them.
+fx_sh="$fx"
+if command -v cygpath >/dev/null 2>&1; then fx="$(cygpath -m "$fx")"; fi
 fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -89,7 +93,7 @@ pr() { printf '{"number":%s,"state":"%s","headRefName":"%s","headRefOid":"%s","i
 printf '#!/bin/sh\n[ "$1 $2" = "pr list" ] || exit 1\ncat "%s"\n' "$fx/prs.json" > "$fx/bin/gh"
 chmod +x "$fx/bin/gh"
 
-run() { (cd "$m" && PATH="$fx/bin:$PATH" TEARDOWN_T3_ROOT="$fx/t3" TEARDOWN_TMP_ROOT="$fx/tmp" TEARDOWN_SCRATCH_ROOT="$fx/scratch" bash "$td" "$@"); }
+run() { (cd "$m" && PATH="$fx_sh/bin:$PATH" TEARDOWN_T3_ROOT="$fx_sh/t3" TEARDOWN_TMP_ROOT="$fx_sh/tmp" TEARDOWN_SCRATCH_ROOT="$fx_sh/scratch" bash "$td" "$@"); }
 has_tree() { git -C "$m" worktree list --porcelain | grep -qx "worktree $1"; }
 has_branch() { git -C "$m" show-ref --verify --quiet "refs/heads/$1"; }
 
@@ -116,7 +120,7 @@ GITHUB_ACTIONS=true run close "$m" --artefacts >/dev/null 2>&1; rc=$?
 check "--artefacts on Actions clears the main checkout and keeps it" '[ "$rc" -eq 0 ] && [ ! -e "$m/.preflight/check.md" ] && has_tree "$m" && [ -f "$m/a.txt" ]'
 run close "$fx/t3/birdbrain/t3tree" >/dev/null 2>&1; rc=$?
 check "close refuses a t3code tree without --t3code" '[ "$rc" -eq 1 ] && has_tree "$fx/t3/birdbrain/t3tree"'
-(cd "$fx/trees/merged" && PATH="$fx/bin:$PATH" TEARDOWN_T3_ROOT="$fx/t3" TEARDOWN_TMP_ROOT="$fx/tmp" bash "$td" close) >/dev/null 2>&1; rc=$?
+(cd "$fx_sh/trees/merged" && PATH="$fx_sh/bin:$PATH" TEARDOWN_T3_ROOT="$fx_sh/t3" TEARDOWN_TMP_ROOT="$fx_sh/tmp" bash "$td" close) >/dev/null 2>&1; rc=$?
 check "close refuses the tree the caller stands in" '[ "$rc" -eq 1 ] && has_tree "$fx/trees/merged"'
 run close "$fx/trees/artefacts" --artefacts >/dev/null
 check "--artefacts removes an ignored output" '[ ! -e "$fx/trees/artefacts/.preflight/check.md" ]'

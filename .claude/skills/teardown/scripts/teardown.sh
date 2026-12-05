@@ -30,12 +30,16 @@ case "$cmd" in close|sweep) ;; *)
 esac
 [ -z "$older" ] || [[ "$older" =~ ^[0-9]+$ ]] || { echo "teardown: --older-than takes a number of days" >&2; exit 2; }
 
+# Git for Windows reports worktree paths as C:/..., while $HOME and pwd in Git Bash give /c/...
+# Every shell path is put in git's form, or the root and caller checks would never match.
+gitpath() { if [ -n "$1" ] && command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+
 # The tree roots are variables so the tests can place fixture trees without touching real ones.
-t3_root="${TEARDOWN_T3_ROOT:-$HOME/.t3/worktrees}"
-tmp_root="${TEARDOWN_TMP_ROOT:-/tmp}"
+t3_root="$(gitpath "${TEARDOWN_T3_ROOT:-$HOME/.t3/worktrees}")"
+tmp_root="$(gitpath "${TEARDOWN_TMP_ROOT:-/tmp}")"
 # Where the creation rule (SKILL.md) puts scratch trees: on disk, because /tmp on the
 # maintainer's machine is a shared tmpfs. Trees under /tmp from before that rule still count.
-scratch_root="${TEARDOWN_SCRATCH_ROOT:-$HOME/worktrees/birdbrain/scratch}"
+scratch_root="$(gitpath "${TEARDOWN_SCRATCH_ROOT:-$HOME/worktrees/birdbrain/scratch}")"
 artefact_paths=".preflight .health coverage test-results playwright-report out dist extension/dist .serena/cache"
 kept_artefact=".preflight/verification.md"
 
@@ -46,7 +50,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$PWD"; git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || repo="$here"
 main_wt="$(git -C "$repo" worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')"
 [ -n "$main_wt" ] || fail "not inside a git repository"
-caller="$(pwd -P)"
+caller="$(gitpath "$(pwd -P)")"
 own_pid=""; [ "$cmd" = close ] && own_pid="${CLAUDE_PID:-}"
 
 # One record per registered tree: path, head, branch, lock reason, prunable. "-" marks an empty
@@ -122,7 +126,7 @@ tip_merged() { case ",$2," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 classify_tree() {
   local path="$1" head="$2" br="$3" lock="$4" prunable="$5" pid state
   if [ "$path" = "$main_wt" ]; then echo "report main-checkout -"; return; fi
-  case "$path" in /*) ;; *) echo "report mangled-path -"; return ;; esac
+  case "$path" in /* | [A-Za-z]:/*) ;; *) echo "report mangled-path -"; return ;; esac
   case "$path" in *\\*) echo "report mangled-path -"; return ;; esac
   if [ "$prunable" = yes ] || [ ! -d "$path" ]; then echo "apply gone -"; return; fi
   if [ "$lock" != "-" ]; then

@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+      GH_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
     steps:
       # fetch-depth: 0 because the implementer's diff base and the reviewer's
       # completion controls are computed against origin/main, and the post-check
@@ -102,12 +102,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          token: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
 
       - name: Identity
         id: identity
         env:
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
         run: bash .github/scripts/dispatch/identity.sh

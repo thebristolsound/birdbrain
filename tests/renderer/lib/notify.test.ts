@@ -111,4 +111,13 @@ describe('labelForCode', () => {
     const repeated = labels.filter((label, i) => labels.indexOf(label) !== i)
     expect(repeated).toEqual([])
   })
+
+  // settings.ts logs this code again after the operator chooses an Egress (pinned in
+  // tests/main/services/settings.test.ts), so the label cannot say none is chosen yet.
+  it('states the unreadable-settings Egress clause as a condition, not a current state', async () => {
+    const { labelForCode } = await import('@renderer/lib/notify')
+    const label = labelForCode('settings.unreadable_timestamping_fail_closed')
+    expect(label).not.toMatch(/until an Egress is chosen/)
+    expect(label).toMatch(/unless an Egress is chosen/)
+  })
 })

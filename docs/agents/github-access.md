@@ -214,8 +214,10 @@ above about MCP writes remain accurate for non-dispatch work.
   variable `BIRDBRAIN_AGENT_GH_TOKEN_SLOT` names the active slot, `a` or `b`; unset reads slot
   A. Every workflow that uses the token reads the active slot, so a rotation stores the new
   token in the idle slot and flips the variable, and flipping it back restores the old token
-  until that token is deleted. A run reads the slot when its job starts. The health workflow
-  reports any other value of the variable. `BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES` describes the
+  until that token is deleted. A run reads the slot when its job starts. The workflows name
+  both secrets statically, because indexing `secrets` by a computed name hands every secret to
+  the runner. The expression falls back to slot A when slot B is selected but empty, so the
+  health workflow reports that state and any value of the variable other than `a` or `b`. `BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES` describes the
   active slot's token.
 - The checkout's git credential is that token, so branch pushes from the implementer go out
   as the machine account over HTTPS, and commit author and committer are set to it.

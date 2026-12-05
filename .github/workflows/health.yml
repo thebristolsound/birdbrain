@@ -54,10 +54,11 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
           BIRDBRAIN_AGENT_GH_TOKEN_SLOT: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT }}
+          BIRDBRAIN_AGENT_GH_TOKEN_B_SET: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN_B != '' }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           CLAUDE_CODE_OAUTH_TOKEN_EXPIRES: ${{ vars.CLAUDE_CODE_OAUTH_TOKEN_EXPIRES }}
         run: bash .github/scripts/health/check.sh

@@ -78,7 +78,7 @@ jobs:
       - name: Enable auto-merge as the machine account
         env:
           GH_TOKEN: ${{ github.token }}
-          AGENT_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
+          AGENT_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           AGENT_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}

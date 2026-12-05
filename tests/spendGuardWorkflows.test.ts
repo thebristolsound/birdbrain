@@ -17,6 +17,7 @@ const GUARD_OR_MACHINE = `(${GUARD} || github.triggering_actor == 'birdbrain-age
 const ENVIRONMENT = 'paid-runs'
 const PAID_SECRETS = [
   'BIRDBRAIN_AGENT_GH_TOKEN',
+  'BIRDBRAIN_AGENT_GH_TOKEN_B',
   'CLAUDE_CODE_OAUTH_TOKEN',
   'RELEASE_TAG_TOKEN',
   'TYPESAFE_API_KEY'
@@ -126,8 +127,16 @@ const allJobs: Job[] = readdirSync(WORKFLOWS)
     }))
   })
 
-const readsSecret = ({ block }: Job): boolean =>
-  block.some((line) => /\bsecrets\.[A-Z_]+/.test(line))
+// The machine token is read by index, `secrets[<slot> && 'NAME_B' || 'NAME']`, so the quoted
+// names inside the brackets count as reads too.
+const secretNames = (line: string): string[] => [
+  ...[...line.matchAll(/\bsecrets\.([A-Z_]+)/g)].map((m) => m[1]),
+  ...[...line.matchAll(/\bsecrets\[([^\]]*)\]/g)].flatMap(([, inner]) =>
+    [...inner.matchAll(/'([A-Z_]+)'/g)].map((m) => m[1])
+  )
+]
+
+const readsSecret = ({ block }: Job): boolean => block.some((line) => secretNames(line).length > 0)
 
 const secretJobs = allJobs
   .filter(readsSecret)
@@ -215,9 +224,7 @@ describe(`the ${ENVIRONMENT} environment`, () => {
     const read = new Set(
       paidJobs
         .filter((entry) => `${entry.file} ${entry.job}` !== RELAY.job)
-        .flatMap(({ block }) =>
-          block.flatMap((line) => [...line.matchAll(/\bsecrets\.([A-Z_]+)/g)].map((m) => m[1]))
-        )
+        .flatMap(({ block }) => block.flatMap(secretNames))
     )
     expect([...read].sort()).toEqual(PAID_SECRETS)
   })
@@ -228,7 +235,7 @@ describe(`the ${ENVIRONMENT} environment`, () => {
     )
     expect(holders.map(({ file, job }) => `${file} ${job}`)).toEqual([RELAY.job])
     const relay = holders[0]
-    const others = [...relay.block.join('\n').matchAll(/\bsecrets\.([A-Z_]+)/g)].map((m) => m[1])
+    const others = relay.block.flatMap(secretNames)
     expect(new Set(others)).toEqual(new Set([RELAY.secret]))
   })
 

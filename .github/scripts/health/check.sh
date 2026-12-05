@@ -38,13 +38,15 @@ days_until() { echo $(( ( $(date -u -d "$1" +%s) - $(date -u -d "$today" +%s) ) 
 
 # 1. The machine account's GitHub token: same three checks as identity.sh, but a
 #    failure is a finding rather than an exit, so the other checks still run.
-#    The workflows read slot A for any slot value but b, and for b when slot B is
-#    empty, so either mistake would quietly keep the old token in use.
+#    The workflows test the slot with `== 'b'`, which GitHub evaluates without
+#    regard to case, so they read slot B for b or B and slot A for any other
+#    value, and for b or B when slot B is empty. Either mistake would quietly
+#    keep the old token in use.
 case "${BIRDBRAIN_AGENT_GH_TOKEN_SLOT:-}" in
-  '' | a) ;;
-  b)
+  '' | a | A) ;;
+  b | B)
     [[ "${BIRDBRAIN_AGENT_GH_TOKEN_B_SET:-}" == true ]] \
-      || finding 'BIRDBRAIN_AGENT_GH_TOKEN_SLOT is b but slot B is empty (workflows are reading slot A)'
+      || finding "BIRDBRAIN_AGENT_GH_TOKEN_SLOT is $BIRDBRAIN_AGENT_GH_TOKEN_SLOT but slot B is empty (workflows are reading slot A)"
     ;;
   *) finding "BIRDBRAIN_AGENT_GH_TOKEN_SLOT is '$BIRDBRAIN_AGENT_GH_TOKEN_SLOT'; set it to a or b (workflows are reading slot A)" ;;
 esac

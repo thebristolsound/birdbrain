@@ -7,7 +7,7 @@ with a merged PR. The rules for closing and sweeping live in
 
 | Path                               | Created by                                  | Removed by                                                        |
 | ---------------------------------- | ------------------------------------------- | ----------------------------------------------------------------- |
-| `~/.t3/worktrees/birdbrain/*`      | a t3code thread; `scripts/setup-worktree.sh` runs on creation | `teardown.sh` with `--t3code`; t3code's own `storageCleanup` did not reclaim them |
+| `~/.t3/worktrees/birdbrain/*`, or `~/worktrees/birdbrain/t3-*` when t3code's `worktreesDirectory` is `~/worktrees` | a t3code thread; `scripts/setup-worktree.sh` runs on creation | `teardown.sh` with `--t3code`; t3code's own `storageCleanup` did not reclaim them |
 | `<repo>/.claude/worktrees/agent-*` | the Agent tool's worktree isolation, `EnterWorktree` | the Agent tool when unchanged; otherwise `merge.sh` at merge, or a sweep |
 | `~/worktrees/birdbrain/scratch/*` (`/tmp/birdbrain-wt/*` before 2026-11-04) | an agent following the skill's creation rule (pr-sweep conflict, review and preflight trees) | the creating agent with `teardown.sh close`; a sweep once its lock process ID is dead |
 | Local branch                       | implementer, t3code, interactive sessions   | `merge.sh` step 8 via `teardown.sh close --branch`; a sweep       |

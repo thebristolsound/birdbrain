@@ -26,9 +26,10 @@ in `.preflight/`: `verification.md`, which the implementer's stop hook
 goes when its PR merges, through `merge.sh`. `--merged <sha>` states the merged head instead
 of asking GitHub, which can lag a merge by seconds.
 
-Close refuses the main checkout, the tree your shell stands in, and a tree under
-`~/.t3/worktrees/` unless `--t3code` is passed. `--artefacts` removes no tree, so it accepts the
-tree your shell stands in, and on the Actions host the main checkout. It exits 1 on any refusal and prints why.
+Close refuses the main checkout, the tree your shell stands in, and a t3code tree (under
+`~/.t3/worktrees/`, or named `t3-*` under `~/worktrees/birdbrain/`) unless `--t3code` is passed.
+Off Windows it refuses a tree whose path starts with a drive letter. `--artefacts` removes no
+tree, so it accepts the tree your shell stands in, and on the Actions host the main checkout. It exits 1 on any refusal and prints why.
 
 ## Sweep everything
 
@@ -59,8 +60,12 @@ merge leaves no ancestry, so `git merge-base` cannot answer it.
 
 Everything else is a report lane: listed and left, whatever the flags. That covers an open
 PR, no PR, a dirty tree, a lock whose process ID is alive or unnamed, the main checkout, mangled
-`\wsl.localhost` paths, a merged branch whose tip moved, and every stash entry. A t3code
-tree or one younger than `--older-than` shows its apply lane demoted, with the reason.
+`\wsl.localhost` paths, a drive-letter path seen off Windows, a merged branch whose tip moved,
+and every stash entry. Git 2.47 and older under WSL lists every tree registered from Windows
+that way (2.48 and later list it under `.git/worktrees/<id>/`, which this check misses), so
+while one is listed `--apply` skips `git worktree prune`, which would drop their registrations
+too, and exits 1. A t3code tree or one younger than `--older-than` shows its apply lane
+demoted, with the reason.
 
 Removal never passes `--force`, so git refuses a tree that turned dirty between the check and
 the act. A lock is lifted only when the process ID in its reason is dead.

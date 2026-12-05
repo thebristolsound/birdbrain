@@ -63,7 +63,8 @@ PR, no PR, a dirty tree, a lock whose process ID is alive or unnamed, the main c
 `\wsl.localhost` paths, a drive-letter path seen off Windows, a merged branch whose tip moved,
 and every stash entry. Git under WSL lists a tree registered from Windows that way (from 2.48
 with the drive path under `.git/worktrees/<id>/`) or, when it was registered at a
-`//wsl.localhost/` or `//wsl$/` path, at that path; the check recognises all three, so
+`//wsl.localhost/` or `//wsl$/` path, at that path; the check recognises all three in any
+letter case, so
 while one is listed `--apply` skips `git worktree prune`, which would drop their registrations
 too, and exits 1. A t3code tree or one younger than `--older-than` shows its apply lane
 demoted, with the reason.

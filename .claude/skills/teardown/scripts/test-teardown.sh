@@ -199,25 +199,38 @@ run sweep --apply --t3code >/dev/null
 check "t3code tree: removed with --t3code" '! has_tree "$fx/t3/birdbrain/t3tree" && ! has_branch t3tree'
 check "t3-* tree beside the scratch root: removed with --t3code" '! has_tree "$fx/home/worktrees/birdbrain/t3-named"'
 
-# Off Windows (WSL), git lists a Windows-registered tree as Q:/... and prunable. A gone tree
-# beside it must not trigger the repository-wide prune that would drop its registration.
-tree "$fx/trees/winpath" winpath
-printf 'Q:/teardown-fixture/winpath/.git\n' > "$(git -C "$fx/trees/winpath" rev-parse --absolute-git-dir)/gitdir"
-rm -rf "$fx/trees/winpath"
-# A root-relative path, so the gone tree is not a drive path when the host is Windows too.
+# Off Windows (WSL), git lists a Windows-registered tree as Q:/... and prunable. Git 2.48 and
+# later resolve such a gitdir as relative on Linux, so a git shim prints the record the way
+# git 2.43 under WSL does, and logs any prune or remove the script runs.
+real_git="$(command -v git)"
+cat > "$fx/bin/git" <<EOF
+#!/bin/sh
+case " \$* " in
+  *" worktree list --porcelain "*)
+    "$real_git" "\$@" || exit
+    [ -f "$fx/wsl-record" ] && cat "$fx/wsl-record"
+    exit 0 ;;
+  *" worktree prune "* | *" worktree remove "*) echo "\$*" >> "$fx/git-acts.log" ;;
+esac
+exec "$real_git" "\$@"
+EOF
+chmod +x "$fx/bin/git"
+g -C "$m" branch winpath main
+printf 'worktree Q:/teardown-fixture/winpath\nHEAD %s\nbranch refs/heads/winpath\nprunable gitdir file points to non-existent location\n\n' "$(sha winpath)" > "$fx/wsl-record"
+# A gone tree beside it, at a root-relative path so it is not a drive path on Windows either.
 tree "$fx/trees/gone2" gone2
 printf '/teardown-fixture/gone2/.git\n' > "$(git -C "$fx/trees/gone2" rev-parse --absolute-git-dir)/gitdir"
 rm -rf "$fx/trees/gone2"
-if has_tree "Q:/teardown-fixture/winpath" && has_tree "/teardown-fixture/gone2"; then
-  out="$(TEARDOWN_HOST_OS=Linux run sweep)"
-  check "off Windows, a drive-letter tree is a report lane" 'printf "%s" "$out" | grep -E "report +tree +windows-path +Q:/teardown-fixture/winpath" >/dev/null'
-  out="$(TEARDOWN_HOST_OS=Linux run close --branch winpath --merged "$(sha winpath)" 2>&1)"; rc=$?
-  check "off Windows, close refuses a drive-letter tree" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "cannot see Windows trees" && has_tree "Q:/teardown-fixture/winpath"'
-  out="$(TEARDOWN_HOST_OS=Linux run sweep --apply 2>&1)"; rc=$?
-  check "off Windows, sweep --apply refuses to prune beside a drive-letter tree" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "refused to prune" && has_tree "Q:/teardown-fixture/winpath" && has_tree "/teardown-fixture/gone2"'
-else
-  echo "skip off-Windows drive-letter checks: this git does not list the fixture gitdirs as written"
-fi
+rm -f "$fx/git-acts.log"
+out="$(TEARDOWN_HOST_OS=Linux run sweep)"
+check "off Windows, a drive-letter tree is a report lane" 'printf "%s" "$out" | grep -E "report +tree +windows-path +Q:/teardown-fixture/winpath" >/dev/null'
+out="$(TEARDOWN_HOST_OS=Linux run close --branch winpath --merged "$(sha winpath)" 2>&1)"; rc=$?
+check "off Windows, close refuses a drive-letter tree" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "cannot see Windows trees" && [ ! -e "$fx/git-acts.log" ] && has_branch winpath'
+out="$(TEARDOWN_HOST_OS=Linux run sweep --apply 2>&1)"; rc=$?
+check "off Windows, sweep --apply refuses to prune beside a drive-letter tree" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "refused to prune" && [ ! -e "$fx/git-acts.log" ] && has_tree "/teardown-fixture/gone2" && has_branch winpath'
+rm -f "$fx/wsl-record"
+run sweep --apply >/dev/null 2>&1
+check "with no drive-letter tree listed, sweep --apply prunes the gone tree" '! has_tree "/teardown-fixture/gone2" && grep -q "worktree prune" "$fx/git-acts.log"'
 
 echo "$fails failure(s)"
 [ "$fails" -eq 0 ]

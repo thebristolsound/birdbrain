@@ -80,7 +80,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+      GH_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
     steps:
       # fetch-depth: 0 because the reviewer diffs against origin/main. The default
       # token: this job pushes nothing. The default branch whatever the event, so a
@@ -93,7 +93,7 @@ jobs:
       - name: Identity
         id: identity
         env:
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
         run: bash .github/scripts/dispatch/identity.sh

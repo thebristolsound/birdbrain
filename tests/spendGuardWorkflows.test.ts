@@ -17,6 +17,7 @@ const GUARD_OR_MACHINE = `(${GUARD} || github.triggering_actor == 'birdbrain-age
 const ENVIRONMENT = 'paid-runs'
 const PAID_SECRETS = [
   'BIRDBRAIN_AGENT_GH_TOKEN',
+  'BIRDBRAIN_AGENT_GH_TOKEN_B',
   'CLAUDE_CODE_OAUTH_TOKEN',
   'RELEASE_TAG_TOKEN',
   'TYPESAFE_API_KEY'

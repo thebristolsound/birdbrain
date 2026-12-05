@@ -205,10 +205,20 @@ above about MCP writes remain accurate for non-dispatch work.
 
 - `gh` is preinstalled and `GH_TOKEN` for the whole job is the machine token, so bare `gh`
   and `agh` are the same identity. The environment probe reads `LOCAL`.
-- An identity step writes `~/.config/birdbrain-agent/env` from the repository secret
-  `BIRDBRAIN_AGENT_GH_TOKEN` and the repository variables `BIRDBRAIN_AGENT_GH_LOGIN` and
+- An identity step writes `~/.config/birdbrain-agent/env` from the active token slot (next
+  bullet) and the repository variables `BIRDBRAIN_AGENT_GH_LOGIN` and
   `BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES`, then runs the same `gh api user` check the skill runs.
   A token that is missing, expired, or resolves to another login fails the job.
+- The machine token has two slots, both `paid-runs` environment secrets: slot A is
+  `BIRDBRAIN_AGENT_GH_TOKEN` and slot B is `BIRDBRAIN_AGENT_GH_TOKEN_B`. The repository
+  variable `BIRDBRAIN_AGENT_GH_TOKEN_SLOT` names the active slot, `a` or `b`; unset reads slot
+  A. Every workflow that uses the token reads the active slot, so a rotation stores the new
+  token in the idle slot and flips the variable, and flipping it back restores the old token
+  until that token is deleted. A run reads the slot when its job starts. The workflows name
+  both secrets statically, because indexing `secrets` by a computed name hands every secret to
+  the runner. The expression falls back to slot A when slot B is selected but empty, so the
+  health workflow reports that state and any value of the variable other than `a` or `b`. `BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES` describes the
+  active slot's token.
 - The checkout's git credential is that token, so branch pushes from the implementer go out
   as the machine account over HTTPS, and commit author and committer are set to it.
 - Project MCP servers are disabled for the cycle.

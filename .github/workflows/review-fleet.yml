@@ -102,14 +102,14 @@ jobs:
       - name: Identity
         id: identity
         env:
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
         run: bash .github/scripts/dispatch/identity.sh
       - name: Plan
         id: plan
         env:
-          GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
           MACHINE: ${{ steps.identity.outputs.login }}
           RECOVER_VERIFICATION: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_verification }}
           REREVIEW_FINDER: ${{ github.event_name == 'workflow_dispatch' && inputs.rereview_finder }}
@@ -194,7 +194,7 @@ jobs:
       - name: Identity
         id: identity
         env:
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
         run: bash .github/scripts/dispatch/identity.sh
@@ -208,7 +208,7 @@ jobs:
       - name: Record
         id: record
         env:
-          GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
           MACHINE: ${{ steps.identity.outputs.login }}
           SHA: ${{ needs.plan.outputs.sha }}
           ACTION: ${{ needs.plan.outputs.action }}
@@ -268,13 +268,13 @@ jobs:
       - name: Identity
         id: identity
         env:
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
         run: bash .github/scripts/dispatch/identity.sh
       - name: Gate
         env:
-          GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
           MACHINE: ${{ steps.identity.outputs.login }}
         run: node .github/scripts/review-fleet/fleet.mjs gate "$GITHUB_REPOSITORY" "$PR"
 
@@ -298,14 +298,14 @@ jobs:
       - name: Identity
         id: identity
         env:
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
         run: bash .github/scripts/dispatch/identity.sh
       - name: Sweep
         id: sweep
         env:
-          GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          GH_TOKEN: ${{ secrets[vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && 'BIRDBRAIN_AGENT_GH_TOKEN_B' || 'BIRDBRAIN_AGENT_GH_TOKEN'] }}
           MACHINE: ${{ steps.identity.outputs.login }}
         run: node .github/scripts/review-fleet/fleet.mjs sweep "$GITHUB_REPOSITORY"
       # The workflow token: a workflow_dispatch it creates starts a run, and plan admits it.

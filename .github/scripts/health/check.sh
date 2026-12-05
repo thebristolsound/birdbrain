@@ -13,6 +13,7 @@
 # Env in: GH_TOKEN (github.token, reads run history), GITHUB_REPOSITORY,
 #         BIRDBRAIN_AGENT_GH_TOKEN, BIRDBRAIN_AGENT_GH_LOGIN,
 #         BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES (as identity.sh),
+#         BIRDBRAIN_AGENT_GH_TOKEN_SLOT (a, b or empty: which secret the token came from),
 #         CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN_EXPIRES (as claude-token.sh).
 # Output: findings=true|false.
 set -euo pipefail
@@ -36,6 +37,12 @@ days_until() { echo $(( ( $(date -u -d "$1" +%s) - $(date -u -d "$today" +%s) ) 
 
 # 1. The machine account's GitHub token: same three checks as identity.sh, but a
 #    failure is a finding rather than an exit, so the other checks still run.
+#    The workflows read slot A for any slot value but b, so a typo would quietly
+#    keep the old token in use.
+case "${BIRDBRAIN_AGENT_GH_TOKEN_SLOT:-}" in
+  '' | a | b) ;;
+  *) finding "BIRDBRAIN_AGENT_GH_TOKEN_SLOT is '$BIRDBRAIN_AGENT_GH_TOKEN_SLOT'; set it to a or b (workflows are reading slot A)" ;;
+esac
 if [ -z "${BIRDBRAIN_AGENT_GH_TOKEN:-}" ]; then
   finding 'BIRDBRAIN_AGENT_GH_TOKEN secret is not set'
 else

@@ -74,6 +74,7 @@ mkdir -p "$fx/home/.t3/worktrees/birdbrain" "$fx/home/worktrees/birdbrain/scratc
 tree "$fx/home/.t3/worktrees/birdbrain/t3dflt" t3dflt
 tree "$fx/home/worktrees/birdbrain/t3-named" t3named
 g -C "$m" worktree add -q --detach "$fx/home/worktrees/birdbrain/scratch/home-dflt" main 2>/dev/null
+tree "$fx/trees/incase" incase
 g -C "$m" branch br-merged main; g -C "$m" branch br-moved main; g -C "$m" branch br-nopr main
 echo s > "$m/a.txt"; g -C "$m" stash push -q -m teardown-fixture
 
@@ -94,6 +95,7 @@ pr() { printf '{"number":%s,"state":"%s","headRefName":"%s","headRefOid":"%s","i
   pr 12 MERGED br-moved "$moved_old"; echo ","
   pr 13 CLOSED main "$(sha br-merged)"; echo ","
   pr 15 MERGED t3named "$(sha t3named)"; echo ","
+  pr 16 MERGED incase "$(sha incase)"; echo ","
   pr 17 MERGED t3dflt "$(sha t3dflt)"; echo ","
   pr 14 OPEN nopr "$(sha nopr)" | sed 's/false/true/'
   echo "]"
@@ -155,6 +157,13 @@ check "close --branch --merged refuses a t3-* tree beside the scratch root" '[ "
 out="$(run_home sweep)"
 check "sweep demotes a t3-* tree beside the scratch root" 'printf "%s" "$out" | grep -E "report +tree +merged +$fx/home/worktrees/birdbrain/t3-named .*t3code-tree" >/dev/null'
 check "sweep still offers a tree under the default scratch root" 'printf "%s" "$out" | grep -E "apply +tree +detached-scratch +$fx/home/worktrees/birdbrain/scratch/home-dflt" >/dev/null'
+if command -v cygpath >/dev/null 2>&1; then
+  # Git keeps the disk's case; pwd keeps the case the caller typed.
+  out="$(cd "$(cygpath -m "$fx_sh/trees/incase" | tr '[:lower:]' '[:upper:]')" && PATH="$fx_sh/bin:$PATH" HOME="$fx_sh/home" bash "$td" close "$fx/trees/incase" 2>&1)"; rc=$?
+  check "close refuses the caller's tree when the caller's path differs in case" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q in-use && has_tree "$fx/trees/incase"'
+else
+  echo "skip close refuses the caller's tree when the caller's path differs in case: not Windows"
+fi
 
 # Apply.
 run sweep --apply >/dev/null; rc=$?

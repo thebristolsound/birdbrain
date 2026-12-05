@@ -125,7 +125,12 @@ age_days() {
   echo $(( (now - ct) / 86400 ))
 }
 
-under() { case "$1/" in "$2"/*) return 0 ;; *) return 1 ;; esac; }
+# Windows paths compare without case: pwd keeps the case the caller typed, git keeps the disk's.
+under() {
+  local a="$1/" b="$2"
+  [ "$on_windows" -eq 0 ] || { a="${a,,}"; b="${b,,}"; }
+  case "$a" in "$b"/*) return 0 ;; *) return 1 ;; esac
+}
 under_scratch() { under "$1" "$tmp_root" || under "$1" "$scratch_root"; }
 t3_tree() {
   under "$1" "$t3_root" && return 0

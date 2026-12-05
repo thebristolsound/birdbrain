@@ -33,6 +33,11 @@ esac
 # Git for Windows reports worktree paths as C:/..., while $HOME and pwd in Git Bash give /c/...
 # Every shell path is put in git's form, or the root and caller checks would never match.
 gitpath() { if [ -n "$1" ] && command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+# Under WSL, git lists every tree registered from Windows as C:/... and prunable, because the
+# path means nothing to Linux. Only a Windows host can tell whether such a tree is gone.
+case "${TEARDOWN_HOST_OS:-$(uname -s)}" in MINGW* | MSYS* | CYGWIN*) on_windows=1 ;; *) on_windows=0 ;; esac
+drive_path() { case "$1" in [A-Za-z]:/*) return 0 ;; *) return 1 ;; esac; }
+foreign_path() { [ "$on_windows" -eq 0 ] && drive_path "$1"; }
 
 # The tree roots are variables so the tests can place fixture trees without touching real ones.
 t3_root="$(gitpath "${TEARDOWN_T3_ROOT:-$HOME/.t3/worktrees}")"
@@ -128,6 +133,7 @@ classify_tree() {
   if [ "$path" = "$main_wt" ]; then echo "report main-checkout -"; return; fi
   case "$path" in /* | [A-Za-z]:/*) ;; *) echo "report mangled-path -"; return ;; esac
   case "$path" in *\\*) echo "report mangled-path -"; return ;; esac
+  if foreign_path "$path"; then echo "report windows-path not-checkable-off-windows"; return; fi
   if [ "$prunable" = yes ] || [ ! -d "$path" ]; then echo "apply gone -"; return; fi
   if [ "$lock" != "-" ]; then
     pid="$(lock_pid "$lock")"
@@ -235,6 +241,9 @@ if [ "$cmd" = close ]; then
     if [ "$path" = "$main_wt" ]; then
       [ "$artefacts" -eq 1 ] && [ "${GITHUB_ACTIONS:-}" = true ] || fail "$path is the main checkout"
     fi
+    if foreign_path "$path"; then
+      say "refused $path: a Windows path, and this host cannot see Windows trees; close it from Windows"; rc=1; continue
+    fi
     if under "$path" "$t3_root" && [ "$t3" -eq 0 ]; then
       say "refused $path: a t3code thread tree; pass --t3code to close it"; rc=1; continue
     fi
@@ -258,7 +267,7 @@ fi
 load_prs || { if [ "$count" -eq 1 ]; then echo "teardown: count skipped, PR state unreadable"; exit 0; fi; fail "cannot read PR state (gh pr list)"; }
 declare -A tally
 held=" "
-apply_n=0 report_n=0 pruned=0 acted=0 failed=0
+apply_n=0 report_n=0 pruned=0 acted=0 failed=0 foreign=0
 note() {
   # <action> <lane> <kind> <name> <detail>
   tally["$1 $3 $2"]=$(( ${tally["$1 $3 $2"]:-0} + 1 ))
@@ -280,6 +289,7 @@ while IFS=$'\t' read -r path head br lock prunable; do
     [ -z "$why" ] || { action=report; detail="$detail,$why"; }
   fi
   note "$action" "$lane" tree "$path" "$br $detail"
+  [ "$lane" = windows-path ] && foreign=$((foreign + 1))
   [ "$apply" -eq 1 ] && [ "$action" = apply ] || continue
   if [ "$lane" = gone ]; then pruned=1; continue; fi
   if remove_tree "$path" "$lock"; then
@@ -289,7 +299,13 @@ while IFS=$'\t' read -r path head br lock prunable; do
     failed=$((failed + 1)); say "FAILED to remove $path"
   fi
 done < <(trees)
-if [ "$pruned" -eq 1 ]; then git -C "$main_wt" worktree prune && say "pruned registrations whose directory is gone"; fi
+# git worktree prune takes no path: it would drop the Windows trees along with the gone ones.
+if [ "$pruned" -eq 1 ] && [ "$foreign" -gt 0 ]; then
+  say "refused to prune: $foreign Windows tree(s) are registered and this host cannot see them; prune from Windows"
+  failed=$((failed + 1))
+elif [ "$pruned" -eq 1 ]; then
+  git -C "$main_wt" worktree prune && say "pruned registrations whose directory is gone"
+fi
 
 while read -r br; do
   case "$held" in *" $br "*) continue ;; esac

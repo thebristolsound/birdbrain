@@ -171,5 +171,25 @@ check "stash untouched" 'git -C "$m" stash list | grep -q teardown-fixture'
 run sweep --apply --t3code >/dev/null
 check "t3code tree: removed with --t3code" '! has_tree "$fx/t3/birdbrain/t3tree" && ! has_branch t3tree'
 
+# Off Windows (WSL), git lists a Windows-registered tree as Q:/... and prunable. A gone tree
+# beside it must not trigger the repository-wide prune that would drop its registration.
+tree "$fx/trees/winpath" winpath
+printf 'Q:/teardown-fixture/winpath/.git\n' > "$(git -C "$fx/trees/winpath" rev-parse --absolute-git-dir)/gitdir"
+rm -rf "$fx/trees/winpath"
+# A root-relative path, so the gone tree is not a drive path when the host is Windows too.
+tree "$fx/trees/gone2" gone2
+printf '/teardown-fixture/gone2/.git\n' > "$(git -C "$fx/trees/gone2" rev-parse --absolute-git-dir)/gitdir"
+rm -rf "$fx/trees/gone2"
+if has_tree "Q:/teardown-fixture/winpath" && has_tree "/teardown-fixture/gone2"; then
+  out="$(TEARDOWN_HOST_OS=Linux run sweep)"
+  check "off Windows, a drive-letter tree is a report lane" 'printf "%s" "$out" | grep -E "report +tree +windows-path +Q:/teardown-fixture/winpath" >/dev/null'
+  out="$(TEARDOWN_HOST_OS=Linux run close --branch winpath --merged "$(sha winpath)" 2>&1)"; rc=$?
+  check "off Windows, close refuses a drive-letter tree" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "cannot see Windows trees" && has_tree "Q:/teardown-fixture/winpath"'
+  out="$(TEARDOWN_HOST_OS=Linux run sweep --apply 2>&1)"; rc=$?
+  check "off Windows, sweep --apply refuses to prune beside a drive-letter tree" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "refused to prune" && has_tree "Q:/teardown-fixture/winpath" && has_tree "/teardown-fixture/gone2"'
+else
+  echo "skip off-Windows drive-letter checks: this git does not list the fixture gitdirs as written"
+fi
+
 echo "$fails failure(s)"
 [ "$fails" -eq 0 ]

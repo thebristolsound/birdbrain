@@ -86,8 +86,8 @@ export interface CdpCommandMap {
     }
   }
   'Browser.close': { params: NoParams; result: NoResult }
-  // Port mode's check that the listener is the browser Birdbrain started: the `browser` entry's
-  // `id` is that process's pid (ADR-0034, amended 2026-12-01).
+  // Port mode's check that the listener reports the pid of the browser Birdbrain started: the
+  // `browser` entry's `id` is that process's pid (ADR-0034, amended 2026-12-01).
   'SystemInfo.getProcessInfo': {
     params: NoParams
     result: { processInfo: Array<{ type: string; id: number; cpuTime?: number }> }

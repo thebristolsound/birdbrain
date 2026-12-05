@@ -42,8 +42,10 @@ import {
 // Port mode (ADR-0034, amended 2026-12-01) replaces the spawn's pipe with a fixed loopback port
 // Birdbrain picks: the launcher waits for `/json/version` on it, connects to the WebSocket it
 // names, and before any other command checks with `SystemInfo.getProcessInfo` that the browser
-// process behind the port is the one it spawned. Another program can hold the port, and then
-// Chrome runs with no debugging server, so the wait times out; either failure closes the browser.
+// process id the listener reports is the id of the process it spawned. The id comes from the
+// listener's own answer, so this catches another browser on the port, not an impostor. Another
+// program can hold the port, and then Chrome runs with no debugging server, so the wait times out;
+// either failure closes the browser.
 
 export const LAUNCHER_TIMEOUTS = {
   connectMs: DEFAULT_COMMAND_TIMEOUT_MS,
@@ -441,7 +443,7 @@ export async function launchBrowser(
   })
 
   if (port !== null) {
-    // Before any other command: the listener must be the browser process Birdbrain spawned.
+    // Before any other command: the listener must report the pid of the browser Birdbrain spawned.
     let processInfo: CdpResult<'SystemInfo.getProcessInfo'>['processInfo'] | undefined
     let why = ''
     try {

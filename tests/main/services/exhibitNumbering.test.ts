@@ -524,7 +524,7 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
       [
         'edited so it no longer matches its anchor',
         (path: string): void =>
-          writeFileSync(path, readFileSync(path, 'utf-8').replace('{', '{"edited":true,'))
+          writeFileSync(path, `{"edited":true,${readFileSync(path, 'utf-8').slice(1)}`)
       ]
     ])('does not verify a renamed row when the id map is %s', async (_label, damage) => {
       await reissueThree()

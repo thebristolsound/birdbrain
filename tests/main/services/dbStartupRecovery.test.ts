@@ -216,6 +216,17 @@ describe('startup recovery of an unreadable database', () => {
       expect(keepUnreadableDatabase(dbPath, third)).toBe(third)
     })
 
+    it('copies again when the earlier copy cannot be read', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const notAFile = join(snapshotDir, 'unreadable-database-a-folder.db')
+      mkdirSync(notAFile)
+
+      const copy = keepUnreadableDatabase(dbPath, notAFile)
+
+      expect(copy).not.toBe(notAFile)
+      expect(readFileSync(copy)).toEqual(UNREADABLE)
+    })
+
     it('never overwrites a file already at the name it would take', () => {
       writeFileSync(dbPath, UNREADABLE)
       const now = new Date('2026-12-06T10:00:00.000Z')
@@ -440,6 +451,65 @@ describe('startup recovery of an unreadable database', () => {
       expect(readFileSync(`${latest}-wal`, 'utf8')).toBe('later log')
       expect(indexRemoved).not.toBeNull()
       expect(readFileSync(`${latest}-shm`)).toEqual(indexRemoved)
+    })
+
+    // The file is checked again after staging, immediately before a live file is changed.
+    it('starts on a database that reads by the time the snapshot is staged', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const errors: string[] = []
+      const recovery = createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step))
+      fsHooks.afterCopy = (dest) => {
+        if (dest !== `${dbPath}.restore.partial`) return
+        rmSync(dbPath)
+        writeDb(dbPath, 'repaired', 47)
+      }
+
+      expect(recovery.restore(NEWER)).toEqual({ status: 'readable' })
+
+      expect(markerOf(dbPath)).toBe('repaired')
+      expect(existsSync(`${dbPath}.restore.partial`)).toBe(false)
+      expect(errors).toEqual([])
+    })
+
+    it('stops when the unreadable file changed while the snapshot was staged', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
+      const errors: string[] = []
+      const recovery = createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step))
+      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
+      fsHooks.afterCopy = (dest) => {
+        if (dest === `${dbPath}.restore.partial`) writeFileSync(dbPath, 'a later bad write')
+      }
+
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+      expect(readFileSync(dbPath, 'utf8')).toBe('a later bad write')
+      expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('pages not yet in the file')
+      expect(existsSync(`${dbPath}.restore.partial`)).toBe(false)
+      expect(errors).toEqual(['restore'])
+
+      // The next attempt copies the file as it is now, then restores.
+      fsHooks.afterCopy = null
+      vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restored' })
+      const kept = keptCopies()
+        .filter((name) => name.endsWith('.db'))
+        .map((name) => readFileSync(join(snapshotDir, name), 'utf8'))
+      expect(kept.sort()).toEqual(['a later bad write', UNREADABLE.toString()].sort())
+    })
+
+    it('stops when a sidecar changed while the snapshot was staged', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-wal`, 'first log')
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      fsHooks.afterCopy = (dest) => {
+        if (dest === `${dbPath}.restore.partial`) writeFileSync(`${dbPath}-wal`, 'later log')
+      }
+
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('later log')
     })
 
     // What a failed restore leaves behind (#2390 review): the file's bytes can stay and

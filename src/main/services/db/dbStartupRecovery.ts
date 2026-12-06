@@ -68,23 +68,20 @@ function sha256Of(path: string): string {
 
 /**
  * Whether the copy at `copy` holds the file at `dbPath` and each sidecar as they are now:
- * the same bytes, and a sidecar on one side only is a difference. Throws when a file that
- * is there cannot be read.
+ * the same bytes, and a sidecar on one side only is a difference. `unreadable` is a file
+ * that is there and could not be read, which no caller may take for `same`.
  */
-function copyMatchesLive(copy: string, dbPath: string): boolean {
-  return ['', ...SIDECAR_SUFFIXES].every((suffix) => {
-    const kept = existsSync(`${copy}${suffix}`)
-    const live = existsSync(`${dbPath}${suffix}`)
-    if (!kept || !live) return suffix !== '' && kept === live
-    return sha256Of(`${copy}${suffix}`) === sha256Of(`${dbPath}${suffix}`)
-  })
-}
-
-function canReuse(copy: string, dbPath: string): boolean {
+function compareWithLive(copy: string, dbPath: string): 'same' | 'different' | 'unreadable' {
   try {
-    return copyMatchesLive(copy, dbPath)
+    const same = ['', ...SIDECAR_SUFFIXES].every((suffix) => {
+      const kept = existsSync(`${copy}${suffix}`)
+      const live = existsSync(`${dbPath}${suffix}`)
+      if (!kept || !live) return suffix !== '' && kept === live
+      return sha256Of(`${copy}${suffix}`) === sha256Of(`${dbPath}${suffix}`)
+    })
+    return same ? 'same' : 'different'
   } catch {
-    return false
+    return 'unreadable'
   }
 }
 
@@ -117,7 +114,7 @@ export function keepUnreadableDatabase(
   reuse: string | null = null,
   now: Date = new Date()
 ): string {
-  if (reuse && canReuse(reuse, dbPath)) return reuse
+  if (reuse && compareWithLive(reuse, dbPath) === 'same') return reuse
 
   const dir = snapshotDirFor(dbPath)
   const stamp = now.toISOString().replace(/[:.]/g, '-')
@@ -211,10 +208,22 @@ export function createUnreadableDatabaseRecovery(
   const restore = (fileName: string): DbRecoveryRestoreResult => {
     const kept = keep(fileName)
     if (kept.status !== 'kept') return kept
+    const checkReadable = !replaceAttempted
+    let readsAgain = false
     replaceAttempted = true
     try {
-      restoreSnapshotFile(dbPath, fileName)
+      // Staging takes a while, so the file is looked at again before a live file goes.
+      restoreSnapshotFile(dbPath, fileName, () => {
+        // Compared first: the readability check can rewrite the index beside the file.
+        const unchanged = keptCopy !== null && compareWithLive(keptCopy, dbPath) === 'same'
+        if (checkReadable && isIntactDatabase(dbPath)) {
+          readsAgain = true
+          throw new Error('the database reads again')
+        }
+        if (!unchanged) throw new Error('the database no longer matches the copy kept of it')
+      })
     } catch (err) {
+      if (readsAgain) return { status: 'readable' }
       onError('restore', err)
       return { status: 'restore_failed' }
     }

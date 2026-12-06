@@ -280,6 +280,18 @@ describe('PersonasSection cookie count and expiry', () => {
     expect(importButton.className).not.toContain('ring-accent')
   })
 
+  // An empty session with an import on record must not read as never imported.
+  it('names the last import when a persona that imported holds no cookies', async () => {
+    bridge([imported(3 * 24 * HOUR_MS)])
+    renderSection()
+    const line = await cookieLine()
+    expect(line.textContent).toBe('No cookies now · imported 3 days ago. Import cookies again.')
+    expect(line.getAttribute('data-state')).toBe('hint')
+    const importButton = screen.getByTestId('persona-import')
+    expect(importButton.getAttribute('aria-describedby')).toBe(line.id)
+    expect(importButton.className).not.toContain('ring-accent')
+  })
+
   it('shows the count and the earliest expiry after the fixture import', async () => {
     bridge([persona])
     renderSection()

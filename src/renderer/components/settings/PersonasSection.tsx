@@ -376,12 +376,15 @@ function describeCookies(
   lastImportAt: string | null,
   nowMs: number
 ): CookieStatus {
-  if (count === 0) {
-    return { text: 'No cookies yet. Import cookies to sign this Persona in.', hint: 'empty' }
-  }
-  const held = `${count} cookie${count === 1 ? '' : 's'}`
   const importedMs = lastImportAt === null ? NaN : new Date(lastImportAt).getTime()
   const imported = Number.isNaN(importedMs) ? '' : ` · imported ${importedWhen(importedMs, nowMs)}`
+  if (count === 0) {
+    // A Persona with an import on record can hold none, so empty is not "never imported".
+    return imported
+      ? { text: `No cookies now${imported}. Import cookies again.`, hint: 'empty' }
+      : { text: 'No cookies yet. Import cookies to sign this Persona in.', hint: 'empty' }
+  }
+  const held = `${count} cookie${count === 1 ? '' : 's'}`
   if (earliestExpiry === null) {
     const none = count === 1 ? 'with no expiry date' : 'none with an expiry date'
     return { text: `${held}, ${none}${imported}`, hint: null }

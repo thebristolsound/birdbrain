@@ -66,9 +66,23 @@ function sha256Of(path: string): string {
   return hash.digest('hex')
 }
 
-function sameBytes(a: string, b: string): boolean {
+/**
+ * Whether the copy at `copy` holds the file at `dbPath` and each sidecar as they are now:
+ * the same bytes, and a sidecar on one side only is a difference. Throws when a file that
+ * is there cannot be read.
+ */
+function copyMatchesLive(copy: string, dbPath: string): boolean {
+  return ['', ...SIDECAR_SUFFIXES].every((suffix) => {
+    const kept = existsSync(`${copy}${suffix}`)
+    const live = existsSync(`${dbPath}${suffix}`)
+    if (!kept || !live) return suffix !== '' && kept === live
+    return sha256Of(`${copy}${suffix}`) === sha256Of(`${dbPath}${suffix}`)
+  })
+}
+
+function canReuse(copy: string, dbPath: string): boolean {
   try {
-    return sha256Of(a) === sha256Of(b)
+    return copyMatchesLive(copy, dbPath)
   } catch {
     return false
   }
@@ -95,15 +109,15 @@ export class UnreadableCopyError extends Error {
  * its source before this returns, and a copy that fails is removed.
  *
  * `reuse` is the copy an earlier call made: when it still holds the bytes at
- * `dbPath`, it is returned and nothing is written, so a second restore attempt
- * does not store the file twice.
+ * `dbPath` and of each sidecar, and has no sidecar the file lacks, it is returned
+ * and nothing is written, so a second restore attempt does not store the file twice.
  */
 export function keepUnreadableDatabase(
   dbPath: string,
   reuse: string | null = null,
   now: Date = new Date()
 ): string {
-  if (reuse && sameBytes(reuse, dbPath)) return reuse
+  if (reuse && canReuse(reuse, dbPath)) return reuse
 
   const dir = snapshotDirFor(dbPath)
   const stamp = now.toISOString().replace(/[:.]/g, '-')

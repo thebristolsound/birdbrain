@@ -1,6 +1,8 @@
 import type {
   BirdbrainSettings,
+  BrowserConnection,
   EgressSetting,
+  LaunchedBrowserLaunchOptions,
   LaunchedBrowserNotice,
   LaunchedBrowserStatus,
   LaunchedBrowserStep,
@@ -31,7 +33,9 @@ import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 // and starts the Capture Session, or joins the running one, only once the browser has passed
 // its checks. Ending the Capture Session closes the browser; the browser closing leaves the
 // Capture Session running. While the browser runs, opening another Case does not move the
-// Capture Session (the session service's pin).
+// Capture Session (the session service's pin). The first launch in a Capture Session sets its
+// connection, the pipe or port mode (ADR-0034, amended 2026-12-01), until the session ends; a
+// launch that joins it must ask for the same one.
 
 export type LaunchableBrowser = Pick<FoundBrowser, 'family' | 'label' | 'executablePath'>
 
@@ -76,7 +80,11 @@ export const MACOS_UNAVAILABLE =
 
 export interface LaunchedBrowserService {
   status: () => LaunchedBrowserStatus
-  launch: (browser: LaunchableBrowser) => Promise<LaunchedBrowserStatus>
+  // The pipe when no connection is named.
+  launch: (
+    browser: LaunchableBrowser,
+    options?: LaunchedBrowserLaunchOptions
+  ) => Promise<LaunchedBrowserStatus>
   // Stops the Capture Session and settles once the launched browser has exited, or Birdbrain
   // has given up on it.
   endCaptureSession: () => Promise<void>
@@ -120,6 +128,11 @@ const BUSY: Readonly<Record<'starting' | 'open' | 'closing', string>> = {
   closing: 'still closing'
 }
 
+const CONNECTION_NAMES: Readonly<Record<BrowserConnection, string>> = {
+  pipe: 'the default connection',
+  port: 'port mode'
+}
+
 // The launcher's code for a launch its signal cancelled.
 const CANCELLED = 'BROWSER_LAUNCH_CANCELLED'
 
@@ -156,10 +169,13 @@ export function createLaunchedBrowserService(
     ? { state: 'none', launchUnavailable: unavailable }
     : { state: 'none' }
   let active: Attempt | null = null
+  // Set by the first launch that opens a browser in a Capture Session; cleared when it ends.
+  let sessionConnection: BrowserConnection | null = null
 
   function setStatus(next: LaunchedBrowserStatus): void {
-    current = next
-    emitStatus?.(next)
+    current =
+      next.state === 'none' && sessionConnection !== null ? { ...next, sessionConnection } : next
+    emitStatus?.(current)
   }
 
   // The summary with each tab's recording flags and the last Capture's progress.
@@ -274,9 +290,18 @@ export function createLaunchedBrowserService(
   }
 
   function sessionEnded(): void {
+    sessionConnection = null
     if (current.state === 'closed') {
       setStatus({ state: 'none' })
       return
+    }
+    if (current.state === 'none' && current.sessionConnection !== undefined) {
+      const { notice, launchUnavailable } = current
+      setStatus({
+        state: 'none',
+        ...(notice ? { notice } : {}),
+        ...(launchUnavailable ? { launchUnavailable } : {})
+      })
     }
     const attempt = active
     if (!attempt) return
@@ -362,6 +387,7 @@ export function createLaunchedBrowserService(
       launched = await launch({
         browser: found,
         egress: guard.egress,
+        connection: attempt.summary.connection,
         sessionDataPath,
         signal: attempt.controller.signal,
         hooks: { ...guard.hooks, ...hooks, ...firstTab }
@@ -391,6 +417,7 @@ export function createLaunchedBrowserService(
     }
 
     if (!session.snapshot().sessionActive) session.start()
+    sessionConnection = launched.connection
     const { version } = launched.identity
     attempt.summary = {
       ...attempt.summary,
@@ -403,7 +430,12 @@ export function createLaunchedBrowserService(
       log.warn('launchedBrowser', 'launchedBrowser.version_save_failed', undefined, error)
     }
     if (attempt.captures) {
-      attempt.captures.attach(launched.client, launched.identity, launched.firstTab)
+      attempt.captures.attach(
+        launched.client,
+        launched.identity,
+        launched.firstTab,
+        launched.connection
+      )
       if (!unavailable && shortcut) {
         let registered = false
         try {
@@ -443,13 +475,25 @@ export function createLaunchedBrowserService(
     return current
   }
 
-  async function launchOne(found: LaunchableBrowser): Promise<LaunchedBrowserStatus> {
+  async function launchOne(
+    found: LaunchableBrowser,
+    { connection }: LaunchedBrowserLaunchOptions = { connection: 'pipe' }
+  ): Promise<LaunchedBrowserStatus> {
     if (unavailable) throw codedError(unavailable, 'LAUNCHED_BROWSER_UNAVAILABLE')
     if (current.state === 'starting' || current.state === 'open' || current.state === 'closing') {
       throw codedError(
         `Birdbrain runs one launched browser at a time, and ${current.browser.label} is ` +
           `${BUSY[current.state]}.`,
         'BROWSER_ALREADY_RUNNING'
+      )
+    }
+    if (!session.snapshot().sessionActive) sessionConnection = null
+    if (sessionConnection !== null && connection !== sessionConnection) {
+      const held = CONNECTION_NAMES[sessionConnection]
+      throw codedError(
+        `This Capture Session uses ${held}, so a browser that joins it must use ${held} too. ` +
+          'Stop the Capture Session to change the connection.',
+        'BROWSER_CONNECTION_MISMATCH'
       )
     }
     // Read the way the Capture Lifecycle's operator gate reads it (trimmedOperatorName).
@@ -477,6 +521,7 @@ export function createLaunchedBrowserService(
         family: found.family,
         label: found.label,
         caseId,
+        connection,
         version: null,
         extensionWarnings: [],
         sessionStartedAt: null,

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { EgressSetting, LaunchedBrowserStatus } from '@shared/types'
+import type { BrowserConnection, EgressSetting, LaunchedBrowserStatus } from '@shared/types'
+import { createCdpClient } from '@main/services/launchedBrowser/cdpClient'
 import type {
   AdmissionOutcome,
   AdmissionRefusal,
@@ -104,6 +105,7 @@ interface Options {
   registers?: boolean
   browser?: FakeBrowserOptions
   capture?: (input: TabCaptureInput) => Promise<TabCaptureArtifacts>
+  connection?: BrowserConnection
 }
 
 function harness(options: Options = {}) {
@@ -128,7 +130,20 @@ function harness(options: Options = {}) {
     launch: (request) => {
       const fake = fakeBrowser({ initialTargets: [FIRST], ...options.browser })
       fakes.push(fake)
-      return launchBrowser(request, { spawn: fake.spawn, timeouts: { tabRefreshMs: 3_600_000 } })
+      // In port mode the fake's descriptors stand in for the WebSocket behind the port.
+      return launchBrowser(request, {
+        spawn: fake.spawn,
+        timeouts: { tabRefreshMs: 3_600_000 },
+        pickPort: async () => 9333,
+        readEndpoint: async () => ({
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9333/devtools/browser/x'
+        }),
+        connectSocket: async () =>
+          createCdpClient({
+            toBrowser: fake.browser.toBrowser,
+            fromBrowser: fake.browser.fromBrowser
+          })
+      })
     },
     prepareEgress: (setting, label) =>
       prepareEgressChecks(setting, label, { connect: async () => {} }),
@@ -188,7 +203,7 @@ function harness(options: Options = {}) {
   }
   const open = async () => {
     session.activateCase('case-1')
-    await service.launch(CHROME)
+    await service.launch(CHROME, { connection: options.connection ?? 'pipe' })
   }
   const tabs = () => {
     const status = service.status()
@@ -196,6 +211,7 @@ function harness(options: Options = {}) {
   }
   return {
     service,
+    session,
     statuses,
     admitted,
     register,
@@ -259,7 +275,12 @@ describe('clicked Captures in the launched browser', () => {
         route: 'launched',
         caseId: 'case-1',
         url: 'https://a.test/first-tab',
-        browser: { product: 'Chrome', version: '149.0.7827.55', family: 'chrome' }
+        browser: {
+          product: 'Chrome',
+          version: '149.0.7827.55',
+          family: 'chrome',
+          connection: 'pipe'
+        }
       })
     ])
     expect(h.admitted[0]).not.toHaveProperty('egress')
@@ -745,5 +766,91 @@ describe('on macOS', () => {
     await h.service.shortcutPressed()
     expect(h.capture).not.toHaveBeenCalled()
     expect(h.admitted).toEqual([])
+  })
+})
+
+// ADR-0034, amended 2026-12-01: the `warcinfo` statement and the signed entry name the
+// connection actually used. The pipe's sentence is byte-identical to the one every launched
+// Capture has carried, so earlier known answers hold.
+describe('the connection each launched Capture states', () => {
+  const PIPE_SENTENCE =
+    'Birdbrain launched this browser and recorded it over the Chrome DevTools Protocol on ' +
+    '--remote-debugging-pipe.'
+  const PORT_SENTENCE =
+    'Birdbrain launched this browser and recorded it over the Chrome DevTools Protocol on ' +
+    '--remote-debugging-port, a port on the loopback address that other programs on this ' +
+    'computer could also connect to.'
+
+  it.each([
+    ['pipe', PIPE_SENTENCE],
+    ['port', PORT_SENTENCE]
+  ] as const)(
+    'over the %s, states it in warcinfo and on the admitted entry',
+    async (connection, sentence) => {
+      const h = harness({ connection })
+      await h.open()
+      await h.loadFirstTab()
+      await h.service.capture('first-tab', { scrollToLoad: false })
+      const [input] = h.capture.mock.calls[0]
+      expect(input.writer.warcinfo?.transport).toBe(sentence)
+      expect(h.admitted[0].browser.connection).toBe(connection)
+      await h.service.endCaptureSession()
+    }
+  )
+})
+
+describe('the Capture Session holds its connection', () => {
+  it('sets the connection at the first launch and shows it in the status', async () => {
+    const h = harness({ connection: 'port' })
+    await h.open()
+    const status = h.service.status()
+    expect(status.state === 'open' && status.browser.connection).toBe('port')
+    await h.service.endCaptureSession()
+  })
+
+  it('lets a launch join with the same connection, and refuses another one', async () => {
+    const h = harness({ connection: 'port' })
+    await h.open()
+    h.browser().exit(0)
+    await settle()
+    expect(h.service.status()).toMatchObject({ state: 'closed', browser: { connection: 'port' } })
+
+    await expect(h.service.launch(CHROME, { connection: 'pipe' })).rejects.toMatchObject({
+      code: 'BROWSER_CONNECTION_MISMATCH',
+      message:
+        'This Capture Session uses port mode, so a browser that joins it must use port mode ' +
+        'too. Stop the Capture Session to change the connection.'
+    })
+    await expect(h.service.launch(CHROME)).rejects.toMatchObject({
+      code: 'BROWSER_CONNECTION_MISMATCH'
+    })
+
+    const joined = await h.service.launch(CHROME, { connection: 'port' })
+    expect(joined).toMatchObject({ state: 'open', browser: { connection: 'port' } })
+    await h.service.endCaptureSession()
+  })
+
+  it('keeps the connection in the status after a failed launch, and clears it when the session ends', async () => {
+    const options: Options = { connection: 'port' }
+    const h = harness(options)
+    await h.open()
+    h.browser().exit(0)
+    await settle()
+    // The next browser cannot start; the Capture Session runs on in port mode.
+    options.browser = { spawnError: Object.assign(new Error('gone'), { code: 'ENOENT' }) }
+    await expect(h.service.launch(CHROME, { connection: 'port' })).rejects.toMatchObject({
+      code: 'BROWSER_SPAWN_FAILED'
+    })
+    expect(h.service.status()).toEqual({ state: 'none', sessionConnection: 'port' })
+
+    h.session.stop()
+    expect(h.service.status()).toEqual({ state: 'none' })
+
+    // A new Capture Session takes whichever connection its first launch asks for.
+    options.browser = undefined
+    h.session.activateCase('case-1')
+    const piped = await h.service.launch(CHROME, { connection: 'pipe' })
+    expect(piped).toMatchObject({ state: 'open', browser: { connection: 'pipe' } })
+    await h.service.endCaptureSession()
   })
 })

@@ -39,7 +39,8 @@ vi.mock('@main/services/safeRegex', async (importOriginal) => {
 const BROWSER = {
   product: 'Chrome',
   version: '149.0.7827.55',
-  family: 'chrome-for-testing' as const
+  family: 'chrome-for-testing' as const,
+  connection: 'pipe' as const
 }
 
 function launchedRequest(
@@ -120,7 +121,7 @@ describe('Capture Lifecycle: the launched route', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
-  it('signs method launched and the browser product, version and family, and the row keeps the version', async () => {
+  it('signs method launched and the browser product, version, family and connection, and the row keeps the version', async () => {
     const outcome = await buildLifecycle().admit(launchedRequest(caseId))
     expect(outcome.ok).toBe(true)
     if (!outcome.ok) return
@@ -133,7 +134,8 @@ describe('Capture Lifecycle: the launched route', () => {
       browserProduct: 'Chrome',
       browserVersion: '149.0.7827.55',
       browserFamily: 'chrome-for-testing',
-      schemaVersion: 7
+      browserConnection: 'pipe',
+      schemaVersion: 8
     })
     expect(entry).not.toHaveProperty('egressKind')
     expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
@@ -142,6 +144,40 @@ describe('Capture Lifecycle: the launched route', () => {
       'stored:launched'
     ])
   })
+
+  // ADR-0034, amended 2026-12-01: every launched entry states its connection, the pipe
+  // included, so each is stamped 8, and a reader that stops at schema 7 refuses it.
+  it.each(['pipe', 'port'] as const)(
+    'signs browserConnection %s right after the browser family, at schema 8',
+    async (connection) => {
+      const request = launchedRequest(caseId, { browser: { ...BROWSER, connection } })
+      const outcome = await buildLifecycle().admit(request)
+      expect(outcome.ok).toBe(true)
+      if (!outcome.ok) return
+      const entry = entries().find((e) => e.type === 'capture')!
+      const keys = Object.keys(entry)
+      expect(keys.slice(keys.indexOf('browserProduct'), keys.indexOf('sizeBytes'))).toEqual([
+        'browserProduct',
+        'browserVersion',
+        'browserFamily',
+        'browserConnection'
+      ])
+      expect(entry).toMatchObject({
+        method: 'launched',
+        browserFamily: 'chrome-for-testing',
+        browserConnection: connection,
+        schemaVersion: 8
+      })
+      expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
+      expect(ManifestEntrySchema.safeParse({ ...entry, schemaVersion: 7 }).success).toBe(false)
+      expect(ManifestEntrySchema.safeParse({ ...entry, browserConnection: 'socket' }).success).toBe(
+        false
+      )
+      await expect(buildLifecycle().verify(outcome.capture.id)).resolves.toMatchObject({
+        status: 'verified'
+      })
+    }
+  )
 
   it('stores the page archive the browser returned, and signs its hash', async () => {
     const request = launchedRequest(caseId)

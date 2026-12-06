@@ -166,6 +166,7 @@ const BROWSER: LaunchedBrowserSummary = {
   label: 'Google Chrome',
   caseId: 'case1',
   version: '149.0.7827.55',
+  connection: 'pipe',
   extensionWarnings: [],
   sessionStartedAt: null,
   tabs: [{ targetId: 't1', title: 'Tuesday sailings', url: 'https://ferry.test/routes/tue' }]

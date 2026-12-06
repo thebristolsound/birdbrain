@@ -37,6 +37,7 @@ import type {
   HashVerification,
   LaunchedBrowserLeftover,
   LaunchedBrowserOption,
+  LaunchedBrowserLaunchOptions,
   LaunchedBrowserStatus,
   LogCode,
   LogContextKey,
@@ -1275,7 +1276,12 @@ export interface IpcInvokeContract {
   // support; null otherwise.
   'launchedBrowser:chosenRefusal': { args: []; result: string | null }
   'launchedBrowser:status': { args: []; result: LaunchedBrowserStatus }
-  'launchedBrowser:launch': { args: [executablePath: string]; result: LaunchedBrowserStatus }
+  // `options.connection` is the pipe or port mode (ADR-0034, amended 2026-12-01). A launch that
+  // joins a running Capture Session must ask for that session's connection.
+  'launchedBrowser:launch': {
+    args: [executablePath: string, options: LaunchedBrowserLaunchOptions]
+    result: LaunchedBrowserStatus
+  }
   // Stops a launch that is still starting; the launch then fails as BROWSER_LAUNCH_CANCELLED.
   'launchedBrowser:cancelLaunch': { args: []; result: LaunchedBrowserStatus }
   // Ends the Capture Session, and settles once the browser has exited or Birdbrain has given up.
@@ -1485,6 +1491,8 @@ export const IPC_REFUSALS = {
     'BROWSER_NO_CONNECTION',
     'BROWSER_ALREADY_RUNNING',
     'BROWSER_LAUNCH_CANCELLED',
+    'BROWSER_PORT_NOT_OURS',
+    'BROWSER_CONNECTION_MISMATCH',
     'EGRESS_PROXY_UNREACHABLE',
     'EGRESS_PROXY_INVALID',
     'EGRESS_WEBRTC_CANDIDATE',

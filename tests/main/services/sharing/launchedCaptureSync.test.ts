@@ -82,7 +82,12 @@ describe('a launched Capture between two members (#1832)', () => {
       textContent: 'launched page',
       httpStatus: 200,
       userAgent: 'Mozilla/5.0 launched',
-      browser: { product: 'Chrome', version: '154.0.8037.97', family: 'chromium' },
+      browser: {
+        product: 'Chrome',
+        version: '154.0.8037.97',
+        family: 'chromium',
+        connection: 'pipe'
+      },
       inventory: {
         mhtml: { present: true, pinnedImages: 0, pinnedImagesNotLoaded: 0 },
         transactionRecord: {
@@ -138,9 +143,10 @@ describe('a launched Capture between two members (#1832)', () => {
       browserProduct: 'Chrome',
       browserVersion: '154.0.8037.97',
       browserFamily: 'chromium',
+      browserConnection: 'pipe',
       transactionRecordHash: sha(record),
       pdfHash: sha(pdf),
-      schemaVersion: 7
+      schemaVersion: 8
     })
     expect(getCapture(captureId)?.method).toBe('launched')
     expect((await verifyCapture(captureId)).status).toBe('verified')

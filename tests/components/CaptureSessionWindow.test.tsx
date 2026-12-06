@@ -23,6 +23,7 @@ const SUMMARY: LaunchedBrowserSummary = {
   label: 'Google Chrome',
   caseId: 'case-1',
   version: '149.0.7827.55',
+  connection: 'pipe',
   extensionWarnings: [],
   sessionStartedAt: Date.now(),
   tabs: [

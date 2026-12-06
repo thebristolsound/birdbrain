@@ -326,6 +326,41 @@ describe('startup recovery of an unreadable database', () => {
       expect(errors).toEqual(['restore'])
     })
 
+    // What a failed restore leaves behind (#2390 review): the file's bytes can stay and
+    // its write-ahead log still be gone, so the window may not say nothing changed.
+    it('leaves a failed rename without the write-ahead log, which the kept copy holds', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
+
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      expect(existsSync(`${dbPath}-wal`)).toBe(false)
+      const [copy] = keptCopies().filter((name) => name.endsWith('.db'))
+      expect(readFileSync(join(snapshotDir, copy))).toEqual(UNREADABLE)
+      expect(readFileSync(join(snapshotDir, `${copy}-wal`), 'utf8')).toBe(
+        'pages not yet in the file'
+      )
+    })
+
+    it('leaves a restore that cannot be read in place of the file, which the kept copy holds', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      // The staged copy is emptied as it is renamed into place.
+      fsHooks.failOn = (op, target) => {
+        if (op === 'renameSync' && target === dbPath) writeFileSync(`${dbPath}.restore.partial`, '')
+        return null
+      }
+
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+      expect(readFileSync(dbPath)).toHaveLength(0)
+      const [copy] = keptCopies()
+      expect(readFileSync(join(snapshotDir, copy))).toEqual(UNREADABLE)
+    })
+
     it('touches no Capture file', () => {
       const captureDir = join(dir, 'captures', 'case-1')
       mkdirSync(captureDir, { recursive: true })

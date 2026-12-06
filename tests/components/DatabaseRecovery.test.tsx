@@ -124,6 +124,26 @@ describe('the startup recovery window', () => {
     expect(container.innerHTML).toBe('')
   })
 
+  it('says so and offers to quit when the copies cannot be listed', async () => {
+    const quit = vi.fn(async () => {})
+    fakeBridge({
+      dbRecovery: { state: vi.fn(async () => Promise.reject(new Error('EACCES'))), quit }
+    })
+    render(<DatabaseRecovery />)
+
+    expect(
+      await screen.findByText(
+        'Nothing has been changed. Birdbrain could not list the saved copies, so it will quit and leave the file as it is.'
+      )
+    ).toBeTruthy()
+    expect(
+      screen.getByRole('heading', { name: 'Birdbrain could not read its database' })
+    ).toBeTruthy()
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Quit'])
+    click('Quit')
+    expect(quit).toHaveBeenCalledOnce()
+  })
+
   it('names the window in a bar that stays clear of the window controls', async () => {
     await mount([NEWEST])
     const bar = screen.getByRole('banner')

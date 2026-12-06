@@ -92,8 +92,30 @@ const LINK = 'text-accent underline underline-offset-2 hover:text-accent-hover'
 const HEADING = 'text-sm leading-5 font-semibold text-text-primary'
 const FOOT = 'flex items-center justify-between gap-2'
 
+function Frame({ children }: { children: ReactNode }) {
+  return (
+    <div
+      data-testid="db-recovery"
+      className="flex min-h-screen flex-col bg-elevated text-xs leading-[17px] text-text-secondary"
+    >
+      <header
+        className="app-drag flex h-[30px] shrink-0 items-center justify-between border-b border-border bg-surface text-[11px] text-text-muted"
+        style={{
+          paddingLeft: `calc(10px + var(${WINDOW_CONTROLS_LEFT_PROPERTY}, 0px))`,
+          paddingRight: `calc(10px + var(${WINDOW_CONTROLS_RIGHT_PROPERTY}, 0px))`
+        }}
+      >
+        <span>Birdbrain</span>
+        <span>Database recovery</span>
+      </header>
+      <main className="flex flex-col gap-3 px-5 pt-[18px] pb-5">{children}</main>
+    </div>
+  )
+}
+
 export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   const [state, setState] = useState<DbRecoveryState | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [phase, setPhase] = useState<Phase>('choose')
   const [selected, setSelected] = useState<string | null>(null)
   const [refused, setRefused] = useState<readonly string[]>([])
@@ -104,21 +126,45 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
 
   useEffect(() => {
     let live = true
-    void birdbrain.dbRecovery.state().then((loaded) => {
-      if (!live) return
-      setState(loaded)
-      setSelected(loaded.snapshots[0]?.fileName ?? null)
-    })
+    void birdbrain.dbRecovery.state().then(
+      (loaded) => {
+        if (!live) return
+        setState(loaded)
+        setSelected(loaded.snapshots[0]?.fileName ?? null)
+      },
+      () => {
+        if (live) setLoadFailed(true)
+      }
+    )
     return () => {
       live = false
     }
   }, [])
 
+  const quit = (): void => void birdbrain.dbRecovery.quit()
+
+  // The window never stays blank: without the list it still says what happened and quits.
+  if (loadFailed) {
+    return (
+      <Frame>
+        <h1 className={HEADING}>Birdbrain could not read its database</h1>
+        <p>
+          Nothing has been changed. Birdbrain could not list the saved copies, so it will quit and
+          leave the file as it is.
+        </p>
+        <div className={FOOT}>
+          <span />
+          <button type="button" className={PRIMARY} onClick={quit}>
+            Quit
+          </button>
+        </div>
+      </Frame>
+    )
+  }
   if (!state) return null
 
   const { snapshots, databasePath, copiesFolderExists } = state
   const chosen = snapshots.find(({ fileName }) => fileName === selected) ?? null
-  const quit = (): void => void birdbrain.dbRecovery.quit()
   const openFolder = (open: () => Promise<void>) => (): void => {
     open().catch(() => setNotice({ kind: 'folder' }))
   }
@@ -373,22 +419,5 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     )
   }
 
-  return (
-    <div
-      data-testid="db-recovery"
-      className="flex min-h-screen flex-col bg-elevated text-xs leading-[17px] text-text-secondary"
-    >
-      <header
-        className="app-drag flex h-[30px] shrink-0 items-center justify-between border-b border-border bg-surface text-[11px] text-text-muted"
-        style={{
-          paddingLeft: `calc(10px + var(${WINDOW_CONTROLS_LEFT_PROPERTY}, 0px))`,
-          paddingRight: `calc(10px + var(${WINDOW_CONTROLS_RIGHT_PROPERTY}, 0px))`
-        }}
-      >
-        <span>Birdbrain</span>
-        <span>Database recovery</span>
-      </header>
-      <main className="flex flex-col gap-3 px-5 pt-[18px] pb-5">{body}</main>
-    </div>
-  )
+  return <Frame>{body}</Frame>
 }

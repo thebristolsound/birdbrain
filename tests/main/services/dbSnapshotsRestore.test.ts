@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   statSync,
@@ -117,6 +118,38 @@ describe('snapshot restore', () => {
     expect(existsSync(`${dbPath}-wal`)).toBe(false)
     expect(existsSync(`${dbPath}-shm`)).toBe(false)
     expect(markerOf(dbPath)).toBe('snapshot')
+  })
+
+  // Known answer for the two-argument restore (#2390 review): the point where it
+  // first touches a live file. Everything before that point is staging, so a
+  // check placed there sees the database exactly as the caller left it.
+  it('has the snapshot staged and every live file untouched when it reaches the sidecars', () => {
+    writeFileSync(`${dbPath}-wal`, 'wal')
+    writeFileSync(`${dbPath}-shm`, 'shm')
+    const live = readFileSync(dbPath)
+    const partial = `${dbPath}.restore.partial`
+    const atFirstRemoval: Array<Record<string, unknown>> = []
+    fsHooks.failOn = (op, target) => {
+      if (op === 'rmSync' && target === `${dbPath}-wal`) {
+        atFirstRemoval.push({
+          stagedBytes: statSync(partial).size > 0,
+          liveUnchanged: readFileSync(dbPath).equals(live),
+          wal: readFileSync(`${dbPath}-wal`, 'utf8'),
+          shm: readFileSync(`${dbPath}-shm`, 'utf8')
+        })
+      }
+      return false
+    }
+
+    restoreSnapshotFile(dbPath, snapshotName)
+
+    expect(atFirstRemoval).toEqual([
+      { stagedBytes: true, liveUnchanged: true, wal: 'wal', shm: 'shm' }
+    ])
+    expect(markerOf(dbPath)).toBe('snapshot')
+    expect(existsSync(`${dbPath}-wal`)).toBe(false)
+    expect(existsSync(`${dbPath}-shm`)).toBe(false)
+    expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([])
   })
 
   it('leaves the live database alone when a sidecar cannot be removed', () => {

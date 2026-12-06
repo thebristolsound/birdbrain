@@ -243,7 +243,9 @@ check "off Windows, close refuses a drive-letter tree in the git 2.48 form" '[ "
 out="$(TEARDOWN_HOST_OS=Linux run sweep --apply 2>&1)"; rc=$?
 check "off Windows, sweep --apply refuses to prune beside a tree in the git 2.48 form" '[ "$rc" -eq 1 ] && printf "%s" "$out" | grep -q "refused to prune" && [ ! -e "$fx/git-acts.log" ] && has_tree "/teardown-fixture/gone2" && has_branch winpath'
 # A tree registered from Windows at a WSL network path lists at that path, with any git.
-for net_form in "//wsl.localhost/Ubuntu/teardown-fixture/winpath" '//wsl$/Ubuntu/teardown-fixture/winpath'; do
+# Windows ignores case in the host name and git records the path as typed.
+for net_form in "//wsl.localhost/Ubuntu/teardown-fixture/winpath" '//wsl$/Ubuntu/teardown-fixture/winpath' \
+  "//WSL.LOCALHOST/Ubuntu/teardown-fixture/winpath" '//WSL$/Ubuntu/teardown-fixture/winpath'; do
   printf 'worktree %s
 HEAD %s
 branch refs/heads/winpath

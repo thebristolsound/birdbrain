@@ -36,12 +36,13 @@ gitpath() { if [ -n "$1" ] && command -v cygpath >/dev/null 2>&1; then cygpath -
 # Under WSL, git lists a tree registered from Windows as prunable, because the path means nothing
 # to Linux: a drive path as C:/... up to git 2.47 and as <git dir>/worktrees/<id>/C:/... from
 # 2.48, which reads it as relative, and a WSL network path as //wsl.localhost/... or //wsl$/....
-# Only a Windows host can tell whether such a tree is gone.
+# Only a Windows host can tell whether such a tree is gone. Windows ignores case in the host name
+# and git records it as typed, so the match does too.
 case "${TEARDOWN_HOST_OS:-$(uname -s)}" in MINGW* | MSYS* | CYGWIN*) on_windows=1 ;; *) on_windows=0 ;; esac
 foreign_path() {
   [ "$on_windows" -eq 0 ] || return 1
-  case "$1" in
-    [A-Za-z]:/* | */worktrees/*/[A-Za-z]:/* | //wsl.localhost/* | '//wsl$/'*) return 0 ;;
+  case "${1,,}" in
+    [a-z]:/* | */worktrees/*/[a-z]:/* | //wsl.localhost/* | '//wsl$/'*) return 0 ;;
     *) return 1 ;;
   esac
 }

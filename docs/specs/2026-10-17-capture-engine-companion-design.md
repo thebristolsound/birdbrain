@@ -2,9 +2,11 @@
 
 **Date:** 2026-10-17
 
-**Status:** Design, awaiting approval. Nothing here is implemented. Decisions D1 to D17 are
-proposals for the maintainer to rule on, and open questions Q1 to Q4 need an answer before the code
-briefs that name them.
+**Status:** Approved on 2026-12-05. Nothing here is implemented. In a T3 Code chat on 2026-12-05
+the maintainer approved decisions D1 to D17 and answered questions Q1 to Q4 with this spec's
+recommendations; the "Design input" section of
+[#1500](https://github.com/thebristolsound/birdbrain/issues/1500) records it. The text below is the spec
+as proposed, with each answer noted under its question.
 
 **Decisions this rests on:**
 [ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) (the app is the only
@@ -801,7 +803,7 @@ code decides which bytes become evidence", not an amendment; the maintainer may 
 
 ## Decisions
 
-Each is a proposal awaiting the maintainer's ruling.
+Each was a proposal. The maintainer approved all seventeen on 2026-12-05.
 
 - **D1. The Companion relays and the engine decides** ([The pipe](#the-pipe)).
 - **D2. HTTP request and response round trips on the existing Capture Server**, opened by the
@@ -887,11 +889,15 @@ no host program. Option (d) can ship with (b) or before it, as the cheaper fix f
 other-extension case. Q1 needs a ruling before step 4, because it fixes the relay's
 message shape.
 
+Answered 2026-12-05: (b). Whether (d) ships with it was not asked.
+
 **Q2. Does the stage-2 verifier step also teach `companion`?** If this spec is approved before that
 step merges, `companion` and its absence reasons can ride the same release and schema number. A
 released verifier cannot be recalled, and each verifier release asks Shared Case members to upgrade
 together. Recommendation: yes, if the stage-2 step has not merged by then; otherwise step 3 takes
 the next number in the manifest schema lane.
+
+Answered 2026-12-05: as recommended.
 
 **Q3. Correct ADR-0034's infobar wording?** ADR-0034 says the per-Capture attach "shows Chrome's
 debugging infobar for the length of one Capture". Chromium's source shows it in every window and
@@ -899,6 +905,8 @@ hides it five seconds after the last detach (see
 [The `debugger` permission](#the-debugger-permission)). Recommendation: amend the sentence to "in
 every Chrome window, from the attach until about five seconds after the detach". The decision does
 not change.
+
+Answered 2026-12-05: amend it. ADR-0034 carries the amendment under that date.
 
 **Q4. Accept that a `companion` Capture records no HTTP status or response headers?** `extension`
 Captures anchor both, from `webRequest` (#119, #797). ADR-0034's consequences do not mention the
@@ -919,6 +927,8 @@ loss.
 Recommendation: (a), because (b) adds a field whose meaning a reader has to learn and (c) undoes
 part of ADR-0034. If the maintainer wants a status, (b) is the only option that leaves ADR-0034
 whole.
+
+Answered 2026-12-05: (a). ADR-0034 carries the amendment under that date.
 
 **Probe questions for step 1:**
 
@@ -1037,7 +1047,7 @@ Companion a permission that drives the Operator's signed-in tabs. It is evidence
 blocking tier, so it gets human review and does not merge automatically. The engine's `companion`
 module joins the blocking tier of the
 [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md). The plan
-waits for the maintainer's approval of this spec and answers to Q1 to Q4, and the changes to
+waited for the maintainer's approval of this spec and answers to Q1 to Q4, given on 2026-12-05, and the changes to
 `SECURITY.md`, the threat model, the published docs that describe extension capture
 (`website/content/docs/architecture.mdx`, `features.mdx`, `adoption-guide.mdx`, and
 `tester-guide.mdx`), the agent doc `docs/agents/capture-pipeline.md`, and the options page's

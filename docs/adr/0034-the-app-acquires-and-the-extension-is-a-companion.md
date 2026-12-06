@@ -46,6 +46,15 @@ Capture written once port mode ships states it, `pipe` included.
 The warning says that a program under any user account on the machine could take over the
 browser and read its cookies, including any account the Operator signs in to.
 
+**Amended 2026-12-05:** two answers the maintainer gave to
+[the stage-3 spec's open questions](../specs/2026-10-17-capture-engine-companion-design.md#open-questions)
+in a T3 Code chat on 2026-12-05, recorded in
+[#1500](https://github.com/thebristolsound/birdbrain/issues/1500). Under the answer to Q3, "shows Chrome's
+debugging infobar for the length of one Capture" reads "shows Chrome's debugging infobar in every
+Chrome window, from the attach until about five seconds after the detach". The decision does not
+change. Under the answer to Q4, the Consequences gain one: a `companion` Capture records no HTTP
+status and no response headers, which an `extension` Capture anchored from `webRequest`.
+
 Amends [ADR-0002](0002-tls-capture-corroboration-only.md) (binding is no longer deferred where
 the engine attaches before the request) and
 [ADR-0030](0030-persona-is-a-provenance-axis-beside-operator.md) (the `persona-window` method and

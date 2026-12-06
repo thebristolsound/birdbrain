@@ -3,11 +3,12 @@
 Date: 2026-11-30
 Audience: the designer working in the "Birdbrain UI" design project. Engineering contact: the
 maintainer.
-Status: not approved. [ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md)
-decides the direction. The stage 3 design awaits approval: its 17 decisions are proposals and its
-four questions are unanswered. Question 1, how the app and the extension recognize each other, comes
-first, because it decides whether a pairing screen exists. The Persona selector is on hold until
-this stage.
+Status: approved on 2026-12-05, after this brief was written. The maintainer approved the stage 3
+design's 17 decisions and answered its four questions with the design's recommendations, as
+[#1500](https://github.com/thebristolsound/birdbrain/issues/1500) records. Question 1 is answered with
+pairing, so the pairing screens exist. The text below is the brief as written, when
+[ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) decided the direction
+and the design awaited approval. The Persona selector is on hold until this stage.
 Source: the [Companion design](2026-10-17-capture-engine-companion-design.md) and
 [#1500](https://github.com/thebristolsound/birdbrain/issues/1500). Code was read at `4fb2a2ef1`.
 

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import type { Persona, PersonaImportResult } from '@shared/types'
 import { refusalCode, type PersonaCookieSummary } from '@shared/ipc'
+import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { cn } from '@renderer/lib/utils'
 import {
@@ -27,8 +28,10 @@ import {
 // identity, yours or a pseudonym; the copy says so in those words (decision
 // 2). Nothing exists until the operator adds one (decision 10), so the empty
 // state is one button and a sentence. `nowMs` is the clock the rows judge an
-// expiry against; tests pass it.
+// expiry against; tests pass it, and without it the section reads the time
+// once a minute.
 export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
+  const tick = useTimeTick(60_000)
   const { data: personas } = useQuery(personasQueryOptions)
   const { data: storage } = useQuery(personaStorageStateQueryOptions)
   const { create, importCookies } = usePersonasMutations()
@@ -133,7 +136,7 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
             <PersonaRow
               key={persona.id}
               persona={persona}
-              nowMs={nowMs ?? Date.now()}
+              nowMs={nowMs ?? tick}
               importBlocked={importBlocked}
               storageKnown={storageKnown}
               importing={importCookies.isPending && importCookies.variables === persona.id}

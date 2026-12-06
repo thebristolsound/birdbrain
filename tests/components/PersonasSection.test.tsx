@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Persona, PersonaImportResult } from '@shared/types'
@@ -433,6 +433,45 @@ describe('PersonasSection cookie count and expiry', () => {
     await waitFor(() =>
       expect(screen.getByTestId('persona-cookies').getAttribute('data-state')).toBe('unreadable')
     )
+  })
+})
+
+// With no injected clock the section reads the time itself, once a minute.
+describe('PersonasSection clock while Settings stays open', () => {
+  beforeEach(() => {
+    // Timeouts stay real so waitFor can poll.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.setSystemTime(NOW_MS)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('moves the import time and the seven-day boundary as time passes', async () => {
+    bridge([{ ...persona, lastImportAt: new Date(NOW_MS).toISOString(), lastImportCount: 14 }])
+    describePersona.mockResolvedValue({ count: 14, earliestExpiry: NOW_S + 7 * DAY_S + 90 })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <PersonasSection />
+      </QueryClientProvider>
+    )
+    const line = await cookieLine()
+    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026 · imported just now')
+
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026 · imported 1 minute ago')
+    expect(line.getAttribute('data-state')).toBe('held')
+
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(line.textContent).toBe(
+      '14 cookies · earliest expiry in 6 days, 8 Dec 2026. Import cookies again before then.'
+    )
+    expect(line.getAttribute('data-state')).toBe('hint')
   })
 })
 

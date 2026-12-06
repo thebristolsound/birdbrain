@@ -1,13 +1,13 @@
 # Case investigation view UI design brief
 
-Date: 2026-10-03, revised 2026-10-04
+Date: 2026-10-03, revised 2026-10-04 and 2026-12-05
 Audience: the designer working in the "Birdbrain UI" design project. Engineering contact: the
 maintainer.
 Status: draft. The engine spec this brief draws on, the
 [Case investigation engine](2026-10-02-case-investigation-engine-design.md), merged in #1714. #1720
 added this brief's vocabulary to [`CONTEXT.md`](../../CONTEXT.md) and recorded
-[ADR-0039](../adr/0039-ai-analysis-is-an-opt-in-layer-over-a-model-free-base.md). Two questions
-are still open. "Open gaps" lists them, and each is marked **GAP** where it touches a surface.
+[ADR-0039](../adr/0039-ai-analysis-is-an-opt-in-layer-over-a-model-free-base.md). One question
+is still partly open. "Open gaps" lists it, and it is marked **GAP** where it touches a surface.
 Source of decisions: the engine spec; the
 [Case retrieval pipeline spec](2026-10-02-case-retrieval-pipeline-design.md); a design session
 with the maintainer on 2026-10-03, recorded in #1720; and the maintainer's rulings of 2026-10-04,
@@ -272,8 +272,9 @@ One Joint, opened. Contents:
 - **Proposed from.** On a proposal a later run did not repeat, the Case state it was proposed from,
   for example "proposed from the Case as of 14:02 UTC, October 3, 2026" (decision 6). An accepted or
   rejected Joint keeps the basis of the proposal the Operator decided on, whatever a later run
-  proposes. **GAP G3:** whether a past run's record can be reopened is open, so do not draw a run
-  history or a list of the runs that proposed a Joint.
+  proposes. The Operator can open a past run's record in the app (G3, closed
+  2026-12-04). This brief does not yet describe that surface, so do not draw a run history or a
+  list of the runs that proposed a Joint until it does.
 - **Actions:** **Accept**, which opens the acceptance context fields, **Reject**, which takes an
   optional reason, and **Find more material**. **Accept** is unavailable, with the reason shown,
   until the Joint has at least one reviewed supporting span that is available, and a Joint between
@@ -423,8 +424,10 @@ AI layer.
    the destination sees the request. Actions: **Send**, **Cancel**. When the Egress is Direct and no
    VPN is seen, the first contact with a site in the Case shows the privacy warning first, with
    **Continue**, **Set up a proxy**, and **Stop warning on this network** (decision 23). **GAP G7:**
-   the spec has not decided which destinations may be approved once per run and which need a prompt
-   every time. Draw the per-request prompt.
+   the Operator approves a named archive or public index once for a run, and a request that could
+   reach a Subject's own infrastructure prompts every time. The spec has not decided which archives
+   qualify, how Birdbrain recognizes a Subject's own infrastructure, or whether the once-per-run
+   approval lists every query. Draw the per-request prompt.
 10. **Run basis out of date.** The Case changed after the run (a new Exhibit, a changed Note). The
     view says the run reflects the Case as of its start and offers a new run (decision 24). Accepted
     and rejected Joints stay as they are. After the new run, a proposal it did not repeat stays,
@@ -468,20 +471,21 @@ AI layer.
 
 ## Open gaps
 
-The engine spec lists three open decisions. Two bear on what you draw: G3 and G7. The third, which
-local model and runtime to use, changes no surface. The maintainer closed G8 to G12 on 2026-10-04,
-and the spec records each ruling. For each open gap, draw what its row says and do not choose an
-answer.
+The engine spec lists two open decisions. One bears on what you draw: what remains of G7. The
+other, which local model and runtime to use, changes no surface. The maintainer closed G8 to G12
+on 2026-10-04, and closed G3 and part of G7 on 2026-12-04, in an agent chat session recorded on the
+[delivery roadmap](https://github.com/thebristolsound/birdbrain/issues/2357#issuecomment-7428725555).
+The spec records each ruling. For the open gap, draw what its row says and do not choose an answer.
 
 | Gap | Status                                                                                                                                                                                                                                  | Where it was decided or will be                                            |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | G1  | Closed. Nodes are Subjects of any kind (decision 3; Terms).                                                                                                                                                                             | Session                                                                    |
 | G2  | Closed. The interface has no merge or split; Joints and decisions are kept with the Case (decisions 3, 6).                                                                                                                              | Session                                                                    |
-| G3  | Open. Joints persist. Whether a past run's record can be reopened is open; do not draw a run history or a list of the runs that proposed a Joint (surface 4).                                                                           | Spec, open decision 2                                                      |
+| G3  | Closed. Joints persist. The Operator can open a past run's record in the app, and no Evidence Package or Working Copy includes it. This brief does not yet describe that surface; draw no run history until it does (surface 4).        | Maintainer, 2026-12-04; Spec, "Retrieval, analysis, and custody"           |
 | G4  | Closed. Withheld from analysis, set by the Operator at any time (decision 18).                                                                                                                                                          | Session                                                                    |
 | G5  | Closed. Source Class (decision 13).                                                                                                                                                                                                     | Session                                                                    |
 | G6  | Closed. The first slice uses no model; the AI layer names its providers (decisions 20, 21).                                                                                                                                             | ADR-0039                                                                   |
-| G7  | Open. Which lookup destinations may be approved once per run and which need a prompt every time (state 9).                                                                                                                              | Spec, open decision 3                                                      |
+| G7  | Partly open. An archive or public index is approved once for a run; a request that could reach a Subject's own infrastructure prompts every time. Which archives qualify is still open. Draw the per-request prompt (state 9).          | Maintainer, 2026-12-04; Spec, open decision 2                              |
 | G8  | Closed. In a Shared Case a run that sends text to a hosted provider does not wait for a sync with every member. It proceeds on the flags it holds and names the members not synced and when each last synced (state 17).                | Maintainer, 2026-10-04; Spec, "Shared Cases"                               |
 | G9  | Closed. A Joint between two Subjects needs available, reviewed support on each side before it can be accepted. An accepted one that later loses a side stays accepted, shows the lost side, and no longer counts in a path (surface 4). | Maintainer, 2026-10-04; Spec, "Decisions and surfaced material"            |
 | G10 | Closed, for a later phase. Each message inside an `mbox` Exhibit becomes its own document Subject after the first slice; the first slice is unchanged (Terms).                                                                          | Maintainer, 2026-10-04; Spec, "How two Exhibits come to support one Joint" |

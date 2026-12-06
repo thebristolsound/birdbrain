@@ -436,8 +436,8 @@ function authorChain(chains: CaseChains, exhibit: Exhibit): AuthorChain {
   return authorChainOf(chains, { authorInstallationId, manifestIndex: manifestSeq, contentHash })
 }
 
-// The id the chain knows an Exhibit by: the one its own `capture` or `exhibit`
-// entry carries when an archive import renamed the row. The rename is accepted
+// The id an Exhibit's own `capture` or `exhibit` entry carries, which differs
+// from the row's when an archive import renamed the row. The rename is accepted
 // only through `entryDescribesRow`; any other row keeps its own id.
 function signedExhibitId(exhibit: Exhibit, author: AuthorChain, caseDir: string): string {
   const entry = verifiedEntryAt(author.entries, author.chain, exhibit.manifestSeq)
@@ -451,8 +451,9 @@ function signedExhibitId(exhibit: Exhibit, author: AuthorChain, caseDir: string)
 
 // X48: the numbers the author's chain assigns to this Exhibit and to another
 // one as well. Read only off a chain that verified, since a line that does not
-// verify is not the author's assignment. Matched by the id the Exhibit's own
-// entry carries (#1278), and reported under the chain's ids.
+// verify is not the author's assignment. Matched by the row's id, which a
+// renumber appended after an import names, or by the id the Exhibit's own entry
+// carries (#1278), and reported under the chain's ids.
 function numberExceptions(
   exhibit: Exhibit,
   author: AuthorChain,
@@ -463,7 +464,7 @@ function numberExceptions(
   if (repeats.length === 0) return []
   const signedId = signedExhibitId(exhibit, author, caseDir)
   return repeats
-    .filter((repeat) => repeat.exhibitIds.includes(signedId))
+    .filter(({ exhibitIds }) => exhibitIds.includes(exhibit.id) || exhibitIds.includes(signedId))
     .map((repeat) => ({
       category: 'repeated-exhibit-number',
       exhibitNumber: repeat.exhibitNumber,

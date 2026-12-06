@@ -62,11 +62,12 @@ off switch of decision 6. The other `merge-gate` rules stand.
 maintainer set `REVIEW_FLEET_ENABLED` to `false` on 2026-12-02. In a T3 Code session on
 2026-12-06 the maintainer said the fleet costs too much, asked for a lighter review, and accepted
 this one. A session that opens a PR runs one `birdbrain-reviewer` pre-pass at its head before it
-hands the PR over. A PR that changes a blocking-tier file
+hands the PR over. In a session the maintainer started, a PR that changes a blocking-tier file
 (`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`) also gets one round of the
 maintainer's own `sol-loop` skill, which is kept outside this repository, so a second model
 family still reads a change to the evidence path. A session without that skill says in its
-hand-over that the round did not run. This adds no status that `merge-gate` reads: with the
+hand-over that the round did not run. A PR that Dispatch opens gets the pre-pass only, as
+before. This adds no status that `merge-gate` reads: with the
 variable `false` the gate requires no `review/fleet` (decision 6), and its other rules stand.
 Decisions 1 to 5 describe the fleet as it runs when the variable is `true`.
 

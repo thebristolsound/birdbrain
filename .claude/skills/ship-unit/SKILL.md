@@ -28,14 +28,15 @@ This skill is for a session the maintainer started and handed one change to. A j
    `origin/main`. Done when every changed behaviour has an observation you can quote.
 4. **Open.** Run `pnpm preflight` at head, write the description (`post-pr-body`), push, open
    the pull request non-draft, and label it (`docs/agents/background-jobs.md`, "Label it").
-   Non-draft, because the review fleet reads no draft (ADR-0057). Done when the description's
+   Non-draft, because step 6 hands it to the maintainer to merge. Done when the description's
    Verification block names the pushed head.
 5. **Review.** Spawn one `birdbrain-reviewer` in the foreground on the pull request at its
    head. When the change touches a blocking-tier file, also run one `sol-loop` round, so a
-   second model family reads it (ADR-0057, amended 2026-12-06). Wait for CI with the harness's
+   second model family reads it (ADR-0057, amended 2026-12-06); without that skill, say in
+   step 6 that the round did not run. Wait for CI with the harness's
    pull request watcher, and for `review/fleet` only on a pull request that carries
    `review:fleet` while the fleet is on. Then sort every finding by the table below; a fix push
-   gets one re-read of the changed code by the reviewer. Done when the reviewer has a verdict
+   gets one more reviewer round, a delta pass only when it changed no executable line. Done when the reviewer has a verdict
    at head, every required check, `merge-gate` included, is green at head, and each finding
    has its row in the description's Review findings section and, when it came on a thread, its
    reply there. The

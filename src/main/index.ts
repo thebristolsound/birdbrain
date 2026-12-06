@@ -21,7 +21,8 @@ import { removeOrphanedPartitions } from '@main/services/persona/personaSessions
 import { PreMigrationSnapshotError } from '@main/services/db/dbSnapshots'
 import {
   createUnreadableDatabaseRecovery,
-  startupDatabaseState
+  startupDatabaseState,
+  startupRecoveryFailure
 } from '@main/services/db/dbStartupRecovery'
 import { dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { registerHandlers } from '@main/ipc/handlers'
@@ -115,7 +116,7 @@ import {
   disposeLogger,
   setMainWindow as setLoggerWindow
 } from '@main/services/logger'
-import { ident, tag } from '@main/services/logSafe'
+import { code, ident, tag } from '@main/services/logSafe'
 import { detectInstallFormat } from '@main/services/diagnostics'
 import { markCleanExit, markCrashed, startSession } from '@main/services/sessionLog'
 import {
@@ -515,16 +516,17 @@ function recoverUnreadableDatabase(dbPath: string): Promise<BrowserWindow> {
     revealWhenReady(win)
 
     let restored = false
-    const start = (code: 'db.startup_restored' | 'db.startup_readable'): void => {
+    const start = (logCode: 'db.startup_restored' | 'db.startup_readable'): void => {
       restored = true
-      logger.info('db', code)
+      logger.info('db', logCode)
       // registerIpcHandlers registers these channels again, as refusals.
       for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel)
       resolve(win)
     }
     const handlers = dbRecoveryHandlers(dbPath, {
-      recovery: createUnreadableDatabaseRecovery(dbPath, (_step, err) => {
-        logger.warn('db', 'db.startup_recovery_failed', undefined, err)
+      recovery: createUnreadableDatabaseRecovery(dbPath, (step, err) => {
+        const { errorCode, error } = startupRecoveryFailure(step, err)
+        logger.warn('db', 'db.startup_recovery_failed', { errorCode: code(errorCode) }, error)
       }),
       openPath: (path) => shell.openPath(path),
       homeDir: app.getPath('home'),

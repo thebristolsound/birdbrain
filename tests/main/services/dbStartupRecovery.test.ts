@@ -48,8 +48,10 @@ import {
   UnreadableCopyError,
   createUnreadableDatabaseRecovery,
   keepUnreadableDatabase,
-  startupDatabaseState
+  startupDatabaseState,
+  startupRecoveryFailure
 } from '@main/services/db/dbStartupRecovery'
+import { code, context, sanitizeError } from '@main/services/logSafe'
 
 function writeDb(path: string, marker: string, userVersion: number): void {
   const db = new Database(path)
@@ -227,6 +229,42 @@ describe('startup recovery of an unreadable database', () => {
       }
       expect(thrown).toBeInstanceOf(UnreadableCopyError)
       expect((thrown as UnreadableCopyError).failure).toBe(failure)
+    })
+  })
+
+  describe('startupRecoveryFailure', () => {
+    it('gives the log a failed copy by its step, with the file-system error it wraps', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      fsHooks.failOn = (op) => (op === 'copyFileSync' ? 'ENOSPC' : null)
+      const failures: ReturnType<typeof startupRecoveryFailure>[] = []
+      const recovery = createUnreadableDatabaseRecovery(dbPath, (step, err) =>
+        failures.push(startupRecoveryFailure(step, err))
+      )
+
+      recovery.restore(NEWER)
+
+      expect(failures.map(({ errorCode }) => errorCode)).toEqual(['COPY_FAILED'])
+      expect(context({ errorCode: code(failures[0].errorCode) })).toEqual({
+        errorCode: 'COPY_FAILED'
+      })
+      expect(sanitizeError(failures[0].error)).toMatchObject({ name: 'Error', code: 'ENOSPC' })
+    })
+
+    it('gives the log a failed restore by its step, with its own error', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
+      const failures: ReturnType<typeof startupRecoveryFailure>[] = []
+      const recovery = createUnreadableDatabaseRecovery(dbPath, (step, err) =>
+        failures.push(startupRecoveryFailure(step, err))
+      )
+
+      recovery.restore(NEWER)
+
+      expect(failures.map(({ errorCode }) => errorCode)).toEqual(['RESTORE_FAILED'])
+      expect(context({ errorCode: code(failures[0].errorCode) })).toEqual({
+        errorCode: 'RESTORE_FAILED'
+      })
+      expect(sanitizeError(failures[0].error)).toMatchObject({ code: 'EIO' })
     })
   })
 

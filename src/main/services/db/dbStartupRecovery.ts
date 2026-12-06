@@ -141,6 +141,21 @@ export function keepUnreadableDatabase(
   return target
 }
 
+/**
+ * What the log entry for a failed step carries: a code naming the step, and the error
+ * to record. A failed copy records the file-system error `UnreadableCopyError` wraps,
+ * because the log keeps an error's own name and code and not its cause's.
+ */
+export function startupRecoveryFailure(
+  step: 'copy' | 'restore',
+  err: unknown
+): { errorCode: 'COPY_FAILED' | 'RESTORE_FAILED'; error: unknown } {
+  return {
+    errorCode: step === 'copy' ? 'COPY_FAILED' : 'RESTORE_FAILED',
+    error: err instanceof UnreadableCopyError ? err.cause : err
+  }
+}
+
 export interface UnreadableDatabaseRecovery {
   /**
    * Checks that the file is still unreadable, checks the chosen snapshot, then copies the

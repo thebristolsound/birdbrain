@@ -436,14 +436,34 @@ function authorChain(chains: CaseChains, exhibit: Exhibit): AuthorChain {
   return authorChainOf(chains, { authorInstallationId, manifestIndex: manifestSeq, contentHash })
 }
 
+// The id the chain knows an Exhibit by: the one its own `capture` or `exhibit`
+// entry carries when an archive import renamed the row. The rename is accepted
+// only through `entryDescribesRow`; any other row keeps its own id.
+function signedExhibitId(exhibit: Exhibit, author: AuthorChain, caseDir: string): string {
+  const entry = verifiedEntryAt(author.entries, author.chain, exhibit.manifestSeq)
+  if (!entry || (entry.type !== 'capture' && entry.type !== 'exhibit')) return exhibit.id
+  const rowId = entry.type === 'capture' ? entry.captureId : entry.exhibitId
+  if (rowId === exhibit.id) return exhibit.id
+  return entryDescribesRow({ caseId: entry.caseId, rowId }, exhibit, author, caseDir)
+    ? rowId
+    : exhibit.id
+}
+
 // X48: the numbers the author's chain assigns to this Exhibit and to another
 // one as well. Read only off a chain that verified, since a line that does not
-// verify is not the author's assignment. Matched by the id the entries carry,
-// so an Exhibit whose id an import remapped is not matched here (#1278).
-function numberExceptions(exhibit: Exhibit, author: AuthorChain): ExhibitIntegrityException[] {
+// verify is not the author's assignment. Matched by the id the Exhibit's own
+// entry carries (#1278), and reported under the chain's ids.
+function numberExceptions(
+  exhibit: Exhibit,
+  author: AuthorChain,
+  caseDir: string
+): ExhibitIntegrityException[] {
   if (!author.chain.valid) return []
-  return findRepeatedExhibitNumbers(author.entries)
-    .filter((repeat) => repeat.exhibitIds.includes(exhibit.id))
+  const repeats = findRepeatedExhibitNumbers(author.entries)
+  if (repeats.length === 0) return []
+  const signedId = signedExhibitId(exhibit, author, caseDir)
+  return repeats
+    .filter((repeat) => repeat.exhibitIds.includes(signedId))
     .map((repeat) => ({
       category: 'repeated-exhibit-number',
       exhibitNumber: repeat.exhibitNumber,
@@ -481,7 +501,7 @@ export async function verifyExhibit(
   const author = authorChain(chains, exhibit)
   const { chain } = author
   const derived = await verifyDerivedFiles(exhibit, store, chains, author)
-  const exceptions = numberExceptions(exhibit, author)
+  const exceptions = numberExceptions(exhibit, author, store.caseDir(caseId))
   const base = {
     exhibitId,
     caseId,

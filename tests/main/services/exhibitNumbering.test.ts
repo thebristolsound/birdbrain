@@ -381,6 +381,50 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
       return pdf.id
     }
 
+    it('reports the repeat on a renamed row as it does on the source row', async () => {
+      const { deleted, reissued } = await reissueThree()
+      const source = await verifyExhibit(caseId, reissued)
+      const newCaseId = await importCopy()
+      const renamed = pdfOf(newCaseId)
+
+      const result = await verifyExhibit(newCaseId, renamed)
+
+      expect(renamed).not.toBe(reissued)
+      expect(result.status).toBe('verified')
+      // The chain's ids, not the row's: the sentence is the one the standalone
+      // verifier prints for the same chain.
+      expect(result.exceptions).toEqual([
+        {
+          category: 'repeated-exhibit-number',
+          exhibitNumber: 3,
+          exhibitIds: [deleted, reissued],
+          reason: source.exceptions?.[0].reason
+        }
+      ])
+      expect(result.exceptions).toEqual(source.exceptions)
+      expect(result.exceptions?.[0].reason).not.toContain(renamed)
+    })
+
+    it('reports the repeat on a renamed Capture row by the id its capture entry carries', async () => {
+      const ids = [ingestPreX46(1), ingestPreX46(2)]
+      await backfillCase(caseId, { toolVersion: TOOL_VERSION })
+      deleteCapture(ids[1])
+      const numbering = await import('@main/services/exhibitNumbering')
+      const spy = vi.spyOn(numbering, 'nextExhibitNumber').mockReturnValueOnce(2)
+      const captured = await ingest('reissued')
+      spy.mockRestore()
+      const source = await verifyExhibit(caseId, captured)
+      const newCaseId = await importCopy()
+      const renamed = listExhibits(newCaseId).find((exhibit) => exhibit.exhibitNumber === 2)
+
+      const result = await verifyExhibit(newCaseId, renamed!.id)
+
+      expect(renamed?.id).not.toBe(captured)
+      expect(result.status).toBe('verified')
+      expect(source.exceptions?.[0].exhibitIds).toEqual([ids[1], captured])
+      expect(result.exceptions).toEqual(source.exceptions)
+    })
+
     it('reports the same repeat after an import that renamed no row', async () => {
       const { reissued } = await reissueThree()
       const source = await verifyExhibit(caseId, reissued)

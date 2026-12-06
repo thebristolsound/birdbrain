@@ -403,8 +403,10 @@ describe('evaluator divergence (server fails open when its budget expires)', () 
     })
 
     it('names the first of two patterns that time out', () => {
-      const patterns = [PATTERN, '/(a+)+c/']
-      expect(safeRegexOutcome('(a+)+c', '', TARGET_URL, SERVER_BUDGET_MS)).toBe('timeout')
+      const SECOND = `${PATTERN}i`
+      const patterns = [PATTERN, SECOND]
+      expect(SECOND).not.toBe(PATTERN)
+      expect(safeRegexOutcome(REGEX_BODY, 'i', TARGET_URL, SERVER_BUDGET_MS)).toBe('timeout')
       expect(matchIgnoredUrlOutcome(TARGET_URL, patterns, budgetedOutcomeTest)).toEqual({
         kind: 'timeout',
         pattern: PATTERN

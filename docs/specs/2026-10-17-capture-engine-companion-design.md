@@ -889,7 +889,7 @@ no host program. Option (d) can ship with (b) or before it, as the cheaper fix f
 other-extension case. Q1 needs a ruling before step 4, because it fixes the relay's
 message shape.
 
-Answered 2026-12-05: (b). Whether (d) ships with it was not asked.
+Answered 2026-12-05: (b). Answered 2026-12-06: (d) ships with (b), in step 4.
 
 **Q2. Does the stage-2 verifier step also teach `companion`?** If this spec is approved before that
 step merges, `companion` and its absence reasons can ride the same release and schema number. A

@@ -84,11 +84,13 @@ export default defineConfig({
       // app loads from the local filesystem, so the extra request costs
       // nothing measurable and the CSP stays as strict as it was.
       assetsInlineLimit: 0,
-      // The main window's page, and the Capture Session pop-out's (#1831).
+      // The main window's page, the Capture Session pop-out's (#1831), and the startup
+      // recovery window's (#1739).
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),
-          popOut: resolve('src/renderer/pop-out.html')
+          popOut: resolve('src/renderer/pop-out.html'),
+          recovery: resolve('src/renderer/recovery.html')
         }
       }
     },

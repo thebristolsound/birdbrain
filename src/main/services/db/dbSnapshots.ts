@@ -272,6 +272,22 @@ function assertReadable(path: string, fromVersion: number): void {
 }
 
 /**
+ * Whether `fileName` is a listed snapshot that passes the check a restore runs
+ * before it writes anything. The startup recovery (#1739) asks first, so it
+ * can refuse an unreadable snapshot before it copies or replaces a file.
+ */
+export function isRestorableSnapshot(dbPath: string, fileName: string): boolean {
+  const snapshot = resolveSnapshot(dbPath, fileName)
+  if (!snapshot) return false
+  try {
+    assertReadable(snapshot.path, snapshot.fromVersion)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Whether `dbPath` still holds something SQLite will open as an existing
  * database with a schema in it.
  *

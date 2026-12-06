@@ -409,6 +409,14 @@ export const IPC_CHANNELS = {
   DB_RESTORE: 'db:restore',
   DB_SNAPSHOTS: 'db:snapshots',
   DB_RESTORE_SNAPSHOT: 'db:restoreSnapshot',
+  // The startup recovery window (#1739). Live only while that window is open:
+  // once the app has started, every one of them refuses.
+  DB_RECOVERY_STATE: 'dbRecovery:state',
+  DB_RECOVERY_KEEP_UNREADABLE: 'dbRecovery:keepUnreadable',
+  DB_RECOVERY_RESTORE: 'dbRecovery:restore',
+  DB_RECOVERY_OPEN_COPIES_FOLDER: 'dbRecovery:openCopiesFolder',
+  DB_RECOVERY_OPEN_DATA_FOLDER: 'dbRecovery:openDataFolder',
+  DB_RECOVERY_QUIT: 'dbRecovery:quit',
   DB_EXPORT_TABLE: 'db:exportTable'
 } as const
 
@@ -860,6 +868,34 @@ export interface DbSnapshot {
 export interface DbRestoreSnapshotParams {
   fileName: string
 }
+
+/**
+ * What the startup recovery window (#1739) shows when the database file is
+ * present and cannot be read. Unlike `DbSnapshot` it carries a path: the
+ * window names the file the operator has to keep. `databasePath` is for
+ * display, with the home folder shortened to `~`.
+ */
+export interface DbRecoveryState {
+  databasePath: string
+  snapshots: DbSnapshot[]
+  copiesFolderExists: boolean
+}
+
+export type DbRecoveryCopyFailure = 'disk-full' | 'no-permission' | 'unknown'
+
+// `snapshot_refused`: the chosen copy cannot be read, and nothing was copied
+// or replaced. `copy_failed`: the unreadable file could not be copied to the
+// snapshot folder, and nothing was replaced.
+export type DbRecoveryKeepResult =
+  | { status: 'kept' }
+  | { status: 'snapshot_refused' }
+  | { status: 'copy_failed'; cause: DbRecoveryCopyFailure }
+
+// `restore_failed`: the unreadable file was copied first and that copy is kept.
+export type DbRecoveryRestoreResult =
+  | { status: 'restored' }
+  | { status: 'restore_failed' }
+  | Exclude<DbRecoveryKeepResult, { status: 'kept' }>
 
 export interface OrphanReport {
   dbOrphans: Array<{
@@ -1363,6 +1399,12 @@ export interface IpcInvokeContract {
     args: [params: DbRestoreSnapshotParams]
     result: { restored: boolean }
   }
+  'dbRecovery:state': { args: []; result: DbRecoveryState }
+  'dbRecovery:keepUnreadable': { args: [fileName: string]; result: DbRecoveryKeepResult }
+  'dbRecovery:restore': { args: [fileName: string]; result: DbRecoveryRestoreResult }
+  'dbRecovery:openCopiesFolder': { args: []; result: void }
+  'dbRecovery:openDataFolder': { args: []; result: void }
+  'dbRecovery:quit': { args: []; result: void }
   'db:exportTable': { args: [params: DbExportTableParams]; result: { path: string } | null }
 
   'shell:showItemInFolder': { args: [path: string]; result: void }

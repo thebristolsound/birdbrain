@@ -1,0 +1,75 @@
+import { existsSync } from 'node:fs'
+import { dirname, sep } from 'node:path'
+import { IpcFailure } from '@main/ipcWrap'
+import type { IpcHandlers } from '@main/ipc/handlers'
+import { listSnapshots, snapshotDirFor } from '@main/services/db/dbSnapshots'
+import type { UnreadableDatabaseRecovery } from '@main/services/db/dbStartupRecovery'
+
+// The startup recovery window's handlers (#1739). They are registered before
+// the database opens and removed once a copy is restored; from then on
+// `closedDbRecoveryHandlers` answers in their place.
+
+type DbRecoveryChannel =
+  | 'dbRecovery:state'
+  | 'dbRecovery:keepUnreadable'
+  | 'dbRecovery:restore'
+  | 'dbRecovery:openCopiesFolder'
+  | 'dbRecovery:openDataFolder'
+  | 'dbRecovery:quit'
+
+export interface DbRecoveryPorts {
+  recovery: UnreadableDatabaseRecovery
+  // Resolves with an error message, or an empty string when the folder opened.
+  openPath(path: string): Promise<string>
+  homeDir: string
+  // The chosen copy is in place and startup may open the database.
+  onRestored(): void
+  quit(): void
+}
+
+function displayPath(path: string, homeDir: string): string {
+  return homeDir && path.startsWith(`${homeDir}${sep}`) ? `~${path.slice(homeDir.length)}` : path
+}
+
+export function dbRecoveryHandlers(
+  dbPath: string,
+  { recovery, openPath, homeDir, onRestored, quit }: DbRecoveryPorts
+): IpcHandlers<DbRecoveryChannel> {
+  const open = async (folder: string): Promise<void> => {
+    const error = await openPath(folder)
+    if (error) throw new IpcFailure('Could not open the folder', 'OPEN_FAILED')
+  }
+
+  return {
+    'dbRecovery:state': () => ({
+      databasePath: displayPath(dbPath, homeDir),
+      snapshots: listSnapshots(dbPath),
+      copiesFolderExists: existsSync(snapshotDirFor(dbPath))
+    }),
+    'dbRecovery:keepUnreadable': (_caller, fileName) => recovery.keep(fileName),
+    'dbRecovery:restore': (_caller, fileName) => {
+      const result = recovery.restore(fileName)
+      if (result.status === 'restored') onRestored()
+      return result
+    },
+    'dbRecovery:openCopiesFolder': () => open(snapshotDirFor(dbPath)),
+    'dbRecovery:openDataFolder': () => open(dirname(dbPath)),
+    'dbRecovery:quit': () => quit()
+  }
+}
+
+// What the recovery channels answer once the app has started: nothing here can
+// replace the open database.
+export function closedDbRecoveryHandlers(): IpcHandlers<DbRecoveryChannel> {
+  const refuse = (): never => {
+    throw new IpcFailure('Database recovery runs only at startup', 'RECOVERY_CLOSED')
+  }
+  return {
+    'dbRecovery:state': refuse,
+    'dbRecovery:keepUnreadable': refuse,
+    'dbRecovery:restore': refuse,
+    'dbRecovery:openCopiesFolder': refuse,
+    'dbRecovery:openDataFolder': refuse,
+    'dbRecovery:quit': refuse
+  }
+}

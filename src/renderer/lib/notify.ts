@@ -223,6 +223,9 @@ const CODE_LABELS: Record<LogCode, string> = {
   'db.restore_snapshot_move_failed':
     "Restored the database, but couldn't add its pre-migration snapshot to the list",
   'db.reopen_failed': "Couldn't re-open the database — restart Birdbrain",
+  'db.startup_unreadable': 'Birdbrain could not read its database at startup',
+  'db.startup_recovery_failed': "Couldn't restore a database copy at startup",
+  'db.startup_restored': 'Restored a database copy at startup',
   'signingKey.unprotected_key_acknowledged':
     "This installation's signing key is not protected at rest — see Settings → Diagnostics",
   'signingKey.generation_declined': 'Birdbrain quit — the signing key warning was not acknowledged',

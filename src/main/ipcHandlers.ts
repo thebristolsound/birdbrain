@@ -115,6 +115,7 @@ import { registerHandlers } from '@main/ipc/handlers'
 import { caseHandlers } from '@main/ipc/caseHandlers'
 import { exportHandlers } from '@main/ipc/exportHandlers'
 import { createRevealFiles } from '@main/ipc/revealFiles'
+import { closedDbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { diagnosticsService } from '@main/services/diagnostics'
 import { scanUnreconciledDeletions } from '@main/services/deletionReconciliation'
 import { flushSync, getLogDir, getLogPath, logger, readRecentEntries } from '@main/services/logger'
@@ -1291,6 +1292,9 @@ export function registerIpcHandlers(deps: {
 
   // Shell — reveal/open a file the main process just wrote (export completion).
   registerHandlers(revealFiles.handlers)
+
+  // The startup recovery window's channels (#1739) refuse once the app has started.
+  registerHandlers(closedDbRecoveryHandlers())
 
   // Exhibits (ADR-0023). The inventory returns anchored and pooled rows in one
   // list; the snapshot is the only place chain state is computed, so the

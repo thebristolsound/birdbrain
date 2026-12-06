@@ -1,0 +1,406 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type {
+  DbRecoveryKeepResult,
+  DbRecoveryRestoreResult,
+  DbRecoveryState,
+  DbSnapshot
+} from '@shared/ipc'
+import {
+  WINDOW_CONTROLS_LEFT_PROPERTY,
+  WINDOW_CONTROLS_RIGHT_PROPERTY
+} from '@renderer/lib/windowControls'
+import {
+  DatabaseRecovery,
+  copyAge,
+  copyDate,
+  copySize
+} from '@renderer/components/recovery/DatabaseRecovery'
+import { fakeBridge } from '../renderer/fakeBridge'
+
+const NOW = Date.parse('2026-12-01T15:00:00.000Z')
+const MB = 1024 * 1024
+
+const NEWEST: DbSnapshot = {
+  fileName: 'pre-migration-v46-to-v47-2026-11-28T14-02-00-000Z.db',
+  fromVersion: 46,
+  toVersion: 47,
+  createdAt: '2026-11-28T14:02:00.000Z',
+  sizeBytes: 48 * MB
+}
+const MIDDLE: DbSnapshot = {
+  fileName: 'pre-migration-v45-to-v46-2026-11-19T09-15-00-000Z.db',
+  fromVersion: 45,
+  toVersion: 46,
+  createdAt: '2026-11-19T09:15:00.000Z',
+  sizeBytes: 46 * MB
+}
+const OLDEST: DbSnapshot = {
+  fileName: 'pre-migration-v44-to-v45-2026-11-02T17-40-00-000Z.db',
+  fromVersion: 44,
+  toVersion: 45,
+  createdAt: '2026-11-02T17:40:00.000Z',
+  sizeBytes: 41 * MB
+}
+
+// One promise per call, settled by the test, so each state between two calls is on screen.
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+async function mount(snapshots: DbSnapshot[], state: Partial<DbRecoveryState> = {}) {
+  const keep = deferred<DbRecoveryKeepResult>()
+  const restore = deferred<DbRecoveryRestoreResult>()
+  const dbRecovery = {
+    state: vi.fn(async (): Promise<DbRecoveryState> => ({
+      databasePath: '~/Library/Application Support/Birdbrain/birdbrain.db',
+      snapshots,
+      copiesFolderExists: true,
+      ...state
+    })),
+    keepUnreadable: vi.fn<(fileName: string) => Promise<DbRecoveryKeepResult>>(() => keep.promise),
+    restore: vi.fn<(fileName: string) => Promise<DbRecoveryRestoreResult>>(() => restore.promise),
+    openCopiesFolder: vi.fn(async () => {}),
+    openDataFolder: vi.fn(async () => {}),
+    quit: vi.fn(async () => {})
+  }
+  fakeBridge({ dbRecovery })
+  render(<DatabaseRecovery now={() => NOW} />)
+  await screen.findByTestId('db-recovery')
+  const settle = <T,>(call: { resolve: (value: T) => void }, value: T) =>
+    act(async () => call.resolve(value))
+  return { dbRecovery, keep, restore, settle }
+}
+
+const click = (name: string): void => {
+  fireEvent.click(screen.getByRole('button', { name }))
+}
+const radios = (): HTMLInputElement[] => screen.getAllByRole('radio') as HTMLInputElement[]
+
+// From the list to the confirmation and through it.
+const confirmRestore = (): void => {
+  click('Restore')
+  click('Restore')
+}
+
+afterEach(cleanup)
+
+describe('the copy line helpers', () => {
+  it('writes a date three ways', () => {
+    expect(copyDate(NEWEST.createdAt, 'day', 'UTC')).toBe('28 Nov')
+    expect(copyDate(NEWEST.createdAt, 'date', 'UTC')).toBe('28 Nov 2026')
+    expect(copyDate(NEWEST.createdAt, 'time', 'UTC')).toBe('28 Nov 2026, 14:02')
+  })
+
+  it('writes an age in minutes, hours and days', () => {
+    const at = (ms: number): string => new Date(NOW - ms).toISOString()
+    expect(copyAge(at(20_000), NOW)).toBe('just now')
+    expect(copyAge(at(5 * 60_000), NOW)).toBe('5 minutes ago')
+    expect(copyAge(at(3 * 3_600_000), NOW)).toBe('3 hours ago')
+    expect(copyAge(NEWEST.createdAt, NOW)).toBe('3 days ago')
+    expect(copyAge(OLDEST.createdAt, NOW)).toBe('28 days ago')
+  })
+
+  it('writes a size in whole units below a gigabyte', () => {
+    expect(copySize(0)).toBe('0 B')
+    expect(copySize(900)).toBe('900 B')
+    expect(copySize(200 * 1024)).toBe('200 KB')
+    expect(copySize(48 * MB)).toBe('48 MB')
+    expect(copySize(2.5 * 1024 * MB)).toBe('2.5 GB')
+  })
+})
+
+describe('the startup recovery window', () => {
+  it('renders nothing until it knows what is stored', () => {
+    fakeBridge({ dbRecovery: { state: vi.fn(() => new Promise<DbRecoveryState>(() => {})) } })
+    const { container } = render(<DatabaseRecovery />)
+    expect(container.innerHTML).toBe('')
+  })
+
+  it('names the window in a bar that stays clear of the window controls', async () => {
+    await mount([NEWEST])
+    const bar = screen.getByRole('banner')
+    expect(within(bar).getByText('Birdbrain')).toBeTruthy()
+    expect(within(bar).getByText('Database recovery')).toBeTruthy()
+    expect(bar.style.paddingLeft).toContain(`var(${WINDOW_CONTROLS_LEFT_PROPERTY}, 0px)`)
+    expect(bar.style.paddingRight).toContain(`var(${WINDOW_CONTROLS_RIGHT_PROPERTY}, 0px)`)
+  })
+
+  describe('with several copies', () => {
+    it('says nothing has changed and lists the copies, newest chosen', async () => {
+      await mount([NEWEST, MIDDLE, OLDEST])
+
+      expect(
+        screen.getByRole('heading', { name: 'Birdbrain could not read its database' })
+      ).toBeTruthy()
+      expect(
+        screen.getByText(
+          'Nothing has been changed. Restore a copy to start Birdbrain, or quit and leave the file as it is.'
+        )
+      ).toBeTruthy()
+      const list = screen.getByRole('radiogroup', { name: 'Copies' })
+      expect(within(list).getAllByText('Before an update')).toHaveLength(3)
+      expect(radios().map(({ checked }) => checked)).toEqual([true, false, false])
+      expect(
+        within(list).getByText(`${copyDate(NEWEST.createdAt, 'time')} · 3 days ago · 48 MB`)
+      ).toBeTruthy()
+      expect(
+        screen.getByText(
+          'Capture files on disk are not changed. Captures newer than the copy stay on disk and do not show in the app.'
+        )
+      ).toBeTruthy()
+    })
+
+    it('keeps schema versions and the file name in a tooltip', async () => {
+      await mount([NEWEST, MIDDLE])
+      expect(radios()[0].closest('label')?.title).toBe(
+        `Schema version 46, saved before the update to 47 · ${NEWEST.fileName}`
+      )
+      expect(screen.queryByText(NEWEST.fileName)).toBeNull()
+    })
+
+    it('offers no folder link, no file picker and no empty start', async () => {
+      await mount([NEWEST, MIDDLE])
+      expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+        'Quit',
+        'Restore'
+      ])
+      expect(document.querySelector('input[type="file"]')).toBeNull()
+    })
+
+    it('quits from the list', async () => {
+      const { dbRecovery } = await mount([NEWEST, MIDDLE])
+      click('Quit')
+      expect(dbRecovery.quit).toHaveBeenCalledOnce()
+      expect(dbRecovery.keepUnreadable).not.toHaveBeenCalled()
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('with one copy', () => {
+    it('links to the copies folder', async () => {
+      const { dbRecovery } = await mount([NEWEST])
+      click('Open the copies folder')
+      expect(dbRecovery.openCopiesFolder).toHaveBeenCalledOnce()
+      expect(screen.queryByRole('button', { name: 'Open the data folder' })).toBeNull()
+    })
+
+    it('says so when the folder does not open', async () => {
+      const { dbRecovery } = await mount([NEWEST])
+      dbRecovery.openCopiesFolder.mockRejectedValue(new Error('Could not open the folder'))
+      click('Open the copies folder')
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'Birdbrain could not open the folder.'
+      )
+    })
+  })
+
+  describe('with no copy', () => {
+    it('says there is no copy, names the file and offers only to quit', async () => {
+      const { dbRecovery } = await mount([])
+
+      expect(
+        screen.getByText(
+          'Nothing has been changed. There is no saved copy to restore, so Birdbrain will quit and leave the file as it is.'
+        )
+      ).toBeTruthy()
+      expect(screen.getByText('Database file')).toBeTruthy()
+      expect(screen.getByText('~/Library/Application Support/Birdbrain/birdbrain.db')).toBeTruthy()
+      expect(screen.getByText('Keep this file.')).toBeTruthy()
+      expect(screen.queryByRole('radiogroup')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
+
+      click('Open the data folder')
+      expect(dbRecovery.openDataFolder).toHaveBeenCalledOnce()
+      click('Open the copies folder')
+      expect(dbRecovery.openCopiesFolder).toHaveBeenCalledOnce()
+      click('Quit')
+      expect(dbRecovery.quit).toHaveBeenCalledOnce()
+    })
+
+    it('leaves the copies folder link out when there is no such folder', async () => {
+      await mount([], { copiesFolderExists: false })
+      expect(screen.getByRole('button', { name: 'Open the data folder' })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Open the copies folder' })).toBeNull()
+    })
+
+    it('says so when the data folder does not open', async () => {
+      const { dbRecovery } = await mount([])
+      dbRecovery.openDataFolder.mockRejectedValue(new Error('Could not open the folder'))
+      click('Open the data folder')
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'Birdbrain could not open the folder.'
+      )
+    })
+  })
+
+  describe('restoring', () => {
+    it('asks before it restores the chosen copy, and goes back without restoring', async () => {
+      const { dbRecovery } = await mount([NEWEST, MIDDLE, OLDEST])
+      fireEvent.click(radios()[1])
+      click('Restore')
+
+      const date = copyDate(MIDDLE.createdAt, 'date')
+      expect(screen.getByRole('heading', { name: `Restore the copy from ${date}?` })).toBeTruthy()
+      expect(
+        screen.getByText(
+          'Birdbrain first copies the unreadable file to the copies folder and keeps it. Then it ' +
+            `replaces the database with the copy from ${copyDate(MIDDLE.createdAt, 'time')}.`
+        )
+      ).toBeTruthy()
+      expect(
+        screen.getByText(
+          'Anything recorded after that time is not in the copy. Capture files on disk are not changed.'
+        )
+      ).toBeTruthy()
+      expect(dbRecovery.keepUnreadable).not.toHaveBeenCalled()
+
+      click('Back')
+      expect(radios().map(({ checked }) => checked)).toEqual([false, true, false])
+      expect(dbRecovery.keepUnreadable).not.toHaveBeenCalled()
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+    })
+
+    it('copies the unreadable file, then restores, then says it is starting', async () => {
+      const { dbRecovery, keep, restore, settle } = await mount([NEWEST, MIDDLE])
+      confirmRestore()
+
+      const date = copyDate(NEWEST.createdAt, 'date')
+      expect(screen.getByRole('heading', { name: `Restoring the copy from ${date}` })).toBeTruthy()
+      expect(screen.getByText('Copying the unreadable file to the copies folder')).toBeTruthy()
+      expect(dbRecovery.keepUnreadable).toHaveBeenCalledWith(NEWEST.fileName)
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+
+      await settle(keep, { status: 'kept' })
+      expect(screen.getByText('Copied the unreadable file to the copies folder')).toBeTruthy()
+      expect(screen.getByText('Restoring the copy')).toBeTruthy()
+      expect(dbRecovery.restore).toHaveBeenCalledWith(NEWEST.fileName)
+
+      await settle(restore, { status: 'restored' })
+      expect(screen.getByRole('status').textContent).toBe(
+        `Restored the copy from ${date}. Starting Birdbrain...`
+      )
+      expect(screen.queryAllByRole('button')).toEqual([])
+    })
+
+    it('marks a refused copy, keeps the others on offer and chooses the next', async () => {
+      const { dbRecovery, keep, settle } = await mount([NEWEST, MIDDLE])
+      confirmRestore()
+      await settle(keep, { status: 'snapshot_refused' })
+
+      expect(screen.getByRole('alert').textContent).toBe(
+        `The copy from ${copyDate(NEWEST.createdAt, 'day')} could not be read. ` +
+          'Nothing was replaced. Choose another copy.'
+      )
+      expect(screen.getByText('This copy could not be read either')).toBeTruthy()
+      expect(radios().map(({ disabled, checked }) => [disabled, checked])).toEqual([
+        [true, false],
+        [false, true]
+      ])
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+
+      // The notice goes once the operator moves on to another copy.
+      click('Restore')
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('leaves nothing to choose when the only copy is refused', async () => {
+      const { keep, settle } = await mount([NEWEST])
+      confirmRestore()
+      await settle(keep, { status: 'snapshot_refused' })
+
+      expect(screen.getByRole('alert').textContent).toBe(
+        `The copy from ${copyDate(NEWEST.createdAt, 'day')} could not be read. Nothing was replaced.`
+      )
+      expect((screen.getByRole('button', { name: 'Restore' }) as HTMLButtonElement).disabled).toBe(
+        true
+      )
+      expect(screen.getByRole('button', { name: 'Quit' })).toBeTruthy()
+    })
+
+    it.each([
+      ['disk-full', ': the disk is full.'],
+      ['no-permission', ': Birdbrain does not have permission.'],
+      ['unknown', '.']
+    ] as const)('says nothing was replaced when the copy fails (%s)', async (cause, ending) => {
+      const { dbRecovery, keep, settle } = await mount([NEWEST, MIDDLE])
+      confirmRestore()
+      await settle(keep, { status: 'copy_failed', cause })
+
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Nothing was replaced. Birdbrain could not copy the unreadable file to the copies ' +
+          `folder${ending}`
+      )
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+      expect(radios().map(({ checked }) => checked)).toEqual([true, false])
+    })
+
+    it('reports a copy step that throws as a failed copy', async () => {
+      const { dbRecovery, keep } = await mount([NEWEST])
+      confirmRestore()
+      await act(async () => keep.reject(new Error('no handler')))
+
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Nothing was replaced. Birdbrain could not copy the unreadable file to the copies folder.'
+      )
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+    })
+
+    it('says the restore failed and that the unreadable file is kept', async () => {
+      const { keep, restore, settle } = await mount([NEWEST, MIDDLE])
+      confirmRestore()
+      await settle(keep, { status: 'kept' })
+      await settle(restore, { status: 'restore_failed' })
+
+      expect(screen.getByRole('alert').textContent).toBe(
+        'The restore failed. The unreadable file is kept in the copies folder. ' +
+          'Choose another copy, or quit.'
+      )
+      expect(radios().map(({ disabled }) => disabled)).toEqual([false, false])
+    })
+
+    it('reports a restore step that throws as a failed restore', async () => {
+      const { keep, restore, settle } = await mount([NEWEST])
+      confirmRestore()
+      await settle(keep, { status: 'kept' })
+      await act(async () => restore.reject(new Error('no handler')))
+
+      expect(screen.getByRole('alert').textContent).toContain('The restore failed.')
+    })
+
+    it.each<[DbRecoveryRestoreResult, string]>([
+      [{ status: 'snapshot_refused' }, 'could not be read. Nothing was replaced.'],
+      [{ status: 'copy_failed', cause: 'disk-full' }, 'Nothing was replaced.']
+    ])('reports %o from the restore step in its own words', async (result, text) => {
+      const { keep, restore, settle } = await mount([NEWEST, MIDDLE])
+      confirmRestore()
+      await settle(keep, { status: 'kept' })
+      await settle(restore, result)
+
+      expect(screen.getByRole('alert').textContent).toContain(text)
+    })
+  })
+
+  it('never says that a file which passes the check is undamaged', async () => {
+    const { keep, restore, settle } = await mount([NEWEST, MIDDLE])
+    const seen: string[] = [document.body.textContent ?? '']
+    click('Restore')
+    seen.push(document.body.textContent ?? '')
+    click('Restore')
+    await settle(keep, { status: 'kept' })
+    seen.push(document.body.textContent ?? '')
+    await settle(restore, { status: 'restored' })
+    seen.push(document.body.textContent ?? '')
+
+    for (const text of seen) {
+      expect(text).not.toMatch(/undamaged|intact|healthy|verified|safe|valid|repaired|is fine/i)
+    }
+  })
+})

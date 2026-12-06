@@ -5,6 +5,8 @@ import {
   BrowserWindow,
   dialog,
   globalShortcut,
+  ipcMain,
+  nativeTheme,
   safeStorage,
   shell,
   session as electronSession,
@@ -17,6 +19,12 @@ import { is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { removeOrphanedPartitions } from '@main/services/persona/personaSessions'
 import { PreMigrationSnapshotError } from '@main/services/db/dbSnapshots'
+import {
+  createUnreadableDatabaseRecovery,
+  startupDatabaseState
+} from '@main/services/db/dbStartupRecovery'
+import { dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
+import { registerHandlers } from '@main/ipc/handlers'
 import { initStorage } from '@main/services/storage'
 import { seedDemoCaseIfNeeded } from '@main/services/demoCase'
 import { sweepPipelineSelfTestResidue } from '@main/services/pipelineSelfTest'
@@ -61,6 +69,8 @@ import {
   popOutBackgroundColor,
   popOutTitleBarOverlay,
   popOutWindowOptions,
+  recoveryTitleBarOverlay,
+  recoveryWindowOptions,
   titleBarOptions,
   titleBarOverlay,
   windowBackgroundColor
@@ -480,6 +490,80 @@ function dockPopOut(): void {
   if (popOutWindow && !popOutWindow.isDestroyed()) popOutWindow.close()
 }
 
+// The window startup opens in place of the main window when the database file is present and
+// unreadable (#1739). Resolves, with the window still open, once the operator has restored a
+// copy; quitting or closing it ends the app with the file as it was, so this never rejects.
+// It follows the operating system's theme: settings are not read until the database opens.
+function recoverUnreadableDatabase(dbPath: string): Promise<BrowserWindow> {
+  return new Promise((resolve) => {
+    const osTheme = (): 'dark' | 'light' => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
+    const win = new BrowserWindow({
+      ...recoveryWindowOptions(osTheme()),
+      ...(process.platform === 'linux' || process.platform === 'win32'
+        ? { icon: join(__dirname, '../../resources/icon.png') }
+        : {}),
+      webPreferences: {
+        preload: join(__dirname, '../preload/index.js'),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webviewTag: false
+      }
+    })
+    revealWhenReady(win)
+
+    let restored = false
+    const handlers = dbRecoveryHandlers(dbPath, {
+      recovery: createUnreadableDatabaseRecovery(dbPath, (_step, err) => {
+        logger.warn('db', 'db.startup_recovery_failed', undefined, err)
+      }),
+      openPath: (path) => shell.openPath(path),
+      homeDir: app.getPath('home'),
+      onRestored: () => {
+        restored = true
+        logger.info('db', 'db.startup_restored')
+        // registerIpcHandlers registers these channels again, as refusals.
+        for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel)
+        resolve(win)
+      },
+      quit: () => app.quit()
+    })
+    registerHandlers(handlers)
+
+    const followOsTheme = (): void => {
+      win.setBackgroundColor(recoveryWindowOptions(osTheme()).backgroundColor as string)
+      const overlay = recoveryTitleBarOverlay(osTheme())
+      if (overlay) win.setTitleBarOverlay(overlay)
+    }
+    nativeTheme.on('updated', followOsTheme)
+    // Closed with nothing restored, the window is the operator quitting. After a restore it
+    // stays until the main window opens, so its close cannot leave the app with no window.
+    // A quit still closes it: refusing that close would cancel the quit.
+    let quitting = false
+    const noteQuit = (): void => {
+      quitting = true
+    }
+    app.on('before-quit', noteQuit)
+    win.on('close', (event) => {
+      if (restored && !quitting) event.preventDefault()
+    })
+    win.on('closed', () => {
+      app.off('before-quit', noteQuit)
+      nativeTheme.off('updated', followOsTheme)
+      if (!restored) app.quit()
+    })
+
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('will-navigate', (event) => event.preventDefault())
+
+    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+      win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/recovery.html`)
+    } else {
+      win.loadFile(join(__dirname, '../renderer/recovery.html'))
+    }
+  })
+}
+
 // Bring the existing window to the foreground (used when a deep link arrives).
 function focusMainWindow(): void {
   const win = mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null
@@ -657,9 +741,18 @@ if (!gotSingleInstanceLock) {
         packaged: app.isPackaged
       })
 
+      // A file that is present and is not a database never reaches initDatabase, which
+      // would migrate an empty schema into it (#1739). A missing file is a first launch.
+      const dbPath = join(userDataPath, 'birdbrain.db')
+      let recoveryWindow: BrowserWindow | null = null
+      if (startupDatabaseState(dbPath) === 'unreadable') {
+        logger.warn('db', 'db.startup_unreadable')
+        recoveryWindow = await recoverUnreadableDatabase(dbPath)
+      }
+
       // Awaited: initDatabase takes the pre-migration snapshot (#413) before it
       // migrates, and the snapshot is an async online backup.
-      await initDatabase(join(userDataPath, 'birdbrain.db'))
+      await initDatabase(dbPath)
       // Before anything opens a persona session, so an orphan's folder can go.
       removeOrphanedPartitions(userDataPath)
       // Before any launch, so every throwaway browser profile found is an earlier run's. One a
@@ -950,6 +1043,8 @@ if (!gotSingleInstanceLock) {
       const win = createWindow()
       setMainWindow(win)
       setLoggerWindow(win)
+      // destroy, not close: the recovery window refuses a close once it has restored.
+      recoveryWindow?.destroy()
 
       // Arm the updater once the window exists so status events have a target.
       updaterService.start()

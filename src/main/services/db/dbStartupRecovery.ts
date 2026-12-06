@@ -1,0 +1,191 @@
+import { createHash } from 'node:crypto'
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  rmSync
+} from 'node:fs'
+import { join } from 'node:path'
+import {
+  isIntactDatabase,
+  isRestorableSnapshot,
+  restoreSnapshotFile,
+  snapshotDirFor
+} from '@main/services/db/dbSnapshots'
+import type {
+  DbRecoveryCopyFailure,
+  DbRecoveryKeepResult,
+  DbRecoveryRestoreResult
+} from '@shared/ipc'
+
+// Startup recovery (#1739). A database file that is present and fails
+// `isIntactDatabase` must never reach `initDatabase`: SQLite opens a
+// zero-length file as a new database, and migrating that builds an empty
+// schema where the operator's Cases were.
+
+export type StartupDatabaseState = 'missing' | 'intact' | 'unreadable'
+
+/**
+ * What startup found at `dbPath`. `missing` is a first launch and creates a
+ * database; `unreadable` is a file that is there and is not one.
+ */
+export function startupDatabaseState(dbPath: string): StartupDatabaseState {
+  if (!existsSync(dbPath)) return 'missing'
+  return isIntactDatabase(dbPath) ? 'intact' : 'unreadable'
+}
+
+// Not `pre-migration-`, so the snapshot listing cannot match it: the copy is
+// never offered for restore and never counted or removed by the prune
+// (tests/main/services/dbSnapshotsKeptCopy.test.ts).
+export const UNREADABLE_COPY_PREFIX = 'unreadable-database-'
+
+// A restore deletes the write-ahead log beside the file it replaces, so the
+// copy takes the sidecars too.
+const SIDECAR_SUFFIXES = ['-wal', '-shm'] as const
+
+const HASH_CHUNK_BYTES = 1024 * 1024
+
+function sha256Of(path: string): string {
+  const hash = createHash('sha256')
+  const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES)
+  const fd = openSync(path, 'r')
+  try {
+    for (;;) {
+      const read = readSync(fd, buffer, 0, buffer.length, null)
+      if (read === 0) break
+      hash.update(buffer.subarray(0, read))
+    }
+  } finally {
+    closeSync(fd)
+  }
+  return hash.digest('hex')
+}
+
+function sameBytes(a: string, b: string): boolean {
+  try {
+    return sha256Of(a) === sha256Of(b)
+  } catch {
+    return false
+  }
+}
+
+/** Thrown when the unreadable file could not be copied to the snapshot folder. */
+export class UnreadableCopyError extends Error {
+  readonly failure: DbRecoveryCopyFailure
+
+  constructor(cause: unknown) {
+    super('Could not copy the unreadable database to the snapshot folder', { cause })
+    this.name = 'UnreadableCopyError'
+    const { code } = (cause ?? {}) as { code?: unknown }
+    if (code === 'ENOSPC') this.failure = 'disk-full'
+    else if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+      this.failure = 'no-permission'
+    } else this.failure = 'unknown'
+  }
+}
+
+/**
+ * Copy the file at `dbPath`, and any sidecar beside it, into the snapshot
+ * folder, and return the copy's path. The copy is read back and compared with
+ * its source before this returns, and a copy that fails is removed.
+ *
+ * `reuse` is the copy an earlier call made: when it still holds the bytes at
+ * `dbPath`, it is returned and nothing is written, so a second restore attempt
+ * does not store the file twice.
+ */
+export function keepUnreadableDatabase(
+  dbPath: string,
+  reuse: string | null = null,
+  now: Date = new Date()
+): string {
+  if (reuse && sameBytes(reuse, dbPath)) return reuse
+
+  const dir = snapshotDirFor(dbPath)
+  const stamp = now.toISOString().replace(/[:.]/g, '-')
+  const target = join(dir, `${UNREADABLE_COPY_PREFIX}${stamp}.db`)
+  const written: string[] = []
+  try {
+    mkdirSync(dir, { recursive: true })
+    for (const suffix of ['', ...SIDECAR_SUFFIXES]) {
+      const source = `${dbPath}${suffix}`
+      if (suffix && !existsSync(source)) continue
+      const copy = `${target}${suffix}`
+      // EXCL: a name already taken is someone else's file, never overwritten.
+      copyFileSync(source, copy, constants.COPYFILE_EXCL)
+      written.push(copy)
+      const fd = openSync(copy, 'r+')
+      try {
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      if (sha256Of(source) !== sha256Of(copy)) {
+        throw new Error(`the copy of ${suffix || 'the database file'} does not match its source`)
+      }
+    }
+  } catch (err) {
+    for (const copy of written) {
+      try {
+        rmSync(copy, { force: true })
+      } catch {
+        // The throw below carries the failure that matters.
+      }
+    }
+    throw new UnreadableCopyError(err)
+  }
+  return target
+}
+
+export interface UnreadableDatabaseRecovery {
+  /** Checks the chosen snapshot, then copies the unreadable file. Replaces nothing. */
+  keep(fileName: string): DbRecoveryKeepResult
+  /** Runs `keep`, then restores the snapshot over the unreadable file. */
+  restore(fileName: string): DbRecoveryRestoreResult
+}
+
+/**
+ * The recovery of one unreadable database, for one launch. `restore` cannot
+ * reach the replace without the copy: it runs `keep` itself, which costs
+ * nothing when the copy is already there.
+ */
+export function createUnreadableDatabaseRecovery(
+  dbPath: string,
+  onError: (step: 'copy' | 'restore', err: unknown) => void = () => {}
+): UnreadableDatabaseRecovery {
+  let keptCopy: string | null = null
+
+  const keep = (fileName: string): DbRecoveryKeepResult => {
+    if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
+    try {
+      keptCopy = keepUnreadableDatabase(dbPath, keptCopy)
+    } catch (err) {
+      onError('copy', err)
+      const cause = err instanceof UnreadableCopyError ? err.failure : 'unknown'
+      return { status: 'copy_failed', cause }
+    }
+    return { status: 'kept' }
+  }
+
+  const restore = (fileName: string): DbRecoveryRestoreResult => {
+    const kept = keep(fileName)
+    if (kept.status !== 'kept') return kept
+    try {
+      restoreSnapshotFile(dbPath, fileName)
+    } catch (err) {
+      onError('restore', err)
+      return { status: 'restore_failed' }
+    }
+    if (!isIntactDatabase(dbPath)) {
+      onError('restore', new Error('the restored file is not a readable database'))
+      return { status: 'restore_failed' }
+    }
+    return { status: 'restored' }
+  }
+
+  return { keep, restore }
+}

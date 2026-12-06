@@ -1150,6 +1150,12 @@ export const LOG_CODES = [
   // restored file stayed in the staging folder rather than joining the list.
   'db.restore_snapshot_move_failed',
   'db.reopen_failed',
+  // Startup recovery (#1739): the database file was present and unreadable,
+  // a copy or a restore in the recovery window failed, and a restore went
+  // through. The first is the only record that a launch stopped there.
+  'db.startup_unreadable',
+  'db.startup_recovery_failed',
+  'db.startup_restored',
   // Fallback for notify.error() with no explicit code. Its presence in a log
   // is a signal to give that call site a real code.
   'app.unclassified_error',

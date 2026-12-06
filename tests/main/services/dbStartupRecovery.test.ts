@@ -326,6 +326,33 @@ describe('startup recovery of an unreadable database', () => {
       expect(errors).toEqual(['restore'])
     })
 
+    it('copies and replaces nothing when the file reads again', () => {
+      writeDb(dbPath, 'live', 47)
+      const errors: string[] = []
+      const recovery = createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step))
+
+      expect(recovery.keep(NEWER)).toEqual({ status: 'readable' })
+      expect(recovery.restore(NEWER)).toEqual({ status: 'readable' })
+
+      expect(markerOf(dbPath)).toBe('live')
+      expect(keptCopies()).toEqual([])
+      expect(errors).toEqual([])
+    })
+
+    it('restores over a file that reads once a restore has failed', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      fsHooks.failOn = null
+      // What the failed restore left now reads; it is not the operator's database.
+      rmSync(dbPath)
+      writeDb(dbPath, 'leftover', 47)
+
+      expect(recovery.restore(OLDER)).toEqual({ status: 'restored' })
+      expect(markerOf(dbPath)).toBe('older')
+    })
+
     // What a failed restore leaves behind (#2390 review): the file's bytes can stay and
     // its write-ahead log still be gone, so the window may not say nothing changed.
     it('leaves a failed rename without the write-ahead log, which the kept copy holds', () => {

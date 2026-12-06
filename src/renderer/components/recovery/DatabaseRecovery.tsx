@@ -55,7 +55,7 @@ const COPY_FAILURE: Record<DbRecoveryCopyFailure, string> = {
   unknown: '.'
 }
 
-type Phase = 'choose' | 'confirm' | 'copying' | 'restoring' | 'restored'
+type Phase = 'choose' | 'confirm' | 'copying' | 'restoring' | 'restored' | 'readable'
 
 type Notice =
   | { kind: 'refused'; snapshot: DbSnapshot }
@@ -140,7 +140,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   }
 
   const failed = (
-    result: Exclude<DbRecoveryRestoreResult, { status: 'restored' }>,
+    result: Exclude<DbRecoveryRestoreResult, { status: 'restored' | 'readable' }>,
     snapshot: DbSnapshot
   ): void => {
     if (result.status === 'copy_failed') {
@@ -161,11 +161,13 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     const kept = await birdbrain.dbRecovery
       .keepUnreadable(snapshot.fileName)
       .catch(() => ({ status: 'copy_failed', cause: 'unknown' }) as const)
+    if (kept.status === 'readable') return setPhase('readable')
     if (kept.status !== 'kept') return failed(kept, snapshot)
     setPhase('restoring')
     const result = await birdbrain.dbRecovery
       .restore(snapshot.fileName)
       .catch(() => ({ status: 'restore_failed' }) as const)
+    if (result.status === 'readable') return setPhase('readable')
     if (result.status !== 'restored') return failed(result, snapshot)
     setPhase('restored')
   }
@@ -186,7 +188,16 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   )
 
   let body: ReactNode
-  if (phase === 'restored' && chosen) {
+  if (phase === 'readable') {
+    body = (
+      <div role="status" className="flex items-center gap-2.5 text-text-primary">
+        <Done />
+        <span>
+          Birdbrain can read the database now. Nothing was replaced. Starting Birdbrain...
+        </span>
+      </div>
+    )
+  } else if (phase === 'restored' && chosen) {
     body = (
       <div role="status" className="flex items-center gap-2.5 text-text-primary">
         <Done />

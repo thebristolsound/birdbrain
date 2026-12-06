@@ -142,7 +142,10 @@ export function keepUnreadableDatabase(
 }
 
 export interface UnreadableDatabaseRecovery {
-  /** Checks the chosen snapshot, then copies the unreadable file. Replaces nothing. */
+  /**
+   * Checks that the file is still unreadable, checks the chosen snapshot, then copies the
+   * unreadable file. Replaces nothing.
+   */
   keep(fileName: string): DbRecoveryKeepResult
   /** Runs `keep`, then restores the snapshot over the unreadable file. */
   restore(fileName: string): DbRecoveryRestoreResult
@@ -158,8 +161,13 @@ export function createUnreadableDatabaseRecovery(
   onError: (step: 'copy' | 'restore', err: unknown) => void = () => {}
 ): UnreadableDatabaseRecovery {
   let keptCopy: string | null = null
+  let replaceAttempted = false
 
   const keep = (fileName: string): DbRecoveryKeepResult => {
+    // The launch check can fail for a cause that passes, and an older copy must not replace
+    // a database that reads. Once a restore has reached the replace, a file that reads may
+    // be that restore's leftover, so the check stops applying.
+    if (!replaceAttempted && isIntactDatabase(dbPath)) return { status: 'readable' }
     if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
     try {
       keptCopy = keepUnreadableDatabase(dbPath, keptCopy)
@@ -174,6 +182,7 @@ export function createUnreadableDatabaseRecovery(
   const restore = (fileName: string): DbRecoveryRestoreResult => {
     const kept = keep(fileName)
     if (kept.status !== 'kept') return kept
+    replaceAttempted = true
     try {
       restoreSnapshotFile(dbPath, fileName)
     } catch (err) {

@@ -890,6 +890,9 @@ export type DbRecoveryKeepResult =
   | { status: 'kept' }
   | { status: 'snapshot_refused' }
   | { status: 'copy_failed'; cause: DbRecoveryCopyFailure }
+  // The file passes the startup check now: nothing was copied or replaced,
+  // and the app starts on it.
+  | { status: 'readable' }
 
 // `restore_failed`: the unreadable file was copied first and that copy is kept.
 export type DbRecoveryRestoreResult =

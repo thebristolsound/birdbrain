@@ -226,6 +226,7 @@ const CODE_LABELS: Record<LogCode, string> = {
   'db.startup_unreadable': 'Birdbrain could not read its database at startup',
   'db.startup_recovery_failed': "Couldn't restore a database copy at startup",
   'db.startup_restored': 'Restored a database copy at startup',
+  'db.startup_readable': 'The database could be read again at startup, and nothing was replaced',
   'signingKey.unprotected_key_acknowledged':
     "This installation's signing key is not protected at rest — see Settings → Diagnostics",
   'signingKey.generation_declined': 'Birdbrain quit — the signing key warning was not acknowledged',

@@ -24,6 +24,8 @@ export interface DbRecoveryPorts {
   homeDir: string
   // The chosen copy is in place and startup may open the database.
   onRestored(): void
+  // The file reads again with nothing replaced, and startup may open it.
+  onReadable(): void
   quit(): void
 }
 
@@ -33,8 +35,14 @@ function displayPath(path: string, homeDir: string): string {
 
 export function dbRecoveryHandlers(
   dbPath: string,
-  { recovery, openPath, homeDir, onRestored, quit }: DbRecoveryPorts
+  { recovery, openPath, homeDir, onRestored, onReadable, quit }: DbRecoveryPorts
 ): IpcHandlers<DbRecoveryChannel> {
+  const started = <T extends { status: string }>(result: T): T => {
+    if (result.status === 'restored') onRestored()
+    if (result.status === 'readable') onReadable()
+    return result
+  }
+
   const open = async (folder: string): Promise<void> => {
     const error = await openPath(folder)
     if (error) throw new IpcFailure('Could not open the folder', 'OPEN_FAILED')
@@ -46,12 +54,8 @@ export function dbRecoveryHandlers(
       snapshots: listSnapshots(dbPath),
       copiesFolderExists: existsSync(snapshotDirFor(dbPath))
     }),
-    'dbRecovery:keepUnreadable': (_caller, fileName) => recovery.keep(fileName),
-    'dbRecovery:restore': (_caller, fileName) => {
-      const result = recovery.restore(fileName)
-      if (result.status === 'restored') onRestored()
-      return result
-    },
+    'dbRecovery:keepUnreadable': (_caller, fileName) => started(recovery.keep(fileName)),
+    'dbRecovery:restore': (_caller, fileName) => started(recovery.restore(fileName)),
     'dbRecovery:openCopiesFolder': () => open(snapshotDirFor(dbPath)),
     'dbRecovery:openDataFolder': () => open(dirname(dbPath)),
     'dbRecovery:quit': () => quit()

@@ -1156,6 +1156,9 @@ export const LOG_CODES = [
   'db.startup_unreadable',
   'db.startup_recovery_failed',
   'db.startup_restored',
+  // The file passed the check when the operator chose a copy, so the launch
+  // went on with nothing replaced.
+  'db.startup_readable',
   // Fallback for notify.error() with no explicit code. Its presence in a log
   // is a signal to give that call site a real code.
   'app.unclassified_error',

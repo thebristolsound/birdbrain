@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 import { closedDbRecoveryHandlers, dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
-import type { DbRecoveryRestoreResult } from '@shared/ipc'
+import type { DbRecoveryKeepResult, DbRecoveryRestoreResult } from '@shared/ipc'
 
 // The recovery window's handlers, called directly with fake ports: no Electron
 // mock and no handler registration.
@@ -39,7 +39,7 @@ describe('dbRecoveryHandlers', () => {
 
   function setup(restoreResult: DbRecoveryRestoreResult = { status: 'restored' }) {
     const recovery = {
-      keep: vi.fn(() => ({ status: 'kept' }) as const),
+      keep: vi.fn((): DbRecoveryKeepResult => ({ status: 'kept' })),
       restore: vi.fn(() => restoreResult)
     }
     const ports = {
@@ -47,6 +47,7 @@ describe('dbRecoveryHandlers', () => {
       openPath: vi.fn(async () => ''),
       homeDir: home,
       onRestored: vi.fn(),
+      onReadable: vi.fn(),
       quit: vi.fn()
     }
     return { ports, recovery, handlers: dbRecoveryHandlers(dbPath, ports) }
@@ -105,6 +106,24 @@ describe('dbRecoveryHandlers', () => {
     expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual({ status: 'restored' })
     expect(recovery.restore).toHaveBeenCalledWith(SNAPSHOT)
     expect(ports.onRestored).toHaveBeenCalledOnce()
+    expect(ports.onReadable).not.toHaveBeenCalled()
+  })
+
+  it('lets startup go on, as a file that reads, when the copy step finds it readable', () => {
+    const { handlers, recovery, ports } = setup()
+    recovery.keep.mockReturnValue({ status: 'readable' })
+
+    expect(handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT)).toEqual({ status: 'readable' })
+    expect(ports.onReadable).toHaveBeenCalledOnce()
+    expect(ports.onRestored).not.toHaveBeenCalled()
+  })
+
+  it('lets startup go on, as a file that reads, when the restore step finds it readable', () => {
+    const { handlers, ports } = setup({ status: 'readable' })
+
+    expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual({ status: 'readable' })
+    expect(ports.onReadable).toHaveBeenCalledOnce()
+    expect(ports.onRestored).not.toHaveBeenCalled()
   })
 
   it.each<DbRecoveryRestoreResult>([
@@ -116,6 +135,7 @@ describe('dbRecoveryHandlers', () => {
 
     expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual(result)
     expect(ports.onRestored).not.toHaveBeenCalled()
+    expect(ports.onReadable).not.toHaveBeenCalled()
   })
 
   it('opens the copies folder and the data folder', async () => {

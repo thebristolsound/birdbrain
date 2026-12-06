@@ -290,6 +290,28 @@ describe('the startup recovery window', () => {
       expect(screen.queryAllByRole('button')).toEqual([])
     })
 
+    const READABLE =
+      'Birdbrain can read the database now. Nothing was replaced. Starting Birdbrain...'
+
+    it('says it is starting, with nothing replaced, when the file reads again', async () => {
+      const { dbRecovery, keep, settle } = await mount([NEWEST, MIDDLE])
+      confirmRestore()
+      await settle(keep, { status: 'readable' })
+
+      expect(screen.getByRole('status').textContent).toBe(READABLE)
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+      expect(screen.queryAllByRole('button')).toEqual([])
+    })
+
+    it('says the same when the restore step finds the file readable', async () => {
+      const { keep, restore, settle } = await mount([NEWEST])
+      confirmRestore()
+      await settle(keep, { status: 'kept' })
+      await settle(restore, { status: 'readable' })
+
+      expect(screen.getByRole('status').textContent).toBe(READABLE)
+    })
+
     it('marks a refused copy, keeps the others on offer and chooses the next', async () => {
       const { dbRecovery, keep, settle } = await mount([NEWEST, MIDDLE])
       confirmRestore()
@@ -430,6 +452,11 @@ describe('the startup recovery window', () => {
     await settle(keep, { status: 'kept' })
     seen.push(document.body.textContent ?? '')
     await settle(restore, { status: 'restored' })
+    seen.push(document.body.textContent ?? '')
+    cleanup()
+    const again = await mount([NEWEST])
+    confirmRestore()
+    await again.settle(again.keep, { status: 'readable' })
     seen.push(document.body.textContent ?? '')
 
     for (const text of seen) {

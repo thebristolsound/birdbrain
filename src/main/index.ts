@@ -515,19 +515,21 @@ function recoverUnreadableDatabase(dbPath: string): Promise<BrowserWindow> {
     revealWhenReady(win)
 
     let restored = false
+    const start = (code: 'db.startup_restored' | 'db.startup_readable'): void => {
+      restored = true
+      logger.info('db', code)
+      // registerIpcHandlers registers these channels again, as refusals.
+      for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel)
+      resolve(win)
+    }
     const handlers = dbRecoveryHandlers(dbPath, {
       recovery: createUnreadableDatabaseRecovery(dbPath, (_step, err) => {
         logger.warn('db', 'db.startup_recovery_failed', undefined, err)
       }),
       openPath: (path) => shell.openPath(path),
       homeDir: app.getPath('home'),
-      onRestored: () => {
-        restored = true
-        logger.info('db', 'db.startup_restored')
-        // registerIpcHandlers registers these channels again, as refusals.
-        for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel)
-        resolve(win)
-      },
+      onRestored: () => start('db.startup_restored'),
+      onReadable: () => start('db.startup_readable'),
       quit: () => app.quit()
     })
     registerHandlers(handlers)

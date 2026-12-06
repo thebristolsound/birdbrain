@@ -19,7 +19,7 @@ import { appendManifestEntry, initManifest, verifyManifestChain } from '@main/se
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { exhibitNumberSequences } from '@shared/verify'
-import { MANIFEST_FILENAME } from '@shared/constants'
+import { IMPORT_ID_MAP_FILENAME, MANIFEST_FILENAME } from '@shared/constants'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 
 // The next Exhibit Number comes from the chain, and a Capture's number rides
@@ -351,5 +351,79 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
 
     write([{ type: 'member-add', role: 'owner' }, source, importEntry])
     expect(nextExhibitNumber(caseId)).toBe(1)
+  })
+
+  describe('a repeated number on an imported Case (#1278)', () => {
+    // The chain assigns 3 to a deleted Capture and again to a PDF, as in the
+    // native test above.
+    async function reissueThree(): Promise<{ deleted: string; reissued: string }> {
+      const ids = [ingestPreX46(1), ingestPreX46(2), ingestPreX46(3)]
+      await backfillCase(caseId, { toolVersion: TOOL_VERSION })
+      deleteCapture(ids[2])
+      const numbering = await import('@main/services/exhibitNumbering')
+      const spy = vi.spyOn(numbering, 'nextExhibitNumber').mockReturnValueOnce(3)
+      const reissued = await commitPdf('reissued.pdf')
+      spy.mockRestore()
+      return { deleted: ids[2], reissued }
+    }
+
+    // Imported while the source Case is still present, every row id collides
+    // and the import renames each row.
+    async function importCopy(): Promise<string> {
+      const archivePath = join(tempDir, 'repeat.birdbrain')
+      await exportCaseArchive(caseId, archivePath)
+      return (await importCaseArchive(archivePath)).newCaseId
+    }
+
+    const pdfOf = (id: string): string => {
+      const pdf = listExhibits(id).find((exhibit) => exhibit.kind !== 'capture')
+      if (!pdf) throw new Error('no PDF exhibit')
+      return pdf.id
+    }
+
+    it('reports the same repeat after an import that renamed no row', async () => {
+      const { reissued } = await reissueThree()
+      const source = await verifyExhibit(caseId, reissued)
+      const archivePath = join(tempDir, 'repeat.birdbrain')
+      await exportCaseArchive(caseId, archivePath)
+      closeDatabase()
+      await initDatabase(':memory:')
+
+      const { newCaseId } = await importCaseArchive(archivePath)
+      const result = await verifyExhibit(newCaseId, pdfOf(newCaseId))
+
+      expect(pdfOf(newCaseId)).toBe(reissued)
+      expect(source.exceptions).toHaveLength(1)
+      expect(result.status).toBe('verified')
+      expect(result.exceptions).toEqual(source.exceptions)
+    })
+
+    it('reports no exception on a renamed row whose number is not repeated', async () => {
+      await reissueThree()
+      const newCaseId = await importCopy()
+      const first = listExhibits(newCaseId).find((exhibit) => exhibit.exhibitNumber === 1)
+
+      expect(first?.id).not.toBe('pre-x46-1')
+      expect((await verifyExhibit(newCaseId, first!.id)).exceptions).toBeUndefined()
+    })
+
+    it.each([
+      ['deleted', (path: string): void => rmSync(path)],
+      [
+        'edited so it no longer matches its anchor',
+        (path: string): void =>
+          writeFileSync(path, readFileSync(path, 'utf-8').replace('{', '{"edited":true,'))
+      ]
+    ])('does not verify a renamed row when the id map is %s', async (_label, damage) => {
+      await reissueThree()
+      const newCaseId = await importCopy()
+      damage(join(storageRoot, newCaseId, IMPORT_ID_MAP_FILENAME))
+
+      const result = await verifyExhibit(newCaseId, pdfOf(newCaseId))
+
+      expect(result.status).toBe('chain-broken')
+      expect(result.reason).toBe('Exhibit not anchored in manifest chain')
+      expect(result.exceptions).toBeUndefined()
+    })
   })
 })

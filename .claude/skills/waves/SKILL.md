@@ -21,13 +21,12 @@ has a wave table.
 
 ## 2. Slice
 
-Turn the goal into tickets, each one pull request an implementer can finish alone. Reuse open
-issues that already cover a slice; file the rest as sub-issues of the tracking issue. For each
+Turn the goal into tickets, each one pull request an implementer can finish alone. An open
+issue too large for that becomes several tickets, named by its number and a slice. For each
 ticket, read the code it will change and list the files, marking the blocking-tier ones
 (`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`). A ticket that needs a product
 ruling stays out of every wave and goes in the plan's open questions. Done when every ticket
-has an issue number, acceptance criteria and a file list drawn from the code, not from its
-title.
+has acceptance criteria and a file list drawn from the code, not from its title.
 
 ## 3. Order into waves and write the plan
 
@@ -47,7 +46,10 @@ maintainer has answered.
 
 ## 4. Run one wave
 
-Load the `workflow-authoring` skill, then run one Workflow for the wave:
+File a sub-issue of the tracking issue for each ticket in this wave that has no issue of its
+own, carrying its acceptance criteria and file list; later waves get theirs when they start,
+because a merged wave reshapes them. Load the `workflow-authoring` skill, then run one Workflow
+for the wave:
 
 1. **Implement.** One `birdbrain-implementer` per ticket in worktree isolation, each ending on
    a pull request with a green `pnpm preflight` block at head, labelled `agent-authored` and

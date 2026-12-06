@@ -491,6 +491,10 @@ describe('startup recovery of an unreadable database', () => {
       expect(markerOf(dbPath)).toBe('repaired')
       expect(existsSync(`${dbPath}.restore.partial`)).toBe(false)
       expect(errors).toEqual([])
+      // The copy made before staging stays, and holds the file as it was then.
+      expect(keptCopies().map((name) => readFileSync(join(snapshotDir, name)))).toEqual([
+        UNREADABLE
+      ])
     })
 
     it('stops when the unreadable file changed while the snapshot was staged', () => {

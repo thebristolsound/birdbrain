@@ -8,7 +8,7 @@ import {
   validateIgnorePatternAsStored,
   type RegexTest
 } from '@shared/urlPatterns'
-import { safeRegexTest } from '@main/services/safeRegex'
+import { safeRegexOutcome, safeRegexTest } from '@main/services/safeRegex'
 
 // Known-answer table for the ignored-URL matcher (#227).
 //
@@ -369,6 +369,15 @@ describe('evaluator divergence (server fails open when its budget expires)', () 
     expect(extensionSide).toBe(PATTERN)
     expect(matchIgnoredUrl(TARGET_URL, [PATTERN], budgetedServerTest)).toBe(null)
   }, 60_000)
+
+  // #2383. The search goes on past a pattern that runs out of its budget, so a pattern listed
+  // after it still excludes the URL and is the one named.
+  it('a pattern that times out does not hide a later pattern that matches', () => {
+    expect(safeRegexOutcome(REGEX_BODY, '', TARGET_URL, SERVER_BUDGET_MS)).toBe('timeout')
+    expect(matchIgnoredUrl(TARGET_URL, [PATTERN, 'example.com'], budgetedServerTest)).toBe(
+      'example.com'
+    )
+  })
 })
 
 describe('globToRegex', () => {

@@ -15,9 +15,13 @@ Invoking this skill is the maintainer's request to run a Workflow for each wave 
 ## 1. Find the plan
 
 Read the tracking issue the maintainer named. When its body already holds a wave table, take
-the first wave whose rows are not all merged or dropped: go to step 5 when its rows already
-name pull requests, and to step 4 when they name none. When they gave a goal with no issue,
-file one labelled `plan` and use it; the label grants no dispatch authority (ADR-0065). Done
+the first wave whose rows are not all merged or dropped. A session can die between opening a
+pull request and recording it, so first search for a pull request, open or merged, that names
+each of that wave's tickets on line 1, and write any you find into its row. Then go to step 5
+when every row says `failed` or names a pull request with a reviewer verdict at its head.
+Otherwise go to step 4 and run only what each remaining row lacks: the implementer for a row
+with no pull request, the review for a pull request with no verdict at head. When they gave a
+goal with no issue, file one labelled `plan` and use it; the label grants no dispatch authority (ADR-0065). Done
 when you hold one issue number and know which step comes next.
 
 ## 2. Slice
@@ -68,8 +72,11 @@ skill; in a harness without that tool, spawn the same agents with the Agent tool
    round, which is a delta pass only when the fix changed no executable line. A finding still
    open after that goes to the maintainer in the hand-over.
 
-A ticket whose implementer fails leaves the wave; its row says why. Done when every ticket in
-the wave has a pull request with a verdict at head, or a row saying why it has none.
+A ticket whose implementer fails keeps its row, marked `failed` with why. Every ticket that
+builds on it waits, in whatever wave it sits, until the failed ticket is retried and merged or
+the maintainer replans. The maintainer retries one at the hand-over by clearing its `failed`
+mark, which sends the row back through this step. Done when every ticket in the wave has a pull request with a verdict
+at head, or a `failed` row.
 
 ## 5. Hand over
 
@@ -81,7 +88,8 @@ issue body matches the answer.
 
 ## 6. Next wave
 
-Start it on the maintainer's go, once every pull request of the previous wave is merged or
-the maintainer dropped it. Before step 4, read each remaining ticket's file list against `origin/main`: a merged wave
-moves files, and a ticket whose files now overlap another's moves to a later wave. Done when
+Start it on the maintainer's go, once every row of the previous wave is merged, dropped by
+the maintainer, or `failed`. Before step 4, read each remaining ticket's file list against
+`origin/main`: a merged wave moves files, and a ticket whose files now overlap another's moves
+to a later wave. So does a ticket that builds on a `failed` or unmerged one. Done when
 the plan's completion test holds, and the tracking issue says so.

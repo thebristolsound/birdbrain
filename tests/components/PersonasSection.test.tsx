@@ -361,6 +361,7 @@ describe('PersonasSection cookie count and expiry', () => {
       3600,
       '2 cookies · earliest expiry in less than a day, 1 Dec 2026. Import cookies again before then.'
     ],
+    ['this second', 0, '2 cookies · earliest expiry passed, 1 Dec 2026. Import cookies again.'],
     ['already past', -3600, '2 cookies · earliest expiry passed, 1 Dec 2026. Import cookies again.']
   ]
   it.each(expiring)('words an expiry of %s', async (_name, offset, text) => {

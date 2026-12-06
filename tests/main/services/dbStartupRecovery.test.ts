@@ -410,15 +410,18 @@ describe('startup recovery of an unreadable database', () => {
       expect(errors).toEqual([])
     })
 
-    it('restores over a file that reads once a restore has failed', () => {
+    it('restores over a file that reads once a failed restore has removed its log', () => {
       writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
       const recovery = createUnreadableDatabaseRecovery(dbPath)
+      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
       fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
       expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
       fsHooks.failOn = null
       // What the failed restore left now reads; it is not the operator's database.
       rmSync(dbPath)
       writeDb(dbPath, 'leftover', 47)
+      vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
 
       expect(recovery.restore(OLDER)).toEqual({ status: 'restored' })
       expect(markerOf(dbPath)).toBe('older')
@@ -451,6 +454,25 @@ describe('startup recovery of an unreadable database', () => {
       expect(readFileSync(`${latest}-wal`, 'utf8')).toBe('later log')
       expect(indexRemoved).not.toBeNull()
       expect(readFileSync(`${latest}-shm`)).toEqual(indexRemoved)
+    })
+
+    // A restore that stopped before it changed a live file leaves the readability check on.
+    it.each([
+      ['while staging', 'copyFileSync', '.restore.partial'],
+      ['at the rename, with no sidecar to remove', 'renameSync', '']
+    ])('starts on a database repaired after a restore that failed %s', (_when, failing, suffix) => {
+      writeFileSync(dbPath, UNREADABLE)
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      fsHooks.failOn = (op, target) =>
+        op === failing && target === `${dbPath}${suffix}` ? 'ENOSPC' : null
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      fsHooks.failOn = null
+      rmSync(dbPath)
+      writeDb(dbPath, 'repaired', 47)
+
+      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
+      expect(markerOf(dbPath)).toBe('repaired')
     })
 
     // The file is checked again after staging, immediately before a live file is changed.

@@ -187,13 +187,14 @@ export function createUnreadableDatabaseRecovery(
   onError: (step: 'copy' | 'restore', err: unknown) => void = () => {}
 ): UnreadableDatabaseRecovery {
   let keptCopy: string | null = null
-  let replaceAttempted = false
+  let liveFileChanged = false
 
   const keep = (fileName: string): DbRecoveryKeepResult => {
     // The launch check can fail for a cause that passes, and an older copy must not replace
-    // a database that reads. Once a restore has reached the replace, a file that reads may
-    // be that restore's leftover, so the check stops applying.
-    if (!replaceAttempted && isIntactDatabase(dbPath)) return { status: 'readable' }
+    // a database that reads. Once a restore has removed or replaced a live file, a file that
+    // reads may be that restore's leftover, so the check stops applying. A restore that
+    // failed before that point leaves the check on.
+    if (!liveFileChanged && isIntactDatabase(dbPath)) return { status: 'readable' }
     if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
     try {
       keptCopy = keepUnreadableDatabase(dbPath, keptCopy)
@@ -208,25 +209,30 @@ export function createUnreadableDatabaseRecovery(
   const restore = (fileName: string): DbRecoveryRestoreResult => {
     const kept = keep(fileName)
     if (kept.status !== 'kept') return kept
-    const checkReadable = !replaceAttempted
     let readsAgain = false
-    replaceAttempted = true
+    let replaceAllowed = false
     try {
       // Staging takes a while, so the file is looked at again before a live file goes.
       restoreSnapshotFile(dbPath, fileName, () => {
         // Compared first: the readability check can rewrite the index beside the file.
         const unchanged = keptCopy !== null && compareWithLive(keptCopy, dbPath) === 'same'
-        if (checkReadable && isIntactDatabase(dbPath)) {
+        if (!liveFileChanged && isIntactDatabase(dbPath)) {
           readsAgain = true
           throw new Error('the database reads again')
         }
         if (!unchanged) throw new Error('the database no longer matches the copy kept of it')
+        replaceAllowed = true
       })
     } catch (err) {
       if (readsAgain) return { status: 'readable' }
+      // Past the check a sidecar may be gone. The kept copy says whether one is.
+      if (replaceAllowed && keptCopy && compareWithLive(keptCopy, dbPath) === 'different') {
+        liveFileChanged = true
+      }
       onError('restore', err)
       return { status: 'restore_failed' }
     }
+    liveFileChanged = true
     if (!isIntactDatabase(dbPath)) {
       onError('restore', new Error('the restored file is not a readable database'))
       return { status: 'restore_failed' }

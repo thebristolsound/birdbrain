@@ -1,7 +1,12 @@
 import * as caseRepo from '@main/services/db/caseRepo'
-import { safeRegexTest } from '@main/services/safeRegex'
+import { safeRegexOutcome, safeRegexTest } from '@main/services/safeRegex'
 import { getSettings } from '@main/services/settings'
-import { matchIgnoredUrl, resolveEffectiveIgnorePatterns } from '@shared/urlPatterns'
+import {
+  matchIgnoredUrl,
+  matchIgnoredUrlOutcome,
+  resolveEffectiveIgnorePatterns,
+  type IgnoredUrlOutcome
+} from '@shared/urlPatterns'
 
 /**
  * The one place the per-case exclusion list is turned into an enforcement
@@ -47,6 +52,15 @@ export function isUrlBlacklisted(url: string, patterns: readonly string[]): stri
  */
 export function matchCaseExclusion(url: string, caseId: string | null): string | null {
   return isUrlBlacklisted(url, effectiveIgnorePatternsForCase(caseId))
+}
+
+/**
+ * `matchCaseExclusion` with a timeout reported apart from no match (#2383), for a caller that
+ * must not read a pattern it could not finish as "not excluded". `matchCaseExclusion` is the
+ * clicked rule, where a timeout admits the Capture.
+ */
+export function caseExclusionOutcome(url: string, caseId: string | null): IgnoredUrlOutcome {
+  return matchIgnoredUrlOutcome(url, effectiveIgnorePatternsForCase(caseId), safeRegexOutcome)
 }
 
 /**

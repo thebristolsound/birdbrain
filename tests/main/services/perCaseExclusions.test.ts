@@ -12,7 +12,7 @@ import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createSessionService, type SessionService } from '@main/services/session'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { listCaptures } from '@main/services/db/captureRepo'
-import { matchCaseExclusion } from '@main/services/exclusionPolicy'
+import { caseExclusionOutcome, matchCaseExclusion } from '@main/services/exclusionPolicy'
 import { safeRegexOutcome } from '@main/services/safeRegex'
 import { MANIFEST_FILENAME } from '@shared/constants'
 import type { CaptureEvent } from '@shared/types'
@@ -330,6 +330,37 @@ describe('per-case auto-capture exclusions (#400)', () => {
       expect(listCaptures(caseId)).toHaveLength(1)
     })
 
+    it('yields the timeout answer, naming the pattern, apart from no match', async () => {
+      const caseId = await seedCase('Timed Out Outcome')
+      setAutoCapturePolicy(caseId, { exclusions: [PATTERN], mode: 'stack' })
+      regexBudget.ms = 1
+
+      expect(caseExclusionOutcome(TIMED_OUT_URL, caseId)).toEqual({
+        kind: 'timeout',
+        pattern: PATTERN
+      })
+      expect(matchCaseExclusion(TIMED_OUT_URL, caseId)).toBeNull()
+
+      // No match is asked under production's budget: on a loaded runner 1 ms can run out
+      // before a pattern that would finish at once has been evaluated.
+      regexBudget.ms = undefined
+      expect(caseExclusionOutcome('https://example.org/page', caseId)).toEqual({
+        kind: 'no-match'
+      })
+      expect(matchCaseExclusion('https://example.org/page', caseId)).toBeNull()
+    })
+
+    it('yields the later pattern that matches, as matchCaseExclusion does', async () => {
+      const caseId = await seedCase('Timed Out Then Match Outcome')
+      setAutoCapturePolicy(caseId, { exclusions: [PATTERN, 'example.com'], mode: 'stack' })
+      regexBudget.ms = 1
+
+      expect(caseExclusionOutcome(TIMED_OUT_URL, caseId)).toEqual({
+        kind: 'match',
+        pattern: 'example.com'
+      })
+    })
+
     it('does not hide a later pattern that matches', async () => {
       const caseId = await seedCase('Timed Out Then Match')
       setAutoCapturePolicy(caseId, { exclusions: [PATTERN, 'example.com'], mode: 'stack' })
@@ -341,6 +372,26 @@ describe('per-case auto-capture exclusions (#400)', () => {
       expect(res.status).toBe(403)
       expect((await readJson(res)).pattern).toBe('example.com')
     })
+  })
+
+  // With no timeout, caseExclusionOutcome is matchCaseExclusion's answer under another shape.
+  it.each([
+    ['a global pattern', 'https://globalonly.com/page', 'globalonly.com'],
+    ['a case substring', 'https://caseonly.com/page', 'caseonly.com'],
+    ['a case regex literal', 'https://example.gov/records', '/\\.gov(\\.|\\/|$)/i'],
+    ['no pattern', 'https://example.com/ok', null]
+  ])('caseExclusionOutcome agrees with matchCaseExclusion on %s', async (_name, url, expected) => {
+    const caseId = await seedCase(`Outcome ${url}`)
+    updateSettings({ ignoredUrlPatterns: ['globalonly.com'] })
+    setAutoCapturePolicy(caseId, {
+      exclusions: ['caseonly.com', '/\\.gov(\\.|\\/|$)/i'],
+      mode: 'stack'
+    })
+
+    expect(matchCaseExclusion(url, caseId)).toBe(expected)
+    expect(caseExclusionOutcome(url, caseId)).toEqual(
+      expected === null ? { kind: 'no-match' } : { kind: 'match', pattern: expected }
+    )
   })
 
   it('emits a skipped CaptureEvent naming the matched pattern', async () => {

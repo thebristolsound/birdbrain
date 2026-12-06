@@ -152,6 +152,55 @@ describe('snapshot restore', () => {
     expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([])
   })
 
+  it('asks the caller once, after staging and before it touches a live file', () => {
+    writeFileSync(`${dbPath}-wal`, 'wal')
+    writeFileSync(`${dbPath}-shm`, 'shm')
+    const live = readFileSync(dbPath)
+    const asked: Array<Record<string, unknown>> = []
+
+    restoreSnapshotFile(dbPath, snapshotName, () => {
+      asked.push({
+        stagedBytes: statSync(`${dbPath}.restore.partial`).size > 0,
+        liveUnchanged: readFileSync(dbPath).equals(live),
+        wal: readFileSync(`${dbPath}-wal`, 'utf8'),
+        shm: readFileSync(`${dbPath}-shm`, 'utf8')
+      })
+    })
+
+    expect(asked).toEqual([{ stagedBytes: true, liveUnchanged: true, wal: 'wal', shm: 'shm' }])
+    expect(markerOf(dbPath)).toBe('snapshot')
+    expect(existsSync(`${dbPath}-wal`)).toBe(false)
+    expect(existsSync(`${dbPath}-shm`)).toBe(false)
+  })
+
+  it('changes no live file when the caller stops it, and clears the staged copy', () => {
+    writeFileSync(`${dbPath}-wal`, 'wal')
+    writeFileSync(`${dbPath}-shm`, 'shm')
+    const live = readFileSync(dbPath)
+
+    expect(() =>
+      restoreSnapshotFile(dbPath, snapshotName, () => {
+        throw new Error('the caller stopped the restore')
+      })
+    ).toThrow('the caller stopped the restore')
+
+    expect(readFileSync(dbPath).equals(live)).toBe(true)
+    expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('wal')
+    expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('shm')
+    expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([])
+  })
+
+  it('does not ask the caller when the snapshot cannot be staged', () => {
+    fsHooks.failOn = (op, target) => op === 'copyFileSync' && target.startsWith(dbPath)
+    let asked = 0
+
+    expect(() => restoreSnapshotFile(dbPath, snapshotName, () => void asked++)).toThrow(
+      'injected copyFileSync failure'
+    )
+
+    expect(asked).toBe(0)
+  })
+
   it('leaves the live database alone when a sidecar cannot be removed', () => {
     // The sidecars are deleted before the rename for exactly this reason: every
     // step that can fail happens while the database is still whole, so the

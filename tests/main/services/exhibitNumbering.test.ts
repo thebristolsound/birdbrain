@@ -451,6 +451,74 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
       expect((await verifyExhibit(newCaseId, first!.id)).exceptions).toBeUndefined()
     })
 
+    // A second entry assigning `exhibitNumber` to an id no row holds.
+    function assignAgain(dir: string, ownerCaseId: string, exhibitNumber: number): void {
+      appendManifestEntry(dir, {
+        type: 'capture',
+        captureId: 'other',
+        caseId: ownerCaseId,
+        url: 'https://example.com/other',
+        timestamp: '2026-10-26T10:00:00.000Z',
+        contentHash: createHash('sha256').update('other').digest('hex'),
+        exhibitNumber,
+        sizeBytes: 1,
+        operatorId: 'op-1',
+        operatorName: 'Test Operator',
+        toolVersion: TOOL_VERSION
+      })
+    }
+
+    it('reports a repeat that a renumber after the import assigns under the renamed id', async () => {
+      // The source was never backfilled, so the imported chain holds no
+      // renumber and the one appended here names the rows by their new ids.
+      ingestPreX46(1)
+      ingestPreX46(2)
+      const newCaseId = await importCopy()
+      await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+      const importedDir = join(storageRoot, newCaseId)
+      const renamed = listExhibits(newCaseId).find((exhibit) => exhibit.exhibitNumber === 2)
+      assignAgain(importedDir, newCaseId, 2)
+
+      const result = await verifyExhibit(newCaseId, renamed!.id)
+
+      expect(renamed?.id).not.toBe('pre-x46-2')
+      expect(verifyManifestChain(importedDir).valid).toBe(true)
+      expect(result.exceptions).toEqual([
+        {
+          category: 'repeated-exhibit-number',
+          exhibitNumber: 2,
+          exhibitIds: [renamed?.id, 'other'],
+          reason: expect.stringContaining(`${renamed?.id}, other`)
+        }
+      ])
+    })
+
+    it('reports a repeat on a row that has no entry of its own', async () => {
+      // A Capture from before the chain: only the renumber names it.
+      insertCapture({
+        id: 'no-entry',
+        caseId,
+        url: 'https://example.com/no-entry',
+        title: 'no-entry',
+        hash: createHash('sha256').update('no-entry').digest('hex'),
+        timestamp: '2026-09-01T10:00:00.000Z'
+      })
+      await backfillCase(caseId, { toolVersion: TOOL_VERSION })
+      assignAgain(caseDir, caseId, 1)
+
+      const result = await verifyExhibit(caseId, 'no-entry')
+
+      expect(getExhibit('no-entry')?.manifestSeq).toBeNull()
+      expect(result.exceptions).toEqual([
+        {
+          category: 'repeated-exhibit-number',
+          exhibitNumber: 1,
+          exhibitIds: ['no-entry', 'other'],
+          reason: expect.stringContaining('no-entry, other')
+        }
+      ])
+    })
+
     it.each([
       ['deleted', (path: string): void => rmSync(path)],
       [

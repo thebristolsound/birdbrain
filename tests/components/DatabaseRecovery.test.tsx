@@ -366,6 +366,38 @@ describe('the startup recovery window', () => {
       expect(radios().map(({ disabled }) => disabled)).toEqual([false, false])
     })
 
+    const CHANGED =
+      'A restore failed and may have changed the database file. The file as it was is in ' +
+      'the copies folder. Restore a copy to start Birdbrain, or quit.'
+
+    it('stops saying nothing has changed once a restore has failed', async () => {
+      const { keep, restore, settle } = await mount([NEWEST, MIDDLE])
+      confirmRestore()
+      await settle(keep, { status: 'kept' })
+      await settle(restore, { status: 'restore_failed' })
+
+      expect(screen.getByText(CHANGED)).toBeTruthy()
+      expect(document.body.textContent).not.toContain('Nothing has been changed')
+      expect(document.body.textContent).not.toContain('leave the file as it is')
+
+      // It stays that way after the notice is gone and the operator comes back to the list.
+      click('Restore')
+      click('Back')
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByText(CHANGED)).toBeTruthy()
+    })
+
+    it.each<DbRecoveryKeepResult>([
+      { status: 'snapshot_refused' },
+      { status: 'copy_failed', cause: 'unknown' }
+    ])('still says nothing has changed after %o, which replaces nothing', async (result) => {
+      const { keep, settle } = await mount([NEWEST, MIDDLE])
+      confirmRestore()
+      await settle(keep, result)
+
+      expect(document.body.textContent).toContain('Nothing has been changed.')
+    })
+
     it('reports a restore step that throws as a failed restore', async () => {
       const { keep, restore, settle } = await mount([NEWEST])
       confirmRestore()
@@ -373,6 +405,7 @@ describe('the startup recovery window', () => {
       await act(async () => restore.reject(new Error('no handler')))
 
       expect(screen.getByRole('alert').textContent).toContain('The restore failed.')
+      expect(screen.getByText(CHANGED)).toBeTruthy()
     })
 
     it.each<[DbRecoveryRestoreResult, string]>([

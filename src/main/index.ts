@@ -492,8 +492,10 @@ function dockPopOut(): void {
 
 // The window startup opens in place of the main window when the database file is present and
 // unreadable (#1739). Resolves, with the window still open, once the operator has restored a
-// copy; quitting or closing it ends the app with the file as it was, so this never rejects.
-// It follows the operating system's theme: settings are not read until the database opens.
+// copy; quitting or closing it ends the app, so this never rejects. The file is then as it was
+// unless a restore failed, which can leave it changed with the original in the kept copy
+// (tests/main/services/dbStartupRecovery.test.ts).
+// It follows the operating system's theme: this runs before startup reads the saved theme.
 function recoverUnreadableDatabase(dbPath: string): Promise<BrowserWindow> {
   return new Promise((resolve) => {
     const osTheme = (): 'dark' | 'light' => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')

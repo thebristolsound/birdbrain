@@ -98,6 +98,9 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [refused, setRefused] = useState<readonly string[]>([])
   const [notice, setNotice] = useState<Notice | null>(null)
+  // A failed restore can leave the file changed (its write-ahead log removed, or the copy's
+  // bytes in place), so from then on the window stops saying that nothing has changed.
+  const [restoreFailed, setRestoreFailed] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -143,7 +146,10 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     if (result.status === 'copy_failed') {
       return backToList({ kind: 'copy_failed', cause: result.cause })
     }
-    if (result.status === 'restore_failed') return backToList({ kind: 'restore_failed' })
+    if (result.status === 'restore_failed') {
+      setRestoreFailed(true)
+      return backToList({ kind: 'restore_failed' })
+    }
     backToList({ kind: 'refused', snapshot }, [...refused, snapshot.fileName])
   }
 
@@ -281,8 +287,11 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       <>
         <h1 className={HEADING}>Birdbrain could not read its database</h1>
         <p>
-          Nothing has been changed. Restore a copy to start Birdbrain, or quit and leave the file as
-          it is.
+          {restoreFailed
+            ? 'A restore failed and may have changed the database file. The file as it was is in ' +
+              'the copies folder. Restore a copy to start Birdbrain, or quit.'
+            : 'Nothing has been changed. Restore a copy to start Birdbrain, or quit and leave the ' +
+              'file as it is.'}
         </p>
         <div
           role="radiogroup"

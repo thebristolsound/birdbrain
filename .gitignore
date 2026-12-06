@@ -108,6 +108,8 @@ coverage/
 !.claude/skills/catch-up-review/
 # Prepares a decision brief, argued by independent agents, for a decision the maintainer makes.
 !.claude/skills/decision-council/
+# Chunks a large body of work into waves of parallel agent sessions and starts each wave.
+!.claude/skills/waves/
 # The SessionStart hook that settings.json runs.
 !.claude/hooks/
 .codex

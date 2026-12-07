@@ -177,7 +177,7 @@ describe('decodeRecords', () => {
   it.each([
     ['a numeric site', '{"site":1,"address":null,"identifier":null,"line":1}'],
     ['a numeric address', '{"site":"S","address":1,"identifier":null,"line":1}'],
-    ['a list for an identifier', '{"site":"S","address":null,"identifier":[],"line":1}'],
+    ['a numeric identifier', '{"site":"S","address":null,"identifier":1,"line":1}'],
     ['line zero', '{"site":"S","address":null,"identifier":null,"line":0}'],
     ['a fractional line', '{"site":"S","address":null,"identifier":null,"line":1.5}'],
     ['a text line', '{"site":"S","address":null,"identifier":null,"line":"1"}'],
@@ -195,6 +195,104 @@ describe('decodeRecords', () => {
       utf8(`{"adapter":${adapter},"records":[${Array(count).fill(record).join(',')}]}`)
     expect(decodeRecords(list(25_000))).toMatchObject({ ok: true })
     expect(decodeRecords(list(25_001))).toEqual(failed(/more than 25000 records/))
+  })
+})
+
+// Each refusal here has to come before JSON.parse runs. The inputs that end without their
+// closing brackets show the order: JSON.parse refuses them, so a check placed after it
+// would report invalid JSON.
+describe('the checks before the parse', () => {
+  const adapter = '{"id":"probe","version":1,"tool":"Probe","identifierKind":"handle"}'
+  const record = '{"site":"S","address":null,"identifier":null,"line":1}'
+  const stored = (records: string): Uint8Array =>
+    utf8(`{"adapter":${adapter},"records":[${records}]}`)
+  const records = (count: number): string => Array(count).fill(record).join(',')
+  const ones = (count: number): string => Array(count).fill('1').join(',')
+
+  const TOO_DEEP = /nests deeper than the 3 levels one may/
+  const TOO_MANY = /more than 25000 records/
+  const TOO_MANY_COMMAS = /more than 100003 commas between values/
+
+  it.each([
+    ['a list for an identifier', stored('{"site":"S","address":null,"identifier":[],"line":1}')],
+    ['an object for a site', stored('{"site":{},"address":null,"identifier":null,"line":1}')],
+    ['four open brackets and nothing else', utf8('[[[[')],
+    ['a million open brackets', new Uint8Array(1_000_000).fill(0x5b)],
+    ['a million open braces', new Uint8Array(1_000_000).fill(0x7b)]
+  ])('refuses %s as nested too deep', (_, bytes) => {
+    expect(decodeRecords(bytes)).toEqual(failed(TOO_DEEP))
+  })
+
+  it('reads three levels of brackets as far as the shape check', () => {
+    expect(decodeRecords(utf8('[[[]]]'))).toEqual(failed(/not an object holding an adapter/))
+    expect(decodeRecords(utf8('[[['))).toEqual(failed(/not valid JSON/))
+    // A level that closed no longer counts towards the depth of what follows it.
+    expect(decodeRecords(utf8('[[],[[]],{},[{}]]'))).toEqual(
+      failed(/not an object holding an adapter/)
+    )
+  })
+
+  it('refuses a list of 25,001 elements that never closes', () => {
+    const open = `{"adapter":${adapter},"records":[`
+    expect(decodeRecords(utf8(open + '{},'.repeat(25_000) + '{}'))).toEqual(failed(TOO_MANY))
+    expect(decodeRecords(utf8(open + '{},'.repeat(24_999) + '{}'))).toEqual(
+      failed(/not valid JSON/)
+    )
+  })
+
+  it('counts the elements of a list at the depth of the records alone', () => {
+    const keys = Array.from({ length: 25_001 }, (_, index) => `"k${index}":1`).join(',')
+    expect(decodeRecords(utf8(`{"adapter":{${keys}},"records":[]}`))).toEqual(
+      failed(/adapter description with invalid fields/)
+    )
+    expect(decodeRecords(stored(`[${ones(25_001)}]`))).toEqual(failed(/invalid fields in record 1/))
+    expect(decodeRecords(utf8(`[${ones(25_001)}]`))).toEqual(
+      failed(/not an object holding an adapter/)
+    )
+  })
+
+  it('counts each list from its own first element', () => {
+    expect(decodeRecords(utf8(`[[${ones(20_000)}],[${ones(20_000)}]]`))).toEqual(
+      failed(/not an object holding an adapter/)
+    )
+  })
+
+  it('refuses one comma more than a full list of records has', () => {
+    const extra = '{"site":"S","address":null,"identifier":null,"line":1,"note":1}'
+    expect(decodeRecords(stored(`${records(24_999)},${extra}`))).toEqual(failed(TOO_MANY_COMMAS))
+    expect(decodeRecords(stored(`${records(24_998)},${extra}`))).toEqual(
+      failed(/invalid fields in record 24999/)
+    )
+  })
+
+  it('refuses 100,004 commas in a list that never closes', () => {
+    expect(decodeRecords(utf8(`[${ones(100_005)}`))).toEqual(failed(TOO_MANY_COMMAS))
+    expect(decodeRecords(utf8(`[${ones(100_004)}`))).toEqual(failed(/not valid JSON/))
+  })
+
+  it.each([
+    ['brackets and braces', '[[[[{{{{'],
+    ['an escaped quote before brackets', 'a"[[[[{{{{'],
+    ['a final backslash', '\\'],
+    ['an escaped backslash before a quote', '\\\\"[[[['],
+    ['100,004 commas', ','.repeat(100_004)]
+  ])('reads %s inside a string as text', (_, site) => {
+    const reading: ToolReportSuccess = {
+      ok: true,
+      adapter: SHERLOCK,
+      // The address follows the site, so a site read as ending early or late leaves these
+      // brackets outside a string.
+      records: [{ site, address: '[[[[{{{{', identifier: null, line: 1 }]
+    }
+    const bytes = encodeRecords(reading)
+    expect(text(bytes)).toContain(`"site":${JSON.stringify(site)},"address":"[[[[{{{{"`)
+    expect(decodeRecords(bytes)).toEqual(reading)
+  })
+
+  it('reads 25,000 commas inside a string in the list as one element', () => {
+    expect(decodeRecords(stored(`"${','.repeat(25_000)}"`))).toEqual(
+      failed(/invalid fields in record 1/)
+    )
   })
 })
 
@@ -227,14 +325,14 @@ describe('the stored byte ceiling', () => {
   })
 
   // Bytes a later step refuses: a size check placed after that step would give its refusal.
-  it.each([['are not UTF-8', 0xff]])(
-    'refuses 202,926,593 bytes that %s for their size',
-    (_, byte) => {
-      expect(decodeRecords(new Uint8Array(202_926_593).fill(byte))).toEqual(
-        failed(/is 202926593 bytes, over the 202926592 bytes/)
-      )
-    }
-  )
+  it.each([
+    ['are not UTF-8', 0xff],
+    ['nest too deep', 0x5b]
+  ])('refuses 202,926,593 bytes that %s for their size', (_, byte) => {
+    expect(decodeRecords(new Uint8Array(202_926_593).fill(byte))).toEqual(
+      failed(/is 202926593 bytes, over the 202926592 bytes/)
+    )
+  })
 
   it('writes six bytes at most for each byte of a report of control bytes', () => {
     const report = sherlock([sherlockRow('Alpha', { name: '\u0001'.repeat(60_000) })])

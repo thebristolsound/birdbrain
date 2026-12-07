@@ -70,10 +70,68 @@ function isRecord(value: unknown): value is ToolReportRecord {
   )
 }
 
+// The stored form nests three deep: the outer object, the list of records, a record.
+const STORED_DEPTH = 3
+// The commas of a full list: one before `records`, three in the adapter description, and
+// four for each record less the one no last record has.
+const MAX_STORED_COMMAS = 4 * MAX_RECORDS + 3
+
+const QUOTE = 0x22
+const COMMA = 0x2c
+const OPEN_LIST = 0x5b
+const BACKSLASH = 0x5c
+const CLOSE_LIST = 0x5d
+const OPEN_OBJECT = 0x7b
+const CLOSE_OBJECT = 0x7d
+
+// Why JSON.parse must not see these bytes, or null. JSON.parse builds every value before
+// the checks after it run, and bytes inside the size ceiling can hold enough values or
+// nesting to end the process, so this pass counts both first and builds nothing. UTF-8
+// writes no byte of a longer character below 0x80, so the bytes compared here are JSON's own.
+function shapeDefect(bytes: Uint8Array): string | null {
+  let depth = 0
+  let commas = 0
+  let inString = false
+  let inList = false
+  let listCommas = 0
+  for (let at = 0; at < bytes.length; at += 1) {
+    const byte = bytes[at]
+    if (inString) {
+      // A backslash escapes the byte after it, which may be a quote or another backslash.
+      if (byte === BACKSLASH) at += 1
+      else if (byte === QUOTE) inString = false
+    } else if (byte === QUOTE) {
+      inString = true
+    } else if (byte === OPEN_LIST || byte === OPEN_OBJECT) {
+      depth += 1
+      if (depth > STORED_DEPTH) return `nests deeper than the ${STORED_DEPTH} levels one may`
+      if (depth === 2) {
+        inList = byte === OPEN_LIST
+        listCommas = 0
+      }
+    } else if (byte === CLOSE_LIST || byte === CLOSE_OBJECT) {
+      depth -= 1
+    } else if (byte === COMMA) {
+      // A list of the records' depth with this many commas holds one element more.
+      if (depth === 2 && inList) {
+        listCommas += 1
+        if (listCommas === MAX_RECORDS) return `holds more than ${MAX_RECORDS} records`
+      }
+      commas += 1
+      if (commas > MAX_STORED_COMMAS) {
+        return `holds more than ${MAX_STORED_COMMAS} commas between values`
+      }
+    }
+  }
+  return null
+}
+
 export function decodeRecords(bytes: Uint8Array): DecodedRecords {
   if (bytes.length > MAX_STORED_RECORDS_BYTES) {
     return failed(`is ${bytes.length} bytes, over the ${MAX_STORED_RECORDS_BYTES} bytes one may be`)
   }
+  const defect = shapeDefect(bytes)
+  if (defect !== null) return failed(defect)
   const text = decodeUtf8(bytes)
   if (text === null) return failed('is not valid UTF-8')
   let stored: unknown
@@ -88,7 +146,6 @@ export function decodeRecords(bytes: Uint8Array): DecodedRecords {
   const { adapter, records } = stored
   if (!isAdapter(adapter)) return failed('holds an adapter description with invalid fields')
   if (!Array.isArray(records)) return failed('holds no list of records')
-  if (records.length > MAX_RECORDS) return failed(`holds more than ${MAX_RECORDS} records`)
   const list: unknown[] = records
   const bad = list.findIndex((record) => !isRecord(record))
   if (bad !== -1) return failed(`holds invalid fields in record ${bad + 1}`)

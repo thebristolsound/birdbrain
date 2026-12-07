@@ -19,7 +19,7 @@ import { appendManifestEntry, initManifest, verifyManifestChain } from '@main/se
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { exhibitNumberSequences } from '@shared/verify'
-import { MANIFEST_FILENAME } from '@shared/constants'
+import { IMPORT_ID_MAP_FILENAME, MANIFEST_FILENAME } from '@shared/constants'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 
 // The next Exhibit Number comes from the chain, and a Capture's number rides
@@ -351,5 +351,191 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
 
     write([{ type: 'member-add', role: 'owner' }, source, importEntry])
     expect(nextExhibitNumber(caseId)).toBe(1)
+  })
+
+  describe('a repeated number on an imported Case (#1278)', () => {
+    // The chain assigns 3 to a deleted Capture and again to a PDF, as in the
+    // native test above.
+    async function reissueThree(): Promise<{ deleted: string; reissued: string }> {
+      const ids = [ingestPreX46(1), ingestPreX46(2), ingestPreX46(3)]
+      await backfillCase(caseId, { toolVersion: TOOL_VERSION })
+      deleteCapture(ids[2])
+      const numbering = await import('@main/services/exhibitNumbering')
+      const spy = vi.spyOn(numbering, 'nextExhibitNumber').mockReturnValueOnce(3)
+      const reissued = await commitPdf('reissued.pdf')
+      spy.mockRestore()
+      return { deleted: ids[2], reissued }
+    }
+
+    // Imported while the source Case is still present, every row id collides
+    // and the import renames each row.
+    async function importCopy(): Promise<string> {
+      const archivePath = join(tempDir, 'repeat.birdbrain')
+      await exportCaseArchive(caseId, archivePath)
+      return (await importCaseArchive(archivePath)).newCaseId
+    }
+
+    const pdfOf = (id: string): string => {
+      const pdf = listExhibits(id).find((exhibit) => exhibit.kind !== 'capture')
+      if (!pdf) throw new Error('no PDF exhibit')
+      return pdf.id
+    }
+
+    it('reports the repeat on a renamed row as it does on the source row', async () => {
+      const { deleted, reissued } = await reissueThree()
+      const source = await verifyExhibit(caseId, reissued)
+      const newCaseId = await importCopy()
+      const renamed = pdfOf(newCaseId)
+
+      const result = await verifyExhibit(newCaseId, renamed)
+
+      expect(renamed).not.toBe(reissued)
+      expect(result.status).toBe('verified')
+      // The chain's ids, not the row's: the sentence is the one the standalone
+      // verifier prints for the same chain.
+      expect(result.exceptions).toEqual([
+        {
+          category: 'repeated-exhibit-number',
+          exhibitNumber: 3,
+          exhibitIds: [deleted, reissued],
+          reason: source.exceptions?.[0].reason
+        }
+      ])
+      expect(result.exceptions).toEqual(source.exceptions)
+      expect(result.exceptions?.[0].reason).not.toContain(renamed)
+    })
+
+    it('reports the repeat on a renamed Capture row by the id its capture entry carries', async () => {
+      const ids = [ingestPreX46(1), ingestPreX46(2)]
+      await backfillCase(caseId, { toolVersion: TOOL_VERSION })
+      deleteCapture(ids[1])
+      const numbering = await import('@main/services/exhibitNumbering')
+      const spy = vi.spyOn(numbering, 'nextExhibitNumber').mockReturnValueOnce(2)
+      const captured = await ingest('reissued')
+      spy.mockRestore()
+      const source = await verifyExhibit(caseId, captured)
+      const newCaseId = await importCopy()
+      const renamed = listExhibits(newCaseId).find((exhibit) => exhibit.exhibitNumber === 2)
+
+      const result = await verifyExhibit(newCaseId, renamed!.id)
+
+      expect(renamed?.id).not.toBe(captured)
+      expect(result.status).toBe('verified')
+      expect(source.exceptions?.[0].exhibitIds).toEqual([ids[1], captured])
+      expect(result.exceptions).toEqual(source.exceptions)
+    })
+
+    it('reports the same repeat after an import that renamed no row', async () => {
+      const { reissued } = await reissueThree()
+      const source = await verifyExhibit(caseId, reissued)
+      const archivePath = join(tempDir, 'repeat.birdbrain')
+      await exportCaseArchive(caseId, archivePath)
+      closeDatabase()
+      await initDatabase(':memory:')
+
+      const { newCaseId } = await importCaseArchive(archivePath)
+      const result = await verifyExhibit(newCaseId, pdfOf(newCaseId))
+
+      expect(pdfOf(newCaseId)).toBe(reissued)
+      expect(source.exceptions).toHaveLength(1)
+      expect(result.status).toBe('verified')
+      expect(result.exceptions).toEqual(source.exceptions)
+    })
+
+    it('reports no exception on a renamed row whose number is not repeated', async () => {
+      await reissueThree()
+      const newCaseId = await importCopy()
+      const first = listExhibits(newCaseId).find((exhibit) => exhibit.exhibitNumber === 1)
+
+      expect(first?.id).not.toBe('pre-x46-1')
+      expect((await verifyExhibit(newCaseId, first!.id)).exceptions).toBeUndefined()
+    })
+
+    // A second entry assigning `exhibitNumber` to an id no row holds.
+    function assignAgain(dir: string, ownerCaseId: string, exhibitNumber: number): void {
+      appendManifestEntry(dir, {
+        type: 'capture',
+        captureId: 'other',
+        caseId: ownerCaseId,
+        url: 'https://example.com/other',
+        timestamp: '2026-10-26T10:00:00.000Z',
+        contentHash: createHash('sha256').update('other').digest('hex'),
+        exhibitNumber,
+        sizeBytes: 1,
+        operatorId: 'op-1',
+        operatorName: 'Test Operator',
+        toolVersion: TOOL_VERSION
+      })
+    }
+
+    it('reports a repeat that a renumber after the import assigns under the renamed id', async () => {
+      // The source was never backfilled, so the imported chain holds no
+      // renumber and the one appended here names the rows by their new ids.
+      ingestPreX46(1)
+      ingestPreX46(2)
+      const newCaseId = await importCopy()
+      await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+      const importedDir = join(storageRoot, newCaseId)
+      const renamed = listExhibits(newCaseId).find((exhibit) => exhibit.exhibitNumber === 2)
+      assignAgain(importedDir, newCaseId, 2)
+
+      const result = await verifyExhibit(newCaseId, renamed!.id)
+
+      expect(renamed?.id).not.toBe('pre-x46-2')
+      expect(verifyManifestChain(importedDir).valid).toBe(true)
+      expect(result.exceptions).toEqual([
+        {
+          category: 'repeated-exhibit-number',
+          exhibitNumber: 2,
+          exhibitIds: [renamed?.id, 'other'],
+          reason: expect.stringContaining(`${renamed?.id}, other`)
+        }
+      ])
+    })
+
+    it('reports a repeat on a row that has no entry of its own', async () => {
+      // A Capture from before the chain: only the renumber names it.
+      insertCapture({
+        id: 'no-entry',
+        caseId,
+        url: 'https://example.com/no-entry',
+        title: 'no-entry',
+        hash: createHash('sha256').update('no-entry').digest('hex'),
+        timestamp: '2026-09-01T10:00:00.000Z'
+      })
+      await backfillCase(caseId, { toolVersion: TOOL_VERSION })
+      assignAgain(caseDir, caseId, 1)
+
+      const result = await verifyExhibit(caseId, 'no-entry')
+
+      expect(getExhibit('no-entry')?.manifestSeq).toBeNull()
+      expect(result.exceptions).toEqual([
+        {
+          category: 'repeated-exhibit-number',
+          exhibitNumber: 1,
+          exhibitIds: ['no-entry', 'other'],
+          reason: expect.stringContaining('no-entry, other')
+        }
+      ])
+    })
+
+    it.each([
+      ['deleted', (path: string): void => rmSync(path)],
+      [
+        'edited so it no longer matches its anchor',
+        (path: string): void =>
+          writeFileSync(path, `{"edited":true,${readFileSync(path, 'utf-8').slice(1)}`)
+      ]
+    ])('does not verify a renamed row when the id map is %s', async (_label, damage) => {
+      await reissueThree()
+      const newCaseId = await importCopy()
+      damage(join(storageRoot, newCaseId, IMPORT_ID_MAP_FILENAME))
+
+      const result = await verifyExhibit(newCaseId, pdfOf(newCaseId))
+
+      expect(result.status).toBe('chain-broken')
+      expect(result.reason).toBe('Exhibit not anchored in manifest chain')
+      expect(result.exceptions).toBeUndefined()
+    })
   })
 })

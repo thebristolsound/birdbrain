@@ -23,7 +23,7 @@ import {
   scrollToLoadLazyContent,
   trimTrailingBackground
 } from '@main/services/backgroundRenderer'
-import { ConsentBlockingUndoFailed } from '@main/services/consentBlocker'
+import { ConsentBlockingUndoFailed, getConsentBlocker } from '@main/services/consentBlocker'
 import { disposeLogger, initLogger, logger, readRecentEntries } from '@main/services/logger'
 import { sanitizeError } from '@main/services/logSafe'
 import { ManifestEntrySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
@@ -2736,6 +2736,61 @@ describe("renderPageInHiddenWindow, on a Persona's session", () => {
     },
     30_000
   )
+
+  it('does nothing more to the session once the render has ended while the consent blocker loaded', async () => {
+    const consentBlocker = {
+      enableBlockingInSession: vi.fn(),
+      isBlockingEnabled: vi.fn(() => true),
+      disableBlockingInSession: vi.fn()
+    }
+    let entered = false
+    let load: () => void = () => {}
+    const loading = new Promise<void>((resolve) => (load = resolve))
+    vi.mocked(getConsentBlocker).mockImplementationOnce(async () => {
+      entered = true
+      await loading
+      return consentBlocker as unknown as ElectronBlocker
+    })
+    const controller = new AbortController()
+    const cancelled = render({ signal: controller.signal })
+    await vi.waitFor(() => expect(entered).toBe(true))
+    controller.abort()
+    load()
+
+    await expect(cancelled).rejects.toBeInstanceOf(RecaptureCancelled)
+    expect(consentBlocker.enableBlockingInSession).not.toHaveBeenCalled()
+    expect(personaSession().webRequest.onSendHeaders).not.toHaveBeenCalled()
+    expect(ctl.calls).not.toContain(`loadURL ${TARGET}`)
+  }, 30_000)
+
+  // Only the failed undo of an enable is reported to the queue (the test above that expects
+  // PersonaSessionUnusable). A disable that throws as the render ends is not.
+  it('logs a consent blocking disable that throws at teardown, returns the page, and renders on the session again', async () => {
+    const consentBlocker = {
+      enableBlockingInSession: vi.fn(),
+      isBlockingEnabled: vi.fn(() => true),
+      disableBlockingInSession: vi.fn(() => {
+        throw new Error('disable broke')
+      })
+    }
+    ctl.blocker = consentBlocker
+    const error = vi.spyOn(logger, 'error')
+    const disableFailures = (): number =>
+      error.mock.calls.filter(
+        ([, code]) => code === 'backgroundRenderer.consent_blocker_disable_failed'
+      ).length
+
+    const first = await render()
+    expect(first.consentSuppression).toBe('filter-list')
+    await drain(first)
+    expect(disableFailures()).toBe(1)
+
+    const second = await render()
+    expect(second.consentSuppression).toBe('filter-list')
+    expect(consentBlocker.enableBlockingInSession).toHaveBeenCalledTimes(2)
+    await drain(second)
+    error.mockRestore()
+  }, 30_000)
 
   // A cancel during the record's writer lets the first render outlast the end path's 2 s wait, so
   // its own teardown runs while the next render on the session holds the blocking.

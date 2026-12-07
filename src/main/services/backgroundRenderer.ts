@@ -22,7 +22,12 @@ import type {
   TransactionRecordOutcome,
   TransactionRecorder
 } from '@main/services/transactionRecorder'
-import { RecaptureCancelled, RecaptureTimeout } from '@main/services/recapture'
+import { openRenderSession } from '@main/services/persona/personaSessions'
+import {
+  PersonaSessionUnusable,
+  RecaptureCancelled,
+  RecaptureTimeout
+} from '@main/services/recapture'
 import type { RenderPage, RenderStep, RenderedPage } from '@main/services/recapture'
 import { printPdf } from '../../packages/capture-finish/pdf'
 import type { PrintChannel } from '../../packages/capture-finish/pdf'
@@ -935,12 +940,23 @@ function createStepClock(first: RenderStep, onStep?: (step: RenderStep) => void)
 // so: sandboxed, isolated, no node, every permission denied, popups denied,
 // window destroyed in finally. The only preload is the consent blocker's
 // isolated cosmetic-filter bridge (see below).
+//
+// With `personaId` the session is that Persona's instead (#1499): persistent, so
+// the page gets the Persona's cookies, and shared with the Persona's earlier and
+// later renders. The queue runs one render on it at a time. Each render sets the
+// Egress again, clears the service workers and cache storage a page left, and
+// takes off its own consent blocking and request listeners as it ends. Only a
+// failed undo of the consent blocking enable is reported to the queue
+// (`PersonaSessionUnusable`); a disable that throws at teardown is logged, and
+// the session is used again.
 export const renderPageInHiddenWindow: RenderPage = async (
   url,
-  { timeoutMs, captureId, toolVersion, onStep, signal, onEnd }
+  { timeoutMs, captureId, toolVersion, onStep, signal, onEnd, personaId }
 ) => {
   // An Egress that could not be read sends nothing, so no window is made (ADR-0032).
   const egress = knownEgress()
+  // A window's `partition` cannot turn the HTTP cache off, so the window takes the session.
+  const personaSession = personaId === undefined ? undefined : openRenderSession(personaId)
 
   // Offscreen rendering (OSR), NOT a plain show:false window. A hidden window
   // never composites, so JS/SPA sites (CNN, most news) never lay out or hydrate,
@@ -958,7 +974,9 @@ export const renderPageInHiddenWindow: RenderPage = async (
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      partition: `recapture-${randomUUID()}`,
+      ...(personaSession
+        ? { session: personaSession }
+        : { partition: `recapture-${randomUUID()}` }),
       backgroundThrottling: false,
       offscreen: true
     }
@@ -1019,6 +1037,13 @@ export const renderPageInHiddenWindow: RenderPage = async (
   const session = wc.session
   let networkTracker: NetworkIdleTracker | undefined
   let recorder: TransactionRecorder | undefined
+  // Whether this render's own enable is in force. A Persona's session outlives the render, so a
+  // teardown that runs late must not take the blocking of the render that followed.
+  let blocking = false
+  // An ended render does nothing more to a Persona's session, which the next render may hold.
+  const stopIfEnded = (): void => {
+    if (abandoned && personaSession) throw new Error('The render ended before it returned its page')
+  }
 
   // Step-level idempotent teardown — NOT a single once-guard. Both the inner
   // finally and the outer timeout path invoke this, and the blocker may only be
@@ -1030,7 +1055,10 @@ export const renderPageInHiddenWindow: RenderPage = async (
   const cleanup = () => {
     try {
       // Per session: a render running at the same time keeps its blocking.
-      disableConsentBlocking(session)
+      if (blocking) {
+        blocking = false
+        disableConsentBlocking(session)
+      }
     } catch (err) {
       logger.error(
         'backgroundRenderer',
@@ -1058,9 +1086,23 @@ export const renderPageInHiddenWindow: RenderPage = async (
     // The Egress goes on the partition before anything loads (ADR-0032): every
     // request of the render, the first included, leaves through the proxy or fails.
     // WebRTC may then use UDP only through it. Direct leaves the session as it was.
-    if (egress.kind !== 'direct') {
+    // A Persona's session may carry the proxy of an earlier render, so it takes the
+    // Egress every time, Direct included. Its connections are then closed, as
+    // Electron's `setProxy` documentation advises, so no pooled socket of the
+    // earlier route is reused.
+    if (egress.kind !== 'direct' || personaSession) {
       await session.setProxy(proxyConfigFor(egress))
-      wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+      stopIfEnded()
+    }
+    if (egress.kind !== 'direct') wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+    if (personaSession) {
+      await session.closeAllConnections()
+      stopIfEnded()
+      // A service worker an earlier page left answers this render's document without
+      // the network (e2e/recapture-persona.spec.ts fails without this clear). The
+      // cookies, local storage and IndexedDB stay (#1499, ruling 2).
+      await session.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] })
+      stopIfEnded()
     }
 
     wc.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
@@ -1113,9 +1155,11 @@ export const renderPageInHiddenWindow: RenderPage = async (
     // page (contextIsolation holds).
     let consentSuppression: ConsentSuppression | undefined
     const blocker = await getConsentBlocker()
+    stopIfEnded()
     if (blocker) {
       try {
         enableConsentBlocking(blocker, session)
+        blocking = true
         consentSuppression = 'filter-list'
       } catch (err) {
         logger.error(
@@ -1125,7 +1169,10 @@ export const renderPageInHiddenWindow: RenderPage = async (
           err
         )
         // Filters may still apply to this session, so no Capture may record none: the render ends.
-        if (err instanceof ConsentBlockingUndoFailed) throw err
+        // A Persona's session would carry them into its next render, so the queue is told.
+        if (err instanceof ConsentBlockingUndoFailed) {
+          throw personaSession ? new PersonaSessionUnusable(err) : err
+        }
       }
     }
 

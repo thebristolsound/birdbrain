@@ -347,6 +347,7 @@ beforeEach(async () => {
     dismiss: vi.fn(() => ({ dismissed: 1 })),
     cancel: vi.fn(() => ({ cancelled: 3, refused: 1 })),
     retry: vi.fn(() => ({ retried: 2 })),
+    withPersonaStopped: vi.fn((_id: string, clear: () => Promise<unknown>) => clear()) as never,
     idle: vi.fn()
   }
   updaterService = {
@@ -4440,6 +4441,94 @@ describe('ipcHandlers — recapture', () => {
     expect(recaptureService.enqueueLink).not.toHaveBeenCalled()
   })
 
+  // #2404: one Persona id covers every job of the call, and only the two enqueue channels read it.
+  it('recapture:enqueue hands the Persona id to the queue beside the jobs', async () => {
+    await invoke(IPC_CHANNELS.RECAPTURE_ENQUEUE, {
+      urls: ['https://a.com/', 'https://b.com/'],
+      caseId: 'case-1',
+      personaId: 'persona-1'
+    })
+    expect(recaptureService.enqueue).toHaveBeenCalledWith(
+      [
+        { url: 'https://a.com/', caseId: 'case-1', supersedesCaptureId: undefined },
+        { url: 'https://b.com/', caseId: 'case-1', supersedesCaptureId: undefined }
+      ],
+      { personaId: 'persona-1' }
+    )
+  })
+
+  it('recapture:enqueue hands a Persona id with a link source to the link route, which refuses it', async () => {
+    const payload = {
+      urls: ['https://a.com/page'],
+      caseId: 'case-1',
+      linkedFrom: { captureId: 'cap-1', linkHref: 'https://a.com/page' },
+      personaId: 'persona-1'
+    }
+    await invoke(IPC_CHANNELS.RECAPTURE_ENQUEUE, payload)
+    expect(recaptureService.enqueueLink).toHaveBeenCalledWith(payload)
+    expect(recaptureService.enqueue).not.toHaveBeenCalled()
+  })
+
+  it('recapture:enqueueCaptures hands the Persona id to the queue for every Capture', async () => {
+    const second = seedCapture({ url: 'https://example.com/2' }).id
+    expectOk(
+      await invoke(IPC_CHANNELS.RECAPTURE_ENQUEUE_CAPTURES, {
+        caseId,
+        captureIds: [captureId, second],
+        personaId: 'persona-1'
+      })
+    )
+    expect(recaptureService.enqueue).toHaveBeenCalledTimes(1)
+    const [jobs, options] = recaptureService.enqueue.mock.calls[0] as unknown as [
+      unknown[],
+      unknown
+    ]
+    expect(jobs).toHaveLength(2)
+    expect(options).toEqual({ personaId: 'persona-1' })
+  })
+
+  it('both enqueue channels refuse a Persona id that is not a non-empty string, queueing nothing', async () => {
+    for (const personaId of ['', 42, null, { id: 'persona-1' }]) {
+      for (const [channel, payload] of [
+        [IPC_CHANNELS.RECAPTURE_ENQUEUE, { urls: ['https://a.com/'], caseId: 'case-1', personaId }],
+        [IPC_CHANNELS.RECAPTURE_ENQUEUE_CAPTURES, { caseId, captureIds: [captureId], personaId }]
+      ] as const) {
+        const res = (await invoke(channel, payload)) as { ok: boolean; code?: string }
+        expect(res.ok, JSON.stringify(payload)).toBe(false)
+        expect(res.code, JSON.stringify(payload)).toBe('INVALID_RECAPTURE_PAYLOAD')
+      }
+    }
+    expect(recaptureService.enqueue).not.toHaveBeenCalled()
+    expect(recaptureService.enqueueLink).not.toHaveBeenCalled()
+  })
+
+  // The delete, favorite and tag channels share the batch payload and never read the field.
+  it('a Persona id on captures:deleteMany or a tag channel changes nothing', async () => {
+    const tag = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.TAGS_CREATE, { name: 'persona-field', color: '#112233' })
+    )
+    const withPersona = { caseId, captureIds: [captureId], personaId: 'persona-1' }
+    const tagged = expectOk(
+      await invoke(IPC_CHANNELS.TAGS_ADD_TO_CAPTURES, { ...withPersona, tagId: tag.id })
+    )
+    expect(tagged).toEqual(
+      expectOk(
+        await invoke(IPC_CHANNELS.TAGS_ADD_TO_CAPTURES, {
+          caseId,
+          captureIds: [captureId],
+          tagId: tag.id
+        })
+      )
+    )
+    const deleted = expectOk<{ outcomes: unknown[] }>(
+      await invoke(IPC_CHANNELS.CAPTURES_DELETE_MANY, withPersona)
+    )
+    expect(deleted.outcomes).toHaveLength(1)
+    expect(captureRepo.getCapture(captureId)).toBeUndefined()
+    expect(recaptureService.enqueue).not.toHaveBeenCalled()
+    expect(recaptureService.withPersonaStopped).not.toHaveBeenCalled()
+  })
+
   it('recapture:enqueueCaptures refuses a Capture whose id names nothing, queueing nothing', async () => {
     const blank = captureRepo.insertCapture({
       id: '   ',
@@ -4893,6 +4982,30 @@ describe('ipcHandlers — personas (#1497)', () => {
   it('delete goes through the session service, which clears the partition first', async () => {
     clearPersona.mockResolvedValueOnce(true)
     expect(expectOk<boolean>(await invoke(IPC_CHANNELS.PERSONAS_DELETE, 'p-1'))).toBe(true)
+    expect(clearPersona).toHaveBeenCalledWith('p-1')
+  })
+
+  // #2404: the queue ends the renders on the Persona's session before the session is cleared.
+  it("delete clears only inside the queue's stop of the Persona, and resolves when that does", async () => {
+    let release: (cleared: boolean) => void = () => {}
+    const stopped = new Promise<boolean>((resolve) => (release = resolve))
+    const stop = vi.mocked(recaptureService.withPersonaStopped)
+    stop.mockImplementationOnce((async (_id: string, clear: () => Promise<boolean>) => {
+      await stopped
+      return clear()
+    }) as never)
+    clearPersona.mockResolvedValueOnce(true)
+
+    const deleting = invoke<{ ok: boolean; data?: boolean; error?: string }>(
+      IPC_CHANNELS.PERSONAS_DELETE,
+      'p-1'
+    )
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(stop).toHaveBeenCalledWith('p-1', expect.any(Function))
+    expect(clearPersona).not.toHaveBeenCalled()
+
+    release(true)
+    expect(expectOk<boolean>(await deleting)).toBe(true)
     expect(clearPersona).toHaveBeenCalledWith('p-1')
   })
 

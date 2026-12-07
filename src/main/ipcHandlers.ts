@@ -33,6 +33,7 @@ import type {
   OrphanReport,
   SaveAnnotationsParams,
   UpsertAnnotationPinParams,
+  RecaptureCapturesPayload,
   RecaptureEnqueuePayload,
   RecaptureJobTarget,
   SelfTestResult,
@@ -165,6 +166,16 @@ function validateBatchPayload(payload: unknown): CaptureBatchPayload {
     throw new IpcFailure('Invalid batch payload', 'INVALID_BATCH_PAYLOAD')
   }
   return { caseId: p.caseId, captureIds: p.captureIds }
+}
+
+// An absent Persona id queues with no Persona. One that is not a non-empty string names
+// nothing the queue could look up, so it fails here as a malformed payload does.
+function recapturePersonaId(personaId: unknown): string | undefined {
+  if (personaId === undefined) return undefined
+  if (typeof personaId !== 'string' || personaId === '') {
+    throw new IpcFailure('Invalid recapture payload', 'INVALID_RECAPTURE_PAYLOAD')
+  }
+  return personaId
 }
 
 // An absent recapture link is a first-time capture; a present one that names
@@ -628,7 +639,11 @@ export function registerIpcHandlers(deps: {
     if (label === '') throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
     return personaRepo.updatePersona({ ...params, ...(label !== undefined ? { label } : {}) })
   })
-  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) => personaSessions.clearPersona(id))
+  // The queue first ends every render on the Persona's session and starts none until the
+  // session is cleared and the row is deleted.
+  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) =>
+    recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))
+  )
   handle(IPC_CHANNELS.PERSONAS_IMPORT, async (_, personaId: string) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: 'Import cookies',
@@ -1184,14 +1199,16 @@ export function registerIpcHandlers(deps: {
       throw new IpcFailure('Invalid recapture payload', 'INVALID_RECAPTURE_PAYLOAD')
     }
     refuseBlankRecaptureLink(payload.supersedesCaptureId)
+    const personaId = recapturePersonaId(payload.personaId)
     if (payload.linkedFrom !== undefined) return recaptureService.enqueueLink(payload)
-    return recaptureService.enqueue(
-      payload.urls.map((url) => ({
-        url,
-        caseId: payload.caseId,
-        supersedesCaptureId: payload.supersedesCaptureId
-      }))
-    )
+    const jobs = payload.urls.map((url) => ({
+      url,
+      caseId: payload.caseId,
+      supersedesCaptureId: payload.supersedesCaptureId
+    }))
+    return personaId === undefined
+      ? recaptureService.enqueue(jobs)
+      : recaptureService.enqueue(jobs, { personaId })
   })
 
   // Batch recapture (#394): fan the snapshot out to the existing queue, one job
@@ -1205,7 +1222,12 @@ export function registerIpcHandlers(deps: {
       supersedesCaptureId: capture.id
     }))
     for (const { supersedesCaptureId } of jobs) refuseBlankRecaptureLink(supersedesCaptureId)
-    return recaptureService.enqueue(jobs)
+    // Read here and not in `validateBatchPayload`, which the delete, favorite and tag channels
+    // share: a Persona id on one of those names nothing.
+    const personaId = recapturePersonaId((payload as RecaptureCapturesPayload).personaId)
+    return personaId === undefined
+      ? recaptureService.enqueue(jobs)
+      : recaptureService.enqueue(jobs, { personaId })
   })
 
   handle(IPC_CHANNELS.RECAPTURE_QUEUE_STATUS, () => recaptureService.status())

@@ -130,7 +130,7 @@ export default tseslint.config(
     // The tool report package reads bytes it was handed (ADR-0061): no network and no
     // process state. .dependency-cruiser.cjs refuses the imports; this refuses the globals,
     // and `checkGlobalObject` covers `globalThis.fetch`.
-    files: ['src/packages/tool-report/**/*.{ts,mts,cts}'],
+    files: ['src/packages/tool-report/**/*.{ts,tsx,mts,cts}'],
     ignores: ['src/packages/tool-report/tests/**'],
     rules: {
       'no-restricted-globals': [

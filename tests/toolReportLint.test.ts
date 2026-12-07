@@ -20,9 +20,9 @@ async function restrictedLines(code: string, file: string): Promise<number[]> {
 }
 
 // The tool report package reads bytes it was handed and reaches nothing
-// (ADR-0061). This rule refuses the global network functions and `process` in
-// its production files; .dependency-cruiser.cjs refuses the imports
-// (tests/toolReportBoundaries.test.ts).
+// (ADR-0061). This rule refuses the bare and `globalThis.` forms of the network
+// globals and `process` in its production files; .dependency-cruiser.cjs
+// refuses the imports (tests/toolReportBoundaries.test.ts).
 describe('the tool report globals lint rule', () => {
   const CODE = [
     "void fetch('https://probe.example/')",
@@ -33,6 +33,8 @@ describe('the tool report globals lint rule', () => {
     'void process.env',
     'void globalThis.process',
     "void new globalThis.WebSocket('wss://probe.example/')",
+    'void new globalThis.XMLHttpRequest()',
+    "void new globalThis.EventSource('https://probe.example/')",
     'void new TextDecoder()',
     'void JSON.parse("1")'
   ].join('\n')
@@ -40,9 +42,25 @@ describe('the tool report globals lint rule', () => {
   it.each([
     'src/packages/tool-report/index.ts',
     'src/packages/tool-report/lib/probe.ts',
+    'src/packages/tool-report/lib/probe.tsx',
     'src/packages/tool-report/lib/deep/probe.ts'
   ])('fails each network global and process in %s', async (file) => {
-    expect(await restrictedLines(CODE, file)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    expect(await restrictedLines(CODE, file)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  })
+
+  // The forms the rule does not report, which review has to catch.
+  it('reports nothing for another global object or an aliased globalThis', async () => {
+    const unreported = [
+      "void global.fetch('https://probe.example/')",
+      "void window.fetch('https://probe.example/')",
+      "void self.fetch('https://probe.example/')",
+      'const alias = globalThis',
+      "void alias.fetch('https://probe.example/')",
+      'const { fetch: renamed } = globalThis',
+      "void renamed('https://probe.example/')"
+    ].join('\n')
+    const file = 'src/packages/tool-report/lib/probe.ts'
+    expect(await restrictedLines(unreported, file)).toEqual([])
   })
 
   it.each([

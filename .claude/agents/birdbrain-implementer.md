@@ -76,6 +76,11 @@ sends you back if you finish with commits past `origin/main` and uncommitted cha
 block for HEAD, up to three times per commit. A block at HEAD that records a failure sends you
 back once per commit; on the give-up path, say so in your report and stop again.
 
+**Start `pnpm preflight` in the background.** It usually runs longer than the `Bash` tool's
+ten-minute foreground limit, which stops it and loses the run. Pass `run_in_background: true`
+with its output sent to a log under `/tmp/`, wait for it to exit, then read the log and
+`.preflight/verification.md`.
+
 **The coverage steps are the ones the rest of the loop cannot stand in for.** CI's job named
 `test` runs the suite *and then* `scripts/diff-coverage.mjs` (`.github/workflows/ci.yml`),
 which fails the PR when under 90% of the changed lines are covered — a threshold plain

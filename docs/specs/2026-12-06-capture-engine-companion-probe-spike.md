@@ -21,7 +21,8 @@ unpacked extensions to a temporary directory, and launched a browser on a new pr
 loaded. The first extension's service worker ran one configuration and posted each result to the
 script. The second extension exists only so P6 has another extension's page and another
 extension's debugger session to meet. Each configuration ran once per browser on 2026-12-06, apart
-from the reruns [P3](#p3-size) names. The Linux run is described here, and the Windows run in its own section. Runs made while the script was written are not counted.
+from the reruns [P3](#p3-size) names. The Linux run is described here, and the Windows run in its
+own section. Runs made while the script was written are not counted.
 
 **Host.** Omarchy 4.5.0 (Arch Linux), kernel `7.2.15-1-omarchy`, x86-64, 18 processor cores, 14 GB of memory.
 The shell that ran the probe had `DISPLAY` and `WAYLAND_DISPLAY` unset.
@@ -144,9 +145,10 @@ commit, because step 5 of the split removes `pageCapture` from the Companion. It
 
 ### P3: Size
 
-**The largest answers one `sendCommand` carried were an MHTML of 54.6 million characters, a PDF of
+**On the Linux host, the largest answers one `sendCommand` carried were an MHTML of 54.6 million characters, a PDF of
 29.1 million base64 characters, and a PNG of 1,200 × 30,000 pixels. Larger pages did not stay loaded
-on this host, so no ceiling of `sendCommand` itself was found.** The MHTML fixture, `/big` in the
+on this host, so no ceiling of `sendCommand` itself was found.** The Windows run carried an MHTML
+of 163.8 million characters. The MHTML fixture, `/big` in the
 script, is one page holding that many megabytes of text that does not compress.
 
 | Page           | `Page.captureSnapshot`, Chromium 155                                                                                                   |
@@ -385,11 +387,13 @@ the same profile with the same `--load-extension`. On the second launch the work
 display showed no warning. An extension loaded from the command line is loaded anew at each launch,
 so this says nothing about what an Operator sees on Reload, and nothing about a packed update.
 
-| Product and platform                                                  | Answer                                      |
-| --------------------------------------------------------------------- | ------------------------------------------- |
-| Reload of an unpacked extension at `chrome://extensions`, any product | Not measured: needs a person at the browser |
-| Update of a packed extension, any product                             | Not measured: no packed extension was built |
-| Command-line load, Chromium 155 and Chrome for Testing 159, Linux     | The permission is granted with no warning   |
+| Product and platform                                                  | Answer                                                |
+| --------------------------------------------------------------------- | ----------------------------------------------------- |
+| Reload of an unpacked extension at `chrome://extensions`, any product | Not measured: needs a person at the browser           |
+| Update of a packed extension, any product                             | Not measured: no packed extension was built           |
+| Command-line load, Chromium 155 and Chrome for Testing 159, Linux     | The permission is granted with no warning             |
+| Command-line load, Brave 158, Windows                                 | The permission is granted with no warning             |
+| Chrome, Edge, any platform                                            | Not measured: see [The Windows run](#the-windows-run) |
 
 ### P11: Browser identity
 
@@ -493,7 +497,8 @@ The Windows port is not reproduced in this document. Its changes to the files un
 the session received no event. `Page.getFrameTree` returned the main frame and the same-site
 iframe, not the cross-site iframe. `Browser.getVersion` failed with
 `'Browser.getVersion' wasn't found`, and `Target.getTargets` failed with `Not allowed`.
-`Page.printToPDF` with `ReturnAsStream` returned a handle that `IO.read` and `IO.close` served.
+`Page.printToPDF` returned the fixture's PDF as 86,704 base64 characters, and with
+`ReturnAsStream` it returned a handle that `IO.read` and `IO.close` served.
 
 **P2.** `Page.captureSnapshot` matched `pageCapture.saveAsMHTML` part for part. All six parts have
 the decoded sizes and SHA-256 digests of the table under [P2](#p2-mhtml-equivalence).
@@ -591,7 +596,8 @@ through `getHighEntropyValues`.
 `chrome.windows.update` returned `minimized`, the attach succeeded, and `visibilityState` read
 `hidden`. `Page.captureSnapshot` answered in 10 ms and `Page.printToPDF` in 26 to 33 ms.
 `Page.captureScreenshot` returned an image of the right size only after 91,584 ms in one run and
-178,548 ms in the other.
+178,548 ms in the other. These readings come from both `main` runs, including the one another
+window covered, which P9 does not count.
 
 ### Where Brave on Windows differs from Linux
 
@@ -604,7 +610,8 @@ through `getHighEntropyValues`.
 - **The infobar (P5).** It is 55 pixels, not 56. Cancel took about 267 ms from the click, against
   about 110 ms on Linux, with a different way of sending the click.
 - **PDF sizes.** The fixture's PDF is 86,704 base64 characters, against 39,428 on Linux, and the 10
-  MB page's is 17.8 million, against 29.1 million.
+  MB page's is 17.8 million, against 29.1 million. The PDF viewer's snapshot is 421,517 characters,
+  against 67,191.
 
 Brave on Windows agrees with each of the seven items under
 [Answers that contradict the design](#answers-that-contradict-the-design).

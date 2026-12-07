@@ -10,6 +10,7 @@ import {
 import * as backgroundJobRepo from '@main/services/db/backgroundJobRepo'
 import type { JobEnd, RunningAttempt, SettledJobs } from '@main/services/db/backgroundJobRepo'
 import * as captureRepo from '@main/services/db/captureRepo'
+import * as personaRepo from '@main/services/db/personaRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import {
   backgroundRefusalReason,
@@ -97,7 +98,8 @@ export type RenderStep = Exclude<BackgroundJobStep, 'ingest'>
 // ends, so the last step it heard is the one a failed render reached. Aborting
 // `signal` ends the render as its deadline does, with `RecaptureCancelled`, unless
 // something else ended it first. `onEnd` hears, once, that the render will return
-// no page; the render can take up to 2 s more to wind down before it rejects.
+// no page; the render can take up to 2 s more to wind down before it rejects. `personaId` names
+// the Persona whose session the render opens; without it the render opens a session of its own.
 export type RenderPage = (
   url: string,
   opts: {
@@ -107,6 +109,7 @@ export type RenderPage = (
     onStep?: (step: RenderStep) => void
     signal?: AbortSignal
     onEnd?: () => void
+    personaId?: string
   }
 ) => Promise<RenderedPage>
 
@@ -119,7 +122,42 @@ export class RecaptureTimeout extends Error {
   }
 }
 
+// The renderer throws it when a render on a Persona's session could not leave the session as it
+// found it. The queue then starts no further job under that Persona (#2404).
+export class PersonaSessionUnusable extends Error {
+  constructor(cause: unknown) {
+    super(
+      "The consent blocker failed on this Persona's session and could not be undone. Restart Birdbrain to capture with this Persona again.",
+      { cause }
+    )
+    this.name = 'PersonaSessionUnusable'
+  }
+}
+
 export const CANCELLED_JOB_ERROR = 'Cancelled'
+
+// What the Operator reads when a Persona stops a job. The first two and the warning are the
+// accepted drawing's sentences (#1499, "Design input", frames 3 and 9); a Persona id that names
+// no row has no label to give them.
+const UNNAMED_PERSONA = 'This Persona'
+
+export const personaDeletedAtEnqueue = (label = UNNAMED_PERSONA): string =>
+  `${label} was deleted, so nothing was queued. Choose another Persona or none, then capture again.`
+
+export const personaDeletedBeforeStart = (label = UNNAMED_PERSONA): string =>
+  `${label} was deleted before this job started. Nothing was sent to the site.`
+
+// Requests had gone out by then, so this row does not say that nothing was sent.
+export const personaDeletedDuringRender = (label: string): string =>
+  `${label} was deleted while this job was rendering, so the job was stopped. Nothing was stored.`
+
+export const personaSessionUnusable = (label: string): string =>
+  `${label}'s session could not be reset after an earlier render, so this job did not start. Nothing was sent to the site. Restart Birdbrain to capture with ${label} again.`
+
+export const personaSignInWarning = (label: string): string =>
+  `This may be a sign-in page. ${label}'s cookies may have expired or may not cover this site.`
+
+export const LINK_PERSONA_ERROR = 'A link capture takes no Persona'
 
 // The renderer throws it when the job's signal ends the render.
 export class RecaptureCancelled extends Error {
@@ -153,9 +191,12 @@ export interface RecaptureJob {
   supersedesCaptureId?: string
   // Set by Capture link (ADR-0040). `runJob` checks the source before it renders.
   linkedFrom?: LinkedFrom
+  // The Persona the job was queued with. `runJob` reads it once, before it renders.
+  personaId?: string
 }
 
-export type RecaptureJobRequest = Omit<RecaptureJob, 'jobId' | 'batchId'>
+// One Persona covers every job of an `enqueue` call, so a request names none.
+export type RecaptureJobRequest = Omit<RecaptureJob, 'jobId' | 'batchId' | 'personaId'>
 
 export interface RecaptureDeps {
   renderPage: RenderPage
@@ -174,7 +215,9 @@ export interface RecaptureDeps {
 }
 
 export interface RecaptureService {
-  enqueue: (jobs: RecaptureJobRequest[]) => EnqueueResult
+  // `personaId` is the Persona every job of the call renders under. A call that names no live
+  // Persona queues nothing and rejects every address.
+  enqueue: (jobs: RecaptureJobRequest[], options?: { personaId?: string }) => EnqueueResult
   // Capture link's route (ADR-0040): one job, whose URL is the link address.
   enqueueLink: (payload: RecaptureEnqueuePayload) => EnqueueResult
   status: () => RecaptureQueueStatus
@@ -202,6 +245,11 @@ export interface RecaptureService {
   // Queues the target's failed and cancelled jobs again, behind the jobs already queued. Refused,
   // with the reason enqueue gives, while no operator name is set; the rows stay as they ended.
   retry: (target: RecaptureJobTarget) => { retried: number; reason?: string }
+  // Runs `clear`, which deletes the Persona, once nothing of the queue uses the Persona's
+  // session: no job under it starts from the call until `clear` settles, each of its running
+  // jobs is stopped as cancel stops one, and every one of its renders has ended. A job past
+  // cancel's cut-off ends as its ingest decides first.
+  withPersonaStopped: <T>(personaId: string, clear: () => Promise<T>) => Promise<T>
   // resolves when the queue drains — used by tests only
   idle: () => Promise<void>
 }
@@ -230,6 +278,12 @@ interface ActiveJob {
   // The row as the claim read it, which a restore writes back.
   claimed: BackgroundJobView
   captureId: string
+  // The Persona as the job read it when it started, which its Capture is stamped with.
+  persona?: { id: string; label: string }
+  // Set when a delete of the job's Persona aborted its render.
+  personaDeleted: boolean
+  // Settles when the job has ended and its row is written.
+  worker?: Promise<void>
   controller: AbortController
   ended: boolean
   ingesting: boolean
@@ -246,9 +300,10 @@ function jobOf({
   url,
   caseId,
   supersedesCaptureId,
-  linkedFrom
+  linkedFrom,
+  personaId
 }: BackgroundJobView): RecaptureJob {
-  return { jobId, batchId, url, caseId, supersedesCaptureId, linkedFrom }
+  return { jobId, batchId, url, caseId, supersedesCaptureId, linkedFrom, personaId }
 }
 
 const LOGIN_TITLE_RE = /\b(log ?in|sign ?in|sign ?up|authenticate|two-factor|verification)\b/i
@@ -367,6 +422,14 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   // The running jobs by job id, in the order they started, and the promise of each.
   const runs = new Map<string, ActiveJob>()
   const workers = new Set<Promise<void>>()
+  // The renders that have not settled, by Persona. A job the queue's own deadline ended leaves
+  // its render winding down for up to 2 s, on a session the next job under that Persona would
+  // open.
+  const openRenders = new Map<string, Set<Promise<void>>>()
+  // The Personas a delete is clearing, whose queued jobs wait for it.
+  const stopping = new Map<string, number>()
+  // The Personas whose session a render could not reset. Kept until the app closes.
+  const unusableSessions = new Set<string>()
   let memoryRetry: NodeJS.Timeout | undefined
   let memoryHeld = false
 
@@ -417,14 +480,32 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
   }
 
   // A cancelled job ends with a `skipped` event, which replaces its row in the activity feed.
-  function emitCancelled(job: RecaptureJob): void {
+  function emitCancelled(job: RecaptureJob, skipReason = CANCELLED_JOB_ERROR): void {
     emitJobEvent(job, {
       type: 'skipped',
       source: 'recapture',
       url: job.url,
       timestamp: new Date().toISOString(),
-      skipReason: CANCELLED_JOB_ERROR
+      skipReason
     })
+  }
+
+  // Holds the Persona's session until the render settles, then looks for work if the render's
+  // job had already ended: a job waiting for this Persona has nothing else to start it.
+  function holdSession(personaId: string, jobId: string, rendering: Promise<unknown>): void {
+    const open = openRenders.get(personaId) ?? new Set<Promise<void>>()
+    openRenders.set(personaId, open)
+    const settled: Promise<void> = rendering
+      .then(
+        () => {},
+        () => {}
+      )
+      .then(() => {
+        open.delete(settled)
+        if (open.size === 0) openRenders.delete(personaId)
+        if (!runs.has(jobId)) drain()
+      })
+    open.add(settled)
   }
 
   function recover(running?: RunningAttempt[]): void {
@@ -512,12 +593,31 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
     let step: BackgroundJobStep | undefined
     let stage: 'link-source-error' | 'render' | 'ingest' = 'render'
     const endCancelled = (): JobOutcome => {
-      emitCancelled(job)
+      const error =
+        run.personaDeleted && run.persona
+          ? personaDeletedDuringRender(run.persona.label)
+          : CANCELLED_JOB_ERROR
+      emitCancelled(job, error)
       logger.info('backgroundRenderer', 'backgroundRenderer.job_cancelled', {
         ...jobContext(),
         ...(step ? { step: tag(step, 'backgroundJobStep') } : {})
       })
-      return { state: 'cancelled', error: CANCELLED_JOB_ERROR }
+      return { state: 'cancelled', error }
+    }
+    // The job's Persona stops it before anything is sent. It never renders on another session.
+    const endWithoutPersona = (
+      failureKind: 'persona-gone' | 'persona-session',
+      error: string
+    ): JobOutcome => {
+      emitEvent({
+        type: 'skipped',
+        source: 'recapture',
+        url: job.url,
+        timestamp: new Date().toISOString(),
+        skipReason: error
+      })
+      logSkipped(failureKind)
+      return { state: 'skipped', failureKind, error }
     }
     // The job as admission names it on the feed.
     const feedJob: BackgroundJobIdentity = {
@@ -539,6 +639,24 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       // so admission's answer at `enqueue` (#400) is asked for again before anything is sent.
       const unadmitted = deps.captureLifecycle.screenBackground(job.caseId, job.url, feedJob)
       if (unadmitted) return endRefused(unadmitted)
+
+      // The one read of the Persona (ADR-0030): its id names the session the render opens, and
+      // the label it has now is the one the Capture is stamped with. A deleted Persona's row
+      // still gives its label; an id with no row, as after a restore, gives none.
+      if (job.personaId !== undefined) {
+        const live = personaRepo.getPersona(job.personaId)
+        if (!live) {
+          return endWithoutPersona(
+            'persona-gone',
+            personaDeletedBeforeStart(personaRepo.getPersonaLabel(job.personaId))
+          )
+        }
+        if (unusableSessions.has(live.id)) {
+          return endWithoutPersona('persona-session', personaSessionUnusable(live.label))
+        }
+        run.persona = { id: live.id, label: live.label }
+      }
+      const { persona } = run
 
       let linkSource: LinkSource | undefined
       if (job.linkedFrom) {
@@ -572,22 +690,22 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       })
 
       try {
-        rendered = await Promise.race([
-          deps.renderPage(job.url, {
-            timeoutMs,
-            captureId,
-            toolVersion,
-            signal,
-            onStep: (reached) => {
-              step = reached
-              enterPhase(run, PHASE_OF_STEP[reached])
-            },
-            onEnd: () => {
-              run.ended = true
-            }
-          }),
-          fallbackTimeout
-        ])
+        const rendering = deps.renderPage(job.url, {
+          timeoutMs,
+          captureId,
+          toolVersion,
+          signal,
+          onStep: (reached) => {
+            step = reached
+            enterPhase(run, PHASE_OF_STEP[reached])
+          },
+          onEnd: () => {
+            run.ended = true
+          },
+          ...(persona ? { personaId: persona.id } : {})
+        })
+        if (persona) holdSession(persona.id, job.jobId, rendering)
+        rendered = await Promise.race([rendering, fallbackTimeout])
       } finally {
         clearTimeout(fallbackTimer)
       }
@@ -621,13 +739,18 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         return { state: 'skipped', failureKind: 'refused-address', error: skipReason }
       }
 
-      const warning = looksLikeLoginWall({
+      const loginWall = looksLikeLoginWall({
         requestedUrl: job.url,
         finalUrl: rendered.finalUrl,
         title: rendered.title
       })
-        ? 'Page looks like a login wall — the clean background session is not signed in'
-        : undefined
+      // A Persona's session is neither clean nor known to be signed out, so its warning says
+      // what was sent (#1499, accepted wording).
+      const warning = !loginWall
+        ? undefined
+        : persona
+          ? personaSignInWarning(persona.label)
+          : 'Page looks like a login wall — the clean background session is not signed in'
 
       // Admission's last word (#400). `enqueue` could only judge the URL the operator asked
       // for; what gets persisted is `rendered.finalUrl`, so a recapture that redirects into an
@@ -665,6 +788,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
           consentSuppression: rendered.consentSuppression,
           egress: rendered.egress,
           linkSource,
+          ...(persona ? { persona } : {}),
           scrollToLoad: rendered.scrollToLoad,
           ...finishFields({
             mhtml: rendered.imageSourcePinning,
@@ -723,6 +847,11 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       // aborts only before the ingest, so nothing was stored. Once the deadline or a refused hop
       // has ended the render, `cancel` refuses the job and the render keeps that error.
       if (err instanceof RecaptureCancelled || signal.aborted) return endCancelled()
+      // The session may still hold consent filters, so a later Capture on it could record a
+      // Consent Suppression state the session did not have. This job fails as its render did.
+      if (err instanceof PersonaSessionUnusable && run.persona) {
+        unusableSessions.add(run.persona.id)
+      }
       if (err instanceof RefusedAddressError) {
         emitEvent({
           type: 'skipped',
@@ -786,7 +915,9 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
 
   // Up to `concurrency` jobs at once, each slot claiming its next row as its last job ends. A slot
   // claims only a job whose site has none running, read from this process's runs rather than the
-  // rows, which a restore can replace while a render goes on. A job does not start beside another
+  // rows, which a restore can replace while a render goes on. Nor does it claim a job whose Persona
+  // has a job running or a render not yet settled, because the two would share one session's
+  // consent blocking and request listeners, or one a delete is clearing. A job does not start beside another
   // while free memory is under the floor; the slot looks again after `MEMORY_GATE_RETRY_MS`, and
   // when a running job ends. Any throw between a claim and the write of the job's end stops that
   // slot, as does one while a slot settles and reports rows before it looks for work: a database
@@ -803,7 +934,13 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
     }
     while (runs.size < concurrency) {
       const busy = new Set([...runs.values()].map(({ job }) => jobSite(job.url)))
-      const runnable = (url: string): boolean => !busy.has(jobSite(url))
+      const busyPersonas = new Set([
+        ...[...runs.values()].flatMap(({ job }) => job.personaId ?? []),
+        ...openRenders.keys(),
+        ...stopping.keys()
+      ])
+      const runnable = (url: string, personaId: string | null): boolean =>
+        !busy.has(jobSite(url)) && (personaId === null || !busyPersonas.has(personaId))
       const attempt = { captureId: randomUUID(), timestamp: new Date().toISOString() }
       let claimed: BackgroundJobView | undefined
       try {
@@ -845,6 +982,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       job: jobOf(claimed),
       claimed,
       captureId: attempt.captureId,
+      personaDeleted: false,
       controller: new AbortController(),
       ended: false,
       ingesting: false,
@@ -896,10 +1034,11 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         workers.delete(worker)
       })
     workers.add(worker)
+    run.worker = worker
   }
 
   const service: RecaptureService = {
-    enqueue(requests) {
+    enqueue(requests, { personaId } = {}) {
       const batchId = randomUUID()
       // The operator gate (X47), first as at admission: a job that cannot be signed is refused
       // before its render contacts the site. Ingest checks again for a name cleared meanwhile.
@@ -912,10 +1051,27 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
           rejected: requests.map(({ url }) => ({ url, reason }))
         }
       }
+      // The Persona, beside the operator gate: a call that names one that is deleted, or that
+      // was never there, queues nothing, so no job is left to end at its start. The label of a
+      // deleted Persona's row is still readable.
+      if (personaId !== undefined && !personaRepo.getPersona(personaId)) {
+        const reason = personaDeletedAtEnqueue(personaRepo.getPersonaLabel(personaId))
+        return {
+          batchId,
+          accepted: 0,
+          jobIds: [],
+          rejected: requests.map(({ url }) => ({ url, reason }))
+        }
+      }
       const rejected: Array<{ url: string; reason: string }> = []
       const accepted: RecaptureJob[] = []
       for (const request of requests) {
-        const job = { ...request, jobId: randomUUID(), batchId }
+        const job: RecaptureJob = {
+          ...request,
+          jobId: randomUUID(),
+          batchId,
+          ...(personaId !== undefined ? { personaId } : {})
+        }
         // The address first, then admission's answer for it (#400): the Case must exist and
         // not be archived, and the exclusion list blocks every capture route, manual included.
         // This is the recapture route's first enforcement point, and `enqueue` is its only
@@ -933,15 +1089,18 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       }
       const queuedAt = new Date().toISOString()
       backgroundJobRepo.insertQueuedJobs(
-        accepted.map(({ jobId, batchId, caseId, url, supersedesCaptureId, linkedFrom }) => ({
-          id: jobId,
-          batchId,
-          caseId,
-          url,
-          supersedesCaptureId,
-          linkedFrom,
-          queuedAt
-        }))
+        accepted.map(
+          ({ jobId, batchId, caseId, url, supersedesCaptureId, linkedFrom, personaId }) => ({
+            id: jobId,
+            batchId,
+            caseId,
+            url,
+            supersedesCaptureId,
+            linkedFrom,
+            personaId,
+            queuedAt
+          })
+        )
       )
       // Every `queued` event goes out before `drain` starts the first job and emits its `received`.
       for (const job of accepted) {
@@ -967,7 +1126,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
     // The checks the payload alone can answer, so the menu reports them at once. The source's
     // entry and bytes are checked when the job runs, before the render: a source deleted or
     // altered during the render is still named, with the hash its signed entry records.
-    enqueueLink({ urls, caseId, supersedesCaptureId, linkedFrom }) {
+    enqueueLink({ urls, caseId, supersedesCaptureId, linkedFrom, personaId }) {
       const { captureId, linkHref } = linkedFrom ?? {}
       const refuse = (reason: string): EnqueueResult => ({
         batchId: randomUUID(),
@@ -979,6 +1138,7 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
         return refuse('Invalid link source')
       }
       if (supersedesCaptureId !== undefined) return refuse('A link capture supersedes nothing')
+      if (personaId !== undefined) return refuse(LINK_PERSONA_ERROR)
       if (urls.length !== 1 || urls[0] !== linkHref) {
         return refuse('Capture link takes exactly the link address')
       }
@@ -1087,6 +1247,28 @@ export function createRecaptureService(deps: RecaptureDeps): RecaptureService {
       for (const view of retried) emitJob(view)
       if (retried.length > 0) drain()
       return { retried: retried.length }
+    },
+    async withPersonaStopped(personaId, clear) {
+      stopping.set(personaId, (stopping.get(personaId) ?? 0) + 1)
+      try {
+        const using = [...runs.values()].filter(({ job }) => job.personaId === personaId)
+        for (const run of using) {
+          if (run.controller.signal.aborted || run.ingesting || run.ended) continue
+          run.personaDeleted = true
+          run.controller.abort()
+        }
+        await Promise.all([
+          ...using.map(({ worker }) => worker),
+          ...(openRenders.get(personaId) ?? [])
+        ])
+        return await clear()
+      } finally {
+        const left = (stopping.get(personaId) ?? 1) - 1
+        if (left > 0) stopping.set(personaId, left)
+        else stopping.delete(personaId)
+        // The Persona's queued jobs start now, and end as its row then reads.
+        drain()
+      }
     },
     async idle() {
       while (workers.size > 0) await Promise.all(workers)

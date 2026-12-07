@@ -8,6 +8,10 @@ import {
   popOutBackgroundColor,
   popOutTitleBarOverlay,
   popOutWindowOptions,
+  recoveryTitleBarOverlay,
+  recoveryWindowOptions,
+  RECOVERY_SIZE,
+  RECOVERY_TITLE_BAR_HEIGHT,
   titleBarOptions,
   titleBarOverlay,
   windowBackgroundColor
@@ -125,5 +129,50 @@ describe('the Capture Session pop-out', () => {
   it('fills behind the page with the surface colour per theme', () => {
     expect(popOutBackgroundColor('dark')).toBe(tokens(dark).get('--color-surface'))
     expect(popOutBackgroundColor('light')).toBe(tokens(light).get('--color-surface'))
+  })
+})
+
+describe('the startup recovery window', () => {
+  const css = readFileSync(join(process.cwd(), 'src/renderer/styles/globals.css'), 'utf-8')
+  const [light, dark] = css.split('html.dark {')
+  const token = (block: string, name: string): string | undefined =>
+    new RegExp(`--color-${name}:\\s*(#[0-9a-fA-F]{6})`).exec(block)?.[1]
+
+  it('is a 480-pixel window of fixed size that opens hidden', () => {
+    expect(recoveryWindowOptions('light', 'linux')).toMatchObject({
+      width: 480,
+      height: RECOVERY_SIZE.height,
+      useContentSize: true,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      show: false,
+      title: 'Birdbrain · Database recovery'
+    })
+  })
+
+  it('fills with the elevated surface of the theme it is given', () => {
+    expect(recoveryWindowOptions('light', 'linux').backgroundColor).toBe(token(light, 'elevated'))
+    expect(recoveryWindowOptions('dark', 'linux').backgroundColor).toBe(token(dark, 'elevated'))
+  })
+
+  it.each(['linux', 'win32'] as const)('paints the window controls into its bar on %s', (p) => {
+    const options = recoveryWindowOptions('dark', p)
+    expect(options.titleBarStyle).toBe('hidden')
+    expect(options.autoHideMenuBar).toBe(true)
+    expect(options.titleBarOverlay).toEqual({
+      color: token(dark, 'surface'),
+      symbolColor: token(dark, 'text-muted'),
+      height: RECOVERY_TITLE_BAR_HEIGHT
+    })
+    expect(recoveryTitleBarOverlay('light', p)?.color).toBe(token(light, 'surface'))
+  })
+
+  it('insets the traffic lights into its bar on macOS', () => {
+    const options = recoveryWindowOptions('dark', 'darwin')
+    expect(options.titleBarStyle).toBe('hiddenInset')
+    expect(options.trafficLightPosition).toEqual({ x: 12, y: 8 })
+    expect(options.titleBarOverlay).toBeUndefined()
+    expect(recoveryTitleBarOverlay('dark', 'darwin')).toBeNull()
   })
 })

@@ -272,6 +272,22 @@ function assertReadable(path: string, fromVersion: number): void {
 }
 
 /**
+ * Whether `fileName` is a listed snapshot that passes the check a restore runs
+ * before it writes anything. The startup recovery (#1739) asks first, so it
+ * can refuse an unreadable snapshot before it copies or replaces a file.
+ */
+export function isRestorableSnapshot(dbPath: string, fileName: string): boolean {
+  const snapshot = resolveSnapshot(dbPath, fileName)
+  if (!snapshot) return false
+  try {
+    assertReadable(snapshot.path, snapshot.fromVersion)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Whether `dbPath` still holds something SQLite will open as an existing
  * database with a schema in it.
  *
@@ -443,8 +459,17 @@ function assertNoSidecar(path: string): void {
  *
  * The caller owns the connection lifecycle: the database MUST already be
  * closed, and must be re-opened afterwards.
+ *
+ * `beforeReplace` runs once, after the snapshot is staged and before the first
+ * live file is removed or replaced. A caller that has to look at the database
+ * again does it there and stops the restore by throwing: the staged copy is
+ * cleared and the error is rethrown. Without it nothing is asked.
  */
-export function restoreSnapshotFile(dbPath: string, fileName: string): void {
+export function restoreSnapshotFile(
+  dbPath: string,
+  fileName: string,
+  beforeReplace?: () => void
+): void {
   // The enumerated listing is the allowlist — `resolveSnapshot` only matches
   // files it found in the snapshot directory, so an arbitrary path from the
   // renderer never reaches `copyFileSync`.
@@ -507,6 +532,7 @@ export function restoreSnapshotFile(dbPath: string, fileName: string): void {
     // or at the rename leaves that file without whatever committed transactions
     // its WAL still held. Normally there are none, since the caller closes the
     // connection first and a clean close checkpoints and deletes both.
+    beforeReplace?.()
     for (const suffix of DB_SIDECAR_SUFFIXES) rmSync(`${dbPath}${suffix}`, { force: true })
     renameSync(partial, dbPath)
   } catch (err) {

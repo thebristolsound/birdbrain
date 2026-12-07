@@ -5,10 +5,10 @@
 **Date:** 2026-08-16
 
 **Retired 2026-12-06:** the maintainer asked, in a T3 Code session on 2026-12-06, for the
-workflow to be removed as defunct. Its ten scheduled runs, from 2026-08-17 to 2026-09-21, all
-failed, and the maintainer then disabled it by hand. The workflow, its scripts,
-`docs/agents/doc-curator.md` and `scripts/doc-budget.mjs` are deleted; the paths below are kept
-as the record of what was built.
+workflow to be removed as defunct. Its ten runs from 2026-08-17 to 2026-09-21, five scheduled
+and five started by hand, all failed, and the maintainer then disabled it by hand. The workflow,
+its scripts, `docs/agents/doc-curator.md` and `scripts/doc-budget.mjs` are deleted; the paths
+below are kept as the record of what was built.
 
 ## Context
 

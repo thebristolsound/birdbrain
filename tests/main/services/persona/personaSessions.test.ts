@@ -68,6 +68,7 @@ import {
   clearPersona,
   cookieUrl,
   describePersona,
+  openRenderSession,
   getPersonaStorageState,
   importCookies,
   partitionForPersona,
@@ -464,6 +465,14 @@ describe('opening a persona partition', () => {
       async () => {
         const p = createPersona({ label: 'count' })
         await describePersona(p.id)
+        return p.id
+      }
+    ],
+    [
+      'the render',
+      async () => {
+        const p = createPersona({ label: 'render' })
+        openRenderSession(p.id)
         return p.id
       }
     ]

@@ -19,8 +19,9 @@ function unescapeQuotes(content: Uint8Array, doubled: number): Uint8Array {
   return out
 }
 
-// Reads the row that starts at byte `start`, on physical line `startLine`. It is a strict
-// reader of the CSV standard (RFC 4180) that also takes a bare line feed as a row ending.
+// Reads the row that starts at byte `start`, on physical line `startLine`. It splits on the
+// commas, quotes and row endings of the CSV standard (RFC 4180), also takes a bare line
+// feed as a row ending, and keeps every other byte of a cell, control bytes included.
 // It works on bytes, since each delimiter is one ASCII byte that UTF-8 uses for nothing
 // else, and the caller decodes the cells. A line feed advances the line count wherever it
 // sits, so a quoted field that spans lines moves the next row's line. `columns` is the

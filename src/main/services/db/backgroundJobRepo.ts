@@ -19,6 +19,8 @@ export interface NewBackgroundJob {
   url: string
   supersedesCaptureId?: string
   linkedFrom?: { captureId: string; linkHref: string }
+  // The Persona the job renders under. The row stores the id and never the label.
+  personaId?: string
   queuedAt: string
 }
 
@@ -43,6 +45,7 @@ interface JobRow {
   supersedes_capture_id: string | null
   linked_from_capture_id: string | null
   link_href: string | null
+  persona_id: string | null
   state: BackgroundJobState
   phase: BackgroundJobPhase | null
   attempts: number
@@ -91,7 +94,8 @@ function toView(row: JobRow): BackgroundJobView {
     ...(row.warning !== null && { warning: row.warning }),
     ...(row.supersedes_capture_id !== null && { supersedesCaptureId: row.supersedes_capture_id }),
     ...(linkedCaptureId !== null &&
-      linkHref !== null && { linkedFrom: { captureId: linkedCaptureId, linkHref } })
+      linkHref !== null && { linkedFrom: { captureId: linkedCaptureId, linkHref } }),
+    ...(row.persona_id !== null && { personaId: row.persona_id })
   }
 }
 
@@ -107,36 +111,43 @@ export function insertQueuedJobs(jobs: NewBackgroundJob[]): void {
   const insert = db.prepare(
     `INSERT INTO background_jobs
        (id, batch_id, case_id, url, supersedes_capture_id, linked_from_capture_id, link_href,
-        state, queued_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
+        persona_id, state, queued_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
   )
   db.transaction(() => {
-    for (const { id, batchId, caseId, url, supersedesCaptureId, linkedFrom, queuedAt } of jobs) {
+    for (const job of jobs) {
       insert.run(
-        id,
-        batchId,
-        caseId,
-        url,
-        supersedesCaptureId ?? null,
-        linkedFrom?.captureId ?? null,
-        linkedFrom?.linkHref ?? null,
-        queuedAt
+        job.id,
+        job.batchId,
+        job.caseId,
+        job.url,
+        job.supersedesCaptureId ?? null,
+        job.linkedFrom?.captureId ?? null,
+        job.linkedFrom?.linkHref ?? null,
+        job.personaId ?? null,
+        job.queuedAt
       )
     }
   })()
 }
 
-// The id of the first `queued` row in claim order whose address `runnable` accepts.
-function firstRunnable(runnable: (url: string) => boolean): string | undefined {
+// Whether a `queued` row may start now, from its address and the Persona it was queued with,
+// null for none.
+export type Runnable = (url: string, personaId: string | null) => boolean
+
+// The id of the first `queued` row in claim order that `runnable` accepts.
+function firstRunnable(runnable: Runnable): string | undefined {
   const rows = getDb()
-    .prepare(`SELECT id, url FROM background_jobs WHERE state = 'queued' ${CLAIM_ORDER}`)
-    .iterate() as IterableIterator<{ id: string; url: string }>
+    .prepare(
+      `SELECT id, url, persona_id FROM background_jobs WHERE state = 'queued' ${CLAIM_ORDER}`
+    )
+    .iterate() as IterableIterator<{ id: string; url: string; persona_id: string | null }>
   // Leaving the loop early ends the read, so another statement can run after it.
-  for (const { id, url } of rows) if (runnable(url)) return id
+  for (const { id, url, persona_id: personaId } of rows) if (runnable(url, personaId)) return id
   return undefined
 }
 
-export function hasRunnableQueued(runnable: (url: string) => boolean): boolean {
+export function hasRunnableQueued(runnable: Runnable): boolean {
   return firstRunnable(runnable) !== undefined
 }
 
@@ -145,7 +156,7 @@ export function hasRunnableQueued(runnable: (url: string) => boolean): boolean {
 // so two callers cannot claim the same row. `held` rows are never claimed.
 export function claimNextQueued(
   attempt: { startedAt: string; captureId: string },
-  runnable: (url: string) => boolean = () => true
+  runnable: Runnable = () => true
 ): BackgroundJobView | undefined {
   const db = getDb()
   return db.transaction(() => {
@@ -394,8 +405,8 @@ export function recoverJobsAtStartup(params: {
   const restoreRunning = db.prepare(
     `INSERT INTO background_jobs
        (id, batch_id, case_id, url, supersedes_capture_id, linked_from_capture_id, link_href,
-        state, phase, attempts, queued_at, started_at, capture_id)
-     SELECT ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?
+        persona_id, state, phase, attempts, queued_at, started_at, capture_id)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?
       WHERE EXISTS (SELECT 1 FROM cases WHERE id = ?)
      ON CONFLICT (id) DO UPDATE
         SET state = 'running', phase = excluded.phase, attempts = excluded.attempts,
@@ -414,6 +425,7 @@ export function recoverJobsAtStartup(params: {
         job.supersedesCaptureId ?? null,
         job.linkedFrom?.captureId ?? null,
         job.linkedFrom?.linkHref ?? null,
+        job.personaId ?? null,
         job.phase ?? null,
         job.attempts,
         job.queuedAt,

@@ -42,11 +42,10 @@ export const MAX_SCREENSHOT_BITMAP_BYTES = 100 * 1024 * 1024
 // deduplicate a session (that is dedupeWindowSeconds below).
 export const MANUAL_DEDUPE_WINDOW_MS = 5_000
 
-// Default session dedupe window (seconds) — how long the same URL is skipped
+// Default session dedupe window (seconds) — how long the same URL was skipped
 // on the auto-capture paths. Settings seeds from it and the capture server
-// sends the configured value on /api/status; nothing applies it today, because
-// the extension's only consumer is inside the HOTFIX-disabled auto-capture
-// block (extension/src/background.ts).
+// sends the configured value on /api/status; nothing applies it, because the
+// extension's auto-capture code, its only consumer, is removed (#2377).
 export const DEFAULT_DEDUPE_WINDOW_SECONDS = 60
 
 // Upper bound on ids in one batch capture operation (#394). The snapshot query

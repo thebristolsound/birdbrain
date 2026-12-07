@@ -210,17 +210,10 @@ function matchesDefaultIgnore(url: string): boolean {
   return DEFAULT_IGNORE.some((pattern) => pattern.test(url))
 }
 
-// Deduplication: url -> timestamp of last capture
-const dedupeMap = new Map<string, number>()
-// HOTFIX: auto-capture temporarily disabled — dedupe window only used by auto paths
-// let dedupeWindowMs = 60_000
 const CONTEXT_MENU_PARENT_ID = 'birdbrain-parent'
 const CONTEXT_MENU_FULL_PAGE_ID = 'birdbrain-capture-full-page'
 const CONTEXT_MENU_SCROLLING_ID = 'birdbrain-capture-scrolling'
 const SELECTOR_CONTEXT_MENU_ID = 'birdbrain-create-selector'
-
-// Selector capture dedupe: caseId:url -> timestamp
-const selectorDedupeMap = new Map<string, number>()
 
 // One capture per tab (#963), shared by manual captures and selection Tags and
 // Quotes, whatever case each targets. A second capture that overlaps refuses
@@ -411,8 +404,6 @@ let captureCount = 0
 
 // Selector state
 let activeSelectors: ActiveSelectorsResult = []
-// HOTFIX: auto-capture temporarily disabled
-// let autoCaptureMode: string = 'notify'
 let availableCases: Array<{ id: string; name: string }> = []
 let activeCaseId: string | null = null
 let userIgnoredPatterns: string[] = []
@@ -448,8 +439,6 @@ async function checkStatus(): Promise<void> {
     connected = status.running
     sessionActive = status.sessionActive
     captureCount = status.captureCount
-    // HOTFIX: auto-capture temporarily disabled
-    // autoCaptureMode = status.autoCaptureMode || 'notify'
     availableCases = status.cases || []
     activeCaseId = status.activeCase?.id || null
     // The effective list for the active case (#400): global plus that case's
@@ -459,7 +448,6 @@ async function checkStatus(): Promise<void> {
     userIgnoredPatterns = status.effectiveIgnoredUrlPatterns || status.ignoredUrlPatterns || []
     ignoreRulesLoaded = true
     captureScreenshotsEnabled = status.captureScreenshots !== false
-    // dedupeWindowMs = (status.dedupeWindowSeconds ?? 60) * 1000
 
     if (connected && !wasConnected) {
       updateIcon('connected')
@@ -751,73 +739,6 @@ function pageStatusForTab(tabId: number, url: string | undefined): PopupPageStat
     rulesLoaded: ignoreRulesLoaded
   }
 }
-
-// HOTFIX: auto-capture temporarily disabled — shouldCapture/captureTab (session auto-capture)
-// and shouldSelectorCapture/handleSelectorCapture (selector auto-capture) are commented out.
-// Manual capture (popup camera button + context menu) is unaffected.
-/*
-function shouldCapture(url: string): boolean {
-  if (!sessionActive || !connected) return false
-  if (DEFAULT_IGNORE.some((pattern) => pattern.test(url))) return false
-  if (isIgnoredByUser(url)) return false
-
-  // Dedupe check
-  const lastCapture = dedupeMap.get(url)
-  if (lastCapture && Date.now() - lastCapture < dedupeWindowMs) return false
-
-  return true
-}
-
-function shouldSelectorCapture(caseId: string, url: string): boolean {
-  const key = `${caseId}:${url}`
-  const last = selectorDedupeMap.get(key)
-  if (last && Date.now() - last < dedupeWindowMs) return false
-  return true
-}
-
-async function captureTab(tabId: number, url: string): Promise<void> {
-  try {
-    const [mhtmlBlob, tab, textContent, screenshot] = await Promise.all([
-      captureMhtml(tabId),
-      chrome.tabs.get(tabId),
-      getPlainTextFromTab(tabId),
-      captureScreenshotsEnabled ? captureScreenshot(tabId) : Promise.resolve(undefined)
-    ])
-
-    await sendMhtmlCapture({
-      source: 'auto',
-      url,
-      title: tab.title || url,
-      timestamp: new Date().toISOString(),
-      textContent,
-      screenshot,
-      mhtml: mhtmlBlob,
-      browserVersion: getBrowserVersion(),
-      userAgent: getUserAgentString(),
-      extensionVersion: getExtensionVersion(),
-      ...getResponseFactsForCapture(tabId, url)
-    })
-
-    dedupeMap.set(url, Date.now())
-    captureCount++
-    chrome.action.setBadgeText({ text: String(captureCount) })
-  } catch (err) {
-    console.error('[Birdbrain] Auto-capture failed:', err)
-    let message = 'Capture failed'
-    if (err && typeof err === 'object' && 'status' in err) {
-      const apiErr = err as { status: number; detail: string }
-      if (apiErr.status === 400) message = 'Capture rejected: ' + apiErr.detail
-      else if (apiErr.status === 403) message = 'URL is blacklisted'
-      else if (apiErr.status === 500) message = 'Server error - check Birdbrain app'
-    } else if (err instanceof TypeError) {
-      message = "Can't reach Birdbrain - is it running?"
-    }
-    chrome.tabs
-      .sendMessage(tabId, { type: 'UPDATE_CAPTURE_TOAST', status: 'error', message })
-      .catch(() => {})
-  }
-}
-*/
 
 async function manualCaptureTab(
   tabId: number,
@@ -1301,38 +1222,6 @@ async function attachSelection(
   }
 }
 
-/*
-async function handleSelectorCapture(tabId: number, url: string, caseId: string): Promise<void> {
-  if (!shouldSelectorCapture(caseId, url)) return
-  try {
-    const [mhtmlBlob, tab, textContent, screenshot] = await Promise.all([
-      captureMhtml(tabId),
-      chrome.tabs.get(tabId),
-      getPlainTextFromTab(tabId),
-      captureScreenshotsEnabled ? captureFullPageScreenshot(tabId) : Promise.resolve(undefined)
-    ])
-    await sendMhtmlCapture({
-      source: 'selector',
-      caseId,
-      url,
-      title: tab.title || url,
-      timestamp: new Date().toISOString(),
-      textContent,
-      screenshot,
-      mhtml: mhtmlBlob,
-      browserVersion: getBrowserVersion(),
-      userAgent: getUserAgentString(),
-      extensionVersion: getExtensionVersion(),
-      ...getResponseFactsForCapture(tabId, url),
-      matchedSelectors: []
-    })
-    selectorDedupeMap.set(caseId + ':' + url, Date.now())
-  } catch (err) {
-    console.error('Selector capture failed:', err)
-  }
-}
-*/
-
 async function checkSelectorsOnTab(tabId: number, url: string): Promise<void> {
   if (activeSelectors.length === 0) return
   // Capture-UI suppression (#379, #386): never inject highlights while a
@@ -1366,23 +1255,6 @@ async function checkSelectorsOnTab(tabId: number, url: string): Promise<void> {
     // Update badge to show match count
     chrome.action.setBadgeText({ text: String(hits.length) })
     chrome.action.setBadgeBackgroundColor({ color: '#3b82f6' })
-
-    // HOTFIX: auto-capture temporarily disabled — selector matches only update the badge
-    /*
-    // Group matches by case
-    const caseMatches = new Map<string, typeof matches>()
-    for (const m of matches) {
-      if (!caseMatches.has(m.caseId)) caseMatches.set(m.caseId, [])
-      caseMatches.get(m.caseId)!.push(m)
-    }
-
-    if (autoCaptureMode === 'auto') {
-      // Auto-capture for each matching case
-      for (const [caseId] of caseMatches) {
-        handleSelectorCapture(tabId, url, caseId)
-      }
-    }
-    */
   } catch {
     // Content script may not be ready
   }
@@ -1391,15 +1263,7 @@ async function checkSelectorsOnTab(tabId: number, url: string): Promise<void> {
 // Listen for page load completions
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete' && tab.url) {
-    // HOTFIX: auto-capture temporarily disabled
-    /*
-    // Existing session capture
-    if (shouldCapture(tab.url)) {
-      captureTab(tabId, tab.url)
-    }
-    */
-
-    // Selector matching (independent of session capture)
+    // Selector matching only: a page load never captures
     if (sessionActive && activeSelectors.length > 0) {
       checkSelectorsOnTab(tabId, tab.url)
     }
@@ -1651,8 +1515,6 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== chrome.runtime.id) return false
 
   if (message.type === 'SESSION_STOPPED') {
-    dedupeMap.clear()
-    selectorDedupeMap.clear()
     captureCount = 0
     activeSelectors = []
 

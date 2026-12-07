@@ -1,0 +1,69 @@
+name: Roadmap status
+
+# Keeps one issue, labelled `roadmap-status`, holding the computed state of the
+# roadmap: what waits on the maintainer, what is in flight, what comes next in each
+# lane, and where the tracker disagrees with itself (ADR-0066). The numbers come from
+# scripts/roadmap/, which reads issues, sub-issues and pull requests.
+#
+# It is a view. The run rewrites that one issue and changes nothing else: no label,
+# no dispatch list, no order. It goes red only when the roadmap cannot be read or the
+# issue cannot be written.
+#
+# No model is called and no stored credential is read: every step uses this
+# workflow's own token. Nothing is installed, because the tool imports only Node's
+# own modules. A scheduled run and an issue event use the default branch. A manual
+# run uses the branch it is started on, and writes only on main. It checks out no
+# pull request.
+#
+# GitHub sends no event when a sub-issue is added or reordered or a dependency
+# changes, and pull request events are left out so that no run starts from a pull
+# request. The half-hourly schedule picks those changes up. An edit this workflow
+# makes with its own token starts no run, so the rewrite cannot loop.
+#
+# To pause it, disable the workflow (`gh workflow disable roadmap-status.yml`).
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  issues:
+    types: [opened, closed, reopened, labeled, unlabeled, status_changed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the issue writes instead of making them'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+# One run at a time. GitHub keeps only the newest waiting run of a group, so a burst
+# of label changes becomes one rewrite after the run in progress.
+concurrency:
+  group: roadmap-status
+  cancel-in-progress: false
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # A scheduled run and an issue event write. A manual run writes only from
+          # main with dry_run unticked. The tool writes only when this is exactly
+          # `false`.
+          DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) || github.ref != 'refs/heads/main' }}
+        run: node scripts/roadmap/cli.mjs --markdown --publish

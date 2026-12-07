@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest'
+// @ts-expect-error - build script with no type declarations; the tsconfigs exclude scripts/
+import { readSnapshot } from '../../scripts/roadmap/lib/read.mjs'
+import { fakeGh, pullsPage, rawIssue } from './gh'
+
+const REPO = 'acme/widgets'
+const OPEN = `repos/${REPO}/issues?state=open&per_page=100`
+const subs = (number: number) => `repos/${REPO}/issues/${number}/sub_issues?per_page=100`
+
+const ROOT = rawIssue(1, { labels: [{ name: 'roadmap:root' }], subs: 2 })
+
+describe('readSnapshot', () => {
+  it('reads open issues, the tree in GitHub order and the open pull requests', () => {
+    const gh = fakeGh({
+      [OPEN]: [
+        [ROOT, rawIssue(10, { subs: 2, parent: 1 }), rawIssue(12, { parent: 10, blockedBy: 1 })],
+        [rawIssue(70, { status: null }), { ...rawIssue(99), pull_request: {} }]
+      ],
+      [subs(1)]: [[rawIssue(10, { subs: 2, parent: 1 }), rawIssue(20, { parent: 1 })]],
+      [subs(10)]: [
+        [rawIssue(12, { parent: 10, blockedBy: 1 }), rawIssue(11, { parent: 10, state: 'closed' })]
+      ],
+      graphql: [pullsPage([{ number: 90, closes: [12], labels: ['next: merge'], draft: true }])]
+    })
+    const snapshot = readSnapshot({ gh, repo: REPO })
+
+    expect(snapshot.root.number).toBe(1)
+    expect(snapshot.issues.map((entry: { number: number }) => entry.number)).toEqual([
+      1, 10, 12, 70
+    ])
+    expect(Object.keys(snapshot.children)).toEqual(['1', '10'])
+    expect(snapshot.children[10].map((entry: { number: number }) => entry.number)).toEqual([12, 11])
+    expect(snapshot.children[10][0]).toMatchObject({
+      number: 12,
+      state: 'open',
+      status: 'Backlog',
+      parent: 10,
+      blockedBy: 1,
+      subTotal: 0,
+      url: 'https://github.com/acme/widgets/issues/12'
+    })
+    expect(snapshot.children[10][1]).toMatchObject({ state: 'closed', stateReason: 'completed' })
+    expect(snapshot.issues[3].status).toBeNull()
+    expect(snapshot.pulls).toEqual([
+      {
+        number: 90,
+        title: 'Pull 90',
+        url: 'https://github.com/acme/widgets/pull/90',
+        draft: true,
+        updatedAt: '2026-12-05T12:00:00Z',
+        labels: ['next: merge'],
+        closes: [12]
+      }
+    ])
+  })
+
+  it('asks for the sub-issues of a parent only when it has some', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT]],
+      [subs(1)]: [[rawIssue(10, { parent: 1 }), rawIssue(20, { parent: 1, subs: 1 })]],
+      [subs(20)]: [[rawIssue(21, { parent: 20 })]],
+      graphql: [pullsPage([])]
+    })
+    readSnapshot({ gh, repo: REPO })
+    expect(gh.calls.filter((endpoint) => endpoint.includes('sub_issues'))).toEqual([
+      subs(1),
+      subs(20)
+    ])
+  })
+
+  it('follows every page of open pull requests', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT]],
+      [subs(1)]: [[rawIssue(10, { parent: 1 })]],
+      graphql: [pullsPage([{ number: 90 }], 'CURSOR'), pullsPage([{ number: 91 }])]
+    })
+    const snapshot = readSnapshot({ gh, repo: REPO })
+    expect(snapshot.pulls.map((entry: { number: number }) => entry.number)).toEqual([90, 91])
+    expect(gh.graphqlArgs[1]).toContain('after=CURSOR')
+  })
+
+  it('fails when no open issue carries the root label', () => {
+    const gh = fakeGh({ [OPEN]: [[rawIssue(10)]] })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'no open issue carries the roadmap:root label'
+    )
+  })
+
+  it('fails when two open issues carry the root label', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT, rawIssue(2, { labels: [{ name: 'roadmap:root' }], subs: 1 })]]
+    })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'more than one open issue carries the roadmap:root label: #1, #2'
+    )
+  })
+
+  it('fails when the roadmap issue has no sub-issues', () => {
+    const gh = fakeGh({ [OPEN]: [[rawIssue(1, { labels: [{ name: 'roadmap:root' }] })]] })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow('the roadmap issue #1 has no sub-issues')
+  })
+
+  it('fails when the issue list is not a list of pages', () => {
+    expect(() => readSnapshot({ gh: fakeGh({ [OPEN]: [] }), repo: REPO })).toThrow(
+      'GitHub returned no issue list'
+    )
+    expect(() => readSnapshot({ gh: fakeGh({ [OPEN]: { message: 'x' } }), repo: REPO })).toThrow(
+      'GitHub returned no issue list'
+    )
+  })
+
+  it('fails when a sub-issue list cannot be read, instead of showing the lane as empty', () => {
+    const gh = fakeGh({ [OPEN]: [[ROOT]], [subs(1)]: {} })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'GitHub returned no sub-issue list for #1'
+    )
+  })
+
+  it('fails when the pull request list is missing', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT]],
+      [subs(1)]: [[rawIssue(10, { parent: 1 })]],
+      graphql: [{ data: { repository: null } }]
+    })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow('GitHub returned no pull request list')
+  })
+
+  it('stops at a tree deeper than GitHub allows', () => {
+    const fixtures: Record<string, unknown> = { [OPEN]: [[ROOT]], graphql: [pullsPage([])] }
+    for (let number = 1; number <= 9; number++) {
+      fixtures[subs(number)] = [[rawIssue(number + 1, { parent: number, subs: 1 })]]
+    }
+    expect(() => readSnapshot({ gh: fakeGh(fixtures), repo: REPO })).toThrow(
+      'the roadmap is deeper than 8 levels'
+    )
+  })
+})

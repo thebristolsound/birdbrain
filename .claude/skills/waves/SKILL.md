@@ -52,8 +52,9 @@ maintainer has answered.
 
 ## 4. Run one wave
 
-File a sub-issue of the tracking issue for each ticket in this wave that has no issue of its
-own, carrying the implementer's intake bar: acceptance criteria, a named verification path and
+File a sub-issue for each ticket in this wave that has no issue of its own, under the issue it
+slices, or under the tracking issue when it slices none (a slice filed under the roadmap issue
+shows as drift, ADR-0066), carrying the implementer's intake bar: acceptance criteria, a named verification path and
 starting files. Later waves get theirs when they start, because a merged wave reshapes them.
 Then run the wave with the harness's Workflow tool, after loading its `workflow-authoring`
 skill; in a harness without that tool, spawn the same agents with the Agent tool:

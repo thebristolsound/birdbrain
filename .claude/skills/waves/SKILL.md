@@ -27,18 +27,22 @@ and each wave session to run Workflows.
 
 ## 1. Find the plan
 
-Read the tracking issue the maintainer named. A planner whose issue body already holds a wave
+Read the tracking issue the maintainer named. A row is merged when GitHub says its pull
+request is, whatever the row says: read each one's state and write `merged` into the row. A
+planner whose issue body already holds a wave
 table takes the first wave whose rows are not all merged, dropped or `failed`; when the
 maintainer named a later wave, it says which wave it took and why. When the next action line
-links a wave session for that wave, or says its prompt was handed to the maintainer, the
+holds a running mark for that wave (step 4 says what one is), the
 planner asks the maintainer whether that session is still running. On yes its turn ends. On
-no it removes that mark from the line and carries on as if none were there.
+no it removes the running mark, leaves the rest of the line, and carries on.
 
-A wave session takes the wave its prompt names, and first writes its own link into the next
-action line when the line does not hold it. It stops and reports to the maintainer with
+A wave session takes the wave its prompt names. It stops and reports to the maintainer with
 `AskUserQuestion`, running nothing, when an earlier wave has a row that is not merged, dropped
 or `failed`, or when a ticket in its wave has no issue that meets the implementer's intake
-bar; a ticket that builds on a `failed` or unmerged one stays out of its run.
+bar; a ticket that builds on a `failed` or unmerged one stays out of its run. Past that
+check, and unless the next action line says its wave was handed over, it makes sure the line
+holds the running mark for its own wave, adding one beside any other wave's and replacing
+only a mark for its own wave.
 
 A session can die between opening a
 pull request and recording it, so first search for a pull request, open or merged, that names
@@ -46,10 +50,11 @@ each of that wave's tickets on line 1, and write any you find into its row. A ro
 **reviewed** when it records every review step 4 gives its pull request and no must-fix
 finding still waits for its one fix push. Each reviewer's round must be recorded at the
 current head. The `sol-loop` round is recorded once, at the head it read or as not run, and a
-fix push does not reopen it. When every row is merged, dropped, `failed` or reviewed, the
-wave goes to step 5: a wave session runs it, and so does a planner when the next action line
-does not say the wave was handed over. When it does say so, the planner tells the maintainer
-which pull requests wait on their merge and its turn ends. Otherwise go to step 4, which runs
+fix push does not reopen it. When every row is merged, dropped or `failed`, the wave is
+finished: a planner goes to step 6, and a wave session says so and ends. When the rest are reviewed and the next action line
+says the wave was handed over, the session tells the maintainer which pull requests wait on
+their merge and its turn ends. When the rest are reviewed and the line does not say so, the
+session runs step 5. Otherwise go to step 4, which runs
 only what each remaining row lacks: the implementer for a row with no pull request, each
 review the row does not record at head, the fix push for a must-fix finding. When they gave a
 goal with no issue, file one labelled `plan` and use it; the label grants no dispatch authority (ADR-0065). Done
@@ -98,10 +103,12 @@ runs it" with the Agent tool, and step 5, itself.
 
 For any other wave, start the wave session with the harness's tool for a new top-level session, asking it
 for a worktree cut from `origin/main`. The prompt is one line: the word `ultracode`, then
-"run wave N of #issue with the waves skill". Write the session's link into the plan's next
-action line. In a harness that cannot start a session, print the prompt for the maintainer to
-paste, and write "prompt handed to the maintainer" there in place of the link. Done when the
-next action line holds one of the two; the planner's turn ends there.
+"run wave N of #issue with the waves skill". Then write the wave's **running mark** into the
+plan's next action line, in place of any hand-over note for that wave: "wave N running:" and
+the session's link. In a harness that cannot start a session, print the prompt for the
+maintainer to paste, and the mark reads "wave N running: prompt handed to the maintainer". A
+pasted session with no link of its own leaves that mark as it is. Done when the next action
+line holds the mark; the planner's turn ends there.
 
 ### The wave session runs it
 
@@ -117,7 +124,8 @@ in a harness without that tool, spawn the same agents with the Agent tool:
    that changes a blocking-tier file gets two, run independently and each told to refute the
    change, and one `sol-loop` round, so a second model family reads it; a session without that
    skill says in the hand-over that the round did not run. Write each review into the row as
-   it returns: who read it, the head, the verdict. The pull request's verdict at head is
+   it returns: who read it, the head, the verdict; a `sol-loop` round that could not run is
+   written as not run. The pull request's verdict at head is
    `request changes` when a reviewer says so, or when the session confirmed a `sol-loop`
    blocker in the code; a blocker it could not confirm goes to the hand-over as an open
    finding.
@@ -142,8 +150,8 @@ The session that ran the wave hands it over. Update the tracking issue: each row
 names the wave that starts after these merge. Then ask the maintainer with `AskUserQuestion`:
 each pull request link, its head sha, its verdict, each finding left open, and which pull
 requests to merge. Merging stays with the maintainer. Done when they have answered, the
-issue body matches the answer, and the next action line says the wave was handed over and
-when. A wave session then ends: its last message names its worktree
+issue body matches the answer, and the next action line holds, in place of the wave's
+running mark, a note that wave N was handed over and when. A wave session then ends: its last message names its worktree
 as ready for the `teardown` skill, which cannot close the tree it runs in, and the next wave
 is a planner's to start.
 

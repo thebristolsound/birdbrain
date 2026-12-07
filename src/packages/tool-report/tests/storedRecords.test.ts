@@ -320,7 +320,9 @@ describe('the stored byte ceiling', () => {
     return bytes
   }
 
-  it('decodes a saved list of 202,926,592 bytes', () => {
+  // The pass before the parse visits every one of these bytes. Under coverage that takes
+  // seconds, and about twice as long on the hosted runner, so this test has its own timeout.
+  it('decodes a saved list of 202,926,592 bytes', { timeout: 45_000 }, () => {
     expect(decodeRecords(storedOfSize(202_926_592))).toEqual({
       ok: true,
       adapter: MAIGRET,

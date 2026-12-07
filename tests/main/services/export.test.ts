@@ -5596,6 +5596,23 @@ describe('resolveDeletedCaptures', () => {
     ).toEqual(['m.example', 'z.example'])
   })
 
+  // Inserted first and counted most, the no-site group still sorts last.
+  it('puts the sites with no host last, whatever their count or order', () => {
+    expect(
+      resolveDeletedCaptures([
+        capture('x', 'not an address'),
+        capture('y', undefined),
+        capture('z', 'https://z.example/'),
+        deletion('x'),
+        deletion('y'),
+        deletion('z')
+      ]).sites
+    ).toEqual([
+      { site: 'z.example', count: 1 },
+      { site: null, count: 2 }
+    ])
+  })
+
   it('finds nothing in a chain with no deletion entry', () => {
     expect(resolveDeletedCaptures([capture('a', 'https://a.example/')])).toEqual({
       count: 0,

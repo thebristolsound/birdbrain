@@ -497,7 +497,12 @@ function dockPopOut(): void {
 // unless a restore failed, which can leave it changed with the original in the kept copy
 // (tests/main/services/dbStartupRecovery.test.ts).
 // It follows the operating system's theme: this runs before startup reads the saved theme.
-function recoverUnreadableDatabase(dbPath: string): Promise<BrowserWindow> {
+// `afterEndedRestore`: the window opened for the marker of a restore that ended a recovery
+// on an earlier launch, and also resolves when the operator chooses the file as it is.
+function recoverUnreadableDatabase(
+  dbPath: string,
+  afterEndedRestore: boolean
+): Promise<BrowserWindow> {
   return new Promise((resolve) => {
     const osTheme = (): 'dark' | 'light' => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
     const win = new BrowserWindow({
@@ -516,7 +521,9 @@ function recoverUnreadableDatabase(dbPath: string): Promise<BrowserWindow> {
     revealWhenReady(win)
 
     let restored = false
-    const start = (logCode: 'db.startup_restored' | 'db.startup_readable'): void => {
+    const start = (
+      logCode: 'db.startup_restored' | 'db.startup_readable' | 'db.startup_started_as_is'
+    ): void => {
       restored = true
       logger.info('db', logCode)
       // registerIpcHandlers registers these channels again, as refusals.
@@ -524,14 +531,20 @@ function recoverUnreadableDatabase(dbPath: string): Promise<BrowserWindow> {
       resolve(win)
     }
     const handlers = dbRecoveryHandlers(dbPath, {
-      recovery: createUnreadableDatabaseRecovery(dbPath, (step, err) => {
-        const { errorCode, error } = startupRecoveryFailure(step, err)
-        logger.warn('db', 'db.startup_recovery_failed', { errorCode: code(errorCode) }, error)
-      }),
+      recovery: createUnreadableDatabaseRecovery(
+        dbPath,
+        (step, err) => {
+          const { errorCode, error } = startupRecoveryFailure(step, err)
+          logger.warn('db', 'db.startup_recovery_failed', { errorCode: code(errorCode) }, error)
+        },
+        afterEndedRestore
+      ),
+      afterEndedRestore,
       openPath: (path) => shell.openPath(path),
       homeDir: app.getPath('home'),
       onRestored: () => start('db.startup_restored'),
       onReadable: () => start('db.startup_readable'),
+      onStartedAsIs: () => start('db.startup_started_as_is'),
       quit: () => app.quit()
     })
     registerHandlers(handlers)
@@ -751,9 +764,14 @@ if (!gotSingleInstanceLock) {
       // would migrate an empty schema into it (#1739). A missing file is a first launch.
       const dbPath = join(userDataPath, 'birdbrain.db')
       let recoveryWindow: BrowserWindow | null = null
-      if (startupDatabaseState(dbPath) === 'unreadable') {
+      const startupState = startupDatabaseState(dbPath)
+      if (startupState === 'unreadable') {
         logger.warn('db', 'db.startup_unreadable')
-        recoveryWindow = await recoverUnreadableDatabase(dbPath)
+        recoveryWindow = await recoverUnreadableDatabase(dbPath, false)
+      } else if (startupState === 'restore_ended') {
+        // A restore that ended a recovery can leave a file that passes the check.
+        logger.warn('db', 'db.startup_restore_ended_earlier')
+        recoveryWindow = await recoverUnreadableDatabase(dbPath, true)
       }
 
       // Awaited: initDatabase takes the pre-migration snapshot (#413) before it

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type {
   DbRecoveryKeepResult,
   DbRecoveryRestoreResult,
+  DbRecoveryStartResult,
   DbRecoveryState,
   DbSnapshot
 } from '@shared/ipc'
@@ -58,6 +59,7 @@ function deferred<T>() {
 async function mount(snapshots: DbSnapshot[], state: Partial<DbRecoveryState> = {}) {
   const keep = deferred<DbRecoveryKeepResult>()
   const restore = deferred<DbRecoveryRestoreResult>()
+  const start = deferred<DbRecoveryStartResult>()
   const dbRecovery = {
     state: vi.fn(async (): Promise<DbRecoveryState> => ({
       databasePath: '~/Library/Application Support/Birdbrain/birdbrain.db',
@@ -67,6 +69,7 @@ async function mount(snapshots: DbSnapshot[], state: Partial<DbRecoveryState> = 
     })),
     keepUnreadable: vi.fn<(fileName: string) => Promise<DbRecoveryKeepResult>>(() => keep.promise),
     restore: vi.fn<(fileName: string) => Promise<DbRecoveryRestoreResult>>(() => restore.promise),
+    startAsIs: vi.fn<() => Promise<DbRecoveryStartResult>>(() => start.promise),
     openCopiesFolder: vi.fn(async () => {}),
     openDataFolder: vi.fn(async () => {}),
     quit: vi.fn(async () => {})
@@ -76,7 +79,7 @@ async function mount(snapshots: DbSnapshot[], state: Partial<DbRecoveryState> = 
   await screen.findByTestId('db-recovery')
   const settle = <T,>(call: { resolve: (value: T) => void }, value: T) =>
     act(async () => call.resolve(value))
-  return { dbRecovery, keep, restore, settle }
+  return { dbRecovery, keep, restore, start, settle }
 }
 
 const click = (name: string): void => {
@@ -528,6 +531,243 @@ describe('the startup recovery window', () => {
     })
   })
 
+  // The launch after a restore that ended a recovery: the marker opens the window whatever
+  // the file is, and only here may the operator start on the file as it is.
+  describe('after a restore that failed on an earlier start', () => {
+    const KEPT = '~/Library/Application Support/Birdbrain/db-snapshots/unreadable-database-1.db'
+    const LEAD = 'A restore failed on an earlier start and may have changed the database file.'
+    const reads = { keptCopyPath: KEPT, keptCopyFound: true, database: 'reads' } as const
+    const buttons = (): Array<string | null> =>
+      screen.getAllByRole('button').map(({ textContent }) => textContent)
+
+    it('names the kept copy and offers a restore, a start on the file as it is, and quit', async () => {
+      const { dbRecovery } = await mount([NEWEST, MIDDLE], { earlierFailure: reads })
+
+      expect(screen.getByRole('heading', { name: 'An earlier restore failed' })).toBeTruthy()
+      expect(
+        screen.getByText(
+          `${LEAD} Birdbrain can read the file now. Restore a copy, start on the file as it is, or quit.`
+        )
+      ).toBeTruthy()
+      expect(screen.getByText('Copy of the file as it was')).toBeTruthy()
+      expect(screen.getByText(KEPT)).toBeTruthy()
+      expect(screen.queryByText(/did not find/)).toBeNull()
+      expect(radios().map(({ checked }) => checked)).toEqual([true, false])
+      expect(buttons()).toEqual([
+        'Open the data folder',
+        'Open the copies folder',
+        'Quit',
+        'Start on the file as it is',
+        'Restore'
+      ])
+      expect(document.body.textContent).not.toContain('Nothing has been changed')
+      click('Quit')
+      expect(dbRecovery.quit).toHaveBeenCalledOnce()
+      expect(dbRecovery.startAsIs).not.toHaveBeenCalled()
+    })
+
+    it('asks before it starts on the file as it is, and goes back without starting', async () => {
+      const { dbRecovery } = await mount([NEWEST], { earlierFailure: reads })
+      click('Start on the file as it is')
+
+      expect(screen.getByRole('heading', { name: 'Start on the file as it is?' })).toBeTruthy()
+      expect(
+        screen.getByText(
+          'Birdbrain opens the database file as it is now and replaces nothing. The earlier ' +
+            'restore may have changed the file, so it may not hold what it held before.'
+        )
+      ).toBeTruthy()
+      expect(
+        screen.getByText(
+          'Birdbrain will not show this window for that restore again. The copy of the file as ' +
+            'it was stays in the copies folder.'
+        )
+      ).toBeTruthy()
+      expect(buttons()).toEqual(['Back', 'Start'])
+      click('Back')
+
+      expect(screen.getByRole('heading', { name: 'An earlier restore failed' })).toBeTruthy()
+      expect(dbRecovery.startAsIs).not.toHaveBeenCalled()
+    })
+
+    it('starts on the file as it is once confirmed, and says nothing was replaced', async () => {
+      const { dbRecovery, start, settle } = await mount([NEWEST], { earlierFailure: reads })
+      click('Start on the file as it is')
+      click('Start')
+      await settle(start, { status: 'started' })
+
+      expect(dbRecovery.startAsIs).toHaveBeenCalledOnce()
+      expect(screen.getByRole('status').textContent).toBe(
+        'Nothing was replaced. Starting Birdbrain on the file as it is...'
+      )
+      expect(dbRecovery.keepUnreadable).not.toHaveBeenCalled()
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+    })
+
+    it('stops offering the start when the file cannot be read by then', async () => {
+      const { start, settle } = await mount([NEWEST], { earlierFailure: reads })
+      click('Start on the file as it is')
+      click('Start')
+      await settle(start, { status: 'unreadable' })
+
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Birdbrain cannot read the file now, so it did not start. Nothing was replaced.'
+      )
+      expect(buttons()).toEqual([
+        'Open the data folder',
+        'Open the copies folder',
+        'Quit',
+        'Restore'
+      ])
+      expect(
+        screen.getByText(
+          `${LEAD} Birdbrain cannot read the file. Restore a copy to start Birdbrain, or quit.`
+        )
+      ).toBeTruthy()
+    })
+
+    it('reports a start that throws, and still offers it', async () => {
+      const { start } = await mount([NEWEST], { earlierFailure: reads })
+      click('Start on the file as it is')
+      click('Start')
+      await act(async () => start.reject(new Error('no handler')))
+
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Birdbrain did not start. Nothing was replaced.'
+      )
+      expect(screen.getByRole('button', { name: 'Start on the file as it is' })).toBeTruthy()
+    })
+
+    it('shows the no-retry screen when the start says the recovery has ended', async () => {
+      const { start, settle } = await mount([NEWEST], { earlierFailure: reads })
+      click('Start on the file as it is')
+      click('Start')
+      await settle(start, { status: 'ended', keptCopyPath: KEPT })
+
+      expect(
+        screen.getByRole('heading', { name: 'Birdbrain could not restore its database' })
+      ).toBeTruthy()
+      expect(buttons()).toEqual(['Open the data folder', 'Open the copies folder', 'Quit'])
+    })
+
+    it('says the file as it is now is copied first when a copy is restored', async () => {
+      const { dbRecovery, keep, restore, settle } = await mount([NEWEST], { earlierFailure: reads })
+      click('Restore')
+
+      expect(
+        screen.getByText(
+          /^Birdbrain first copies the database file as it is now to the copies folder and keeps it\./
+        )
+      ).toBeTruthy()
+      click('Restore')
+      expect(screen.getByRole('status').textContent).toBe(
+        'Copying the database file as it is now to the copies folder'
+      )
+      await settle(keep, { status: 'kept' })
+      expect(screen.getByRole('status').textContent).toContain(
+        'Copied the database file as it is now to the copies folder'
+      )
+      await settle(restore, { status: 'restore_failed' })
+
+      expect(dbRecovery.keepUnreadable).toHaveBeenCalledWith(NEWEST.fileName)
+      expect(screen.getByRole('alert').textContent).toBe(
+        'The restore failed. A copy of the file as it was before it is kept in the copies ' +
+          'folder. Choose another copy, or quit.'
+      )
+      expect(screen.getByRole('heading', { name: 'An earlier restore failed' })).toBeTruthy()
+    })
+
+    it('names the file as it is now when it cannot be copied', async () => {
+      const { keep, settle } = await mount([NEWEST], { earlierFailure: reads })
+      confirmRestore()
+      await settle(keep, { status: 'copy_failed', cause: 'disk-full' })
+
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Nothing was replaced. Birdbrain could not copy the database file as it is now to the ' +
+          'copies folder: the disk is full.'
+      )
+    })
+
+    it('offers the restore and no start when the file cannot be read', async () => {
+      await mount([NEWEST, MIDDLE], {
+        earlierFailure: { ...reads, database: 'unreadable' }
+      })
+
+      expect(
+        screen.getByText(
+          `${LEAD} Birdbrain cannot read the file. Restore a copy to start Birdbrain, or quit.`
+        )
+      ).toBeTruthy()
+      expect(buttons()).toEqual([
+        'Open the data folder',
+        'Open the copies folder',
+        'Quit',
+        'Restore'
+      ])
+    })
+
+    it('offers only to quit when the file is not there', async () => {
+      await mount([NEWEST, MIDDLE], {
+        copiesFolderExists: false,
+        earlierFailure: { ...reads, database: 'missing' }
+      })
+
+      expect(
+        screen.getByText(
+          `${LEAD} The file is not there now, and Birdbrain will not create a new one in its ` +
+            'place. Quit to leave everything as it is.'
+        )
+      ).toBeTruthy()
+      expect(screen.getByText(KEPT)).toBeTruthy()
+      expect(screen.queryAllByRole('radio')).toEqual([])
+      expect(buttons()).toEqual(['Open the data folder', 'Quit'])
+    })
+
+    it('offers the start and quit when there is no copy to restore', async () => {
+      await mount([], { earlierFailure: reads })
+
+      expect(
+        screen.getByText(
+          `${LEAD} Birdbrain can read the file now. There is no saved copy to restore. Start ` +
+            'on the file as it is, or quit.'
+        )
+      ).toBeTruthy()
+      expect(buttons()).toEqual([
+        'Open the data folder',
+        'Open the copies folder',
+        'Quit',
+        'Start on the file as it is'
+      ])
+    })
+
+    it('offers only to quit when the file cannot be read and there is no copy', async () => {
+      await mount([], { earlierFailure: { ...reads, database: 'unreadable' } })
+
+      expect(
+        screen.getByText(
+          `${LEAD} Birdbrain cannot read the file, and there is no saved copy to restore. ` +
+            'Quit to leave the file as it is.'
+        )
+      ).toBeTruthy()
+      expect(buttons()).toEqual(['Open the data folder', 'Open the copies folder', 'Quit'])
+    })
+
+    it('says the kept copy was not found, with its path when the marker gives one', async () => {
+      await mount([NEWEST], { earlierFailure: { ...reads, keptCopyFound: false } })
+      expect(screen.getByText(KEPT)).toBeTruthy()
+      expect(screen.getByText('Birdbrain did not find this copy.')).toBeTruthy()
+      cleanup()
+
+      await mount([NEWEST], {
+        earlierFailure: { keptCopyPath: null, keptCopyFound: false, database: 'reads' }
+      })
+      expect(screen.queryByText(KEPT)).toBeNull()
+      expect(screen.getByText('Birdbrain did not find the copy it kept.')).toBeTruthy()
+      // The choice is still the operator's.
+      expect(screen.getByRole('button', { name: 'Start on the file as it is' })).toBeTruthy()
+    })
+  })
+
   it('never says that a file which passes the check is undamaged', async () => {
     const { keep, restore, settle } = await mount([NEWEST, MIDDLE])
     const seen: string[] = [document.body.textContent ?? '']
@@ -548,6 +788,17 @@ describe('the startup recovery window', () => {
     confirmRestore()
     await last.settle(last.keep, { status: 'ended', keptCopyPath: '~/db-snapshots/copy.db' })
     seen.push(document.body.textContent ?? '')
+    cleanup()
+    const earlier = await mount([NEWEST], {
+      earlierFailure: { keptCopyPath: '~/copy.db', keptCopyFound: true, database: 'reads' }
+    })
+    seen.push(document.body.textContent ?? '')
+    click('Start on the file as it is')
+    seen.push(document.body.textContent ?? '')
+    click('Start')
+    await earlier.settle(earlier.start, { status: 'started' })
+    seen.push(document.body.textContent ?? '')
+    expect(seen).toHaveLength(9)
 
     for (const text of seen) {
       expect(text).not.toMatch(/undamaged|intact|healthy|verified|safe|valid|repaired|is fine/i)

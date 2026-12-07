@@ -58,12 +58,19 @@ vi.mock('node:fs', async (importOriginal) => {
 })
 
 import { closeDatabase, initDatabase } from '@main/services/db/core'
-import { isRestorableSnapshot, listSnapshots, snapshotDirFor } from '@main/services/db/dbSnapshots'
+import {
+  isIntactDatabase,
+  isRestorableSnapshot,
+  listSnapshots,
+  snapshotDirFor
+} from '@main/services/db/dbSnapshots'
 import {
   UNREADABLE_COPY_PREFIX,
   UnreadableCopyError,
   createUnreadableDatabaseRecovery,
   keepUnreadableDatabase,
+  readRestoreEndedMarker,
+  restoreEndedMarkerPath,
   startupDatabaseState,
   startupRecoveryFailure
 } from '@main/services/db/dbStartupRecovery'
@@ -188,6 +195,32 @@ describe('startup recovery of an unreadable database', () => {
       writeDb(dbPath, 'live', 47)
 
       expect(startupDatabaseState(dbPath)).toBe('intact')
+    })
+  })
+
+  // The marker of a restore that ended a recovery asks for the window whatever is at the
+  // database path (#2390 review): that restore can leave a file that passes the check.
+  describe('startupDatabaseState with the marker of an ended restore', () => {
+    const mark = (): void => writeFileSync(restoreEndedMarkerPath(dbPath), 'any bytes')
+
+    it('asks for the window on a database that reads', () => {
+      writeDb(dbPath, 'reads', 47)
+      expect(startupDatabaseState(dbPath)).toBe('intact')
+      mark()
+
+      expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+    })
+
+    it('asks for the window on an unreadable file, and with no file at all', () => {
+      mark()
+      expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+      writeFileSync(dbPath, UNREADABLE)
+
+      expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+    })
+
+    it('is beside the database, outside the snapshot folder', () => {
+      expect(restoreEndedMarkerPath(dbPath)).toBe(join(dir, 'birdbrain.db.restore-ended'))
     })
   })
 
@@ -339,6 +372,15 @@ describe('startup recovery of an unreadable database', () => {
         errorCode: 'COPY_FAILED'
       })
       expect(sanitizeError(failures[0].error)).toMatchObject({ name: 'Error', code: 'ENOSPC' })
+    })
+
+    it('gives the log a marker that could not be written or removed by its step', () => {
+      const err = Object.assign(new Error('read-only'), { code: 'EROFS' })
+
+      expect(startupRecoveryFailure('marker', err)).toEqual({
+        errorCode: 'MARKER_FAILED',
+        error: err
+      })
     })
 
     it('gives the log a failed restore by its step, with its own error', () => {
@@ -713,6 +755,266 @@ describe('startup recovery of an unreadable database', () => {
       const [copy] = keptCopies()
       expect(ended).toEqual({ status: 'ended', keptCopyPath: join(snapshotDir, copy) })
       expect(readFileSync(join(snapshotDir, copy))).toEqual(UNREADABLE)
+    })
+
+    describe('the marker a recovery that ended leaves for the next launch', () => {
+      const markerPath = (): string => restoreEndedMarkerPath(dbPath)
+      const FIRST_COPY = 'unreadable-database-2026-12-06T10-00-00-000Z.db'
+      const FIRST_MARKER = `{"version":1,"keptCopy":"${FIRST_COPY}","endedAt":"2026-12-06T10:00:00.000Z"}\n`
+
+      // The file the fourth review reproduced with: unreadable with its write-ahead log, and
+      // readable once a restore that fails at the rename has removed the log.
+      const endAtTheRename = (): void => {
+        writeDbEmptiedByItsLog(dbPath, 'original')
+        vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
+        fsHooks.failOn = failRename
+        expect(createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toMatchObject({
+          status: 'ended'
+        })
+        fsHooks.failOn = null
+        vi.setSystemTime(new Date('2026-12-07T09:00:00.000Z'))
+      }
+      const nextLaunch = (errors: string[] = []) =>
+        createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step), true)
+
+      it('opens the window on the next launch when the failed restore left a file that reads', () => {
+        writeDbEmptiedByItsLog(dbPath, 'original')
+        expect(startupDatabaseState(dbPath)).toBe('unreadable')
+        const recovery = createUnreadableDatabaseRecovery(dbPath)
+        fsHooks.failOn = failRename
+
+        expect(recovery.restore(NEWER)).toMatchObject({ status: 'ended' })
+
+        fsHooks.failOn = null
+        expect(existsSync(`${dbPath}-wal`)).toBe(false)
+        expect(isIntactDatabase(dbPath)).toBe(true)
+        expect(markerOf(dbPath)).toBe('original')
+        expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+      })
+
+      it('writes the marker, naming the kept copy, before the result is returned', () => {
+        writeFileSync(dbPath, UNREADABLE)
+        vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
+        const seen: Array<string | null> = []
+        const recovery = createUnreadableDatabaseRecovery(dbPath, () =>
+          seen.push(existsSync(markerPath()) ? readFileSync(markerPath(), 'utf8') : null)
+        )
+        fsHooks.failOn = failRename
+
+        const ended = recovery.restore(NEWER)
+
+        // The log callback runs before the return, and the marker was there by then.
+        expect(seen).toEqual([FIRST_MARKER])
+        expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+        expect(readRestoreEndedMarker(dbPath)).toEqual({ keptCopy: join(snapshotDir, FIRST_COPY) })
+        expect(ended).toEqual({ status: 'ended', keptCopyPath: join(snapshotDir, FIRST_COPY) })
+        fsHooks.failOn = null
+        expect(recovery.keep(NEWER)).toEqual(ended)
+        expect(recovery.startAsIs()).toEqual(ended)
+        expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+      })
+
+      it('writes it when the restored file fails the startup check', () => {
+        writeFileSync(dbPath, UNREADABLE)
+        fsHooks.failOn = (op, target) => {
+          if (op === 'renameSync' && target === dbPath) writeFileSync(`${dbPath}-journal`, 'hot')
+          return null
+        }
+
+        expect(createUnreadableDatabaseRecovery(dbPath).restore(NEWER)).toMatchObject({
+          status: 'ended'
+        })
+
+        const [copy] = keptCopies()
+        expect(readRestoreEndedMarker(dbPath)).toEqual({ keptCopy: join(snapshotDir, copy) })
+      })
+
+      it('has ended, with the marker written, even when the log callback throws', () => {
+        writeFileSync(dbPath, UNREADABLE)
+        const recovery = createUnreadableDatabaseRecovery(dbPath, () => {
+          throw new Error('the log is gone')
+        })
+        fsHooks.failOn = failRename
+
+        expect(() => recovery.restore(NEWER)).toThrow('the log is gone')
+
+        fsHooks.failOn = null
+        expect(recovery.keep(NEWER)).toMatchObject({ status: 'ended' })
+        expect(recovery.restore(OLDER)).toMatchObject({ status: 'ended' })
+        expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+        expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+      })
+
+      it('still ends the recovery, and logs it, when the marker cannot be written', () => {
+        writeFileSync(dbPath, UNREADABLE)
+        // A folder at the marker's path: it cannot be opened for writing.
+        mkdirSync(markerPath())
+        const errors: string[] = []
+        const recovery = createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step))
+        fsHooks.failOn = failRename
+
+        expect(recovery.restore(NEWER)).toMatchObject({ status: 'ended' })
+
+        expect(errors).toEqual(['marker', 'restore'])
+        expect(recovery.keep(NEWER)).toMatchObject({ status: 'ended' })
+      })
+
+      it('writes none for a restore that stopped before the replace, or that restored', () => {
+        writeFileSync(dbPath, UNREADABLE)
+        const recovery = createUnreadableDatabaseRecovery(dbPath)
+        fsHooks.failOn = (op, target) =>
+          op === 'copyFileSync' && target.endsWith('.restore.partial') ? 'ENOSPC' : null
+        expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+        expect(existsSync(markerPath())).toBe(false)
+        fsHooks.failOn = null
+
+        expect(recovery.restore(NEWER)).toEqual({ status: 'restored' })
+
+        expect(existsSync(markerPath())).toBe(false)
+        expect(startupDatabaseState(dbPath)).toBe('intact')
+      })
+
+      it('does not start on a file that reads on the next launch: the copy step copies it', () => {
+        endAtTheRename()
+        const main = readFileSync(dbPath)
+        const recovery = nextLaunch()
+
+        expect(recovery.keep(OLDER)).toEqual({ status: 'kept' })
+
+        expect(readFileSync(dbPath)).toEqual(main)
+        expect(markerOf(dbPath)).toBe('original')
+        expect(
+          readFileSync(join(snapshotDir, 'unreadable-database-2026-12-07T09-00-00-000Z.db'))
+        ).toEqual(main)
+        expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+      })
+
+      it('restores over a file that reads on the next launch, and removes the marker', () => {
+        endAtTheRename()
+        const main = readFileSync(dbPath)
+        const errors: string[] = []
+
+        expect(nextLaunch(errors).restore(OLDER)).toEqual({ status: 'restored' })
+
+        expect(markerOf(dbPath)).toBe('older')
+        expect(
+          readFileSync(join(snapshotDir, 'unreadable-database-2026-12-07T09-00-00-000Z.db'))
+        ).toEqual(main)
+        expect(existsSync(markerPath())).toBe(false)
+        expect(startupDatabaseState(dbPath)).toBe('intact')
+        expect(errors).toEqual([])
+      })
+
+      it('starts on the file as it is when the operator chooses that, and removes the marker', () => {
+        endAtTheRename()
+        const before = everyFile().filter(([path]) => path !== markerPath())
+        const errors: string[] = []
+
+        expect(nextLaunch(errors).startAsIs()).toEqual({ status: 'started' })
+
+        expect(existsSync(markerPath())).toBe(false)
+        expect(everyFile()).toEqual(before)
+        expect(startupDatabaseState(dbPath)).toBe('intact')
+        expect(errors).toEqual([])
+      })
+
+      it('keeps the marker through everything short of a restore or that start', () => {
+        endAtTheRename()
+        const recovery = nextLaunch()
+        writeFileSync(join(snapshotDir, NEWER), 'not a database')
+        expect(recovery.restore(NEWER)).toEqual({ status: 'snapshot_refused' })
+        expect(recovery.keep(OLDER)).toEqual({ status: 'kept' })
+        fsHooks.failOn = (op, target) =>
+          op === 'copyFileSync' && target.endsWith('.restore.partial') ? 'ENOSPC' : null
+        expect(recovery.restore(OLDER)).toEqual({ status: 'restore_failed' })
+        fsHooks.failOn = null
+        // Nor does a launch that offers no such start remove it.
+        expect(createUnreadableDatabaseRecovery(dbPath).startAsIs()).toEqual({
+          status: 'not_offered'
+        })
+
+        expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+        expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+      })
+
+      it('keeps the marker when the copy it names is gone', () => {
+        endAtTheRename()
+        for (const name of keptCopies()) rmSync(join(snapshotDir, name))
+
+        expect(readRestoreEndedMarker(dbPath)).toEqual({ keptCopy: join(snapshotDir, FIRST_COPY) })
+        expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+        expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+      })
+
+      it('refuses the start, and keeps the marker, when the file cannot be read', () => {
+        endAtTheRename()
+        writeFileSync(dbPath, UNREADABLE)
+
+        expect(nextLaunch().startAsIs()).toEqual({ status: 'unreadable' })
+
+        expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+        expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      })
+
+      it('creates no database when the file is gone on the next launch', () => {
+        endAtTheRename()
+        rmSync(dbPath)
+        const recovery = nextLaunch()
+
+        expect(recovery.startAsIs()).toEqual({ status: 'unreadable' })
+        expect(recovery.restore(OLDER)).toEqual({ status: 'copy_failed', cause: 'unknown' })
+
+        expect(existsSync(dbPath)).toBe(false)
+        expect(startupDatabaseState(dbPath)).toBe('restore_ended')
+      })
+
+      it('keeps naming the first copy when a restore on the next launch ends it again', () => {
+        endAtTheRename()
+        const recovery = nextLaunch()
+        fsHooks.failOn = failRename
+
+        expect(recovery.restore(OLDER)).toEqual({
+          status: 'ended',
+          keptCopyPath: join(snapshotDir, 'unreadable-database-2026-12-07T09-00-00-000Z.db')
+        })
+
+        fsHooks.failOn = null
+        expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+        expect(recovery.startAsIs()).toMatchObject({ status: 'ended' })
+        expect(existsSync(markerPath())).toBe(true)
+      })
+
+      it('writes a marker over one that names no copy', () => {
+        writeFileSync(dbPath, UNREADABLE)
+        writeFileSync(markerPath(), 'half a mark')
+        expect(readRestoreEndedMarker(dbPath)).toEqual({ keptCopy: null })
+        vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
+        fsHooks.failOn = failRename
+
+        nextLaunch().restore(NEWER)
+
+        expect(readFileSync(markerPath(), 'utf8')).toBe(FIRST_MARKER)
+      })
+
+      it('reads no marker where there is none, and no copy from a name outside the folder', () => {
+        expect(readRestoreEndedMarker(dbPath)).toBeNull()
+        writeFileSync(markerPath(), JSON.stringify({ keptCopy: '../birdbrain.db' }))
+
+        expect(readRestoreEndedMarker(dbPath)).toEqual({ keptCopy: null })
+      })
+
+      it('still restores, and logs it, when the marker cannot be removed', () => {
+        writeFileSync(dbPath, UNREADABLE)
+        // A folder with a file in it at the marker's path: removing it fails.
+        mkdirSync(markerPath())
+        writeFileSync(join(markerPath(), 'held'), '')
+        const errors: string[] = []
+
+        expect(nextLaunch(errors).restore(NEWER)).toEqual({ status: 'restored' })
+
+        expect(errors).toEqual(['marker'])
+        expect(markerOf(dbPath)).toBe('newer')
+      })
     })
 
     it('touches no Capture file', () => {

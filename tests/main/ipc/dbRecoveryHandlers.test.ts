@@ -5,7 +5,12 @@ import { join } from 'node:path'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 import { closedDbRecoveryHandlers, dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
-import type { DbRecoveryKeepResult, DbRecoveryRestoreResult } from '@shared/ipc'
+import type {
+  DbRecoveryKeepResult,
+  DbRecoveryRestoreResult,
+  DbRecoveryStartResult
+} from '@shared/ipc'
+import Database from 'better-sqlite3'
 
 // The recovery window's handlers, called directly with fake ports: no Electron
 // mock and no handler registration.
@@ -40,10 +45,13 @@ describe('dbRecoveryHandlers', () => {
   function setup(restoreResult: DbRecoveryRestoreResult = { status: 'restored' }) {
     const recovery = {
       keep: vi.fn((): DbRecoveryKeepResult => ({ status: 'kept' })),
-      restore: vi.fn(() => restoreResult)
+      restore: vi.fn(() => restoreResult),
+      startAsIs: vi.fn((): DbRecoveryStartResult => ({ status: 'started' }))
     }
     const ports = {
       recovery,
+      afterEndedRestore: false,
+      onStartedAsIs: vi.fn(),
       openPath: vi.fn(async () => ''),
       homeDir: home,
       onRestored: vi.fn(),
@@ -150,6 +158,90 @@ describe('dbRecoveryHandlers', () => {
     expect(ports.onReadable).not.toHaveBeenCalled()
   })
 
+  describe('on the launch after a restore that ended a recovery', () => {
+    const COPY = 'unreadable-database-2026-12-06T10-00-00-000Z.db'
+    const writeMarker = (body: string): void => writeFileSync(`${dbPath}.restore-ended`, body)
+    const earlier = (): unknown => {
+      const ports = { ...setup().ports, afterEndedRestore: true }
+      const state = dbRecoveryHandlers(dbPath, ports)['dbRecovery:state'](caller)
+      return (state as { earlierFailure?: unknown }).earlierFailure
+    }
+    const writeDatabase = (): void => {
+      rmSync(dbPath)
+      const db = new Database(dbPath)
+      db.exec('CREATE TABLE marker (name TEXT)')
+      db.close()
+    }
+
+    it('names the kept copy the marker gives, found, and a file that reads', () => {
+      mkdirSync(join(home, 'data', 'db-snapshots'))
+      writeFileSync(join(home, 'data', 'db-snapshots', COPY), 'kept')
+      writeMarker(JSON.stringify({ version: 1, keptCopy: COPY }))
+      writeDatabase()
+
+      expect(earlier()).toEqual({
+        keptCopyPath: join('~', 'data', 'db-snapshots', COPY),
+        keptCopyFound: true,
+        database: 'reads'
+      })
+    })
+
+    it('says the kept copy was not found when it is gone, and that the file is unreadable', () => {
+      writeMarker(JSON.stringify({ version: 1, keptCopy: COPY }))
+
+      expect(earlier()).toEqual({
+        keptCopyPath: join('~', 'data', 'db-snapshots', COPY),
+        keptCopyFound: false,
+        database: 'unreadable'
+      })
+    })
+
+    it.each([
+      ['is not JSON', 'half a mark'],
+      ['names a file outside the copies folder', JSON.stringify({ keptCopy: '../birdbrain.db' })],
+      ['names no copy', JSON.stringify({ version: 1 })]
+    ])('names no copy when the marker %s, and says the file is missing', (_what, body) => {
+      writeMarker(body)
+      rmSync(dbPath)
+
+      expect(earlier()).toEqual({ keptCopyPath: null, keptCopyFound: false, database: 'missing' })
+    })
+
+    it('lets startup go on when the operator starts on the file as it is', () => {
+      const { handlers, ports } = setup()
+
+      expect(handlers['dbRecovery:startAsIs'](caller)).toEqual({ status: 'started' })
+      expect(ports.onStartedAsIs).toHaveBeenCalledOnce()
+      expect(ports.onRestored).not.toHaveBeenCalled()
+      expect(ports.onReadable).not.toHaveBeenCalled()
+    })
+
+    it.each<DbRecoveryStartResult>([{ status: 'unreadable' }, { status: 'not_offered' }])(
+      'holds startup back when the start answers $status',
+      (result) => {
+        const { handlers, recovery, ports } = setup()
+        recovery.startAsIs.mockReturnValue(result)
+
+        expect(handlers['dbRecovery:startAsIs'](caller)).toEqual(result)
+        expect(ports.onStartedAsIs).not.toHaveBeenCalled()
+      }
+    )
+
+    it('holds startup back, and shortens the path, when the start finds the recovery ended', () => {
+      const { handlers, recovery, ports } = setup()
+      recovery.startAsIs.mockReturnValue({
+        status: 'ended',
+        keptCopyPath: join(home, 'data', 'db-snapshots', COPY)
+      })
+
+      expect(handlers['dbRecovery:startAsIs'](caller)).toEqual({
+        status: 'ended',
+        keptCopyPath: `~/data/db-snapshots/${COPY}`
+      })
+      expect(ports.onStartedAsIs).not.toHaveBeenCalled()
+    })
+  })
+
   it('opens the copies folder and the data folder', async () => {
     const { handlers, ports } = setup()
 
@@ -184,6 +276,7 @@ describe('closedDbRecoveryHandlers', () => {
       () => handlers['dbRecovery:state'](caller),
       () => handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT),
       () => handlers['dbRecovery:restore'](caller, SNAPSHOT),
+      () => handlers['dbRecovery:startAsIs'](caller),
       () => handlers['dbRecovery:openCopiesFolder'](caller),
       () => handlers['dbRecovery:openDataFolder'](caller),
       () => handlers['dbRecovery:quit'](caller)

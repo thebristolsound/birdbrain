@@ -7,10 +7,12 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
-  rmSync
+  rmSync,
+  writeSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   isIntactDatabase,
   isRestorableSnapshot,
@@ -20,7 +22,8 @@ import {
 import type {
   DbRecoveryCopyFailure,
   DbRecoveryKeepResult,
-  DbRecoveryRestoreResult
+  DbRecoveryRestoreResult,
+  DbRecoveryStartResult
 } from '@shared/ipc'
 
 // Startup recovery (#1739). A database file that is present and fails
@@ -28,13 +31,16 @@ import type {
 // zero-length file as a new database, and migrating that builds an empty
 // schema where the operator's Cases were.
 
-export type StartupDatabaseState = 'missing' | 'intact' | 'unreadable'
+export type StartupDatabaseState = 'missing' | 'intact' | 'unreadable' | 'restore_ended'
 
 /**
  * What startup found at `dbPath`. `missing` is a first launch and creates a
- * database; `unreadable` is a file that is there and is not one.
+ * database; `unreadable` is a file that is there and is not one. `restore_ended`
+ * is the marker of a restore that ended a recovery on an earlier launch: it comes
+ * first, because that restore can leave a file that passes the check, or no file.
  */
 export function startupDatabaseState(dbPath: string): StartupDatabaseState {
+  if (existsSync(restoreEndedMarkerPath(dbPath))) return 'restore_ended'
   if (!existsSync(dbPath)) return 'missing'
   return isIntactDatabase(dbPath) ? 'intact' : 'unreadable'
 }
@@ -82,6 +88,45 @@ function compareWithLive(copy: string, dbPath: string): 'same' | 'different' | '
     return same ? 'same' : 'different'
   } catch {
     return 'unreadable'
+  }
+}
+
+/** The marker a recovery that ended leaves beside the database, in the data folder. */
+export function restoreEndedMarkerPath(dbPath: string): string {
+  return `${dbPath}.restore-ended`
+}
+
+const KEPT_COPY_NAME = /^unreadable-database-[0-9TZ-]+\.db$/
+
+/**
+ * The marker at `dbPath`: null when there is none. `keptCopy` is the path of the copy it
+ * names, or null when the marker cannot be read or names anything but a kept copy.
+ */
+export function readRestoreEndedMarker(dbPath: string): { keptCopy: string | null } | null {
+  const path = restoreEndedMarkerPath(dbPath)
+  if (!existsSync(path)) return null
+  try {
+    const { keptCopy } = JSON.parse(readFileSync(path, 'utf8')) as { keptCopy?: unknown }
+    if (typeof keptCopy === 'string' && KEPT_COPY_NAME.test(keptCopy)) {
+      return { keptCopy: join(snapshotDirFor(dbPath), keptCopy) }
+    }
+  } catch {
+    // A marker that cannot be read still asks for the window.
+  }
+  return { keptCopy: null }
+}
+
+// A marker that already names a copy stays: that copy is of the file before the first
+// restore that ended, and a later one is of what that restore left.
+function writeRestoreEndedMarker(dbPath: string, copy: string, now: Date = new Date()): void {
+  if (readRestoreEndedMarker(dbPath)?.keptCopy) return
+  const body = { version: 1, keptCopy: basename(copy), endedAt: now.toISOString() }
+  const fd = openSync(restoreEndedMarkerPath(dbPath), 'w')
+  try {
+    writeSync(fd, `${JSON.stringify(body)}\n`)
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
   }
 }
 
@@ -152,17 +197,25 @@ export function keepUnreadableDatabase(
   return target
 }
 
+// `marker`: the marker of a recovery that ended could not be written or removed.
+export type RecoveryStep = 'copy' | 'restore' | 'marker'
+
 /**
  * What the log entry for a failed step carries: a code naming the step, and the error
  * to record. A failed copy records the file-system error `UnreadableCopyError` wraps,
  * because the log keeps an error's own name and code and not its cause's.
  */
 export function startupRecoveryFailure(
-  step: 'copy' | 'restore',
+  step: RecoveryStep,
   err: unknown
-): { errorCode: 'COPY_FAILED' | 'RESTORE_FAILED'; error: unknown } {
+): { errorCode: 'COPY_FAILED' | 'RESTORE_FAILED' | 'MARKER_FAILED'; error: unknown } {
+  const errorCodes = {
+    copy: 'COPY_FAILED',
+    restore: 'RESTORE_FAILED',
+    marker: 'MARKER_FAILED'
+  } as const
   return {
-    errorCode: step === 'copy' ? 'COPY_FAILED' : 'RESTORE_FAILED',
+    errorCode: errorCodes[step],
     error: err instanceof UnreadableCopyError ? err.cause : err
   }
 }
@@ -177,6 +230,11 @@ export interface UnreadableDatabaseRecovery {
   keep(fileName: string): DbRecoveryKeepResult
   /** Runs `keep`, then restores the snapshot over the unreadable file. */
   restore(fileName: string): DbRecoveryRestoreResult
+  /**
+   * After a restore that ended a recovery on an earlier launch: removes the marker so that
+   * startup opens the file as it is. Replaces nothing.
+   */
+  startAsIs(): DbRecoveryStartResult
 }
 
 /**
@@ -188,14 +246,40 @@ export interface UnreadableDatabaseRecovery {
  * failure after it, or a restored file that fails the startup check, ends the
  * recovery: a live file may be changed, so every later call answers `ended` and
  * touches no file. A restore that stops before that point changed nothing and may
- * be tried again.
+ * be tried again. The recovery that ends leaves a marker, so that the next launch
+ * opens the window whatever the file is by then.
+ *
+ * `afterEndedRestore` is that next launch. The operator chooses there between a
+ * restore and the file as it is, so a file that reads is copied and restored over
+ * like any other, and `startAsIs` is offered.
  */
 export function createUnreadableDatabaseRecovery(
   dbPath: string,
-  onError: (step: 'copy' | 'restore', err: unknown) => void = () => {}
+  onError: (step: RecoveryStep, err: unknown) => void = () => {},
+  afterEndedRestore = false
 ): UnreadableDatabaseRecovery {
   let keptCopy: string | null = null
   let ended: RecoveryEnded | null = null
+
+  // Stored before anything that can throw runs, and the marker before the result is returned.
+  const end = (copy: string, err: unknown): RecoveryEnded => {
+    const result: RecoveryEnded = (ended = { status: 'ended', keptCopyPath: copy })
+    try {
+      writeRestoreEndedMarker(dbPath, copy)
+    } catch (markerErr) {
+      onError('marker', markerErr)
+    }
+    onError('restore', err)
+    return result
+  }
+
+  const removeMarker = (): void => {
+    try {
+      rmSync(restoreEndedMarkerPath(dbPath), { force: true })
+    } catch (err) {
+      onError('marker', err)
+    }
+  }
 
   // The copy's path, or the result that stops the call before anything is replaced.
   const copyStep = (
@@ -204,7 +288,7 @@ export function createUnreadableDatabaseRecovery(
     if (ended) return ended
     // The launch check can fail for a cause that passes, and an older copy must not replace
     // a database that reads.
-    if (isIntactDatabase(dbPath)) return { status: 'readable' }
+    if (!afterEndedRestore && isIntactDatabase(dbPath)) return { status: 'readable' }
     if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
     try {
       keptCopy = keepUnreadableDatabase(dbPath, keptCopy)
@@ -231,7 +315,7 @@ export function createUnreadableDatabaseRecovery(
       restoreSnapshotFile(dbPath, fileName, () => {
         // Compared first: the readability check can rewrite the index beside the file.
         const unchanged = compareWithLive(copy, dbPath) === 'same'
-        if (isIntactDatabase(dbPath)) {
+        if (!afterEndedRestore && isIntactDatabase(dbPath)) {
           readsAgain = true
           throw new Error('the database reads again')
         }
@@ -240,16 +324,24 @@ export function createUnreadableDatabaseRecovery(
       })
     } catch (err) {
       if (readsAgain) return { status: 'readable' }
+      if (replaceAllowed) return end(copy, err)
       onError('restore', err)
-      if (!replaceAllowed) return { status: 'restore_failed' }
-      return (ended = { status: 'ended', keptCopyPath: copy })
+      return { status: 'restore_failed' }
     }
     if (!isIntactDatabase(dbPath)) {
-      onError('restore', new Error('the restored file is not a readable database'))
-      return (ended = { status: 'ended', keptCopyPath: copy })
+      return end(copy, new Error('the restored file is not a readable database'))
     }
+    if (afterEndedRestore) removeMarker()
     return { status: 'restored' }
   }
 
-  return { keep, restore }
+  const startAsIs = (): DbRecoveryStartResult => {
+    if (ended) return ended
+    if (!afterEndedRestore) return { status: 'not_offered' }
+    if (!isIntactDatabase(dbPath)) return { status: 'unreadable' }
+    removeMarker()
+    return { status: 'started' }
+  }
+
+  return { keep, restore, startAsIs }
 }

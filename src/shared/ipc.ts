@@ -414,6 +414,7 @@ export const IPC_CHANNELS = {
   DB_RECOVERY_STATE: 'dbRecovery:state',
   DB_RECOVERY_KEEP_UNREADABLE: 'dbRecovery:keepUnreadable',
   DB_RECOVERY_RESTORE: 'dbRecovery:restore',
+  DB_RECOVERY_START_AS_IS: 'dbRecovery:startAsIs',
   DB_RECOVERY_OPEN_COPIES_FOLDER: 'dbRecovery:openCopiesFolder',
   DB_RECOVERY_OPEN_DATA_FOLDER: 'dbRecovery:openDataFolder',
   DB_RECOVERY_QUIT: 'dbRecovery:quit',
@@ -879,6 +880,15 @@ export interface DbRecoveryState {
   databasePath: string
   snapshots: DbSnapshot[]
   copiesFolderExists: boolean
+  // Set when a restore ended a recovery on an earlier launch, which is then why the
+  // window opened. `keptCopyPath` is the copy that restore kept, shortened for display,
+  // or null when the marker does not name one; `keptCopyFound` is whether it is there
+  // and can be opened. `database` is what the startup check makes of the file now.
+  earlierFailure?: {
+    keptCopyPath: string | null
+    keptCopyFound: boolean
+    database: 'reads' | 'unreadable' | 'missing'
+  }
 }
 
 export type DbRecoveryCopyFailure = 'disk-full' | 'no-permission' | 'unknown'
@@ -895,11 +905,14 @@ export type DbRecoveryKeepResult =
   // copy an earlier call made stays, as does the one a restore made before it
   // staged the snapshot and found this.
   | { status: 'readable' }
-  // A restore of this launch got as far as replacing files and did not leave a
-  // database that reads. The file may be changed, and every call after that
-  // restore answers this and touches no file. `keptCopyPath` is the copy that
-  // restore kept of the file as it was, shortened for display as
-  // `databasePath` is.
+  // A restore of this launch got as far as replacing files and failed there, or
+  // left a file that failed the startup check. The file may be changed, and may
+  // pass the check: a failed restore can remove the write-ahead log that made it
+  // unreadable. Every call after that restore answers this and touches no file.
+  // The marker that restore wrote beside the database makes the next launch open
+  // the recovery window whatever the file is; a marker that could not be written
+  // is logged. `keptCopyPath` is the copy that restore kept of the file as it
+  // was, shortened for display as `databasePath` is.
   | { status: 'ended'; keptCopyPath: string }
 
 // `restore_failed`: the unreadable file was copied first and that copy is kept.
@@ -908,6 +921,16 @@ export type DbRecoveryRestoreResult =
   | { status: 'restored' }
   | { status: 'restore_failed' }
   | Exclude<DbRecoveryKeepResult, { status: 'kept' }>
+
+// The answer to starting on the file as it is, which the window offers only after a
+// restore ended a recovery on an earlier launch (`not_offered` otherwise). `started`:
+// nothing was replaced and the app starts on the file. `unreadable`: the file fails
+// the startup check now, and nothing was changed.
+export type DbRecoveryStartResult =
+  | { status: 'started' }
+  | { status: 'not_offered' }
+  | { status: 'unreadable' }
+  | Extract<DbRecoveryKeepResult, { status: 'ended' }>
 
 export interface OrphanReport {
   dbOrphans: Array<{
@@ -1414,6 +1437,7 @@ export interface IpcInvokeContract {
   'dbRecovery:state': { args: []; result: DbRecoveryState }
   'dbRecovery:keepUnreadable': { args: [fileName: string]; result: DbRecoveryKeepResult }
   'dbRecovery:restore': { args: [fileName: string]; result: DbRecoveryRestoreResult }
+  'dbRecovery:startAsIs': { args: []; result: DbRecoveryStartResult }
   'dbRecovery:openCopiesFolder': { args: []; result: void }
   'dbRecovery:openDataFolder': { args: []; result: void }
   'dbRecovery:quit': { args: []; result: void }

@@ -14,7 +14,9 @@ import type {
 
 // The startup recovery window (#1739): what opens in place of the main window when the
 // database file is present and cannot be read. It knows nothing about Cases, offers the
-// stored copies only, and has no way to start with an empty database.
+// stored copies only, and has no way to start with an empty database. It also opens on the
+// launch after a restore that ended a recovery, where the file may read: only there does it
+// offer to start on the file as it is.
 
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
@@ -55,13 +57,23 @@ const COPY_FAILURE: Record<DbRecoveryCopyFailure, string> = {
   unknown: '.'
 }
 
-type Phase = 'choose' | 'confirm' | 'copying' | 'restoring' | 'restored' | 'readable' | 'ended'
+type Phase =
+  | 'choose'
+  | 'confirm'
+  | 'copying'
+  | 'restoring'
+  | 'restored'
+  | 'readable'
+  | 'ended'
+  | 'confirmStart'
+  | 'started'
 
 type Notice =
   | { kind: 'refused'; snapshot: DbSnapshot }
   | { kind: 'copy_failed'; cause: DbRecoveryCopyFailure }
   | { kind: 'restore_failed' }
   | { kind: 'folder' }
+  | { kind: 'start_failed' }
 
 function Alert({ children }: { children: ReactNode }) {
   return (
@@ -91,6 +103,8 @@ const QUIET = `${BUTTON} text-text-secondary hover:bg-hover`
 const LINK = 'text-accent underline underline-offset-2 hover:text-accent-hover'
 const HEADING = 'text-sm leading-5 font-semibold text-text-primary'
 const FOOT = 'flex items-center justify-between gap-2'
+
+const EARLIER_LEAD = 'A restore failed on an earlier start and may have changed the database file.'
 
 function Frame({ children }: { children: ReactNode }) {
   return (
@@ -126,6 +140,8 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   const [restoreFailed, setRestoreFailed] = useState(false)
   // Set when a restore got as far as replacing files and failed: no other restore is offered.
   const [keptCopyPath, setKeptCopyPath] = useState<string | null>(null)
+  // The start on the file as it is answered that the file cannot be read now.
+  const [startRefused, setStartRefused] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -166,7 +182,11 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   }
   if (!state) return null
 
-  const { snapshots, databasePath, copiesFolderExists } = state
+  const { snapshots, databasePath, copiesFolderExists, earlierFailure } = state
+  const canStartAsIs = earlierFailure?.database === 'reads' && !startRefused
+  const canRestore = earlierFailure?.database !== 'missing' && snapshots.length > 0
+  // After an earlier failed restore the file that gets copied first may be one that reads.
+  const fileToCopy = earlierFailure ? 'the database file as it is now' : 'the unreadable file'
   const chosen = snapshots.find(({ fileName }) => fileName === selected) ?? null
   const openFolder = (open: () => Promise<void>) => (): void => {
     open().catch(() => setNotice({ kind: 'folder' }))
@@ -228,18 +248,35 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     setPhase('restored')
   }
 
+  const startAsIs = async (): Promise<void> => {
+    setNotice(null)
+    const result = await birdbrain.dbRecovery
+      .startAsIs()
+      .catch(() => ({ status: 'not_offered' }) as const)
+    if (result.status === 'started') return setPhase('started')
+    if (result.status === 'ended') return ended(result.keptCopyPath)
+    if (result.status === 'unreadable') setStartRefused(true)
+    setNotice({ kind: 'start_failed' })
+    setPhase('choose')
+  }
+
   const noticeLine = notice && (
     <Alert>
       {notice.kind === 'refused' &&
         `The copy from ${copyDate(notice.snapshot.createdAt, 'day')} could not be read. ` +
           `Nothing was replaced.${selected ? ' Choose another copy.' : ''}`}
       {notice.kind === 'copy_failed' &&
-        'Nothing was replaced. Birdbrain could not copy the unreadable file to the copies ' +
+        `Nothing was replaced. Birdbrain could not copy ${fileToCopy} to the copies ` +
           `folder${COPY_FAILURE[notice.cause]}`}
       {notice.kind === 'restore_failed' &&
-        'The restore failed. The unreadable file is kept in the copies folder. ' +
-          'Choose another copy, or quit.'}
+        `The restore failed. ${
+          earlierFailure ? 'A copy of the file as it was before it' : 'The unreadable file'
+        } is kept in the copies folder. Choose another copy, or quit.`}
       {notice.kind === 'folder' && 'Birdbrain could not open the folder.'}
+      {notice.kind === 'start_failed' &&
+        (startRefused
+          ? 'Birdbrain cannot read the file now, so it did not start. Nothing was replaced.'
+          : 'Birdbrain did not start. Nothing was replaced.')}
     </Alert>
   )
 
@@ -251,6 +288,52 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     >
       Open the data folder
     </button>
+  )
+
+  const copyList = (
+    <div
+      role="radiogroup"
+      aria-label="Copies"
+      className={`overflow-y-auto rounded border border-border bg-card ${
+        earlierFailure ? 'max-h-[108px]' : 'max-h-[216px]'
+      }`}
+    >
+      {snapshots.map((snapshot) => {
+        const unreadable = refused.includes(snapshot.fileName)
+        const isSelected = snapshot.fileName === selected
+        return (
+          <label
+            key={snapshot.fileName}
+            title={`Schema version ${snapshot.fromVersion}, saved before the update to ${snapshot.toVersion} · ${snapshot.fileName}`}
+            className={`flex items-start gap-2.5 border-t border-border px-2.5 py-2 first:border-t-0 ${
+              isSelected ? 'bg-accent-subtle' : ''
+            } ${unreadable ? 'text-text-muted' : 'text-text-primary'}`}
+          >
+            <input
+              type="radio"
+              name="copy"
+              className="mt-0.5 accent-accent-fill"
+              checked={isSelected}
+              disabled={unreadable}
+              onChange={() => setSelected(snapshot.fileName)}
+            />
+            <span>
+              Before an update
+              {unreadable ? (
+                <span className="mt-0.5 block text-[11px] text-danger-fg">
+                  This copy could not be read either
+                </span>
+              ) : (
+                <span className="mt-0.5 block text-[11px] text-text-muted">
+                  {copyDate(snapshot.createdAt, 'time')} · {copyAge(snapshot.createdAt, now())} ·{' '}
+                  {copySize(snapshot.sizeBytes)}
+                </span>
+              )}
+            </span>
+          </label>
+        )
+      })}
+    </div>
   )
 
   let body: ReactNode
@@ -275,6 +358,38 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
           <button type="button" className={PRIMARY} onClick={quit}>
             Quit
           </button>
+        </div>
+      </>
+    )
+  } else if (phase === 'started') {
+    body = (
+      <div role="status" className="flex items-center gap-2.5 text-text-primary">
+        <Done />
+        <span>Nothing was replaced. Starting Birdbrain on the file as it is...</span>
+      </div>
+    )
+  } else if (phase === 'confirmStart' && canStartAsIs) {
+    body = (
+      <>
+        <h1 className={HEADING}>Start on the file as it is?</h1>
+        <p>
+          Birdbrain opens the database file as it is now and replaces nothing. The earlier restore
+          may have changed the file, so it may not hold what it held before.
+        </p>
+        <p className="text-text-muted">
+          Birdbrain will not show this window for that restore again. The copy of the file as it was
+          stays in the copies folder.
+        </p>
+        <div className={FOOT}>
+          <span />
+          <span className="flex gap-2">
+            <button type="button" className={QUIET} onClick={() => setPhase('choose')}>
+              Back
+            </button>
+            <button type="button" className={PRIMARY} onClick={() => void startAsIs()}>
+              Start
+            </button>
+          </span>
         </div>
       </>
     )
@@ -304,13 +419,13 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
           {phase === 'copying' ? (
             <span className="flex items-center gap-2 text-text-primary">
               <Busy />
-              Copying the unreadable file to the copies folder
+              Copying {fileToCopy} to the copies folder
             </span>
           ) : (
             <>
               <span className="flex items-center gap-2 text-text-muted">
                 <Done />
-                Copied the unreadable file to the copies folder
+                Copied {fileToCopy} to the copies folder
               </span>
               <span className="flex items-center gap-2 text-text-primary">
                 <Busy />
@@ -332,8 +447,8 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       <>
         <h1 className={HEADING}>Restore the copy from {copyDate(chosen.createdAt, 'date')}?</h1>
         <p>
-          Birdbrain first copies the unreadable file to the copies folder and keeps it. Then it
-          replaces the database with the copy from {copyDate(chosen.createdAt, 'time')}.
+          Birdbrain first copies {fileToCopy} to the copies folder and keeps it. Then it replaces
+          the database with the copy from {copyDate(chosen.createdAt, 'time')}.
         </p>
         <p className="text-text-muted">
           Anything recorded after that time is not in the copy. Capture files on disk are not
@@ -348,6 +463,86 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
             <button type="button" className={PRIMARY} onClick={() => void restore(chosen)}>
               Restore
             </button>
+          </span>
+        </div>
+      </>
+    )
+  } else if (earlierFailure) {
+    const { database, keptCopyPath: earlierCopy, keptCopyFound } = earlierFailure
+    let next = 'Birdbrain cannot read the file. Restore a copy to start Birdbrain, or quit.'
+    if (database === 'missing') {
+      next =
+        'The file is not there now, and Birdbrain will not create a new one in its place. ' +
+        'Quit to leave everything as it is.'
+    } else if (!canRestore) {
+      next = canStartAsIs
+        ? 'Birdbrain can read the file now. There is no saved copy to restore. Start on the ' +
+          'file as it is, or quit.'
+        : 'Birdbrain cannot read the file, and there is no saved copy to restore. Quit to ' +
+          'leave the file as it is.'
+    } else if (canStartAsIs) {
+      next = 'Birdbrain can read the file now. Restore a copy, start on the file as it is, or quit.'
+    }
+    body = (
+      <>
+        <h1 className={HEADING}>An earlier restore failed</h1>
+        <p>
+          {EARLIER_LEAD} {next}
+        </p>
+        <div className="flex flex-col gap-1 rounded border border-border bg-card p-2.5">
+          <span className="text-[11px] text-text-muted">Copy of the file as it was</span>
+          {earlierCopy && (
+            <span className="font-mono text-[11px] break-all text-text-primary">{earlierCopy}</span>
+          )}
+          {!keptCopyFound && (
+            <span className="text-[11px] text-danger-fg">
+              {earlierCopy
+                ? 'Birdbrain did not find this copy.'
+                : 'Birdbrain did not find the copy it kept.'}
+            </span>
+          )}
+        </div>
+        {canRestore && copyList}
+        {noticeLine}
+        <span className="flex gap-3">
+          {dataFolderLink}
+          {copiesFolderExists && copiesFolderLink}
+        </span>
+        <div className={FOOT}>
+          <span />
+          <span className="flex gap-2">
+            <button
+              type="button"
+              className={canRestore || canStartAsIs ? QUIET : PRIMARY}
+              onClick={quit}
+            >
+              Quit
+            </button>
+            {canStartAsIs && (
+              <button
+                type="button"
+                className={canRestore ? QUIET : PRIMARY}
+                onClick={() => {
+                  setNotice(null)
+                  setPhase('confirmStart')
+                }}
+              >
+                Start on the file as it is
+              </button>
+            )}
+            {canRestore && (
+              <button
+                type="button"
+                className={PRIMARY}
+                disabled={!chosen}
+                onClick={() => {
+                  setNotice(null)
+                  setPhase('confirm')
+                }}
+              >
+                Restore
+              </button>
+            )}
           </span>
         </div>
       </>
@@ -388,47 +583,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
             : 'Nothing has been changed. Restore a copy to start Birdbrain, or quit and leave the ' +
               'file as it is.'}
         </p>
-        <div
-          role="radiogroup"
-          aria-label="Copies"
-          className="max-h-[216px] overflow-y-auto rounded border border-border bg-card"
-        >
-          {snapshots.map((snapshot) => {
-            const unreadable = refused.includes(snapshot.fileName)
-            const isSelected = snapshot.fileName === selected
-            return (
-              <label
-                key={snapshot.fileName}
-                title={`Schema version ${snapshot.fromVersion}, saved before the update to ${snapshot.toVersion} · ${snapshot.fileName}`}
-                className={`flex items-start gap-2.5 border-t border-border px-2.5 py-2 first:border-t-0 ${
-                  isSelected ? 'bg-accent-subtle' : ''
-                } ${unreadable ? 'text-text-muted' : 'text-text-primary'}`}
-              >
-                <input
-                  type="radio"
-                  name="copy"
-                  className="mt-0.5 accent-accent-fill"
-                  checked={isSelected}
-                  disabled={unreadable}
-                  onChange={() => setSelected(snapshot.fileName)}
-                />
-                <span>
-                  Before an update
-                  {unreadable ? (
-                    <span className="mt-0.5 block text-[11px] text-danger-fg">
-                      This copy could not be read either
-                    </span>
-                  ) : (
-                    <span className="mt-0.5 block text-[11px] text-text-muted">
-                      {copyDate(snapshot.createdAt, 'time')} · {copyAge(snapshot.createdAt, now())}{' '}
-                      · {copySize(snapshot.sizeBytes)}
-                    </span>
-                  )}
-                </span>
-              </label>
-            )
-          })}
-        </div>
+        {copyList}
         {noticeLine}
         <span className="text-[11px] text-text-muted">
           Capture files on disk are not changed. Captures newer than the copy stay on disk and do

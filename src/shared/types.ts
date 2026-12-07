@@ -1159,6 +1159,11 @@ export const LOG_CODES = [
   // The file passed the check when the operator chose a copy, so the launch
   // went on with nothing replaced.
   'db.startup_readable',
+  // A restore ended a recovery on an earlier launch, so this launch opened the
+  // recovery window whatever the file was; and the operator then chose to start
+  // on the file as it is.
+  'db.startup_restore_ended_earlier',
+  'db.startup_started_as_is',
   // Fallback for notify.error() with no explicit code. Its presence in a log
   // is a signal to give that call site a real code.
   'app.unclassified_error',

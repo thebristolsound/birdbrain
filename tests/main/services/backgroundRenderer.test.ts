@@ -59,6 +59,8 @@ const ctl = vi.hoisted(() => ({
   blocker: null as unknown,
   lastWindow: null as FakeWindow | null,
   createdWindows: 0,
+  // The options the render made its last window with.
+  windowOptions: null as { webPreferences?: Record<string, unknown> } | null,
   // A navigation hop the fake load reports before it settles, as Chromium does for a
   // server redirect (`will-redirect`) or a page that navigates itself (`will-navigate`).
   hop: null as { event: string; url: string; isMainFrame: boolean } | null,
@@ -276,8 +278,9 @@ const { MockBrowserWindow } = vi.hoisted(() => {
   class MockBrowserWindow implements FakeWindow {
     destroyed = false
     webContents: FakeWebContents
-    constructor() {
+    constructor(options?: { webPreferences?: Record<string, unknown> }) {
       ctl.createdWindows += 1
+      ctl.windowOptions = options ?? null
       const session = makeSession()
       const handlers = new Map<string, Handler>()
       this.webContents = {
@@ -1916,6 +1919,34 @@ describe('renderPageInHiddenWindow', () => {
 
     for await (const _chunk of result.mhtmlStream) void _chunk
     await result.cleanup()
+  }, 30_000)
+
+  // The pin a job with no Persona keeps (#2404): a partition of its own, in memory, per render.
+  it('renders on a new in-memory recapture-<uuid> partition each time', async () => {
+    const partitions: unknown[] = []
+    for (let i = 0; i < 2; i++) {
+      const result = await renderPageInHiddenWindow('https://example.test/', {
+        timeoutMs: 30_000,
+        ...IDS
+      })
+      const { webPreferences } = ctl.windowOptions!
+      partitions.push(webPreferences?.partition)
+      expect(webPreferences).toMatchObject({
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        offscreen: true
+      })
+      expect(webPreferences).not.toHaveProperty('session')
+      for await (const _chunk of result.mhtmlStream) void _chunk
+      await result.cleanup()
+    }
+    for (const partition of partitions) {
+      expect(partition).toMatch(
+        /^recapture-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+      )
+    }
+    expect(partitions[0]).not.toBe(partitions[1])
   }, 30_000)
 
   it('records no suppression when the consent blocker is unavailable', async () => {

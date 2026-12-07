@@ -151,6 +151,14 @@ happens in the new file, which hashes the file in chunks and reads it again for 
 report's screenshot. No entry or glob names the file, so without the row an edit touching only it
 would match no entry.
 
+On 2026-12-06 `src/packages/tool-report/**` was added to the Capture lifecycle table at blocking
+tier, in the change that creates the package (#2405, slice 1 of #2299). The package turns the
+bytes of a Maigret or Sherlock report into records and encodes a record list into its stored
+form. No Case holds those stored bytes yet. The second pull request of the
+[OSINT tool adapter design](2026-11-28-osint-tool-adapter-design.md) hashes them into a signed
+`derivation` entry, and that design and ADR-0061 put the package on the list in the change that
+adds it. The folder's five fixture files had matched no entry until this row.
+
 On 2026-11-09 the rows that stale-closed issues had left unwritten were added. The selection
 bar (`extension/src/selectionBar.ts`, ruling W25 on #967) and the two files of the capture
 interface suppression protocol (`captureSuppression.ts`, `captureHygiene.ts`) joined Acquisition
@@ -375,6 +383,7 @@ independent of the Operator who holds it.
 | `src/main/services/selectorLifecycle.ts` | blocking | Retro-matching writes `selector_matches` rows that ride in case archives |
 | `src/main/services/safeRegex.ts` | blocking | Regex evaluation deciding those persisted matches (follows the selector cluster call below) |
 | `src/main/services/selectorMatch.ts` | blocking | The Selector matcher: decides which Selectors a Capture's text matches, and so which persisted matches the Selector repo writes (follows the selector cluster call below). Added 2026-11-03 |
+| `src/packages/tool-report/**` | blocking | Reads a Maigret or Sherlock report's bytes into records through one adapter per format, or refuses the file, and encodes a record list into the stored form the OSINT tool adapter design anchors in a signed `derivation` entry (ADR-0061). A wrong field mapping or a changed stored form is a wrong statement about what a report held (#2405). Added 2026-12-06 |
 
 ### Annotation, redaction, notes-to-evidence binding
 

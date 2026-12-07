@@ -180,7 +180,7 @@
     "radix-ui": "^1.8.1",
     "react-konva": "^19.3.2",
     "react-resizable-panels": "^4.20.0",
-    "sharp": "0.35.5",
+    "sharp": "0.35.6",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.0",
     "tldts": "^7.4.19",

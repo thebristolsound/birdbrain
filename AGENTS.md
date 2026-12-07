@@ -100,7 +100,7 @@ Single-context layout: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/ag
 
 ### Background jobs (project-local carve-out)
 
-Scheduled Dispatch runs every hour with two slots, under the spend cap; Doc curator is paused.
+Scheduled Dispatch runs every hour with two slots, under the spend cap.
 A weekly T3 Code task on the maintainer's machine runs the `curate-friction` skill, which opens at
 most one pull request of wording and hook fixes and never merges
 ([ADR-0062](docs/adr/0062-a-weekly-task-drafts-the-friction-fixes.md)).
@@ -115,8 +115,7 @@ maintainer applies `review:requested` (ADR-0046). A weekly Repo health run measu
 and rewrites one `repo-health` issue; it holds no stored credential, calls no model, and never
 fails on a finding
 ([ADR-0058](docs/adr/0058-a-weekly-report-shows-repository-health-and-never-fails-a-build.md)).
-Before restarting Doc curator or adding
-automation machinery, read
+Before adding automation machinery, read
 [ADR-0029](docs/adr/0029-measure-before-expanding-agent-automation.md): verify basic spending
 limits and obtain explicit maintainer authorization.
 

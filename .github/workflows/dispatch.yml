@@ -79,7 +79,7 @@ jobs:
     # The `if:`. On main, anyone with write access can still start or re-run a
     # workflow, and a re-run keeps github.actor from the first attempt. So the job
     # admits a scheduled fire's first attempt, or an attempt github.triggering_actor
-    # says the maintainer started. doc-curator.yml and health.yml carry this guard,
+    # says the maintainer started. health.yml carries this guard,
     # claude.yml and jev-lens.yml's triage their own.
     #
     # Neither part stops a write collaborator who merges his own workflow change to
@@ -137,7 +137,7 @@ jobs:
       # so rename both together.
       # Pinned: on 2026-10-02 an unversioned install resolved to 2.1.197 while the
       # `latest` tag read 2.1.288, and DISPATCH_MODEL needs 2.1.280 or newer. Bump
-      # health.yml and doc-curator.yml with it.
+      # health.yml with it.
       - name: Claude credential
         if: steps.gate.outputs.run == 'true'
         env:

@@ -165,7 +165,7 @@ describe('renderMarkdown', () => {
     expect(outside).not.toContain('tick')
   })
 
-  it('escapes a pipe in a table cell and nowhere else', () => {
+  it('prints a slash for a pipe in a table cell and nowhere else', () => {
     const status = computeStatus(
       snapshotOf({
         root: ROOT,
@@ -177,7 +177,7 @@ describe('renderMarkdown', () => {
       { now: NOW }
     )
     const markdown = renderMarkdown(status)
-    expect(markdown).toContain('`a \\| b` | `In progress` |')
+    expect(markdown).toContain('`a / b` | `In progress` |')
     expect(markdown).toContain('- Next: [#12](https://github.com/acme/widgets/issues/12) `c | d`')
   })
 
@@ -205,7 +205,9 @@ describe('renderMarkdown', () => {
       snapshotOf({
         root: ROOT,
         children,
-        pulls: Array.from({ length: 6 }, (_, index) => pull(90 + index, { closes: [10000] }))
+        pulls: Array.from({ length: 6 }, (_, index) =>
+          pull(90 + index, { closes: [10000], labels: [`next: step ${index}`] })
+        )
       }),
       { now: NOW }
     )
@@ -215,7 +217,7 @@ describe('renderMarkdown', () => {
     expect(markdown.match(/^### /gm)?.length).toBe(20)
     expect(markdown).toContain('5 more programmes and lanes are not shown.')
     expect(markdown).toContain(
-      '[PR #92](https://github.com/acme/widgets/pull/92), and 3 more | none recorded |'
+      '[PR #92](https://github.com/acme/widgets/pull/92), and 3 more | `next: step 0`, `next: step 1`, `next: step 2` |'
     )
   })
 })

@@ -26,8 +26,10 @@ const code = (text) => {
   const cut = line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 3)}...` : line
   return `\`${cut || ' '}\``
 }
-// A table reads a pipe as the end of a cell even inside a code span, unless escaped.
-const cell = (text) => code(text).replace(/\|/g, '\\|')
+// A table reads a pipe as the end of a cell even inside a code span. Escaping it would
+// need the backslashes before it escaped too, and a code span prints those doubled, so
+// a cell prints a slash in its place.
+const cell = (text) => code(text).replace(/\|/g, '/')
 const link = (item, prefix = '#') => `[${prefix}${item.number}](${item.url})`
 const named = (item) => `${link(item)} ${code(item.title)}`
 

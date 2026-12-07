@@ -102,6 +102,19 @@ describe('publish', () => {
     expect(gh.writes.map((write) => write.method)).toEqual(['POST'])
   })
 
+  it('refuses a status too long for an issue body, before any write', () => {
+    const gh = fakeGh({ [LISTING]: [[statusIssue(500)]] })
+    const drift = Array.from({ length: 700 }, (_, index) => ({
+      id: `check-${index}`,
+      summary: 'y'.repeat(100),
+      items: []
+    }))
+    expect(() => publish({ gh, repo: REPO, status: { ...STATUS, drift }, dryRun: false })).toThrow(
+      /^the status is \d+ characters, over the 65000 an issue body may hold$/
+    )
+    expect(gh.writes).toEqual([])
+  })
+
   it('fails when the issue list cannot be read, instead of opening a second issue', () => {
     const gh = fakeGh({ [LISTING]: { message: 'Server Error' } })
     expect(() => publish({ gh, repo: REPO, status: STATUS, dryRun: false })).toThrow(

@@ -22,6 +22,9 @@ const PROCESS_LABEL = 'process'
 const AUTHOR = 'github-actions[bot]'
 const LISTING = `issues?state=open&creator=${encodeURIComponent(AUTHOR)}&per_page=100`
 export const STATUS_MARKER = '<!-- roadmap-status -->'
+// GitHub refuses an issue body over 65536 characters. The renderer cuts every list, and
+// a roadmap wide enough to fill every list to its cut could still pass that.
+export const BODY_LIMIT = 65_000
 
 const hasLabel = (issue) =>
   Array.isArray(issue.labels) &&
@@ -64,6 +67,11 @@ export const publish = ({ gh, repo, status, runUrl = null, dryRun = true }) => {
   const issues = statusIssues(gh, repo)
   const issue = issues[0] ?? null
   const body = `${STATUS_MARKER}\n${renderMarkdown(status, { runUrl })}`
+  if (body.length > BODY_LIMIT) {
+    throw new Error(
+      `the status is ${body.length} characters, over the ${BODY_LIMIT} an issue body may hold`
+    )
+  }
 
   const writes = []
   if (issue === null) {

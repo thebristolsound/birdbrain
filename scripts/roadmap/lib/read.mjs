@@ -134,7 +134,7 @@ const readPulls = (gh, repo) => {
         // A pull request can close an issue in another repository, and its number
         // would match an unrelated issue here.
         closes: (node.closingIssuesReferences?.nodes ?? [])
-          .filter((issue) => issue.repository?.nameWithOwner === repo)
+          .filter((issue) => issue.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase())
           .map((issue) => issue.number)
       })
     }

@@ -132,6 +132,16 @@ describe('readSnapshot', () => {
     expect(readSnapshot({ gh, repo: REPO }).pulls[0].closes).toEqual([10])
   })
 
+  it('matches the repository of a closing reference without regard to case', () => {
+    const shouted = 'ACME/Widgets'
+    const gh = fakeGh({
+      [OPEN.replace(REPO, shouted)]: [[ROOT]],
+      [subs(1).replace(REPO, shouted)]: [[rawIssue(10, { parent: 1 })]],
+      graphql: [pullsPage([{ number: 90, closes: [10] }])]
+    })
+    expect(readSnapshot({ gh, repo: shouted }).pulls[0].closes).toEqual([10])
+  })
+
   it('stops at a roadmap with more parent issues than it will walk', () => {
     const wide = Array.from({ length: 100 }, (_, index) =>
       rawIssue(100 + index, { parent: 1, subs: 1 })

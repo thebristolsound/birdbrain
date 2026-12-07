@@ -31,7 +31,7 @@ export const sherlockCsv: Adapter = {
     let nextLine = 2
     while (pos < bytes.length) {
       const line = nextLine
-      const row = readCsvRow(bytes, pos, line)
+      const row = readCsvRow(bytes, pos, line, COLUMNS)
       if ('error' in row) return invalidRecord(line, row.error)
       const { cells } = row
       pos = row.next

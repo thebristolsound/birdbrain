@@ -23,8 +23,14 @@ function unescapeQuotes(content: Uint8Array, doubled: number): Uint8Array {
 // reader of the CSV standard (RFC 4180) that also takes a bare line feed as a row ending.
 // It works on bytes, since each delimiter is one ASCII byte that UTF-8 uses for nothing
 // else, and the caller decodes the cells. A line feed advances the line count wherever it
-// sits, so a quoted field that spans lines moves the next row's line.
-export function readCsvRow(bytes: Uint8Array, start: number, startLine: number): CsvRow {
+// sits, so a quoted field that spans lines moves the next row's line. `columns` is the
+// header's cell count: the row is refused at the comma that would start one cell more.
+export function readCsvRow(
+  bytes: Uint8Array,
+  start: number,
+  startLine: number,
+  columns: number
+): CsvRow {
   let pos = start
   let line = startLine
   if (bytes[pos] === LF || (bytes[pos] === CR && bytes[pos + 1] === LF)) {
@@ -59,6 +65,9 @@ export function readCsvRow(bytes: Uint8Array, start: number, startLine: number):
       pos = end
     }
     if (bytes[pos] === COMMA) {
+      if (cells.length === columns) {
+        return { error: `the row has more than ${columns} cells where the header has ${columns}` }
+      }
       pos += 1
       continue
     }

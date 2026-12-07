@@ -238,7 +238,19 @@ describe('the Sherlock adapter: refusals', () => {
 
   it('refuses a row of eight cells', () => {
     expect(read([sherlockRow('Alpha'), `${sherlockRow('Beta')},extra`])).toEqual(
-      refused('invalid-record', /8 cells where the header has 7/, 3)
+      refused('invalid-record', /more than 7 cells where the header has 7/, 3)
+    )
+  })
+
+  it('refuses a row of commas alone without counting its cells', () => {
+    expect(read([sherlockRow('Alpha'), ','.repeat(5_000)])).toEqual(
+      refused('invalid-record', /more than 7 cells where the header has 7/, 3)
+    )
+  })
+
+  it('refuses a row at its eighth cell, before it reads that cell', () => {
+    expect(read([sherlockRow('Alpha'), `${sherlockRow('Beta')},"never closed`])).toEqual(
+      refused('invalid-record', /more than 7 cells where the header has 7/, 3)
     )
   })
 

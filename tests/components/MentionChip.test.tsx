@@ -104,6 +104,7 @@ describe('MentionChipView', () => {
     )
     const chip = container.querySelector('[data-mention-chip]') as HTMLElement
     expect(chip.style.getPropertyValue('--mention-color')).toBe('var(--color-amber-500)')
+    expect(chip.className).toBe('mention-chip')
   })
 
   it("prefers a tag's own colour over the fallback", () => {

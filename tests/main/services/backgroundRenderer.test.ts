@@ -128,6 +128,9 @@ const ctl = vi.hoisted(() => ({
   // The same navigations, made while the page prints (the review of #2000, a later round).
   navigateDuringPrint: null as null | 'other-page' | 'reload' | 'in-page',
   setProxyDelayMs: 0,
+  // The one step of a Persona session's preparation that is held back, as `setProxyDelayMs`
+  // holds the proxy setup.
+  slowSessionStep: null as null | 'closeAllConnections' | 'clearStorageData',
   // A URL the page navigates to after it loads without sending a request, as going back to the
   // blank page does: the window reports `did-navigate` and the debugger reports nothing.
   navigatesTo: null as string | null,
@@ -228,9 +231,15 @@ const { MockBrowserWindow, fromPartition } = vi.hoisted(() => {
     }),
     closeAllConnections: vi.fn(async () => {
       ctl.calls.push('closeAllConnections')
+      if (ctl.slowSessionStep === 'closeAllConnections') {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
     }),
     clearStorageData: vi.fn(async (options: unknown) => {
       ctl.calls.push(`clearStorageData ${JSON.stringify(options)}`)
+      if (ctl.slowSessionStep === 'clearStorageData') {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
     })
   })
   const fromPartition = (partition: string, options: unknown) => {
@@ -730,6 +739,7 @@ function resetPrint(): void {
   ctl.navigateDuringPrint = null
   ctl.reloadsBeforeSave = false
   ctl.setProxyDelayMs = 0
+  ctl.slowSessionStep = null
 }
 
 describe('trimTrailingBackground', () => {
@@ -2691,6 +2701,41 @@ describe("renderPageInHiddenWindow, on a Persona's session", () => {
     expect(consentBlocker.enableBlockingInSession).not.toHaveBeenCalled()
     expect(personaSession().webRequest.onSendHeaders).not.toHaveBeenCalled()
   }, 30_000)
+
+  it.each([
+    {
+      step: 'closeAllConnections' as const,
+      calls: ['setProxy {"mode":"direct"}', 'closeAllConnections']
+    },
+    {
+      step: 'clearStorageData' as const,
+      calls: [
+        'setProxy {"mode":"direct"}',
+        'closeAllConnections',
+        'clearStorageData {"storages":["serviceworkers","cachestorage"]}'
+      ]
+    }
+  ])(
+    'does nothing more to the session once the deadline has ended the render during $step',
+    async ({ step, calls }) => {
+      ctl.slowSessionStep = step
+      const consentBlocker = {
+        enableBlockingInSession: vi.fn(),
+        isBlockingEnabled: vi.fn(() => true),
+        disableBlockingInSession: vi.fn()
+      }
+      ctl.blocker = consentBlocker
+
+      await expect(render({ timeoutMs: 50 })).rejects.toBeInstanceOf(RecaptureTimeout)
+      // Past the held step's 200 ms, so a render that went on would have made its next call.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(ctl.calls).toEqual(calls)
+      expect(personaSession().setPermissionCheckHandler).not.toHaveBeenCalled()
+      expect(consentBlocker.enableBlockingInSession).not.toHaveBeenCalled()
+      expect(personaSession().webRequest.onSendHeaders).not.toHaveBeenCalled()
+    },
+    30_000
+  )
 
   // A cancel during the record's writer lets the first render outlast the end path's 2 s wait, so
   // its own teardown runs while the next render on the session holds the blocking.

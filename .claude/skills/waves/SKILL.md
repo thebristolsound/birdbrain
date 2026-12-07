@@ -5,12 +5,14 @@ description: Chunk a large body of work into waves of parallel agent sessions an
 
 # waves
 
-A **wave** is a set of tickets whose files do not overlap, worked in parallel by one Workflow
-run, every branch cut from `origin/main`. Wave N+1 starts when the maintainer has merged wave N.
+A **wave** is a set of tickets whose files do not overlap, worked in parallel by one ultracode
+session, every branch cut from `origin/main`. Wave N+1 starts when the maintainer has merged wave N.
 The plan lives in its tracking issue (`docs/agents/issue-tracker.md`, "Working plans"), so any
 session can start the next wave from the issue alone.
 
-Invoking this skill is the maintainer's request to run a Workflow for each wave they start.
+The session that plans is the **planner**; the session that runs one wave is the **wave
+session**. Invoking this skill is the maintainer's request to start a wave session for each
+wave they give the go on, and for that session to run Workflows.
 
 ## 1. Find the plan
 
@@ -55,8 +57,22 @@ maintainer has answered.
 File a sub-issue of the tracking issue for each ticket in this wave that has no issue of its
 own, carrying the implementer's intake bar: acceptance criteria, a named verification path and
 starting files. Later waves get theirs when they start, because a merged wave reshapes them.
-Then run the wave with the harness's Workflow tool, after loading its `workflow-authoring`
-skill; in a harness without that tool, spawn the same agents with the Agent tool:
+
+Then start the wave session: a new top-level session of the harness, in a worktree of its own
+cut from `origin/main`, whose prompt begins with the word `ultracode` and gives the tracking
+issue number, the wave number and this skill's name. That word turns ultracode on there, so the
+wave session runs Workflows at full depth; a planner cannot turn it on for itself. In a harness
+that cannot start a session, print that prompt for the maintainer to paste. The planner's turn
+ends once the wave session is started and its link is in the tracking issue. A wave of one
+ticket that changes no blocking-tier file is too small for this: the planner runs the three
+steps below itself, with one implementer and one reviewer.
+
+A session whose prompt names a wave is that wave session: it starts no other, enters at
+step 1, which sends it here, and files any sub-issue still missing. It runs the wave with the harness's
+Workflow tool, after loading its `workflow-authoring` skill, and spends ultracode's depth on
+the Review step: each pull request that changes a blocking-tier file gets independent
+reviewers that each try to refute the change, where a plain run gives it one. In a harness
+without the Workflow tool, spawn the same agents with the Agent tool:
 
 1. **Implement.** One `birdbrain-implementer` per ticket in worktree isolation. Tell each in
    its prompt that it runs ad hoc with no dispatcher, so it opens its own draft pull request
@@ -80,7 +96,7 @@ at head, or a `failed` row.
 
 ## 5. Hand over
 
-Update the tracking issue: each row gets its pull request and verdict, and the next action
+The wave session hands over its own wave. Update the tracking issue: each row gets its pull request and verdict, and the next action
 names the wave that starts after these merge. Then ask the maintainer with `AskUserQuestion`:
 each pull request link, its head sha, its verdict, each finding left open, and which pull
 requests to merge. Merging stays with the maintainer. Done when they have answered and the

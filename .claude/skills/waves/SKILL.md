@@ -5,24 +5,37 @@ description: Chunk a large body of work into waves of parallel agent sessions an
 
 # waves
 
-A **wave** is a set of tickets whose files do not overlap, worked in parallel by one ultracode
-session, every branch cut from `origin/main`. Wave N+1 starts when the maintainer has merged wave N.
+A **wave** is a set of tickets whose files do not overlap, worked in parallel by one session,
+every branch cut from `origin/main`. Wave N+1 starts when the maintainer has merged wave N.
 The plan lives in its tracking issue (`docs/agents/issue-tracker.md`, "Working plans"), so any
 session can start the next wave from the issue alone.
 
-The session that plans is the **planner**; the session that runs one wave is the **wave
-session**. Invoking this skill is the maintainer's request to start a wave session for each
-wave they give the go on, and for that session to run Workflows.
+Two kinds of session use this skill, told apart by the first word of the prompt that started
+them:
+
+- A **wave session** was started with a prompt that begins with the word `ultracode` and names
+  one tracking issue and one wave number. `ultracode` is the harness's opt-in for Workflows at
+  full depth, and the word in a session's first prompt is what turns it on. A wave session
+  runs steps 4 and 5 for the wave its prompt names, whatever the table's other rows say, and
+  starts no other session.
+- Every other session is a **planner**: it runs steps 1 to 3 and 6, and starts a wave session
+  for each wave the maintainer gives the go on. A planner cannot turn `ultracode` on for
+  itself, which is why the wave gets a session of its own.
+
+Invoking this skill is the maintainer's request for both: the planner to start wave sessions,
+and each wave session to run Workflows.
 
 ## 1. Find the plan
 
-Read the tracking issue the maintainer named. When its body already holds a wave table, take
-the first wave whose rows are not all merged or dropped. A session can die between opening a
+Read the tracking issue the maintainer named. A wave session takes the wave its prompt names.
+A planner whose issue body already holds a wave table takes the first wave whose rows are not
+all merged, dropped or `failed`. A session can die between opening a
 pull request and recording it, so first search for a pull request, open or merged, that names
 each of that wave's tickets on line 1, and write any you find into its row. Then go to step 5
-when every row says `failed` or names a pull request with a reviewer verdict at its head.
-Otherwise go to step 4 and run only what each remaining row lacks: the implementer for a row
-with no pull request, the review for a pull request with no verdict at head. When they gave a
+when every row is merged, dropped, `failed`, or names a pull request with a reviewer verdict
+at its head. Otherwise go to step 4, which runs only what each remaining row lacks: the
+implementer for a row with no pull request, the review for a pull request with no verdict at
+head. When they gave a
 goal with no issue, file one labelled `plan` and use it; the label grants no dispatch authority (ADR-0065). Done
 when you hold one issue number and know which step comes next.
 
@@ -47,6 +60,8 @@ Write the plan into the tracking issue body:
 - One table: wave, ticket, title, blocking-tier files, starts when.
 - Open questions, each restated in full.
 - The model and effort for implementers and for reviewers.
+- A next action line, which names the wave that starts next and, while a wave runs, links its
+  wave session.
 
 Then ask the maintainer for the go on wave 1 with `AskUserQuestion`, giving the ticket count
 per wave and the number of merge rounds. Done when the issue body holds the plan and the
@@ -54,37 +69,40 @@ maintainer has answered.
 
 ## 4. Run one wave
 
+### The planner starts it
+
 File a sub-issue of the tracking issue for each ticket in this wave that has no issue of its
 own, carrying the implementer's intake bar: acceptance criteria, a named verification path and
 starting files. Later waves get theirs when they start, because a merged wave reshapes them.
 
-Then start the wave session: a new top-level session of the harness, in a worktree of its own
-cut from `origin/main`, whose prompt begins with the word `ultracode` and gives the tracking
-issue number, the wave number and this skill's name. That word turns ultracode on there, so the
-wave session runs Workflows at full depth; a planner cannot turn it on for itself. In a harness
-that cannot start a session, print that prompt for the maintainer to paste. The planner's turn
-ends once the wave session is started and its link is in the tracking issue. A wave of one
-ticket that changes no blocking-tier file is too small for this: the planner runs the three
-steps below itself, with one implementer and one reviewer.
+Then start the wave session with the harness's tool for a new top-level session, asking it
+for a worktree cut from `origin/main`. The prompt is one line: the word `ultracode`, then
+"run wave N of #issue with the waves skill". Write the session's link into the plan's next
+action line. In a harness that cannot start a session, print the prompt for the maintainer to
+paste. Done when the link is in the issue, or the prompt is printed; the planner's turn ends
+there.
 
-A session whose prompt names a wave is that wave session: it starts no other, enters at
-step 1, which sends it here, and files any sub-issue still missing. It runs the wave with the harness's
-Workflow tool, after loading its `workflow-authoring` skill, and spends ultracode's depth on
-the Review step: each pull request that changes a blocking-tier file gets independent
-reviewers that each try to refute the change, where a plain run gives it one. In a harness
-without the Workflow tool, spawn the same agents with the Agent tool:
+A wave with one ticket left to run, which changes no blocking-tier file, is too small for a
+session of its own. The planner runs the three steps below and step 5 itself.
+
+### The wave session runs it
+
+Run the wave with the harness's Workflow tool, after loading its `workflow-authoring` skill;
+in a harness without that tool, spawn the same agents with the Agent tool:
 
 1. **Implement.** One `birdbrain-implementer` per ticket in worktree isolation. Tell each in
    its prompt that it runs ad hoc with no dispatcher, so it opens its own draft pull request
    with the maintainer's `gh` and labels it `agent-authored`; an implementer not told so
    pushes a branch and opens nothing. Each ends on that pull request, with a green
    `pnpm preflight` block at head and its ticket on line 1.
-2. **Review.** One `birdbrain-reviewer` pre-pass per pull request at its head, one reviewer at
-   a time. A pull request that changes a blocking-tier file also gets one `sol-loop` round, so
-   a second model family reads it; a session without that skill says in the hand-over that
-   the round did not run.
+2. **Review.** One `birdbrain-reviewer` pre-pass per pull request at its head. A pull request
+   that changes a blocking-tier file gets two, run independently and each told to refute the
+   change, and one `sol-loop` round, so a second model family reads it; a session without that
+   skill says in the hand-over that the round did not run. The pull request's verdict at head
+   is `request changes` when any of them says so.
 3. **Fix.** Sort each finding by the table in `.claude/skills/ship-unit/SKILL.md`, "Sorting a
-   finding". A pull request with a must-fix finding gets one fix push and one more reviewer
+   finding"; a `sol-loop` blocker the session confirmed in the code counts as must-fix. A pull
+   request with a must-fix finding gets one fix push and one more reviewer
    round, which is a delta pass only when the fix changed no executable line. A finding still
    open after that goes to the maintainer in the hand-over.
 
@@ -96,16 +114,17 @@ at head, or a `failed` row.
 
 ## 5. Hand over
 
-The wave session hands over its own wave. Update the tracking issue: each row gets its pull request and verdict, and the next action
+The session that ran the wave hands it over. Update the tracking issue: each row gets its pull request and verdict, and the next action
 names the wave that starts after these merge. Then ask the maintainer with `AskUserQuestion`:
 each pull request link, its head sha, its verdict, each finding left open, and which pull
 requests to merge. Merging stays with the maintainer. Done when they have answered and the
-issue body matches the answer.
+issue body matches the answer. A wave session then closes its worktree with the `teardown`
+skill and ends; the next wave is a planner's to start.
 
 ## 6. Next wave
 
-Start it on the maintainer's go, once every row of the previous wave is merged, dropped by
-the maintainer, or `failed`. Before step 4, read each remaining ticket's file list against
+A planner starts it on the maintainer's go, once every row of the previous wave is merged,
+dropped by the maintainer, or `failed`. Before step 4, read each remaining ticket's file list against
 `origin/main`: a merged wave moves files, and a ticket whose files now overlap another's moves
 to a later wave. So does a ticket that builds on a `failed` or unmerged one. Done when
 the plan's completion test holds, and the tracking issue says so.

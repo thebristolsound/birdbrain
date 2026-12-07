@@ -123,6 +123,34 @@ describe('readSnapshot', () => {
     )
   })
 
+  it('fails on a sub-issue from another repository, instead of reading the local number', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT]],
+      [subs(1)]: [[rawIssue(10, { parent: 1 }), rawIssue(20, { repo: 'other/place', subs: 1 })]],
+      [subs(20)]: [[rawIssue(21, { parent: 20 })]]
+    })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'a sub-issue of #1 is not in acme/widgets: https://github.com/other/place/issues/20'
+    )
+    expect(gh.calls).not.toContain(subs(20))
+  })
+
+  it('fails on a sub-issue that does not name its repository', () => {
+    const gh = fakeGh({ [OPEN]: [[ROOT]], [subs(1)]: [[rawIssue(10, { parent: 1, repo: null })]] })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'a sub-issue of #1 is not in acme/widgets'
+    )
+  })
+
+  it('accepts a sub-issue whose repository differs only in case', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT]],
+      [subs(1)]: [[rawIssue(10, { parent: 1, repo: 'Acme/Widgets' })]],
+      graphql: [pullsPage([])]
+    })
+    expect(readSnapshot({ gh, repo: REPO }).children[1]).toHaveLength(1)
+  })
+
   it('ignores a pull request closing an issue of another repository', () => {
     const gh = fakeGh({
       [OPEN]: [[ROOT]],

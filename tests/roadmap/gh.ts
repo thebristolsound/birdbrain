@@ -48,6 +48,7 @@ type RawOptions = {
   parent?: number | null
   blockedBy?: number
   subs?: number
+  repo?: string | null
 }
 
 // One issue as the REST API returns it, with only the fields the reader uses.
@@ -59,12 +60,14 @@ export const rawIssue = (
     status = 'Backlog',
     parent = null,
     blockedBy = 0,
-    subs = 0
+    subs = 0,
+    repo = 'acme/widgets'
   }: RawOptions = {}
 ) => ({
   number,
+  ...(repo === null ? {} : { repository_url: `https://api.github.com/repos/${repo}` }),
   title: `Issue ${number}`,
-  html_url: `https://github.com/acme/widgets/issues/${number}`,
+  html_url: `https://github.com/${repo ?? 'acme/widgets'}/issues/${number}`,
   state,
   state_reason: state === 'closed' ? 'completed' : null,
   labels,

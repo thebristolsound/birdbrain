@@ -50,9 +50,10 @@ token can set and that a repository board groups by.
 5. **A repository board shows the same issues by status.** The maintainer keeps a saved board
    view grouped by issue status. GitHub moves the status when a pull request is linked or
    marked ready, and agents set it otherwise. The board holds no state of its own.
-6. **Missing input fails.** No open root issue, two root issues, a root with no sub-issues, or
-   a list GitHub did not return each stop the run with exit status 2 and leave the published
-   status as it was. An empty lane is printed as empty only when GitHub listed it as empty.
+6. **Missing input fails.** No open root issue, two root issues, a root with no sub-issues, a
+   list GitHub did not return, or a sub-issue from another repository each stop the run with
+   exit status 2 and leave the published status as it was. An empty lane is printed as empty
+   only when GitHub listed it as empty.
 
 ## Consequences
 

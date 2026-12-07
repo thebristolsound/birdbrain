@@ -60,6 +60,13 @@ const issueOf = (raw) => ({
   subTotal: raw.sub_issues_summary?.total ?? 0
 })
 
+// GitHub lets a parent hold a sub-issue from another repository. Everything here keys an
+// issue by its number alone, so a foreign one would be read as the unrelated local
+// issue of that number. A sub-issue that does not name this repository stops the read.
+const inRepo = (raw, repo) =>
+  typeof raw?.repository_url === 'string' &&
+  raw.repository_url.toLowerCase().endsWith(`/repos/${repo.toLowerCase()}`)
+
 const pages = (gh, endpoint, what) => {
   const result = gh(['--paginate', '--slurp', endpoint])
   if (!Array.isArray(result) || result.length === 0 || !result.every(Array.isArray)) {
@@ -86,11 +93,17 @@ const readTree = (gh, repo, root) => {
       if (Object.keys(children).length >= MAX_PARENTS) {
         throw new Error(`the roadmap has more than ${MAX_PARENTS} parent issues`)
       }
-      const listed = pages(
+      const raws = pages(
         gh,
         `repos/${repo}/issues/${parent.number}/sub_issues?per_page=100`,
         `sub-issue list for #${parent.number}`
-      ).map(issueOf)
+      )
+      const foreign = raws.find((raw) => !inRepo(raw, repo))
+      if (foreign) {
+        const where = foreign.html_url ?? `number ${foreign.number}`
+        throw new Error(`a sub-issue of #${parent.number} is not in ${repo}: ${where}`)
+      }
+      const listed = raws.map(issueOf)
       // GitHub counted sub-issues here when it listed the parent. An empty answer now
       // is a failed read, and printing it would show the lane as having no work.
       if (parent.subTotal > 0 && listed.length === 0) {

@@ -226,6 +226,16 @@ describe('the stored byte ceiling', () => {
     )
   })
 
+  // Bytes a later step refuses: a size check placed after that step would give its refusal.
+  it.each([['are not UTF-8', 0xff]])(
+    'refuses 202,926,593 bytes that %s for their size',
+    (_, byte) => {
+      expect(decodeRecords(new Uint8Array(202_926_593).fill(byte))).toEqual(
+        failed(/is 202926593 bytes, over the 202926592 bytes/)
+      )
+    }
+  )
+
   it('writes six bytes at most for each byte of a report of control bytes', () => {
     const report = sherlock([sherlockRow('Alpha', { name: '\u0001'.repeat(60_000) })])
     const read = readToolReport(report)

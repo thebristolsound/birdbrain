@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react'
-import type { Case, ExportOptions, ExportPreflight } from '@shared/types'
+import type { Case, ExportDialogPreflight, ExportOptions } from '@shared/types'
 import type {
   ArchiveExportResult,
   ArchiveProgressEvent,
@@ -185,8 +185,9 @@ describe('ExportDialog', () => {
       stampedCaptureCount: 1,
       unstampedCaptureCount: 2,
       pendingCaptureCount: 1,
-      noneCaptureCount: 1
-    } satisfies ExportPreflight)
+      noneCaptureCount: 1,
+      deletedCaptures: { status: 'read', count: 0, sites: [] }
+    } satisfies ExportDialogPreflight)
     getCase = vi.fn().mockResolvedValue(CASE)
     generateReport = vi.fn().mockResolvedValue({
       canceled: false,
@@ -1238,6 +1239,208 @@ describe('ExportDialog', () => {
       rerender(<Host open={false} />)
 
       expect(document.activeElement).toBe(opener)
+    })
+  })
+  // #608, criteria 1, 2 and 5 to 9: the deleted Captures whose entries the Manifest still holds.
+  describe('deleted Captures notice', () => {
+    const NOTICE = 'export-deleted-captures-notice'
+    const SEVEN = {
+      status: 'read',
+      count: 7,
+      sites: [
+        { site: 'ferrylog.example', count: 4 },
+        { site: 'harborboard.example', count: 2 },
+        { site: 'tidepool.example', count: 1 }
+      ]
+    } satisfies ExportDialogPreflight['deletedCaptures']
+    const SENTENCE =
+      'The Manifest holds entries for 7 deleted Captures. Their addresses, times and hashes go ' +
+      'out with this export.'
+    const NO_REMEDY =
+      'Nothing in Birdbrain removes these entries: the Manifest only grows. Cancel if this ' +
+      'export should not go out.'
+    const FAILED = 'Birdbrain could not count deleted Captures in the Manifest.'
+
+    function withDeleted(deletedCaptures: ExportDialogPreflight['deletedCaptures']) {
+      preflight.mockResolvedValue({
+        captureCount: 3,
+        stampedCaptureCount: 1,
+        unstampedCaptureCount: 2,
+        pendingCaptureCount: 1,
+        noneCaptureCount: 1,
+        deletedCaptures
+      } satisfies ExportDialogPreflight)
+    }
+
+    // The notice reads its reading state first; the trusted-time notice shows once the
+    // preflight has arrived, so the deleted-Captures notice is settled after it.
+    async function settledNotice(): Promise<HTMLElement> {
+      await screen.findByTestId('export-trusted-time-notice')
+      return screen.getByTestId(NOTICE)
+    }
+
+    it('leaves the dialog unchanged with no recorded deletion', async () => {
+      renderDialog()
+
+      await screen.findByTestId('export-trusted-time-notice')
+      expect(screen.queryByTestId(NOTICE)).toBeNull()
+    })
+
+    it('states the count in one sentence, with no site in view until the link is pressed', async () => {
+      withDeleted(SEVEN)
+      renderDialog()
+
+      const notice = await settledNotice()
+      expect(notice.querySelector('p')?.textContent).toBe(`${SENTENCE} Show sites`)
+      expect(notice.textContent).toContain(NO_REMEDY)
+      expect(screen.queryByTestId('export-deleted-captures-sites')).toBeNull()
+      expect(notice.textContent).not.toContain('ferrylog')
+
+      const toggle = within(notice).getByRole('button', { name: 'Show sites' })
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      fireEvent.click(toggle)
+
+      const sites = within(notice).getByTestId('export-deleted-captures-sites')
+      expect(
+        within(sites)
+          .getAllByRole('listitem')
+          .map((item) => item.textContent)
+      ).toEqual(['ferrylog.example · 4', 'harborboard.example · 2', 'tidepool.example · 1'])
+      expect(toggle.textContent).toBe('Hide sites')
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      expect(toggle.getAttribute('aria-controls')).toBe(sites.id)
+      // No full address anywhere in the dialog: hosts only.
+      expect(screen.getByRole('dialog').textContent).not.toMatch(/https?:|example\//)
+
+      fireEvent.click(toggle)
+      expect(within(notice).queryByTestId('export-deleted-captures-sites')).toBeNull()
+      expect(toggle.textContent).toBe('Show sites')
+    })
+
+    it('offers no action of its own and does not present leaving anything out', async () => {
+      withDeleted(SEVEN)
+      renderDialog()
+
+      const notice = await settledNotice()
+      // The link that shows the sites is its one control: nothing dismisses it or removes
+      // the entries.
+      expect(
+        within(notice)
+          .getAllByRole('button')
+          .map((button) => button.textContent)
+      ).toEqual(['Show sites'])
+      expect(notice.textContent).not.toMatch(/Integrity verification|audit trail|leave out/i)
+    })
+
+    it('is plain information, the last notice above the footer', async () => {
+      withDeleted(SEVEN)
+      renderDialog()
+
+      const notice = await settledNotice()
+      const trustedTime = screen.getByTestId('export-trusted-time-notice')
+      const form = screen.getByTestId('export-form-scroll')
+      expect(form.lastElementChild).toBe(notice)
+      expect(
+        trustedTime.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+      const classes = [notice, ...notice.querySelectorAll('*')].flatMap((el) =>
+        (el.getAttribute('class') ?? '').split(/\s+/)
+      )
+      expect(classes.filter((name) => /warning|danger/.test(name))).toEqual([])
+      expect(classes).toContain('bg-accent-subtle')
+    })
+
+    it('shows the same notice for a Case Archive, which carries the Manifest', async () => {
+      withDeleted(SEVEN)
+      renderDialog()
+
+      await settledNotice()
+      fireEvent.click(screen.getByLabelText(ARCHIVE))
+
+      const notice = screen.getByTestId(NOTICE)
+      expect(notice.querySelector('p')?.textContent).toBe(`${SENTENCE} Show sites`)
+      expect(notice.textContent).toContain(NO_REMEDY)
+      expect(screen.getByTestId('export-form-scroll').lastElementChild).toBe(notice)
+    })
+
+    it('says in one line that a Working Copy leaves the entries out', async () => {
+      withDeleted(SEVEN)
+      renderDialog()
+
+      await settledNotice()
+      fireEvent.click(screen.getByLabelText(WORKING))
+
+      const notice = screen.getByTestId(NOTICE)
+      expect(notice.textContent).toBe(
+        'A Working Copy holds no Manifest, so the entries for 7 deleted Captures are left out.'
+      )
+      expect(within(notice).queryByRole('button')).toBeNull()
+    })
+
+    it('names the full Manifest for a selection, whose Captures exclude the deleted ones', async () => {
+      withDeleted(SEVEN)
+      renderDialog(vi.fn(), ['cap-1'])
+
+      const notice = await settledNotice()
+      expect(notice.querySelector('p')?.textContent).toBe(
+        'The full Manifest holds entries for 7 deleted Captures, outside this selection. Their ' +
+          'addresses, times and hashes go out with this export. Show sites'
+      )
+    })
+
+    it('words one deleted Capture and one site in the singular', async () => {
+      withDeleted({ status: 'read', count: 1, sites: [{ site: null, count: 1 }] })
+      renderDialog()
+
+      const notice = await settledNotice()
+      expect(notice.querySelector('p')?.textContent).toBe(
+        'The Manifest holds entries for 1 deleted Capture. Its address, time and hashes go out ' +
+          'with this export. Show site'
+      )
+      fireEvent.click(within(notice).getByRole('button', { name: 'Show site' }))
+      expect(within(notice).getByRole('listitem').textContent).toBe('No site recorded · 1')
+    })
+
+    it('says it is counting while the count is read, and never shows a zero', async () => {
+      const pending = deferred<ExportDialogPreflight>()
+      preflight.mockReturnValue(pending.promise)
+      renderDialog()
+
+      const notice = await screen.findByTestId(NOTICE)
+      expect(notice.textContent).toBe('Counting deleted Captures in the Manifest…')
+
+      fireEvent.click(screen.getByLabelText(WORKING))
+      expect(screen.getByTestId(NOTICE).textContent).toBe(
+        'Counting deleted Captures in the Manifest…'
+      )
+    })
+
+    it('says the count could not be read when the preflight fails', async () => {
+      preflight.mockRejectedValue(new Error('manifest unreadable'))
+      renderDialog()
+
+      await screen.findByText(FAILED, { exact: false })
+      const notice = screen.getByTestId(NOTICE)
+      expect(notice.textContent).toBe(
+        `${FAILED} The Manifest goes out whole, as always, so any it holds go out too.`
+      )
+      expect(notice.textContent).not.toMatch(/\d/)
+
+      fireEvent.click(screen.getByLabelText(WORKING))
+      expect(screen.getByTestId(NOTICE).textContent).toBe(
+        `${FAILED} A Working Copy holds no Manifest, so any it holds are left out.`
+      )
+    })
+
+    it('says the count could not be read when the Manifest is unreadable', async () => {
+      withDeleted({ status: 'unreadable' })
+      renderDialog()
+
+      // The trusted-time counts still arrive; only this count is missing.
+      await screen.findByTestId('export-trusted-time-notice')
+      expect(screen.getByTestId(NOTICE).textContent).toBe(
+        `${FAILED} The Manifest goes out whole, as always, so any it holds go out too.`
+      )
     })
   })
 })

@@ -452,10 +452,13 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   }
 }
 
-// readManifestSnapshot returns no entries for a missing file, which would count
-// as no deletions, so a missing Manifest is unreadable instead. A read that
-// throws fails the whole preflight, which the dialog shows as a failed read.
+// Creating a Case writes no Case directory, so a missing directory holds no
+// Manifest and no deletion to count. readManifestSnapshot returns no entries
+// for a missing file, which would count as no deletions, so a Case directory
+// without its Manifest is unreadable instead. A read that throws fails the
+// whole preflight, which the dialog shows as a failed read.
 function readDeletedCaptures(caseDir: string): DeletedCaptureSummary {
+  if (!existsSync(caseDir)) return { status: 'read', count: 0, sites: [] }
   if (!existsSync(join(caseDir, MANIFEST_FILENAME))) return { status: 'unreadable' }
   return { status: 'read', ...resolveDeletedCaptures(readManifestSnapshot(caseDir).entries) }
 }

@@ -450,10 +450,23 @@ describe('export', () => {
     expect(evidence.warnings.unreconciledChainCaptureCount).toBe(0)
   })
 
-  it('reports deleted Captures as unreadable, not zero, when the Manifest is missing', () => {
+  it('reports deleted Captures as unreadable, not zero, when the Case directory lost its Manifest', () => {
     rmSync(join(tempDir, 'captures', caseId, 'manifest.jsonl'))
 
     expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
+  })
+
+  // Review finding on #2400: creating a Case writes no directory and no Manifest, so a new
+  // Case has nothing to count and must not read as a failed count.
+  it('counts no deleted Captures for a new Case, which has no Case directory yet', () => {
+    const fresh = createCase({ name: 'Fresh' })
+    expect(existsSync(join(tempDir, 'captures', fresh.id))).toBe(false)
+
+    expect(getExportPreflight(fresh.id).deletedCaptures).toEqual({
+      status: 'read',
+      count: 0,
+      sites: []
+    })
   })
 
   it('fails the preflight, rather than counting zero, when the Manifest cannot be read', () => {

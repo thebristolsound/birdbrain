@@ -85,6 +85,15 @@ function compareWithLive(copy: string, dbPath: string): 'same' | 'different' | '
   }
 }
 
+/** Whether the main file at `copy` has the bytes of the one at `dbPath`. An error is a no. */
+function sameMainFile(copy: string, dbPath: string): boolean {
+  try {
+    return sha256Of(copy) === sha256Of(dbPath)
+  } catch {
+    return false
+  }
+}
+
 /** Thrown when the unreadable file could not be copied to the snapshot folder. */
 export class UnreadableCopyError extends Error {
   readonly failure: DbRecoveryCopyFailure
@@ -187,14 +196,18 @@ export function createUnreadableDatabaseRecovery(
   onError: (step: 'copy' | 'restore', err: unknown) => void = () => {}
 ): UnreadableDatabaseRecovery {
   let keptCopy: string | null = null
-  let liveFileChanged = false
+  // The kept copy a restore had worked from when it removed or replaced a live file.
+  let changedFrom: string | null = null
+
+  // The launch check can fail for a cause that passes, and an older copy must not replace a
+  // database that reads. The one file that reads and is still replaced is what a restore of
+  // this launch left: the main file of the copy it kept, without the sidecars it removed.
+  const readsAndIsNoLeftover = (): boolean =>
+    isIntactDatabase(dbPath) && !(changedFrom !== null && sameMainFile(changedFrom, dbPath))
 
   const keep = (fileName: string): DbRecoveryKeepResult => {
-    // The launch check can fail for a cause that passes, and an older copy must not replace
-    // a database that reads. Once a restore has removed or replaced a live file, a file that
-    // reads may be that restore's leftover, so the check stops applying. A restore that
-    // failed before that point leaves the check on.
-    if (!liveFileChanged && isIntactDatabase(dbPath)) return { status: 'readable' }
+    // Asked before the copy below can replace `keptCopy` with a copy of the leftover.
+    if (readsAndIsNoLeftover()) return { status: 'readable' }
     if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
     try {
       keptCopy = keepUnreadableDatabase(dbPath, keptCopy)
@@ -216,7 +229,7 @@ export function createUnreadableDatabaseRecovery(
       restoreSnapshotFile(dbPath, fileName, () => {
         // Compared first: the readability check can rewrite the index beside the file.
         const unchanged = keptCopy !== null && compareWithLive(keptCopy, dbPath) === 'same'
-        if (!liveFileChanged && isIntactDatabase(dbPath)) {
+        if (readsAndIsNoLeftover()) {
           readsAgain = true
           throw new Error('the database reads again')
         }
@@ -227,12 +240,12 @@ export function createUnreadableDatabaseRecovery(
       if (readsAgain) return { status: 'readable' }
       // Past the check a sidecar may be gone. The kept copy says whether one is.
       if (replaceAllowed && keptCopy && compareWithLive(keptCopy, dbPath) === 'different') {
-        liveFileChanged = true
+        changedFrom ??= keptCopy
       }
       onError('restore', err)
       return { status: 'restore_failed' }
     }
-    liveFileChanged = true
+    changedFrom ??= keptCopy
     if (!isIntactDatabase(dbPath)) {
       onError('restore', new Error('the restored file is not a readable database'))
       return { status: 'restore_failed' }

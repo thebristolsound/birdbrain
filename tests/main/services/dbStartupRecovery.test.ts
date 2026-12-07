@@ -73,6 +73,29 @@ function markerOf(path: string): string {
   }
 }
 
+// A database whose table is in the file and whose write-ahead log drops it: unreadable to
+// the startup check with the log beside it, and readable once a restore has removed the log.
+function writeDbEmptiedByItsLog(path: string, marker: string): void {
+  const db = new Database(path)
+  let main: Buffer
+  let log: Buffer
+  try {
+    db.pragma('journal_mode = WAL')
+    db.pragma('wal_autocheckpoint = 0')
+    db.exec(`CREATE TABLE marker (name TEXT)`)
+    db.prepare(`INSERT INTO marker VALUES (?)`).run(marker)
+    db.pragma('wal_checkpoint(TRUNCATE)')
+    db.exec(`DROP TABLE marker`)
+    main = readFileSync(path)
+    log = readFileSync(`${path}-wal`)
+  } finally {
+    db.close()
+  }
+  writeFileSync(path, main)
+  writeFileSync(`${path}-wal`, log)
+  rmSync(`${path}-shm`, { force: true })
+}
+
 const NEWER = 'pre-migration-v46-to-v47-2026-11-28T14-02-00-000Z.db'
 const OLDER = 'pre-migration-v45-to-v46-2026-11-02T17-40-00-000Z.db'
 const UNREADABLE = Buffer.from('what a bad write left where birdbrain.db was')
@@ -411,20 +434,65 @@ describe('startup recovery of an unreadable database', () => {
     })
 
     it('restores over a file that reads once a failed restore has removed its log', () => {
-      writeFileSync(dbPath, UNREADABLE)
-      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
+      writeDbEmptiedByItsLog(dbPath, 'leftover')
+      expect(startupDatabaseState(dbPath)).toBe('unreadable')
+      const original = readFileSync(dbPath)
       const recovery = createUnreadableDatabaseRecovery(dbPath)
       vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
       fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
       expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
       fsHooks.failOn = null
-      // What the failed restore left now reads; it is not the operator's database.
-      rmSync(dbPath)
-      writeDb(dbPath, 'leftover', 47)
+      // What the failed restore left now reads: the same file, without its log.
+      expect(existsSync(`${dbPath}-wal`)).toBe(false)
+      expect(readFileSync(dbPath)).toEqual(original)
+      expect(startupDatabaseState(dbPath)).toBe('intact')
       vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
 
+      expect(recovery.keep(OLDER)).toEqual({ status: 'kept' })
       expect(recovery.restore(OLDER)).toEqual({ status: 'restored' })
       expect(markerOf(dbPath)).toBe('older')
+    })
+
+    // Second-model review of #2390, round 2. A file that reads after such a restore is its
+    // leftover only while its main file still has the bytes of the copy that restore kept.
+    it('starts on a different database put in place after a failed restore removed the log', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      expect(existsSync(`${dbPath}-wal`)).toBe(false)
+      fsHooks.failOn = null
+      rmSync(dbPath)
+      writeDb(dbPath, 'repaired', 47)
+      const repaired = readFileSync(dbPath)
+      const copies = keptCopies()
+
+      expect(recovery.keep(OLDER)).toEqual({ status: 'readable' })
+      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
+
+      expect(readFileSync(dbPath)).toEqual(repaired)
+      expect(markerOf(dbPath)).toBe('repaired')
+      expect(keptCopies()).toEqual(copies)
+    })
+
+    it('starts on a different database put in place while a retry stages its snapshot', () => {
+      writeDbEmptiedByItsLog(dbPath, 'leftover')
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
+      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      fsHooks.failOn = null
+      vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
+      fsHooks.afterCopy = (dest) => {
+        if (dest !== `${dbPath}.restore.partial`) return
+        rmSync(dbPath)
+        writeDb(dbPath, 'repaired', 47)
+      }
+
+      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
+
+      expect(markerOf(dbPath)).toBe('repaired')
     })
 
     // Second-model review of #2390. A copy is reused only while it holds the file and

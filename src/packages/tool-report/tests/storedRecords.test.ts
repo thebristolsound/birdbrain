@@ -270,6 +270,16 @@ describe('the checks before the parse', () => {
     expect(decodeRecords(utf8(`[${ones(100_004)}`))).toEqual(failed(/not valid JSON/))
   })
 
+  it('counts no byte but the comma towards the comma limit', () => {
+    for (let byte = 0; byte < 256; byte += 1) {
+      // The comma is counted, and the two open brackets are refused for their depth.
+      if (byte === 0x2c || byte === 0x5b || byte === 0x7b) continue
+      expect(decodeRecords(new Uint8Array(100_004).fill(byte))).toEqual(
+        failed(/not valid JSON|not valid UTF-8|not an object holding an adapter/)
+      )
+    }
+  })
+
   it.each([
     ['brackets and braces', '[[[[{{{{'],
     ['an escaped quote before brackets', 'a"[[[[{{{{'],

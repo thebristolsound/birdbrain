@@ -84,6 +84,10 @@ const CLOSE_LIST = 0x5d
 const OPEN_OBJECT = 0x7b
 const CLOSE_OBJECT = 0x7d
 
+// 1 for each byte that changes nothing outside a string, so the pass spends one lookup on it.
+const PLAIN = new Uint8Array(256).fill(1)
+for (const byte of [QUOTE, COMMA, OPEN_LIST, CLOSE_LIST, OPEN_OBJECT, CLOSE_OBJECT]) PLAIN[byte] = 0
+
 // Why JSON.parse must not see these bytes, or null. JSON.parse builds every value before
 // the checks after it run, and bytes inside the size ceiling can hold enough values or
 // nesting to end the process, so this pass counts both first and builds nothing. UTF-8
@@ -100,6 +104,8 @@ function shapeDefect(bytes: Uint8Array): string | null {
       // A backslash escapes the byte after it, which may be a quote or another backslash.
       if (byte === BACKSLASH) at += 1
       else if (byte === QUOTE) inString = false
+    } else if (PLAIN[byte] === 1) {
+      continue
     } else if (byte === QUOTE) {
       inString = true
     } else if (byte === OPEN_LIST || byte === OPEN_OBJECT) {
@@ -111,8 +117,9 @@ function shapeDefect(bytes: Uint8Array): string | null {
       }
     } else if (byte === CLOSE_LIST || byte === CLOSE_OBJECT) {
       depth -= 1
-    } else if (byte === COMMA) {
-      // A list of the records' depth with this many commas holds one element more.
+    } else {
+      // The table leaves this branch one byte, the comma. A list of the records' depth with
+      // this many commas holds one element more.
       if (depth === 2 && inList) {
         listCommas += 1
         if (listCommas === MAX_RECORDS) return `holds more than ${MAX_RECORDS} records`

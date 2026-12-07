@@ -55,7 +55,7 @@ const COPY_FAILURE: Record<DbRecoveryCopyFailure, string> = {
   unknown: '.'
 }
 
-type Phase = 'choose' | 'confirm' | 'copying' | 'restoring' | 'restored' | 'readable'
+type Phase = 'choose' | 'confirm' | 'copying' | 'restoring' | 'restored' | 'readable' | 'ended'
 
 type Notice =
   | { kind: 'refused'; snapshot: DbSnapshot }
@@ -120,9 +120,12 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
   const [selected, setSelected] = useState<string | null>(null)
   const [refused, setRefused] = useState<readonly string[]>([])
   const [notice, setNotice] = useState<Notice | null>(null)
-  // A failed restore can leave the file changed (its write-ahead log removed, or the copy's
-  // bytes in place), so from then on the window stops saying that nothing has changed.
+  // A `restore_failed` result replaced nothing, but a restore call that rejects is shown the
+  // same way and says nothing about the file, so from then on the window stops saying that
+  // nothing has changed.
   const [restoreFailed, setRestoreFailed] = useState(false)
+  // Set when a restore got as far as replacing files and failed: no other restore is offered.
+  const [keptCopyPath, setKeptCopyPath] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -185,8 +188,13 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     setPhase('choose')
   }
 
+  const ended = (path: string): void => {
+    setKeptCopyPath(path)
+    setPhase('ended')
+  }
+
   const failed = (
-    result: Exclude<DbRecoveryRestoreResult, { status: 'restored' | 'readable' }>,
+    result: Exclude<DbRecoveryRestoreResult, { status: 'restored' | 'readable' | 'ended' }>,
     snapshot: DbSnapshot
   ): void => {
     if (result.status === 'copy_failed') {
@@ -208,12 +216,14 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
       .keepUnreadable(snapshot.fileName)
       .catch(() => ({ status: 'copy_failed', cause: 'unknown' }) as const)
     if (kept.status === 'readable') return setPhase('readable')
+    if (kept.status === 'ended') return ended(kept.keptCopyPath)
     if (kept.status !== 'kept') return failed(kept, snapshot)
     setPhase('restoring')
     const result = await birdbrain.dbRecovery
       .restore(snapshot.fileName)
       .catch(() => ({ status: 'restore_failed' }) as const)
     if (result.status === 'readable') return setPhase('readable')
+    if (result.status === 'ended') return ended(result.keptCopyPath)
     if (result.status !== 'restored') return failed(result, snapshot)
     setPhase('restored')
   }
@@ -233,8 +243,42 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
     </Alert>
   )
 
+  const dataFolderLink = (
+    <button
+      type="button"
+      className={LINK}
+      onClick={openFolder(birdbrain.dbRecovery.openDataFolder)}
+    >
+      Open the data folder
+    </button>
+  )
+
   let body: ReactNode
-  if (phase === 'readable') {
+  if (phase === 'ended' && keptCopyPath) {
+    body = (
+      <>
+        <h1 className={HEADING}>Birdbrain could not restore its database</h1>
+        <p>
+          A restore failed and may have changed the database file. The file as it was is in the
+          copies folder. Birdbrain will not try another restore. Quit, and keep the copy below.
+        </p>
+        <div className="flex flex-col gap-1 rounded border border-border bg-card p-2.5">
+          <span className="text-[11px] text-text-muted">Copy of the file as it was</span>
+          <span className="font-mono text-[11px] break-all text-text-primary">{keptCopyPath}</span>
+        </div>
+        {noticeLine}
+        <div className={FOOT}>
+          <span className="flex gap-3">
+            {dataFolderLink}
+            {copiesFolderLink}
+          </span>
+          <button type="button" className={PRIMARY} onClick={quit}>
+            Quit
+          </button>
+        </div>
+      </>
+    )
+  } else if (phase === 'readable') {
     body = (
       <div role="status" className="flex items-center gap-2.5 text-text-primary">
         <Done />
@@ -324,13 +368,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
         {noticeLine}
         <div className={FOOT}>
           <span className="flex gap-3">
-            <button
-              type="button"
-              className={LINK}
-              onClick={openFolder(birdbrain.dbRecovery.openDataFolder)}
-            >
-              Open the data folder
-            </button>
+            {dataFolderLink}
             {copiesFolderExists && copiesFolderLink}
           </span>
           <button type="button" className={PRIMARY} onClick={quit}>

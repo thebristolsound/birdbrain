@@ -18,7 +18,9 @@ import Database from 'better-sqlite3'
 // the file a call must fail on.
 const fsHooks = vi.hoisted(() => ({
   failOn: null as null | ((op: 'copyFileSync' | 'renameSync', target: string) => string | null),
-  afterCopy: null as null | ((dest: string) => void)
+  afterCopy: null as null | ((dest: string) => void),
+  // While this is a list, every synchronous file-system call is added to it by name.
+  calls: null as null | string[]
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -27,14 +29,28 @@ vi.mock('node:fs', async (importOriginal) => {
     const code = fsHooks.failOn?.(op, target)
     if (code) throw Object.assign(new Error(`injected ${op} failure`), { code })
   }
+  const recorded = Object.fromEntries(
+    Object.entries(actual)
+      .filter(([name, value]) => typeof value === 'function' && name.endsWith('Sync'))
+      .map(([name, value]) => [
+        name,
+        (...args: unknown[]) => {
+          fsHooks.calls?.push(name)
+          return (value as (...args: unknown[]) => unknown)(...args)
+        }
+      ])
+  )
   return {
     ...actual,
+    ...recorded,
     copyFileSync: (src: string, dest: string, mode?: number) => {
+      fsHooks.calls?.push('copyFileSync')
       fail('copyFileSync', dest)
       actual.copyFileSync(src, dest, mode)
       fsHooks.afterCopy?.(dest)
     },
     renameSync: (from: string, to: string) => {
+      fsHooks.calls?.push('renameSync')
       fail('renameSync', to)
       return actual.renameSync(from, to)
     }
@@ -138,6 +154,7 @@ describe('startup recovery of an unreadable database', () => {
   afterEach(() => {
     fsHooks.failOn = null
     fsHooks.afterCopy = null
+    fsHooks.calls = null
     vi.useRealTimers()
     closeDatabase()
     rmSync(dir, { recursive: true, force: true })
@@ -405,37 +422,104 @@ describe('startup recovery of an unreadable database', () => {
       expect(markerOf(dbPath)).toBe('older')
     })
 
-    it('reports a failed restore, with the unreadable file in place and its copy kept', () => {
+    // One restore may reach the replace (the maintainer's decision of 2026-12-07 on #2390).
+    // A restore that passed its last check and then failed ends the recovery: no later call
+    // copies, removes or replaces a file, whatever is at the database path by then.
+    const failRename = (op: string, target: string): string | null =>
+      op === 'renameSync' && target === dbPath ? 'EIO' : null
+
+    const everyFile = (): Array<[string, Buffer]> =>
+      [dir, snapshotDir].flatMap((folder) =>
+        readdirSync(folder, { withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry): [string, Buffer] => [
+            join(folder, entry.name),
+            readFileSync(join(folder, entry.name))
+          ])
+      )
+
+    it('ends the recovery when a restore fails after its last check, and names the copy', () => {
       writeFileSync(dbPath, UNREADABLE)
       const errors: string[] = []
       const recovery = createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step))
-      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
+      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
+      fsHooks.failOn = failRename
+      const copy = join(snapshotDir, 'unreadable-database-2026-12-06T10-00-00-000Z.db')
 
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      expect(recovery.restore(NEWER)).toEqual({ status: 'ended', keptCopyPath: copy })
 
       expect(readFileSync(dbPath)).toEqual(UNREADABLE)
-      const [copy] = keptCopies()
-      expect(readFileSync(join(snapshotDir, copy))).toEqual(UNREADABLE)
+      expect(readFileSync(copy)).toEqual(UNREADABLE)
       expect(errors).toEqual(['restore'])
-
-      // A second attempt restores, and does not copy the same file again.
-      fsHooks.failOn = null
-      expect(recovery.restore(OLDER)).toEqual({ status: 'restored' })
-      expect(keptCopies()).toEqual([copy])
     })
 
-    it('reports a restore that leaves no readable database as failed', () => {
+    it.each<[string, () => void]>([
+      ['the file is as the restore left it', () => {}],
+      [
+        'a readable database is put in place',
+        () => {
+          rmSync(dbPath)
+          writeDb(dbPath, 'repaired', 47)
+        }
+      ],
+      ['a new write-ahead log makes the file read', () => addLogWithUpdate(dbPath, 'updated')]
+    ])('touches no file after the recovery has ended, when %s', (_when, change) => {
+      writeDbEmptiedByItsLog(dbPath, 'original')
+      const errors: string[] = []
+      const recovery = createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step))
+      fsHooks.failOn = failRename
+      const ended = recovery.restore(NEWER)
+      expect(ended).toMatchObject({ status: 'ended' })
+      fsHooks.failOn = null
+      change()
+      const before = everyFile()
+
+      fsHooks.calls = []
+      expect(recovery.keep(OLDER)).toEqual(ended)
+      expect(recovery.restore(OLDER)).toEqual(ended)
+      expect(recovery.restore(NEWER)).toEqual(ended)
+      const calls = fsHooks.calls
+      fsHooks.calls = null
+
+      // Not one file-system call: nothing was read, copied, removed or replaced.
+      expect(calls).toEqual([])
+      expect(everyFile()).toEqual(before)
+      expect(errors).toEqual(['restore'])
+    })
+
+    it('ends the recovery when the restored file fails the startup check', () => {
       writeFileSync(dbPath, UNREADABLE)
       const errors: string[] = []
       const recovery = createUnreadableDatabaseRecovery(dbPath, (step) => errors.push(step))
-      // The staged copy is emptied as it is renamed into place.
+      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
+      // A rollback journal beside a database makes the check refuse it, and a restore
+      // neither reads nor removes one: the snapshot lands and then fails its check.
       fsHooks.failOn = (op, target) => {
-        if (op === 'renameSync' && target === dbPath) writeFileSync(`${dbPath}.restore.partial`, '')
+        if (op === 'renameSync' && target === dbPath) writeFileSync(`${dbPath}-journal`, 'hot')
         return null
       }
+      const ended = {
+        status: 'ended',
+        keptCopyPath: join(snapshotDir, 'unreadable-database-2026-12-06T10-00-00-000Z.db')
+      }
 
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      expect(recovery.restore(NEWER)).toEqual(ended)
       expect(errors).toEqual(['restore'])
+
+      // The restored file reads once the journal is gone, and is still not restored over.
+      fsHooks.failOn = null
+      rmSync(`${dbPath}-journal`)
+      expect(recovery.restore(OLDER)).toEqual(ended)
+      expect(markerOf(dbPath)).toBe('newer')
+    })
+
+    it('replaces nothing on a call that follows a restore', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restored' })
+
+      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
+      expect(markerOf(dbPath)).toBe('newer')
     })
 
     it('copies and replaces nothing when the file reads again', () => {
@@ -449,153 +533,6 @@ describe('startup recovery of an unreadable database', () => {
       expect(markerOf(dbPath)).toBe('live')
       expect(keptCopies()).toEqual([])
       expect(errors).toEqual([])
-    })
-
-    it('restores over a file that reads once a failed restore has removed its log', () => {
-      writeDbEmptiedByItsLog(dbPath, 'leftover')
-      expect(startupDatabaseState(dbPath)).toBe('unreadable')
-      const original = readFileSync(dbPath)
-      const recovery = createUnreadableDatabaseRecovery(dbPath)
-      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
-      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
-      fsHooks.failOn = null
-      // What the failed restore left now reads: the same file, without its log.
-      expect(existsSync(`${dbPath}-wal`)).toBe(false)
-      expect(readFileSync(dbPath)).toEqual(original)
-      expect(startupDatabaseState(dbPath)).toBe('intact')
-      vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
-
-      expect(recovery.keep(OLDER)).toEqual({ status: 'kept' })
-      expect(recovery.restore(OLDER)).toEqual({ status: 'restored' })
-      expect(markerOf(dbPath)).toBe('older')
-    })
-
-    // Second-model review of #2390, round 2. A file that reads after such a restore is its
-    // leftover only while its main file still has the bytes of the copy that restore kept.
-    it('starts on a different database put in place after a failed restore removed the log', () => {
-      writeFileSync(dbPath, UNREADABLE)
-      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
-      const recovery = createUnreadableDatabaseRecovery(dbPath)
-      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
-      expect(existsSync(`${dbPath}-wal`)).toBe(false)
-      fsHooks.failOn = null
-      rmSync(dbPath)
-      writeDb(dbPath, 'repaired', 47)
-      const repaired = readFileSync(dbPath)
-      const copies = keptCopies()
-
-      expect(recovery.keep(OLDER)).toEqual({ status: 'readable' })
-      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
-
-      expect(readFileSync(dbPath)).toEqual(repaired)
-      expect(markerOf(dbPath)).toBe('repaired')
-      expect(keptCopies()).toEqual(copies)
-    })
-
-    it('starts on a different database put in place while a retry stages its snapshot', () => {
-      writeDbEmptiedByItsLog(dbPath, 'leftover')
-      const recovery = createUnreadableDatabaseRecovery(dbPath)
-      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
-      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
-      fsHooks.failOn = null
-      vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
-      fsHooks.afterCopy = (dest) => {
-        if (dest !== `${dbPath}.restore.partial`) return
-        rmSync(dbPath)
-        writeDb(dbPath, 'repaired', 47)
-      }
-
-      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
-
-      expect(markerOf(dbPath)).toBe('repaired')
-    })
-
-    // Final review round of #2390. The recovery records what the last restore that changed
-    // a live file left there, and only a file that matches that record is its leftover.
-    // A rollback journal beside a database makes the check refuse it and is no file a
-    // restore reads or removes, so it stands in for a cause that passes, such as a lock.
-    it('starts on the same file once it reads, after a failed restore that changed nothing', () => {
-      writeDb(dbPath, 'live', 47)
-      const live = readFileSync(dbPath)
-      writeFileSync(`${dbPath}-journal`, 'a journal another program left')
-      expect(startupDatabaseState(dbPath)).toBe('unreadable')
-      const recovery = createUnreadableDatabaseRecovery(dbPath)
-      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
-      expect(readFileSync(dbPath)).toEqual(live)
-      fsHooks.failOn = null
-      rmSync(`${dbPath}-journal`)
-
-      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
-
-      expect(readFileSync(dbPath)).toEqual(live)
-      expect(markerOf(dbPath)).toBe('live')
-    })
-
-    it('starts on a leftover that has gained a write-ahead log, and removes nothing', () => {
-      writeDbEmptiedByItsLog(dbPath, 'leftover')
-      const recovery = createUnreadableDatabaseRecovery(dbPath)
-      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
-      fsHooks.failOn = null
-      expect(existsSync(`${dbPath}-wal`)).toBe(false)
-      const main = readFileSync(dbPath)
-      addLogWithUpdate(dbPath, 'updated since')
-      const log = readFileSync(`${dbPath}-wal`)
-      expect(readFileSync(dbPath)).toEqual(main)
-      const copies = keptCopies()
-
-      expect(recovery.keep(OLDER)).toEqual({ status: 'readable' })
-      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
-
-      expect(readFileSync(dbPath)).toEqual(main)
-      expect(readFileSync(`${dbPath}-wal`)).toEqual(log)
-      expect(keptCopies()).toEqual(copies)
-      expect(markerOf(dbPath)).toBe('updated since')
-    })
-
-    it('restores over the leftover of a second failed restore, on a different file', () => {
-      const failRename = (op: string, target: string): string | null =>
-        op === 'renameSync' && target === dbPath ? 'EIO' : null
-      writeDbEmptiedByItsLog(dbPath, 'first')
-      const recovery = createUnreadableDatabaseRecovery(dbPath)
-      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
-      fsHooks.failOn = failRename
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
-      rmSync(dbPath)
-      writeDbEmptiedByItsLog(dbPath, 'second')
-      vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
-      fsHooks.failOn = null
-      // The second file reads now that its log is gone, as the first did.
-      expect(existsSync(`${dbPath}-wal`)).toBe(false)
-      expect(startupDatabaseState(dbPath)).toBe('intact')
-      vi.setSystemTime(new Date('2026-12-06T10:00:02.000Z'))
-
-      expect(recovery.restore(OLDER)).toEqual({ status: 'restored' })
-      expect(markerOf(dbPath)).toBe('older')
-    })
-
-    it('restores over a restored file that failed its check and reads later', () => {
-      writeFileSync(dbPath, UNREADABLE)
-      const recovery = createUnreadableDatabaseRecovery(dbPath)
-      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
-      // The snapshot is renamed into place with a journal beside it, so it fails its check.
-      fsHooks.failOn = (op, target) => {
-        if (op === 'renameSync' && target === dbPath) writeFileSync(`${dbPath}-journal`, 'hot')
-        return null
-      }
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
-      fsHooks.failOn = null
-      rmSync(`${dbPath}-journal`)
-      expect(markerOf(dbPath)).toBe('newer')
-      vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
-
-      expect(recovery.restore(OLDER)).toEqual({ status: 'restored' })
-      expect(markerOf(dbPath)).toBe('older')
     })
 
     // Second-model review of #2390. A copy is reused only while it holds the file and
@@ -627,20 +564,52 @@ describe('startup recovery of an unreadable database', () => {
       expect(readFileSync(`${latest}-shm`)).toEqual(indexRemoved)
     })
 
-    // A restore that stopped before it changed a live file leaves the readability check on.
-    it.each([
-      ['while staging', 'copyFileSync', '.restore.partial'],
-      ['at the rename, with no sidecar to remove', 'renameSync', '']
-    ])('starts on a database repaired after a restore that failed %s', (_when, failing, suffix) => {
+    // A restore that stopped before its last check changed nothing, so it can be tried again,
+    // and the readability check is on for every attempt.
+    const failStaging = (op: string, target: string): string | null =>
+      op === 'copyFileSync' && target === `${dbPath}.restore.partial` ? 'ENOSPC' : null
+
+    it('restores on a second attempt after a restore that failed while staging', () => {
       writeFileSync(dbPath, UNREADABLE)
       const recovery = createUnreadableDatabaseRecovery(dbPath)
-      fsHooks.failOn = (op, target) =>
-        op === failing && target === `${dbPath}${suffix}` ? 'ENOSPC' : null
+      fsHooks.failOn = failStaging
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      fsHooks.failOn = null
+
+      expect(recovery.restore(OLDER)).toEqual({ status: 'restored' })
+      expect(markerOf(dbPath)).toBe('older')
+      // The second attempt used the copy the first one made.
+      expect(keptCopies()).toHaveLength(1)
+    })
+
+    it('starts on a database repaired after a restore that failed while staging', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      fsHooks.failOn = failStaging
       expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
       expect(readFileSync(dbPath)).toEqual(UNREADABLE)
       fsHooks.failOn = null
       rmSync(dbPath)
       writeDb(dbPath, 'repaired', 47)
+
+      expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
+      expect(markerOf(dbPath)).toBe('repaired')
+    })
+
+    // A staging that fails never reached the last check, so it does not end the recovery,
+    // whatever is at the database path by then (#2390 review).
+    it('starts on a database put in place during a staging that then fails', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      fsHooks.failOn = (op, target) => {
+        if (!failStaging(op, target)) return null
+        rmSync(dbPath)
+        writeDb(dbPath, 'repaired', 47)
+        return 'ENOSPC'
+      }
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      fsHooks.failOn = null
 
       expect(recovery.restore(OLDER)).toEqual({ status: 'readable' })
       expect(markerOf(dbPath)).toBe('repaired')
@@ -715,13 +684,14 @@ describe('startup recovery of an unreadable database', () => {
       writeFileSync(dbPath, UNREADABLE)
       writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
       const recovery = createUnreadableDatabaseRecovery(dbPath)
-      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === dbPath ? 'EIO' : null)
+      fsHooks.failOn = failRename
 
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      const ended = recovery.restore(NEWER)
 
       expect(readFileSync(dbPath)).toEqual(UNREADABLE)
       expect(existsSync(`${dbPath}-wal`)).toBe(false)
       const [copy] = keptCopies().filter((name) => name.endsWith('.db'))
+      expect(ended).toEqual({ status: 'ended', keptCopyPath: join(snapshotDir, copy) })
       expect(readFileSync(join(snapshotDir, copy))).toEqual(UNREADABLE)
       expect(readFileSync(join(snapshotDir, `${copy}-wal`), 'utf8')).toBe(
         'pages not yet in the file'
@@ -737,10 +707,11 @@ describe('startup recovery of an unreadable database', () => {
         return null
       }
 
-      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+      const ended = recovery.restore(NEWER)
 
       expect(readFileSync(dbPath)).toHaveLength(0)
       const [copy] = keptCopies()
+      expect(ended).toEqual({ status: 'ended', keptCopyPath: join(snapshotDir, copy) })
       expect(readFileSync(join(snapshotDir, copy))).toEqual(UNREADABLE)
     })
 

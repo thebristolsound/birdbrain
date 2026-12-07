@@ -126,6 +126,18 @@ describe('dbRecoveryHandlers', () => {
     expect(ports.onRestored).not.toHaveBeenCalled()
   })
 
+  it('holds startup back when the recovery has ended, and shortens the kept copy path', () => {
+    const keptCopyPath = join(home, 'data', 'db-snapshots', 'unreadable-database-1.db')
+    const { handlers, recovery, ports } = setup({ status: 'ended', keptCopyPath })
+    recovery.keep.mockReturnValue({ status: 'ended', keptCopyPath })
+    const shown = { status: 'ended', keptCopyPath: '~/data/db-snapshots/unreadable-database-1.db' }
+
+    expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual(shown)
+    expect(handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT)).toEqual(shown)
+    expect(ports.onRestored).not.toHaveBeenCalled()
+    expect(ports.onReadable).not.toHaveBeenCalled()
+  })
+
   it.each<DbRecoveryRestoreResult>([
     { status: 'restore_failed' },
     { status: 'snapshot_refused' },

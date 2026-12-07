@@ -4,6 +4,7 @@ import { IpcFailure } from '@main/ipcWrap'
 import type { IpcHandlers } from '@main/ipc/handlers'
 import { listSnapshots, snapshotDirFor } from '@main/services/db/dbSnapshots'
 import type { UnreadableDatabaseRecovery } from '@main/services/db/dbStartupRecovery'
+import type { DbRecoveryKeepResult, DbRecoveryRestoreResult } from '@shared/ipc'
 
 // The startup recovery window's handlers (#1739). They are registered before
 // the database opens and removed once a copy is restored; from then on
@@ -37,9 +38,13 @@ export function dbRecoveryHandlers(
   dbPath: string,
   { recovery, openPath, homeDir, onRestored, onReadable, quit }: DbRecoveryPorts
 ): IpcHandlers<DbRecoveryChannel> {
-  const started = <T extends { status: string }>(result: T): T => {
+  const started = <T extends DbRecoveryKeepResult | DbRecoveryRestoreResult>(result: T): T => {
     if (result.status === 'restored') onRestored()
     if (result.status === 'readable') onReadable()
+    // The window shows this path, so it is shortened as the database path is.
+    if (result.status === 'ended') {
+      return { ...result, keptCopyPath: displayPath(result.keptCopyPath, homeDir) }
+    }
     return result
   }
 

@@ -895,8 +895,15 @@ export type DbRecoveryKeepResult =
   // copy an earlier call made stays, as does the one a restore made before it
   // staged the snapshot and found this.
   | { status: 'readable' }
+  // A restore of this launch got as far as replacing files and did not leave a
+  // database that reads. The file may be changed, and every call after that
+  // restore answers this and touches no file. `keptCopyPath` is the copy that
+  // restore kept of the file as it was, shortened for display as
+  // `databasePath` is.
+  | { status: 'ended'; keptCopyPath: string }
 
 // `restore_failed`: the unreadable file was copied first and that copy is kept.
+// The restore stopped before it removed or replaced a file, so it can be tried again.
 export type DbRecoveryRestoreResult =
   | { status: 'restored' }
   | { status: 'restore_failed' }

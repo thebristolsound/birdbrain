@@ -450,6 +450,71 @@ describe('the startup recovery window', () => {
       expect(screen.getByText(CHANGED)).toBeTruthy()
     })
 
+    // One restore may reach the replace. When it fails there, the window offers no other.
+    const KEPT = '~/Library/Application Support/Birdbrain/db-snapshots/unreadable-database-1.db'
+
+    const expectEndedScreen = (): void => {
+      expect(
+        screen.getByRole('heading', { name: 'Birdbrain could not restore its database' })
+      ).toBeTruthy()
+      expect(
+        screen.getByText(
+          'A restore failed and may have changed the database file. The file as it was is in ' +
+            'the copies folder. Birdbrain will not try another restore. Quit, and keep the copy below.'
+        )
+      ).toBeTruthy()
+      expect(screen.getByText('Copy of the file as it was')).toBeTruthy()
+      expect(screen.getByText(KEPT)).toBeTruthy()
+      // Quit and the two folder links, and nothing that restores or chooses a copy.
+      expect(screen.getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
+        'Open the data folder',
+        'Open the copies folder',
+        'Quit'
+      ])
+      expect(screen.queryAllByRole('radio')).toEqual([])
+      expect(document.body.textContent).not.toContain('Nothing has been changed')
+    }
+
+    it('offers only to quit, and names the kept copy, when the restore ends the recovery', async () => {
+      const { dbRecovery, keep, restore, settle } = await mount([NEWEST, MIDDLE], {
+        copiesFolderExists: false
+      })
+      confirmRestore()
+      await settle(keep, { status: 'kept' })
+      await settle(restore, { status: 'ended', keptCopyPath: KEPT })
+
+      expectEndedScreen()
+      click('Open the copies folder')
+      click('Open the data folder')
+      expect(dbRecovery.openCopiesFolder).toHaveBeenCalledOnce()
+      expect(dbRecovery.openDataFolder).toHaveBeenCalledOnce()
+      click('Quit')
+      expect(dbRecovery.quit).toHaveBeenCalledOnce()
+      expect(dbRecovery.restore).toHaveBeenCalledOnce()
+    })
+
+    it('shows the same screen when the copy step says the recovery has ended', async () => {
+      const { dbRecovery, keep, settle } = await mount([NEWEST])
+      confirmRestore()
+      await settle(keep, { status: 'ended', keptCopyPath: KEPT })
+
+      expectEndedScreen()
+      expect(dbRecovery.restore).not.toHaveBeenCalled()
+    })
+
+    it('says so on that screen when a folder does not open', async () => {
+      const { dbRecovery, keep, restore, settle } = await mount([NEWEST])
+      dbRecovery.openCopiesFolder.mockRejectedValue(new Error('Could not open the folder'))
+      confirmRestore()
+      await settle(keep, { status: 'kept' })
+      await settle(restore, { status: 'ended', keptCopyPath: KEPT })
+      click('Open the copies folder')
+
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'Birdbrain could not open the folder.'
+      )
+    })
+
     it.each<[DbRecoveryRestoreResult, string]>([
       [{ status: 'snapshot_refused' }, 'could not be read. Nothing was replaced.'],
       [{ status: 'copy_failed', cause: 'disk-full' }, 'Nothing was replaced.']
@@ -477,6 +542,11 @@ describe('the startup recovery window', () => {
     const again = await mount([NEWEST])
     confirmRestore()
     await again.settle(again.keep, { status: 'readable' })
+    seen.push(document.body.textContent ?? '')
+    cleanup()
+    const last = await mount([NEWEST])
+    confirmRestore()
+    await last.settle(last.keep, { status: 'ended', keptCopyPath: '~/db-snapshots/copy.db' })
     seen.push(document.body.textContent ?? '')
 
     for (const text of seen) {

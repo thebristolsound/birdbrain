@@ -223,6 +223,11 @@ describe('the checks before the parse', () => {
     expect(decodeRecords(bytes)).toEqual(failed(TOO_DEEP))
   })
 
+  // The UTF-8 decode refuses these bytes as well, so the sentence shows the pass runs first.
+  it('refuses bytes that nest too deep and are not UTF-8 for their nesting', () => {
+    expect(decodeRecords(Uint8Array.of(0xff, 0x5b, 0x5b, 0x5b, 0x5b))).toEqual(failed(TOO_DEEP))
+  })
+
   it('reads three levels of brackets as far as the shape check', () => {
     expect(decodeRecords(utf8('[[[]]]'))).toEqual(failed(/not an object holding an adapter/))
     expect(decodeRecords(utf8('[[['))).toEqual(failed(/not valid JSON/))

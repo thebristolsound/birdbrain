@@ -590,6 +590,24 @@ describe('the startup recovery window', () => {
       expect(dbRecovery.startAsIs).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['with a path the copy is not at', KEPT],
+      ['with no path', null]
+    ])('does not say the copy stays when it was not found, %s', async (_what, keptCopyPath) => {
+      await mount([NEWEST], {
+        earlierFailure: { keptCopyPath, keptCopyFound: false, database: 'reads' }
+      })
+      click('Start on the file as it is')
+
+      expect(
+        screen.getByText(
+          'Birdbrain will not show this window for that restore again. Birdbrain did not find ' +
+            'the copy it kept of the file as it was.'
+        )
+      ).toBeTruthy()
+      expect(document.body.textContent).not.toContain('stays in the copies folder')
+    })
+
     it('starts on the file as it is once confirmed, and says nothing was replaced', async () => {
       const { dbRecovery, start, settle } = await mount([NEWEST], { earlierFailure: reads })
       click('Start on the file as it is')

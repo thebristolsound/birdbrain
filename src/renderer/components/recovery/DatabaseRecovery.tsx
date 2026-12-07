@@ -377,8 +377,10 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
           may have changed the file, so it may not hold what it held before.
         </p>
         <p className="text-text-muted">
-          Birdbrain will not show this window for that restore again. The copy of the file as it was
-          stays in the copies folder.
+          Birdbrain will not show this window for that restore again.{' '}
+          {earlierFailure?.keptCopyFound
+            ? 'The copy of the file as it was stays in the copies folder.'
+            : 'Birdbrain did not find the copy it kept of the file as it was.'}
         </p>
         <div className={FOOT}>
           <span />

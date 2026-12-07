@@ -14,7 +14,9 @@ No value in these files refers to a real person, account, or site. The handle is
 | `sherlock-0.16.2.csv` | Sherlock 0.16.2 | `--csv` | A header and 3 claimed rows |
 | `sherlock-0.16.2-print-all.csv` | Sherlock 0.16.2 | `--csv --print-all` | A header and 5 rows |
 
-The package that reads these files is not built. The
+The tests in the folder above read these files through the package's entry point.
+`fixtures.test.ts` pins the SHA-256 of each file and the records the package reads from it, or
+the refusal. The
 [OSINT tool adapter design](../../../../../docs/specs/2026-11-28-osint-tool-adapter-design.md)
 says which adapter must read each file and which files it must refuse.
 

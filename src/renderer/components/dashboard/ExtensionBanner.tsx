@@ -3,12 +3,20 @@ import { Puzzle, FolderOpen, CheckCircle, BookOpen } from 'lucide-react'
 import { Badge, Card, Button } from '@renderer/components/ui'
 import { openExtensionFolder } from '@renderer/lib/api/system'
 import { startTour } from '@renderer/components/onboarding/startTour'
+import { SignalText } from '@renderer/components/status/SignalText'
+import { EXTENSIONS_PAGE } from '@renderer/components/status/statusGroupModel'
+import { versionsDiffer, type ExtensionVersions } from '@renderer/lib/extensionVersion'
+import { cn } from '@renderer/lib/utils'
 
 interface ExtensionBannerProps {
   connected: boolean
+  /** The connected extension's reported version beside the app's, or null while none is. */
+  versions?: ExtensionVersions | null
 }
 
-export function ExtensionBanner({ connected }: ExtensionBannerProps) {
+const ROW = 'p-[var(--d-card)] flex items-center justify-between gap-5'
+
+export function ExtensionBanner({ connected, versions = null }: ExtensionBannerProps) {
   const [folderError, setFolderError] = useState<string | null>(null)
 
   const handleOpenFolder = async () => {
@@ -21,38 +29,83 @@ export function ExtensionBanner({ connected }: ExtensionBannerProps) {
     }
   }
 
+  const connectedRow = (
+    <>
+      <div className="flex items-center gap-5">
+        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center flex-shrink-0">
+          <CheckCircle className="h-6 w-6 text-success-fg" />
+        </div>
+        <div>
+          <h4 className="font-display font-bold text-sm text-text-primary">
+            Browser Extension Connected
+          </h4>
+        </div>
+      </div>
+      <div className="flex items-center gap-3">
+        <Badge
+          variant="success"
+          size="pill"
+          className="h-auto px-3 py-1 font-display text-[11px] font-semibold"
+        >
+          <CheckCircle className="h-3.5 w-3.5" />
+          Connected
+        </Badge>
+      </div>
+    </>
+  )
+
+  // An extension from another release still connects, so the row stays and the advice is added
+  // under it (#631). The versions show here only; the status rows are too narrow for both.
+  const advice = connected && versions && versionsDiffer(versions) ? versions : null
+
   // The mock's `browser` anchor rings a top-bar Browser button that opens a
   // simulated Chrome window. This app has neither, so the tour step rings the
   // banner it is actually describing — present in both connected states, and on
   // the dashboard route the step already declares. Sent back as #707.
   return (
-    <Card
-      data-tour="browser"
-      className="mt-8 p-[var(--d-card)] flex items-center justify-between gap-5"
-    >
-      {connected ? (
+    <Card data-tour="browser" className={cn('mt-8', advice ? 'overflow-hidden' : ROW)}>
+      {advice ? (
         <>
-          <div className="flex items-center gap-5">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center flex-shrink-0">
-              <CheckCircle className="h-6 w-6 text-success-fg" />
+          <div className={ROW}>{connectedRow}</div>
+          <div
+            data-testid="extension-version-advice"
+            className="flex flex-col gap-2 border-t border-border px-[var(--d-card)] pb-3.5 pt-2.5 text-xs text-text-secondary"
+          >
+            <p className="flex gap-2">
+              <span
+                aria-hidden="true"
+                className="mt-1 h-2 w-2 shrink-0 rounded-full shadow-[inset_0_0_0_1.5px_var(--color-warning-mark)] forced-colors:border-2"
+              />
+              <span>
+                <SignalText
+                  text={`The extension's version does not match this app. Reload it at ${EXTENSIONS_PAGE} to run the copy this app installed.`}
+                />
+              </span>
+            </p>
+            <p className="pl-4 font-mono text-[11px] text-text-muted">
+              {advice.version === null
+                ? 'Extension version not reported'
+                : `Extension ${advice.version}`}
+              {` · this app ${advice.appVersion}`}
+            </p>
+            <div className="pl-4">
+              <button
+                type="button"
+                onClick={handleOpenFolder}
+                className="text-xs text-accent underline underline-offset-2"
+              >
+                Open extension folder
+              </button>
+              {folderError && (
+                <p role="alert" className="mt-2 text-xs text-danger-fg">
+                  {folderError}
+                </p>
+              )}
             </div>
-            <div>
-              <h4 className="font-display font-bold text-sm text-text-primary">
-                Browser Extension Connected
-              </h4>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <Badge
-              variant="success"
-              size="pill"
-              className="h-auto px-3 py-1 font-display text-[11px] font-semibold"
-            >
-              <CheckCircle className="h-3.5 w-3.5" />
-              Connected
-            </Badge>
           </div>
         </>
+      ) : connected ? (
+        connectedRow
       ) : (
         <>
           <div className="flex min-w-0 items-center gap-5">

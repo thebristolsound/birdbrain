@@ -153,6 +153,7 @@ beforeEach(() => {
   useAppStore.setState({
     sessionActive: false,
     connectedToExtension: false,
+    extensionVersions: null,
     activeCaseId: null,
     stopConfirmOpen: false,
     startDialogCaseId: null,
@@ -328,6 +329,25 @@ describe("the capture control's menu", () => {
     expect(within(openMenu()).getByTestId('launch-control-extension').textContent).toBe(
       'ExtensionConnected'
     )
+  })
+
+  // #631: the menu's 300 pixels take the shorter advice, wrapped, with the page's address in code.
+  it('says when the connected extension is another version than the app', () => {
+    useAppStore.setState({
+      connectedToExtension: true,
+      extensionVersions: { version: null, appVersion: '0.9.4' }
+    })
+    setup()
+    const row = within(openMenu()).getByTestId('launch-control-extension')
+    expect(row.textContent).toBe(
+      'ExtensionConnected · version differs. Reload at chrome://extensions.'
+    )
+    const value = within(row).getByTitle(
+      'Connected · version differs. Reload at chrome://extensions.'
+    )
+    expect(value.className).toContain('text-warning-fg')
+    expect(value.className).not.toContain('truncate')
+    expect(within(value).getByText('chrome://extensions').className).toContain('font-mono')
   })
 
   // ADR-0032 VPN rule 2: the words the top bar no longer prints are printed where a contact

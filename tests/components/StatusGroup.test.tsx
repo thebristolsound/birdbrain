@@ -78,6 +78,7 @@ beforeEach(() => {
   navigate.mockClear()
   useAppStore.setState({
     connectedToExtension: true,
+    extensionVersions: null,
     sessionActive: false,
     captureEvents: [],
     captureStats: { successCount: 0, failCount: 0, skipCount: 0 }
@@ -520,6 +521,35 @@ describe('StatusGroup announcements and popover', () => {
     expect(row.textContent).toContain('Direct · VPN not seen')
     expect(within(row).getByTestId('status-dot').dataset.severity).toBe('warning')
     expectRing(within(row).getByTestId('status-dot'))
+  })
+
+  // #631: an extension from another release rings its own dot, and its popover row keeps the
+  // whole advice, wrapped rather than cut by an ellipsis, with the page's address in code.
+  it('rings the extension and wraps its advice when its version differs from the app', async () => {
+    useAppStore.setState({ extensionVersions: { version: '0.9.2', appVersion: '0.9.4' } })
+    renderWith({ kind: 'direct' }, true)
+    const button = await screen.findByTestId('status-group')
+    await waitFor(() => expect(button.dataset.severity).toBe('warning'))
+    expectRing(button.querySelectorAll<HTMLElement>('[data-testid="status-dot"]')[0])
+    expect(within(button).queryByTestId('status-word')).toBeNull()
+    fireEvent.click(button)
+    const row = await screen.findByTestId('status-row-extension')
+    expect(row.textContent).toBe(
+      'ExtensionConnected · version differs from this app. Reload it at chrome://extensions.'
+    )
+    expect(within(row).getByText('chrome://extensions').className).toContain('font-mono')
+    expect(row.querySelector('.truncate')).toBeNull()
+    expectRing(within(row).getByTestId('status-dot'))
+  })
+
+  it('keeps a matching extension nominal', async () => {
+    useAppStore.setState({ extensionVersions: { version: '0.9.4', appVersion: '0.9.4' } })
+    renderWith({ kind: 'direct' }, true)
+    const button = await screen.findByTestId('status-group')
+    await waitFor(() => expect(button.getAttribute('aria-label')).toMatch(/^Status: all nominal/))
+    fireEvent.click(button)
+    const row = await screen.findByTestId('status-row-extension')
+    expect(row.textContent).toBe('ExtensionConnected')
   })
 
   // Both are off nominal here, so the icon has an Egress icon to lose to.

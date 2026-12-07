@@ -25,6 +25,7 @@ import {
 } from '@renderer/components/ui'
 import { cn } from '@renderer/lib/utils'
 import { useAppStore } from '@renderer/stores/appStore'
+import { versionsDiffer } from '@renderer/lib/extensionVersion'
 import { casesQueryOptions } from '@renderer/lib/api/cases'
 import { useSessionMutations } from '@renderer/lib/api/session'
 import { settingsQueryOptions } from '@renderer/lib/api/settings'
@@ -33,6 +34,7 @@ import { launchedBrowserStatusQueryOptions } from '@renderer/lib/api/launchedBro
 import { confirmContact } from '@renderer/lib/vpnWarning'
 import { RecordingMark } from '@renderer/components/status/RecordingMark'
 import { statusModel, type Signal } from '@renderer/components/status/statusGroupModel'
+import { SignalText } from '@renderer/components/status/SignalText'
 import {
   CaptureSessionPanel,
   useCaptureSessionView
@@ -172,6 +174,7 @@ function SessionPopover({
 // whether a VPN is seen. The same model the status control reads, so the two cannot disagree.
 function useContactSignals(): { extension: Signal; egress: Signal } {
   const connectedToExtension = useAppStore((s) => s.connectedToExtension)
+  const extensionVersions = useAppStore((s) => s.extensionVersions)
   const { data: settings, isError: settingsFailed } = useQuery(settingsQueryOptions)
   const egress = settings?.egress
   const direct = egress?.kind === 'direct'
@@ -182,6 +185,7 @@ function useContactSignals(): { extension: Signal; egress: Signal } {
     vpnSeen: direct && !vpnFailed ? vpn?.vpnSeen : undefined,
     vpnReadFailed: direct && vpnFailed,
     connectedToExtension,
+    extensionVersionDiffers: versionsDiffer(extensionVersions),
     successCount: 0,
     failCount: 0,
     sessionActive: false
@@ -472,27 +476,36 @@ function CaptureMenu({ caseId, recording, into }: CaptureMenuProps) {
 const ITEM_ICON = 'h-3.5 w-3.5 shrink-0 text-text-muted'
 
 // A fact, not an action: it takes no focus and no click.
+// Advice, a signal with a menu text of its own, wraps where a label would end in an ellipsis.
 function SignalRow({ icon: Icon, signal }: { icon: typeof Puzzle; signal: Signal }) {
+  const text = signal.short ?? signal.text
   return (
     <div
       role="none"
       data-testid={`launch-control-${signal.key}`}
-      className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-text-secondary"
+      className={cn(
+        'flex gap-2 px-3 py-1.5 text-[11px] text-text-secondary',
+        signal.short ? 'items-start' : 'items-center'
+      )}
     >
-      <Icon aria-hidden="true" className="h-3 w-3 shrink-0 text-text-muted" />
-      <span className="text-text-primary">{signal.name}</span>
+      <Icon
+        aria-hidden="true"
+        className={cn('h-3 w-3 shrink-0 text-text-muted', signal.short && 'mt-0.5')}
+      />
+      <span className="shrink-0 text-text-primary">{signal.name}</span>
       <span
         className={cn(
-          'ml-auto min-w-0 truncate',
+          'ml-auto min-w-0',
+          signal.short ? 'text-right' : 'truncate',
           signal.severity === 'warning'
             ? 'text-warning-fg'
             : signal.severity === 'danger'
               ? 'text-danger-fg'
               : 'text-text-muted'
         )}
-        title={signal.text}
+        title={text}
       >
-        {signal.text}
+        <SignalText text={text} />
       </span>
     </div>
   )

@@ -122,8 +122,9 @@ export class RecaptureTimeout extends Error {
   }
 }
 
-// The renderer throws it when a render on a Persona's session could not leave the session as it
-// found it. The queue then starts no further job under that Persona (#2404).
+// The renderer throws it when the consent blocker failed to enable on a Persona's session and the
+// undo of that enable failed too. The queue then starts no further job under that Persona (#2404).
+// A disable that throws as a render ends is logged, and does not throw this.
 export class PersonaSessionUnusable extends Error {
   constructor(cause: unknown) {
     super(

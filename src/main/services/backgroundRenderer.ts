@@ -943,10 +943,12 @@ function createStepClock(first: RenderStep, onStep?: (step: RenderStep) => void)
 //
 // With `personaId` the session is that Persona's instead (#1499): persistent, so
 // the page gets the Persona's cookies, and shared with the Persona's earlier and
-// later renders. The queue runs one render on it at a time. Everything a render
-// puts on such a session is therefore set again or taken off by each render: the
-// Egress, the service workers and cache storage a page left, the consent
-// blocking and the request listeners.
+// later renders. The queue runs one render on it at a time. Each render sets the
+// Egress again, clears the service workers and cache storage a page left, and
+// takes off its own consent blocking and request listeners as it ends. Only a
+// failed undo of the consent blocking enable is reported to the queue
+// (`PersonaSessionUnusable`); a disable that throws at teardown is logged, and
+// the session is used again.
 export const renderPageInHiddenWindow: RenderPage = async (
   url,
   { timeoutMs, captureId, toolVersion, onStep, signal, onEnd, personaId }

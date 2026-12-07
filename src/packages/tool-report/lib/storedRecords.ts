@@ -1,4 +1,4 @@
-import { MAX_RECORDS } from './limits'
+import { MAX_RECORDS, MAX_STORED_RECORDS_BYTES } from './limits'
 import { decodeUtf8 } from './text'
 import type {
   AdapterDescription,
@@ -71,6 +71,9 @@ function isRecord(value: unknown): value is ToolReportRecord {
 }
 
 export function decodeRecords(bytes: Uint8Array): DecodedRecords {
+  if (bytes.length > MAX_STORED_RECORDS_BYTES) {
+    return failed(`is ${bytes.length} bytes, over the ${MAX_STORED_RECORDS_BYTES} bytes one may be`)
+  }
   const text = decodeUtf8(bytes)
   if (text === null) return failed('is not valid UTF-8')
   let stored: unknown

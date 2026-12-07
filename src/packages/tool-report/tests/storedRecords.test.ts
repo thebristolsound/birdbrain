@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { decodeRecords, encodeRecords, readToolReport } from '../index'
+import {
+  MAX_REPORT_BYTES,
+  MAX_STORED_RECORDS_BYTES,
+  decodeRecords,
+  encodeRecords,
+  listAdapters,
+  readToolReport
+} from '../index'
 import type { ToolReportSuccess } from '../index'
-import { MAIGRET, MAIGRET_RECORDS, SHERLOCK, fixture, sha256, utf8 } from './helpers'
+import {
+  MAIGRET,
+  MAIGRET_RECORDS,
+  SHERLOCK,
+  fixture,
+  sha256,
+  sherlock,
+  sherlockRow,
+  utf8
+} from './helpers'
 
 // The stored form of the Maigret fixture's reading, written out by hand: UTF-8 JSON with
 // no whitespace, the adapter before the records, and each object's keys in this order.
@@ -180,4 +196,60 @@ describe('decodeRecords', () => {
     expect(decodeRecords(list(25_000))).toMatchObject({ ok: true })
     expect(decodeRecords(list(25_001))).toEqual(failed(/more than 25000 records/))
   })
+})
+
+describe('the stored byte ceiling', () => {
+  it('is six times the report limit plus 64 bytes for each of 25,000 records', () => {
+    expect(MAX_STORED_RECORDS_BYTES).toBe(6 * MAX_REPORT_BYTES + 64 * 25_000)
+    expect(MAX_STORED_RECORDS_BYTES).toBe(202_926_592)
+  })
+
+  // A saved list of exactly `size` bytes: the Maigret list, then spaces, which JSON allows
+  // after a value.
+  function storedOfSize(size: number): Uint8Array {
+    const bytes = new Uint8Array(size).fill(0x20)
+    bytes.set(utf8(MAIGRET_STORED))
+    return bytes
+  }
+
+  it('decodes a saved list of 202,926,592 bytes', () => {
+    expect(decodeRecords(storedOfSize(202_926_592))).toEqual({
+      ok: true,
+      adapter: MAIGRET,
+      records: MAIGRET_RECORDS
+    })
+  })
+
+  it('refuses a saved list of 202,926,593 bytes that would decode', () => {
+    expect(decodeRecords(storedOfSize(202_926_593))).toEqual(
+      failed(/is 202926593 bytes, over the 202926592 bytes/)
+    )
+  })
+
+  it('writes six bytes at most for each byte of a report of control bytes', () => {
+    const report = sherlock([sherlockRow('Alpha', { name: '\u0001'.repeat(60_000) })])
+    const read = readToolReport(report)
+    if (!read.ok) throw new Error(read.refusal.message)
+    const stored = encodeRecords(read)
+    expect(stored.length).toBeGreaterThan(5.9 * report.length)
+    expect(stored.length).toBeLessThanOrEqual(6 * report.length)
+    expect(decodeRecords(stored)).toEqual(read)
+  })
+
+  it.each(listAdapters())(
+    'writes 64 bytes a record at most around the text of a full $id reading',
+    (adapter) => {
+      // The widest a record is with no text in it: no address, no identifier, and the
+      // last line a report of the largest size can have.
+      const records = Array.from({ length: 25_000 }, () => ({
+        site: '',
+        address: null,
+        identifier: null,
+        line: MAX_REPORT_BYTES + 1
+      }))
+      const stored = encodeRecords({ ok: true, adapter, records })
+      expect(stored.length).toBeLessThanOrEqual(64 * 25_000)
+      expect(decodeRecords(stored)).toEqual({ ok: true, adapter, records })
+    }
+  )
 })

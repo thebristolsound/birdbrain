@@ -60,11 +60,19 @@ describe('roadmap-status.yml', () => {
     expect(workflow).not.toMatch(/^\s*environment:/m)
   })
 
-  it('queues behind a run in progress instead of cancelling it', () => {
+  it('never cancels a run in progress, and keeps scheduled runs in a group of their own', () => {
+    // An issue event must not cancel a waiting scheduled run: the Health workflow counts a
+    // cancelled scheduled run towards its failure streak.
     expect(block('concurrency').map((line) => line.trim())).toEqual([
-      'group: roadmap-status',
+      'group: roadmap-status-${{ github.event_name }}',
       'cancel-in-progress: false'
     ])
+  })
+
+  it('is on the list the Health workflow watches for a failure streak', () => {
+    const check = readFileSync(join(ROOT, '.github', 'scripts', 'health', 'check.sh'), 'utf8')
+    const watched = /^WORKFLOWS=\(([^)]*)\)$/m.exec(check)?.[1].split(/\s+/) ?? []
+    expect(watched).toContain('roadmap-status.yml')
   })
 
   it('pins every action to a full commit', () => {

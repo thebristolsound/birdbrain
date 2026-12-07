@@ -39,10 +39,12 @@ permissions:
   issues: write
   pull-requests: read
 
-# One run at a time. GitHub keeps only the newest waiting run of a group, so a burst
-# of label changes becomes one rewrite after the run in progress.
+# One run at a time for each kind of start. GitHub cancels a waiting run when a newer
+# one of its group queues, so a burst of label changes becomes one rewrite. The groups
+# are apart so that an issue event never cancels a waiting scheduled run: the Health
+# workflow counts a cancelled scheduled run towards its failure streak.
 concurrency:
-  group: roadmap-status
+  group: roadmap-status-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:

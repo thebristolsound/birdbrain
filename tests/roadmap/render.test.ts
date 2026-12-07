@@ -40,7 +40,7 @@ describe('renderMarkdown', () => {
 
   it('opens with when and what it was computed from, and the totals', () => {
     expect(markdown).toMatch(/^# Roadmap status\n\nComputed 2026-12-06T12:00:00.000Z from /)
-    expect(markdown).toContain('[#1](https://github.com/acme/widgets/issues/1) Delivery roadmap')
+    expect(markdown).toContain('[#1](https://github.com/acme/widgets/issues/1) `Delivery roadmap`')
     expect(markdown).toContain('10 open issues, 5 on the roadmap, 1 open pull request.')
     expect(markdown).toContain('Run: https://example.test/run/1')
   })
@@ -48,10 +48,10 @@ describe('renderMarkdown', () => {
   it('lists what waits on the maintainer with the reason and the age', () => {
     expect(markdown).toContain('2 items wait on the maintainer.')
     expect(markdown).toContain(
-      '- `next: merge` [PR #90](https://github.com/acme/widgets/pull/90) Pull 90 (changed 1 day ago)'
+      '- `next: merge` [PR #90](https://github.com/acme/widgets/pull/90) `Pull 90` (changed 1 day ago)'
     )
     expect(markdown).toContain(
-      '- `needs-decision` [#24](https://github.com/acme/widgets/issues/24) Issue 24 (changed 1 day ago)'
+      '- `needs-decision` [#24](https://github.com/acme/widgets/issues/24) `Issue 24` (changed 1 day ago)'
     )
     expect(markdown).toContain(
       '1 issue waits for triage. The oldest is [#60](https://github.com/acme/widgets/issues/60), opened 16 days ago.'
@@ -60,14 +60,14 @@ describe('renderMarkdown', () => {
 
   it('gives each issue in flight a row with its lane, status, pull request and next action', () => {
     expect(markdown).toContain(
-      '| Programme 20 | [#22](https://github.com/acme/widgets/issues/22) Issue 22 | In review | [PR #90](https://github.com/acme/widgets/pull/90) | next: merge |'
+      '| `Programme 20` | [#22](https://github.com/acme/widgets/issues/22) `Issue 22` | `In review` | [PR #90](https://github.com/acme/widgets/pull/90) | `next: merge` |'
     )
   })
 
   it('says for each lane what it is, how far along it is and what comes next', () => {
     expect(markdown).toContain('current programme, 1 of 4 sub-issues closed.')
     expect(markdown).toContain(
-      '- Next: [#23](https://github.com/acme/widgets/issues/23) Issue 23 (agent, queued)'
+      '- Next: [#23](https://github.com/acme/widgets/issues/23) `Issue 23` (agent, queued)'
     )
     expect(markdown).toContain(
       '- Waiting on the maintainer: [#24](https://github.com/acme/widgets/issues/24)'
@@ -83,7 +83,7 @@ describe('renderMarkdown', () => {
   it('reports the dispatch list and the candidates for it', () => {
     expect(markdown).toContain('The dispatch list holds 1 issue.')
     expect(markdown).toContain(
-      '- [#12](https://github.com/acme/widgets/issues/12) Issue 12 (Lane 10)'
+      '- [#12](https://github.com/acme/widgets/issues/12) `Issue 12` (`Lane 10`)'
     )
   })
 
@@ -140,35 +140,90 @@ describe('renderMarkdown', () => {
     expect(markdown).toContain('- and 2 more')
   })
 
-  it('prints a title so that it cannot mention, hide, link or break a table', () => {
+  it('prints every title as one code span, where GitHub renders no mention, link or comment', () => {
+    const hostile = 'ping @octocat <!-- hide ![x](https://evil.test) \\[y\\](z) #1 `tick`\nsecond'
     const status = computeStatus(
       snapshotOf({
         root: ROOT,
         children: {
-          1: [lane(10, { subTotal: 1 })],
-          10: [
-            issue(11, {
-              title: 'ping @octocat <!-- hide | [x](https://evil.test)\nsecond & line',
-              status: 'In progress'
-            })
-          ]
+          1: [lane(10, { title: hostile, subTotal: 2 })],
+          10: [issue(11, { title: hostile, status: 'In progress' }), issue(12, { title: hostile })]
+        },
+        loose: [issue(60, { title: hostile, labels: ['needs-decision', 'severity:blocking'] })],
+        pulls: [pull(90, { title: hostile, labels: ['next: merge'] })]
+      }),
+      { now: NOW }
+    )
+    const markdown = renderMarkdown(status)
+    const span = "`ping @octocat <!-- hide ![x](https://evil.test) \\[y\\](z) #1 'tick' second`"
+    // Take every span away: what is left is the text GitHub parses as Markdown.
+    const outside = markdown.split(span).join('')
+    expect(markdown.split(span).length - 1).toBe(7)
+    expect(outside).not.toContain('octocat')
+    expect(outside).not.toContain('evil.test')
+    expect(outside).not.toContain('<!--')
+    expect(outside).not.toContain('tick')
+  })
+
+  it('escapes a pipe in a table cell and nowhere else', () => {
+    const status = computeStatus(
+      snapshotOf({
+        root: ROOT,
+        children: {
+          1: [lane(10, { subTotal: 2 })],
+          10: [issue(11, { title: 'a | b', status: 'In progress' }), issue(12, { title: 'c | d' })]
         }
       }),
       { now: NOW }
     )
     const markdown = renderMarkdown(status)
-    expect(markdown).toContain(
-      'ping &#64;octocat &lt;!-- hide \\| \\[x\\](https://evil.test) second &amp; line'
+    expect(markdown).toContain('`a \\| b` | `In progress` |')
+    expect(markdown).toContain('- Next: [#12](https://github.com/acme/widgets/issues/12) `c | d`')
+  })
+
+  it('cuts a long title', () => {
+    const status = computeStatus(
+      snapshotOf({
+        root: ROOT,
+        children: { 1: [lane(10, { subTotal: 1 })], 10: [issue(11, { title: 'x'.repeat(500) })] }
+      }),
+      { now: NOW }
     )
-    expect(markdown).not.toContain('@octocat')
-    expect(markdown).not.toContain('<!--')
+    expect(renderMarkdown(status)).toContain(`\`${'x'.repeat(117)}...\` (untriaged)`)
+  })
+
+  it('cuts the in-flight table, the lanes and the pull requests of one issue', () => {
+    const lanes = Array.from({ length: 25 }, (_, index) => lane(1000 + index, { subTotal: 2 }))
+    const children: Record<number, ReturnType<typeof issue>[]> = { 1: lanes }
+    for (const entry of lanes) {
+      children[entry.number] = [
+        issue(entry.number * 10, { status: 'In progress' }),
+        issue(entry.number * 10 + 1, { status: 'In progress' })
+      ]
+    }
+    const status = computeStatus(
+      snapshotOf({
+        root: ROOT,
+        children,
+        pulls: Array.from({ length: 6 }, (_, index) => pull(90 + index, { closes: [10000] }))
+      }),
+      { now: NOW }
+    )
+    const markdown = renderMarkdown(status)
+    expect(markdown.match(/^\| `Lane /gm)?.length).toBe(25)
+    expect(markdown).toContain('| and 25 more | | | | |')
+    expect(markdown.match(/^### /gm)?.length).toBe(20)
+    expect(markdown).toContain('5 more programmes and lanes are not shown.')
+    expect(markdown).toContain(
+      '[PR #92](https://github.com/acme/widgets/pull/92), and 3 more | none recorded |'
+    )
   })
 })
 
 describe('renderText and renderJson', () => {
   it('prints the same status without link targets', () => {
     const text = renderText(FULL)
-    expect(text).toContain('- `next: merge` PR #90 Pull 90 (changed 1 day ago)')
+    expect(text).toContain('- `next: merge` PR #90 `Pull 90` (changed 1 day ago)')
     expect(text).not.toContain('https://github.com')
   })
 

@@ -22,7 +22,7 @@ set -euo pipefail
 WARN_DAYS=14
 # Two consecutive scheduled failures is an alert: one can be a runner flake,
 # two of the same job is a condition. For the 4-hourly dispatch that is eight
-# hours; for the weekly jobs, two weeks.
+# hours; for the weekly jobs, two weeks; for the half-hourly roadmap status, an hour.
 STREAK=2
 WORKFLOWS=(dispatch.yml doc-curator.yml stale-agent-issues.yml repo-health.yml roadmap-status.yml)
 

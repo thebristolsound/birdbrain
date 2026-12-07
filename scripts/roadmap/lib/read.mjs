@@ -29,7 +29,7 @@ query($owner: String!, $name: String!, $after: String) {
         isDraft
         updatedAt
         labels(first: 50) { nodes { name } }
-        closingIssuesReferences(first: 20) { nodes { number } }
+        closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
       }
     }
   }
@@ -91,6 +91,11 @@ const readTree = (gh, repo, root) => {
         `repos/${repo}/issues/${parent.number}/sub_issues?per_page=100`,
         `sub-issue list for #${parent.number}`
       ).map(issueOf)
+      // GitHub counted sub-issues here when it listed the parent. An empty answer now
+      // is a failed read, and printing it would show the lane as having no work.
+      if (parent.subTotal > 0 && listed.length === 0) {
+        throw new Error(`GitHub listed no sub-issues for #${parent.number}, which has some`)
+      }
       children[parent.number] = listed
       next.push(...listed.filter((child) => child.subTotal > 0 && !(child.number in children)))
     }
@@ -126,7 +131,11 @@ const readPulls = (gh, repo) => {
         draft: node.isDraft === true,
         updatedAt: node.updatedAt,
         labels: labelNames(node.labels?.nodes),
-        closes: (node.closingIssuesReferences?.nodes ?? []).map((issue) => issue.number)
+        // A pull request can close an issue in another repository, and its number
+        // would match an unrelated issue here.
+        closes: (node.closingIssuesReferences?.nodes ?? [])
+          .filter((issue) => issue.repository?.nameWithOwner === repo)
+          .map((issue) => issue.number)
       })
     }
     after = connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null

@@ -77,7 +77,13 @@ export const rawIssue = (
   sub_issues_summary: { total: subs, completed: 0, percent_completed: 0 }
 })
 
-type RawPull = { number: number; closes?: number[]; labels?: string[]; draft?: boolean }
+type RawPull = {
+  number: number
+  closes?: number[]
+  closesElsewhere?: number[]
+  labels?: string[]
+  draft?: boolean
+}
 
 // One page of the GraphQL pull request query.
 export const pullsPage = (pulls: RawPull[], next: string | null = null) => ({
@@ -85,15 +91,28 @@ export const pullsPage = (pulls: RawPull[], next: string | null = null) => ({
     repository: {
       pullRequests: {
         pageInfo: { hasNextPage: next !== null, endCursor: next },
-        nodes: pulls.map(({ number, closes = [], labels = [], draft = false }) => ({
-          number,
-          title: `Pull ${number}`,
-          url: `https://github.com/acme/widgets/pull/${number}`,
-          isDraft: draft,
-          updatedAt: '2026-12-05T12:00:00Z',
-          labels: { nodes: labels.map((name) => ({ name })) },
-          closingIssuesReferences: { nodes: closes.map((closed) => ({ number: closed })) }
-        }))
+        nodes: pulls.map(
+          ({ number, closes = [], closesElsewhere = [], labels = [], draft = false }) => ({
+            number,
+            title: `Pull ${number}`,
+            url: `https://github.com/acme/widgets/pull/${number}`,
+            isDraft: draft,
+            updatedAt: '2026-12-05T12:00:00Z',
+            labels: { nodes: labels.map((name) => ({ name })) },
+            closingIssuesReferences: {
+              nodes: [
+                ...closes.map((closed) => ({
+                  number: closed,
+                  repository: { nameWithOwner: 'acme/widgets' }
+                })),
+                ...closesElsewhere.map((closed) => ({
+                  number: closed,
+                  repository: { nameWithOwner: 'other/place' }
+                }))
+              ]
+            }
+          })
+        )
       }
     }
   }

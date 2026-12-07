@@ -116,6 +116,39 @@ describe('readSnapshot', () => {
     )
   })
 
+  it('fails when a parent that has sub-issues lists none', () => {
+    const gh = fakeGh({ [OPEN]: [[ROOT]], [subs(1)]: [[]] })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'GitHub listed no sub-issues for #1, which has some'
+    )
+  })
+
+  it('ignores a pull request closing an issue of another repository', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT]],
+      [subs(1)]: [[rawIssue(10, { parent: 1 })]],
+      graphql: [pullsPage([{ number: 90, closes: [10], closesElsewhere: [10, 11] }])]
+    })
+    expect(readSnapshot({ gh, repo: REPO }).pulls[0].closes).toEqual([10])
+  })
+
+  it('stops at a roadmap with more parent issues than it will walk', () => {
+    const wide = Array.from({ length: 100 }, (_, index) =>
+      rawIssue(100 + index, { parent: 1, subs: 1 })
+    )
+    const fixtures: Record<string, unknown> = { [OPEN]: [[ROOT]], [subs(1)]: [wide] }
+    for (const parent of wide) {
+      const below = Array.from({ length: 2 }, (_, index) =>
+        rawIssue(parent.number * 10 + index, { parent: parent.number, subs: 1 })
+      )
+      fixtures[subs(parent.number)] = [below]
+      for (const child of below) fixtures[subs(child.number)] = [[rawIssue(child.number * 10)]]
+    }
+    expect(() => readSnapshot({ gh: fakeGh(fixtures), repo: REPO })).toThrow(
+      'the roadmap has more than 200 parent issues'
+    )
+  })
+
   it('fails when the pull request list is missing', () => {
     const gh = fakeGh({
       [OPEN]: [[ROOT]],

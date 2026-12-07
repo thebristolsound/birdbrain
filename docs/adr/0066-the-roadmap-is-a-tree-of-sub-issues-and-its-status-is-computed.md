@@ -67,8 +67,9 @@ token can set and that a repository board groups by.
 - Issue statuses and repository boards are a public preview. If GitHub withdraws them, the
   board goes and "In flight" falls back to open pull requests alone. The tree, the command and
   the status issue do not depend on the preview.
-- The workflow token can write the status issue only. Pinning it is a one-time step the
-  maintainer takes by hand.
+- The workflow rewrites the status issue and no other, though its token's `issues: write`
+  permission covers every issue. Pinning the status issue is a one-time step the maintainer
+  takes by hand.
 
 ## Review
 

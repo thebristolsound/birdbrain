@@ -24,6 +24,7 @@ import {
   LINK_PERSONA_ERROR,
   PersonaSessionUnusable,
   RecaptureCancelled,
+  RecaptureTimeout,
   createRecaptureService,
   type RenderedPage,
   type RenderPage
@@ -562,6 +563,42 @@ describe('a Background Job under a Persona', () => {
       finish(B)
       await vi.waitFor(() => expect(jobOf(jobIds[1]).state).not.toBe('running'))
     })
+
+    it('holds the Persona while its job stores the Capture, after the render has returned its page', async () => {
+      let releaseStream: () => void = () => {}
+      const streaming = new Promise<void>((resolve) => (releaseStream = resolve))
+      let ingesting: () => void = () => {}
+      const reachedIngest = new Promise<void>((resolve) => (ingesting = resolve))
+      const calls: string[] = []
+      const svc = makeService(async (url) => {
+        calls.push(url)
+        if (url !== A) return page(url)
+        return page(url, {
+          mhtmlStream: (async function* () {
+            ingesting()
+            await streaming
+            yield Buffer.from(`mhtml-of-${url}`)
+          })()
+        })
+      })
+      const {
+        jobIds: [first]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await reachedIngest
+
+      // The render has settled, a slot is free and the site differs: only the running job holds
+      // the Persona.
+      const {
+        jobIds: [second]
+      } = svc.enqueue([{ url: B, caseId }], { personaId })
+      expect(jobOf(second).state).toBe('queued')
+      expect(calls).toEqual([A])
+
+      releaseStream()
+      await svc.idle()
+      expect(calls).toEqual([A, B])
+      expect([first, second].map((id) => jobOf(id).state)).toEqual(['stored', 'stored'])
+    })
   })
 
   describe("a session a render could not reset (the consent blocker's undo failed)", () => {
@@ -698,6 +735,88 @@ describe('a Background Job under a Persona', () => {
       expect(svc.cancel({ jobId: id })).toEqual({ cancelled: 1, refused: 0 })
       await svc.withPersonaStopped(personaId, () => clear(personaId))
       expect(jobOf(id)).toMatchObject({ state: 'cancelled', error: 'Cancelled' })
+    })
+
+    it("waits for a render the queue's own deadline gave up on, and only then clears", async () => {
+      const { renderPage, hold, finish, rendering } = renders()
+      hold()
+      const svc = makeService(renderPage, { timeoutMs: 40 })
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await vi.waitFor(() => expect(jobOf(id).state).toBe('failed'))
+      // The job has ended, and its render is still winding down on the session.
+      expect(rendering).toEqual([A])
+
+      const order: string[] = []
+      const deleted = svc.withPersonaStopped(personaId, async () => {
+        order.push(`clear with ${rendering.length} rendering`)
+        return clear(personaId)
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(order).toEqual([])
+
+      finish(A)
+      await expect(deleted).resolves.toBe(true)
+      expect(order).toEqual(['clear with 0 rendering'])
+      expect(jobOf(id)).toMatchObject({ state: 'failed', failureKind: 'timeout' })
+    })
+
+    it('leaves a job whose render had already ended to end as that render does', async () => {
+      let ended = false
+      let fail: (err: Error) => void = () => {}
+      // As the renderer at its deadline: it says the render will return no page, then winds down.
+      const svc = makeService(async (_url, opts) => {
+        opts.onEnd?.()
+        ended = true
+        return new Promise<RenderedPage>((_resolve, reject) => (fail = reject))
+      })
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await vi.waitFor(() => expect(ended).toBe(true))
+
+      const deleted = svc.withPersonaStopped(personaId, () => clear(personaId))
+      fail(new RecaptureTimeout(40))
+      await expect(deleted).resolves.toBe(true)
+
+      expect(jobOf(id)).toMatchObject({
+        state: 'failed',
+        failureKind: 'timeout',
+        error: 'Recapture timed out after 40ms'
+      })
+      expect(clear).toHaveBeenCalledTimes(1)
+    })
+
+    it('holds the Persona until the last of two overlapping deletes is done', async () => {
+      const { renderPage, calls } = renders()
+      const svc = makeService(renderPage)
+      const release: Array<() => void> = []
+      const held = (): Promise<void> => new Promise((resolve) => release.push(resolve))
+      const first = svc.withPersonaStopped(personaId, async () => {
+        await held()
+        return false
+      })
+      const second = svc.withPersonaStopped(personaId, async () => {
+        await held()
+        return clear(personaId)
+      })
+      const {
+        jobIds: [id]
+      } = svc.enqueue([{ url: A, caseId }], { personaId })
+      await vi.waitFor(() => expect(release).toHaveLength(2))
+
+      release[0]()
+      await expect(first).resolves.toBe(false)
+      // The second delete is still clearing the session.
+      expect(jobOf(id).state).toBe('queued')
+      expect(calls).toEqual([])
+
+      release[1]()
+      await expect(second).resolves.toBe(true)
+      await svc.idle()
+      expect(jobOf(id)).toMatchObject({ state: 'skipped', failureKind: 'persona-gone' })
+      expect(calls).toEqual([])
     })
 
     it('releases the Persona when the clear fails, and clears a Persona with no job at once', async () => {

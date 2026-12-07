@@ -12,6 +12,8 @@ import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createSessionService, type SessionService } from '@main/services/session'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { listCaptures } from '@main/services/db/captureRepo'
+import { caseExclusionOutcome, matchCaseExclusion } from '@main/services/exclusionPolicy'
+import { safeRegexOutcome } from '@main/services/safeRegex'
 import { MANIFEST_FILENAME } from '@shared/constants'
 import type { CaptureEvent } from '@shared/types'
 
@@ -31,6 +33,22 @@ import type { CaptureEvent } from '@shared/types'
 vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@main/services/tlsCertChain')>()
   return { ...actual, fetchCertChain: vi.fn(async () => null) }
+})
+
+// The budget every pattern evaluation in this file gets. Undefined leaves production's 200 ms; a
+// test that pins the timeout answer sets 1 ms, which a backtracking pattern exceeds on any
+// machine, as tests/shared/urlPatterns.test.ts injects its budget (#2383).
+const regexBudget = vi.hoisted(() => ({ ms: undefined as number | undefined }))
+
+vi.mock('@main/services/safeRegex', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@main/services/safeRegex')>()
+  return {
+    ...real,
+    safeRegexTest: (pattern: string, flags: string, text: string, budgetMs?: number) =>
+      real.safeRegexTest(pattern, flags, text, budgetMs ?? regexBudget.ms),
+    safeRegexOutcome: (pattern: string, flags: string, text: string, budgetMs?: number) =>
+      real.safeRegexOutcome(pattern, flags, text, budgetMs ?? regexBudget.ms)
+  }
 })
 
 // The renderer CaptureEvent a block emits is the ONLY record it leaves — no
@@ -74,6 +92,7 @@ describe('per-case auto-capture exclusions (#400)', () => {
   })
 
   afterEach(async () => {
+    regexBudget.ms = undefined
     await stopCaptureServer()
     closeDatabase()
     rmSync(tempDir, { recursive: true, force: true })
@@ -287,6 +306,93 @@ describe('per-case auto-capture exclusions (#400)', () => {
     expect(res.status).toBe(200)
     expect(listCaptures(caseId)).toHaveLength(1)
   }, 30_000)
+
+  // #2383. The same answer with the budget injected, so it does not depend on the runner: the
+  // pattern matches the URL when the evaluation may finish and runs out of a 1 ms budget.
+  describe('a pattern that runs out of an injected budget', () => {
+    const PATTERN = '/(a+)+b/'
+    const TIMED_OUT_URL = `https://example.com/${'a'.repeat(23)}/x/aaab`
+
+    it('matches when it may finish and times out under the injected budget', () => {
+      expect(safeRegexOutcome('(a+)+b', '', TIMED_OUT_URL, 30_000)).toBe('match')
+      expect(safeRegexOutcome('(a+)+b', '', TIMED_OUT_URL, 1)).toBe('timeout')
+    }, 60_000)
+
+    it('admits a clicked Capture', async () => {
+      const caseId = await seedCase('Timed Out Clicked')
+      setAutoCapturePolicy(caseId, { exclusions: [PATTERN], mode: 'stack' })
+      regexBudget.ms = 1
+
+      expect(matchCaseExclusion(TIMED_OUT_URL, caseId)).toBeNull()
+      const res = await postCapture({ source: 'manual', caseId, url: TIMED_OUT_URL, title: 'T' })
+
+      expect(res.status).toBe(200)
+      expect(listCaptures(caseId)).toHaveLength(1)
+    })
+
+    it('yields the timeout answer, naming the pattern, apart from no match', async () => {
+      const caseId = await seedCase('Timed Out Outcome')
+      setAutoCapturePolicy(caseId, { exclusions: [PATTERN], mode: 'stack' })
+      regexBudget.ms = 1
+
+      expect(caseExclusionOutcome(TIMED_OUT_URL, caseId)).toEqual({
+        kind: 'timeout',
+        pattern: PATTERN
+      })
+      expect(matchCaseExclusion(TIMED_OUT_URL, caseId)).toBeNull()
+
+      // No match is asked under production's budget: on a loaded runner 1 ms can run out
+      // before a pattern that would finish at once has been evaluated.
+      regexBudget.ms = undefined
+      expect(caseExclusionOutcome('https://example.org/page', caseId)).toEqual({
+        kind: 'no-match'
+      })
+      expect(matchCaseExclusion('https://example.org/page', caseId)).toBeNull()
+    })
+
+    it('yields the later pattern that matches, as matchCaseExclusion does', async () => {
+      const caseId = await seedCase('Timed Out Then Match Outcome')
+      setAutoCapturePolicy(caseId, { exclusions: [PATTERN, 'example.com'], mode: 'stack' })
+      regexBudget.ms = 1
+
+      expect(caseExclusionOutcome(TIMED_OUT_URL, caseId)).toEqual({
+        kind: 'match',
+        pattern: 'example.com'
+      })
+    })
+
+    it('does not hide a later pattern that matches', async () => {
+      const caseId = await seedCase('Timed Out Then Match')
+      setAutoCapturePolicy(caseId, { exclusions: [PATTERN, 'example.com'], mode: 'stack' })
+      regexBudget.ms = 1
+
+      expect(matchCaseExclusion(TIMED_OUT_URL, caseId)).toBe('example.com')
+      const res = await postCapture({ source: 'manual', caseId, url: TIMED_OUT_URL, title: 'T' })
+
+      expect(res.status).toBe(403)
+      expect((await readJson(res)).pattern).toBe('example.com')
+    })
+  })
+
+  // With no timeout, caseExclusionOutcome is matchCaseExclusion's answer under another shape.
+  it.each([
+    ['a global pattern', 'https://globalonly.com/page', 'globalonly.com'],
+    ['a case substring', 'https://caseonly.com/page', 'caseonly.com'],
+    ['a case regex literal', 'https://example.gov/records', '/\\.gov(\\.|\\/|$)/i'],
+    ['no pattern', 'https://example.com/ok', null]
+  ])('caseExclusionOutcome agrees with matchCaseExclusion on %s', async (_name, url, expected) => {
+    const caseId = await seedCase(`Outcome ${url}`)
+    updateSettings({ ignoredUrlPatterns: ['globalonly.com'] })
+    setAutoCapturePolicy(caseId, {
+      exclusions: ['caseonly.com', '/\\.gov(\\.|\\/|$)/i'],
+      mode: 'stack'
+    })
+
+    expect(matchCaseExclusion(url, caseId)).toBe(expected)
+    expect(caseExclusionOutcome(url, caseId)).toEqual(
+      expected === null ? { kind: 'no-match' } : { kind: 'match', pattern: expected }
+    )
+  })
 
   it('emits a skipped CaptureEvent naming the matched pattern', async () => {
     const caseId = await seedCase('Event')

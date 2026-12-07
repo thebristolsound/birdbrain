@@ -1003,6 +1003,36 @@ describe('startup recovery of an unreadable database', () => {
         expect(readRestoreEndedMarker(dbPath)).toEqual({ keptCopy: null })
       })
 
+      it.each([
+        ['a path after the prefix', 'unreadable-database-/../../birdbrain.db'],
+        ['a folder before the prefix', `../unreadable-database-2026-12-06T10-00-00-000Z.db`],
+        ['a path after a whole kept-copy name', `${FIRST_COPY}/../../birdbrain.db`],
+        ['a line break after the name', `${FIRST_COPY}\n`]
+      ])('reads no copy from a name that holds a kept-copy name and %s', (_what, keptCopy) => {
+        writeFileSync(markerPath(), JSON.stringify({ keptCopy: FIRST_COPY }))
+        expect(readRestoreEndedMarker(dbPath)).toEqual({ keptCopy: join(snapshotDir, FIRST_COPY) })
+
+        writeFileSync(markerPath(), JSON.stringify({ keptCopy }))
+
+        expect(readRestoreEndedMarker(dbPath)).toEqual({ keptCopy: null })
+      })
+
+      it('flushes the marker to disk before it closes it', () => {
+        writeFileSync(dbPath, UNREADABLE)
+        const recovery = createUnreadableDatabaseRecovery(dbPath)
+        fsHooks.failOn = failRename
+        fsHooks.calls = []
+
+        recovery.restore(NEWER)
+
+        const calls = fsHooks.calls
+        fsHooks.calls = null
+        // The marker is the only file here written through a descriptor.
+        expect(calls.filter((name) => name === 'writeSync')).toHaveLength(1)
+        const written = calls.indexOf('writeSync')
+        expect(calls.slice(written, written + 3)).toEqual(['writeSync', 'fsyncSync', 'closeSync'])
+      })
+
       it('still restores, and logs it, when the marker cannot be removed', () => {
         writeFileSync(dbPath, UNREADABLE)
         // A folder with a file in it at the marker's path: removing it fails.

@@ -16,26 +16,36 @@ them:
 - A **wave session** was started with a prompt that begins with the word `ultracode` and names
   one tracking issue and one wave number. `ultracode` is the harness's opt-in for Workflows at
   full depth, and the word in a session's first prompt is what turns it on. A wave session
-  runs steps 4 and 5 for the wave its prompt names, whatever the table's other rows say, and
-  starts no other session.
-- Every other session is a **planner**: it runs steps 1 to 3 and 6, and starts a wave session
-  for each wave the maintainer gives the go on. A planner cannot turn `ultracode` on for
-  itself, which is why the wave gets a session of its own.
+  runs step 1, then steps 4 and 5, for the wave its prompt names, and starts no other session.
+- Every other session is a **planner**: it runs steps 1 to 3 and 6, starts a wave session
+  for each wave the maintainer gives the go on, and runs a wave itself only under the small
+  wave rule in step 4. A planner cannot turn `ultracode` on for itself, which is why the wave
+  gets a session of its own.
 
 Invoking this skill is the maintainer's request for both: the planner to start wave sessions,
 and each wave session to run Workflows.
 
 ## 1. Find the plan
 
-Read the tracking issue the maintainer named. A wave session takes the wave its prompt names.
-A planner whose issue body already holds a wave table takes the first wave whose rows are not
-all merged, dropped or `failed`. A session can die between opening a
+Read the tracking issue the maintainer named. A planner whose issue body already holds a wave
+table takes the first wave whose rows are not all merged, dropped or `failed`; when the
+maintainer named a later wave, it says which wave it took and why. When the next action line
+links a wave session for that wave, the planner starts nothing and asks the maintainer
+whether that session is still running.
+
+A wave session takes the wave its prompt names. It stops and reports to the maintainer with
+`AskUserQuestion`, running nothing, when an earlier wave has a row that is not merged, dropped
+or `failed`, or when a ticket in its wave has no issue that meets the implementer's intake
+bar; a ticket that builds on a `failed` or unmerged one stays out of its run.
+
+A session can die between opening a
 pull request and recording it, so first search for a pull request, open or merged, that names
-each of that wave's tickets on line 1, and write any you find into its row. Then go to step 5
-when every row is merged, dropped, `failed`, or names a pull request with a reviewer verdict
-at its head. Otherwise go to step 4, which runs only what each remaining row lacks: the
-implementer for a row with no pull request, the review for a pull request with no verdict at
-head. When they gave a
+each of that wave's tickets on line 1, and write any you find into its row. A row is
+**reviewed** when it records, at its pull request's head, every review step 4 gives that pull
+request, and no must-fix finding still waits for its one fix push. Go to step 5
+when every row is merged, dropped, `failed` or reviewed. Otherwise go to step 4, which runs
+only what each remaining row lacks: the implementer for a row with no pull request, each
+review the row does not record at head, the fix push for a must-fix finding. When they gave a
 goal with no issue, file one labelled `plan` and use it; the label grants no dispatch authority (ADR-0065). Done
 when you hold one issue number and know which step comes next.
 
@@ -73,17 +83,19 @@ maintainer has answered.
 
 File a sub-issue of the tracking issue for each ticket in this wave that has no issue of its
 own, carrying the implementer's intake bar: acceptance criteria, a named verification path and
-starting files. Later waves get theirs when they start, because a merged wave reshapes them.
+starting files, and write each number into its row. Later waves get theirs when they start,
+because a merged wave reshapes them.
 
-Then start the wave session with the harness's tool for a new top-level session, asking it
+A wave with one row left to run or review, whose ticket changes no blocking-tier file, is too
+small for a session of its own. The planner runs the three steps under "The wave session
+runs it" with the Agent tool, and step 5, itself.
+
+For any other wave, start the wave session with the harness's tool for a new top-level session, asking it
 for a worktree cut from `origin/main`. The prompt is one line: the word `ultracode`, then
 "run wave N of #issue with the waves skill". Write the session's link into the plan's next
 action line. In a harness that cannot start a session, print the prompt for the maintainer to
-paste. Done when the link is in the issue, or the prompt is printed; the planner's turn ends
-there.
-
-A wave with one ticket left to run, which changes no blocking-tier file, is too small for a
-session of its own. The planner runs the three steps below and step 5 itself.
+paste, and write "prompt handed to the maintainer" there in place of the link. Done when the
+next action line holds one of the two; the planner's turn ends there.
 
 ### The wave session runs it
 
@@ -98,18 +110,22 @@ in a harness without that tool, spawn the same agents with the Agent tool:
 2. **Review.** One `birdbrain-reviewer` pre-pass per pull request at its head. A pull request
    that changes a blocking-tier file gets two, run independently and each told to refute the
    change, and one `sol-loop` round, so a second model family reads it; a session without that
-   skill says in the hand-over that the round did not run. The pull request's verdict at head
-   is `request changes` when any of them says so.
+   skill says in the hand-over that the round did not run. Write each review into the row as
+   it returns: who read it, the head, the verdict. The pull request's verdict at head is
+   `request changes` when a reviewer says so, or when the session confirmed a `sol-loop`
+   blocker in the code; a blocker it could not confirm goes to the hand-over as an open
+   finding.
 3. **Fix.** Sort each finding by the table in `.claude/skills/ship-unit/SKILL.md`, "Sorting a
    finding"; a `sol-loop` blocker the session confirmed in the code counts as must-fix. A pull
-   request with a must-fix finding gets one fix push and one more reviewer
-   round, which is a delta pass only when the fix changed no executable line. A finding still
+   request with a must-fix finding gets one fix push and one more round from each reviewer it
+   had, with no second `sol-loop` round; the round is a delta pass only when the fix changed
+   no executable line. A finding still
    open after that goes to the maintainer in the hand-over.
 
 A ticket whose implementer fails keeps its row, marked `failed` with why. Every ticket that
 builds on it waits, in whatever wave it sits, until the failed ticket is retried and merged or
-the maintainer replans. The maintainer retries one at the hand-over by clearing its `failed`
-mark, which sends the row back through this step. Done when every ticket in the wave has a pull request with a verdict
+the maintainer replans. The maintainer retries one by clearing its `failed` mark; the next
+planner they invoke finds that wave unfinished in step 1 and starts a wave session for it. Done when every ticket in the wave has a pull request with a verdict
 at head, or a `failed` row.
 
 ## 5. Hand over
@@ -118,8 +134,9 @@ The session that ran the wave hands it over. Update the tracking issue: each row
 names the wave that starts after these merge. Then ask the maintainer with `AskUserQuestion`:
 each pull request link, its head sha, its verdict, each finding left open, and which pull
 requests to merge. Merging stays with the maintainer. Done when they have answered and the
-issue body matches the answer. A wave session then closes its worktree with the `teardown`
-skill and ends; the next wave is a planner's to start.
+issue body matches the answer. A wave session then ends: its last message names its worktree
+as ready for the `teardown` skill, which cannot close the tree it runs in, and the next wave
+is a planner's to start.
 
 ## 6. Next wave
 

@@ -30,10 +30,12 @@ and each wave session to run Workflows.
 Read the tracking issue the maintainer named. A planner whose issue body already holds a wave
 table takes the first wave whose rows are not all merged, dropped or `failed`; when the
 maintainer named a later wave, it says which wave it took and why. When the next action line
-links a wave session for that wave, the planner starts nothing and asks the maintainer
-whether that session is still running.
+links a wave session for that wave, or says its prompt was handed to the maintainer, the
+planner asks the maintainer whether that session is still running. On yes its turn ends. On
+no it removes that mark from the line and carries on as if none were there.
 
-A wave session takes the wave its prompt names. It stops and reports to the maintainer with
+A wave session takes the wave its prompt names, and first writes its own link into the next
+action line when the line does not hold it. It stops and reports to the maintainer with
 `AskUserQuestion`, running nothing, when an earlier wave has a row that is not merged, dropped
 or `failed`, or when a ticket in its wave has no issue that meets the implementer's intake
 bar; a ticket that builds on a `failed` or unmerged one stays out of its run.
@@ -41,9 +43,13 @@ bar; a ticket that builds on a `failed` or unmerged one stays out of its run.
 A session can die between opening a
 pull request and recording it, so first search for a pull request, open or merged, that names
 each of that wave's tickets on line 1, and write any you find into its row. A row is
-**reviewed** when it records, at its pull request's head, every review step 4 gives that pull
-request, and no must-fix finding still waits for its one fix push. Go to step 5
-when every row is merged, dropped, `failed` or reviewed. Otherwise go to step 4, which runs
+**reviewed** when it records every review step 4 gives its pull request and no must-fix
+finding still waits for its one fix push. Each reviewer's round must be recorded at the
+current head. The `sol-loop` round is recorded once, at the head it read or as not run, and a
+fix push does not reopen it. When every row is merged, dropped, `failed` or reviewed, the
+wave goes to step 5: a wave session runs it, and so does a planner when the next action line
+does not say the wave was handed over. When it does say so, the planner tells the maintainer
+which pull requests wait on their merge and its turn ends. Otherwise go to step 4, which runs
 only what each remaining row lacks: the implementer for a row with no pull request, each
 review the row does not record at head, the fix push for a must-fix finding. When they gave a
 goal with no issue, file one labelled `plan` and use it; the label grants no dispatch authority (ADR-0065). Done
@@ -119,13 +125,15 @@ in a harness without that tool, spawn the same agents with the Agent tool:
    finding"; a `sol-loop` blocker the session confirmed in the code counts as must-fix. A pull
    request with a must-fix finding gets one fix push and one more round from each reviewer it
    had, with no second `sol-loop` round; the round is a delta pass only when the fix changed
-   no executable line. A finding still
+   no executable line. Write the fix push into the row with its head, so a restarted
+   session sees that the one push is spent. A finding still
    open after that goes to the maintainer in the hand-over.
 
 A ticket whose implementer fails keeps its row, marked `failed` with why. Every ticket that
 builds on it waits, in whatever wave it sits, until the failed ticket is retried and merged or
 the maintainer replans. The maintainer retries one by clearing its `failed` mark; the next
-planner they invoke finds that wave unfinished in step 1 and starts a wave session for it. Done when every ticket in the wave has a pull request with a verdict
+planner they invoke finds that wave unfinished in step 1 and starts it under this step's
+rules, the small wave rule included. Done when every ticket in the wave has a pull request with a verdict
 at head, or a `failed` row.
 
 ## 5. Hand over
@@ -133,8 +141,9 @@ at head, or a `failed` row.
 The session that ran the wave hands it over. Update the tracking issue: each row gets its pull request and verdict, and the next action
 names the wave that starts after these merge. Then ask the maintainer with `AskUserQuestion`:
 each pull request link, its head sha, its verdict, each finding left open, and which pull
-requests to merge. Merging stays with the maintainer. Done when they have answered and the
-issue body matches the answer. A wave session then ends: its last message names its worktree
+requests to merge. Merging stays with the maintainer. Done when they have answered, the
+issue body matches the answer, and the next action line says the wave was handed over and
+when. A wave session then ends: its last message names its worktree
 as ready for the `teardown` skill, which cannot close the tree it runs in, and the next wave
 is a planner's to start.
 

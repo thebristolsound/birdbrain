@@ -65,3 +65,32 @@ describe('getStatus query string', () => {
     expect(getServerToken()).toBe(TOKEN)
   })
 })
+
+// #631: inside the extension the status check carries its version, so the app can flag a copy
+// Chrome has not reloaded as soon as it connects.
+describe('getStatus reports the extension version', () => {
+  function stubManifest(manifest: { version: string; version_name?: string }): void {
+    vi.stubGlobal('chrome', { runtime: { getManifest: () => manifest } })
+  }
+
+  it('sends the full release string from version_name', async () => {
+    stubManifest({ version: '1.0.1.20', version_name: '1.0.1-beta.20' })
+    await getStatus()
+
+    expect(requested).toEqual([`${BASE_URL}/api/status?extensionVersion=1.0.1-beta.20`])
+  })
+
+  it('sends version when the manifest has no version_name', async () => {
+    stubManifest({ version: '1.0.0' })
+    await getStatus()
+
+    expect(requested).toEqual([`${BASE_URL}/api/status?extensionVersion=1.0.0`])
+  })
+
+  it('keeps the case-list flag beside the version', async () => {
+    stubManifest({ version: '1.0.1', version_name: '1.0.1' })
+    await getStatus({ includeCases: false })
+
+    expect(requested).toEqual([`${BASE_URL}/api/status?includeCases=0&extensionVersion=1.0.1`])
+  })
+})

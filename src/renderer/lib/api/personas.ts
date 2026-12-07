@@ -18,9 +18,22 @@ export const personaStorageStateQueryOptions = queryOptions({
   staleTime: Infinity
 })
 
+// The cookie count and earliest expiry of one Persona's session. The key
+// sits under the list's, so the import's invalidation refetches it.
+export const personaCookiesQueryOptions = (personaId: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.personas, 'describe', personaId] as const,
+    queryFn: () => birdbrain.persona.describe(personaId)
+  })
+
 export function usePersonasMutations() {
   const queryClient = useQueryClient()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: queryKeys.personas })
+  // A deleted Persona's row stays mounted until the list returns, and main
+  // refuses to describe a Persona that is gone, so a delete refetches the
+  // list alone.
+  const invalidateList = () =>
+    queryClient.invalidateQueries({ queryKey: queryKeys.personas, exact: true })
 
   const create = useMutation({
     mutationFn: (params: CreatePersonaParams) => birdbrain.persona.create(params),
@@ -36,7 +49,7 @@ export function usePersonasMutations() {
 
   const remove = useMutation({
     mutationFn: (id: string) => birdbrain.persona.delete(id),
-    onSuccess: invalidate,
+    onSuccess: invalidateList,
     meta: { action: 'delete persona' }
   })
 

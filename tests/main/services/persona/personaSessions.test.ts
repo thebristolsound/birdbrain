@@ -18,6 +18,8 @@ import { tmpdir } from 'os'
 const ctl = vi.hoisted(() => ({
   stores: new Map<string, Map<string, Record<string, unknown>>>(),
   cleared: [] as string[],
+  // Every `session.fromPartition` call, with the options it was given.
+  opened: [] as Array<{ partition: string; options: unknown }>,
   rejectNames: new Set<string>(),
   encryptionAvailable: true,
   // When set, every `cookies.set` waits on it, holding an import mid-flight.
@@ -28,7 +30,8 @@ const ctl = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   session: {
-    fromPartition: (partition: string) => {
+    fromPartition: (partition: string, options?: unknown) => {
+      ctl.opened.push({ partition, options })
       const store = ctl.stores.get(partition) ?? new Map<string, Record<string, unknown>>()
       ctl.stores.set(partition, store)
       return {
@@ -64,6 +67,7 @@ import {
   clearOrphanedPartitions,
   clearPersona,
   cookieUrl,
+  describePersona,
   getPersonaStorageState,
   importCookies,
   partitionForPersona,
@@ -81,6 +85,7 @@ let userData: string
 beforeEach(async () => {
   ctl.stores.clear()
   ctl.cleared.length = 0
+  ctl.opened.length = 0
   ctl.rejectNames.clear()
   ctl.encryptionAvailable = true
   ctl.gate = null
@@ -259,7 +264,7 @@ describe('importCookies', () => {
       ...deps,
       fromPartition: fromPartition as unknown as (partition: string) => Electron.Session
     })
-    expect(fromPartition).toHaveBeenCalledWith(partitionForPersona(p.id))
+    expect(fromPartition).toHaveBeenCalledWith(partitionForPersona(p.id), { cache: false })
     expect(set).toHaveBeenCalledTimes(3)
     expect(flushStore).toHaveBeenCalledTimes(1)
   })
@@ -335,6 +340,138 @@ describe('clearPersona', () => {
     await clearPersona(p.id)
     expect(await clearPersona(p.id)).toBe(false)
     expect(ctl.cleared).toHaveLength(1)
+  })
+})
+
+describe('describePersona', () => {
+  it("counts the JSON fixture's cookies and reports their earliest expirationDate", async () => {
+    const p = createPersona({ label: 'described' })
+    await importCookies(p.id, join(FIXTURES, 'cookie-editor.json'), deps)
+    expect(await describePersona(p.id)).toEqual({ count: 3, earliestExpiry: 4102444800 })
+  })
+
+  it('picks the earliest of several dates and leaves a cookie with none out of it', async () => {
+    const p = createPersona({ label: 'mixed' })
+    ctl.stores.set(
+      partitionForPersona(p.id),
+      new Map<string, Record<string, unknown>>([
+        ['a', { name: 'a', expirationDate: 1900000000 }],
+        ['b', { name: 'b' }],
+        ['c', { name: 'c', expirationDate: 1800000000.5 }],
+        ['d', { name: 'd', expirationDate: 2000000000 }]
+      ])
+    )
+    expect(await describePersona(p.id)).toEqual({ count: 4, earliestExpiry: 1800000000.5 })
+  })
+
+  it('reports zero and no expiry for a persona that has never imported', async () => {
+    const p = createPersona({ label: 'empty' })
+    expect(await describePersona(p.id)).toEqual({ count: 0, earliestExpiry: null })
+  })
+
+  it('counts cookies that carry no expirationDate and reports no expiry for them', async () => {
+    const p = createPersona({ label: 'session-only' })
+    ctl.stores.set(
+      partitionForPersona(p.id),
+      new Map<string, Record<string, unknown>>([
+        ['a', { name: 'a' }],
+        ['b', { name: 'b' }]
+      ])
+    )
+    expect(await describePersona(p.id)).toEqual({ count: 2, earliestExpiry: null })
+  })
+
+  // The channel returns this object as it is (ipcHandlers.test.ts), so what
+  // it holds is all that crosses to the renderer.
+  it('returns two numbers and neither a cookie name nor a value', async () => {
+    const p = createPersona({ label: 'sealed' })
+    await importCookies(p.id, join(FIXTURES, 'cookie-editor.json'), deps)
+    const stored = await cookiesOn(p.id)
+    expect(stored.map((c) => c.value)).toContain('SENTINEL-JSON-7c1d')
+
+    const result = await describePersona(p.id)
+    expect(Object.keys(result).sort()).toEqual(['count', 'earliestExpiry'])
+    expect(typeof result.count).toBe('number')
+    expect(typeof result.earliestExpiry).toBe('number')
+    const serialized = JSON.stringify(result)
+    for (const { name, value } of stored) {
+      expect(serialized).not.toContain(String(name))
+      expect(serialized).not.toContain(String(value))
+    }
+  })
+
+  it('refuses an unknown or deleted persona without opening its partition', async () => {
+    await expect(describePersona('missing')).rejects.toThrow(PersonaNotFoundError)
+    const p = createPersona({ label: 'deleted' })
+    await clearPersona(p.id)
+    ctl.opened.length = 0
+    await expect(describePersona(p.id)).rejects.toThrow(PersonaNotFoundError)
+    expect(ctl.opened).toEqual([])
+  })
+
+  it('waits for an in-flight import, so it never counts a half-loaded store', async () => {
+    const p = createPersona({ label: 'racing' })
+    let release!: () => void
+    ctl.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const importing = importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
+    let described: unknown = null
+    const describing = describePersona(p.id).then((result) => {
+      described = result
+      return result
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(described).toBeNull()
+    release()
+    await importing
+    expect((await describing).count).toBe(3)
+  })
+})
+
+// Electron fixes a session's options at the first open of a partition in a
+// run, so each opener is run alone here: whichever comes first in the app
+// must be one that turns the HTTP cache off.
+describe('opening a persona partition', () => {
+  const orphan = '0f8e2c1a-1b2c-4d5e-9f00-aabbccddeeff'
+  const openers: Array<[string, () => Promise<string>]> = [
+    [
+      'the import',
+      async () => {
+        const p = createPersona({ label: 'import' })
+        await importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
+        return p.id
+      }
+    ],
+    [
+      'the delete',
+      async () => {
+        const p = createPersona({ label: 'delete' })
+        await clearPersona(p.id)
+        return p.id
+      }
+    ],
+    [
+      'the orphan clear',
+      async () => {
+        mkdirSync(join(userData, 'Partitions', `persona-${orphan}`), { recursive: true })
+        await clearOrphanedPartitions(userData, { sessionDataPath: userData })
+        return orphan
+      }
+    ],
+    [
+      'the cookie count',
+      async () => {
+        const p = createPersona({ label: 'count' })
+        await describePersona(p.id)
+        return p.id
+      }
+    ]
+  ]
+
+  it.each(openers)('%s opens it with the HTTP cache off', async (_name, open) => {
+    const id = await open()
+    expect(ctl.opened).toEqual([{ partition: partitionForPersona(id), options: { cache: false } }])
   })
 })
 

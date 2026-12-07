@@ -179,6 +179,7 @@ export const IPC_CHANNELS = {
   PERSONAS_DELETE: 'persona:delete',
   PERSONAS_IMPORT: 'persona:import',
   PERSONAS_STORAGE_STATE: 'persona:storageState',
+  PERSONAS_DESCRIBE: 'persona:describe',
 
   // Session (renderer-side session control; the extension drives HTTP)
   SESSION_SNAPSHOT: 'session:snapshot',
@@ -608,6 +609,15 @@ export interface UpdatePersonaParams {
   id: string
   label?: string
   notes?: string
+}
+
+// What `persona:describe` returns about a Persona's cookie store: numbers
+// only, so no cookie's name or value crosses the channel.
+export interface PersonaCookieSummary {
+  count: number
+  // Seconds since the epoch, the unit of Electron's `expirationDate`; null
+  // when no cookie carries one.
+  earliestExpiry: number | null
 }
 
 export interface CaptureTagParams {
@@ -1224,6 +1234,7 @@ export interface IpcInvokeContract {
   // null when the operator cancelled the file dialog.
   'persona:import': { args: [personaId: string]; result: PersonaImportResult | null }
   'persona:storageState': { args: []; result: PersonaStorageState }
+  'persona:describe': { args: [personaId: string]; result: PersonaCookieSummary }
 
   'selectors:list': { args: [caseId: string]; result: Selector[] }
   'selectors:get': { args: [id: string]; result: Selector | undefined }

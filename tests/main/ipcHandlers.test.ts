@@ -134,6 +134,7 @@ vi.mock('@main/services/waybackLinkCheck', async (importActual) => {
 const importCookies = vi.fn()
 const clearPersona = vi.fn()
 const getPersonaStorageState = vi.fn()
+const describePersona = vi.fn()
 const clearOrphanedPartitions = vi.fn()
 vi.mock('@main/services/persona/personaSessions', async (importActual) => {
   const actual = await importActual<typeof import('@main/services/persona/personaSessions')>()
@@ -142,6 +143,7 @@ vi.mock('@main/services/persona/personaSessions', async (importActual) => {
     importCookies: (...a: unknown[]) => importCookies(...a),
     clearPersona: (...a: unknown[]) => clearPersona(...a),
     getPersonaStorageState: (...a: unknown[]) => getPersonaStorageState(...a),
+    describePersona: (...a: unknown[]) => describePersona(...a),
     clearOrphanedPartitions: (...a: unknown[]) => clearOrphanedPartitions(...a)
   }
 })
@@ -4855,6 +4857,7 @@ describe('ipcHandlers — personas (#1497)', () => {
     importCookies.mockReset()
     clearPersona.mockReset()
     getPersonaStorageState.mockReset()
+    describePersona.mockReset()
   })
 
   it('creates with a trimmed label, lists, and refuses an empty label', async () => {
@@ -4943,6 +4946,29 @@ describe('ipcHandlers — personas (#1497)', () => {
     expect(expectOk(await invoke(IPC_CHANNELS.PERSONAS_STORAGE_STATE))).toEqual({
       encryptionAvailable: false
     })
+  })
+
+  it('describe returns the count and the earliest expiry as the service gave them', async () => {
+    describePersona.mockResolvedValueOnce({ count: 3, earliestExpiry: 4102444800 })
+    expect(expectOk(await invoke(IPC_CHANNELS.PERSONAS_DESCRIBE, 'p-1'))).toEqual({
+      count: 3,
+      earliestExpiry: 4102444800
+    })
+    expect(describePersona).toHaveBeenCalledWith('p-1')
+  })
+
+  it('describe maps a missing persona to a coded failure and rethrows anything else', async () => {
+    const { PersonaNotFoundError } = await import('@main/services/persona/personaSessions')
+    describePersona.mockRejectedValueOnce(new PersonaNotFoundError('p-1'))
+    const missing = (await invoke(IPC_CHANNELS.PERSONAS_DESCRIBE, 'p-1')) as {
+      ok: boolean
+      code?: string
+    }
+    expect(missing.ok).toBe(false)
+    expect(missing.code).toBe('PERSONA_NOT_FOUND')
+
+    describePersona.mockRejectedValueOnce(new Error('store locked'))
+    await expect(invoke(IPC_CHANNELS.PERSONAS_DESCRIBE, 'p-1')).rejects.toThrow('store locked')
   })
 })
 

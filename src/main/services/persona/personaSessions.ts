@@ -1,8 +1,9 @@
 import { readdirSync, rmSync } from 'fs'
 import { join, resolve } from 'path'
 import { app, session, safeStorage } from 'electron'
-import type { Session } from 'electron'
+import type { FromPartitionOptions, Session } from 'electron'
 import type { CookieRejection, PersonaImportResult, PersonaStorageState } from '@shared/types'
+import type { PersonaCookieSummary } from '@shared/ipc'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { readCookieFile, type ImportedCookie } from '@main/services/persona/cookieFiles'
 import { logger } from '@main/services/logger'
@@ -33,13 +34,18 @@ export function cookieUrl(cookie: Pick<ImportedCookie, 'domain' | 'path' | 'secu
 }
 
 export interface PersonaSessionDeps {
-  fromPartition?: (partition: string) => Session
+  fromPartition?: (partition: string, options: FromPartitionOptions) => Session
   nowSeconds?: () => number
 }
 
+// Electron documents that a session's options cannot change once its
+// partition has been opened, so every opener goes through here: none of them
+// can be the first to open a Persona's partition with the HTTP cache on.
 function resolveSession(personaId: string, deps: PersonaSessionDeps): Session {
-  const fromPartition = deps.fromPartition ?? ((p: string) => session.fromPartition(p))
-  return fromPartition(partitionForPersona(personaId))
+  const fromPartition =
+    deps.fromPartition ??
+    ((p: string, options: FromPartitionOptions) => session.fromPartition(p, options))
+  return fromPartition(partitionForPersona(personaId), { cache: false })
 }
 
 // Import and delete for one persona run one at a time. Without this a delete
@@ -106,6 +112,28 @@ async function runImport(
   const importedAt = new Date().toISOString()
   personaRepo.recordImport(personaId, accepted, importedAt)
   return { accepted, rejected, importedAt }
+}
+
+// How many cookies the Persona's partition holds and when the earliest one
+// expires. A cookie with no `expirationDate` is counted and has no part in
+// the expiry. It queues behind an import or a delete of the same Persona, so
+// it never reads a half-loaded store or opens a deleted Persona's partition.
+export function describePersona(
+  personaId: string,
+  deps: PersonaSessionDeps = {}
+): Promise<PersonaCookieSummary> {
+  return serialised(personaId, async () => {
+    if (!personaRepo.getPersona(personaId)) throw new PersonaNotFoundError(personaId)
+    const cookies = await resolveSession(personaId, deps).cookies.get({})
+    let earliestExpiry: number | null = null
+    for (const { expirationDate } of cookies) {
+      if (expirationDate === undefined) continue
+      if (earliestExpiry === null || expirationDate < earliestExpiry) {
+        earliestExpiry = expirationDate
+      }
+    }
+    return { count: cookies.length, earliestExpiry }
+  })
 }
 
 // Clearing the partition is the security action and always runs first

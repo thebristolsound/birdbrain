@@ -41,6 +41,7 @@ import {
   verifyCaptures,
   generateReport,
   getExportPreflight,
+  resolveDeletedCaptures,
   buildNotesMarkdown,
   noteTravelsWithSelection,
   resolveRequiredReaderSchemaVersion
@@ -384,6 +385,84 @@ describe('export', () => {
 
     expect(manifest).toContain('"reason":"pipeline-test"')
     expect(evidence.warnings.unreconciledChainCaptureCount).toBe(0)
+  })
+
+  // #608: the dialog counts the Captures with a recorded deletion and names their sites. The
+  // number evidence.json carries leaves those Captures out, and stays as it is.
+  it('counts recorded deletions and their sites in preflight, apart from evidence.json', async () => {
+    expect(getExportPreflight(caseId).deletedCaptures).toEqual({
+      status: 'read',
+      count: 0,
+      sites: []
+    })
+
+    const urls = [
+      'https://ferrylog.example/crew',
+      'https://ferrylog.example/notices/2026-11?page=3',
+      'https://user:secret@harborboard.example:8443/members/dana',
+      'https://example.com/kept'
+    ]
+    const ingested = []
+    for (const [i, url] of urls.entries()) {
+      ingested.push((await ingest(caseId, `<html><body>${i}</body></html>`, url, `P${i}`)).capture)
+    }
+    for (const capture of ingested.slice(0, 3)) {
+      await captureLifecycle.delete(capture.id, 'operator')
+    }
+
+    const preflight = getExportPreflight(caseId)
+    expect(preflight.deletedCaptures).toEqual({
+      status: 'read',
+      count: 3,
+      sites: [
+        { site: 'ferrylog.example', count: 2 },
+        { site: 'harborboard.example', count: 1 }
+      ]
+    })
+    // Hosts only: no path, query, port or credentials of any address leaves the read.
+    expect(JSON.stringify(preflight)).not.toMatch(/crew|notices|members|secret|8443|page=3/)
+    // A selection does not narrow it: every export that carries the Manifest carries all of it.
+    expect(getExportPreflight(caseId, [ingested[3].id]).deletedCaptures).toEqual(
+      preflight.deletedCaptures
+    )
+    expect(preflight).toMatchObject({ captureCount: 1 })
+
+    const outputPath = join(tempDir, 'deleted-sites.zip')
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: true,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+    const evidence = JSON.parse(
+      readStoredZipEntries(outputPath).get('evidence.json')!.toString('utf-8')
+    ) as { warnings: { unreconciledChainCaptureCount: number } }
+    expect(evidence.warnings.unreconciledChainCaptureCount).toBe(0)
+  })
+
+  it('reports deleted Captures as unreadable, not zero, when the Manifest is missing', () => {
+    rmSync(join(tempDir, 'captures', caseId, 'manifest.jsonl'))
+
+    expect(getExportPreflight(caseId).deletedCaptures).toEqual({ status: 'unreadable' })
+  })
+
+  it('fails the preflight, rather than counting zero, when the Manifest cannot be read', () => {
+    // A directory where the file belongs: it exists, and reading it throws.
+    const manifestPath = join(tempDir, 'captures', caseId, 'manifest.jsonl')
+    rmSync(manifestPath)
+    mkdirSync(manifestPath)
+
+    expect(() => getExportPreflight(caseId)).toThrow(/EISDIR/)
   })
 
   it('generates a self-contained evidence ZIP with manifest, report, keys, and captures', async () => {
@@ -5445,5 +5524,69 @@ describe('resolveRequiredReaderSchemaVersion', () => {
       jsonl: Buffer.from(`not json\n${jsonl([3])}`)
     }
     expect(resolveRequiredReaderSchemaVersion(local(2), { chains: [garbled] })).toBe(3)
+  })
+})
+
+describe('resolveDeletedCaptures', () => {
+  const capture = (captureId: unknown, url: unknown) => ({ type: 'capture', captureId, url })
+  const deletion = (captureId: unknown) => ({ type: 'deletion', captureId })
+
+  it('counts each deleted Capture once and adds the sites up to the count', () => {
+    expect(
+      resolveDeletedCaptures([
+        capture('a', 'https://b.example/1'),
+        capture('b', 'https://a.example/2'),
+        capture('c', 'https://a.example/3'),
+        capture('d', 'about:blank'),
+        capture('e', 'not an address'),
+        capture('kept', 'https://kept.example/'),
+        deletion('a'),
+        deletion('a'),
+        deletion('b'),
+        deletion('c'),
+        deletion('d'),
+        deletion('e'),
+        // A deletion whose Capture has no entry in this chain.
+        deletion('f'),
+        // Malformed entries name no Capture.
+        deletion(7),
+        {}
+      ])
+    ).toEqual({
+      count: 6,
+      sites: [
+        { site: 'a.example', count: 2 },
+        { site: 'b.example', count: 1 },
+        { site: null, count: 3 }
+      ]
+    })
+  })
+
+  it('takes the site of the last capture entry for a recaptured Capture', () => {
+    expect(
+      resolveDeletedCaptures([
+        capture('a', 'https://old.example/'),
+        capture('a', 'https://new.example/'),
+        deletion('a')
+      ])
+    ).toEqual({ count: 1, sites: [{ site: 'new.example', count: 1 }] })
+  })
+
+  it('orders sites with equal counts by name', () => {
+    expect(
+      resolveDeletedCaptures([
+        capture('a', 'https://z.example/'),
+        capture('b', 'https://m.example/'),
+        deletion('a'),
+        deletion('b')
+      ]).sites.map(({ site }) => site)
+    ).toEqual(['m.example', 'z.example'])
+  })
+
+  it('finds nothing in a chain with no deletion entry', () => {
+    expect(resolveDeletedCaptures([capture('a', 'https://a.example/')])).toEqual({
+      count: 0,
+      sites: []
+    })
   })
 })

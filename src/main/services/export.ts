@@ -1,4 +1,4 @@
-import { writeFileSync } from 'fs'
+import { existsSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import * as caseRepo from '@main/services/db/caseRepo'
@@ -81,13 +81,16 @@ import type {
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { EVIDENCE_INDEX_SCHEMA_VERSION, WORKING_COPY_MARKER_FILENAME } from '@shared/schemas'
-import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
+import { MANIFEST_FILENAME, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { extractNoteMentions } from '@shared/noteDoc'
 import type {
   Capture,
+  DeletedCaptureSite,
+  DeletedCaptureSummary,
   DerivedFile,
   Exhibit,
   ExhibitVerification,
+  ExportDialogPreflight,
   ExportOptions,
   ExportPreflight,
   HashVerification,
@@ -432,15 +435,77 @@ export function resolveUnreconciledChainCaptures(
  * one. generateReport deliberately does not call this — it resolves once from
  * the snapshot it packages.
  */
-export function getExportPreflight(caseId: string, captureIds?: string[]): ExportPreflight {
+export function getExportPreflight(caseId: string, captureIds?: string[]): ExportDialogPreflight {
   // Scoped to the selection when the dialog was opened from the selection
   // toolbar: an unstamped capture the operator did not select is not going to
   // export, so counting it would warn about evidence the package will not
   // contain (PR #842 review).
   const all = captureRepo.listCaptures(caseId)
   const captures = captureIds ? all.filter((c) => captureIds.includes(c.id)) : all
-  const index = buildTrustedTimeIndex(join(getStorageRoot(), caseId), listExhibits(caseId))
-  return resolveExportTrustedTime(captures, index).preflight
+  const caseDir = join(getStorageRoot(), caseId)
+  const index = buildTrustedTimeIndex(caseDir, listExhibits(caseId))
+  return {
+    ...resolveExportTrustedTime(captures, index).preflight,
+    // Never scoped to the selection: every export that carries the Manifest
+    // carries all of it (ADR-0009), deleted Captures' entries included.
+    deletedCaptures: readDeletedCaptures(caseDir)
+  }
+}
+
+// readManifestSnapshot returns no entries for a missing file, which would count
+// as no deletions, so a missing Manifest is unreadable instead. A read that
+// throws fails the whole preflight, which the dialog shows as a failed read.
+function readDeletedCaptures(caseDir: string): DeletedCaptureSummary {
+  if (!existsSync(join(caseDir, MANIFEST_FILENAME))) return { status: 'unreadable' }
+  return { status: 'read', ...resolveDeletedCaptures(readManifestSnapshot(caseDir).entries) }
+}
+
+function siteOf(url: unknown): string | null {
+  if (typeof url !== 'string') return null
+  try {
+    return new URL(url).hostname || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The Captures the Manifest records a deletion for, and the sites their
+ * entries name (#608). The count is distinct Capture ids across `deletion`
+ * entries. Each one's site is the host of the address in its last `capture`
+ * entry, the one resolveEntrySignatures also reads; a Capture with no such entry, or
+ * no address a host can be read from, counts under a null site, so the sites
+ * always add up to the count. Only hosts leave this function: the dialog shows
+ * no full address.
+ */
+export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
+  count: number
+  sites: DeletedCaptureSite[]
+} {
+  const deleted = new Set<string>()
+  for (const { type, captureId } of entries) {
+    if (type === 'deletion' && typeof captureId === 'string') deleted.add(captureId)
+  }
+  const siteByCapture = new Map<string, string | null>()
+  for (const { type, captureId, url } of entries) {
+    if (type === 'capture' && typeof captureId === 'string' && deleted.has(captureId)) {
+      siteByCapture.set(captureId, siteOf(url))
+    }
+  }
+  const counts = new Map<string | null, number>()
+  for (const id of deleted) {
+    const site = siteByCapture.get(id) ?? null
+    counts.set(site, (counts.get(site) ?? 0) + 1)
+  }
+  const sites = [...counts].map(([site, count]) => ({ site, count }))
+  // Most first, then by name; the sites with no host last.
+  sites.sort(
+    (a, b) =>
+      Number(a.site === null) - Number(b.site === null) ||
+      b.count - a.count ||
+      (a.site ?? '').localeCompare(b.site ?? '')
+  )
+  return { count: deleted.size, sites }
 }
 
 /**

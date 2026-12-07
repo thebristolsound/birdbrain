@@ -85,12 +85,21 @@ function compareWithLive(copy: string, dbPath: string): 'same' | 'different' | '
   }
 }
 
-/** Whether the main file at `copy` has the bytes of the one at `dbPath`. An error is a no. */
-function sameMainFile(copy: string, dbPath: string): boolean {
+/**
+ * The bytes of the file at `dbPath` and of each sidecar beside it, as one string of hashes
+ * in which an absent sidecar has its own mark. Null when the file is missing or one that is
+ * there cannot be read, which equals no record.
+ */
+function fingerprintOf(dbPath: string): string | null {
   try {
-    return sha256Of(copy) === sha256Of(dbPath)
+    return ['', ...SIDECAR_SUFFIXES]
+      .map((suffix) => {
+        const path = `${dbPath}${suffix}`
+        return suffix && !existsSync(path) ? 'absent' : sha256Of(path)
+      })
+      .join(' ')
   } catch {
-    return false
+    return null
   }
 }
 
@@ -196,17 +205,20 @@ export function createUnreadableDatabaseRecovery(
   onError: (step: 'copy' | 'restore', err: unknown) => void = () => {}
 ): UnreadableDatabaseRecovery {
   let keptCopy: string | null = null
-  // The kept copy a restore had worked from when it removed or replaced a live file.
-  let changedFrom: string | null = null
+  // What the most recent restore that removed or replaced a live file left at `dbPath`:
+  // the fingerprint taken as that restore ended. Null until a restore has changed one.
+  let leftover: string | null = null
 
   // The launch check can fail for a cause that passes, and an older copy must not replace a
-  // database that reads. The one file that reads and is still replaced is what a restore of
-  // this launch left: the main file of the copy it kept, without the sidecars it removed.
-  const readsAndIsNoLeftover = (): boolean =>
-    isIntactDatabase(dbPath) && !(changedFrom !== null && sameMainFile(changedFrom, dbPath))
+  // database that reads. The one file that reads and is still replaced is that leftover,
+  // and only while the file and both sidecars are exactly as the restore left them.
+  const readsAndIsNoLeftover = (): boolean => {
+    // Taken first: the readability check can rewrite the index beside the file.
+    const isLeftover = leftover !== null && fingerprintOf(dbPath) === leftover
+    return isIntactDatabase(dbPath) && !isLeftover
+  }
 
   const keep = (fileName: string): DbRecoveryKeepResult => {
-    // Asked before the copy below can replace `keptCopy` with a copy of the leftover.
     if (readsAndIsNoLeftover()) return { status: 'readable' }
     if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
     try {
@@ -238,14 +250,15 @@ export function createUnreadableDatabaseRecovery(
       })
     } catch (err) {
       if (readsAgain) return { status: 'readable' }
-      // Past the check a sidecar may be gone. The kept copy says whether one is.
+      // Past the check a sidecar may be gone. The kept copy says whether one is, and a
+      // restore that changed nothing leaves no leftover to record.
       if (replaceAllowed && keptCopy && compareWithLive(keptCopy, dbPath) === 'different') {
-        changedFrom ??= keptCopy
+        leftover = fingerprintOf(dbPath)
       }
       onError('restore', err)
       return { status: 'restore_failed' }
     }
-    changedFrom ??= keptCopy
+    leftover = fingerprintOf(dbPath)
     if (!isIntactDatabase(dbPath)) {
       onError('restore', new Error('the restored file is not a readable database'))
       return { status: 'restore_failed' }

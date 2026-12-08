@@ -23,9 +23,12 @@ This skill is for a session the maintainer started and handed one change to. A j
    known-answer test that passes on the unchanged source. Done when that commit exists; from
    then on its expected values stay as committed.
 3. **Change and prove.** Run `pnpm check` between edits. When the change is complete, and it
-   edits more than docs or tests, run `/simplify` once on the branch's diff. Then revert every
-   edit that pass made to a file the change had not edited or to a blocking-tier file, and run
-   `pnpm check` again. Proof is something you observed in this session, after that pass. For
+   edits more than docs or tests, commit it and run `/simplify` once on the branch's diff; in a
+   session without that skill, skip the pass and say in step 6 that it did not run. `git diff`
+   then shows the pass's edits alone. Keep those that fall on lines the change added or edited
+   (`git diff origin/main...HEAD`) outside blocking-tier files, and revert the rest. Run
+   `pnpm check` again and commit what you kept. Proof is something you observed in this
+   session, after that pass. For
    behaviour the app shows, that is the running app (`run-birdbrain`); for a
    change to what a Capture writes, it is that skill's `capture-proof.mjs` against a build of
    `origin/main`. Done when every changed behaviour has an observation you can quote.

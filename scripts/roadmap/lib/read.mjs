@@ -16,6 +16,7 @@ export const ROOT_LABEL = 'roadmap:root'
 const MAX_DEPTH = 8
 const MAX_PARENTS = 200
 const PULLS_PAGE = 100
+const CLOSES_PAGE = 50
 
 const PULLS_QUERY = `
 query($owner: String!, $name: String!, $after: String) {
@@ -29,7 +30,10 @@ query($owner: String!, $name: String!, $after: String) {
         isDraft
         updatedAt
         labels(first: 50) { nodes { name } }
-        closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
+        closingIssuesReferences(first: ${CLOSES_PAGE}) {
+          totalCount
+          nodes { number repository { nameWithOwner } }
+        }
       }
     }
   }
@@ -137,6 +141,14 @@ const readPulls = (gh, repo) => {
       throw new Error('GitHub returned no pull request list')
     }
     for (const node of connection.nodes) {
+      // An issue past the page would read as having no pull request, and be offered
+      // as the next thing to start.
+      const closing = node.closingIssuesReferences
+      if (!Array.isArray(closing?.nodes) || closing.totalCount !== closing.nodes.length) {
+        throw new Error(
+          `GitHub returned an incomplete list of issues closed by pull #${node.number}`
+        )
+      }
       pulls.push({
         number: node.number,
         title: node.title,
@@ -146,7 +158,7 @@ const readPulls = (gh, repo) => {
         labels: labelNames(node.labels?.nodes),
         // A pull request can close an issue in another repository, and its number
         // would match an unrelated issue here.
-        closes: (node.closingIssuesReferences?.nodes ?? [])
+        closes: closing.nodes
           .filter((issue) => issue.repository?.nameWithOwner?.toLowerCase() === repo.toLowerCase())
           .map((issue) => issue.number)
       })

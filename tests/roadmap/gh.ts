@@ -84,6 +84,7 @@ type RawPull = {
   number: number
   closes?: number[]
   closesElsewhere?: number[]
+  closesTotal?: number | null
   labels?: string[]
   draft?: boolean
 }
@@ -95,7 +96,14 @@ export const pullsPage = (pulls: RawPull[], next: string | null = null) => ({
       pullRequests: {
         pageInfo: { hasNextPage: next !== null, endCursor: next },
         nodes: pulls.map(
-          ({ number, closes = [], closesElsewhere = [], labels = [], draft = false }) => ({
+          ({
+            number,
+            closes = [],
+            closesElsewhere = [],
+            closesTotal = closes.length + closesElsewhere.length,
+            labels = [],
+            draft = false
+          }) => ({
             number,
             title: `Pull ${number}`,
             url: `https://github.com/acme/widgets/pull/${number}`,
@@ -103,6 +111,7 @@ export const pullsPage = (pulls: RawPull[], next: string | null = null) => ({
             updatedAt: '2026-12-05T12:00:00Z',
             labels: { nodes: labels.map((name) => ({ name })) },
             closingIssuesReferences: {
+              ...(closesTotal === null ? {} : { totalCount: closesTotal }),
               nodes: [
                 ...closes.map((closed) => ({
                   number: closed,

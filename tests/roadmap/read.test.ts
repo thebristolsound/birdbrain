@@ -160,6 +160,28 @@ describe('readSnapshot', () => {
     expect(readSnapshot({ gh, repo: REPO }).pulls[0].closes).toEqual([10])
   })
 
+  it('fails when a pull request closes more issues than GitHub listed', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT]],
+      [subs(1)]: [[rawIssue(10, { parent: 1 })]],
+      graphql: [pullsPage([{ number: 90, closes: [10], closesTotal: 51 }])]
+    })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'GitHub returned an incomplete list of issues closed by pull #90'
+    )
+  })
+
+  it('fails when a pull request carries no count of the issues it closes', () => {
+    const gh = fakeGh({
+      [OPEN]: [[ROOT]],
+      [subs(1)]: [[rawIssue(10, { parent: 1 })]],
+      graphql: [pullsPage([{ number: 90, closes: [10], closesTotal: null }])]
+    })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'GitHub returned an incomplete list of issues closed by pull #90'
+    )
+  })
+
   it('matches the repository of a closing reference without regard to case', () => {
     const shouted = 'ACME/Widgets'
     const gh = fakeGh({

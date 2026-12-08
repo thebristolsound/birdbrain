@@ -118,8 +118,6 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     exclusion = caseExclusionOutcome
   } = options
   const timings = { ...SELECTOR_CHECK_TIMINGS, ...options.timings }
-  // The navigation each tab was last checked for, so a repeated signal starts no second check.
-  const started = new Map<string, number>()
   const results = new Map<string, TabSelectorResult>()
   const turns: Job[] = []
   let running = false
@@ -132,12 +130,12 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     return tab?.recording.navigationId() === navigationId ? tab : undefined
   }
 
+  // The recording signals each main-frame commit with a new navigation id, and a crash, which
+  // leaves the tab refused until its next commit.
   function changed(tabId: string): void {
     const tab = disposed ? undefined : tabOf(tabId)
     if (!tab) return
     const navigationId = tab.recording.navigationId()
-    if (started.get(tabId) === navigationId) return
-    started.set(tabId, navigationId)
     void settle({ tabId, navigationId, deadline: Date.now() + timings.loadMaxMs })
   }
 
@@ -224,13 +222,11 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
           ...(label ? { label } : {})
         })),
     closed: (tabId) => {
-      started.delete(tabId)
       results.delete(tabId)
     },
     dispose: () => {
       disposed = true
       turns.length = 0
-      started.clear()
       results.clear()
     }
   }

@@ -292,7 +292,9 @@ const CODE_LABELS: Record<LogCode, string> = {
   'launchedBrowser.capture_failed': 'A Capture in the launched browser failed',
   'launchedBrowser.capture_part_failed':
     'A Capture in the launched browser stored without its Transaction Record or PDF',
-  'launchedBrowser.shortcut_failed': 'The capture shortcut could not be registered'
+  'launchedBrowser.shortcut_failed': 'The capture shortcut could not be registered',
+  'launchedBrowser.selector_check_failed':
+    "Couldn't check a page in the launched browser against the Case's Selectors"
 }
 
 export function labelForCode(code: LogCode): string {

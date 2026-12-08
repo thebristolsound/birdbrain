@@ -920,7 +920,9 @@ if (!gotSingleInstanceLock) {
           birdbrainVersion: resolveToolVersion(),
           citationOf: (captureId, exhibitNumber) =>
             getCapture(captureId)?.exhibitCitation ??
-            (exhibitNumber !== undefined ? String(exhibitNumber) : '')
+            (exhibitNumber !== undefined ? String(exhibitNumber) : ''),
+          // The live Selector check (#2423) evaluates its patterns in the extraction process.
+          selectorCheck: { client: extractionProcess }
         },
         shortcut: {
           register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),

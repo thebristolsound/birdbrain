@@ -24,6 +24,7 @@ import {
   type LaunchedCaptures,
   type LaunchedCapturesDeps
 } from '@main/services/launchedBrowser/captures'
+import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 
 // One launched browser at a time, inside a Capture Session (decisions D10 and D20). A launch
@@ -51,9 +52,12 @@ export interface LaunchedBrowserServiceDeps {
   subscribeEgressChange?: (listener: () => void) => () => void
   emitStatus?: (status: LaunchedBrowserStatus) => void
   log?: Pick<Logger, 'info' | 'warn' | 'error'>
-  // Clicked Captures (#1832). Without it the browser launches and records nothing.
+  // Clicked Captures (#1832). Without it the browser launches and records nothing. Without
+  // `selectorCheck` no page is checked against the Active Case's Selectors (#2423).
   captures?: Pick<LaunchedCapturesDeps, 'sink' | 'birdbrainVersion' | 'citationOf' | 'timings'> &
-    Partial<Pick<LaunchedCapturesDeps, 'capture'>>
+    Partial<Pick<LaunchedCapturesDeps, 'capture'>> & {
+      selectorCheck?: Omit<SelectorCheckDeps, 'caseId'>
+    }
   platform?: NodeJS.Platform
   // Electron's globalShortcut, injected so the service stays testable. `register` answers
   // whether Electron accepted the accelerator; a desktop can still drop it silently (P17).
@@ -160,6 +164,11 @@ export function createLaunchedBrowserService(
   function setStatus(next: LaunchedBrowserStatus): void {
     current = next
     emitStatus?.(next)
+  }
+
+  function runningCaseId(): string | null {
+    const { sessionActive, activeCaseId } = session.snapshot()
+    return sessionActive ? activeCaseId : null
   }
 
   // The summary with each tab's recording flags and the last Capture's progress.
@@ -311,9 +320,12 @@ export function createLaunchedBrowserService(
       if (current.state === 'starting' || current.state === 'open') show(attempt, current.state)
     }
     if (deps.captures) {
+      const { selectorCheck, ...captures } = deps.captures
       attempt.captures = createLaunchedCaptures({
-        ...deps.captures,
+        ...captures,
         activeCaseId: () => session.snapshot().activeCaseId,
+        // The check reads no page once the Capture Session has stopped, while the browser closes.
+        ...(selectorCheck ? { selectorCheck: { ...selectorCheck, caseId: runningCaseId } } : {}),
         onChange: refresh,
         log
       })

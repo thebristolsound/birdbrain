@@ -46,6 +46,11 @@ type VpnPrompt =
   | { step: 'checking' }
   | { step: 'warning'; tabId: number; caseId: string; canMute: boolean; network?: string }
 
+// How far a Capture now has got. Until it is sending, picking a case ends it with nothing sent.
+interface Press {
+  step: 'checking' | 'warning' | 'answering' | 'sending'
+}
+
 const NOT_SENT = 'Not captured. Nothing was sent.'
 const CHECK_UNANSWERED = 'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
 const CLOSED_UNANSWERED = 'Not captured. The popup closed before you chose, so nothing was sent.'
@@ -369,6 +374,10 @@ export function Popup(): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false)
   const [blockedNotice, setBlockedNotice] = useState<string | null>(null)
   const [vpnPrompt, setVpnPrompt] = useState<VpnPrompt | null>(null)
+  // The Capture now in progress, from the press until its Capture is sent or nothing is. A ref
+  // set before the first await, so a second press or a second click on the warning starts
+  // nothing, and each step goes on only while its press is still this one.
+  const pressRef = useRef<Press | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const menuRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -459,8 +468,9 @@ export function Popup(): React.JSX.Element {
 
   async function handlePickCase(id: string): Promise<void> {
     setMenuOpen(false)
-    // The warning names the case it was raised for, so another case ends it with nothing sent.
-    if (vpnPrompt?.step === 'warning') await handleWarningChoice(null)
+    // A Capture now not yet sent was pressed for the case shown then, so picking a case ends it
+    // with nothing sent, whether it is being checked, warned for or answered.
+    if (pressRef.current && pressRef.current.step !== 'sending') endPress(NOT_SENT)
     const result = await activateCase(id)
     setActiveCase(result.case)
     // Selectors and the background's cached match summary follow the active
@@ -489,13 +499,27 @@ export function Popup(): React.JSX.Element {
     }
   }
 
+  // Ends the press in progress: the action row comes back, with the notice when there is one.
+  function endPress(notice: string | null): void {
+    pressRef.current = null
+    void chrome.storage?.session?.remove(OPEN_WARNING_KEY)
+    setVpnPrompt(null)
+    if (notice) setBlockedNotice(notice)
+  }
+
   async function handleCaptureNow(): Promise<void> {
-    if (!activeCase || capturing || vpnPrompt) return
+    if (!activeCase || capturing || pressRef.current) return
+    const press: Press = { step: 'checking' }
+    pressRef.current = press
+    const caseId = activeCase.id
     setBlockedNotice(null)
     const tab = await currentTab()
-    if (tab?.id === undefined) return
+    if (pressRef.current !== press) return
+    if (tab?.id === undefined) {
+      endPress(null)
+      return
+    }
     const tabId = tab.id
-    const caseId = activeCase.id
     // Asked at every press, so a Capture Session started or stopped in the app while the popup
     // was open is the one the app answers for.
     setVpnPrompt({ step: 'checking' })
@@ -503,16 +527,16 @@ export function Popup(): React.JSX.Element {
     try {
       check = await checkVpnWarning(caseId)
     } catch {
-      setVpnPrompt(null)
-      setBlockedNotice(CHECK_UNANSWERED)
+      if (pressRef.current === press) endPress(CHECK_UNANSWERED)
       return
     }
+    if (pressRef.current !== press) return
     if (!check.warn) {
-      setVpnPrompt(null)
-      await sendCapture(tabId, caseId)
+      await sendCapture(press, tabId, caseId)
       return
     }
-    await chrome.storage?.session?.set({ [OPEN_WARNING_KEY]: tabId })
+    press.step = 'warning'
+    void chrome.storage?.session?.set({ [OPEN_WARNING_KEY]: tabId })
     const { canMute, network } = check
     setVpnPrompt({ step: 'warning', tabId, caseId, canMute, network })
   }
@@ -520,25 +544,29 @@ export function Popup(): React.JSX.Element {
   // null is Don't capture: nothing is sent and nothing is recorded, so the Case warns again at
   // the next Capture now, as the app's warning does when it is closed.
   async function handleWarningChoice(choice: VpnWarningChoice | null): Promise<void> {
-    if (vpnPrompt?.step !== 'warning') return
-    const { tabId, caseId, network } = vpnPrompt
-    await chrome.storage?.session?.remove(OPEN_WARNING_KEY)
-    setVpnPrompt(null)
+    const press = pressRef.current
+    if (press?.step !== 'warning' || vpnPrompt?.step !== 'warning') return
     if (choice === null) {
-      setBlockedNotice(NOT_SENT)
+      endPress(NOT_SENT)
       return
     }
+    const { tabId, caseId, network } = vpnPrompt
+    press.step = 'answering'
+    void chrome.storage?.session?.remove(OPEN_WARNING_KEY)
+    setVpnPrompt({ step: 'checking' })
     try {
       // The mute names the network this warning was raised on.
       await answerVpnWarning({ caseId, choice, ...(choice === 'mute-network' ? { network } : {}) })
     } catch {
-      setBlockedNotice(CHECK_UNANSWERED)
+      if (pressRef.current === press) endPress(CHECK_UNANSWERED)
       return
     }
-    await sendCapture(tabId, caseId)
+    if (pressRef.current !== press) return
+    await sendCapture(press, tabId, caseId)
   }
 
-  async function sendCapture(tabId: number, caseId: string): Promise<void> {
+  async function sendCapture(press: Press, tabId: number, caseId: string): Promise<void> {
+    press.step = 'sending'
     // The background owns the decision: it re-reads the tab's URL and runs the
     // same ignore rules the context-menu route runs, so the popup never matches
     // patterns itself and a capture it cannot make is never sent.
@@ -563,6 +591,7 @@ export function Popup(): React.JSX.Element {
       setBlockedNotice('Not captured — this tab has no page to capture.')
     }
     await refreshPageStatus()
+    endPress(null)
   }
 
   if (loading) {

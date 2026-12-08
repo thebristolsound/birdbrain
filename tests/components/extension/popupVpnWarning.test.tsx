@@ -5,7 +5,7 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
 import type { CaptureServerCase, CaptureServerStatus } from '@shared/schemas'
 import type { VpnWarningCheck } from '@shared/ipc'
 import type { ManualCaptureResponse, PopupPageStatus } from '@extension/messages'
@@ -41,6 +41,7 @@ const WARNING_TEXT =
   'Sites may see this computer’s own connection. A VPN on your router or network does not show here.'
 const NO_MUTE_TEXT = 'This network cannot be identified, so it cannot be muted.'
 const UNANSWERED = 'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
+const NOT_SENT = 'Not captured. Nothing was sent.'
 
 const DUE: VpnWarningCheck = { caseId: 'case-a', warn: true, canMute: true, network: 'net-1' }
 const QUIET: VpnWarningCheck = { caseId: 'case-a', warn: false, canMute: false }
@@ -77,6 +78,10 @@ const STARTED: ManualCaptureResponse = { started: true, blocked: null, notReady:
 const calls: string[] = []
 const sentMessages: Array<Record<string, unknown>> = []
 let sessionStore: Record<string, unknown> = {}
+// A test sets these to hold the answers to tab queries, or the background's reply to
+// MANUAL_CAPTURE, until it runs them.
+let heldTabQueries: Array<() => void> | null = null
+let heldCaptureReplies: Array<() => void> | null = null
 
 function stubChrome(): void {
   vi.stubGlobal('chrome', {
@@ -91,12 +96,17 @@ function stubChrome(): void {
           GET_PAGE_STATUS: PAGE_STATUS,
           MANUAL_CAPTURE: STARTED
         }
-        callback?.(replies[message.type as string])
+        const reply = () => callback?.(replies[message.type as string])
+        if (message.type === 'MANUAL_CAPTURE' && heldCaptureReplies) heldCaptureReplies.push(reply)
+        else reply()
       }
     },
     tabs: {
-      query: (_query: unknown, callback: (tabs: unknown[]) => void) =>
-        callback([{ id: TAB_ID, url: PAGE_URL }]),
+      query: (_query: unknown, callback: (tabs: unknown[]) => void) => {
+        const answer = () => callback([{ id: TAB_ID, url: PAGE_URL }])
+        if (heldTabQueries) heldTabQueries.push(answer)
+        else answer()
+      },
       create: vi.fn()
     },
     storage: {
@@ -120,10 +130,25 @@ async function pressCaptureNow(): Promise<void> {
   fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
 }
 
+async function pickKestrel(): Promise<void> {
+  fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+  fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+  await waitFor(() => expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b'))
+}
+
+// Runs every step the popup has waiting, so a test can then say what did not happen.
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
 beforeEach(() => {
   calls.length = 0
   sentMessages.length = 0
   sessionStore = {}
+  heldTabQueries = null
+  heldCaptureReplies = null
   stubChrome()
   vi.mocked(getStatus).mockResolvedValue(status())
   vi.mocked(getCases).mockResolvedValue(CASES)
@@ -330,6 +355,134 @@ describe('the VPN warning in the popup', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(manualCaptures()).toEqual([])
     expect(vi.mocked(answerVpnWarning)).not.toHaveBeenCalled()
+  })
+})
+
+// A press is for the case the header named when it was made, and runs once.
+describe('one Capture now at a time, for the case it was pressed in', () => {
+  it.each([
+    ['answers that a warning is due', DUE],
+    ['answers that no warning is due', QUIET],
+    ['fails', new Error('offline')]
+  ])(
+    'sends nothing when another case is picked during the check and the check then %s',
+    async (_outcome, outcome) => {
+      let answer!: (check: VpnWarningCheck) => void
+      let fail!: (error: Error) => void
+      vi.mocked(checkVpnWarning).mockReturnValue(
+        new Promise((resolve, reject) => {
+          answer = resolve
+          fail = reject
+        })
+      )
+      await pressCaptureNow()
+      await screen.findByRole('button', { name: 'Checking' })
+
+      await pickKestrel()
+      await act(async () => (outcome instanceof Error ? fail(outcome) : answer(outcome)))
+      await settle()
+
+      expect(screen.getByRole('button', { name: /Kestrel/ })).toBeTruthy()
+      expect(screen.getByRole('alert').textContent).toBe(NOT_SENT)
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(manualCaptures()).toEqual([])
+      expect(sessionStore[OPEN_WARNING_KEY]).toBeUndefined()
+    }
+  )
+
+  it('sends nothing when another case is picked before the press has read its tab', async () => {
+    render(<Popup />)
+    const press = await screen.findByRole('button', { name: 'Capture now' })
+    const queries: Array<() => void> = []
+    heldTabQueries = queries
+    fireEvent.click(press)
+
+    heldTabQueries = null
+    await pickKestrel()
+    await act(async () => queries.forEach((answer) => answer()))
+    await settle()
+
+    expect(vi.mocked(checkVpnWarning)).not.toHaveBeenCalled()
+    expect(screen.getByText(NOT_SENT)).toBeTruthy()
+    expect(manualCaptures()).toEqual([])
+  })
+
+  it.each([
+    ['records it', { ok: true as const }],
+    ['fails', new Error('offline')]
+  ])(
+    'sends nothing when another case is picked while Continue is recorded and the app then %s',
+    async (_outcome, outcome) => {
+      let recorded!: (value: { ok: true }) => void
+      let fail!: (error: Error) => void
+      vi.mocked(answerVpnWarning).mockReturnValue(
+        new Promise((resolve, reject) => {
+          recorded = resolve
+          fail = reject
+        })
+      )
+      await pressCaptureNow()
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+      await screen.findByRole('button', { name: 'Checking' })
+
+      await pickKestrel()
+      await act(async () => (outcome instanceof Error ? fail(outcome) : recorded(outcome)))
+      await settle()
+
+      expect(screen.getByRole('alert').textContent).toBe(NOT_SENT)
+      expect(manualCaptures()).toEqual([])
+    }
+  )
+
+  it('does not say nothing was sent when the case is picked after the Capture went out', async () => {
+    vi.mocked(checkVpnWarning).mockResolvedValue(QUIET)
+    const replies: Array<() => void> = []
+    heldCaptureReplies = replies
+    await pressCaptureNow()
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+
+    await pickKestrel()
+    await act(async () => replies.forEach((reply) => reply()))
+    await settle()
+
+    expect(screen.queryByText(NOT_SENT)).toBeNull()
+    expect(manualCaptures()).toEqual([{ type: 'MANUAL_CAPTURE', tabId: TAB_ID, caseId: 'case-a' }])
+  })
+
+  it('starts one check for two presses made before the first has read its tab', async () => {
+    vi.mocked(checkVpnWarning).mockResolvedValue(QUIET)
+    render(<Popup />)
+    const press = await screen.findByRole('button', { name: 'Capture now' })
+    const queries: Array<() => void> = []
+    heldTabQueries = queries
+
+    fireEvent.click(press)
+    fireEvent.click(press)
+    // The second press starts nothing, not even a read of the tab.
+    expect(queries).toHaveLength(1)
+    heldTabQueries = null
+    await act(async () => queries.forEach((answer) => answer()))
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+    await settle()
+
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(1)
+    expect(manualCaptures()).toHaveLength(1)
+  })
+
+  it('records one answer and sends one Capture for two clicks on Continue', async () => {
+    await pressCaptureNow()
+    const proceed = await screen.findByRole('button', { name: 'Continue' })
+
+    // Both clicks land before the popup draws again, so only the press ref turns the second away.
+    act(() => {
+      proceed.click()
+      proceed.click()
+    })
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+    await settle()
+
+    expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledTimes(1)
+    expect(manualCaptures()).toHaveLength(1)
   })
 })
 

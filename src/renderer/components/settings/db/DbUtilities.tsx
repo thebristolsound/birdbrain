@@ -221,9 +221,10 @@ export function DbUtilities() {
     setRestoreNotice({ card, notice: restoreFailure(err) })
   }
 
+  // The earlier result stays until main answers: the file picker opens inside the call, and
+  // cancelling it restores nothing, so that result keeps its Undo restore.
   async function handleRestore() {
     setLoading('restore')
-    setRestoreNotice(null)
     try {
       const result = await restore.mutateAsync()
       if (result.restored) {
@@ -239,6 +240,7 @@ export function DbUtilities() {
         setResult('restore', { message: 'Restore cancelled.', type: 'success' })
       }
     } catch (err) {
+      setRestoreNotice(null)
       restoreFailed('restore', err)
     } finally {
       setLoading(null)

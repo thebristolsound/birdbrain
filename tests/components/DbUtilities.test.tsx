@@ -366,6 +366,35 @@ describe('DbUtilities — database copies (#1740)', () => {
     expect(within(copiesCard()).queryByRole('status')).toBeNull()
   })
 
+  // Review of #2424, S2: the file picker opens after the confirmation, so cancelling it is not a
+  // restore and leaves the earlier result where it was.
+  it('keeps the earlier result and its Undo restore when the file picker is cancelled', async () => {
+    const restoreSnapshot = vi.fn().mockResolvedValue({ restored: true, savedCopy: SAVED })
+    const restore = vi.fn().mockResolvedValue({ restored: false })
+    fakeBridge({
+      db: { snapshots: vi.fn().mockResolvedValue([snapshot]), restoreSnapshot, restore }
+    })
+
+    renderUtilities()
+    await screen.findByText('Before an update')
+    fireEvent.click(restoreButtonFor(snapshot.fileName))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+    expect(await screen.findByRole('button', { name: 'Undo restore' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+
+    expect(await screen.findByText('Restore cancelled.')).toBeDefined()
+    expect(restore).toHaveBeenCalledOnce()
+    expect(
+      within(copiesCard()).getByText(
+        `Restored the copy from ${copyDate(snapshot.createdAt, 'date')}`
+      )
+    ).toBeDefined()
+    fireEvent.click(within(copiesCard()).getByRole('button', { name: 'Undo restore' }))
+    await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
+  })
+
   it('shows an unreadable database as a dialog only Quit closes', async () => {
     const message =
       'Quit Birdbrain. At the next start, the recovery window offers the copy saved before this ' +

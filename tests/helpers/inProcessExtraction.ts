@@ -6,8 +6,8 @@ import {
   type ExtractionProcessDeps
 } from '@main/services/extraction/processClient'
 import {
-  handleExtractionMessage,
-  type ExtractionRequestMessage
+  handleProcessMessage,
+  type ProcessRequestMessage
 } from '@main/services/extraction/processHandler'
 
 // Stand-ins for the extraction utility process (#598). The unit runner sets
@@ -18,20 +18,20 @@ import {
 export type FakeChildBehaviour = 'answer' | 'exit' | 'hang'
 
 export class FakeExtractionChild extends EventEmitter implements ExtractionChild {
-  readonly received: ExtractionRequestMessage[] = []
+  readonly received: ProcessRequestMessage[] = []
   killed = false
 
   constructor(private readonly behaviour: FakeChildBehaviour = 'answer') {
     super()
   }
 
-  postMessage(message: ExtractionRequestMessage): void {
+  postMessage(message: ProcessRequestMessage): void {
     this.received.push(message)
     // A timer rather than setImmediate, so a test counting setImmediate calls
     // counts only the lifecycle's own.
     setTimeout(() => {
       if (this.killed) return
-      if (this.behaviour === 'answer') this.emit('message', handleExtractionMessage(message))
+      if (this.behaviour === 'answer') this.emit('message', handleProcessMessage(message))
       if (this.behaviour === 'exit') this.emit('exit', 1)
     }, 0)
   }

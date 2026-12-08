@@ -1377,6 +1377,21 @@ describe('ExportDialog', () => {
       expect(within(notice).queryByRole('button')).toBeNull()
     })
 
+    // Review finding on #2400: choosing the archive keeps the Working Copy preset selected, so
+    // the notice has to follow the archive choice, not the preset alone.
+    it('shows the full notice again when a Working Copy gives way to a Case Archive', async () => {
+      withDeleted(SEVEN)
+      renderDialog()
+
+      await settledNotice()
+      fireEvent.click(screen.getByLabelText(WORKING))
+      fireEvent.click(screen.getByLabelText(ARCHIVE))
+
+      const notice = screen.getByTestId(NOTICE)
+      expect(notice.querySelector('p')?.textContent).toBe(`${SENTENCE} Show sites`)
+      expect(notice.textContent).toContain(NO_REMEDY)
+    })
+
     it('names the full Manifest for a selection, whose Captures exclude the deleted ones', async () => {
       withDeleted(SEVEN)
       renderDialog(vi.fn(), ['cap-1'])

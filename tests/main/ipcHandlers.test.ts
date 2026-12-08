@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi, beforeAll } from 'vite
 import type { MockedObject } from 'vitest'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -3182,6 +3183,28 @@ describe('ipcHandlers — database admin', () => {
     }
   }
 
+  // The cases the live database's main file holds on its own, without its write-ahead log.
+  function caseNamesInMainFile(): string[] {
+    const mainOnly = join(userDataPath, 'main-file-only.db')
+    copyFileSync(dbPath, mainOnly)
+    try {
+      return caseNamesIn(mainOnly)
+    } finally {
+      for (const suffix of ['', '-wal', '-shm']) rmSync(`${mainOnly}${suffix}`, { force: true })
+    }
+  }
+
+  // A committed case the main file does not hold yet. The log is emptied into the main file
+  // first, so that file holds the schema, and nothing checkpoints the case into it afterwards.
+  async function createCaseOnlyInTheLog(name: string): Promise<{ id: string }> {
+    getDb().pragma('wal_checkpoint(TRUNCATE)')
+    getDb().pragma('wal_autocheckpoint = 0')
+    const created = expectOk<{ id: string }>(await invoke(IPC_CHANNELS.CASES_CREATE, { name }))
+    expect(statSync(`${dbPath}-wal`).size).toBeGreaterThan(0)
+    expect(caseNamesInMainFile()).not.toContain(name)
+    return created
+  }
+
   it('reports stats and table rows', async () => {
     const stats = expectOk<{ schemaVersion: number; tables: unknown[] }>(
       await invoke(IPC_CHANNELS.DB_STATS)
@@ -3453,10 +3476,9 @@ describe('ipcHandlers — database admin', () => {
 
     // Written after the snapshot was taken, so a restore that actually puts the
     // file back must lose it. Without this every assertion here would hold for
-    // a restore that copied nothing.
-    const afterSnapshot = expectOk<{ id: string }>(
-      await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Recorded after the snapshot' })
-    )
+    // a restore that copied nothing. Still only in the write-ahead log, so the
+    // copy saved first has to hold what the log held.
+    const afterSnapshot = await createCaseOnlyInTheLog('Recorded after the snapshot')
 
     const restored = expectOk<DbRestoreResult>(
       await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: listed[0].fileName })
@@ -3856,10 +3878,10 @@ describe('ipcHandlers — database admin', () => {
     ).toEqual(['pre-migration'])
   })
 
-  // #1740: no copy, no restore. The database stays open and as it was. A read-only folder stops
-  // the copy for any user but root, and does nothing on Windows.
+  // #1740: no copy, no restore. The database stays open, holding what it held. A read-only folder
+  // stops the copy for any user but root, and does nothing on Windows.
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'refuses a snapshot restore when the copy cannot be saved, changing nothing',
+    'refuses a snapshot restore when the copy cannot be saved, before anything is closed',
     async () => {
       const conn = new Database(dbPath)
       try {
@@ -3888,6 +3910,47 @@ describe('ipcHandlers — database admin', () => {
       expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, kept.id))).toMatchObject({
         name: 'Kept'
       })
+      expect(readdirSync(snapshotDir)).toEqual([fileName])
+      expect(recaptureService.beginRestore).not.toHaveBeenCalled()
+    }
+  )
+
+  // Review of #2424, S1. The in-use check folds the write-ahead log into the main file before the
+  // copy is tried, as it did before #1740, so the main file's bytes change and no write is lost.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses a snapshot restore when the copy cannot be saved with writes still in the write-ahead log, losing none',
+    async () => {
+      const conn = new Database(dbPath)
+      try {
+        await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+      } finally {
+        conn.close()
+      }
+      const [{ fileName }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+      const kept = expectOk<{ id: string }>(
+        await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Kept' })
+      )
+      const logged = await createCaseOnlyInTheLog('Only in the write-ahead log')
+      const snapshotDir = join(userDataPath, 'db-snapshots')
+      chmodSync(snapshotDir, 0o555)
+      let res: { ok: boolean; code?: string }
+      try {
+        res = await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName })
+      } finally {
+        chmodSync(snapshotDir, 0o755)
+      }
+
+      expect(res).toMatchObject({ ok: false, code: 'DB_RESTORE_COPY_FAILED' })
+      expectOk(await invoke(IPC_CHANNELS.DB_STATS))
+      expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, kept.id))).toMatchObject({
+        name: 'Kept'
+      })
+      // Not in the snapshot, so still being here means nothing replaced the database.
+      expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, logged.id))).toMatchObject({
+        name: 'Only in the write-ahead log'
+      })
+      expect(statSync(`${dbPath}-wal`).size).toBe(0)
+      expect(caseNamesInMainFile()).toContain('Only in the write-ahead log')
       expect(readdirSync(snapshotDir)).toEqual([fileName])
       expect(recaptureService.beginRestore).not.toHaveBeenCalled()
     }

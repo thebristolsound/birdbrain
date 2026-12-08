@@ -154,12 +154,8 @@ function restoreCopies(): string[] {
     .map(({ fileName }) => fileName)
 }
 
-// The cases a stored copy holds, read from the file itself.
-function caseNamesIn(fileName: string): string[] {
-  const conn = new Database(join(snapshotDirFor(dbPath), fileName), {
-    readonly: true,
-    fileMustExist: true
-  })
+function caseNamesAt(path: string): string[] {
+  const conn = new Database(path, { readonly: true, fileMustExist: true })
   try {
     return (conn.prepare('SELECT name FROM cases').all() as Array<{ name: string }>).map(
       ({ name }) => name
@@ -167,6 +163,33 @@ function caseNamesIn(fileName: string): string[] {
   } finally {
     conn.close()
   }
+}
+
+// The cases a stored copy holds, read from the file itself.
+function caseNamesIn(fileName: string): string[] {
+  return caseNamesAt(join(snapshotDirFor(dbPath), fileName))
+}
+
+// The cases the live database's main file holds on its own, without its write-ahead log.
+function caseNamesInMainFile(): string[] {
+  const mainOnly = join(dir, 'main-file-only.db')
+  copyFileSync(dbPath, mainOnly)
+  try {
+    return caseNamesAt(mainOnly)
+  } finally {
+    for (const suffix of ['', '-wal', '-shm']) rmSync(`${mainOnly}${suffix}`, { force: true })
+  }
+}
+
+// A committed case the main file does not hold yet. The log is emptied into the main file first,
+// so that file holds the schema, and nothing checkpoints the case into it afterwards.
+function createCaseOnlyInTheLog(name: string): ReturnType<typeof createCase> {
+  getDb().pragma('wal_checkpoint(TRUNCATE)')
+  getDb().pragma('wal_autocheckpoint = 0')
+  const created = createCase({ name })
+  expect(statSync(`${dbPath}-wal`).size).toBeGreaterThan(0)
+  expect(caseNamesInMainFile()).not.toContain(name)
+  return created
 }
 
 async function olderBackup(): Promise<string> {
@@ -213,7 +236,7 @@ describe('restoreDatabase from a file', () => {
   // restore took out of the app.
   it('saves a copy of the database it replaces into the snapshot folder', async () => {
     const backup = await backupTo('backup.db')
-    createCase({ name: 'Only in the replaced database' })
+    createCaseOnlyInTheLog('Only in the replaced database')
 
     const outcome = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
 
@@ -232,7 +255,7 @@ describe('restoreDatabase from a file', () => {
     expect(caseNamesIn(copy.fileName)).toContain('Only in the replaced database')
   })
 
-  it('refuses, changing nothing, when the copy of the live database cannot be saved', async () => {
+  it('refuses when the copy cannot be saved, leaving a checkpointed database byte-identical', async () => {
     const warn = vi.spyOn(logger, 'warn')
     const backup = await backupTo('backup.db')
     const kept = createCase({ name: 'Kept' })
@@ -251,6 +274,28 @@ describe('restoreDatabase from a file', () => {
     expect(
       warn.mock.calls.map(([, code, , err]) => [code, (err as { code?: string }).code])
     ).toEqual([['db.restore_rejected', 'ENOSPC']])
+  })
+
+  // Review of #2424, S1. The in-use check folds the write-ahead log into the main file before the
+  // copy is tried, as it did before #1740, so the main file's bytes change and no write is lost.
+  it('refuses when the copy cannot be saved with writes still in the write-ahead log, losing none', async () => {
+    const backup = await backupTo('backup.db')
+    const kept = createCase({ name: 'Kept' })
+    const logged = createCaseOnlyInTheLog('Only in the write-ahead log')
+    fsHooks.copyFault = (to) =>
+      to.startsWith(join(snapshotDirFor(dbPath), 'before-restore-')) ? errno('ENOSPC') : null
+
+    const outcome = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
+
+    expect(outcome).toEqual({ status: 'copy_not_saved', failure: 'disk-full' })
+    expectOpen()
+    expect(getCase(kept.id)).toMatchObject({ name: 'Kept' })
+    // Not in the chosen backup, so still being here means nothing replaced the database.
+    expect(getCase(logged.id)).toMatchObject({ name: 'Only in the write-ahead log' })
+    expect(statSync(`${dbPath}-wal`).size).toBe(0)
+    expect(caseNamesInMainFile()).toContain('Only in the write-ahead log')
+    expect(readdirSync(snapshotDirFor(dbPath))).toEqual([])
+    expect(dottedSiblings()).toEqual([])
   })
 
   // Review of #2141, finding 3: a caller reads the live database's last state here, not before

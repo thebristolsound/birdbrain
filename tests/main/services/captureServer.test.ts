@@ -247,6 +247,29 @@ describe('captureServer', () => {
     expect(sessionService.snapshot().extensionLastSeen).toBeGreaterThan(0)
   })
 
+  // #631: the status check carries the extension's version, so the app can flag a stale copy
+  // when it connects. One that sends none, or an empty one, is passed on as reporting none.
+  it.each([
+    ['?extensionVersion=1.0.1-beta.20', '1.0.1-beta.20'],
+    ['?includeCases=0&extensionVersion=1.0.1', '1.0.1'],
+    ['', null],
+    ['?extensionVersion=', null]
+  ])('GET /api/status%s from the extension reports version %s', async (query, version) => {
+    const touch = vi.spyOn(sessionService, 'touchExtension')
+    await fetch(`${baseUrl}/api/status${query}`, {
+      headers: { Origin: 'chrome-extension://abcdef1234567890' }
+    })
+    expect(touch).toHaveBeenCalledExactlyOnceWith(version)
+  })
+
+  it('GET /api/status ignores a version sent from another origin', async () => {
+    const touch = vi.spyOn(sessionService, 'touchExtension')
+    await fetch(`${baseUrl}/api/status?extensionVersion=1.0.1`, {
+      headers: { Origin: 'https://evil.example.com' }
+    })
+    expect(touch).not.toHaveBeenCalled()
+  })
+
   it('POST endpoints reject requests without a valid token', async () => {
     const testCase = createCase({ name: 'Auth Test' })
     const missing = await fetch(`${baseUrl}/api/cases/${testCase.id}/activate`, { method: 'POST' })

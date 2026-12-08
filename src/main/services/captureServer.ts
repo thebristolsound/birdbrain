@@ -211,7 +211,10 @@ function createApp(deps: CaptureServerDeps): Hono {
     const origin = c.req.header('Origin') ?? ''
     const fromExtension = origin.startsWith('chrome-extension://')
     if (fromExtension) {
-      sessionService.touchExtension()
+      // The extension reports its version here, so a copy Chrome has not reloaded is flagged when
+      // it connects, not at its first Capture (#631). One built before that reports none, which
+      // passes on as null and so never matches the app's version.
+      sessionService.touchExtension(c.req.query('extensionVersion') || null)
     }
     const query = c.req.query()
     const includeCasesParam = query.includeCases

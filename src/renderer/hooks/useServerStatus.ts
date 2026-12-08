@@ -14,8 +14,8 @@ import type { Capture } from '@shared/types'
 
 export function useServerStatus() {
   useEffect(() => {
-    const unsubExtension = window.birdbrain.onExtensionConnection(({ connected }) => {
-      useAppStore.getState().setConnectedToExtension(connected)
+    const unsubExtension = window.birdbrain.onExtensionConnection((event) => {
+      useAppStore.getState().setExtensionConnection(event)
     })
 
     // The store starts Idle on every load, and main pushes only on a change, so a reload during a

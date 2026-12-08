@@ -30,6 +30,44 @@ describe('statusModel', () => {
     expect(m.signals[0].text).toBe('Not connected')
   })
 
+  // #631: a connected extension from another release is advisory, worded for either direction,
+  // with a shorter text for the capture control's 300-pixel menu.
+  it('warns, with no word, when the connected extension is another version', () => {
+    const m = statusModel({ ...base, extensionVersionDiffers: true })
+    expect(m.severity).toBe('warning')
+    expect(m.worst?.key).toBe('extension')
+    expect(m.word).toBeNull()
+    expect(m.signals[0]).toEqual({
+      key: 'extension',
+      name: 'Extension',
+      text: 'Connected · version differs from this app. Reload it at chrome://extensions.',
+      short: 'Connected · version differs. Reload at chrome://extensions.',
+      severity: 'warning'
+    })
+    expect(m.summary).toBe(
+      'Status: a warning. Egress: Direct · VPN seen. Extension: Connected · version differs ' +
+        'from this app. Reload it at chrome://extensions. No captures logged.'
+    )
+  })
+
+  it('says nothing of the version of an extension that is not connected', () => {
+    const m = statusModel({ ...base, connectedToExtension: false, extensionVersionDiffers: true })
+    expect(m.severity).toBe('nominal')
+    expect(m.signals[0]).toEqual({
+      key: 'extension',
+      name: 'Extension',
+      text: 'Not connected',
+      severity: 'nominal'
+    })
+  })
+
+  it('ranks the VPN warning ahead of the version warning, and keeps both rows', () => {
+    const m = statusModel({ ...base, vpnSeen: false, extensionVersionDiffers: true })
+    expect(m.worst?.key).toBe('egress')
+    expect(m.signals.map((s) => s.severity)).toEqual(['warning', 'warning', 'nominal'])
+    expect(m.summary).toMatch(/^Status: a warning\. /)
+  })
+
   // An advisory prints no word in the bar (ADR-0032 VPN rule 2). Its text stays where the
   // popover and the accessible name read it.
   it('warns, with no word, when the Egress is Direct and no VPN was seen', () => {

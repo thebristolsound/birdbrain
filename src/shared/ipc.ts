@@ -482,9 +482,14 @@ export interface LaunchedBrowserPopOutEvent {
   poppedOut: boolean
 }
 
-// Extension reachability, pushed when the companion extension connects or drops.
+// Extension reachability, pushed when the companion extension connects or drops, and when a
+// connected extension reports another version.
 export interface ExtensionConnectionEvent {
   connected: boolean
+  /** The version the extension reported on its status check, or null when it reported none. */
+  version: string | null
+  /** This app's version, which the extension it bundles is stamped with at build. */
+  appVersion: string
 }
 
 // Whether this computer's route to the internet runs through a tunnel adapter

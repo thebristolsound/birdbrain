@@ -9,6 +9,7 @@ import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import { vpnStatusQueryOptions } from '@renderer/lib/api/egress'
 import { recaptureQueueQueryOptions, useResumeHeldBatch } from '@renderer/lib/api/recapture'
 import { cn } from '@renderer/lib/utils'
+import { versionsDiffer } from '@renderer/lib/extensionVersion'
 import { egressIcon } from '@renderer/components/status/egressText'
 import {
   statusModel,
@@ -16,6 +17,7 @@ import {
   type Signal
 } from '@renderer/components/status/statusGroupModel'
 import { CaptureLog, useSelfTest } from '@renderer/components/status/CaptureHealth'
+import { SignalText } from '@renderer/components/status/SignalText'
 
 // The top bar's one status control (docs/design-handoff/2026-11-08-top-bar/, Option B): the
 // Egress, the extension connection and Capture Health as three faint dots in a neutral pill.
@@ -51,6 +53,7 @@ export function StatusGroup() {
   const [showLog, setShowLog] = useState(false)
   const selfTest = useSelfTest()
   const connectedToExtension = useAppStore((s) => s.connectedToExtension)
+  const extensionVersions = useAppStore((s) => s.extensionVersions)
   const captureStats = useAppStore((s) => s.captureStats)
   const sessionActive = useAppStore((s) => s.sessionActive)
   const { data: settings, isError: settingsFailed } = useQuery(settingsQueryOptions)
@@ -87,6 +90,7 @@ export function StatusGroup() {
     vpnSeen,
     vpnReadFailed,
     connectedToExtension,
+    extensionVersionDiffers: versionsDiffer(extensionVersions),
     successCount: captureStats.successCount,
     failCount: captureStats.failCount,
     sessionActive,
@@ -273,10 +277,16 @@ function Dot({ severity }: { severity: Severity }) {
 }
 
 function Row({ icon, signal }: { icon: LucideIcon; signal: Signal }) {
+  // A signal with a shorter menu text carries advice, the app's own words, which wraps rather
+  // than losing its end to an ellipsis.
+  const advice = signal.short !== undefined
   return (
     <div
       data-testid={`status-row-${signal.key}`}
-      className="grid grid-cols-[18px_auto_minmax(0,1fr)] items-center gap-2 border-t border-border px-2.5 py-1.5 text-[11px]"
+      className={cn(
+        'grid grid-cols-[18px_auto_minmax(0,1fr)] gap-2 border-t border-border px-2.5 py-1.5 text-[11px]',
+        advice ? 'items-start' : 'items-center'
+      )}
     >
       {createElement(icon, { className: 'h-3.5 w-3.5 text-text-muted', 'aria-hidden': true })}
       <span className="whitespace-nowrap text-text-primary">{signal.name}</span>
@@ -285,12 +295,15 @@ function Row({ icon, signal }: { icon: LucideIcon; signal: Signal }) {
       <span
         title={signal.text}
         className={cn(
-          'flex min-w-0 items-center justify-end gap-1.5',
+          'flex min-w-0 justify-end gap-1.5',
+          advice ? 'items-baseline' : 'items-center',
           signal.severity === 'nominal' ? 'text-text-secondary' : FG[signal.severity]
         )}
       >
         <Dot severity={signal.severity} />
-        <span className="truncate">{signal.text}</span>
+        <span className={advice ? 'min-w-0' : 'truncate'}>
+          <SignalText text={signal.text} />
+        </span>
       </span>
     </div>
   )

@@ -199,6 +199,67 @@ describe('sessionService — extension heartbeat', () => {
     expect(connectionChanges).toEqual([true])
   })
 
+  // #631: the version rides the connection event, so the app can flag an extension that Chrome
+  // has not reloaded since the app updated.
+  describe('reported version', () => {
+    function versionSetup() {
+      const events: [boolean, string | null][] = []
+      const clock = makeClock()
+      const service = createSessionService({
+        emitExtensionConnection: (connected, version) => events.push([connected, version]),
+        now: clock.now,
+        extensionTimeoutMs: 10_000
+      })
+      return { service, events, clock }
+    }
+
+    it('the rising edge carries the version the extension reported', () => {
+      const { service, events } = versionSetup()
+      service.touchExtension('1.0.1-beta.20')
+      expect(events).toEqual([[true, '1.0.1-beta.20']])
+    })
+
+    it('a touch with no version reports none', () => {
+      const { service, events } = versionSetup()
+      service.touchExtension()
+      expect(events).toEqual([[true, null]])
+    })
+
+    it('the same version inside the window does not re-notify', () => {
+      const { service, events, clock } = versionSetup()
+      service.touchExtension('1.0.1')
+      clock.advance(1_000)
+      service.touchExtension('1.0.1')
+      expect(events).toEqual([[true, '1.0.1']])
+    })
+
+    it('a new version inside the window notifies without a falling edge', () => {
+      const { service, events, clock } = versionSetup()
+      service.touchExtension()
+      clock.advance(1_000)
+      service.touchExtension('1.0.2')
+      clock.advance(1_000)
+      service.touchExtension('1.0.2')
+      expect(events).toEqual([
+        [true, null],
+        [true, '1.0.2']
+      ])
+    })
+
+    it('expiry reports no version, and the next touch is a rising edge with its own', () => {
+      const { service, events, clock } = versionSetup()
+      service.touchExtension('1.0.1')
+      clock.advance(10_001)
+      service.expireExtensionIfStale()
+      service.touchExtension('1.0.1')
+      expect(events).toEqual([
+        [true, '1.0.1'],
+        [false, null],
+        [true, '1.0.1']
+      ])
+    })
+  })
+
   it('a touch after expiry is a fresh rising edge', () => {
     const { service, connectionChanges, clock } = setup({ extensionTimeoutMs: 10_000 })
     service.touchExtension()

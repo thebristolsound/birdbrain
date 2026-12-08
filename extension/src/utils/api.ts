@@ -1,8 +1,10 @@
 // The wire contract lives in the shared source tree, next to the Zod schemas
-// that validate the requests these responses answer. Type-only imports, so
-// nothing from @shared is bundled. The extension trusts the server's bodies,
-// apart from the VPN warning's two answers below, which decide whether the
-// popup sends a Capture.
+// that validate the requests these responses answer. Those imports are
+// type-only, so no schema is bundled; the one runtime import from @shared is
+// extensionVersionOf, which reads the version from the extension's own
+// manifest. The extension trusts the server's bodies, apart from the VPN
+// warning's two answers below, which decide whether the popup sends a Capture.
+import { extensionVersionOf } from '@shared/extensionVersion'
 import type {
   ActiveSelectorsResult,
   CaptureCardDetails,
@@ -123,9 +125,21 @@ export interface StatusOptions {
   includeCases?: boolean
 }
 
+// The status check reports this extension's version, so the app can say when Chrome is running
+// another copy than the one it bundles (#631). Outside the extension there is no manifest to read.
+function reportedVersion(): string | null {
+  return typeof chrome !== 'undefined' && chrome.runtime?.getManifest
+    ? extensionVersionOf(chrome.runtime.getManifest())
+    : null
+}
+
 async function fetchStatus(options?: StatusOptions): Promise<CaptureServerStatus> {
-  const query = options?.includeCases === false ? '?includeCases=0' : ''
-  const res = await fetch(`${BASE_URL}/api/status${query}`)
+  const params = new URLSearchParams()
+  if (options?.includeCases === false) params.set('includeCases', '0')
+  const version = reportedVersion()
+  if (version) params.set('extensionVersion', version)
+  const query = params.toString()
+  const res = await fetch(`${BASE_URL}/api/status${query ? `?${query}` : ''}`)
   await throwIfNotOk(res)
   const data = (await res.json()) as CaptureServerStatus
   if (data.serverToken) {

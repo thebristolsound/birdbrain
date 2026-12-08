@@ -871,8 +871,12 @@ if (!gotSingleInstanceLock) {
         emitSessionChange: (payload) => {
           sendToAppWindows(IPC_CHANNELS.SESSION_STATE_CHANGED, payload)
         },
-        emitExtensionConnection: (connected) => {
-          sendToAppWindows(IPC_CHANNELS.EXTENSION_CONNECTION, { connected })
+        emitExtensionConnection: (connected, version) => {
+          sendToAppWindows(IPC_CHANNELS.EXTENSION_CONNECTION, {
+            connected,
+            version,
+            appVersion: app.getVersion()
+          })
         },
         // A Capture Session that stops closes its launched browser (D20).
         onSessionEnded: () => launchedBrowserService?.sessionEnded()

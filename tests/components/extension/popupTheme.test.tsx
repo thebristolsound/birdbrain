@@ -130,14 +130,17 @@ describe('theme-preinit.js', () => {
     }
   )
 
-  it('falls back to the browser preference when storage cannot be read', () => {
-    stubSystemTheme(true)
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('storage unavailable')
-    })
-    preinit()
-    expect(isDark()).toBe(true)
-  })
+  it.each([false, true])(
+    'falls back to the browser preference when storage cannot be read (browser dark: %s)',
+    (dark) => {
+      stubSystemTheme(dark)
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('storage unavailable')
+      })
+      preinit()
+      expect(isDark()).toBe(dark)
+    }
+  )
 })
 
 describe('the popup theme around the status fetch', () => {

@@ -428,6 +428,44 @@ describe('DbUtilities — database copies (#1740)', () => {
     await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
   })
 
+  // Review of #2424, R3-2: the other direction, so the line does not outlive the next result.
+  it('drops the cancelled line when a later Restore from File restores', async () => {
+    const LATER = 'before-restore-v27-2026-08-04T08-00-00-000Z.db'
+    const restoreSnapshot = vi
+      .fn()
+      .mockResolvedValue({ restored: true, savedCopy: 'before-restore-v27-later.db' })
+    const restore = vi
+      .fn()
+      .mockResolvedValueOnce({ restored: true, savedCopy: SAVED })
+      .mockResolvedValueOnce({ restored: false })
+      .mockResolvedValueOnce({ restored: true, savedCopy: LATER })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), restore, restoreSnapshot } })
+
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    expect(await screen.findByRole('button', { name: 'Undo restore' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    expect(await screen.findByText('Restore cancelled.')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    await waitFor(() => expect(restore).toHaveBeenCalledTimes(3))
+    // Undo restore is disabled while the restore runs, so enabled means its result is on screen.
+    await waitFor(() =>
+      expect(
+        (within(restoreCard()).getByRole('button', { name: 'Undo restore' }) as HTMLButtonElement)
+          .disabled
+      ).toBe(false)
+    )
+    const card = restoreCard()
+    expect(within(card).getByText('Restored the database from the file')).toBeDefined()
+    expect(within(card).queryByText('Restore cancelled.')).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: 'Undo restore' }))
+    await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: LATER }))
+  })
+
   it('shows an unreadable database as a dialog only Quit closes', async () => {
     const message =
       'Quit Birdbrain. At the next start, the recovery window offers the copy saved before this ' +

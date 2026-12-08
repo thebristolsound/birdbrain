@@ -162,6 +162,34 @@ vi.mock('@main/services/db/dbRestore', async (importActual) => {
   }
 })
 
+// The pooled read and the tool report reader run for real. The spies show which buffer the
+// staging:readToolReport handler parses, and that it calls neither stored-records function.
+const readPooledReport = vi.hoisted(() =>
+  vi.fn<(typeof import('@main/services/staging'))['readPooledReport']>()
+)
+vi.mock('@main/services/staging', async (importActual) => {
+  const actual = await importActual<typeof import('@main/services/staging')>()
+  readPooledReport.mockImplementation(actual.readPooledReport)
+  return { ...actual, readPooledReport }
+})
+const toolReport = vi.hoisted(() => ({
+  read: vi.fn<(typeof import('../../src/packages/tool-report/index'))['readToolReport']>(),
+  encode: vi.fn(),
+  decode: vi.fn()
+}))
+vi.mock('../../src/packages/tool-report/index', async (importActual) => {
+  const actual = await importActual<typeof import('../../src/packages/tool-report/index')>()
+  toolReport.read.mockImplementation(actual.readToolReport)
+  toolReport.encode.mockImplementation(actual.encodeRecords)
+  toolReport.decode.mockImplementation(actual.decodeRecords)
+  return {
+    ...actual,
+    readToolReport: toolReport.read,
+    encodeRecords: toolReport.encode,
+    decodeRecords: toolReport.decode
+  }
+})
+
 // --- Real services ----------------------------------------------------------
 import { IPC_CHANNELS } from '@shared/ipc'
 import { MANIFEST_FILENAME, MAX_BATCH_CAPTURE_IDS } from '@shared/constants'
@@ -247,6 +275,9 @@ import { buildSyntheticToken } from '../helpers/timestampFixtures'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import type { Persona, PersonaImportResult } from '@shared/types'
+import type { StagingFile, StagingToolReportResult } from '@shared/types'
+import { uploadToStaging, type BoundedRead, type ReportFileHandle } from '@main/services/staging'
+import { getStagingFile } from '@main/services/db/stagingRepo'
 
 const fakeEvent = {} as IpcMainInvokeEvent
 
@@ -1510,6 +1541,220 @@ describe('ipcHandlers — captures', () => {
     // Stopping again is a no-op rather than a throw, and leaves the port unset.
     await stopCaptureServer()
     expect(getCaptureServerPort()).toBeNull()
+  })
+})
+
+// staging:readToolReport (#2419): a pooled file read as a tool report, writing nothing.
+describe('ipcHandlers — tool report of a pooled file', () => {
+  const FIXTURES = join(__dirname, '../../src/packages/tool-report/tests/fixtures')
+  const fixture = (name: string): Buffer => readFileSync(join(FIXTURES, name))
+  const FORUM = 'https://forum.example/members/fixture_handle_01'
+  const CODE = 'https://code.example/fixture_handle_01'
+  const PHOTOS = 'https://photos.example/u/fixture_handle_01'
+  const identifier = 'fixture_handle_01'
+
+  async function pool(name: string, bytes: Buffer, intoCase = caseId): Promise<StagingFile> {
+    const source = join(userDataPath, name)
+    writeFileSync(source, bytes)
+    const [row] = await uploadToStaging(intoCase, [source])
+    return row
+  }
+
+  async function readReport(stagingId: unknown): Promise<StagingToolReportResult> {
+    return expectOk<StagingToolReportResult>(
+      await invoke(IPC_CHANNELS.STAGING_READ_TOOL_REPORT, caseId, stagingId)
+    )
+  }
+
+  // The buffer the pooled read returned on its only call so far.
+  async function pooledBytes(): Promise<Buffer> {
+    expect(readPooledReport).toHaveBeenCalledTimes(1)
+    const read = await readPooledReport.mock.results[0].value
+    if (read.status !== 'read') throw new Error(`expected bytes, got ${JSON.stringify(read)}`)
+    return read.bytes
+  }
+
+  // Known-answer test through the channel, with the records written out by hand.
+  it('reads a pooled Maigret report into its three records, parsing the pooled buffer once', async () => {
+    const row = await pool('report.json', fixture('maigret-0.6.7-ndjson.json'))
+
+    expect(await readReport(row.id)).toEqual({
+      status: 'report',
+      report: {
+        ok: true,
+        adapter: { id: 'maigret-ndjson', version: 1, tool: 'Maigret', identifierKind: 'handle' },
+        records: [
+          { site: 'ExampleForum', address: FORUM, identifier, line: 1 },
+          { site: 'ExampleCode', address: CODE, identifier, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 }
+        ]
+      }
+    })
+    const bytes = await pooledBytes()
+    expect(toolReport.read).toHaveBeenCalledTimes(1)
+    expect(toolReport.read.mock.calls[0]).toHaveLength(1)
+    expect(toolReport.read.mock.calls[0][0]).toBe(bytes)
+    expect(toolReport.encode).not.toHaveBeenCalled()
+    expect(toolReport.decode).not.toHaveBeenCalled()
+  })
+
+  it('reads a pooled Sherlock report into its three claimed rows', async () => {
+    const row = await pool('fixture_handle_01.csv', fixture('sherlock-0.16.2.csv'))
+
+    expect(await readReport(row.id)).toEqual({
+      status: 'report',
+      report: {
+        ok: true,
+        adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
+        records: [
+          { site: 'ExampleForum', address: FORUM, identifier, line: 2 },
+          { site: 'ExamplePhotos', address: PHOTOS, identifier, line: 3 },
+          { site: 'ExampleCode', address: CODE, identifier, line: 4 }
+        ]
+      }
+    })
+  })
+
+  it('returns the reason for a file no adapter reads, an empty file and a header-only report', async () => {
+    const pdf = await pool('report.pdf', Buffer.from('%PDF-1.7\n%%EOF\n'))
+    const empty = await pool('empty.json', Buffer.alloc(0))
+    const headerOnly = await pool(
+      'header.csv',
+      Buffer.from('username,name,url_main,url_user,exists,http_status,response_time_s\r\n')
+    )
+
+    expect(await readReport(pdf.id)).toMatchObject({
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format' } }
+    })
+    expect(await readReport(empty.id)).toMatchObject({
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'empty-file' } }
+    })
+    expect(await readReport(headerOnly.id)).toEqual({
+      status: 'report',
+      report: {
+        ok: true,
+        adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
+        records: []
+      }
+    })
+  })
+
+  it('refuses changed bytes, a deleted file, and an unknown or foreign row, with no records', async () => {
+    const changed = await pool('changed.json', fixture('maigret-0.6.7-ndjson.json'))
+    const edited = readFileSync(join(storage.getStorageRoot(), changed.path))
+    edited[10] ^= 0x01
+    writeFileSync(join(storage.getStorageRoot(), changed.path), edited)
+    const gone = await pool('gone.csv', fixture('sherlock-0.16.2.csv'))
+    unlinkSync(join(storage.getStorageRoot(), gone.path))
+    const other = caseRepo.createCase({ name: 'Other' }).id
+    storage.ensureCaseDir(other)
+    const foreign = await pool('foreign.csv', fixture('sherlock-0.16.2.csv'), other)
+
+    expect(await readReport(changed.id)).toEqual({ status: 'refused', reason: 'changed' })
+    expect(await readReport(gone.id)).toEqual({ status: 'refused', reason: 'missing' })
+    expect(await readReport('nope')).toEqual({ status: 'refused', reason: 'not_found' })
+    expect(await readReport(foreign.id)).toEqual({ status: 'refused', reason: 'not_found' })
+    expect(toolReport.read).not.toHaveBeenCalled()
+  })
+
+  it('refuses a file that grows past the limit while it is read, and parses nothing', async () => {
+    const row = await pool('report.csv', fixture('sherlock-0.16.2.csv'))
+    // The real pooled read and bounded read, over a handle whose file outgrows its size check.
+    const growing: ReportFileHandle = {
+      stat: async () => ({ size: row.sizeBytes }),
+      read: async (buffer, offset, length) => {
+        buffer.fill(0x61, offset, offset + length)
+        return { bytesRead: length }
+      },
+      close: async () => {}
+    }
+    const actual =
+      await vi.importActual<typeof import('@main/services/staging')>('@main/services/staging')
+    readPooledReport.mockImplementationOnce((id, stagingId) =>
+      actual.readPooledReport(id, stagingId, { openReportFile: async () => growing })
+    )
+
+    expect(await readReport(row.id)).toEqual({
+      status: 'report',
+      report: {
+        ok: false,
+        refusal: {
+          kind: 'size-limit',
+          message: 'The file is over the 33554432 bytes a tool report may be.'
+        }
+      }
+    })
+    expect(toolReport.read).not.toHaveBeenCalled()
+  })
+
+  it('parses the very buffer the bounded operation returned, once', async () => {
+    const row = await pool('report.json', fixture('maigret-0.6.7-ndjson.json'))
+    const bytes = fixture('maigret-0.6.7-ndjson.json')
+    const readBounded = vi.fn<BoundedRead>(async () => ({ status: 'read', bytes }))
+    const actual =
+      await vi.importActual<typeof import('@main/services/staging')>('@main/services/staging')
+    readPooledReport.mockImplementationOnce((id, stagingId) =>
+      actual.readPooledReport(id, stagingId, { readBounded })
+    )
+
+    expect(await readReport(row.id)).toMatchObject({ status: 'report', report: { ok: true } })
+    expect(readBounded).toHaveBeenCalledTimes(1)
+    expect(toolReport.read).toHaveBeenCalledTimes(1)
+    expect(toolReport.read.mock.calls[0]).toHaveLength(1)
+    expect(toolReport.read.mock.calls[0][0]).toBe(bytes)
+  })
+
+  it('refuses a row id that is not a string before the pool is touched', async () => {
+    const refused = (await invoke(IPC_CHANNELS.STAGING_READ_TOOL_REPORT, caseId, 42)) as {
+      ok: boolean
+      code?: string
+    }
+
+    expect(refused).toMatchObject({ ok: false, code: 'INVALID_STAGING_ID' })
+    expect(readPooledReport).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing, and reads with no operator name set', async () => {
+    settings.updateSettings({ operatorName: '' })
+    const caseDir = join(storage.getStorageRoot(), caseId)
+    appendManifestEntry(caseDir, {
+      type: 'capture',
+      captureId,
+      caseId,
+      url: 'https://example.com',
+      timestamp: '2026-04-05T12:00:00.000Z',
+      contentHash: 'c'.repeat(64),
+      sizeBytes: 10,
+      operatorId: 'op-1',
+      operatorName: 'Operator One',
+      toolVersion: '1.2.3'
+    })
+    const row = await pool('report.json', fixture('maigret-0.6.7-ndjson.json'))
+    const state = () => {
+      const db = getDb()
+      const tables = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all() as { name: string }[]
+      return {
+        manifest: readFileSync(join(caseDir, MANIFEST_FILENAME)),
+        tables: Object.fromEntries(
+          tables.map(({ name }) => [name, db.prepare(`SELECT * FROM "${name}"`).all()])
+        ),
+        files: readdirSync(caseDir, { recursive: true }).sort()
+      }
+    }
+    const before = state()
+    expect(before.manifest.length).toBeGreaterThan(0)
+
+    expect(await readReport(row.id)).toMatchObject({ status: 'report', report: { ok: true } })
+
+    expect(state()).toEqual(before)
+    expect(getStagingFile(row.id)).toEqual(row)
+    expect(readFileSync(join(storage.getStorageRoot(), row.path))).toEqual(
+      fixture('maigret-0.6.7-ndjson.json')
+    )
   })
 })
 

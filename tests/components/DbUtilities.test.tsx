@@ -70,6 +70,10 @@ function copiesCard(): HTMLElement {
   return screen.getByText('Database copies').closest('.rounded-lg') as HTMLElement
 }
 
+function restoreCard(): HTMLElement {
+  return screen.getByText('Restore Database').closest('.rounded-lg') as HTMLElement
+}
+
 function confirmDialog(): HTMLElement {
   return screen.getByRole('dialog')
 }
@@ -392,6 +396,35 @@ describe('DbUtilities — database copies (#1740)', () => {
       )
     ).toBeDefined()
     fireEvent.click(within(copiesCard()).getByRole('button', { name: 'Undo restore' }))
+    await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
+  })
+
+  // Review of #2424, R2-1: the same when the earlier result is Restore from File's own, which
+  // then shares its card with the cancelled line.
+  it('says the picker was cancelled under an earlier Restore from File result', async () => {
+    const restoreSnapshot = vi
+      .fn()
+      .mockResolvedValue({ restored: true, savedCopy: 'before-restore-v27-later.db' })
+    const restore = vi
+      .fn()
+      .mockResolvedValueOnce({ restored: true, savedCopy: SAVED })
+      .mockResolvedValueOnce({ restored: false })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), restore, restoreSnapshot } })
+
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    expect(await screen.findByRole('button', { name: 'Undo restore' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+
+    expect(await screen.findByText('Restore cancelled.')).toBeDefined()
+    expect(restore).toHaveBeenCalledTimes(2)
+    const card = restoreCard()
+    expect(within(card).getByText('Restore cancelled.')).toBeDefined()
+    expect(within(card).getByText('Restored the database from the file')).toBeDefined()
+    fireEvent.click(within(card).getByRole('button', { name: 'Undo restore' }))
     await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
   })
 

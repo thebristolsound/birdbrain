@@ -67,6 +67,8 @@ export function DbUtilities() {
   const [restoreNotice, setRestoreNotice] = useState<{
     card: RestoreCard
     notice: RestoreNotice
+    // Restore from File's picker was cancelled after this result.
+    cancelled?: boolean
   } | null>(null)
   const [unreadable, setUnreadable] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<{
@@ -238,6 +240,7 @@ export function DbUtilities() {
         })
       } else {
         setResult('restore', { message: 'Restore cancelled.', type: 'success' })
+        setRestoreNotice((prev) => prev && { ...prev, cancelled: true })
       }
     } catch (err) {
       setRestoreNotice(null)
@@ -314,13 +317,15 @@ export function DbUtilities() {
     title,
     description,
     notice,
+    showResult,
     children
   }: {
     id: string
     title: string
     description: string
-    // Shown in place of the plain result line.
+    // Shown in place of the plain result line, unless `showResult` keeps that line below it.
     notice?: ReactNode
+    showResult?: boolean
     children: React.ReactNode
   }) {
     const result = results[id]
@@ -330,7 +335,7 @@ export function DbUtilities() {
         <p className="mb-3 text-xs text-text-muted">{description}</p>
         <div className="flex items-center gap-3">{children}</div>
         {notice && <div className="mt-3">{notice}</div>}
-        {!notice && result && (
+        {(!notice || showResult) && result && (
           <div
             className={`mt-2 text-xs ${
               result.type === 'success' ? 'text-success-fg' : 'text-danger-fg'
@@ -427,6 +432,7 @@ export function DbUtilities() {
         title="Restore Database"
         description="Replace the current database with a backup file. Requires app restart."
         notice={restoreResultFor('restore')}
+        showResult={restoreNotice?.cancelled}
       >
         <button
           onClick={() =>

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const loggerInfo = vi.hoisted(() => vi.fn())
@@ -218,5 +220,38 @@ describe('createBlockedRequestCounter', () => {
       expect(emitted).not.toContain(part)
     }
     expect(emitted).toContain(WAYBACK_PARTITION)
+  })
+})
+
+// `src/main/index.ts` is outside the unit runner, so its wiring is read from source, as
+// tests/main/services/captureServer.test.ts does for the VPN warning service.
+describe('the request filter in index.ts', () => {
+  const boot = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf-8')
+
+  // The text from `opening` to the line that closes its callback.
+  function block(opening: string, closing: string): string {
+    expect(boot.split(opening)).toHaveLength(2)
+    const start = boot.indexOf(opening)
+    return boot.slice(start, boot.indexOf(closing, start))
+  }
+
+  it('gives the answer it gave before, and counts only an allow-list refusal, after answering', () => {
+    const filter = block('guestSession.webRequest.onBeforeRequest(', '\n    })')
+    // While the Wayback route is not ready the request is cancelled and the allow-list is not
+    // asked; otherwise the allow-list's answer is the answer.
+    expect(filter).toContain(
+      "const refused = !unrouted && decideWebviewRequest({ partition, url: details.url }) === 'block'"
+    )
+    expect(filter).toContain('callback({ cancel: unrouted || refused })')
+    expect(filter.match(/callback\(/g)).toHaveLength(1)
+    expect(filter.match(/blockedRequests\.\w+/g)).toEqual(['blockedRequests.record'])
+    expect(filter.indexOf('callback(')).toBeLessThan(filter.indexOf('blockedRequests.record'))
+    expect(filter).toContain('if (refused) blockedRequests.record(partition, details)')
+  })
+
+  it('keeps a count for every webview guest', () => {
+    const created = block("app.on('web-contents-created'", '\n})')
+    expect(created).toContain("if (contents.getType() !== 'webview') return")
+    expect(created).toContain('blockedRequests.watchGuest(contents)')
   })
 })

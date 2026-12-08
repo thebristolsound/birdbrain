@@ -6,7 +6,9 @@
 the maintainer approved decisions D1 to D17 and answered questions Q1 to Q4 with this spec's
 recommendations; the "Design input" section of
 [#1500](https://github.com/thebristolsound/birdbrain/issues/1500) records it. The text below is the spec
-as proposed, with each answer noted under its question.
+as proposed, with each answer noted under its question. The probe of step 1 has run, and
+[Amendments proposed from the probe](#amendments-proposed-from-the-probe) lists the seven changes
+its answers ask for; none is approved yet.
 
 **Decisions this rests on:**
 [ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) (the app is the only
@@ -963,6 +965,95 @@ Answered 2026-12-05: (a). ADR-0034 carries the amendment under that date.
 - **P12. Tabs not in front.** A Capture of a background tab, and of a tab in a minimized window.
   The stage-2 probe captured a tab behind another in launched Chrome 150 over the debugging pipe
   (probe P2); this checks the same over `chrome.debugger` in the everyday browser.
+
+## Amendments proposed from the probe
+
+**Status of this section:** proposed on 2026-12-08, not approved. The text above is unchanged.
+Each amendment below is a proposal until the maintainer rules on it, and the relay and capture
+steps of the [PR split](#proposed-pr-split) wait for those rulings.
+
+The [probe](2026-12-06-capture-engine-companion-probe-spike.md) measured P1 to P12 on Chromium 155
+and Chrome for Testing 159 on Linux, and on Brave 158 and Chrome 158 on Windows. Seven of its
+answers contradict this spec, and all four builds gave the same answer for each. Each amendment
+names the measured answer, the text it replaces, and what the probe left open. Edge and macOS are
+not measured.
+
+**A1. The caps apply to device pixels (D8, P4).** Over `chrome.debugger` the screenshot is the
+CSS content size times `devicePixelRatio`, with a clip `scale` of 1, at forced scales of 1, 1.25,
+1.5, and 2 and at a real ratio of 1.18. D8's bullet "The caps may need the device pixel ratio"
+becomes: the engine reads `devicePixelRatio` in the isolated world, compares the content size
+times that ratio against `MAX_CAPTURE_DIMENSION_PX` and `MAX_CAPTURE_PIXELS`, and clips the CSS
+height to the cap divided by the ratio. `truncated` and `scaled` keep their meanings. The
+alternative, a clip `scale` of one over the ratio so the image comes back in CSS pixels, lowers
+the image's resolution on a dense display, and the probe did not try it.
+
+**A2. Open developer tools do not end the Capture (failure table, P6).** The session attached
+with the developer tools already open, survived their opening during a command, and `onDetach`
+did not fire. The failure row "DevTools opens on the tab, or the tab closes" becomes "The tab
+closes", with the detach reason `target_closed`. A Capture taken with the tools docked proceeds,
+at the width the docked tools leave the page, as a Capture in a narrow window does. Open: the
+probe did not check that the artifacts of such a Capture are sound, so the capture step's
+validation adds one Capture with the tools docked.
+
+**A3. The infobar has two buttons (the `debugger` permission, P5).** The bullet "The infobar's
+only button is **Cancel**" becomes: the infobar has **Cancel** and a close button, and each
+detaches the session with the reason `canceled_by_user` and fails the pending command with
+`Detached while handling command.` The failure row for **Cancel** covers both, and its first cell
+names both buttons. The infobar shows in every window, takes 55 or 56 CSS pixels from the
+viewport, and goes about five seconds after the last detach, as Q3's amended wording says.
+
+**A4. Another extension's debugger session does not refuse the attach (P6).** Two extensions held
+a session on one tab at the same time. P6 lists "another extension attached" among refused
+attaches, and the failure table's row "Chrome refuses the attach" does not name it, so only the
+probe question changes. The engine cannot see another extension's session. This adds nothing to
+what an installed extension can already do to a page before a Capture, which
+[What a `companion` Capture proves](#what-a-companion-capture-proves-and-what-it-does-not-carry)
+already leaves outside the record.
+
+**A5. A PDF in the browser's viewer is refused by the engine (the `debugger` permission, P6).**
+The attach to the PDF viewer succeeded, and `Page.captureSnapshot` returned a file the probe did
+not inspect: 67,191 characters on Chromium, 421,517 on Brave, and 122,137 on Chrome for the same
+PDF. This spec does not say what a `companion` Capture of a PDF holds. Proposed: after the attach,
+the engine reads `document.contentType` in the isolated world and abandons the Capture when it is
+`application/pdf`, with a toast that says a PDF cannot be captured this way yet. The failure table
+gains that row. Capturing the PDF's own bytes is a later decision, because it needs a fetch this
+stage does not make.
+
+**A6. The settle wait reads finished loads, without `Network` (D7 step 4, D3, P8).** Without
+`Network` the engine sees a finished load in the page's resource timing list and never a request
+in flight. D3 allows `Network.enable` only if the engine needs it and the page cannot tell. The
+probe showed the first half, and its one detector check failed its positive control on every
+build, so the second half is unanswered. Proposed: D7 step 4 waits until the resource timing list
+has gained no entry for `NETWORK_IDLE_MS`, bounded by `INITIAL_NETWORK_IDLE_MAX_MS`, and D3's list
+does not include `Network.enable` or `Network.disable`. The cost is stated in the record's terms:
+a request still in flight when the quiet period ends is not waited for, so a slow lazy load can be
+missing from the artifacts, as it can today.
+
+**A7. A navigation ends the session without `onDetach` (D7, the failure table, P6).** When the
+tab navigated during a command, the command failed with `Inspected target navigated or closed`,
+the next command failed with `Not attached to an active page`, and `onDetach` did not fire. The
+relay treats either error as the end of the session, and the engine abandons the Capture. The
+failure row "The URL changes during the Capture" gains this as a second way to reach the same
+outcome and the same toast.
+
+**Further answers the plan has to account for.** None contradicts this spec.
+
+- **Size (P3).** The largest MHTML one `sendCommand` answer carried was 163.8 million characters,
+  on Brave. On Chrome the 150 MB and 200 MB pages ended with the browser gone. No answer at
+  `MAX_MHTML_SIZE` was measured, so the capture step needs a failure path for an MHTML command
+  that never answers.
+- **A minimized window (P12).** MHTML and the PDF returned at once, and the screenshot took 91 to
+  179 seconds. The capture step's timeout for the screenshot decides whether such a Capture keeps
+  its screenshot or records it absent as `failed`.
+- **Reload (P10).** On Chrome 158 a Reload at `chrome://extensions` that added `debugger` left the
+  extension enabled with no warning, in a profile that had held the permission before. A first
+  grant and a packed update are not measured.
+- **File access (P6).** An extension loaded by hand on Chrome 158 had file access from the start.
+  With it off, the attach to a `file:` page failed with
+  `Cannot navigate to a file URL without local file access.`
+- **Branded Chrome ignores `--load-extension`.** [Validation](#validation) runs its suite in
+  Chrome for Testing, which accepts the switch. A test cannot load the Companion into branded
+  Chrome from the command line.
 
 ## Proposed PR split
 

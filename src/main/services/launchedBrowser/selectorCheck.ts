@@ -30,9 +30,17 @@ export const SELECTOR_CHECK_TIMINGS = {
 }
 
 const WORLD_NAME = 'birdbrain-selector-check'
-// The text a clicked Capture stores (captureTab.ts), read once the document has loaded.
-const READ_LOADED_TEXT =
-  'document.readyState === "complete" ? (document.body ? document.body.innerText : "") : null'
+
+// The text a clicked Capture stores (captureTab.ts), read once the document has loaded and only
+// while the page's own address is one the exclusion screen passed: null while it loads, false
+// once it is elsewhere. The addresses enter as a JSON array, which is a JavaScript literal, so no
+// character of one can change what the expression does.
+function readTextExpression(addresses: readonly string[]): string {
+  return (
+    `${JSON.stringify(addresses)}.includes(location.href) ? (document.readyState === ` +
+    '"complete" ? (document.body ? document.body.innerText : "") : null) : false'
+  )
+}
 
 export interface SelectorOutcome {
   selector: Selector
@@ -85,20 +93,22 @@ function activeSelectorsOf(caseId: string): Selector[] {
   return listActiveSelectors(caseId).find((group) => group.caseId === caseId)?.selectors ?? []
 }
 
-async function readLoadedText(session: CdpSession, tabId: string): Promise<string | null> {
-  const { executionContextId } = await session.send('Page.createIsolatedWorld', {
-    frameId: tabId,
-    worldName: WORLD_NAME
-  })
+// The page's text; null while it loads; false when it is at none of `addresses`.
+async function readText(
+  session: CdpSession,
+  contextId: number,
+  addresses: readonly string[]
+): Promise<string | null | false> {
   const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
-    expression: READ_LOADED_TEXT,
-    contextId: executionContextId,
+    expression: readTextExpression(addresses),
+    contextId,
     returnByValue: true
   })
   if (exceptionDetails) {
     throw new Error(`A script in the isolated world failed: ${exceptionDetails.text}`)
   }
-  return typeof result.value === 'string' ? result.value : null
+  const { value } = result
+  return typeof value === 'string' || value === false ? value : null
 }
 
 interface Job {
@@ -166,26 +176,42 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     }
   }
 
+  // A clicked Capture's screen: the committed URL and the address now, and a pattern that timed
+  // out skips the page as one that matched does. The addresses it passed, or undefined.
+  function screened(recording: TabRecording, caseId: string): string[] | undefined {
+    const addresses: string[] = []
+    for (const url of new Set([recording.committedUrl(), recording.pageUrl()])) {
+      if (url === undefined || exclusion(url, caseId).kind !== 'no-match') return undefined
+      addresses.push(url)
+    }
+    return addresses
+  }
+
   async function check(job: Job): Promise<void> {
     const tab = current(job)
     const caseId = activeCaseId()
-    if (!tab || !caseId) return
+    if (!tab || !caseId || !screened(tab.recording, caseId)) return
+    const holds = (): boolean => current(job) !== undefined && activeCaseId() === caseId
     const { session, recording } = tab
-    // A clicked Capture's screen: the committed URL and the address now, and a pattern that
-    // timed out skips the page as one that matched does.
-    for (const url of new Set([recording.committedUrl(), recording.pageUrl()])) {
-      if (url === undefined || exclusion(url, caseId).kind !== 'no-match') return
-    }
     const selectors = readSelectors(caseId)
     if (selectors.length === 0) return store(job, caseId, [])
-    const text = await readLoadedText(session, job.tabId)
-    if (!current(job) || activeCaseId() !== caseId) return
+    const { executionContextId } = await session.send('Page.createIsolatedWorld', {
+      frameId: job.tabId,
+      worldName: WORLD_NAME
+    })
+    // The session may have stopped, or the page moved on, while the world was made. The read goes
+    // out only for the same page and Case at addresses that pass the screen again, and a page
+    // that left them before the read runs is not read, nor checked again before its next document.
+    const addresses = holds() ? screened(recording, caseId) : undefined
+    if (!addresses) return
+    const text = await readText(session, executionContextId, addresses)
+    if (!holds() || text === false) return
     if (text === null) {
       if (Date.now() < job.deadline) setTimeout(() => void settle(job), timings.retryMs)
       return
     }
     const answer = await client.matchSelectors(text, selectors)
-    if (!current(job) || activeCaseId() !== caseId) return
+    if (!holds()) return
     if (!answer.ok) {
       log.warn('launchedBrowser', 'launchedBrowser.selector_check_failed', undefined, answer.error)
       return

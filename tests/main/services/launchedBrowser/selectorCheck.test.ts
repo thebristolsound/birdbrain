@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { runInNewContext } from 'vm'
 import type { LaunchedBrowserTab, Selector } from '@shared/types'
 import type { IgnoredUrlOutcome } from '@shared/urlPatterns'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
@@ -43,30 +44,58 @@ const ORDER = selector('order', 'ACME-\\d{4}', { isRegex: true })
 const HARBOR = selector('harbor', 'harbor')
 
 interface PageHooks {
-  // The value the isolated-world read gives back in a tab.
-  read: (tabId: string) => unknown
-  // The read's whole answer, in place of one carrying `read`'s value.
+  // The page's text once it has loaded, or null while it loads.
+  read: (tabId: string) => string | null
+  // The read's whole answer, in place of the page's own.
   evaluate?: (tabId: string) => unknown
   // Runs as the isolated world is made; a throw fails the command.
   world?: (tabId: string) => void
 }
 
-type Fake = CdpSession & { emit: (method: string, params: unknown) => void; sent: string[] }
+// The page behind a session runs each read's own expression. Its address follows the commits and
+// moves the session reports; setting `href` moves it with no report, as one Chrome has not sent yet.
+interface FakePage {
+  href: string
+  textReads: number
+}
+
+type Fake = CdpSession & {
+  emit: (method: string, params: unknown) => void
+  sent: string[]
+  page: FakePage
+}
 
 function fakeSession(tabId: string, hooks: PageHooks): Fake {
   const handlers = new Map<string, Set<(params: unknown) => void>>()
   const sent: string[] = []
+  const page: FakePage = { href: 'about:blank', textReads: 0 }
+  const evaluate = (expression: string): unknown => {
+    const text = hooks.read(tabId)
+    const body = {
+      get innerText() {
+        page.textReads++
+        return text
+      }
+    }
+    const document = { readyState: text === null ? 'loading' : 'complete', body }
+    return runInNewContext(expression, { location: { href: page.href }, document })
+  }
   const session = {
     sessionId: `${tabId}-session`,
     sent,
-    send: vi.fn(async (method: string) => {
+    page,
+    send: vi.fn(async (method: string, params?: { expression?: string }) => {
       sent.push(method)
       if (method === 'Page.createIsolatedWorld') {
         hooks.world?.(tabId)
         return { executionContextId: 7 }
       }
       if (method === 'Runtime.evaluate') {
-        return hooks.evaluate?.(tabId) ?? { result: { type: 'string', value: hooks.read(tabId) } }
+        return (
+          hooks.evaluate?.(tabId) ?? {
+            result: { type: 'string', value: evaluate(params?.expression ?? '') }
+          }
+        )
       }
       return { body: '', base64Encoded: false }
     }),
@@ -77,6 +106,12 @@ function fakeSession(tabId: string, hooks: PageHooks): Fake {
       return () => set.delete(handler)
     },
     emit: (method: string, params: unknown) => {
+      if (method === 'Page.frameNavigated') {
+        const { frame } = params as { frame: { url: string; urlFragment?: string } }
+        page.href = `${frame.url}${frame.urlFragment ?? ''}`
+      } else if (method === 'Page.navigatedWithinDocument') {
+        page.href = (params as { url: string }).url
+      }
       for (const handler of handlers.get(method) ?? []) handler(params)
     }
   }
@@ -184,6 +219,10 @@ function harness(options: Options = {}) {
     captures,
     open,
     commit: (tabId: string, url: string) => commitOn(sessionOf(tabId), tabId, url),
+    // A same-document move the session reports.
+    move: (tabId: string, url: string) =>
+      sessionOf(tabId).emit('Page.navigatedWithinDocument', { frameId: tabId, url }),
+    page: (tabId: string): FakePage => sessionOf(tabId).page,
     // The browser connection's events, which crash and close a tab.
     browserEvent: (event: string, params: unknown) => handlers.get(event)?.(params),
     row: (tabId: string): LaunchedBrowserTab =>
@@ -253,7 +292,8 @@ describe('the live Selector check', () => {
     })
     expect(session.send).toHaveBeenCalledWith('Runtime.evaluate', {
       expression:
-        'document.readyState === "complete" ? (document.body ? document.body.innerText : "") : null',
+        '["https://acme.test/order"].includes(location.href) ? (document.readyState === ' +
+        '"complete" ? (document.body ? document.body.innerText : "") : null) : false',
       contextId: 7,
       returnByValue: true
     })
@@ -460,11 +500,103 @@ describe('pages the check leaves alone', () => {
     h.commit(TAB, 'https://a.test/inbox')
     session.emit('Page.navigatedWithinDocument', { frameId: TAB, url: 'https://a.test/settings' })
     await flush()
-    expect(h.exclusion.mock.calls).toEqual([
+    // Once before the isolated world is made, and again before the read.
+    const both = [
       ['https://a.test/inbox', 'case-1'],
       ['https://a.test/settings', 'case-1']
-    ])
+    ]
+    expect(h.exclusion.mock.calls).toEqual([...both, ...both])
     expect(h.row(TAB).matchesNow).toHaveLength(2)
+  })
+})
+
+describe('a page that changes while the isolated world is made', () => {
+  it('sends no read once the Capture Session has stopped', async () => {
+    let caseId: string | null = 'case-1'
+    const h = harness({
+      caseId: () => caseId,
+      world: () => {
+        caseId = null
+      }
+    })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/')
+    await flush()
+    expect(h.reads(TAB)).toBe(0)
+    expect(h.page(TAB).textReads).toBe(0)
+    expect(h.matchSelectors).not.toHaveBeenCalled()
+  })
+
+  it('sends no read when a document the Case excludes commits', async () => {
+    let moved = false
+    const h = harness({
+      exclusion: excludesPrivate,
+      world: (tabId) => {
+        if (moved) return
+        moved = true
+        h.commit(tabId, 'https://a.test/private/inbox')
+      }
+    })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/')
+    await flush()
+    expect(h.reads(TAB)).toBe(0)
+    expect(h.page(TAB).textReads).toBe(0)
+    expect(h.matchSelectors).not.toHaveBeenCalled()
+    expect(h.row(TAB)).not.toHaveProperty('matchesNow')
+  })
+
+  it('sends no read after a same-document move to an address the Case excludes', async () => {
+    const h = harness({
+      exclusion: excludesPrivate,
+      world: (tabId) => h.move(tabId, 'https://a.test/private/inbox')
+    })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/')
+    await flush()
+    expect(h.exclusion).toHaveBeenLastCalledWith('https://a.test/private/inbox', 'case-1')
+    expect(h.reads(TAB)).toBe(0)
+    expect(h.page(TAB).textReads).toBe(0)
+    expect(h.matchSelectors).not.toHaveBeenCalled()
+    expect(h.row(TAB)).not.toHaveProperty('matchesNow')
+  })
+
+  it('reads no text at an address the screen did not pass, and leaves the page unchecked', async () => {
+    const h = harness({
+      // A move Chrome has not reported by the time the read runs.
+      world: (tabId) => {
+        h.page(tabId).href = 'https://a.test/private/inbox'
+      },
+      timings: { loadMaxMs: 60_000 }
+    })
+    const session = h.open(TAB)
+    h.commit(TAB, 'https://a.test/')
+    await flush()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await flush()
+    expect(h.reads(TAB)).toBe(1)
+    const answers = await Promise.all(
+      vi.mocked(session.send).mock.results.map(({ value }) => value)
+    )
+    expect(answers).toContainEqual({ result: { type: 'string', value: false } })
+    expect(h.page(TAB).textReads).toBe(0)
+    expect(h.matchSelectors).not.toHaveBeenCalled()
+    expect(h.row(TAB)).not.toHaveProperty('matchesNow')
+  })
+
+  it('takes the screened addresses as data, which no character of one can change', async () => {
+    const address = 'https://a.test/x", location.href, "y'
+    const h = harness()
+    h.open(TAB)
+    h.open(OTHER)
+    h.commit(TAB, address)
+    h.commit(OTHER, address)
+    // Only the second tab moves before its read.
+    h.page(OTHER).href = 'https://a.test/elsewhere'
+    await flush()
+    expect(h.row(TAB).matchesNow).toHaveLength(2)
+    expect(h.page(OTHER).textReads).toBe(0)
+    expect(h.row(OTHER)).not.toHaveProperty('matchesNow')
   })
 })
 

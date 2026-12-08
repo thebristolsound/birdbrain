@@ -203,8 +203,15 @@ export function resolveSnapshot(dbPath: string, fileName: string): StoredSnapsho
  *
  * `keep` counts update copies only. Before-restore copies are cut to the
  * newest BEFORE_RESTORE_RETENTION separately, so neither kind evicts the other.
+ * `savedCopy`, the copy the calling restore just saved, counts as the newest
+ * whatever its stamp says: a clock set back between two restores stamps it
+ * earlier than the copy before it.
  */
-export function pruneSnapshots(dbPath: string, keep: number = SNAPSHOT_RETENTION): number {
+export function pruneSnapshots(
+  dbPath: string,
+  keep: number = SNAPSHOT_RETENTION,
+  savedCopy: string | null = null
+): number {
   const snapshots = listStoredSnapshots(dbPath)
   const kept = selectRetained(
     snapshots.filter(({ kind }) => kind === 'pre-migration'),
@@ -212,6 +219,7 @@ export function pruneSnapshots(dbPath: string, keep: number = SNAPSHOT_RETENTION
   )
   for (const { path } of snapshots
     .filter(({ kind }) => kind === 'before-restore')
+    .sort((a, b) => Number(b.fileName === savedCopy) - Number(a.fileName === savedCopy))
     .slice(0, BEFORE_RESTORE_RETENTION)) {
     kept.add(path)
   }

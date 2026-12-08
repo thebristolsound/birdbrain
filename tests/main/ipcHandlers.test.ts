@@ -3548,6 +3548,42 @@ describe('ipcHandlers — database admin', () => {
     )
   })
 
+  // Review of #2424, S3: a clock set back between two restores stamps the later copy earlier.
+  it('undoes the latest restore when the clock went back since the one before', async () => {
+    const conn = new Database(dbPath)
+    try {
+      await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+    } finally {
+      conn.close()
+    }
+    const [{ fileName: update }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-02T00:00:00.000Z'))
+      expectOk(await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: update }))
+      const replaced = expectOk<{ id: string }>(
+        await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Replaced by the second restore' })
+      )
+      vi.setSystemTime(new Date('2026-12-01T00:00:00.000Z'))
+      const second = expectOk<DbRestoreResult>(
+        await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: update })
+      )
+      expect(second.savedCopy).toBe(
+        `before-restore-v${LATEST_SCHEMA_VERSION}-2026-12-01T00-00-00-000Z.db`
+      )
+
+      // A minute on, so the undo's own copy does not take the name of the copy it restores.
+      vi.setSystemTime(new Date('2026-12-01T00:01:00.000Z'))
+      expectOk(await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: second.savedCopy }))
+
+      expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, replaced.id))).toMatchObject({
+        name: 'Replaced by the second restore'
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('restores a database file chosen from the open dialog', async () => {
     const backupPath = join(userDataPath, 'chosen-backup.db')
     showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: backupPath })

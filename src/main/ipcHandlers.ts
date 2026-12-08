@@ -1843,7 +1843,7 @@ export function registerIpcHandlers(deps: {
     // A failure with the database in place keeps the slot's earlier copy; a replacement makes
     // the new copy the one the slot keeps.
     if (restoreErr) discardBeforeRestoreCopy(dbPath, copy.fileName)
-    else pruneAfterRestore(dbPath)
+    else pruneAfterRestore(dbPath, copy.fileName)
 
     try {
       // Re-open either way — a half-done restore must not leave the running app

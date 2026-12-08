@@ -28,6 +28,7 @@ import {
   listStoredSnapshots,
   pruneSnapshots,
   resolveSnapshot,
+  SNAPSHOT_RETENTION,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
 import { logger } from '@main/services/logger'
@@ -199,7 +200,7 @@ async function restore(
     )
   }
 
-  adoptSnapshots(scratch, dbPath)
+  adoptSnapshots(scratch, dbPath, copy.fileName)
   clearStaging(staging)
   return (await reopen(dbPath)) ?? { status: 'restored', savedCopy: copy.fileName }
 }
@@ -244,11 +245,12 @@ export function discardBeforeRestoreCopy(dbPath: string, fileName: string | null
 /**
  * Cut the snapshot folder to its retention once a restore has replaced the
  * database. Not before: the copy being restored may be the before-restore copy
- * the new one pushes out. A failure does not undo the restore, so it is logged.
+ * the new one pushes out. When this restore saved a copy, `savedCopy` names it
+ * and the slot keeps it. A failure does not undo the restore, so it is logged.
  */
-export function pruneAfterRestore(dbPath: string): void {
+export function pruneAfterRestore(dbPath: string, savedCopy: string | null): void {
   try {
-    pruneSnapshots(dbPath)
+    pruneSnapshots(dbPath, SNAPSHOT_RETENTION, savedCopy)
   } catch (err) {
     logger.warn('db', 'db.snapshot_prune_failed', undefined, err)
   }
@@ -258,7 +260,7 @@ export function pruneAfterRestore(dbPath: string): void {
 // snapshot of the live database: moved into the live folder. Pruning follows
 // whether or not there was one to move. Neither failure undoes the restore,
 // which has already happened, so each is logged.
-function adoptSnapshots(scratch: string, dbPath: string): void {
+function adoptSnapshots(scratch: string, dbPath: string, savedCopy: string | null): void {
   const staged = listStoredSnapshots(scratch)
   if (staged.length > 0) {
     const dir = snapshotDirFor(dbPath)
@@ -269,7 +271,7 @@ function adoptSnapshots(scratch: string, dbPath: string): void {
       logger.warn('db', 'db.restore_snapshot_move_failed', undefined, err)
     }
   }
-  pruneAfterRestore(dbPath)
+  pruneAfterRestore(dbPath, savedCopy)
 }
 
 // Copies the picked file to the scratch path and makes it installable: checked,

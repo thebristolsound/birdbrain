@@ -459,6 +459,28 @@ describe('restoreDatabase from a file', () => {
     expect(SEEDED_SNAPSHOTS).toHaveLength(SNAPSHOT_RETENTION)
   })
 
+  // Review of #2424, S3: a clock set back between two restores stamps the later copy earlier.
+  it('keeps the copy the latest restore saved when the clock went back since the one before', async () => {
+    const backup = await backupTo('backup.db')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-02T00:00:00.000Z'))
+      const first = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
+      vi.setSystemTime(new Date('2026-12-01T00:00:00.000Z'))
+      const second = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
+
+      const saved = `before-restore-v${LATEST_SCHEMA_VERSION}-2026-12-01T00-00-00-000Z.db`
+      expect(first).toEqual({
+        status: 'restored',
+        savedCopy: `before-restore-v${LATEST_SCHEMA_VERSION}-2026-12-02T00-00-00-000Z.db`
+      })
+      expect(second).toEqual({ status: 'restored', savedCopy: saved })
+      expect(restoreCopies()).toEqual([saved])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the restore when its snapshot cannot be moved into the live list', async () => {
     const warn = vi.spyOn(logger, 'warn')
     const older = await olderBackup()

@@ -104,13 +104,18 @@ describe('DbUtilities — database copies (#1740)', () => {
 
   it('lists both kinds in one row design, with the details on hover', async () => {
     fakeBridge({
-      db: { snapshots: vi.fn().mockResolvedValue([restoreCopy, snapshot, olderSnapshot]) }
+      db: { snapshots: vi.fn().mockResolvedValue([snapshot, restoreCopy, olderSnapshot]) }
     })
 
     renderUtilities()
     await screen.findByText('Before your latest restore')
 
     const card = copiesCard()
+    // The restore copy is listed first even when the list it came from puts an update copy first.
+    expect(
+      rowFor(restoreCopy.fileName).compareDocumentPosition(rowFor(snapshot.fileName)) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
     expect(
       within(card).getByText(
         'Birdbrain keeps a copy before each update, up to three, and one before your latest ' +

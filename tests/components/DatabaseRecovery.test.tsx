@@ -12,12 +12,8 @@ import {
   WINDOW_CONTROLS_LEFT_PROPERTY,
   WINDOW_CONTROLS_RIGHT_PROPERTY
 } from '@renderer/lib/windowControls'
-import {
-  DatabaseRecovery,
-  copyAge,
-  copyDate,
-  copySize
-} from '@renderer/components/recovery/DatabaseRecovery'
+import { DatabaseRecovery } from '@renderer/components/recovery/DatabaseRecovery'
+import { copyAge, copyDate, copySize } from '@renderer/lib/databaseCopies'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const NOW = Date.parse('2026-12-01T15:00:00.000Z')
@@ -25,6 +21,7 @@ const MB = 1024 * 1024
 
 const NEWEST: DbSnapshot = {
   fileName: 'pre-migration-v46-to-v47-2026-11-28T14-02-00-000Z.db',
+  kind: 'pre-migration',
   fromVersion: 46,
   toVersion: 47,
   createdAt: '2026-11-28T14:02:00.000Z',
@@ -32,6 +29,7 @@ const NEWEST: DbSnapshot = {
 }
 const MIDDLE: DbSnapshot = {
   fileName: 'pre-migration-v45-to-v46-2026-11-19T09-15-00-000Z.db',
+  kind: 'pre-migration',
   fromVersion: 45,
   toVersion: 46,
   createdAt: '2026-11-19T09:15:00.000Z',
@@ -39,10 +37,20 @@ const MIDDLE: DbSnapshot = {
 }
 const OLDEST: DbSnapshot = {
   fileName: 'pre-migration-v44-to-v45-2026-11-02T17-40-00-000Z.db',
+  kind: 'pre-migration',
   fromVersion: 44,
   toVersion: 45,
   createdAt: '2026-11-02T17:40:00.000Z',
   sizeBytes: 41 * MB
+}
+// The database a restore in Settings replaced (#1740).
+const BEFORE_RESTORE: DbSnapshot = {
+  fileName: 'before-restore-v47-2026-11-19T09-15-00-000Z.db',
+  kind: 'before-restore',
+  fromVersion: 47,
+  toVersion: null,
+  createdAt: '2026-11-19T09:15:00.000Z',
+  sizeBytes: 46 * MB
 }
 
 // One promise per call, settled by the test, so each state between two calls is on screen.
@@ -187,6 +195,21 @@ describe('the startup recovery window', () => {
         `Schema version 46, saved before the update to 47 · ${NEWEST.fileName}`
       )
       expect(screen.queryByText(NEWEST.fileName)).toBeNull()
+    })
+
+    it('names a copy saved before a restore as one, in the same row design', async () => {
+      await mount([NEWEST, BEFORE_RESTORE, OLDEST])
+      const list = screen.getByRole('radiogroup', { name: 'Copies' })
+      expect(within(list).getAllByText('Before an update')).toHaveLength(2)
+      expect(radios()[1].closest('label')?.textContent).toMatch(/^Before a restore/)
+      expect(radios()[1].closest('label')?.title).toBe(
+        `Schema version 47, saved before a restore replaced it · ${BEFORE_RESTORE.fileName}`
+      )
+      expect(
+        within(list).getByText(
+          `${copyDate(BEFORE_RESTORE.createdAt, 'time')} · 12 days ago · 46 MB`
+        )
+      ).toBeTruthy()
     })
 
     it('offers no folder link, no file picker and no empty start', async () => {

@@ -409,10 +409,10 @@ describe('pre-migration snapshots', () => {
 
     restoreSnapshotFile(dbPath, snapshot.fileName)
 
-    // The restore is irreversible and the confirm dialog says so. Nothing is
-    // left beside the database under another name: earlier rounds of #413 kept
-    // one, and the promise that came with it was wrong in five different
-    // states. The retained snapshots are the safety net instead.
+    // Nothing is left beside the database under another name: earlier rounds of
+    // #413 kept one, and the promise that came with it was wrong in five
+    // different states. The copy a restore can be undone to is saved by the
+    // caller first, as a listed before-restore snapshot (#1740).
     expect(readdirSync(dir).sort()).toEqual(['birdbrain.db', 'db-snapshots'])
   })
 
@@ -448,5 +448,113 @@ describe('pre-migration snapshots', () => {
   it('reports nothing and prunes nothing when no snapshot directory exists', () => {
     expect(listSnapshots(dbPath)).toEqual([])
     expect(pruneSnapshots(dbPath)).toBe(0)
+  })
+})
+
+// #1740: the copy a restore saves of the database it replaces is listed beside the update
+// copies, under a name of its own, with a retention slot of its own.
+describe('before-restore copies', () => {
+  let dir: string
+  let dbPath: string
+  let snapshotDir: string
+
+  // Listing reads names and sizes only, so the files need not be databases.
+  function place(...names: string[]): void {
+    for (const name of names) writeFileSync(join(snapshotDir, name), name)
+  }
+
+  function kept(): string[] {
+    return readdirSync(snapshotDir).sort()
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'bb-before-restore-'))
+    dbPath = join(dir, 'birdbrain.db')
+    snapshotDir = snapshotDirFor(dbPath)
+    mkdirSync(snapshotDir)
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('lists a before-restore copy by its name, with no schema it was updating to', () => {
+    place(
+      'before-restore-v48-2026-12-01T10-21-00-000Z.db',
+      'pre-migration-v47-to-v48-2026-11-28T14-02-00-000Z.db'
+    )
+
+    expect(listSnapshots(dbPath)).toEqual([
+      {
+        fileName: 'before-restore-v48-2026-12-01T10-21-00-000Z.db',
+        kind: 'before-restore',
+        fromVersion: 48,
+        toVersion: null,
+        createdAt: '2026-12-01T10:21:00.000Z',
+        sizeBytes: 'before-restore-v48-2026-12-01T10-21-00-000Z.db'.length
+      },
+      {
+        fileName: 'pre-migration-v47-to-v48-2026-11-28T14-02-00-000Z.db',
+        kind: 'pre-migration',
+        fromVersion: 47,
+        toVersion: 48,
+        createdAt: '2026-11-28T14:02:00.000Z',
+        sizeBytes: 'pre-migration-v47-to-v48-2026-11-28T14-02-00-000Z.db'.length
+      }
+    ])
+  })
+
+  it("lists no other name, the startup window's kept copy included", () => {
+    place(
+      'before-restore-2026-12-01T10-21-00-000Z.db',
+      'before-restore-v48.db',
+      'before-restore-v48-2026-12-01T10-21-00-000Z.db.partial',
+      'unreadable-database-2026-12-01T10-21-00-000Z.db',
+      'birdbrain.db.pre-restore',
+      'birdbrain.db.superseded'
+    )
+
+    expect(listSnapshots(dbPath)).toEqual([])
+  })
+
+  it('keeps the newest before-restore copy beside a full set of update copies', () => {
+    const updates = [
+      'pre-migration-v47-to-v48-2026-11-04T00-00-00-000Z.db',
+      'pre-migration-v47-to-v48-2026-11-03T00-00-00-000Z.db',
+      'pre-migration-v47-to-v48-2026-11-02T00-00-00-000Z.db',
+      'pre-migration-v47-to-v48-2026-11-01T00-00-00-000Z.db'
+    ]
+    const restores = [
+      'before-restore-v48-2026-12-02T00-00-00-000Z.db',
+      'before-restore-v48-2026-10-01T00-00-00-000Z.db'
+    ]
+    place(...updates, ...restores)
+
+    expect(pruneSnapshots(dbPath)).toBe(2)
+
+    // Three update copies, as before this change, and one before-restore copy: the oldest before
+    // an update and the older before a restore are the two that went.
+    expect(kept()).toEqual([restores[0], ...updates.slice(0, SNAPSHOT_RETENTION)].sort())
+  })
+
+  it('keeps an older before-restore copy when newer update copies fill their slots', () => {
+    const restore = 'before-restore-v48-2026-01-01T00-00-00-000Z.db'
+    const updates = [
+      'pre-migration-v47-to-v48-2026-11-03T00-00-00-000Z.db',
+      'pre-migration-v46-to-v47-2026-11-02T00-00-00-000Z.db',
+      'pre-migration-v45-to-v46-2026-11-01T00-00-00-000Z.db'
+    ]
+    place(restore, ...updates)
+
+    expect(pruneSnapshots(dbPath)).toBe(0)
+    expect(kept()).toEqual([restore, ...updates].sort())
+  })
+
+  it('sweeps the staging file of an interrupted before-restore copy', () => {
+    const orphan = 'before-restore-v48-2026-12-01T10-21-00-000Z.db.partial'
+    place(orphan, `${orphan}-wal`)
+
+    expect(pruneSnapshots(dbPath)).toBe(2)
+    expect(kept()).toEqual([])
   })
 })

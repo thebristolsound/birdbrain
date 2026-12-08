@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi, beforeAll } from 'vitest'
 import type { MockedObject } from 'vitest'
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -35,6 +37,7 @@ const showOpenDialog = vi.fn()
 const openExternal = vi.fn()
 const openPath = vi.fn()
 const showItemInFolder = vi.fn()
+const quitApp = vi.fn()
 
 let userDataPath = ''
 
@@ -45,7 +48,8 @@ vi.mock('electron', () => ({
     getPath: () => userDataPath,
     // diagnostics.ts's collectEnv() calls this for the process list in a
     // DiagnosticsSnapshot; the create-report handler builds one for real.
-    getAppMetrics: () => []
+    getAppMetrics: () => [],
+    quit: () => quitApp()
   },
   ipcMain: {
     handle: (channel: string, fn: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown) => {
@@ -190,10 +194,32 @@ vi.mock('../../src/packages/tool-report/index', async (importActual) => {
   }
 })
 
+// The snapshot restore runs for real too; a test that needs it to leave the file unreadable
+// sets this, which then runs in its place.
+const snapshotRestoreHook = vi.hoisted(() => ({
+  replace: null as ((dbPath: string, fileName: string) => void) | null
+}))
+vi.mock('@main/services/db/dbSnapshots', async (importActual) => {
+  const actual = await importActual<typeof import('@main/services/db/dbSnapshots')>()
+  return {
+    ...actual,
+    restoreSnapshotFile: (...a: Parameters<typeof actual.restoreSnapshotFile>) =>
+      snapshotRestoreHook.replace
+        ? snapshotRestoreHook.replace(a[0], a[1])
+        : actual.restoreSnapshotFile(...a)
+  }
+})
+
 // --- Real services ----------------------------------------------------------
 import { IPC_CHANNELS } from '@shared/ipc'
 import { MANIFEST_FILENAME, MAX_BATCH_CAPTURE_IDS } from '@shared/constants'
-import type { BatchCountResult, BatchDeleteResult, SelfTestResult } from '@shared/ipc'
+import type {
+  BatchCountResult,
+  BatchDeleteResult,
+  DbRestoreResult,
+  DbSnapshot,
+  SelfTestResult
+} from '@shared/ipc'
 import { registerIpcHandlers, type PopOutWindowControls } from '@main/ipcHandlers'
 import type {
   BirdbrainSettings,
@@ -223,7 +249,7 @@ import {
 } from '@main/services/logger'
 import Database from 'better-sqlite3'
 import { closeDatabase, getDb, initDatabase, LATEST_SCHEMA_VERSION } from '@main/services/db/core'
-import { createPreMigrationSnapshot } from '@main/services/db/dbSnapshots'
+import { createPreMigrationSnapshot, listSnapshots } from '@main/services/db/dbSnapshots'
 import { listActiveJobs } from '@main/services/db/backgroundJobRepo'
 import { scratchPathFor } from '@main/services/db/dbRestore'
 import type { RestoreOutcome, RestoreRejection } from '@main/services/db/dbRestore'
@@ -419,6 +445,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  snapshotRestoreHook.replace = null
   closeDatabase()
   rmSync(userDataPath, { recursive: true, force: true })
   delete process.env.BIRDBRAIN_USER_DATA
@@ -3389,6 +3416,40 @@ describe('ipcHandlers — extension', () => {
 })
 
 describe('ipcHandlers — database admin', () => {
+  // The cases a stored copy holds, read from the file itself.
+  function caseNamesIn(path: string): string[] {
+    const conn = new Database(path, { readonly: true, fileMustExist: true })
+    try {
+      return (conn.prepare('SELECT name FROM cases').all() as Array<{ name: string }>).map(
+        ({ name }) => name
+      )
+    } finally {
+      conn.close()
+    }
+  }
+
+  // The cases the live database's main file holds on its own, without its write-ahead log.
+  function caseNamesInMainFile(): string[] {
+    const mainOnly = join(userDataPath, 'main-file-only.db')
+    copyFileSync(dbPath, mainOnly)
+    try {
+      return caseNamesIn(mainOnly)
+    } finally {
+      for (const suffix of ['', '-wal', '-shm']) rmSync(`${mainOnly}${suffix}`, { force: true })
+    }
+  }
+
+  // A committed case the main file does not hold yet. The log is emptied into the main file
+  // first, so that file holds the schema, and nothing checkpoints the case into it afterwards.
+  async function createCaseOnlyInTheLog(name: string): Promise<{ id: string }> {
+    getDb().pragma('wal_checkpoint(TRUNCATE)')
+    getDb().pragma('wal_autocheckpoint = 0')
+    const created = expectOk<{ id: string }>(await invoke(IPC_CHANNELS.CASES_CREATE, { name }))
+    expect(statSync(`${dbPath}-wal`).size).toBeGreaterThan(0)
+    expect(caseNamesInMainFile()).not.toContain(name)
+    return created
+  }
+
   it('reports stats and table rows', async () => {
     const stats = expectOk<{ schemaVersion: number; tables: unknown[] }>(
       await invoke(IPC_CHANNELS.DB_STATS)
@@ -3660,12 +3721,11 @@ describe('ipcHandlers — database admin', () => {
 
     // Written after the snapshot was taken, so a restore that actually puts the
     // file back must lose it. Without this every assertion here would hold for
-    // a restore that copied nothing.
-    const afterSnapshot = expectOk<{ id: string }>(
-      await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Recorded after the snapshot' })
-    )
+    // a restore that copied nothing. Still only in the write-ahead log, so the
+    // copy saved first has to hold what the log held.
+    const afterSnapshot = await createCaseOnlyInTheLog('Recorded after the snapshot')
 
-    const restored = expectOk<{ restored: boolean }>(
+    const restored = expectOk<DbRestoreResult>(
       await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: listed[0].fileName })
     )
     expect(restored.restored).toBe(true)
@@ -3678,12 +3738,95 @@ describe('ipcHandlers — database admin', () => {
     expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, afterSnapshot.id))).toBeUndefined()
     // The database is open again on the other side of the restore.
     expectOk(await invoke(IPC_CHANNELS.DB_STATS))
-    // And the database it replaced is gone rather than kept under another
-    // name: the restore is irreversible, as the confirm dialog says. Only
-    // dotted suffixes are checked — `-wal`/`-shm` belong to the connection
-    // that was just re-opened, while anything at `birdbrain.db.<something>`
-    // would be a second copy of the database.
+    // The database it replaced is kept as a listed before-restore copy (#1740), holding the case
+    // the restore took out of the app, and nowhere else: anything at `birdbrain.db.<something>`
+    // would be a second copy beside the database. `-wal`/`-shm` belong to the re-opened
+    // connection.
     expect(readdirSync(userDataPath).filter((f) => f.startsWith('birdbrain.db.'))).toEqual([])
+    expect(restored.savedCopy).toMatch(
+      new RegExp(`^before-restore-v${LATEST_SCHEMA_VERSION}-[\\dT-]+Z\\.db$`)
+    )
+    const copies = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+    expect(copies.find(({ fileName }) => fileName === restored.savedCopy)).toMatchObject({
+      kind: 'before-restore',
+      fromVersion: LATEST_SCHEMA_VERSION,
+      toVersion: null
+    })
+    expect(caseNamesIn(join(userDataPath, 'db-snapshots', restored.savedCopy!))).toContain(
+      'Recorded after the snapshot'
+    )
+  })
+
+  // Undo restore is a snapshot restore of the copy the last restore saved.
+  it('undoes a restore by restoring the copy it saved, keeping one before-restore copy', async () => {
+    const conn = new Database(dbPath)
+    try {
+      await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+    } finally {
+      conn.close()
+    }
+    const [{ fileName: update }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+    const replaced = expectOk<{ id: string }>(
+      await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Replaced by the restore' })
+    )
+
+    const first = expectOk<DbRestoreResult>(
+      await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: update })
+    )
+    expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, replaced.id))).toBeUndefined()
+    const undone = expectOk<DbRestoreResult>(
+      await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: first.savedCopy })
+    )
+
+    expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, replaced.id))).toMatchObject({
+      name: 'Replaced by the restore'
+    })
+    // The undo saved a copy of its own, of the database the first restore installed, and that
+    // copy now has the slot: the one it restored from is gone.
+    const restoreCopies = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS)).filter(
+      ({ kind }) => kind === 'before-restore'
+    )
+    expect(restoreCopies.map(({ fileName }) => fileName)).toEqual([undone.savedCopy])
+    expect(undone.savedCopy).not.toBe(first.savedCopy)
+    expect(caseNamesIn(join(userDataPath, 'db-snapshots', undone.savedCopy!))).not.toContain(
+      'Replaced by the restore'
+    )
+  })
+
+  // Review of #2424, S3: a clock set back between two restores stamps the later copy earlier.
+  it('undoes the latest restore when the clock went back since the one before', async () => {
+    const conn = new Database(dbPath)
+    try {
+      await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+    } finally {
+      conn.close()
+    }
+    const [{ fileName: update }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-02T00:00:00.000Z'))
+      expectOk(await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: update }))
+      const replaced = expectOk<{ id: string }>(
+        await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Replaced by the second restore' })
+      )
+      vi.setSystemTime(new Date('2026-12-01T00:00:00.000Z'))
+      const second = expectOk<DbRestoreResult>(
+        await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: update })
+      )
+      expect(second.savedCopy).toBe(
+        `before-restore-v${LATEST_SCHEMA_VERSION}-2026-12-01T00-00-00-000Z.db`
+      )
+
+      // A minute on, so the undo's own copy does not take the name of the copy it restores.
+      vi.setSystemTime(new Date('2026-12-01T00:01:00.000Z'))
+      expectOk(await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: second.savedCopy }))
+
+      expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, replaced.id))).toMatchObject({
+        name: 'Replaced by the second restore'
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('restores a database file chosen from the open dialog', async () => {
@@ -3713,7 +3856,7 @@ describe('ipcHandlers — database admin', () => {
       return jobsBefore
     })
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [backupPath] })
-    const res = expectOk<{ restored: boolean }>(await invoke(IPC_CHANNELS.DB_RESTORE))
+    const res = expectOk<DbRestoreResult>(await invoke(IPC_CHANNELS.DB_RESTORE))
 
     expect(res.restored).toBe(true)
     expect(clearOrphanedPartitions).toHaveBeenCalledWith(userDataPath)
@@ -3723,6 +3866,10 @@ describe('ipcHandlers — database admin', () => {
     // database that was running when it was chosen.
     expectOk(await invoke(IPC_CHANNELS.DB_STATS))
     expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, afterBackup.id))).toBeUndefined()
+    // That database is in the copy the restore saved first (#1740).
+    expect(caseNamesIn(join(userDataPath, 'db-snapshots', res.savedCopy!))).toContain(
+      'Recorded after the backup'
+    )
   })
 
   // The MCP server's connection (ADR-0038), idle between reads. Without the
@@ -3740,7 +3887,7 @@ describe('ipcHandlers — database admin', () => {
       )
 
       showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [backupPath] })
-      expect(expectOk<{ restored: boolean }>(await invoke(IPC_CHANNELS.DB_RESTORE))).toEqual({
+      expect(expectOk<DbRestoreResult>(await invoke(IPC_CHANNELS.DB_RESTORE))).toMatchObject({
         restored: true
       })
 
@@ -3891,24 +4038,59 @@ describe('ipcHandlers — database admin', () => {
     expect(res.error).toContain('Another program is reading the database')
   })
 
+  // The wording of frame 10 of the design for #1740, and the code the renderer picks its title by.
   it.each([
     {
-      outcome: { status: 'replace_failed', databaseIntact: true },
+      outcome: { status: 'replace_failed', databaseIntact: true, savedCopy: null },
       code: 'DB_RESTORE_FAILED',
-      says: 'Your database is still open, as it was before.',
+      says: 'The current database is unchanged and still open.',
       // The session's database is open again with its queued jobs, so the queue starts again.
       restarts: 1
     },
     {
-      outcome: { status: 'replace_failed', databaseIntact: false },
-      code: 'DB_RESTORE_FAILED',
-      says: 'Do not restart Birdbrain: restore a backup now.',
+      outcome: {
+        status: 'replace_failed',
+        databaseIntact: false,
+        savedCopy: 'before-restore-v48-2026-12-01T10-21-00-000Z.db'
+      },
+      code: 'DB_RESTORE_UNREADABLE',
+      says:
+        'Quit Birdbrain. At the next start, the recovery window offers the copy saved before ' +
+        'this restore.',
+      restarts: 0
+    },
+    {
+      outcome: { status: 'replace_failed', databaseIntact: false, savedCopy: null },
+      code: 'DB_RESTORE_UNREADABLE',
+      says: 'Quit Birdbrain. At the next start, the recovery window opens.',
+      restarts: 0
+    },
+    {
+      outcome: { status: 'copy_not_saved', failure: 'disk-full' },
+      code: 'DB_RESTORE_COPY_FAILED',
+      says:
+        'Birdbrain could not save a copy of the current database first: the disk is full. ' +
+        'Nothing was changed.',
+      restarts: 0
+    },
+    {
+      outcome: { status: 'copy_not_saved', failure: 'no-permission' },
+      code: 'DB_RESTORE_COPY_FAILED',
+      says:
+        'Birdbrain could not save a copy of the current database first: Birdbrain does not ' +
+        'have permission. Nothing was changed.',
+      restarts: 0
+    },
+    {
+      outcome: { status: 'copy_not_saved', failure: 'unknown' },
+      code: 'DB_RESTORE_COPY_FAILED',
+      says: 'Birdbrain could not save a copy of the current database first. Nothing was changed.',
       restarts: 0
     },
     {
       outcome: { status: 'reopen_failed' },
       code: 'DB_REOPEN_FAILED',
-      says: 'could not be re-opened after the restore. Restart Birdbrain.',
+      says: 'The database could not be re-opened after the restore. Restart Birdbrain.',
       restarts: 0
     }
   ] satisfies Array<{ outcome: RestoreOutcome; code: string; says: string; restarts: number }>)(
@@ -3922,7 +4104,7 @@ describe('ipcHandlers — database admin', () => {
       )
 
       expect(res).toMatchObject({ ok: false, code })
-      expect(res.error).toContain(says)
+      expect(res.error).toBe(says)
       expect(res.error).not.toContain(userDataPath)
       expect(clearOrphanedPartitions).not.toHaveBeenCalled()
       expect(recaptureService.finishRestore).not.toHaveBeenCalled()
@@ -3930,9 +4112,10 @@ describe('ipcHandlers — database admin', () => {
     }
   )
 
-  // After a restore that left the file unreadable the app says "restore a backup now", with no
-  // database open (review of #2141, second verdict, finding 1). Both handlers read the session's
-  // jobs through the repository's real read here, which the service's `beginRestore` is.
+  // After a restore that left the file unreadable the app runs on with no database open (review
+  // of #2141, second verdict, finding 1). Both handlers read the session's jobs through the
+  // repository's real read here, which the service's `beginRestore` is. With nothing open there
+  // is nothing to copy first, so neither saves a before-restore copy.
   it('restores a chosen file with no database open', async () => {
     const backupPath = join(userDataPath, 'chosen-backup.db')
     showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: backupPath })
@@ -3941,13 +4124,14 @@ describe('ipcHandlers — database admin', () => {
     closeDatabase()
 
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [backupPath] })
-    const res = expectOk<{ restored: boolean }>(await invoke(IPC_CHANNELS.DB_RESTORE))
+    const res = expectOk<DbRestoreResult>(await invoke(IPC_CHANNELS.DB_RESTORE))
 
-    expect(res.restored).toBe(true)
+    expect(res).toEqual({ restored: true, savedCopy: null })
     expect(recaptureService.finishRestore.mock.calls).toEqual([[[]]])
     expect(recaptureService.restartQueue).not.toHaveBeenCalled()
     expectOk(await invoke(IPC_CHANNELS.DB_STATS))
     expect(readdirSync(userDataPath).filter((f) => f.startsWith('birdbrain.db.'))).toEqual([])
+    expect(expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))).toEqual([])
   })
 
   it('restores a snapshot with no database open', async () => {
@@ -3963,13 +4147,131 @@ describe('ipcHandlers — database admin', () => {
     recaptureService.beginRestore.mockImplementationOnce(() => listActiveJobs())
     closeDatabase()
 
-    const res = expectOk<{ restored: boolean }>(
+    const res = expectOk<DbRestoreResult>(
       await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName })
     )
 
-    expect(res.restored).toBe(true)
+    expect(res).toEqual({ restored: true, savedCopy: null })
     expect(recaptureService.finishRestore.mock.calls).toEqual([[[]]])
     expectOk(await invoke(IPC_CHANNELS.DB_STATS))
+    expect(
+      expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS)).map(({ kind }) => kind)
+    ).toEqual(['pre-migration'])
+  })
+
+  // #1740: no copy, no restore. The database stays open, holding what it held. A read-only folder
+  // stops the copy for any user but root, and does nothing on Windows.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses a snapshot restore when the copy cannot be saved, before anything is closed',
+    async () => {
+      const conn = new Database(dbPath)
+      try {
+        await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+      } finally {
+        conn.close()
+      }
+      const [{ fileName }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+      const kept = expectOk<{ id: string }>(
+        await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Kept' })
+      )
+      const snapshotDir = join(userDataPath, 'db-snapshots')
+      chmodSync(snapshotDir, 0o555)
+      let res: { ok: boolean; code?: string; error?: string }
+      try {
+        res = await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName })
+      } finally {
+        chmodSync(snapshotDir, 0o755)
+      }
+
+      expect(res).toMatchObject({ ok: false, code: 'DB_RESTORE_COPY_FAILED' })
+      expect(res.error).toBe(
+        'Birdbrain could not save a copy of the current database first: Birdbrain does not have ' +
+          'permission. Nothing was changed.'
+      )
+      expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, kept.id))).toMatchObject({
+        name: 'Kept'
+      })
+      expect(readdirSync(snapshotDir)).toEqual([fileName])
+      expect(recaptureService.beginRestore).not.toHaveBeenCalled()
+    }
+  )
+
+  // Review of #2424, S1. The in-use check folds the write-ahead log into the main file before the
+  // copy is tried, as it did before #1740, so the main file's bytes change and no write is lost.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses a snapshot restore when the copy cannot be saved with writes still in the write-ahead log, losing none',
+    async () => {
+      const conn = new Database(dbPath)
+      try {
+        await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+      } finally {
+        conn.close()
+      }
+      const [{ fileName }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+      const kept = expectOk<{ id: string }>(
+        await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Kept' })
+      )
+      const logged = await createCaseOnlyInTheLog('Only in the write-ahead log')
+      const snapshotDir = join(userDataPath, 'db-snapshots')
+      chmodSync(snapshotDir, 0o555)
+      let res: { ok: boolean; code?: string }
+      try {
+        res = await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName })
+      } finally {
+        chmodSync(snapshotDir, 0o755)
+      }
+
+      expect(res).toMatchObject({ ok: false, code: 'DB_RESTORE_COPY_FAILED' })
+      expectOk(await invoke(IPC_CHANNELS.DB_STATS))
+      expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, kept.id))).toMatchObject({
+        name: 'Kept'
+      })
+      // Not in the snapshot, so still being here means nothing replaced the database.
+      expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, logged.id))).toMatchObject({
+        name: 'Only in the write-ahead log'
+      })
+      expect(statSync(`${dbPath}-wal`).size).toBe(0)
+      expect(caseNamesInMainFile()).toContain('Only in the write-ahead log')
+      expect(readdirSync(snapshotDir)).toEqual([fileName])
+      expect(recaptureService.beginRestore).not.toHaveBeenCalled()
+    }
+  )
+
+  it('keeps the copy it saved when a snapshot restore leaves the file unreadable', async () => {
+    const conn = new Database(dbPath)
+    try {
+      await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+    } finally {
+      conn.close()
+    }
+    const [{ fileName }] = expectOk<DbSnapshot[]>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+    expectOk(await invoke(IPC_CHANNELS.CASES_CREATE, { name: 'Only in the saved copy' }))
+    snapshotRestoreHook.replace = (path) => {
+      truncateSync(path, 0)
+      throw new Error('the rename failed part-way')
+    }
+
+    const res = await invoke<{ ok: boolean; code?: string; error?: string }>(
+      IPC_CHANNELS.DB_RESTORE_SNAPSHOT,
+      { fileName }
+    )
+
+    expect(res).toMatchObject({ ok: false, code: 'DB_RESTORE_UNREADABLE' })
+    expect(res.error).toBe(
+      'Quit Birdbrain. At the next start, the recovery window offers the copy saved before ' +
+        'this restore.'
+    )
+    const saved = listSnapshots(dbPath).find(({ kind }) => kind === 'before-restore')
+    expect(caseNamesIn(join(userDataPath, 'db-snapshots', saved!.fileName))).toContain(
+      'Only in the saved copy'
+    )
+    // Nothing migrated the empty file forward.
+    expect(statSync(dbPath).size).toBe(0)
+  })
+
+  it('quits the app for the dialog a restore that left the file unreadable shows', async () => {
+    expectOk(await invoke(IPC_CHANNELS.DB_QUIT))
+    expect(quitApp).toHaveBeenCalledOnce()
   })
 
   it('refuses both restores while another connection is mid-read, keeping the database', async () => {
@@ -4035,9 +4337,11 @@ describe('ipcHandlers — database admin', () => {
     // A fixed message: the underlying copyFileSync/rmSync errors name absolute
     // paths, and `handle()` passes anything that is not an IpcFailure straight
     // through to the renderer.
-    expect(res.error).not.toContain(userDataPath)
+    expect(res.error).toBe('The current database is unchanged and still open.')
     // The database is back — the restore stopped before it moved anything.
     expectOk(await invoke(IPC_CHANNELS.DB_STATS))
+    // The copy saved for this attempt is gone again: it holds what is still open.
+    expect(listSnapshots(dbPath).map(({ kind }) => kind)).toEqual(['pre-migration'])
     // It holds this session's jobs, which the startup pass would hold or mark interrupted.
     expect(recaptureService.finishRestore).not.toHaveBeenCalled()
     // Its queue starts again instead: the close may have stopped it with jobs still queued.
@@ -4070,8 +4374,9 @@ describe('ipcHandlers — database admin', () => {
     )
 
     expect(res.ok).toBe(false)
-    expect(res.code).toBe('DB_RESTORE_FAILED')
-    expect(res.error).not.toContain(userDataPath)
+    expect(res.code).toBe('DB_RESTORE_UNREADABLE')
+    // No database was open, so this restore saved no copy for the message to name.
+    expect(res.error).toBe('Quit Birdbrain. At the next start, the recovery window opens.')
     // The whole point: nothing migrated the empty file forward. A fresh schema
     // written here would leave the operator with a healthy-looking, empty
     // database and only a "could not be restored" message to explain it (#428).

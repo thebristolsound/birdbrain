@@ -13,6 +13,8 @@ interface ConfirmDialogProps {
   title: string
   message: string
   confirmLabel?: string
+  // A restore saves a copy first and can be undone, so it confirms with the primary button.
+  confirmVariant?: 'default' | 'destructive'
   onConfirm: () => void
   onCancel: () => void
 }
@@ -22,6 +24,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = 'Confirm',
+  confirmVariant = 'destructive',
   onConfirm,
   onCancel
 }: ConfirmDialogProps) {
@@ -40,7 +43,7 @@ export function ConfirmDialog({
           <Button ref={cancelRef} variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-          <Button variant="destructive" onClick={onConfirm}>
+          <Button variant={confirmVariant} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </DialogFooter>

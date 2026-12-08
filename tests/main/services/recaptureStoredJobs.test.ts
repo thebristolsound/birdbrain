@@ -831,7 +831,7 @@ describe('stored background jobs', () => {
         }
       )
 
-      expect(outcome).toEqual({ status: 'restored' })
+      expect(outcome).toEqual({ status: 'restored', savedCopy: null })
       expect(before).toEqual([])
       svc.finishRestore(before ?? [])
       expect(svc.status()).toMatchObject({ pending: 0, held: 0 })

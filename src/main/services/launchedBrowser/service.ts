@@ -4,8 +4,10 @@ import type {
   LaunchedBrowserNotice,
   LaunchedBrowserStatus,
   LaunchedBrowserStep,
-  LaunchedBrowserSummary
+  LaunchedBrowserSummary,
+  Persona
 } from '@shared/types'
+import * as personaRepo from '@main/services/db/personaRepo'
 import { logger, type Logger } from '@main/services/logger'
 import type { SessionService } from '@main/services/session'
 import { getSettings, onEgressChange, recordLaunchedBrowserVersion } from '@main/services/settings'
@@ -24,6 +26,7 @@ import {
   type LaunchedCaptures,
   type LaunchedCapturesDeps
 } from '@main/services/launchedBrowser/captures'
+import { personaProfileDir, profileInUse } from '@main/services/launchedBrowser/profiles'
 import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 
@@ -35,6 +38,8 @@ import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 // Capture Session (the session service's pin).
 
 export type LaunchableBrowser = Pick<FoundBrowser, 'family' | 'label' | 'executablePath'>
+
+export type LaunchedPersona = Pick<Persona, 'id' | 'label'>
 
 export type SessionControl = Pick<
   SessionService,
@@ -51,6 +56,10 @@ export interface LaunchedBrowserServiceDeps {
   prepareEgress?: (egress: EgressSetting, label: string) => Promise<EgressGuard>
   subscribeEgressChange?: (listener: () => void) => () => void
   emitStatus?: (status: LaunchedBrowserStatus) => void
+  // A live Persona by id, or undefined once it is deleted.
+  readPersona?: (personaId: string) => LaunchedPersona | undefined
+  // Whether a browser holds the profile folder (`profileInUse`).
+  profileHeld?: (profileDir: string) => boolean
   log?: Pick<Logger, 'info' | 'warn' | 'error'>
   // Clicked Captures (#1832). Without it the browser launches and records nothing. Without
   // `selectorCheck` no page is checked against the Active Case's Selectors (#2423).
@@ -80,7 +89,11 @@ export const MACOS_UNAVAILABLE =
 
 export interface LaunchedBrowserService {
   status: () => LaunchedBrowserStatus
-  launch: (browser: LaunchableBrowser) => Promise<LaunchedBrowserStatus>
+  // With a Persona's id, the browser runs on that Persona's profile and every Capture taken in it
+  // carries the Persona as the launch read it (#1833). Nothing changes it until the browser exits.
+  launch: (browser: LaunchableBrowser, personaId?: string) => Promise<LaunchedBrowserStatus>
+  // The Persona of the launch that holds the slot, from its start until its browser has exited.
+  launchedPersona: () => LaunchedPersona | undefined
   // Stops the Capture Session and settles once the launched browser has exited, or Birdbrain
   // has given up on it.
   endCaptureSession: () => Promise<void>
@@ -136,6 +149,11 @@ function noticeOf(error: unknown): LaunchedBrowserNotice {
   return { code: String(code), message: String(message) }
 }
 
+function livePersona(personaId: string): LaunchedPersona | undefined {
+  const persona = personaRepo.getPersona(personaId)
+  return persona && { id: persona.id, label: persona.label }
+}
+
 export function createLaunchedBrowserService(
   deps: LaunchedBrowserServiceDeps
 ): LaunchedBrowserService {
@@ -148,6 +166,8 @@ export function createLaunchedBrowserService(
     prepareEgress = prepareEgressChecks,
     subscribeEgressChange = onEgressChange,
     emitStatus,
+    readPersona = livePersona,
+    profileHeld = (profileDir: string) => profileInUse(profileDir),
     log = logger,
     platform = process.platform,
     shortcut,
@@ -315,7 +335,7 @@ export function createLaunchedBrowserService(
     egress: EgressSetting
   ): Promise<LaunchedBrowserStatus> {
     const { label } = found
-    const { caseId } = attempt.summary
+    const { caseId, persona } = attempt.summary
     const refresh = (): void => {
       if (current.state === 'starting' || current.state === 'open') show(attempt, current.state)
     }
@@ -323,6 +343,7 @@ export function createLaunchedBrowserService(
       const { selectorCheck, ...captures } = deps.captures
       attempt.captures = createLaunchedCaptures({
         ...captures,
+        ...(persona ? { persona } : {}),
         activeCaseId: () => session.snapshot().activeCaseId,
         // The check reads no page once the Capture Session has stopped, while the browser closes.
         ...(selectorCheck ? { selectorCheck: { ...selectorCheck, caseId: runningCaseId } } : {}),
@@ -375,6 +396,7 @@ export function createLaunchedBrowserService(
         browser: found,
         egress: guard.egress,
         sessionDataPath,
+        ...(persona ? { personaId: persona.id } : {}),
         signal: attempt.controller.signal,
         hooks: { ...guard.hooks, ...hooks, ...firstTab }
       })
@@ -455,7 +477,31 @@ export function createLaunchedBrowserService(
     return current
   }
 
-  async function launchOne(found: LaunchableBrowser): Promise<LaunchedBrowserStatus> {
+  // Read in the same turn as the attempt takes the slot, so a Persona's deletion, which checks
+  // the slot in the turn it deletes (`launchedPersona`), either refuses or goes before.
+  function personaFor(found: LaunchableBrowser, personaId: string): LaunchedPersona {
+    const persona = readPersona(personaId)
+    if (!persona) {
+      throw codedError(
+        'That Persona was deleted. Choose another Persona, or none.',
+        'PERSONA_NOT_FOUND'
+      )
+    }
+    // A launch on a profile another browser holds exits without answering (probe spike, P14).
+    if (profileHeld(personaProfileDir(sessionDataPath, persona.id, found.family))) {
+      throw codedError(
+        `A ${found.label} left running from an earlier run holds ${persona.label}'s browser ` +
+          'profile. Close it, then launch again.',
+        'PERSONA_PROFILE_IN_USE'
+      )
+    }
+    return persona
+  }
+
+  async function launchOne(
+    found: LaunchableBrowser,
+    personaId?: string
+  ): Promise<LaunchedBrowserStatus> {
     if (unavailable) throw codedError(unavailable, 'LAUNCHED_BROWSER_UNAVAILABLE')
     if (current.state === 'starting' || current.state === 'open' || current.state === 'closing') {
       throw codedError(
@@ -480,6 +526,7 @@ export function createLaunchedBrowserService(
         'NO_ACTIVE_CASE'
       )
     }
+    const persona = personaId === undefined ? undefined : personaFor(found, personaId)
 
     let settle: () => void = () => {}
     const attempt: Attempt = {
@@ -489,6 +536,7 @@ export function createLaunchedBrowserService(
         family: found.family,
         label: found.label,
         caseId,
+        ...(persona ? { persona } : {}),
         version: null,
         extensionWarnings: [],
         sessionStartedAt: null,
@@ -545,6 +593,7 @@ export function createLaunchedBrowserService(
   return {
     status: () => current,
     launch: launchOne,
+    launchedPersona: () => active?.summary.persona,
     endCaptureSession: async () => {
       const attempt = active
       session.stop()

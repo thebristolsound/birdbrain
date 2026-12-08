@@ -1387,7 +1387,12 @@ export interface IpcInvokeContract {
   // support; null otherwise.
   'launchedBrowser:chosenRefusal': { args: []; result: string | null }
   'launchedBrowser:status': { args: []; result: LaunchedBrowserStatus }
-  'launchedBrowser:launch': { args: [executablePath: string]; result: LaunchedBrowserStatus }
+  // With a Persona's id the browser runs on that Persona's browser profile; without, on a
+  // throwaway one.
+  'launchedBrowser:launch': {
+    args: [executablePath: string, personaId?: string]
+    result: LaunchedBrowserStatus
+  }
   // Stops a launch that is still starting; the launch then fails as BROWSER_LAUNCH_CANCELLED.
   'launchedBrowser:cancelLaunch': { args: []; result: LaunchedBrowserStatus }
   // Ends the Capture Session, and settles once the browser has exited or Birdbrain has given up.
@@ -1602,6 +1607,7 @@ export type ContractedChannel = keyof IpcInvokeContract
 // their own sharingErrorCode.
 export const IPC_REFUSALS = {
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED'],
+  'persona:delete': ['PERSONA_BROWSER_OPEN'],
   'launchedBrowser:launch': [
     'BROWSER_NOT_FOUND',
     'BROWSER_UNRECOGNIZED',
@@ -1609,6 +1615,8 @@ export const IPC_REFUSALS = {
     'BROWSER_NO_CONNECTION',
     'BROWSER_ALREADY_RUNNING',
     'BROWSER_LAUNCH_CANCELLED',
+    'PERSONA_NOT_FOUND',
+    'PERSONA_PROFILE_IN_USE',
     'EGRESS_PROXY_UNREACHABLE',
     'EGRESS_PROXY_INVALID',
     'EGRESS_WEBRTC_CANDIDATE',

@@ -161,6 +161,8 @@ export interface LaunchedBrowserSummary {
   label: string
   // The Active Case the launch pinned.
   caseId: string
+  // The Persona the launch took (#1833), read once at launch; absent on a throwaway profile.
+  persona?: Pick<Persona, 'id' | 'label'>
   // The version `Browser.getVersion` reported; null until the browser is open.
   version: string | null
   // Extensions that appeared while the Egress is not Direct (D14), by ID: the engine has no name.

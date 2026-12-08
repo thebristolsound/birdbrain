@@ -390,7 +390,7 @@ export function registerIpcHandlers(deps: {
 
   handle(IPC_CHANNELS.LAUNCHED_BROWSER_STATUS, () => launchedBrowser.status())
 
-  handle(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, async (_, executablePath: string) => {
+  handle(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, async (_, executablePath: string, personaId) => {
     const browser = launchableBrowsers().find((found) => found.executablePath === executablePath)
     if (!browser) {
       throw new IpcFailure(
@@ -399,7 +399,7 @@ export function registerIpcHandlers(deps: {
       )
     }
     try {
-      return await launchedBrowser.launch(browser)
+      return await launchedBrowser.launch(browser, personaId)
     } catch (err) {
       throw launchRefusal(err)
     }
@@ -652,11 +652,24 @@ export function registerIpcHandlers(deps: {
     if (label === '') throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
     return personaRepo.updatePersona({ ...params, ...(label !== undefined ? { label } : {}) })
   })
+  // A Persona whose launched browser holds the slot keeps its browser profile: the delete is
+  // refused before any render stops, and again inside the delete's own step (`clearPersona`).
+  const refuseWhileLaunched = (personaId: string): void => {
+    const persona = launchedBrowser.launchedPersona()
+    if (persona?.id !== personaId) return
+    throw new IpcFailure(
+      `${persona.label}'s browser is open. End the Capture Session before deleting this Persona.`,
+      'PERSONA_BROWSER_OPEN'
+    )
+  }
   // The queue first ends every render on the Persona's session and starts none until the
   // session is cleared and the row is deleted.
-  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) =>
-    recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))
-  )
+  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) => {
+    refuseWhileLaunched(id)
+    return recaptureService.withPersonaStopped(id, () =>
+      personaSessions.clearPersona(id, { refuseWhileLaunched })
+    )
+  })
   handle(IPC_CHANNELS.PERSONAS_IMPORT, async (_, personaId: string) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: 'Import cookies',

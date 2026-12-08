@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -15,9 +16,11 @@ import { createPersona, softDeletePersona } from '@main/services/db/personaRepo'
 import {
   createSessionProfile,
   launchedBrowsersRoot,
+  openPersonaProfile,
   personaProfileDir,
   processAlive,
   profileInUse,
+  removePersonaProfiles,
   removeSessionProfile,
   sweepLaunchedBrowserProfiles,
   sweepLaunchedBrowsersAtStartup
@@ -90,6 +93,62 @@ describe('profile paths', () => {
         removeSessionProfile(userData, { sessionDir, profileDir: join(sessionDir, 'chrome') })
       ).toThrow(/not a throwaway browser profile/)
     }
+    expect(existsSync(join(userData, 'birdbrain.db'))).toBe(true)
+  })
+})
+
+// A Persona's profiles (#1833): kept from launch to launch, removed when the Persona is deleted.
+describe('Persona profiles', () => {
+  const preferencesOf = (profileDir: string): unknown =>
+    JSON.parse(readFileSync(join(profileDir, 'Default', 'Preferences'), 'utf8'))
+
+  it('opens a new profile holding only the preference that turns password saving off', () => {
+    const profile = openPersonaProfile(userData, 'p-1', 'brave')
+    expect(profile).toEqual({
+      personaId: 'p-1',
+      profileDir: personaProfileDir(userData, 'p-1', 'brave')
+    })
+    expect(readdirSync(profile.profileDir, { recursive: true }).map(String).sort()).toEqual([
+      'Default',
+      join('Default', 'Preferences')
+    ])
+    expect(preferencesOf(profile.profileDir)).toEqual({ credentials_enable_service: false })
+  })
+
+  it('leaves the preferences file of a profile a browser has written', () => {
+    const { profileDir } = openPersonaProfile(userData, 'p-1', 'chrome')
+    const written = JSON.stringify({ credentials_enable_service: false, browser: { x: 1 } })
+    writeFileSync(join(profileDir, 'Default', 'Preferences'), written)
+    openPersonaProfile(userData, 'p-1', 'chrome')
+    expect(readFileSync(join(profileDir, 'Default', 'Preferences'), 'utf8')).toBe(written)
+  })
+
+  it("removes every family's profile of the Persona and no other folder", () => {
+    openPersonaProfile(userData, 'p-1', 'chrome')
+    profileFolder('persona-p-1', 'brave', `${HOST}-999`)
+    profileFolder('persona-p-2', 'chrome')
+    profileFolder('session-a', 'chrome')
+    removePersonaProfiles(userData, 'p-1', lockDeps)
+    expect(readdirSync(root()).sort()).toEqual(['persona-p-2', 'session-a'])
+    // Nothing to remove is not a failure: the Persona never launched a browser.
+    expect(() => removePersonaProfiles(userData, 'p-3', lockDeps)).not.toThrow()
+  })
+
+  it('refuses, and removes nothing, while a browser holds one of the profiles', () => {
+    openPersonaProfile(userData, 'p-1', 'chrome')
+    profileFolder('persona-p-1', 'brave', `${HOST}-${LIVE_PID}`)
+    expect(() => removePersonaProfiles(userData, 'p-1', lockDeps)).toThrow(/still holds/)
+    expect(readdirSync(join(root(), 'persona-p-1')).sort()).toEqual(['brave', 'chrome'])
+  })
+
+  it('refuses an id that would name a folder outside its own', () => {
+    profileFolder('session-a', 'chrome')
+    for (const id of ['../session-a', 'x/../../session-a', '/']) {
+      expect(() => removePersonaProfiles(userData, id, lockDeps)).toThrow(
+        /not a Persona's browser profiles/
+      )
+    }
+    expect(readdirSync(root())).toEqual(['session-a'])
     expect(existsSync(join(userData, 'birdbrain.db'))).toBe(true)
   })
 })

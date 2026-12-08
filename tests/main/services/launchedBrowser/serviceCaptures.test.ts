@@ -20,7 +20,8 @@ import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorC
 import {
   CAPTURE_SHORTCUT,
   createLaunchedBrowserService,
-  MACOS_UNAVAILABLE
+  MACOS_UNAVAILABLE,
+  type LaunchedBrowserServiceDeps
 } from '@main/services/launchedBrowser/service'
 import {
   fakeBrowser,
@@ -107,6 +108,7 @@ interface Options {
   browser?: FakeBrowserOptions
   capture?: (input: TabCaptureInput) => Promise<TabCaptureArtifacts>
   selectorCheck?: Omit<SelectorCheckDeps, 'caseId'>
+  readPersona?: LaunchedBrowserServiceDeps['readPersona']
 }
 
 function harness(options: Options = {}) {
@@ -137,6 +139,7 @@ function harness(options: Options = {}) {
       prepareEgressChecks(setting, label, { connect: async () => {} }),
     subscribeEgressChange: () => () => {},
     emitStatus: (status) => statuses.push(status),
+    readPersona: options.readPersona,
     log,
     platform: options.platform ?? 'linux',
     shortcut: { register, unregister },
@@ -190,9 +193,9 @@ function harness(options: Options = {}) {
     browser().event('Target.targetInfoChanged', { targetInfo: { ...FIRST, url, title: 'A' } })
     await settle()
   }
-  const open = async () => {
+  const open = async (personaId?: string) => {
     session.activateCase('case-1')
-    await service.launch(CHROME)
+    await service.launch(CHROME, personaId)
   }
   const tabs = () => {
     const status = service.status()
@@ -274,6 +277,29 @@ describe('clicked Captures in the launched browser', () => {
       captureId: 'capture-1',
       citation: 'NK-12'
     })
+  })
+
+  it('stamps each Capture with the Persona the launch took, whatever it is renamed to', async () => {
+    let label = 'Harbor Desk'
+    const h = harness({ readPersona: (id) => ({ id, label }) })
+    await h.open('p-harbor')
+    label = 'Renamed'
+    await h.loadFirstTab()
+    await h.service.capture('first-tab', { scrollToLoad: false })
+    await h.service.capture('first-tab', { scrollToLoad: false })
+    expect(h.admitted).toHaveLength(2)
+    for (const request of h.admitted) {
+      expect(request.persona).toEqual({ id: 'p-harbor', label: 'Harbor Desk' })
+    }
+  })
+
+  it('stamps no Persona on a Capture from a browser launched without one', async () => {
+    const h = harness({ readPersona: (id) => ({ id, label: 'Harbor Desk' }) })
+    await h.open()
+    await h.loadFirstTab()
+    await h.service.capture('first-tab', { scrollToLoad: false })
+    expect(h.admitted).toHaveLength(1)
+    expect(h.admitted[0]).not.toHaveProperty('persona')
   })
 
   it('screens the address a same-document navigation moved the tab to', async () => {

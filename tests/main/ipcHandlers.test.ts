@@ -663,6 +663,7 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     return {
       status: vi.fn((): LaunchedBrowserStatus => ({ state: 'none' })),
       launch: vi.fn(async () => OPEN),
+      launchedPersona: vi.fn(() => undefined),
       endCaptureSession: vi.fn(async () => {}),
       cancelLaunch: vi.fn(),
       sessionEnded: vi.fn(),
@@ -778,7 +779,23 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     register(service)
     expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))).toEqual(OPEN)
     expect(service.launch).toHaveBeenCalledWith(
-      expect.objectContaining({ family: 'chromium', label: 'Chromium', executablePath: chosenPath })
+      expect.objectContaining({
+        family: 'chromium',
+        label: 'Chromium',
+        executablePath: chosenPath
+      }),
+      undefined
+    )
+  })
+
+  it('hands the service the Persona the start dialog picked', async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const service = fakeService()
+    register(service)
+    expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, 'persona-a'))
+    expect(service.launch).toHaveBeenCalledWith(
+      expect.objectContaining({ executablePath: chosenPath }),
+      'persona-a'
     )
   })
 
@@ -5532,7 +5549,39 @@ describe('ipcHandlers — personas (#1497)', () => {
   it('delete goes through the session service, which clears the partition first', async () => {
     clearPersona.mockResolvedValueOnce(true)
     expect(expectOk<boolean>(await invoke(IPC_CHANNELS.PERSONAS_DELETE, 'p-1'))).toBe(true)
-    expect(clearPersona).toHaveBeenCalledWith('p-1')
+    expect(clearPersona).toHaveBeenCalledWith('p-1', { refuseWhileLaunched: expect.any(Function) })
+  })
+
+  // #1833: while the Persona's launched browser holds the slot, its profile and its row stay.
+  it("refuses the delete of the launched browser's Persona before any render stops", async () => {
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    const launchedPersona = vi.fn(() => ({ id: 'p-1', label: 'Harbor Desk' }))
+    registerIpcHandlers({
+      selectorLifecycle,
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      recaptureService,
+      updaterService,
+      sessionService,
+      sharingService,
+      launchedBrowser: { launchedPersona } as unknown as LaunchedBrowserService
+    })
+    const refused = {
+      ok: false,
+      error: "Harbor Desk's browser is open. End the Capture Session before deleting this Persona.",
+      code: 'PERSONA_BROWSER_OPEN'
+    }
+    expect(await invoke(IPC_CHANNELS.PERSONAS_DELETE, 'p-1')).toEqual(refused)
+    expect(recaptureService.withPersonaStopped).not.toHaveBeenCalled()
+    expect(clearPersona).not.toHaveBeenCalled()
+
+    // Another Persona's delete goes ahead, and its step asks the same question again.
+    clearPersona.mockResolvedValueOnce(true)
+    expect(expectOk<boolean>(await invoke(IPC_CHANNELS.PERSONAS_DELETE, 'p-2'))).toBe(true)
+    const [[, { refuseWhileLaunched }]] = clearPersona.mock.calls as unknown as [
+      [string, { refuseWhileLaunched: (personaId: string) => void }]
+    ]
+    expect(() => refuseWhileLaunched('p-2')).not.toThrow()
+    expect(() => refuseWhileLaunched('p-1')).toThrow(refused.error)
   })
 
   // #2404: the queue ends the renders on the Persona's session before the session is cleared.
@@ -5556,7 +5605,7 @@ describe('ipcHandlers — personas (#1497)', () => {
 
     release(true)
     expect(expectOk<boolean>(await deleting)).toBe(true)
-    expect(clearPersona).toHaveBeenCalledWith('p-1')
+    expect(clearPersona).toHaveBeenCalledWith('p-1', { refuseWhileLaunched: expect.any(Function) })
   })
 
   it('import opens the file dialog and returns null when it is cancelled', async () => {

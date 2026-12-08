@@ -130,6 +130,20 @@ async function pressCaptureNow(): Promise<void> {
   fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
 }
 
+// After a press has ended: the action row is back as it was, and a press asks the app again.
+async function pressAgain(): Promise<void> {
+  const again = await screen.findByRole('button', { name: 'Capture now' })
+  expect((again as HTMLButtonElement).disabled).toBe(false)
+  expect(screen.queryByRole('button', { name: 'Checking' })).toBeNull()
+  expect((screen.getByRole('button', { name: 'Stop session' }) as HTMLButtonElement).disabled).toBe(
+    false
+  )
+  expect(screen.getByText(/Right-click the page to capture/)).toBeTruthy()
+
+  fireEvent.click(again)
+  await waitFor(() => expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledTimes(2))
+}
+
 async function pickKestrel(): Promise<void> {
   fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
   fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
@@ -316,6 +330,22 @@ describe('the VPN warning in the popup', () => {
       )
     ).toBeTruthy()
     expect(manualCaptures()).toEqual([])
+  })
+
+  it('offers Capture now again after the app did not answer the check', async () => {
+    vi.mocked(checkVpnWarning).mockRejectedValue(new Error('offline'))
+    await pressCaptureNow()
+    await screen.findByText(UNANSWERED)
+
+    await pressAgain()
+  })
+
+  it('offers Capture now again after a Capture sent with no warning', async () => {
+    vi.mocked(checkVpnWarning).mockResolvedValue(QUIET)
+    await pressCaptureNow()
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+
+    await pressAgain()
   })
 
   it('counts closing the popup as Don’t capture and says so when it opens again', async () => {

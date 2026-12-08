@@ -3,7 +3,8 @@
 // stored app theme when there is one and from the browser's light or dark preference when there
 // is not, and the popup keeps that until a status fetch brings the app's theme.
 //
-// Lives under tests/components/ because that is the only .tsx glob the jsdom vitest project runs.
+// Lives under tests/components/ because that is the only folder under tests/ whose .tsx files the
+// jsdom vitest project runs.
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'

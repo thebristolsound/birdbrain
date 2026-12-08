@@ -15,17 +15,23 @@ import { replaceGenerationsInFile } from '@main/services/db/caseGenerations'
 import {
   closeDatabase,
   emptyWalBeforeReplace,
+  getDb,
   initDatabase,
+  isDatabaseOpen,
   LATEST_SCHEMA_VERSION,
   migrateFile
 } from '@main/services/db/core'
 import {
+  BeforeRestoreCopyError,
+  createBeforeRestoreCopy,
   isIntactDatabase,
   listStoredSnapshots,
   pruneSnapshots,
+  resolveSnapshot,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
 import { logger } from '@main/services/logger'
+import type { DbRecoveryCopyFailure } from '@shared/ipc'
 
 // Restoring the database from a file the operator picked (#1700). Everything
 // slow or fallible happens on a scratch copy beside the live database while
@@ -46,11 +52,19 @@ export type RestoreRejection =
   | 'copy_failed' // the scratch copy could not be written
   | 'migration_failed' // the scratch copy could not be brought to the current schema
 
+// `savedCopy` is the before-restore copy's file name (#1740), or null when no
+// database was open to copy. A failure that left the database intact discards
+// the copy, so it reports null there too.
 export type RestoreOutcome =
-  | { status: 'restored' }
+  | { status: 'restored'; savedCopy: string | null }
   | { status: 'rejected'; reason: RestoreRejection }
-  | { status: 'replace_failed'; databaseIntact: boolean }
+  | { status: 'copy_not_saved'; failure: DbRecoveryCopyFailure }
+  | { status: 'replace_failed'; databaseIntact: boolean; savedCopy: string | null }
   | { status: 'reopen_failed' }
+
+export type BeforeRestoreCopy =
+  | { status: 'saved'; fileName: string | null }
+  | { status: 'not_saved'; failure: DbRecoveryCopyFailure }
 
 // Beside the database so the rename is a same-filesystem move, and distinct
 // from the snapshot restore's staging name, which that restore clears on entry.
@@ -157,6 +171,13 @@ async function restore(
     clearStaging(staging)
     return rejected('in_use')
   }
+  // After the check, with nothing awaited before the close, so the copy holds
+  // what the rename below replaces.
+  const copy = saveBeforeRestoreCopy(dbPath)
+  if (copy.status === 'not_saved') {
+    clearStaging(staging)
+    return { status: 'copy_not_saved', failure: copy.failure }
+  }
   closeDatabase()
 
   try {
@@ -168,35 +189,87 @@ async function restore(
     clearStaging(staging)
     // Not migrated or re-opened when it is no longer a database: opening a
     // zero-length file builds a fresh, empty schema over the operator's data.
-    if (!isIntactDatabase(dbPath)) return { status: 'replace_failed', databaseIntact: false }
-    return (await reopen(dbPath)) ?? { status: 'replace_failed', databaseIntact: true }
+    // The copy stays for the startup window to offer.
+    if (!isIntactDatabase(dbPath)) {
+      return { status: 'replace_failed', databaseIntact: false, savedCopy: copy.fileName }
+    }
+    discardBeforeRestoreCopy(dbPath, copy.fileName)
+    return (
+      (await reopen(dbPath)) ?? { status: 'replace_failed', databaseIntact: true, savedCopy: null }
+    )
   }
 
   adoptSnapshots(scratch, dbPath)
   clearStaging(staging)
-  return (await reopen(dbPath)) ?? { status: 'restored' }
+  return (await reopen(dbPath)) ?? { status: 'restored', savedCopy: copy.fileName }
 }
 
-// Once the copy is installed, the snapshot taken before migrating it is a
-// snapshot of the live database: moved into the live folder and pruned there,
-// as `createPreMigrationSnapshot` prunes. Neither failure undoes the restore,
-// which has already happened, so each is logged.
-function adoptSnapshots(scratch: string, dbPath: string): void {
-  const staged = listStoredSnapshots(scratch)
-  if (staged.length === 0) return
-  const dir = snapshotDirFor(dbPath)
+/**
+ * Save a copy of the open database at `dbPath` before a restore replaces it
+ * (#1740). Synchronous: the caller runs it after `emptyWalBeforeReplace()` and
+ * closes the database with nothing awaited in between.
+ *
+ * With no database open there is nothing current to copy: the file there is
+ * what an earlier restore left and could not open, and the before-restore copy
+ * that restore saved is the one worth keeping.
+ */
+export function saveBeforeRestoreCopy(dbPath: string): BeforeRestoreCopy {
+  if (!isDatabaseOpen()) return { status: 'saved', fileName: null }
   try {
-    mkdirSync(dir, { recursive: true })
-    for (const { fileName, path } of staged) renameSync(path, join(dir, fileName))
+    const schemaVersion = getDb().pragma('user_version', { simple: true }) as number
+    return { status: 'saved', fileName: createBeforeRestoreCopy(dbPath, schemaVersion).fileName }
   } catch (err) {
-    logger.warn('db', 'db.restore_snapshot_move_failed', undefined, err)
-    return
+    const copyErr = err instanceof BeforeRestoreCopyError ? err : null
+    logger.warn('db', 'db.restore_rejected', undefined, copyErr ? copyErr.cause : err)
+    return { status: 'not_saved', failure: copyErr?.failure ?? 'unknown' }
   }
+}
+
+/**
+ * Remove the before-restore copy a restore saved, once that restore has failed
+ * with the database it copied still in place. The slot then keeps the copy an
+ * earlier restore saved, since pruning runs only after a replacement.
+ */
+export function discardBeforeRestoreCopy(dbPath: string, fileName: string | null): void {
+  if (fileName === null) return
+  const copy = resolveSnapshot(dbPath, fileName)
+  if (copy?.kind !== 'before-restore') return
+  try {
+    rmSync(copy.path, { force: true })
+  } catch (err) {
+    logger.warn('db', 'db.snapshot_prune_failed', undefined, err)
+  }
+}
+
+/**
+ * Cut the snapshot folder to its retention once a restore has replaced the
+ * database. Not before: the copy being restored may be the before-restore copy
+ * the new one pushes out. A failure does not undo the restore, so it is logged.
+ */
+export function pruneAfterRestore(dbPath: string): void {
   try {
     pruneSnapshots(dbPath)
   } catch (err) {
     logger.warn('db', 'db.snapshot_prune_failed', undefined, err)
   }
+}
+
+// Once the copy is installed, the snapshot taken before migrating it is a
+// snapshot of the live database: moved into the live folder. Pruning follows
+// whether or not there was one to move. Neither failure undoes the restore,
+// which has already happened, so each is logged.
+function adoptSnapshots(scratch: string, dbPath: string): void {
+  const staged = listStoredSnapshots(scratch)
+  if (staged.length > 0) {
+    const dir = snapshotDirFor(dbPath)
+    try {
+      mkdirSync(dir, { recursive: true })
+      for (const { fileName, path } of staged) renameSync(path, join(dir, fileName))
+    } catch (err) {
+      logger.warn('db', 'db.restore_snapshot_move_failed', undefined, err)
+    }
+  }
+  pruneAfterRestore(dbPath)
 }
 
 // Copies the picked file to the scratch path and makes it installable: checked,

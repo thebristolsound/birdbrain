@@ -6,6 +6,7 @@ import type {
   DbUpdateRowParams,
   DbRowIdentifier,
   DbExportTableParams,
+  DbRestoreResult,
   OrphanReport
 } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
@@ -102,7 +103,7 @@ export function dbAdminMutationOptions(queryClient: QueryClient) {
     // dialog skips it: that resolves with `restored: false` and changed nothing.
     restore: {
       mutationFn: () => birdbrain.db.restore(),
-      onSettled: (result: { restored: boolean } | undefined) => {
+      onSettled: (result: DbRestoreResult | { restored: false } | undefined) => {
         if (result?.restored !== false) invalidateAll()
       },
       meta: { action: 'restore the database' }

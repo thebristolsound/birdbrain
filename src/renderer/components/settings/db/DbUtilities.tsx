@@ -1,10 +1,20 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ConfirmDialog } from '@renderer/components/settings/db/ConfirmDialog'
+import {
+  DatabaseCopiesCard,
+  errorCode,
+  RestoreResult,
+  restoreFailure,
+  RestoreUnreadableDialog,
+  UNREADABLE_CODE,
+  type RestoreNotice
+} from '@renderer/components/settings/db/DatabaseCopies'
 import type { OrphanReport } from '@shared/ipc'
 import { Button } from '@renderer/components/ui'
 import { dbSnapshotsQueryOptions, useDbAdminMutations } from '@renderer/lib/api/db'
-import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
+import { birdbrain } from '@renderer/lib/birdbrain'
+import { copyDate } from '@renderer/lib/databaseCopies'
 
 const EXPORT_TABLES = [
   'cases',
@@ -29,6 +39,15 @@ interface UtilityResult {
   type: 'success' | 'error'
 }
 
+// The card that started a restore shows its result.
+type RestoreCard = 'restore' | 'snapshots'
+
+// Restore from File confirms before the file picker opens.
+const CONFIRM_LABELS: Record<string, string> = {
+  restore: 'Choose file...',
+  'restore-snapshot': 'Restore'
+}
+
 export function DbUtilities() {
   const {
     vacuum,
@@ -44,6 +63,12 @@ export function DbUtilities() {
   const { data: snapshots = [] } = useQuery(dbSnapshotsQueryOptions)
   const [loading, setLoading] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, UtilityResult>>({})
+  // One at a time: a later restore can prune the copy an earlier result would undo to.
+  const [restoreNotice, setRestoreNotice] = useState<{
+    card: RestoreCard
+    notice: RestoreNotice
+  } | null>(null)
+  const [unreadable, setUnreadable] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<{
     open: boolean
     key: string
@@ -187,48 +212,74 @@ export function DbUtilities() {
     }
   }
 
+  function restoreFailed(card: RestoreCard, err: unknown) {
+    // The app has no database open after this one, so it is a dialog only Quit closes.
+    if (errorCode(err) === UNREADABLE_CODE) {
+      setUnreadable(err instanceof Error ? err.message : '')
+      return
+    }
+    setRestoreNotice({ card, notice: restoreFailure(err) })
+  }
+
   async function handleRestore() {
     setLoading('restore')
+    setRestoreNotice(null)
     try {
       const result = await restore.mutateAsync()
       if (result.restored) {
-        setResult('restore', {
-          message: 'Database restored. Please restart the app for full effect.',
-          type: 'success'
+        setRestoreNotice({
+          card: 'restore',
+          notice: {
+            status: 'restored',
+            title: 'Restored the database from the file',
+            savedCopy: result.savedCopy
+          }
         })
       } else {
         setResult('restore', { message: 'Restore cancelled.', type: 'success' })
       }
     } catch (err) {
-      setResult('restore', {
-        message: err instanceof Error ? err.message : 'Restore failed',
-        type: 'error'
-      })
+      restoreFailed('restore', err)
     } finally {
       setLoading(null)
     }
   }
 
-  async function handleRestoreSnapshot(fileName: string) {
-    // Keyed by file so only the row being restored says so. The result still
-    // belongs to the card, which is why setResult keeps the plain key.
-    setLoading(`snapshots:${fileName}`)
+  // A row's Restore and a result's Undo restore both come here. `loadingKey` names the control
+  // that started it, so only that one says it is restoring.
+  async function handleRestoreCopy(fileName: string, card: RestoreCard, loadingKey: string) {
+    setLoading(loadingKey)
+    setRestoreNotice(null)
+    const createdAt = snapshots.find((snapshot) => snapshot.fileName === fileName)?.createdAt
     try {
-      await restoreSnapshot.mutateAsync(fileName)
-      setResult('snapshots', {
-        message:
-          `Restored ${fileName}. The database was re-opened and brought back up to the ` +
-          'current schema. Please restart the app for full effect.',
-        type: 'success'
+      const { savedCopy } = await restoreSnapshot.mutateAsync(fileName)
+      setRestoreNotice({
+        card,
+        notice: {
+          status: 'restored',
+          title: createdAt
+            ? `Restored the copy from ${copyDate(createdAt, 'date')}`
+            : 'Restored the copy',
+          savedCopy
+        }
       })
     } catch (err) {
-      setResult('snapshots', {
-        message: err instanceof Error ? err.message : 'Snapshot restore failed',
-        type: 'error'
-      })
+      restoreFailed(card, err)
     } finally {
       setLoading(null)
     }
+  }
+
+  function restoreResultFor(card: RestoreCard): ReactNode {
+    if (restoreNotice?.card !== card) return null
+    return (
+      <RestoreResult
+        notice={restoreNotice.notice}
+        undoing={loading === `undo:${card}`}
+        disabled={loading !== null}
+        onUndo={(fileName) => void handleRestoreCopy(fileName, card, `undo:${card}`)}
+      />
+    )
   }
 
   async function handleExport() {
@@ -260,11 +311,14 @@ export function DbUtilities() {
     id,
     title,
     description,
+    notice,
     children
   }: {
     id: string
     title: string
     description: string
+    // Shown in place of the plain result line.
+    notice?: ReactNode
     children: React.ReactNode
   }) {
     const result = results[id]
@@ -273,7 +327,8 @@ export function DbUtilities() {
         <div className="mb-1 text-sm font-semibold text-text-primary">{title}</div>
         <p className="mb-3 text-xs text-text-muted">{description}</p>
         <div className="flex items-center gap-3">{children}</div>
-        {result && (
+        {notice && <div className="mt-3">{notice}</div>}
+        {!notice && result && (
           <div
             className={`mt-2 text-xs ${
               result.type === 'success' ? 'text-success-fg' : 'text-danger-fg'
@@ -369,15 +424,18 @@ export function DbUtilities() {
         id="restore"
         title="Restore Database"
         description="Replace the current database with a backup file. Requires app restart."
+        notice={restoreResultFor('restore')}
       >
         <button
           onClick={() =>
             setConfirm({
               open: true,
               key: 'restore',
-              title: 'Restore Database',
+              title: 'Restore the database from a file?',
               message:
-                'This will replace your current database with the selected backup file. All current data will be lost. The app will need to be restarted.',
+                'Birdbrain saves a copy of the current database first, so you can undo this. ' +
+                'Anything not in the file will not be in the app. Capture files on disk are not ' +
+                'changed.',
               action: handleRestore
             })
           }
@@ -388,62 +446,26 @@ export function DbUtilities() {
         </button>
       </UtilCard>
 
-      <UtilCard
-        id="snapshots"
-        title="Pre-Migration Snapshots"
-        description="Copies taken automatically before Birdbrain upgrades the database schema. Restoring one brings back the records that copy holds — the schema itself is then upgraded again, so this recovers contents, not the old schema."
+      <DatabaseCopiesCard
+        snapshots={snapshots}
+        now={Date.now()}
+        restoring={loading?.startsWith('copy:') ? loading.slice('copy:'.length) : null}
+        disabled={loading !== null}
+        onRestore={({ fileName, createdAt }) =>
+          setConfirm({
+            open: true,
+            key: 'restore-snapshot',
+            title: `Restore the copy from ${copyDate(createdAt, 'date')}?`,
+            message:
+              'Birdbrain saves a copy of the current database first, so you can undo this. ' +
+              `Anything added after ${copyDate(createdAt, 'time')} will not be in the app. ` +
+              'Capture files on disk are not changed.',
+            action: () => handleRestoreCopy(fileName, 'snapshots', `copy:${fileName}`)
+          })
+        }
       >
-        <div className="w-full space-y-2">
-          {snapshots.length === 0 && (
-            <p className="text-xs text-text-muted">
-              No snapshots yet — one is written the next time an upgrade changes the schema.
-            </p>
-          )}
-          {snapshots.map((snapshot) => (
-            <div
-              key={snapshot.fileName}
-              className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2"
-            >
-              <div className="min-w-0">
-                <div className="truncate text-xs text-text-primary">
-                  Schema v{snapshot.fromVersion} → v{snapshot.toVersion}
-                </div>
-                <div className="truncate text-xs text-text-muted">
-                  {formatRelativeTime(snapshot.createdAt)} · {formatBytes(snapshot.sizeBytes)} ·{' '}
-                  {snapshot.fileName}
-                </div>
-              </div>
-              <button
-                onClick={() =>
-                  setConfirm({
-                    open: true,
-                    key: 'restore-snapshot',
-                    title: 'Restore Snapshot',
-                    message:
-                      `This will replace your current database with the copy taken before the ` +
-                      `upgrade to schema v${snapshot.toVersion}. It cannot be undone: the current ` +
-                      `database is overwritten, and Birdbrain does not keep a copy of it. If you ` +
-                      `might want it back, cancel and use Backup Database above first. ` +
-                      `Everything recorded since the snapshot disappears from the app; capture ` +
-                      `files stay on disk, no longer referenced by anything. Birdbrain re-applies ` +
-                      `the schema upgrade to the restored copy as it re-opens it, so you end up ` +
-                      `on the current schema holding the older records — not back on schema ` +
-                      `v${snapshot.fromVersion}. If the restore fails, treat the result as ` +
-                      `unknown: a restore error does not prove the previous database is still ` +
-                      `intact, and case data can be left inconsistent — check the case before ` +
-                      `carrying on, or restore a backup.`,
-                    action: () => handleRestoreSnapshot(snapshot.fileName)
-                  })
-                }
-                disabled={loading !== null}
-                className="shrink-0 rounded-lg border border-danger-line px-3 py-1.5 text-xs text-danger-fg hover:bg-danger-surface disabled:opacity-50"
-              >
-                {loading === `snapshots:${snapshot.fileName}` ? 'Restoring...' : 'Restore'}
-              </button>
-            </div>
-          ))}
-        </div>
-      </UtilCard>
+        {restoreResultFor('snapshots')}
+      </DatabaseCopiesCard>
 
       <UtilCard
         id="export"
@@ -480,13 +502,16 @@ export function DbUtilities() {
         open={confirm.open}
         title={confirm.title}
         message={confirm.message}
-        confirmLabel={confirm.key.startsWith('restore') ? 'Restore' : 'Delete'}
+        confirmLabel={CONFIRM_LABELS[confirm.key] ?? 'Delete'}
+        confirmVariant={confirm.key.startsWith('restore') ? 'default' : 'destructive'}
         onConfirm={async () => {
           setConfirm((c) => ({ ...c, open: false }))
           await confirm.action()
         }}
         onCancel={() => setConfirm((c) => ({ ...c, open: false }))}
       />
+
+      <RestoreUnreadableDialog message={unreadable} onQuit={() => void birdbrain.db.quit()} />
     </div>
   )
 }

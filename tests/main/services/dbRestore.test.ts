@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   openSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -26,13 +27,20 @@ import Database from 'better-sqlite3'
 const fsHooks = vi.hoisted(() => ({
   renameFault: null as null | ((to: string) => Error | null),
   renameCalls: 0,
-  statFault: null as null | ((path: string) => Error | null)
+  statFault: null as null | ((path: string) => Error | null),
+  copyFault: null as null | ((to: string) => Error | null)
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   return {
     ...actual,
+    // The copy of the live database a restore saves first (#1740), which a full disk stops.
+    copyFileSync: (from: string, to: string, mode?: number) => {
+      const fault = fsHooks.copyFault?.(to)
+      if (fault) throw fault
+      return actual.copyFileSync(from, to, mode)
+    },
     renameSync: (from: string, to: string) => {
       fsHooks.renameCalls++
       const fault = fsHooks.renameFault?.(to)
@@ -76,8 +84,14 @@ vi.mock('@main/services/db/core', async (importOriginal) => {
 
 import { closeDatabase, getDb, initDatabase, LATEST_SCHEMA_VERSION } from '@main/services/db/core'
 import { createCase, getCase } from '@main/services/db/caseRepo'
-import { listStoredSnapshots, snapshotDirFor } from '@main/services/db/dbSnapshots'
+import {
+  listSnapshots,
+  listStoredSnapshots,
+  SNAPSHOT_RETENTION,
+  snapshotDirFor
+} from '@main/services/db/dbSnapshots'
 import { restoreDatabase, scratchPathFor } from '@main/services/db/dbRestore'
+import { startupDatabaseState } from '@main/services/db/dbStartupRecovery'
 import { logger } from '@main/services/logger'
 
 let dir: string
@@ -128,6 +142,33 @@ function snapshotNames(): string[] {
   return listStoredSnapshots(dbPath).map(({ fileName }) => fileName)
 }
 
+function updateCopies(): string[] {
+  return listStoredSnapshots(dbPath)
+    .filter(({ kind }) => kind === 'pre-migration')
+    .map(({ fileName }) => fileName)
+}
+
+function restoreCopies(): string[] {
+  return listStoredSnapshots(dbPath)
+    .filter(({ kind }) => kind === 'before-restore')
+    .map(({ fileName }) => fileName)
+}
+
+// The cases a stored copy holds, read from the file itself.
+function caseNamesIn(fileName: string): string[] {
+  const conn = new Database(join(snapshotDirFor(dbPath), fileName), {
+    readonly: true,
+    fileMustExist: true
+  })
+  try {
+    return (conn.prepare('SELECT name FROM cases').all() as Array<{ name: string }>).map(
+      ({ name }) => name
+    )
+  } finally {
+    conn.close()
+  }
+}
+
 async function olderBackup(): Promise<string> {
   const older = await backupTo('older.db')
   setUserVersion(older, LATEST_SCHEMA_VERSION - 1)
@@ -144,6 +185,7 @@ afterEach(() => {
   fsHooks.renameFault = null
   fsHooks.renameCalls = 0
   fsHooks.statFault = null
+  fsHooks.copyFault = null
   coreHooks.failInit = false
   coreHooks.afterMigrate = null
   vi.restoreAllMocks()
@@ -159,12 +201,56 @@ describe('restoreDatabase from a file', () => {
 
     const outcome = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'restored' })
+    expect(outcome).toMatchObject({ status: 'restored' })
     expect(getCase(before.id)).toMatchObject({ name: 'Before the backup' })
     expect(getCase(after.id)).toBeUndefined()
     expect(dottedSiblings()).toEqual([])
     // The chosen file itself is left where it was.
     expect(existsSync(backup)).toBe(true)
+  })
+
+  // #1740: the database a restore replaces is saved first, as a listed copy that holds what the
+  // restore took out of the app.
+  it('saves a copy of the database it replaces into the snapshot folder', async () => {
+    const backup = await backupTo('backup.db')
+    createCase({ name: 'Only in the replaced database' })
+
+    const outcome = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
+
+    const [copy] = listSnapshots(dbPath)
+    expect(outcome).toEqual({ status: 'restored', savedCopy: copy.fileName })
+    expect(copy).toMatchObject({
+      kind: 'before-restore',
+      fromVersion: LATEST_SCHEMA_VERSION,
+      toVersion: null
+    })
+    expect(copy.fileName).toMatch(
+      new RegExp(`^before-restore-v${LATEST_SCHEMA_VERSION}-\\d{4}-\\d{2}-\\d{2}T[\\d-]+Z\\.db$`)
+    )
+    // Nothing but the copy: its staging name is gone, and so are the read-back's sidecars.
+    expect(readdirSync(snapshotDirFor(dbPath))).toEqual([copy.fileName])
+    expect(caseNamesIn(copy.fileName)).toContain('Only in the replaced database')
+  })
+
+  it('refuses, changing nothing, when the copy of the live database cannot be saved', async () => {
+    const warn = vi.spyOn(logger, 'warn')
+    const backup = await backupTo('backup.db')
+    const kept = createCase({ name: 'Kept' })
+    getDb().pragma('wal_checkpoint(TRUNCATE)')
+    const bytesBefore = readFileSync(dbPath)
+    fsHooks.copyFault = (to) =>
+      to.startsWith(join(snapshotDirFor(dbPath), 'before-restore-')) ? errno('ENOSPC') : null
+
+    const outcome = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
+
+    expect(outcome).toEqual({ status: 'copy_not_saved', failure: 'disk-full' })
+    expect(readFileSync(dbPath).equals(bytesBefore)).toBe(true)
+    expect(getCase(kept.id)).toMatchObject({ name: 'Kept' })
+    expect(readdirSync(snapshotDirFor(dbPath))).toEqual([])
+    expect(dottedSiblings()).toEqual([])
+    expect(
+      warn.mock.calls.map(([, code, , err]) => [code, (err as { code?: string }).code])
+    ).toEqual([['db.restore_rejected', 'ENOSPC']])
   })
 
   // Review of #2141, finding 3: a caller reads the live database's last state here, not before
@@ -179,7 +265,7 @@ describe('restoreDatabase from a file', () => {
     )
     during = createCase({ name: 'Written during the copy' }).id
 
-    expect(await pending).toEqual({ status: 'restored' })
+    expect(await pending).toMatchObject({ status: 'restored' })
     expect(seen).toEqual(['Written during the copy'])
     expect(getCase(during)).toBeUndefined()
   })
@@ -202,8 +288,10 @@ describe('restoreDatabase from a file', () => {
 
     expect(dottedSiblings()).toEqual([])
     expect(getCase(kept.id)).toMatchObject({ name: 'Kept' })
+    // The hook runs before the copy is saved, so there is none to leave behind.
+    expect(snapshotNames()).toEqual([])
     // The in-progress flag is cleared, so a restore can follow.
-    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toEqual({
+    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toMatchObject({
       status: 'restored'
     })
   })
@@ -244,7 +332,7 @@ describe('restoreDatabase from a file', () => {
 
     const outcome = await restoreDatabase({ kind: 'file', path: copy }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'restored' })
+    expect(outcome).toMatchObject({ status: 'restored' })
     expect(getCase(walOnly)).toMatchObject({ name: 'Only in the WAL' })
     // The read of the copy created its -shm and removed it again; the -wal
     // was there before and is left alone.
@@ -259,10 +347,10 @@ describe('restoreDatabase from a file', () => {
 
     const outcome = await restoreDatabase({ kind: 'file', path: older }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'restored' })
+    expect(outcome).toMatchObject({ status: 'restored' })
     expect(getDb().pragma('user_version', { simple: true })).toBe(LATEST_SCHEMA_VERSION)
     expect(getCase(kept.id)).toMatchObject({ name: 'In the older backup' })
-    expect(listStoredSnapshots(dbPath)).toEqual([
+    expect(listStoredSnapshots(dbPath).filter(({ kind }) => kind === 'pre-migration')).toEqual([
       expect.objectContaining({
         fromVersion: LATEST_SCHEMA_VERSION - 1,
         toVersion: LATEST_SCHEMA_VERSION
@@ -301,23 +389,43 @@ describe('restoreDatabase from a file', () => {
 
     const outcome = await restoreDatabase({ kind: 'file', path: older }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'restored' })
-    const [newest, ...rest] = listStoredSnapshots(dbPath)
+    expect(outcome).toMatchObject({ status: 'restored' })
+    const [newest, ...rest] = listStoredSnapshots(dbPath).filter(
+      ({ kind }) => kind === 'pre-migration'
+    )
     expect(newest).toMatchObject({ fromVersion: LATEST_SCHEMA_VERSION - 1 })
     expect(rest.map(({ fileName }) => fileName)).toEqual(SEEDED_SNAPSHOTS.slice(0, 2))
     expect(dottedSiblings()).toEqual([])
   })
 
+  // #1740: the before-restore copy has a slot of its own. Restores in a row keep the newest
+  // one, and neither kind of copy pushes out the other.
+  it('keeps one before-restore copy beside a full set of update copies', async () => {
+    seedSnapshots()
+    const backup = await backupTo('backup.db')
+
+    const first = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
+    const second = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
+
+    expect(first.status).toBe('restored')
+    expect(second).toEqual({ status: 'restored', savedCopy: restoreCopies()[0] })
+    expect(restoreCopies()).toHaveLength(1)
+    expect(updateCopies()).toEqual(SEEDED_SNAPSHOTS)
+    expect(SEEDED_SNAPSHOTS).toHaveLength(SNAPSHOT_RETENTION)
+  })
+
   it('keeps the restore when its snapshot cannot be moved into the live list', async () => {
     const warn = vi.spyOn(logger, 'warn')
     const older = await olderBackup()
-    fsHooks.renameFault = (to) => (to.startsWith(snapshotDirFor(dbPath)) ? errno('EIO') : null)
+    // Only the move of the restored file's own snapshot; the copy saved first lands.
+    fsHooks.renameFault = (to) =>
+      to.startsWith(join(snapshotDirFor(dbPath), 'pre-migration-')) ? errno('EIO') : null
 
     const outcome = await restoreDatabase({ kind: 'file', path: older }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'restored' })
+    expect(outcome).toMatchObject({ status: 'restored' })
     expectOpen()
-    expect(snapshotNames()).toEqual([])
+    expect(updateCopies()).toEqual([])
     expect(warn.mock.calls.map(([, code]) => code)).toEqual(['db.restore_snapshot_move_failed'])
     expect(dottedSiblings()).toEqual([])
   })
@@ -332,7 +440,7 @@ describe('restoreDatabase from a file', () => {
 
     const outcome = await restoreDatabase({ kind: 'file', path: await olderBackup() }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'restored' })
+    expect(outcome).toMatchObject({ status: 'restored' })
     expectOpen()
     expect(warn.mock.calls.map(([, code]) => code)).toEqual(['db.snapshot_prune_failed'])
   })
@@ -450,8 +558,8 @@ describe('restoreDatabase from a file', () => {
     const second = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
 
     expect(second).toEqual({ status: 'rejected', reason: 'in_progress' })
-    expect(await first).toEqual({ status: 'restored' })
-    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toEqual({
+    expect(await first).toMatchObject({ status: 'restored' })
+    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toMatchObject({
       status: 'restored'
     })
   })
@@ -561,8 +669,9 @@ describe('restoreDatabase from a file', () => {
 
     const outcome = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'restored' })
-    expect(fsHooks.renameCalls).toBe(3)
+    expect(outcome).toMatchObject({ status: 'restored' })
+    // The saved copy's rename, two refusals, and the attempt that went through.
+    expect(fsHooks.renameCalls).toBe(4)
     expect(getCase(after.id)).toBeUndefined()
   })
 
@@ -577,15 +686,34 @@ describe('restoreDatabase from a file', () => {
     const during = createCase({ name: 'Written during the copy' })
     const outcome = await pending
 
-    expect(outcome).toEqual({ status: 'replace_failed', databaseIntact: true })
-    expect(fsHooks.renameCalls).toBe(5)
+    expect(outcome).toEqual({ status: 'replace_failed', databaseIntact: true, savedCopy: null })
+    // Five attempts at the database, and the one that put the saved copy in place.
+    expect(fsHooks.renameCalls).toBe(6)
     expect(getCase(kept.id)).toMatchObject({ name: 'Kept' })
     expect(getCase(during.id)).toMatchObject({ name: 'Written during the copy' })
     expect(dottedSiblings()).toEqual([])
+    // The copy saved for this attempt holds what is still open, so it is not kept.
+    expect(snapshotNames()).toEqual([])
+  })
+
+  it('keeps the copy an earlier restore saved when a later one fails with the database intact', async () => {
+    const backup = await backupTo('backup.db')
+    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toMatchObject({
+      status: 'restored'
+    })
+    const earlier = restoreCopies()
+    fsHooks.renameFault = (to) => (to === dbPath ? errno('EPERM') : null)
+
+    const second = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
+
+    expect(second).toMatchObject({ status: 'replace_failed', databaseIntact: true })
+    expect(earlier).toHaveLength(1)
+    expect(restoreCopies()).toEqual(earlier)
   })
 
   it('leaves a damaged database unopened, and a restore can follow without a restart', async () => {
     const backup = await backupTo('backup.db')
+    createCase({ name: 'Only in the replaced database' })
     // A rename that fails having left the target unreadable. Not retried: the
     // code is not one antivirus raises.
     fsHooks.renameFault = (to) => {
@@ -596,19 +724,29 @@ describe('restoreDatabase from a file', () => {
 
     const outcome = await restoreDatabase({ kind: 'file', path: backup }, { dbPath })
 
-    expect(outcome).toEqual({ status: 'replace_failed', databaseIntact: false })
-    expect(fsHooks.renameCalls).toBe(1)
+    const [saved] = restoreCopies()
+    expect(outcome).toEqual({ status: 'replace_failed', databaseIntact: false, savedCopy: saved })
+    // The rename of the saved copy, then the one at the database.
+    expect(fsHooks.renameCalls).toBe(2)
     // Not migrated forward into a fresh, empty schema.
     expect(statSync(dbPath).size).toBe(0)
     expect(() => getDb()).toThrow('Database not initialized')
     expect(dottedSiblings()).toEqual([])
+    // What the next start finds: a file the recovery window opens for, and the saved copy in
+    // the list it offers.
+    expect(startupDatabaseState(dbPath)).toBe('unreadable')
+    expect(listSnapshots(dbPath).map(({ fileName }) => fileName)).toEqual([saved])
+    expect(caseNamesIn(saved)).toContain('Only in the replaced database')
 
-    // What the failure message tells the operator to do instead of restarting.
+    // A restore can still follow in this session. With no database open there is nothing to
+    // copy, and the copy the failed restore saved keeps the slot.
     fsHooks.renameFault = null
     expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toEqual({
-      status: 'restored'
+      status: 'restored',
+      savedCopy: null
     })
     expectOpen()
+    expect(restoreCopies()).toEqual([saved])
   })
 
   it('reports a failed re-open after the copy was installed', async () => {

@@ -34,8 +34,9 @@ import { fakeFork } from '../../../helpers/inProcessExtraction'
 
 // Selector parity (#2423; launched-browser design, "Validation"): for each fixture page, the
 // Selectors the live check lists for the tab are the ones `selectorMatchesText` finds in the
-// Extracted Text of a clicked `launched` Capture of that page, and the check writes no Persisted
-// Match before that Capture's ingest does. The pinned Chrome for Testing build runs under
+// Extracted Text of a clicked `launched` Capture of that page, whether the tab was in front or
+// hidden when the check read it, and the check writes no Persisted Match before that Capture's
+// ingest does. The pinned Chrome for Testing build runs under
 // xvfb-run; the extraction process is the real client on a fork that answers through the
 // process's handler in this process, since Electron run as Node cannot fork a utility process.
 
@@ -60,14 +61,16 @@ const PAGES: Record<string, string> = {
   '/harbor': html('Harbor log', '<p>HARBOR master: ferries at pier 4, ticket ACME-12345.</p>')
 }
 
+type Found<T> = T | null | undefined | false
+
 async function waitFor<T>(
-  read: () => T | null | undefined | false,
+  read: () => Found<T> | Promise<Found<T>>,
   what: string,
   timeoutMs = 20_000
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
-    const value = read()
+    const value = await read()
     if (value) return value
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -88,6 +91,8 @@ describe.skipIf(skipReason !== null)(
     let enabled: Selector[]
     const ingested = new Set<string>()
     const warnings: string[] = []
+    // Each recorded page's session, by target id, for driving a tab the suite did not launch with.
+    const sessions = new Map<string, Parameters<LaunchedCaptures['onRecordedSession']>[0]>()
 
     const tabId = (): string => browser.firstTab.targetId
     const row = (): LaunchedBrowserTab =>
@@ -128,6 +133,61 @@ describe.skipIf(skipReason !== null)(
         `the live check of ${path}`
       )
       return listed.map(({ id }) => id).sort()
+    }
+
+    async function visibility(): Promise<unknown> {
+      const { result } = await browser.firstTab.session.send('Runtime.evaluate', {
+        expression: 'document.visibilityState',
+        returnByValue: true
+      })
+      return result.value
+    }
+
+    // The engine's command list has no Target.createTarget, so a `noopener` tab opened from the
+    // first tab is the one put in front of it. It stays on about:blank with one history entry, so
+    // its own script can close it, which puts the first tab in front again.
+    async function openTabInFront(): Promise<() => Promise<void>> {
+      const known = new Set(sessions.keys())
+      await browser.firstTab.session.send('Runtime.evaluate', {
+        expression: "window.open('about:blank', '_blank', 'noopener')",
+        userGesture: true
+      } as never)
+      const front = await waitFor(
+        () => [...sessions.keys()].find((id) => !known.has(id)),
+        'the second tab to attach'
+      )
+      await waitFor(async () => (await visibility()) === 'hidden', 'the first tab to be hidden')
+      return async () => {
+        await sessions.get(front)?.send('Runtime.evaluate', { expression: 'window.close()' })
+        await waitFor(async () => (await visibility()) === 'visible', 'the first tab in front')
+      }
+    }
+
+    // A clicked Capture of the page in the tab in front: the check listed the Selectors
+    // `selectorMatchesText` finds in its Extracted Text, and its ingest stores exactly those.
+    async function expectParity(path: string, names: string[], live: string[]): Promise<void> {
+      const progress = await captures.capture(tabId(), { scrollToLoad: false })
+      expect(progress).toMatchObject({ state: 'captured' })
+      const { captureId } = progress as { captureId: string }
+      const text = storedText(captureId)
+      const expected = enabled
+        .filter((selector) => selectorMatchesText(selector, text))
+        .map(({ id }) => id)
+        .sort()
+      expect(live).toEqual(expected)
+      // The fixture's own answer, so a parity that held on an empty list proves nothing.
+      expect(
+        enabled
+          .filter(({ id }) => expected.includes(id))
+          .map(({ label, pattern }) => label || pattern)
+          .sort()
+      ).toEqual([...names].sort())
+
+      await waitFor(() => ingested.has(captureId), `the ingest of ${path}`)
+      expect(rowsOf(captureId)).toEqual(
+        expected.map((selector_id) => ({ selector_id, match_origin: 'capture-time' }))
+      )
+      expect(warnings.filter((w) => w.startsWith('launchedBrowser.selector_check'))).toEqual([])
     }
 
     beforeAll(async () => {
@@ -215,7 +275,12 @@ describe.skipIf(skipReason !== null)(
           },
           egress: { kind: 'direct' },
           sessionDataPath: join(root, 'sessionData'),
-          hooks: { onRecordedSession: captures.onRecordedSession }
+          hooks: {
+            onRecordedSession: (session, target, recorded) => {
+              sessions.set(target.targetId, session)
+              captures.onRecordedSession(session, target, recorded)
+            }
+          }
         },
         { spawn: suiteSpawn, buildArgs: buildSuiteLaunchArgs }
       )
@@ -230,40 +295,36 @@ describe.skipIf(skipReason !== null)(
       rmSync(root, { recursive: true, force: true })
     }, 30_000)
 
-    it.each([
+    const FIXTURES: Array<[string, string[]]> = [
       ['/acme', ['Acme brand', 'ACME-\\d{4}', 'Ferry']],
       ['/weather', []],
       ['/hidden', []],
       ['/harbor', ['ACME-\\d{4}', 'harbor']]
-    ])(
+    ]
+
+    it.each(FIXTURES)(
       'lists for %s what ingest matches in its Extracted Text, and stores nothing before it',
       async (path, names) => {
         const before = persisted()
         const live = await open(path)
         expect(persisted()).toBe(before)
+        await expectParity(path, names, live)
+      },
+      60_000
+    )
 
-        const progress = await captures.capture(tabId(), { scrollToLoad: false })
-        expect(progress).toMatchObject({ state: 'captured' })
-        const { captureId } = progress as { captureId: string }
-        const text = storedText(captureId)
-        const expected = enabled
-          .filter((selector) => selectorMatchesText(selector, text))
-          .map(({ id }) => id)
-          .sort()
-        expect(live).toEqual(expected)
-        // The fixture's own answer, so a parity that held on an empty list proves nothing.
-        expect(
-          enabled
-            .filter(({ id }) => expected.includes(id))
-            .map(({ label, pattern }) => label || pattern)
-            .sort()
-        ).toEqual([...names].sort())
-
-        await waitFor(() => ingested.has(captureId), `the ingest of ${path}`)
-        expect(rowsOf(captureId)).toEqual(
-          expected.map((selector_id) => ({ selector_id, match_origin: 'capture-time' }))
-        )
-        expect(warnings.filter((w) => w.startsWith('launchedBrowser.selector_check'))).toEqual([])
+    // The check reads a tab behind another too, which a clicked Capture refuses, so the list read
+    // while the tab is hidden is set against a Capture of the same page once it is in front.
+    it.each(FIXTURES)(
+      'lists for %s in a hidden tab what a Capture of it in front stores',
+      async (path, names) => {
+        const before = persisted()
+        const bringBack = await openTabInFront()
+        const live = await open(path)
+        expect(await visibility()).toBe('hidden')
+        expect(persisted()).toBe(before)
+        await bringBack()
+        await expectParity(path, names, live)
       },
       60_000
     )

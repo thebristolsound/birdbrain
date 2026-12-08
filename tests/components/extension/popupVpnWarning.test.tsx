@@ -1,0 +1,333 @@
+// @vitest-environment jsdom
+// The VPN warning before Capture now (#2060, ADR-0032): outside a Capture Session the popup asks
+// the app whether the warning is due before it sends anything, and shows it in place of the
+// action row. The app's side of the check is pinned in captureServer.test.ts.
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import type { CaptureServerCase, CaptureServerStatus } from '@shared/schemas'
+import type { VpnWarningCheck } from '@shared/ipc'
+import type { ManualCaptureResponse, PopupPageStatus } from '@extension/messages'
+
+vi.mock('@extension/utils/api', () => ({
+  getStatus: vi.fn(),
+  getCases: vi.fn(),
+  activateCase: vi.fn(),
+  stopSession: vi.fn(),
+  checkVpnWarning: vi.fn(),
+  answerVpnWarning: vi.fn()
+}))
+
+import {
+  getStatus,
+  getCases,
+  activateCase,
+  stopSession,
+  checkVpnWarning,
+  answerVpnWarning
+} from '@extension/utils/api'
+import { Popup } from '@extension/popup/PopupApp'
+
+const CASES: CaptureServerCase[] = [
+  { id: 'case-a', name: 'Operation Nightjar', captureCount: 12, type: 'crypto' },
+  { id: 'case-b', name: 'Kestrel', captureCount: 3, type: 'malware' }
+]
+const PAGE_URL = 'https://ferrylog.example/crew'
+const TAB_ID = 7
+const OPEN_WARNING_KEY = 'birdbrainOpenVpnWarning'
+
+const WARNING_TEXT =
+  'Sites may see this computer’s own connection. A VPN on your router or network does not show here.'
+const NO_MUTE_TEXT = 'This network cannot be identified, so it cannot be muted.'
+
+const DUE: VpnWarningCheck = { caseId: 'case-a', warn: true, canMute: true, network: 'net-1' }
+const QUIET: VpnWarningCheck = { caseId: 'case-a', warn: false, canMute: false }
+
+function status(overrides: Partial<CaptureServerStatus> = {}): CaptureServerStatus {
+  return {
+    running: true,
+    activeCase: { id: 'case-a', name: 'Operation Nightjar' },
+    sessionActive: false,
+    captureCount: 12,
+    autoCaptureMode: 'notify',
+    cases: [],
+    ignoredUrlPatterns: [],
+    captureScreenshots: true,
+    dedupeWindowSeconds: 60,
+    theme: 'dark',
+    ...overrides
+  }
+}
+
+const PAGE_STATUS: PopupPageStatus = {
+  url: PAGE_URL,
+  blocked: null,
+  capturing: false,
+  lastCapture: null,
+  selectorSummary: null,
+  activeSelectorCount: 0,
+  rulesLoaded: true
+}
+
+const STARTED: ManualCaptureResponse = { started: true, blocked: null, notReady: false }
+
+// What the popup asked the background and the app, in order, so a test can say which came first.
+const calls: string[] = []
+const sentMessages: Array<Record<string, unknown>> = []
+let sessionStore: Record<string, unknown> = {}
+
+function stubChrome(): void {
+  vi.stubGlobal('chrome', {
+    runtime: {
+      lastError: undefined,
+      getManifest: () => ({ version: '1.2.3' }),
+      openOptionsPage: vi.fn(),
+      sendMessage: (message: Record<string, unknown>, callback?: (response: unknown) => void) => {
+        sentMessages.push(message)
+        calls.push(message.type as string)
+        const replies: Record<string, unknown> = {
+          GET_PAGE_STATUS: PAGE_STATUS,
+          MANUAL_CAPTURE: STARTED
+        }
+        callback?.(replies[message.type as string])
+      }
+    },
+    tabs: {
+      query: (_query: unknown, callback: (tabs: unknown[]) => void) =>
+        callback([{ id: TAB_ID, url: PAGE_URL }]),
+      create: vi.fn()
+    },
+    storage: {
+      session: {
+        get: async (key: string) => (key in sessionStore ? { [key]: sessionStore[key] } : {}),
+        set: async (items: Record<string, unknown>) => {
+          Object.assign(sessionStore, items)
+        },
+        remove: async (key: string) => {
+          delete sessionStore[key]
+        }
+      }
+    }
+  })
+}
+
+const manualCaptures = () => sentMessages.filter((m) => m.type === 'MANUAL_CAPTURE')
+
+async function pressCaptureNow(): Promise<void> {
+  render(<Popup />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
+}
+
+beforeEach(() => {
+  calls.length = 0
+  sentMessages.length = 0
+  sessionStore = {}
+  stubChrome()
+  vi.mocked(getStatus).mockResolvedValue(status())
+  vi.mocked(getCases).mockResolvedValue(CASES)
+  vi.mocked(activateCase).mockImplementation(async (id: string) => ({
+    status: 'ok',
+    case: { id, name: CASES.find((entry) => entry.id === id)!.name }
+  }))
+  vi.mocked(stopSession).mockResolvedValue({ status: 'ok', sessionActive: false })
+  vi.mocked(checkVpnWarning).mockImplementation(async () => {
+    calls.push('check')
+    return DUE
+  })
+  vi.mocked(answerVpnWarning).mockImplementation(async () => {
+    calls.push('answer')
+    return { ok: true }
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+describe('the VPN warning in the popup', () => {
+  it('warns before anything is sent, in place of the action row, with Continue focused', async () => {
+    await pressCaptureNow()
+
+    const warning = await screen.findByRole('alertdialog', { name: 'Birdbrain did not see a VPN' })
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledExactlyOnceWith('case-a')
+    expect(within(warning).getByText(WARNING_TEXT)).toBeTruthy()
+    expect(within(warning).queryByText(NO_MUTE_TEXT)).toBeNull()
+    expect(document.activeElement).toBe(within(warning).getByRole('button', { name: 'Continue' }))
+    expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
+    expect(screen.queryByText(/Right-click the page to capture/)).toBeNull()
+    expect(manualCaptures()).toEqual([])
+    expect(sessionStore[OPEN_WARNING_KEY]).toBe(TAB_ID)
+  })
+
+  // The popup's sentences are the app's dialog's, so the two surfaces cannot drift apart.
+  it('says what the app warning says', async () => {
+    const dialog = readFileSync(
+      join(process.cwd(), 'src/renderer/components/status/VpnWarningDialog.tsx'),
+      'utf-8'
+    )
+    const appText = dialog.replace(/&rsquo;/g, '’').replace(/\s+/g, ' ')
+    expect(appText).toContain(WARNING_TEXT)
+    expect(appText).toContain(NO_MUTE_TEXT)
+  })
+
+  it("sends nothing and records nothing on Don't capture, and says so", async () => {
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: "Don't capture" }))
+
+    expect(await screen.findByText('Not captured. Nothing was sent.')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Capture now' })).toBeTruthy()
+    expect(manualCaptures()).toEqual([])
+    expect(vi.mocked(answerVpnWarning)).not.toHaveBeenCalled()
+    expect(sessionStore[OPEN_WARNING_KEY]).toBeUndefined()
+  })
+
+  it('records Continue with the app, then sends the Capture', async () => {
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+    expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledExactlyOnceWith({
+      caseId: 'case-a',
+      choice: 'continue'
+    })
+    expect(manualCaptures()[0]).toEqual({ type: 'MANUAL_CAPTURE', tabId: TAB_ID, caseId: 'case-a' })
+    expect(calls.filter((c) => c !== 'GET_PAGE_STATUS')).toEqual([
+      'check',
+      'answer',
+      'MANUAL_CAPTURE'
+    ])
+    expect(sessionStore[OPEN_WARNING_KEY]).toBeUndefined()
+  })
+
+  it('mutes the network the warning was raised on, then sends the Capture', async () => {
+    await pressCaptureNow()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Continue, and stop warning on this network' })
+    )
+
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+    expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledExactlyOnceWith({
+      caseId: 'case-a',
+      choice: 'mute-network',
+      network: 'net-1'
+    })
+  })
+
+  it('offers no mute on a network that cannot be identified, and says why', async () => {
+    vi.mocked(checkVpnWarning).mockResolvedValue({ caseId: 'case-a', warn: true, canMute: false })
+    await pressCaptureNow()
+
+    const warning = await screen.findByRole('alertdialog')
+    expect(within(warning).getByText(NO_MUTE_TEXT)).toBeTruthy()
+    expect(
+      within(warning)
+        .getAllByRole('button')
+        .map((b) => b.textContent)
+    ).toEqual(["Don't capture", 'Continue'])
+  })
+
+  it('sends without a warning when none is due', async () => {
+    vi.mocked(checkVpnWarning).mockResolvedValue(QUIET)
+    await pressCaptureNow()
+
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(vi.mocked(answerVpnWarning)).not.toHaveBeenCalled()
+  })
+
+  // The popup read the session when it opened. The app reads it at the press, so a session
+  // stopped in the app since then is warned for, and one started since is not.
+  it('asks the app at the press rather than trusting the session state it opened with', async () => {
+    vi.mocked(getStatus).mockResolvedValue(status({ sessionActive: true }))
+    await pressCaptureNow()
+
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledExactlyOnceWith('case-a')
+    expect(manualCaptures()).toEqual([])
+  })
+
+  it('shows the check in flight on the action row and sends nothing meanwhile', async () => {
+    let answer!: (check: VpnWarningCheck) => void
+    vi.mocked(checkVpnWarning).mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await pressCaptureNow()
+
+    const checking = await screen.findByRole('button', { name: 'Checking' })
+    expect((checking as HTMLButtonElement).disabled).toBe(true)
+    expect(
+      (screen.getByRole('button', { name: 'Stop session' }) as HTMLButtonElement).disabled
+    ).toBe(true)
+    expect(manualCaptures()).toEqual([])
+
+    answer(QUIET)
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+  })
+
+  it('sends nothing when the app does not answer the check', async () => {
+    vi.mocked(checkVpnWarning).mockRejectedValue(new Error('offline'))
+    await pressCaptureNow()
+
+    expect(
+      await screen.findByText(
+        'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
+      )
+    ).toBeTruthy()
+    expect(manualCaptures()).toEqual([])
+  })
+
+  it('sends nothing when the app does not record the answer', async () => {
+    vi.mocked(answerVpnWarning).mockRejectedValue(new Error('offline'))
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+
+    expect(
+      await screen.findByText(
+        'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
+      )
+    ).toBeTruthy()
+    expect(manualCaptures()).toEqual([])
+  })
+
+  it('counts closing the popup as Don’t capture and says so when it opens again', async () => {
+    await pressCaptureNow()
+    await screen.findByRole('alertdialog')
+    cleanup()
+
+    render(<Popup />)
+
+    expect(
+      await screen.findByText(
+        'Not captured. The popup closed before you chose, so nothing was sent.'
+      )
+    ).toBeTruthy()
+    expect(sessionStore[OPEN_WARNING_KEY]).toBeUndefined()
+    expect(manualCaptures()).toEqual([])
+    expect(vi.mocked(answerVpnWarning)).not.toHaveBeenCalled()
+  })
+
+  it('says nothing of a warning closed on another tab', async () => {
+    sessionStore[OPEN_WARNING_KEY] = TAB_ID + 1
+    render(<Popup />)
+
+    await screen.findByRole('button', { name: 'Capture now' })
+    await waitFor(() => expect(sessionStore[OPEN_WARNING_KEY]).toBeUndefined())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('ends the warning with nothing sent when another case is picked', async () => {
+    await pressCaptureNow()
+    await screen.findByRole('alertdialog')
+    fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+
+    await waitFor(() => expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b'))
+    expect(await screen.findByText('Not captured. Nothing was sent.')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(manualCaptures()).toEqual([])
+    expect(vi.mocked(answerVpnWarning)).not.toHaveBeenCalled()
+  })
+})

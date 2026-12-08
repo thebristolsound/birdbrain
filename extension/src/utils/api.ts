@@ -16,6 +16,7 @@ import type {
   UrlLookup,
   UrlLookupResult
 } from '@shared/schemas'
+import type { VpnWarningAnswer, VpnWarningCheck } from '@shared/ipc'
 
 /** Mirrors CAPTURE_SERVER_PORT. Exported so the options page displays the one
  *  address the extension actually talks to rather than a second literal. */
@@ -202,6 +203,18 @@ export async function activateCase(
   id: string
 ): Promise<{ status: string; case: { id: string; name: string } }> {
   return request(`/api/cases/${id}/activate`, { method: 'POST' })
+}
+
+/** Whether the app's VPN warning is due before a Capture from the popup into the case (#2060). */
+export async function checkVpnWarning(caseId: string): Promise<VpnWarningCheck> {
+  return request('/api/vpn-warning/check', { method: 'POST', body: JSON.stringify({ caseId }) })
+}
+
+/** Records the Operator's choice at that warning, as the app's own warning does. */
+export async function answerVpnWarning(
+  answer: Omit<VpnWarningAnswer, 'occasion'>
+): Promise<{ ok: true }> {
+  return request('/api/vpn-warning/answer', { method: 'POST', body: JSON.stringify(answer) })
 }
 
 export async function startSession(): Promise<{ status: string; sessionActive: boolean }> {

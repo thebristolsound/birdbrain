@@ -10,8 +10,10 @@ import type {
   StagingCommitOutcome,
   StagingCommitResult,
   StagingDiscardResult,
-  StagingFile
+  StagingFile,
+  StagingToolReportResult
 } from '@shared/types'
+import { MAX_REPORT_BYTES, type ToolReportRefusal } from '../../packages/tool-report/index'
 import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
 import { withTransaction } from '@main/services/db/core'
 import { insertExhibit } from '@main/services/db/exhibitRepo'
@@ -44,7 +46,38 @@ export interface StagingDeps {
   enqueueTimestamp?: (exhibitId: string) => void
   // The size ceiling, reused from Captures until a ruling sets one (#1148).
   maxSizeBytes?: number
+  // The report-reading path's one source of file bytes, and the handle layer beneath the
+  // real one (#2419). Upload and commit keep their own reads.
+  readBounded?: BoundedRead
+  openReportFile?: (path: string) => Promise<ReportFileHandle>
 }
+
+// The parts of a `fs/promises` FileHandle the bounded read uses.
+export interface ReportFileHandle {
+  stat(): Promise<{ size: number }>
+  read(
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number
+  ): Promise<{ bytesRead: number }>
+  close(): Promise<void>
+}
+
+export type BoundedReadResult =
+  | { status: 'read'; bytes: Buffer }
+  | { status: 'over-limit' }
+  // Nothing at the path when it was opened.
+  | { status: 'missing' }
+
+export type BoundedRead = (path: string, limit: number) => Promise<BoundedReadResult>
+
+// What the pooled read hands back. A file over the limit is already the channel's answer,
+// the package's own refusal, so it carries no bytes for anything to parse.
+export type PooledReportRead =
+  | { status: 'read'; bytes: Buffer }
+  | Extract<StagingToolReportResult, { status: 'refused' }>
+  | { status: 'report'; report: { ok: false; refusal: ToolReportRefusal } }
 
 // Kind is permanent once anchored, so it is chosen at commit from the detected
 // type (X43): `document` for PDF, `image` for raster images, `attachment` for
@@ -122,6 +155,38 @@ async function hashFile(path: string): Promise<string> {
     })
   )
   return hasher.digest('hex')
+}
+
+// "A pooled file gets a preview" in docs/specs/2026-11-28-osint-tool-adapter-design.md: one
+// handle, its size checked before any byte is read, then every read from that handle into
+// one buffer of `limit + 1` bytes. A file that grows or is replaced after the check is read
+// no further than that buffer, and a byte past the limit is the refusal.
+async function readBoundedFile(
+  path: string,
+  limit: number,
+  openFile: (path: string) => Promise<ReportFileHandle>
+): Promise<BoundedReadResult> {
+  let handle: ReportFileHandle
+  try {
+    handle = await openFile(path)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'missing' }
+    throw err
+  }
+  try {
+    if ((await handle.stat()).size > limit) return { status: 'over-limit' }
+    const buffer = Buffer.allocUnsafe(limit + 1)
+    let filled = 0
+    while (filled < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled)
+      if (bytesRead === 0) break
+      filled += bytesRead
+    }
+    if (filled > limit) return { status: 'over-limit' }
+    return { status: 'read', bytes: buffer.subarray(0, filled) }
+  } finally {
+    await handle.close()
+  }
 }
 
 // Copies each file into `{caseId}/staging/` under its own id (the original
@@ -314,6 +379,32 @@ export async function discardStagedFiles(
     if (deleteStagingFile(stagingId)) discarded.push(stagingId)
   }
   return { discarded }
+}
+
+// Reads a pooled file for the Tool report tab (#2419) and writes nothing. The bytes come
+// back only when they still hash to the arrival hash, and they are the buffer that was
+// hashed: a second read could return other bytes than the ones checked.
+export async function readPooledReport(
+  caseId: string,
+  stagingId: string,
+  deps: StagingDeps = {}
+): Promise<PooledReportRead> {
+  const store = deps.store ?? defaultCaptureStore
+  const openFile = deps.openReportFile ?? ((path: string) => open(path, 'r'))
+  const readBounded: BoundedRead =
+    deps.readBounded ?? ((path, limit) => readBoundedFile(path, limit, openFile))
+  const row = getStagingFile(stagingId)
+  if (!row || row.caseId !== caseId) return { status: 'refused', reason: 'not_found' }
+  const read = await readBounded(store.resolveAbsolute(row.path), MAX_REPORT_BYTES)
+  if (read.status === 'missing') return { status: 'refused', reason: 'missing' }
+  if (read.status === 'over-limit') {
+    const message = `The file is over the ${MAX_REPORT_BYTES} bytes a tool report may be.`
+    return { status: 'report', report: { ok: false, refusal: { kind: 'size-limit', message } } }
+  }
+  if (createHash('sha256').update(read.bytes).digest('hex') !== row.contentHash) {
+    return { status: 'refused', reason: 'changed' }
+  }
+  return { status: 'read', bytes: read.bytes }
 }
 
 export { listStagingFiles }

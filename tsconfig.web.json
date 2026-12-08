@@ -10,6 +10,13 @@
       "@shared/*": ["./src/shared/*"]
     }
   },
-  "include": ["src/renderer/**/*", "src/shared/**/*"],
+  "include": [
+    "src/renderer/**/*",
+    "src/shared/**/*",
+    // src/shared/types.ts imports the tool report package's types (#2419). Its production
+    // files only: the package's tests stay out, as they do in tsconfig.node.json.
+    "src/packages/tool-report/index.ts",
+    "src/packages/tool-report/lib/**/*"
+  ],
   "exclude": ["src/shared/verify"]
 }

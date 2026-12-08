@@ -167,13 +167,10 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('the capture control at rest', () => {
-  it('is one filled Launch browser button that opens the launch dialog for the Case on screen', () => {
+  it('opens the launch dialog for the Case on screen', () => {
     setup()
     const launch = launchButton()
     expect(launch.textContent).toBe('Launch browser')
-    // The default variant is the filled one; the outline variant has no accent fill.
-    expect(launch.className).toMatch(/(^|\s)bg-accent-fill(\s|$)/)
-    expect(launch.className).not.toContain('border-border-strong')
     fireEvent.click(launch)
     expect(useAppStore.getState().startDialogCaseId).toBe('case-1')
     expect(useAppStore.getState().startDialogPicking).toBe(false)

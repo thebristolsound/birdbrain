@@ -13,6 +13,7 @@ import { useCaptureSharing } from '@renderer/components/sharing/useCaptureSharin
 import { CaptureListEmptyState } from '@renderer/components/captures/CaptureListEmptyState'
 import { CaptureMenu } from '@renderer/components/captures/CaptureMenu'
 import { CaptureSelectionBar } from '@renderer/components/captures/CaptureSelectionBar'
+import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
 import { useCaptureSelection } from '@renderer/components/captures/useCaptureSelection'
 import { useCaptureContextMenu } from '@renderer/components/captures/useCaptureContextMenu'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
@@ -180,6 +181,10 @@ export function CaptureList({
     clearSelection
   } = useCaptureSelection(displayedIds)
 
+  // The row menu's "Recapture with Persona…" opens the dialog mounted below: the hook only
+  // builds the menu's target. The ids outlive the close, so the closing dialog keeps its text.
+  const [personaTarget, setPersonaTarget] = useState({ ids: [] as string[], open: false })
+
   const buildMenuTarget = useCaptureContextMenu({
     caseId,
     visibleSelectedIds,
@@ -189,7 +194,8 @@ export function CaptureList({
     onToggleFavorite: (id) => void toggleFavorite(id).catch(() => undefined),
     onDeleteSelection,
     onOpenExternal,
-    onQuoteIntoNote
+    onQuoteIntoNote,
+    onRecaptureWithPersona: (ids) => setPersonaTarget({ ids, open: true })
   })
 
   if (isLoading) {
@@ -503,6 +509,12 @@ export function CaptureList({
       <ListColumnFooter>
         Showing {displayedCaptures.length} of {captures.length} captures
       </ListColumnFooter>
+      <RecaptureWithPersonaDialog
+        caseId={caseId}
+        captureIds={personaTarget.ids}
+        open={personaTarget.open}
+        onOpenChange={(open) => setPersonaTarget(({ ids }) => ({ ids, open }))}
+      />
     </aside>
   )
 }

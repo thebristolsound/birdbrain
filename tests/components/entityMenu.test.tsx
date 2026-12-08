@@ -277,6 +277,46 @@ describe('capture menu, multi-selection (R20)', () => {
   })
 })
 
+// The second Recapture (#1499): the surface supplies its action only while a Persona exists.
+describe('capture menu, Recapture with Persona', () => {
+  function withPersona(overrides: Partial<CaptureMenuTarget> = {}): CaptureMenuTarget {
+    return captureTarget({
+      ...overrides,
+      actions: { ...captureActions(), recaptureWithPersona: vi.fn() }
+    })
+  }
+  const many = { targetIds: ['cap-a', 'cap-b'], inSelection: true }
+
+  it('has no item when the surface supplies no action, for one row or a selection', () => {
+    for (const target of [captureTarget(), captureTarget(many)]) {
+      const ids = captureMenuEntries(target).map(({ id }) => id)
+      expect(ids).not.toContain('capture-recapture-persona')
+    }
+  })
+
+  it('sits after the one-click Recapture, for one row and for a selection', () => {
+    for (const target of [withPersona(), withPersona(many)]) {
+      const ids = captureMenuEntries(target).map(({ id }) => id)
+      expect(ids.indexOf('capture-recapture-persona')).toBe(ids.indexOf('capture-recapture') + 1)
+      expect(actionById(captureMenuEntries(target), 'capture-recapture-persona').label).toBe(
+        'Recapture with Persona…'
+      )
+    }
+  })
+
+  it('runs its own callback and leaves the one-click Recapture to its own', () => {
+    const target = withPersona(many)
+    const item = actionById(captureMenuEntries(target), 'capture-recapture-persona')
+    // The dialog it opens takes focus, so the row must not take it back.
+    expect(item.takesFocus).toBe(true)
+
+    item.run()
+
+    expect(target.actions.recaptureWithPersona).toHaveBeenCalledOnce()
+    expect(target.actions.recapture).not.toHaveBeenCalled()
+  })
+})
+
 describe('note, selector and tag menus', () => {
   it('gives a note three actions, and two when it has no source page', () => {
     expect(labels(noteMenuEntries(noteTarget))).toEqual([

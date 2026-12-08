@@ -24,6 +24,7 @@ import type {
   StagingCommitResult,
   StagingDiscardResult,
   StagingFile,
+  StagingToolReportResult,
   DiagnosticsSnapshot,
   UnreconciledDeletionReport,
   ExportOptions,
@@ -338,6 +339,8 @@ export const IPC_CHANNELS = {
   STAGING_UPLOAD: 'staging:upload',
   STAGING_COMMIT: 'staging:commit',
   STAGING_DISCARD: 'staging:discard',
+  // Read-only: re-hashes a pooled file and reads it as a tool report (#2419).
+  STAGING_READ_TOOL_REPORT: 'staging:readToolReport',
 
   // App
   APP_GET_VERSION: 'app:getVersion',
@@ -410,6 +413,7 @@ export const IPC_CHANNELS = {
   DB_RESTORE: 'db:restore',
   DB_SNAPSHOTS: 'db:snapshots',
   DB_RESTORE_SNAPSHOT: 'db:restoreSnapshot',
+  DB_QUIT: 'db:quit',
   // The startup recovery window (#1739). Live only while that window is open:
   // once the app has started, every one of them refuses.
   DB_RECOVERY_STATE: 'dbRecovery:state',
@@ -864,9 +868,11 @@ export interface DbExportTableParams {
 }
 
 /**
- * A pre-migration database snapshot on disk (#413). `fromVersion` is the
- * schema the snapshot holds; `toVersion` is the schema the app was about to
- * migrate it to, so a tester can tell which upgrade a snapshot belongs to.
+ * A copy of the database on disk: taken before a schema update (#413), or of
+ * the database a restore replaced (#1740). `fromVersion` is the schema the copy
+ * holds; `toVersion` is the schema the app was about to migrate it to, so a
+ * tester can tell which upgrade a snapshot belongs to, and null for a
+ * before-restore copy.
  *
  * No `path`: `fileName` is the only handle the renderer needs (and the only
  * one `db:restoreSnapshot` accepts), and the absolute path would disclose the
@@ -875,14 +881,23 @@ export interface DbExportTableParams {
  */
 export interface DbSnapshot {
   fileName: string
+  kind: 'pre-migration' | 'before-restore'
   fromVersion: number
-  toVersion: number
+  toVersion: number | null
   createdAt: string
   sizeBytes: number
 }
 
 export interface DbRestoreSnapshotParams {
   fileName: string
+}
+
+// `savedCopy` names the before-restore copy the restore saved, which Undo
+// restore passes back to `db:restoreSnapshot`. Null when no database was open
+// to copy.
+export interface DbRestoreResult {
+  restored: true
+  savedCopy: string | null
 }
 
 /**
@@ -1454,12 +1469,13 @@ export interface IpcInvokeContract {
     result: { dbRecordsRemoved: number; filesRemoved: number }
   }
   'db:backup': { args: []; result: { path: string } | null }
-  'db:restore': { args: []; result: { restored: boolean } }
+  'db:restore': { args: []; result: DbRestoreResult | { restored: false } }
   'db:snapshots': { args: []; result: DbSnapshot[] }
   'db:restoreSnapshot': {
     args: [params: DbRestoreSnapshotParams]
-    result: { restored: boolean }
+    result: DbRestoreResult
   }
+  'db:quit': { args: []; result: void }
   'dbRecovery:state': { args: []; result: DbRecoveryState }
   'dbRecovery:keepUnreadable': { args: [fileName: string]; result: DbRecoveryKeepResult }
   'dbRecovery:restore': { args: [fileName: string]; result: DbRecoveryRestoreResult }
@@ -1540,6 +1556,10 @@ export interface IpcInvokeContract {
   'staging:discard': {
     args: [caseId: string, stagingIds: string[]]
     result: StagingDiscardResult
+  }
+  'staging:readToolReport': {
+    args: [caseId: string, stagingId: string]
+    result: StagingToolReportResult
   }
 
   'app:getVersion': { args: []; result: string }

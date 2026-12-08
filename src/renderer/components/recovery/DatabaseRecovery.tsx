@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Check, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { birdbrain } from '@renderer/lib/birdbrain'
+import { copyAge, copyDate, copySize, copyTooltip } from '@renderer/lib/databaseCopies'
 import {
   WINDOW_CONTROLS_LEFT_PROPERTY,
   WINDOW_CONTROLS_RIGHT_PROPERTY
@@ -17,39 +18,6 @@ import type {
 // stored copies only, and has no way to start with an empty database. It also opens on the
 // launch after a restore that ended a recovery, where the file may read: only there does it
 // offer to start on the file as it is.
-
-const MINUTE_MS = 60_000
-const HOUR_MS = 60 * MINUTE_MS
-const DAY_MS = 24 * HOUR_MS
-
-const age = new Intl.RelativeTimeFormat('en', { numeric: 'always' })
-
-// The operator's own clock, unlike the UTC times on evidence rows: these name a copy
-// by when it was made on this machine. `timeZone` is for tests.
-export function copyDate(iso: string, form: 'day' | 'date' | 'time', timeZone?: string): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    ...(form === 'day' ? {} : { year: 'numeric' }),
-    ...(form === 'time' ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}),
-    timeZone
-  }).format(new Date(iso))
-}
-
-export function copyAge(iso: string, nowMs: number): string {
-  const elapsed = nowMs - new Date(iso).getTime()
-  if (elapsed < MINUTE_MS) return 'just now'
-  if (elapsed < HOUR_MS) return age.format(-Math.floor(elapsed / MINUTE_MS), 'minute')
-  if (elapsed < DAY_MS) return age.format(-Math.floor(elapsed / HOUR_MS), 'hour')
-  return age.format(-Math.floor(elapsed / DAY_MS), 'day')
-}
-
-export function copySize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`
-  if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 ** 2)} MB`
-  return `${(bytes / 1024 ** 3).toFixed(1)} GB`
-}
 
 const COPY_FAILURE: Record<DbRecoveryCopyFailure, string> = {
   'disk-full': ': the disk is full.',
@@ -304,7 +272,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
         return (
           <label
             key={snapshot.fileName}
-            title={`Schema version ${snapshot.fromVersion}, saved before the update to ${snapshot.toVersion} · ${snapshot.fileName}`}
+            title={copyTooltip(snapshot)}
             className={`flex items-start gap-2.5 border-t border-border px-2.5 py-2 first:border-t-0 ${
               isSelected ? 'bg-accent-subtle' : ''
             } ${unreadable ? 'text-text-muted' : 'text-text-primary'}`}
@@ -318,7 +286,7 @@ export function DatabaseRecovery({ now = Date.now }: { now?: () => number }) {
               onChange={() => setSelected(snapshot.fileName)}
             />
             <span>
-              Before an update
+              {snapshot.kind === 'before-restore' ? 'Before a restore' : 'Before an update'}
               {unreadable ? (
                 <span className="mt-0.5 block text-[11px] text-danger-fg">
                   This copy could not be read either

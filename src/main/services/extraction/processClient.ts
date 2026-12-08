@@ -1,17 +1,20 @@
 import { utilityProcess } from 'electron'
+import type { Selector } from '@shared/types'
 import type { ExtractedDatum } from '@main/services/dataExtractor'
 import type {
   ExtractionErrorInfo,
   ExtractionReplyMessage,
   ExtractionRequest,
-  ExtractionRequestMessage
+  ProcessReplyMessage,
+  ProcessRequestMessage
 } from '@main/services/extraction/processHandler'
+import type { SafeRegexOutcome } from '@main/services/safeRegex'
 
 // The main process's side of the extraction utility process (#598). Requests
 // go to the process one at a time, so the timeout measures the extraction in
 // hand, never the queue behind it. A process that exits, or does not answer
 // in time, fails the request it held and is dropped; the next request forks a
-// fresh one.
+// fresh one. The launched browser's Selector checks (#2423) share the queue.
 
 export const EXTRACTION_TIMEOUT_MS = 60_000
 
@@ -29,6 +32,11 @@ export type ExtractionOutcome =
       fieldBuild?: ExtractionReplyMessage['fieldBuild']
     }
 
+// One outcome per Selector, in the order they were sent.
+export type SelectorCheckOutcome =
+  | { ok: true; outcomes: SafeRegexOutcome[]; durationMs: number }
+  | { ok: false; error: Error; durationMs: number }
+
 export interface ExtractionClient {
   // Never rejects: every failure is an `ok: false` outcome.
   extract: (request: ExtractionRequest) => Promise<ExtractionOutcome>
@@ -36,10 +44,15 @@ export interface ExtractionClient {
   dispose: () => void
 }
 
+export interface SelectorCheckClient {
+  // Every pattern is evaluated in the process, never here. Never rejects either.
+  matchSelectors: (text: string, selectors: Selector[]) => Promise<SelectorCheckOutcome>
+}
+
 // The part of Electron's UtilityProcess the client uses, so tests can pass a fake.
 export interface ExtractionChild {
-  postMessage: (message: ExtractionRequestMessage) => void
-  on(event: 'message', listener: (reply: ExtractionReplyMessage) => void): unknown
+  postMessage(message: ProcessRequestMessage): void
+  on(event: 'message', listener: (reply: ProcessReplyMessage) => void): unknown
   on(event: 'exit', listener: (code: number) => void): unknown
   kill: () => boolean
 }
@@ -65,12 +78,52 @@ function errorFrom({ name, code, message }: ExtractionErrorInfo): Error {
   return code ? Object.assign(err, { code }) : err
 }
 
+// The process's answer to a request, or the failure that stands in for one.
+type Settlement = { reply: ProcessReplyMessage } | { error: Error; durationMs: number }
+
 interface Pending {
-  message: ExtractionRequestMessage
-  settle: (outcome: ExtractionOutcome) => void
+  message: ProcessRequestMessage
+  settle: (settlement: Settlement) => void
 }
 
-export function createExtractionProcess(deps: ExtractionProcessDeps): ExtractionClient {
+// An answer of the other request kind, or with an outcome missing, is a broken process.
+function badReply(durationMs: number): { ok: false; error: Error; durationMs: number } {
+  const error = codedError(
+    'The extraction process answered with a reply that does not fit the request',
+    'EXTRACTION_BAD_REPLY'
+  )
+  return { ok: false, error, durationMs }
+}
+
+function extractionOutcome(settlement: Settlement): ExtractionOutcome {
+  if ('error' in settlement) return { ok: false, ...settlement }
+  const { reply } = settlement
+  if ('kind' in reply) return badReply(reply.durationMs)
+  return reply.ok
+    ? {
+        ok: true,
+        rows: reply.rows,
+        durationMs: reply.durationMs,
+        ...(reply.fieldBuild ? { fieldBuild: reply.fieldBuild } : {})
+      }
+    : {
+        ok: false,
+        error: errorFrom(reply.error),
+        durationMs: reply.durationMs,
+        ...(reply.fieldBuild ? { fieldBuild: reply.fieldBuild } : {})
+      }
+}
+
+function selectorOutcome(settlement: Settlement, sent: number): SelectorCheckOutcome {
+  if ('error' in settlement) return { ok: false, ...settlement }
+  const { reply } = settlement
+  if (!('kind' in reply) || reply.outcomes.length !== sent) return badReply(reply.durationMs)
+  return { ok: true, outcomes: reply.outcomes, durationMs: reply.durationMs }
+}
+
+export function createExtractionProcess(
+  deps: ExtractionProcessDeps
+): ExtractionClient & SelectorCheckClient {
   const fork = deps.fork ?? forkUtilityProcess
   const timeoutMs = deps.timeoutMs ?? EXTRACTION_TIMEOUT_MS
   const queue: Pending[] = []
@@ -80,37 +133,23 @@ export function createExtractionProcess(deps: ExtractionProcessDeps): Extraction
   let nextId = 1
   let disposed = false
 
-  function settleInFlight(outcome: (sentAt: number) => ExtractionOutcome): void {
+  function settleInFlight(settlement: (sentAt: number) => Settlement): void {
     if (!inFlight) return
     const { pending, sentAt, timer } = inFlight
     clearTimeout(timer)
     inFlight = null
-    pending.settle(outcome(sentAt))
+    pending.settle(settlement(sentAt))
   }
 
   function failInFlight(error: Error): void {
-    settleInFlight((sentAt) => ({ ok: false, error, durationMs: performance.now() - sentAt }))
+    settleInFlight((sentAt) => ({ error, durationMs: performance.now() - sentAt }))
   }
 
   function start(): ExtractionChild {
     const forked = fork(deps.entryPath)
     forked.on('message', (reply) => {
       if (forked !== child || inFlight?.pending.message.id !== reply.id) return
-      settleInFlight(() =>
-        reply.ok
-          ? {
-              ok: true,
-              rows: reply.rows,
-              durationMs: reply.durationMs,
-              ...(reply.fieldBuild ? { fieldBuild: reply.fieldBuild } : {})
-            }
-          : {
-              ok: false,
-              error: errorFrom(reply.error),
-              durationMs: reply.durationMs,
-              ...(reply.fieldBuild ? { fieldBuild: reply.fieldBuild } : {})
-            }
-      )
+      settleInFlight(() => ({ reply }))
       pump()
     })
     forked.on('exit', (code) => {
@@ -145,7 +184,6 @@ export function createExtractionProcess(deps: ExtractionProcessDeps): Extraction
         child?.kill()
         child = null
         pending.settle({
-          ok: false,
           error: err instanceof Error ? err : new Error(String(err)),
           durationMs: performance.now() - sentAt
         })
@@ -157,20 +195,31 @@ export function createExtractionProcess(deps: ExtractionProcessDeps): Extraction
     }
   }
 
-  return {
-    extract(request) {
-      if (disposed) {
-        return Promise.resolve({
-          ok: false,
-          error: codedError('Extraction process stopped', 'EXTRACTION_STOPPED'),
-          durationMs: 0
-        })
-      }
-      return new Promise<ExtractionOutcome>((settle) => {
-        queue.push({ message: { ...request, id: nextId++ }, settle })
-        pump()
+  function send<T>(
+    message: (id: number) => ProcessRequestMessage,
+    outcome: (settlement: Settlement) => T
+  ): Promise<T> {
+    if (disposed) {
+      const error = codedError('Extraction process stopped', 'EXTRACTION_STOPPED')
+      return Promise.resolve(outcome({ error, durationMs: 0 }))
+    }
+    return new Promise<T>((resolve) => {
+      queue.push({
+        message: message(nextId++),
+        settle: (settlement) => resolve(outcome(settlement))
       })
-    },
+      pump()
+    })
+  }
+
+  return {
+    extract: (request) => send((id) => ({ ...request, id }), extractionOutcome),
+
+    matchSelectors: (text, selectors) =>
+      send(
+        (id) => ({ kind: 'selectors', text, selectors, id }),
+        (settlement) => selectorOutcome(settlement, selectors.length)
+      ),
 
     dispose() {
       disposed = true
@@ -179,7 +228,7 @@ export function createExtractionProcess(deps: ExtractionProcessDeps): Extraction
       stopping?.kill()
       const stopped = codedError('Extraction process stopped', 'EXTRACTION_STOPPED')
       failInFlight(stopped)
-      for (const { settle } of queue.splice(0)) settle({ ok: false, error: stopped, durationMs: 0 })
+      for (const { settle } of queue.splice(0)) settle({ error: stopped, durationMs: 0 })
     }
   }
 }

@@ -4,22 +4,43 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { DbUtilities } from '@renderer/components/settings/db/DbUtilities'
+import { copyDate } from '@renderer/lib/databaseCopies'
+import type { DbRestoreResult, DbSnapshot } from '@shared/ipc'
 import { fakeBridge } from '../renderer/fakeBridge'
 
-const snapshot = {
+const snapshot: DbSnapshot = {
   fileName: 'pre-migration-v26-to-v27-2026-08-01T09-00-00-000Z.db',
+  kind: 'pre-migration',
   fromVersion: 26,
   toVersion: 27,
   createdAt: '2026-08-01T09:00:00.000Z',
   sizeBytes: 2_097_152
 }
 
-const olderSnapshot = {
+const olderSnapshot: DbSnapshot = {
   fileName: 'pre-migration-v24-to-v25-2026-07-01T09-00-00-000Z.db',
+  kind: 'pre-migration',
   fromVersion: 24,
   toVersion: 25,
   createdAt: '2026-07-01T09:00:00.000Z',
   sizeBytes: 1_048_576
+}
+
+// The database the latest restore replaced (#1740).
+const restoreCopy: DbSnapshot = {
+  fileName: 'before-restore-v27-2026-08-02T10-21-00-000Z.db',
+  kind: 'before-restore',
+  fromVersion: 27,
+  toVersion: null,
+  createdAt: '2026-08-02T10:21:00.000Z',
+  sizeBytes: 54_525_952
+}
+
+// The copy a restore saved, which its result's Undo restore restores.
+const SAVED = 'before-restore-v27-2026-08-03T08-00-00-000Z.db'
+
+function ipcError(message: string, code: string): Error {
+  return Object.assign(new Error(message), { code })
 }
 
 function withClient(client: QueryClient) {
@@ -33,16 +54,28 @@ function renderUtilities() {
   return { ...render(<DbUtilities />, { wrapper: withClient(client) }), client }
 }
 
-// The snapshot rows sit in their own card; every other card also has a
-// "Restore" control, so the row is located by its filename first.
+// Each row carries its file name in its tooltip and nowhere else, so the row is
+// found by that, and its one button is the control that belongs to that copy.
+function rowFor(fileName: string): HTMLElement {
+  const row = document.querySelector<HTMLElement>(`[title*="${fileName}"]`)
+  if (!row) throw new Error(`no row rendered for ${fileName}`)
+  return row
+}
+
 function restoreButtonFor(fileName: string): HTMLElement {
-  // Up from the filename to the nearest ancestor that owns a button: that is
-  // the row, and stopping there is what keeps this test honest about which
-  // snapshot the control belongs to.
-  let node: HTMLElement | null = screen.getByText(new RegExp(fileName))
-  while (node && !node.querySelector('button')) node = node.parentElement
-  if (!node) throw new Error(`no restore control rendered for ${fileName}`)
-  return within(node).getByRole('button')
+  return within(rowFor(fileName)).getByRole('button')
+}
+
+function copiesCard(): HTMLElement {
+  return screen.getByText('Database copies').closest('.rounded-lg') as HTMLElement
+}
+
+function restoreCard(): HTMLElement {
+  return screen.getByText('Restore Database').closest('.rounded-lg') as HTMLElement
+}
+
+function confirmDialog(): HTMLElement {
+  return screen.getByRole('dialog')
 }
 
 afterEach(() => {
@@ -58,70 +91,151 @@ describe('DbUtilities export controls (#1537)', () => {
   })
 })
 
-describe('DbUtilities — pre-migration snapshots', () => {
-  it('says a snapshot is written on the next upgrade when there are none', async () => {
+describe('DbUtilities — database copies (#1740)', () => {
+  it('shows the empty state when there is no copy of either kind', async () => {
     fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]) } })
 
     renderUtilities()
 
-    expect(await screen.findByText(/No snapshots yet/)).toBeDefined()
-  })
-
-  it('lists a snapshot with the upgrade it belongs to and its size', async () => {
-    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([snapshot]) } })
-
-    renderUtilities()
-
-    expect(await screen.findByText('Schema v26 → v27')).toBeDefined()
-    expect(screen.getByText(new RegExp(`2.0 MB · ${snapshot.fileName}`))).toBeDefined()
-  })
-
-  it('warns that the restore cannot be undone and points at Backup Database', async () => {
-    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([snapshot]) } })
-
-    renderUtilities()
-    await screen.findByText('Schema v26 → v27')
-    fireEvent.click(restoreButtonFor(snapshot.fileName))
-
-    const dialog = screen.getByRole('dialog')
-    // The three things the operator cannot get back if the text omits them:
-    // the restore is irreversible, no copy of the current database is kept,
-    // and there is a control that would have taken one.
-    expect(within(dialog).getByText(/It cannot be undone/)).toBeDefined()
-    expect(within(dialog).getByText(/does not keep a copy of it/)).toBeDefined()
-    expect(within(dialog).getByText(/use Backup Database above first/)).toBeDefined()
-    // And it is still not a downgrade.
-    expect(within(dialog).getByText(/not back on schema v26/)).toBeDefined()
-    // A failed restore is its own outcome, and the dialog must not let the
-    // operator read "it cannot be undone" as "if it fails, nothing happened".
     expect(
-      within(dialog).getByText(/does not prove the previous database is still intact/)
+      await screen.findByText(
+        'No copies yet. Birdbrain makes one before each update and before each restore.'
+      )
     ).toBeDefined()
+    expect(within(copiesCard()).queryByRole('button')).toBeNull()
+    expect(screen.queryByText('File names and schema versions show on hover.')).toBeNull()
   })
 
-  it('restores the snapshot whose row was clicked and reports the re-migration', async () => {
-    const restoreSnapshot = vi.fn().mockResolvedValue({ restored: true })
+  it('lists both kinds in one row design, with the details on hover', async () => {
     fakeBridge({
-      db: { snapshots: vi.fn().mockResolvedValue([snapshot, olderSnapshot]), restoreSnapshot }
+      db: { snapshots: vi.fn().mockResolvedValue([snapshot, restoreCopy, olderSnapshot]) }
     })
 
     renderUtilities()
-    await screen.findByText('Schema v26 → v27')
-    fireEvent.click(restoreButtonFor(olderSnapshot.fileName))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }))
+    await screen.findByText('Before your latest restore')
 
-    await waitFor(() =>
-      expect(restoreSnapshot).toHaveBeenCalledWith({ fileName: olderSnapshot.fileName })
+    const card = copiesCard()
+    // The restore copy is listed first even when the list it came from puts an update copy first.
+    expect(
+      rowFor(restoreCopy.fileName).compareDocumentPosition(rowFor(snapshot.fileName)) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      within(card).getByText(
+        'Birdbrain keeps a copy before each update, up to three, and one before your latest ' +
+          'restore.'
+      )
+    ).toBeDefined()
+    expect(within(card).getByText('Before updates')).toBeDefined()
+    expect(
+      within(rowFor(restoreCopy.fileName)).getByText(
+        `The database you replaced on ${copyDate(restoreCopy.createdAt, 'date')}`
+      )
+    ).toBeDefined()
+    expect(within(rowFor(snapshot.fileName)).getByText('Before an update')).toBeDefined()
+    expect(within(rowFor(olderSnapshot.fileName)).getByText('Before an update')).toBeDefined()
+    // The second line: when, how long ago, how big.
+    expect(
+      within(rowFor(restoreCopy.fileName)).getByText(
+        new RegExp(`^${copyDate(restoreCopy.createdAt, 'time')} · .+ · 52 MB$`)
+      )
+    ).toBeDefined()
+    expect(rowFor(restoreCopy.fileName).title).toBe(
+      `Schema version 27, saved before a restore replaced it · ${restoreCopy.fileName}`
     )
-    // Says what actually happened: the records came back, the schema did not.
-    expect(await screen.findByText(/brought back up to the current schema/)).toBeDefined()
+    expect(rowFor(snapshot.fileName).title).toBe(
+      `Schema version 26, saved before the update to 27 · ${snapshot.fileName}`
+    )
+    expect(within(card).queryByText(new RegExp(snapshot.fileName))).toBeNull()
+    expect(within(card).queryByText(/Schema v/)).toBeNull()
+    expect(within(card).getByText('File names and schema versions show on hover.')).toBeDefined()
   })
 
-  it('marks only the row being restored as in progress', async () => {
-    let finish: (value: { restored: boolean }) => void = () => {}
+  it('confirms a copy restore by saying the current database is copied first', async () => {
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([snapshot]) } })
+
+    renderUtilities()
+    await screen.findByText('Before an update')
+    fireEvent.click(restoreButtonFor(snapshot.fileName))
+
+    const dialog = confirmDialog()
+    expect(
+      within(dialog).getByText(`Restore the copy from ${copyDate(snapshot.createdAt, 'date')}?`)
+    ).toBeDefined()
+    expect(dialog.textContent).toContain(
+      'Birdbrain saves a copy of the current database first, so you can undo this. ' +
+        `Anything added after ${copyDate(snapshot.createdAt, 'time')} will not be in the app. ` +
+        'Capture files on disk are not changed.'
+    )
+    // A restore can be undone, so it is not confirmed with the destructive button.
+    const confirm = within(dialog).getByRole('button', { name: 'Restore' })
+    expect(confirm.className).not.toContain('bg-red-600')
+  })
+
+  it('confirms Restore from File before the file picker opens', async () => {
+    const restore = vi.fn().mockResolvedValue({ restored: false })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), restore } })
+
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+
+    const dialog = confirmDialog()
+    expect(within(dialog).getByText('Restore the database from a file?')).toBeDefined()
+    expect(dialog.textContent).toContain(
+      'Birdbrain saves a copy of the current database first, so you can undo this. Anything ' +
+        'not in the file will not be in the app. Capture files on disk are not changed.'
+    )
+    expect(restore).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Choose file...' }))
+    await waitFor(() => expect(restore).toHaveBeenCalledOnce())
+    expect(await screen.findByText('Restore cancelled.')).toBeDefined()
+  })
+
+  it('reports a copy restore by its date, and Undo restore restores the copy it saved', async () => {
+    const restoreSnapshot = vi
+      .fn<(params: { fileName: string }) => Promise<DbRestoreResult>>()
+      .mockResolvedValueOnce({ restored: true, savedCopy: SAVED })
+      .mockResolvedValueOnce({ restored: true, savedCopy: 'before-restore-v27-later.db' })
+    const saved: DbSnapshot = {
+      ...restoreCopy,
+      fileName: SAVED,
+      createdAt: '2026-08-03T08:00:00.000Z'
+    }
+    const snapshots = vi
+      .fn()
+      .mockResolvedValueOnce([snapshot, olderSnapshot])
+      .mockResolvedValue([saved, snapshot, olderSnapshot])
+    fakeBridge({ db: { snapshots, restoreSnapshot } })
+
+    renderUtilities()
+    await screen.findAllByText('Before an update')
+    fireEvent.click(restoreButtonFor(olderSnapshot.fileName))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+
+    expect(
+      await screen.findByText(`Restored the copy from ${copyDate(olderSnapshot.createdAt, 'date')}`)
+    ).toBeDefined()
+    expect(restoreSnapshot).toHaveBeenCalledWith({ fileName: olderSnapshot.fileName })
+    expect(
+      screen.getByText('The database you replaced is saved under Database copies.')
+    ).toBeDefined()
+    // The saved copy is at the top of the list once it is refetched.
+    await waitFor(() => expect(rowFor(SAVED)).toBeDefined())
+
+    // No confirmation: undoing is itself a restore that saves a copy first.
+    fireEvent.click(screen.getByRole('button', { name: 'Undo restore' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
+    expect(
+      await screen.findByText(`Restored the copy from ${copyDate(saved.createdAt, 'date')}`)
+    ).toBeDefined()
+  })
+
+  it('marks only the control that started a restore as in progress', async () => {
+    let finish: (value: DbRestoreResult) => void = () => {}
     const restoreSnapshot = vi.fn(
       () =>
-        new Promise<{ restored: boolean }>((resolve) => {
+        new Promise<DbRestoreResult>((resolve) => {
           finish = resolve
         })
     )
@@ -130,9 +244,9 @@ describe('DbUtilities — pre-migration snapshots', () => {
     })
 
     renderUtilities()
-    await screen.findByText('Schema v26 → v27')
+    await screen.findAllByText('Before an update')
     fireEvent.click(restoreButtonFor(snapshot.fileName))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
 
     // A shared flag would put "Restoring..." on both rows and read as two
     // restores running over one database.
@@ -141,26 +255,240 @@ describe('DbUtilities — pre-migration snapshots', () => {
     )
     expect(restoreButtonFor(olderSnapshot.fileName).textContent).toBe('Restore')
 
-    finish({ restored: true })
+    finish({ restored: true, savedCopy: SAVED })
     await waitFor(() => expect(screen.queryByText('Restoring...')).toBeNull())
   })
 
-  it('shows the failure the main process reported when a restore fails', async () => {
-    const restoreSnapshot = vi
+  it('reports Restore from File, with Undo restore only when a copy was saved', async () => {
+    const restore = vi
       .fn()
-      .mockRejectedValue(new Error('The snapshot could not be restored. See the log for details.'))
+      .mockResolvedValueOnce({ restored: true, savedCopy: SAVED })
+      .mockResolvedValueOnce({ restored: true, savedCopy: null })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), restore } })
+
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+
+    expect(await screen.findByText('Restored the database from the file')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Undo restore' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    await waitFor(() => expect(restore).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo restore' })).toBeNull())
+    expect(screen.getByText('Restored the database from the file')).toBeDefined()
+    expect(
+      screen.queryByText('The database you replaced is saved under Database copies.')
+    ).toBeNull()
+  })
+
+  // Frame 10 of the design: each refusal or failure the handlers send, as it reads.
+  it.each([
+    {
+      code: 'DB_RESTORE_COPY_FAILED',
+      message:
+        'Birdbrain could not save a copy of the current database first: the disk is full. ' +
+        'Nothing was changed.',
+      title: 'Not restored'
+    },
+    {
+      code: 'DB_IN_USE',
+      message:
+        'Another program is reading the database, such as an AI agent connected to Birdbrain. ' +
+        'Wait for it to finish or close it, then try the restore again.',
+      title: 'Not restored'
+    },
+    {
+      code: 'DB_RESTORE_FAILED',
+      message: 'The current database is unchanged and still open.',
+      title: 'The restore failed'
+    }
+  ])('reports $code as "$title" in the card that started it', async ({ code, message, title }) => {
+    const restoreSnapshot = vi.fn().mockRejectedValue(ipcError(message, code))
     fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([snapshot]), restoreSnapshot } })
 
     renderUtilities()
-    await screen.findByText('Schema v26 → v27')
+    await screen.findByText('Before an update')
     fireEvent.click(restoreButtonFor(snapshot.fileName))
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
 
-    expect(
-      await screen.findByText('The snapshot could not be restored. See the log for details.')
-    ).toBeDefined()
+    const result = await within(copiesCard()).findByRole('alert')
+    expect(within(result).getByText(title)).toBeDefined()
+    expect(within(result).getByText(message)).toBeDefined()
+    expect(within(result).queryByRole('button')).toBeNull()
     // And the card is usable again rather than stuck on the row that failed.
     expect(restoreButtonFor(snapshot.fileName).textContent).toBe('Restore')
+  })
+
+  it('reports a Restore from File refusal in its own card', async () => {
+    const restore = vi
+      .fn()
+      .mockRejectedValue(
+        ipcError(
+          'The chosen file is not a Birdbrain database. Nothing was changed.',
+          'DB_RESTORE_REJECTED'
+        )
+      )
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([snapshot]), restore } })
+
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+
+    const result = await screen.findByRole('alert')
+    expect(within(result).getByText('Not restored')).toBeDefined()
+    expect(within(copiesCard()).queryByRole('alert')).toBeNull()
+  })
+
+  // A later restore can prune the copy an earlier result's Undo restore names.
+  it('shows one result at a time, so a later restore removes the earlier Undo restore', async () => {
+    const restoreSnapshot = vi.fn().mockResolvedValue({ restored: true, savedCopy: SAVED })
+    const restore = vi
+      .fn()
+      .mockRejectedValue(
+        ipcError(
+          'The chosen file is not a Birdbrain database. Nothing was changed.',
+          'DB_RESTORE_REJECTED'
+        )
+      )
+    fakeBridge({
+      db: { snapshots: vi.fn().mockResolvedValue([snapshot]), restoreSnapshot, restore }
+    })
+
+    renderUtilities()
+    await screen.findByText('Before an update')
+    fireEvent.click(restoreButtonFor(snapshot.fileName))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+    expect(await screen.findByRole('button', { name: 'Undo restore' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+
+    expect(await screen.findByRole('alert')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Undo restore' })).toBeNull()
+    expect(within(copiesCard()).queryByRole('status')).toBeNull()
+  })
+
+  // Review of #2424, S2: the file picker opens after the confirmation, so cancelling it is not a
+  // restore and leaves the earlier result where it was.
+  it('keeps the earlier result and its Undo restore when the file picker is cancelled', async () => {
+    const restoreSnapshot = vi.fn().mockResolvedValue({ restored: true, savedCopy: SAVED })
+    const restore = vi.fn().mockResolvedValue({ restored: false })
+    fakeBridge({
+      db: { snapshots: vi.fn().mockResolvedValue([snapshot]), restoreSnapshot, restore }
+    })
+
+    renderUtilities()
+    await screen.findByText('Before an update')
+    fireEvent.click(restoreButtonFor(snapshot.fileName))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+    expect(await screen.findByRole('button', { name: 'Undo restore' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+
+    expect(await screen.findByText('Restore cancelled.')).toBeDefined()
+    expect(restore).toHaveBeenCalledOnce()
+    expect(
+      within(copiesCard()).getByText(
+        `Restored the copy from ${copyDate(snapshot.createdAt, 'date')}`
+      )
+    ).toBeDefined()
+    fireEvent.click(within(copiesCard()).getByRole('button', { name: 'Undo restore' }))
+    await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
+  })
+
+  // Review of #2424, R2-1: the same when the earlier result is Restore from File's own, which
+  // then shares its card with the cancelled line.
+  it('says the picker was cancelled under an earlier Restore from File result', async () => {
+    const restoreSnapshot = vi
+      .fn()
+      .mockResolvedValue({ restored: true, savedCopy: 'before-restore-v27-later.db' })
+    const restore = vi
+      .fn()
+      .mockResolvedValueOnce({ restored: true, savedCopy: SAVED })
+      .mockResolvedValueOnce({ restored: false })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), restore, restoreSnapshot } })
+
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    expect(await screen.findByRole('button', { name: 'Undo restore' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+
+    expect(await screen.findByText('Restore cancelled.')).toBeDefined()
+    expect(restore).toHaveBeenCalledTimes(2)
+    const card = restoreCard()
+    expect(within(card).getByText('Restore cancelled.')).toBeDefined()
+    expect(within(card).getByText('Restored the database from the file')).toBeDefined()
+    fireEvent.click(within(card).getByRole('button', { name: 'Undo restore' }))
+    await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: SAVED }))
+  })
+
+  // Review of #2424, R3-2: the other direction, so the line does not outlive the next result.
+  it('drops the cancelled line when a later Restore from File restores', async () => {
+    const LATER = 'before-restore-v27-2026-08-04T08-00-00-000Z.db'
+    const restoreSnapshot = vi
+      .fn()
+      .mockResolvedValue({ restored: true, savedCopy: 'before-restore-v27-later.db' })
+    const restore = vi
+      .fn()
+      .mockResolvedValueOnce({ restored: true, savedCopy: SAVED })
+      .mockResolvedValueOnce({ restored: false })
+      .mockResolvedValueOnce({ restored: true, savedCopy: LATER })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), restore, restoreSnapshot } })
+
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    expect(await screen.findByRole('button', { name: 'Undo restore' })).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    expect(await screen.findByText('Restore cancelled.')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+    await waitFor(() => expect(restore).toHaveBeenCalledTimes(3))
+    // Undo restore is disabled while the restore runs, so enabled means its result is on screen.
+    await waitFor(() =>
+      expect(
+        (within(restoreCard()).getByRole('button', { name: 'Undo restore' }) as HTMLButtonElement)
+          .disabled
+      ).toBe(false)
+    )
+    const card = restoreCard()
+    expect(within(card).getByText('Restored the database from the file')).toBeDefined()
+    expect(within(card).queryByText('Restore cancelled.')).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: 'Undo restore' }))
+    await waitFor(() => expect(restoreSnapshot).toHaveBeenLastCalledWith({ fileName: LATER }))
+  })
+
+  it('shows an unreadable database as a dialog only Quit closes', async () => {
+    const message =
+      'Quit Birdbrain. At the next start, the recovery window offers the copy saved before this ' +
+      'restore.'
+    const restoreSnapshot = vi.fn().mockRejectedValue(ipcError(message, 'DB_RESTORE_UNREADABLE'))
+    const quit = vi.fn(async () => {})
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([snapshot]), restoreSnapshot, quit } })
+
+    renderUtilities()
+    await screen.findByText('Before an update')
+    fireEvent.click(restoreButtonFor(snapshot.fileName))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+
+    // Found by its title: the confirmation may still be leaving the screen.
+    const title = await screen.findByText('The restore failed and the database cannot be read')
+    const dialog = title.closest('[role="dialog"]') as HTMLElement
+    expect(within(dialog).getByText(message)).toBeDefined()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toEqual([dialog]))
+    expect(within(copiesCard()).queryByRole('alert')).toBeNull()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Quit' }))
+    expect(quit).toHaveBeenCalledOnce()
   })
 })
 

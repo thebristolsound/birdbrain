@@ -245,22 +245,23 @@ versions present rather than newest-first, so a run of failed upgrades does not
 immediately fill the folder with copies of the same half-migrated state. It
 prunes older ones, so copy any snapshot you want to keep out of that
 folder. You can put one back from **Settings → Database → Utilities →
-Pre-Migration Snapshots**.
+Database copies**.
 
-**Restoring a snapshot cannot be undone.** The copy overwrites your current
-database, and Birdbrain does not keep the old one anywhere. Birdbrain provides no undo
-button and no aside file to rename back. If you might want the current state
-again, take a copy first with **Settings → Database → Utilities → Backup
-Database**, which writes the database wherever you choose, and export anything
-recorded since the snapshot that matters. Export is the only backup that
-includes capture files; **Backup Database** copies the database alone.
+**A restore saves a copy of your current database first.** **Restore from File**
+and a copy's **Restore** button both copy the database they replace into the
+same `db-snapshots` folder before they replace anything. If that copy cannot be
+saved, the restore does not go ahead and your database stays as it was.
+Birdbrain keeps the copy from your most recent restore in a slot of its own, so it
+never pushes out an update copy, and lists it first under **Database copies**.
+The result of a restore carries **Undo restore**, which restores that copy, and
+the copy's own **Restore** button does the same later. The copy holds the
+database alone: export is the only backup that includes capture files.
 
-**A failed restore is not a guarantee either.** If the restore fails, treat the
-result as unknown. A restore error does not prove the previous database is still
-intact, and case data can end up inconsistent. Check the case before carrying
-on, or restore a backup. The exception is a refusal whose message ends "Nothing was
-changed.", such as Restore from File turning down a file that is not a Birdbrain
-database: Birdbrain stopped before replacing anything, and your database stays as it was.
+**A failed restore says what it left.** A result titled "Not restored" means
+Birdbrain stopped before it replaced anything, and your database stays as it
+was. "The current database is unchanged and still open." means the replacement
+did not happen. If a restore leaves the database file unreadable, a dialog asks
+you to quit, and at the next start the recovery window offers the saved copies.
 
 Two more things a restore does not do, both worth knowing before you click it:
 

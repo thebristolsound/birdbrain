@@ -146,7 +146,6 @@ ds-bundle/
 # redistribution rights and shipped-component provenance). Birdbrain's own
 # long-lived reference docs live in website/content/docs/, not here.
 docs/reference/
-.curator/
 
 # Vale: third-party style package, fetched with `vale sync`
 .vale/styles/Google/

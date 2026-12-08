@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { EventEmitter } from 'events'
 import { join } from 'path'
+import type { Selector } from '@shared/types'
 import {
   createExtractionProcess,
   type ExtractionChild,
-  type ExtractionOutcome
+  type ExtractionOutcome,
+  type SelectorCheckOutcome
 } from '@main/services/extraction/processClient'
 import type { ExtractionRequestMessage } from '@main/services/extraction/processHandler'
 import { fakeFork } from '../../../helpers/inProcessExtraction'
@@ -250,5 +252,92 @@ describe('createExtractionProcess', () => {
     expect(errorCode(await inFlight)).toBe('EXTRACTION_STOPPED')
     expect(errorCode(await queued)).toBe('EXTRACTION_STOPPED')
     expect(errorCode(await client.extract(request(POPE)))).toBe('EXTRACTION_STOPPED')
+  })
+})
+
+// The launched browser's live Selector check (#2423) goes through the same queue.
+describe('matchSelectors', () => {
+  const selector = (id: string, pattern: string, isRegex = false): Selector => ({
+    id,
+    caseId: 'case-1',
+    pattern,
+    isRegex,
+    enabled: true,
+    createdAt: '2026-12-07T00:00:00.000Z'
+  })
+  const BRAND = selector('brand', 'acme widgets')
+  const ORDER = selector('order', 'ACME-\\d{4}', true)
+  const TEXT = 'Acme Widgets order ACME-4471'
+  const checkCode = (outcome: SelectorCheckOutcome): unknown =>
+    outcome.ok ? undefined : (outcome.error as NodeJS.ErrnoException).code
+
+  it('answers with the outcomes the process evaluated', async () => {
+    const { fork, children } = fakeFork()
+    const client = createExtractionProcess({ entryPath: 'x', fork })
+    const outcome = await client.matchSelectors(TEXT, [selector('miss', 'harbor'), BRAND, ORDER])
+    expect(outcome).toEqual({
+      ok: true,
+      outcomes: ['no-match', 'match', 'match'],
+      durationMs: expect.any(Number)
+    })
+    expect(children[0].received[0]).toMatchObject({
+      kind: 'selectors',
+      text: TEXT,
+      selectors: [{ id: 'miss' }, { id: 'brand' }, { id: 'order' }]
+    })
+  })
+
+  it('waits its turn behind an extraction, in one process', async () => {
+    const child = new ScriptedChild()
+    const client = createExtractionProcess({ entryPath: 'x', fork: () => child })
+    const extraction = client.extract(request(POPE))
+    const check = client.matchSelectors(TEXT, [BRAND])
+    expect(child.received).toHaveLength(1)
+
+    child.emit('message', { id: child.received[0].id, ok: true, rows: [], durationMs: 3 })
+    expect(await extraction).toEqual({ ok: true, rows: [], durationMs: 3 })
+    expect(child.received).toHaveLength(2)
+    const { id } = child.received[1]
+    child.emit('message', { id, kind: 'selectors', outcomes: ['match'], durationMs: 2 })
+    expect(await check).toEqual({ ok: true, outcomes: ['match'], durationMs: 2 })
+  })
+
+  it('fails a check the process answers with an outcome missing', async () => {
+    const child = new ScriptedChild()
+    const client = createExtractionProcess({ entryPath: 'x', fork: () => child })
+    const check = client.matchSelectors(TEXT, [BRAND, ORDER])
+    const { id } = child.received[0]
+    child.emit('message', { id, kind: 'selectors', outcomes: ['match'], durationMs: 1 })
+    expect(checkCode(await check)).toBe('EXTRACTION_BAD_REPLY')
+  })
+
+  it('fails a request the process answers with the other kind of reply', async () => {
+    const child = new ScriptedChild()
+    const client = createExtractionProcess({ entryPath: 'x', fork: () => child })
+    const check = client.matchSelectors(TEXT, [BRAND])
+    child.emit('message', { id: child.received[0].id, ok: true, rows: [], durationMs: 1 })
+    expect(checkCode(await check)).toBe('EXTRACTION_BAD_REPLY')
+
+    const extraction = client.extract(request(POPE))
+    const { id } = child.received[1]
+    child.emit('message', { id, kind: 'selectors', outcomes: [], durationMs: 1 })
+    expect(errorCode(await extraction)).toBe('EXTRACTION_BAD_REPLY')
+  })
+
+  it('fails a check the process does not answer in time, as an extraction fails', async () => {
+    const { fork } = fakeFork(['hang'])
+    const client = createExtractionProcess({ entryPath: 'x', fork, timeoutMs: 20 })
+    expect(checkCode(await client.matchSelectors(TEXT, [BRAND]))).toBe('EXTRACTION_TIMEOUT')
+  })
+
+  it('fails a check queued at dispose, and every check after it', async () => {
+    const child = new ScriptedChild()
+    const client = createExtractionProcess({ entryPath: 'x', fork: () => child })
+    const extraction = client.extract(request(POPE))
+    const queued = client.matchSelectors(TEXT, [BRAND])
+    client.dispose()
+    expect(errorCode(await extraction)).toBe('EXTRACTION_STOPPED')
+    expect(checkCode(await queued)).toBe('EXTRACTION_STOPPED')
+    expect(checkCode(await client.matchSelectors(TEXT, [BRAND]))).toBe('EXTRACTION_STOPPED')
   })
 })

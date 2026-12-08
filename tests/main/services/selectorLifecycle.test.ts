@@ -708,6 +708,43 @@ describe('selectorLifecycle', () => {
       expectStampedBetween(rows[0], from, new Date().toISOString())
     })
 
+    // The launched browser's live Selector check (#2423) writes no Persisted Match, so a stored
+    // Capture's rows are the ones ingest writes: one per enabled Selector its text matches.
+    it('gives a new Capture no row until ingest matches its text', async () => {
+      const c = createCase({ name: 'C' })
+      const brand = lifecycle.createSelector({ caseId: c.id, pattern: 'acme widgets' })
+      const order = lifecycle.createSelector({
+        caseId: c.id,
+        pattern: 'ACME-\\d{4}',
+        isRegex: true
+      })
+      lifecycle.createSelector({ caseId: c.id, pattern: 'harbor' })
+      await waitFor(events, 3)
+      const cap = insertCapture({
+        caseId: c.id,
+        url: 'https://acme.test/order',
+        title: 'Order',
+        hash: 'h-order',
+        timestamp: '2026-01-01T00:00:00.000Z'
+      })
+      const rowsOf = (captureId: string) =>
+        getDb()
+          .prepare(
+            `SELECT selector_id, match_origin FROM selector_matches
+             WHERE capture_id = ? ORDER BY selector_id`
+          )
+          .all(captureId)
+      expect(rowsOf(cap.id)).toEqual([])
+
+      lifecycle.runActiveSelectorsForCapture(cap.id, c.id, 'Acme Widgets order ACME-4471 shipped')
+
+      expect(rowsOf(cap.id)).toEqual(
+        [brand.id, order.id]
+          .sort()
+          .map((selector_id) => ({ selector_id, match_origin: 'capture-time' }))
+      )
+    })
+
     // 120 captures is three chunks of 50, so a pass that has run one chunk still
     // has two queued when the edit lands between them.
     describe('a pattern edit while a pass is in flight', () => {

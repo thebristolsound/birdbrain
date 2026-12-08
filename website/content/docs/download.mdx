@@ -116,7 +116,8 @@ the copy fails, the upgrade does not run and your data stays as it was. Three li
 that contract:
 
 - A snapshot covers the database, not capture files.
-- Restoring a snapshot overwrites your current database, and there is no undo.
+- A restore from **Settings → Database → Utilities** replaces your current database. It saves a
+  copy of that database to the same folder first, and **Undo restore** puts that copy back.
 - Export is the only backup that includes capture files. **Settings → Database → Utilities →
   Backup Database** writes a copy of the database only.
 

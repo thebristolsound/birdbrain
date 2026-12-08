@@ -66,6 +66,7 @@ import {
   webRtcPolicyFor,
   type RoutedSession
 } from '@main/services/egress'
+import { createVpnWarningService } from '@main/services/vpnWarning'
 import {
   popOutBackgroundColor,
   popOutTitleBarOverlay,
@@ -924,7 +925,9 @@ if (!gotSingleInstanceLock) {
           birdbrainVersion: resolveToolVersion(),
           citationOf: (captureId, exhibitNumber) =>
             getCapture(captureId)?.exhibitCitation ??
-            (exhibitNumber !== undefined ? String(exhibitNumber) : '')
+            (exhibitNumber !== undefined ? String(exhibitNumber) : ''),
+          // The live Selector check (#2423) evaluates its patterns in the extraction process.
+          selectorCheck: { client: extractionProcess }
         },
         shortcut: {
           register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),
@@ -1011,8 +1014,13 @@ if (!gotSingleInstanceLock) {
         switchedOff: sharingSwitchedOff(process.env[E2E_SHARING_OFF_SWITCH], !app.isPackaged)
       })
 
+      // One VPN warning for the app and the extension popup, so a Case answered in either is not
+      // warned again in the other this run (#2060).
+      const vpnWarning = createVpnWarningService()
+
       // Register IPC handlers
       registerIpcHandlers({
+        vpnWarning,
         selectorLifecycle,
         captureLifecycle,
         recaptureService,
@@ -1035,7 +1043,7 @@ if (!gotSingleInstanceLock) {
       // the extension has into a case, so a window opened without it would
       // present as ready to capture while silently receiving nothing.
       await startCaptureServer(
-        { selectorLifecycle, captureLifecycle, sessionService },
+        { selectorLifecycle, captureLifecycle, sessionService, vpnWarning },
         resolveCaptureServerPort(process.env[CAPTURE_SERVER_PORT_OVERRIDE], !app.isPackaged)
       )
       startExtensionConnectionCheck()

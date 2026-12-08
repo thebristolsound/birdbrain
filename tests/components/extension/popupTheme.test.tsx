@@ -120,12 +120,15 @@ describe('theme-preinit.js', () => {
     expect(isDark()).toBe(true)
   })
 
-  it('treats an unrecognised stored value as no stored theme', () => {
-    stubSystemTheme(false)
-    localStorage.setItem('bb-theme', 'sepia')
-    preinit()
-    expect(isDark()).toBe(false)
-  })
+  it.each([false, true])(
+    'treats an unrecognised stored value as no stored theme (browser dark: %s)',
+    (dark) => {
+      stubSystemTheme(dark)
+      localStorage.setItem('bb-theme', 'sepia')
+      preinit()
+      expect(isDark()).toBe(dark)
+    }
+  )
 
   it('falls back to the browser preference when storage cannot be read', () => {
     stubSystemTheme(true)

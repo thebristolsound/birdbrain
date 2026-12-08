@@ -24,6 +24,7 @@ import type {
   StagingCommitResult,
   StagingDiscardResult,
   StagingFile,
+  StagingToolReportResult,
   DiagnosticsSnapshot,
   UnreconciledDeletionReport,
   ExportOptions,
@@ -338,6 +339,8 @@ export const IPC_CHANNELS = {
   STAGING_UPLOAD: 'staging:upload',
   STAGING_COMMIT: 'staging:commit',
   STAGING_DISCARD: 'staging:discard',
+  // Read-only: re-hashes a pooled file and reads it as a tool report (#2419).
+  STAGING_READ_TOOL_REPORT: 'staging:readToolReport',
 
   // App
   APP_GET_VERSION: 'app:getVersion',
@@ -1548,6 +1551,10 @@ export interface IpcInvokeContract {
   'staging:discard': {
     args: [caseId: string, stagingIds: string[]]
     result: StagingDiscardResult
+  }
+  'staging:readToolReport': {
+    args: [caseId: string, stagingId: string]
+    result: StagingToolReportResult
   }
 
   'app:getVersion': { args: []; result: string }

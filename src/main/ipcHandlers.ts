@@ -83,7 +83,13 @@ import { SharingError } from '@main/services/sharing/errors'
 import { isSharingAvailable, setRelayUrl } from '@main/services/sharing/irohTransport'
 import type { SharingService } from '@main/services/sharing/sharingService'
 import { registerFakeInvestigationHandlers } from '@main/services/investigation/fakeEngine'
-import { commitStagedFiles, discardStagedFiles, uploadToStaging } from '@main/services/staging'
+import {
+  commitStagedFiles,
+  discardStagedFiles,
+  readPooledReport,
+  uploadToStaging
+} from '@main/services/staging'
+import { readToolReport } from '../packages/tool-report/index'
 import * as settings from '@main/services/settings'
 import { getExtensionPath, extensionPathExists } from '@main/services/extensionPath'
 import { lookupSnapshots, isPersistableSnapshot } from '@main/services/waybackMachine'
@@ -1431,6 +1437,14 @@ export function registerIpcHandlers(deps: {
   handle(IPC_CHANNELS.STAGING_DISCARD, (_, caseId: string, stagingIds: string[]) =>
     discardStagedFiles(caseId, validateIds(stagingIds))
   )
+  // Parsed here, so the renderer gets records and never the file's bytes. One argument: only
+  // the built-in adapters read a pooled file.
+  handle(IPC_CHANNELS.STAGING_READ_TOOL_REPORT, async (_, caseId: string, stagingId: string) => {
+    if (typeof stagingId !== 'string') throw new IpcFailure('Invalid id', 'INVALID_STAGING_ID')
+    const pooled = await readPooledReport(caseId, stagingId)
+    if (pooled.status !== 'read') return pooled
+    return { status: 'report', report: readToolReport(pooled.bytes) }
+  })
 
   // App
   handle(IPC_CHANNELS.APP_GET_VERSION, () => app.getVersion())

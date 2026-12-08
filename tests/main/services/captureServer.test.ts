@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdtempSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'path'
@@ -31,6 +31,12 @@ import { matchCaseExclusion } from '@main/services/exclusionPolicy'
 import { createSessionService, type SessionService } from '@main/services/session'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { getManifestHead } from '@main/services/manifest'
+import { fetchCertChain } from '@main/services/tlsCertChain'
+import {
+  createVpnWarningService,
+  networkHash,
+  type VpnWarningService
+} from '@main/services/vpnWarning'
 import { MAX_SCREENSHOT_SIZE, MANIFEST_FILENAME } from '@shared/constants'
 
 // Keep ingest hermetic: the corroboration-only TLS re-fetch (#123) would
@@ -1963,5 +1969,210 @@ describe('startCaptureServer bind failure', () => {
     } finally {
       await release()
     }
+  })
+})
+
+// The VPN warning before a Capture from the popup (#2060, ADR-0032). The routes run the app's own
+// VpnWarningService for the site occasion; what the popup does with the answer is pinned in
+// tests/components/extension/popupVpnWarning.test.tsx.
+describe('the VPN warning routes', () => {
+  const NETWORK = { name: 'Example Network', routerMac: '00:00:5e:00:53:02' }
+  const OTHER_NETWORK = { name: 'Harbour Wi-Fi', routerMac: '00:00:5e:00:53:03' }
+  let tempDir: string
+  let baseUrl: string
+  let vpnWarning: VpnWarningService
+  let muted: string[]
+  // The network the next reading sees.
+  let network: typeof NETWORK
+
+  beforeEach(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-vpn-route-test-'))
+    await initDatabase(':memory:')
+    initStorage(join(tempDir, 'captures'))
+    initSettings(tempDir)
+    updateSettings({ operatorName: 'Test Operator' })
+    resetInstallationId()
+    initInstallationId(tempDir)
+    sessionService = createSessionService()
+    muted = []
+    network = NETWORK
+    vpnWarning = createVpnWarningService({
+      detect: async () => ({ vpnSeen: false, network }),
+      egressKind: () => 'direct',
+      mutedNetworks: () => muted,
+      muteNetwork: (hash) => {
+        muted.push(hash)
+      }
+    })
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
+    const captureLifecycle = createCaptureLifecycle({ selectorLifecycle, sessionService })
+    await startCaptureServer(
+      { selectorLifecycle, captureLifecycle, token: TEST_TOKEN, sessionService, vpnWarning },
+      0
+    )
+    baseUrl = `http://127.0.0.1:${getCaptureServerPort()}`
+  })
+
+  afterEach(async () => {
+    await stopCaptureServer()
+    closeDatabase()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  function postJson(path: string, body: unknown): Promise<Response> {
+    return fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'X-Birdbrain-Token': TEST_TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+  }
+
+  const check = async (caseId: string): Promise<JsonBody> =>
+    readJson(await postJson('/api/vpn-warning/check', { caseId }))
+
+  it('warns once per Case, recording the answer in the service the app shares', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+
+    expect(await check(id)).toEqual({
+      caseId: id,
+      warn: true,
+      canMute: true,
+      network: networkHash(NETWORK)
+    })
+    const answered = await postJson('/api/vpn-warning/answer', { caseId: id, choice: 'continue' })
+    expect(answered.status).toBe(200)
+    expect(await readJson(answered)).toEqual({ ok: true })
+
+    expect(await check(id)).toMatchObject({ warn: false })
+    // Main hands this instance to the IPC handlers too, so the app's own warning is quiet.
+    expect(await vpnWarning.check(id, 'site')).toMatchObject({ warn: false })
+    // The popup answers the site warning only; a Capture Session start still warns (rule 3).
+    expect(await vpnWarning.check(id, 'session')).toMatchObject({ warn: true })
+    expect(muted).toEqual([])
+  })
+
+  it('stops warning on the network the warning was raised on', async () => {
+    const first = createCase({ name: 'Ferry Line' })
+    const second = createCase({ name: 'Harbour' })
+
+    const { network } = await check(first.id)
+    await postJson('/api/vpn-warning/answer', {
+      caseId: first.id,
+      choice: 'mute-network',
+      network
+    })
+
+    expect(muted).toEqual([networkHash(NETWORK)])
+    expect(await check(second.id)).toMatchObject({ warn: false })
+  })
+
+  // A second check for the Case, after the network changed, replaces the network the app holds
+  // for its warning. The mute names the network the Operator was shown, so it mutes neither.
+  it('mutes nothing when the network shown is not the one a later check holds', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+
+    const shown = await check(id)
+    network = OTHER_NETWORK
+    expect(await check(id)).toMatchObject({ warn: true, network: networkHash(OTHER_NETWORK) })
+    const answered = await postJson('/api/vpn-warning/answer', {
+      caseId: id,
+      choice: 'mute-network',
+      network: shown.network
+    })
+
+    expect(answered.status).toBe(200)
+    expect(muted).toEqual([])
+  })
+
+  it('answers that no warning is due inside a Capture Session recording into the Case', async () => {
+    const recorded = createCase({ name: 'Ferry Line' })
+    const other = createCase({ name: 'Harbour' })
+    sessionService.activateCase(recorded.id)
+    sessionService.start()
+
+    expect(await check(recorded.id)).toEqual({ caseId: recorded.id, warn: false, canMute: false })
+    // A session recording into another Case was not warned for this one.
+    expect(await check(other.id)).toMatchObject({ warn: true })
+
+    // Read at each check, so a session stopped after the popup opened is honoured.
+    sessionService.stop()
+    expect(await check(recorded.id)).toMatchObject({ warn: true })
+  })
+
+  // ADR-0032 rule 4: the warning is not evidence. A check and an answer write no Capture and no
+  // Manifest Entry, and contact no site; the Capture the popup sends afterwards is the contact.
+  it('leaves no Capture, no Manifest Entry and no certificate fetch', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+    vi.mocked(fetchCertChain).mockClear()
+
+    await check(id)
+    await postJson('/api/vpn-warning/answer', { caseId: id, choice: 'continue' })
+
+    expect(listCaptures(id)).toHaveLength(0)
+    expect(existsSync(join(tempDir, 'captures', id, MANIFEST_FILENAME))).toBe(false)
+    expect(fetchCertChain).not.toHaveBeenCalled()
+
+    // Self-proving: the Capture sent after Continue does fetch, through the mock watched above.
+    const form = new FormData()
+    form.append('source', 'manual')
+    form.append('caseId', id)
+    form.append('url', 'https://example.com/crew')
+    form.append('mhtml', new Blob(['<html>crew</html>'], { type: 'multipart/related' }), 'c.mhtml')
+    const sent = await fetch(`${baseUrl}/api/captures`, {
+      method: 'POST',
+      body: form,
+      headers: { 'X-Birdbrain-Token': TEST_TOKEN }
+    })
+    expect(sent.status).toBe(200)
+    expect(listCaptures(id)).toHaveLength(1)
+    expect(fetchCertChain).toHaveBeenCalledExactlyOnceWith('https://example.com/crew')
+  })
+
+  it('refuses an unknown Case, a malformed request and a request without the token', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+
+    expect((await postJson('/api/vpn-warning/check', { caseId: 'missing' })).status).toBe(404)
+    const unknown = { caseId: 'missing', choice: 'continue' }
+    expect((await postJson('/api/vpn-warning/answer', unknown)).status).toBe(404)
+    expect((await postJson('/api/vpn-warning/check', {})).status).toBe(400)
+    const stop = { caseId: id, choice: 'stop' }
+    expect((await postJson('/api/vpn-warning/answer', stop)).status).toBe(400)
+    const anonymous = await fetch(`${baseUrl}/api/vpn-warning/check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ caseId: id })
+    })
+    expect(anonymous.status).toBe(401)
+
+    // None of the refusals reached the service.
+    expect(await check(id)).toMatchObject({ warn: true })
+  })
+})
+
+// `src/main/index.ts` is outside the unit runner, so its wiring is read from source. The IPC
+// handlers and the capture server must share one VpnWarningService: with two, a Case answered in
+// the popup would be warned again in the app this run, and the other way round (#2060).
+describe('the VPN warning service at launch', () => {
+  const boot = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf-8')
+
+  function objectArgumentOf(call: string): string {
+    expect(boot.split(call)).toHaveLength(2)
+    const open = boot.indexOf('{', boot.indexOf(call))
+    let depth = 0
+    for (let at = open; at < boot.length; at++) {
+      if (boot[at] === '{') depth++
+      else if (boot[at] === '}' && --depth === 0) return boot.slice(open, at + 1)
+    }
+    throw new Error(`no object argument after ${call}`)
+  }
+
+  it('is created once and handed to both the IPC handlers and the capture server', () => {
+    expect(boot.match(/createVpnWarningService\(/g)).toHaveLength(1)
+    const created = /const (\w+) = createVpnWarningService\(\)/.exec(boot)
+    expect(created).not.toBeNull()
+    const handedOver = new RegExp(`\\bvpnWarning(: ${created![1]})?[,\\s}]`)
+
+    expect(objectArgumentOf('registerIpcHandlers({')).toMatch(handedOver)
+    expect(objectArgumentOf('await startCaptureServer(')).toMatch(handedOver)
   })
 })

@@ -1,14 +1,17 @@
 import { createHash } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
+import type { Selector } from '@shared/types'
 import { extractData } from '@main/services/dataExtractor'
 import type { ExtractedDatum } from '@main/services/dataExtractor'
 import { htmlFromStoredPage } from '@main/services/extraction/extractionSource'
+import { DEFAULT_REGEX_TIMEOUT_MS, type SafeRegexOutcome } from '@main/services/safeRegex'
 import { extractFields, type FieldBuildData } from '@main/services/search/fieldExtractor'
+import { selectorMatchOutcome } from '@main/services/selectorMatch'
 
-// The work the extraction utility process does for one Capture (#598), kept out
-// of its entry file so unit tests, which run without `utilityProcess`, can call
-// it directly. The main process names the stored files; the Capture Store is
-// still the only module that decides where they live.
+// The work the extraction utility process does for one Capture (#598), and for the launched
+// browser's live Selector check (#2423), kept out of its entry file so unit tests, which run
+// without `utilityProcess`, can call it directly. The main process names the stored files; the
+// Capture Store is still the only module that decides where they live.
 
 export interface ExtractionRequest {
   mhtmlPath: string
@@ -49,6 +52,30 @@ export type ExtractionReplyMessage =
 export type FieldBuildReply =
   | { ok: true; result: FieldBuildData; durationMs: number }
   | { ok: false; error: ExtractionErrorInfo; durationMs: number }
+
+// A launched page's text and the Active Case's enabled Selectors, which the main process reads
+// from the database; this process never opens it.
+export interface SelectorCheckRequest {
+  kind: 'selectors'
+  text: string
+  selectors: Selector[]
+}
+
+export interface SelectorCheckRequestMessage extends SelectorCheckRequest {
+  id: number
+}
+
+// One outcome per Selector, in the order the request listed them.
+export interface SelectorCheckReplyMessage {
+  id: number
+  kind: 'selectors'
+  outcomes: SafeRegexOutcome[]
+  durationMs: number
+}
+
+// An extraction request carries no `kind`, as it did before the check existed.
+export type ProcessRequestMessage = ExtractionRequestMessage | SelectorCheckRequestMessage
+export type ProcessReplyMessage = ExtractionReplyMessage | SelectorCheckReplyMessage
 
 function readIfPresent(path: string): Buffer | null {
   return existsSync(path) ? readFileSync(path) : null
@@ -140,4 +167,20 @@ function buildFields(
   } catch (err) {
     return { ok: false, error: errorInfo(err), durationMs: performance.now() - t0 }
   }
+}
+
+// The ingest rule (`selectorMatchOutcome`), with a timeout kept apart from no match. Every
+// Selector gets the production budget; a test passes a smaller one.
+export function handleSelectorCheckMessage(
+  { id, text, selectors }: SelectorCheckRequestMessage,
+  budgetMs: number = DEFAULT_REGEX_TIMEOUT_MS
+): SelectorCheckReplyMessage {
+  const t0 = performance.now()
+  const outcomes = selectors.map((selector) => selectorMatchOutcome(selector, text, budgetMs))
+  return { id, kind: 'selectors', outcomes, durationMs: performance.now() - t0 }
+}
+
+// What the process entry answers each message with.
+export function handleProcessMessage(message: ProcessRequestMessage): ProcessReplyMessage {
+  return 'kind' in message ? handleSelectorCheckMessage(message) : handleExtractionMessage(message)
 }

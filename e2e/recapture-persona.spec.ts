@@ -14,8 +14,9 @@ import type { Capture } from '@shared/types'
 // Electron: the page gets the Persona's imported cookie and the Capture is stamped with the
 // Persona, another Persona and no Persona get no cookie, the HTTP cache and a page's service
 // worker answer nothing, the session follows the Egress on every render, permissions read as
-// denied and a popup opens nothing, and a delete waits for the render it stops. No screen queues
-// such a job yet, so every job is queued through the bridge with a Persona id.
+// denied and a popup opens nothing, and a delete waits for the render it stops. The last three
+// tests queue through the screens (#2420): the paste dialog, and the Recapture dialog from the
+// selection bar, the details menu and the row menu. The others queue through the bridge.
 
 type Win = { birdbrain: BirdbrainAPI }
 
@@ -520,5 +521,203 @@ test.describe('Recapture on a Persona session', () => {
         }
       ]
     })
+  })
+
+  // Through the New Case form, as the specs that drive the Captures screen do.
+  async function caseOnScreen(page: Page, name: string): Promise<string> {
+    await page.evaluate(() => {
+      window.location.hash = '/cases/new?blank=true'
+    })
+    await page.waitForSelector('[data-testid="case-name-input"]', { timeout: 10_000 })
+    await page.fill('[data-testid="case-name-input"]', name)
+    await page.click('[data-testid="case-create-btn"]')
+    await page.waitForURL(/#\/cases\/.+\/overview/, { timeout: 10_000 })
+    return page.url().match(/cases\/([^/]+)/)![1]
+  }
+
+  const showCaptures = (page: Page, caseId: string): Promise<void> =>
+    page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/captures`
+    }, caseId)
+
+  // The Case's jobs once `count` of them exist and every one has ended.
+  async function endedJobs(
+    page: Page,
+    caseId: string,
+    count: number
+  ): Promise<BackgroundJobView[]> {
+    const all = (): Promise<BackgroundJobView[]> =>
+      page.evaluate(
+        (id) => (window as unknown as Win).birdbrain.recapture.listJobs({ caseId: id }),
+        caseId
+      )
+    const ended = ({ state }: BackgroundJobView): boolean => !/^(queued|running)$/.test(state)
+    await expect
+      .poll(async () => (await all()).filter(ended).length, { timeout: 240_000 })
+      .toBe(count)
+    return all()
+  }
+
+  test('the paste dialog captures as the chosen Persona, which stamps the Capture and gets the cookie', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(180_000)
+    const caseId = await caseOnScreen(page, 'Persona Paste E2E')
+    const harbor = await personaWithCookie(electronApp, page, 'Harbor Desk')
+    await showCaptures(page, caseId)
+
+    const from = seen.length
+    await page.click('[data-testid="capture-menu-btn"]')
+    await page.waitForSelector('[data-testid="add-urls-input"]', { timeout: 10_000 })
+    await page.fill('[data-testid="add-urls-input"]', `${baseUrl}/pasted`)
+    const picker = page.getByTestId('add-urls-persona')
+    await expect(picker).toHaveValue('none')
+    await picker.selectOption({ label: 'Harbor Desk' })
+    await expect(page.getByTestId('add-urls-persona-consequence')).toContainText(
+      'Harbor Desk’s cookies'
+    )
+    await page.click('[data-testid="add-urls-submit"]')
+
+    const [job] = await endedJobs(page, caseId, 1)
+    expect(job).toMatchObject({ state: 'stored', personaId: harbor })
+    expect(requestsFor('/pasted', from).map(({ cookie }) => cookie)).toEqual([COOKIE])
+    expect(await captureOf(page, job.captureId!)).toMatchObject({
+      method: 'background',
+      personaId: harbor,
+      personaLabel: 'Harbor Desk'
+    })
+    expect(await entryOf(page, caseId, job.captureId!)).toMatchObject({
+      personaId: harbor,
+      personaLabel: 'Harbor Desk'
+    })
+
+    // Capture details name the Persona the render used.
+    await page.getByTestId('capture-item').first().click()
+    const personaRow = page.getByTestId('capture-details-persona')
+    await expect(personaRow).toContainText('Harbor Desk')
+    await expect(personaRow).toContainText('persona session used')
+  })
+
+  test('the selection bar recaptures two selected Captures as one Persona, each with the cookie', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    const caseId = await caseOnScreen(page, 'Persona Selection E2E')
+    const harbor = await personaWithCookie(electronApp, page, 'Harbor Desk')
+    const sources = [
+      (await render(page, caseId, '/selected-a')).captureId!,
+      (await render(page, caseId, '/selected-b')).captureId!
+    ]
+    await electronApp.windows()[0].setViewportSize({ width: 1400, height: 900 })
+    await showCaptures(page, caseId)
+
+    const rows = page.getByTestId('capture-item')
+    await expect(rows).toHaveCount(2, { timeout: 15_000 })
+    await rows.first().hover()
+    await rows.first().getByTestId('capture-select-checkbox').click()
+    await rows.nth(1).click({ modifiers: ['ControlOrMeta'] })
+    const bar = page.getByTestId('capture-selection-bar')
+    await expect(bar.getByText('2 selected')).toBeVisible()
+
+    const from = seen.length
+    await bar.getByTitle('Recapture with Persona…').click()
+    const dialog = page.getByTestId('recapture-persona-dialog')
+    await expect(dialog.getByTestId('recapture-persona-subtitle')).toHaveText(
+      '2 Captures · 127.0.0.1'
+    )
+    await dialog.getByRole('radio', { name: /^Harbor Desk/ }).check()
+    await expect(dialog.getByTestId('recapture-persona-consequence')).toHaveText(
+      '127.0.0.1 receives Harbor Desk’s cookies, and a sent request cannot be taken back.'
+    )
+    await dialog.getByRole('button', { name: 'Recapture as Harbor Desk' }).click()
+    await expect(dialog.getByTestId('recapture-persona-result')).toHaveText(
+      '2 queued as Harbor Desk'
+    )
+
+    const recaptures = (await endedJobs(page, caseId, 4)).filter(({ supersedesCaptureId }) =>
+      sources.includes(supersedesCaptureId ?? '')
+    )
+    expect(recaptures.map(({ supersedesCaptureId }) => supersedesCaptureId).sort()).toEqual(
+      [...sources].sort()
+    )
+    for (const job of recaptures) {
+      expect(job).toMatchObject({ state: 'stored', personaId: harbor })
+      expect(await captureOf(page, job.captureId!)).toMatchObject({
+        method: 'background',
+        personaId: harbor,
+        personaLabel: 'Harbor Desk',
+        supersedesCaptureId: job.supersedesCaptureId
+      })
+      expect(await entryOf(page, caseId, job.captureId!)).toMatchObject({
+        personaId: harbor,
+        personaLabel: 'Harbor Desk'
+      })
+      expect(await textOf(page, job.captureId!)).toContain(`COOKIE-HEADER=[${COOKIE}]`)
+    }
+    for (const path of ['/selected-a', '/selected-b']) {
+      expect(requestsFor(path, from).map(({ cookie }) => cookie)).toEqual([COOKIE])
+    }
+  })
+
+  // #1499 asks for a stored, stamped Capture from each of the three places, not the one above.
+  test('the details menu and the row menu each recapture their Capture as the Persona, with the cookie', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(300_000)
+    const caseId = await caseOnScreen(page, 'Persona Menus E2E')
+    const harbor = await personaWithCookie(electronApp, page, 'Harbor Desk')
+    const fromDetails = (await render(page, caseId, '/from-details')).captureId!
+    const fromRow = (await render(page, caseId, '/from-row')).captureId!
+    await electronApp.windows()[0].setViewportSize({ width: 1400, height: 900 })
+    await showCaptures(page, caseId)
+    const row = (id: string) =>
+      page.locator(`[data-testid="capture-item"][data-capture-id="${id}"]`)
+    const dialog = page.getByTestId('recapture-persona-dialog')
+
+    async function sendAsHarbor(): Promise<void> {
+      await expect(dialog.getByTestId('recapture-persona-subtitle')).toContainText('127.0.0.1')
+      await dialog.getByRole('radio', { name: /^Harbor Desk/ }).check()
+      await dialog.getByRole('button', { name: 'Recapture as Harbor Desk' }).click()
+      await expect(dialog.getByTestId('recapture-persona-result')).toHaveText(
+        '1 queued as Harbor Desk'
+      )
+      await dialog.getByRole('button', { name: 'Close' }).click()
+      await expect(dialog).toBeHidden()
+    }
+
+    const from = seen.length
+    await row(fromDetails).click()
+    await page.click('[data-testid="capture-details-actions-btn"]')
+    await page.click('[data-testid="capture-details-recapture-persona-btn"]')
+    await sendAsHarbor()
+    await endedJobs(page, caseId, 3)
+
+    await row(fromRow).click({ button: 'right' })
+    await page.getByTestId('context-menu-item-capture-recapture-persona').click()
+    await sendAsHarbor()
+
+    const jobs = await endedJobs(page, caseId, 4)
+    const places = [
+      [fromDetails, '/from-details'],
+      [fromRow, '/from-row']
+    ] as const
+    for (const [source, path] of places) {
+      const job = jobs.find(({ supersedesCaptureId }) => supersedesCaptureId === source)
+      expect(job, path).toMatchObject({ state: 'stored', personaId: harbor })
+      expect(await captureOf(page, job!.captureId!)).toMatchObject({
+        method: 'background',
+        personaId: harbor,
+        personaLabel: 'Harbor Desk',
+        supersedesCaptureId: source
+      })
+      expect(await entryOf(page, caseId, job!.captureId!)).toMatchObject({
+        personaId: harbor,
+        personaLabel: 'Harbor Desk'
+      })
+      expect(requestsFor(path, from).map(({ cookie }) => cookie)).toEqual([COOKIE])
+    }
   })
 })

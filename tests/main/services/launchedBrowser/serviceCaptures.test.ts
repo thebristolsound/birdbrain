@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { EgressSetting, LaunchedBrowserStatus } from '@shared/types'
+import type { EgressSetting, LaunchedBrowserStatus, Selector } from '@shared/types'
 import type {
   AdmissionOutcome,
   AdmissionRefusal,
@@ -13,8 +13,10 @@ import type {
   TabCaptureArtifacts,
   TabCaptureInput
 } from '@main/services/launchedBrowser/captureTab'
+import { LAUNCHED_BROWSER_COMMANDS } from '@main/services/launchedBrowser/commands'
 import { prepareEgressChecks } from '@main/services/launchedBrowser/egressChecks'
 import { launchBrowser } from '@main/services/launchedBrowser/launcher'
+import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import {
   CAPTURE_SHORTCUT,
   createLaunchedBrowserService,
@@ -104,6 +106,7 @@ interface Options {
   registers?: boolean
   browser?: FakeBrowserOptions
   capture?: (input: TabCaptureInput) => Promise<TabCaptureArtifacts>
+  selectorCheck?: Omit<SelectorCheckDeps, 'caseId'>
 }
 
 function harness(options: Options = {}) {
@@ -155,7 +158,8 @@ function harness(options: Options = {}) {
       },
       birdbrainVersion: 'test',
       citationOf: (_id, exhibitNumber) => `NK-${exhibitNumber}`,
-      capture
+      capture,
+      ...(options.selectorCheck ? { selectorCheck: options.selectorCheck } : {})
     }
   })
   ref.stop = () => service.sessionEnded()
@@ -196,6 +200,7 @@ function harness(options: Options = {}) {
   }
   return {
     service,
+    session,
     statuses,
     admitted,
     register,
@@ -717,6 +722,100 @@ describe('releasing the recordings', () => {
     const before = released.count
     await h.service.endCaptureSession()
     expect(released.count).toBe(before + 1)
+  })
+})
+
+// The live Selector check (#2423) as the service wires it: the Active Case of the running Capture
+// Session, and the panel's status.
+describe('the live Selector check', () => {
+  const TEXT = 'Acme Widgets order'
+  const BRAND: Selector = {
+    id: 'brand',
+    caseId: 'case-1',
+    pattern: 'acme widgets',
+    isRegex: false,
+    enabled: true,
+    label: 'Brand',
+    createdAt: '2026-12-07T00:00:00.000Z'
+  }
+  const pageText: NonNullable<FakeBrowserOptions['respond']> = ({ method }) => {
+    if (method === 'Page.createIsolatedWorld') return { result: { executionContextId: 5 } }
+    if (method === 'Runtime.evaluate') {
+      return { result: { result: { type: 'string', value: TEXT } } }
+    }
+    return undefined
+  }
+  const checking = () => {
+    const matchSelectors = vi.fn(async () => ({
+      ok: true as const,
+      outcomes: ['match' as const],
+      durationMs: 1
+    }))
+    const readSelectors = vi.fn(() => [BRAND])
+    return {
+      matchSelectors,
+      readSelectors,
+      deps: {
+        client: { matchSelectors },
+        readSelectors,
+        exclusion: () => ({ kind: 'no-match' as const }),
+        timings: { networkIdleMs: 0, networkIdleMaxMs: 0, loadMaxMs: 0, retryMs: 0 }
+      }
+    }
+  }
+  const selectorWorlds = (h: ReturnType<typeof harness>) =>
+    h
+      .browser()
+      .commands.filter(
+        ({ method, params }) =>
+          method === 'Page.createIsolatedWorld' && params.worldName === 'birdbrain-selector-check'
+      )
+
+  it("lists a tab's matches on the panel's status, sending only the engine's listed commands", async () => {
+    const check = checking()
+    const h = harness({ browser: { respond: pageText }, selectorCheck: check.deps })
+    await h.open()
+    await h.loadFirstTab()
+    const listed = [{ id: 'brand', pattern: 'acme widgets', label: 'Brand' }]
+    await vi.waitFor(() => expect(h.tabs()[0]).toMatchObject({ matchesNow: listed }))
+    const last = h.statuses.at(-1)
+    expect(last?.state === 'open' && last.browser.tabs[0]).toMatchObject({ matchesNow: listed })
+    expect(check.matchSelectors).toHaveBeenCalledWith(TEXT, [BRAND])
+    expect(check.readSelectors.mock.calls).toEqual([['case-1']])
+    const methods = h
+      .browser()
+      .methods()
+      .map((method) => method.split('@')[0])
+    for (const method of methods) expect(LAUNCHED_BROWSER_COMMANDS).toContain(method)
+    expect(methods).not.toContain('Runtime.enable')
+  })
+
+  it('reads no page once the Capture Session has stopped, while the browser closes', async () => {
+    const check = checking()
+    const h = harness({
+      browser: {
+        respond: (command) => (command.method === 'Browser.close' ? 'silent' : pageText(command)),
+        exitOnKill: false
+      },
+      selectorCheck: check.deps
+    })
+    await h.open()
+    h.session.stop()
+    await h.loadFirstTab()
+    await settle()
+    expect(h.service.status().state).toBe('closing')
+    expect(selectorWorlds(h)).toEqual([])
+    expect(check.readSelectors).not.toHaveBeenCalled()
+    expect(check.matchSelectors).not.toHaveBeenCalled()
+  })
+
+  it('reads no page without the check, as before it existed', async () => {
+    const h = harness({ browser: { respond: pageText } })
+    await h.open()
+    await h.loadFirstTab()
+    await settle()
+    expect(selectorWorlds(h)).toEqual([])
+    expect(h.tabs()[0]).not.toHaveProperty('matchesNow')
   })
 })
 

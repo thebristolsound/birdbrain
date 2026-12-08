@@ -5,6 +5,7 @@ import type { NoteAnchor } from '@shared/noteAnchor'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { ClaimCheck } from '@shared/investigation'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
+import type { ToolReport } from '../packages/tool-report/index'
 
 export interface Case {
   id: string
@@ -127,6 +128,16 @@ export interface LaunchedBrowserTab {
   url: string
   firstRequest?: boolean
   refusal?: LaunchedTabRefusal
+  // The Active Case Selectors the tab's page matched when the engine last checked it (#2423);
+  // absent until a check of the page has answered. Live only: no Persisted Match stands behind it.
+  matchesNow?: LaunchedTabSelector[]
+}
+
+// A Selector as a tab row names it: by its label, or by its pattern when it has none.
+export interface LaunchedTabSelector {
+  id: string
+  pattern: string
+  label?: string
 }
 
 // The last clicked Capture in the launched browser, as the panel shows it (`1l`).
@@ -1306,7 +1317,9 @@ export const LOG_CODES = [
   // Capture stored.
   'launchedBrowser.capture_failed',
   'launchedBrowser.capture_part_failed',
-  'launchedBrowser.shortcut_failed'
+  'launchedBrowser.shortcut_failed',
+  // A live Selector check (#2423) of a page that is still open, which failed.
+  'launchedBrowser.selector_check_failed'
 ] as const
 export type LogCode = (typeof LOG_CODES)[number]
 
@@ -2076,6 +2089,13 @@ export interface StagingCommitResult {
 export interface StagingDiscardResult {
   discarded: string[]
 }
+
+// A pooled file read as a tool report (#2419). `refused` is the pool's answer, with the
+// commit's reason names. Otherwise `report` is the package's answer; a file over the size
+// limit is its `size-limit` refusal whichever side refused it.
+export type StagingToolReportResult =
+  | { status: 'refused'; reason: 'changed' | 'missing' | 'not_found' }
+  | { status: 'report'; report: ToolReport }
 
 // --- Shared Case sync (#1512) ----------------------------------------------
 

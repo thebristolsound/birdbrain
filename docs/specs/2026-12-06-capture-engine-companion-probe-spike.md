@@ -3,8 +3,9 @@
 **Date:** 2026-12-06
 
 **Status:** A measurement, not a decision. Complete for Chromium 155 and Chrome for Testing 159 on
-one Linux host, apart from the entries marked not measured. The host has no Chrome, Edge, or Brave,
-and no Windows or macOS row is measured.
+one Linux host, apart from the entries marked not measured. A second run on 2026-12-07 measured
+Brave 158 on one Windows host; [The Windows run](#the-windows-run) holds its answers. Chrome and
+Edge are not measured on any platform, and no macOS row is measured.
 
 Answers probe questions P1 to P12 of the
 [Companion design](2026-10-17-capture-engine-companion-design.md) (Open questions, "Probe questions
@@ -20,7 +21,8 @@ unpacked extensions to a temporary directory, and launched a browser on a new pr
 loaded. The first extension's service worker ran one configuration and posted each result to the
 script. The second extension exists only so P6 has another extension's page and another
 extension's debugger session to meet. Each configuration ran once per browser on 2026-12-06, apart
-from the reruns [P3](#p3-size) names. Runs made while the script was written are not counted.
+from the reruns [P3](#p3-size) names. The Linux run is described here, and the Windows run in its
+own section. Runs made while the script was written are not counted.
 
 **Host.** Omarchy 4.5.0 (Arch Linux), kernel `7.2.15-1-omarchy`, x86-64, 18 processor cores, 14 GB of memory.
 The shell that ran the probe had `DISPLAY` and `WAYLAND_DISPLAY` unset.
@@ -37,7 +39,7 @@ root`) and sent one click or key press per run with `xdotool` 4.20260303.1.
 | ------------------------------------ | ---------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------- |
 | Chromium                             | `Chromium 155.0.8059.84 Arch Linux`      | `/usr/bin/chromium`                                          | Distribution package `chromium` `155.0.8059.84-1`         |
 | Chrome for Testing                   | `Google Chrome for Testing 159.0.8154.6` | `~/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome` | Vendor archive, downloaded before this work by Playwright |
-| Google Chrome, Microsoft Edge, Brave | Not measured                             | None found on `PATH`                                         | Not installed                                             |
+| Google Chrome, Microsoft Edge, Brave | Not measured on this host                | None found on `PATH`                                         | Not installed                                             |
 
 Chrome for Testing is not a browser an Operator uses every day. It is the kind of build the
 design's [Validation](2026-10-17-capture-engine-companion-design.md#validation) section runs its
@@ -96,11 +98,12 @@ commands; it enabled no domain but `Network`, briefly.
 The cross-site iframe was absent from `Page.getFrameTree` and present in the MHTML of P2. D7 step
 2 reads the frame tree to create the isolated world in the main frame, which this does not affect.
 
-| Product and platform              | Answer                                   |
-| --------------------------------- | ---------------------------------------- |
-| Chromium 155, Linux               | Every listed command answers             |
-| Chrome for Testing 159, Linux     | Same                                     |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host |
+| Product and platform          | Answer                                                |
+| ----------------------------- | ----------------------------------------------------- |
+| Chromium 155, Linux           | Every listed command answers                          |
+| Chrome for Testing 159, Linux | Same                                                  |
+| Brave 158, Windows            | Every listed command answers                          |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run) |
 
 ### P2: MHTML equivalence
 
@@ -133,17 +136,19 @@ The `pageCapture` output from the Chromium run is the known answer the design as
 commit, because step 5 of the split removes `pageCapture` from the Companion. It is under
 [The known answer](#the-known-answer), and the table above is the form a test compares against.
 
-| Product and platform              | Answer                                                 |
-| --------------------------------- | ------------------------------------------------------ |
-| Chromium 155, Linux               | Equal to `pageCapture.saveAsMHTML` on this fixture     |
-| Chrome for Testing 159, Linux     | Equal, with and without `--disable-field-trial-config` |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host               |
+| Product and platform          | Answer                                                        |
+| ----------------------------- | ------------------------------------------------------------- |
+| Chromium 155, Linux           | Equal to `pageCapture.saveAsMHTML` on this fixture            |
+| Chrome for Testing 159, Linux | Equal, with and without `--disable-field-trial-config`        |
+| Brave 158, Windows            | Equal to `pageCapture.saveAsMHTML`, with the same six digests |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run)         |
 
 ### P3: Size
 
-**The largest answers one `sendCommand` carried were an MHTML of 54.6 million characters, a PDF of
+**On the Linux host, the largest answers one `sendCommand` carried were an MHTML of 54.6 million characters, a PDF of
 29.1 million base64 characters, and a PNG of 1,200 × 30,000 pixels. Larger pages did not stay loaded
-on this host, so no ceiling of `sendCommand` itself was found.** The MHTML fixture, `/big` in the
+on this host, so no ceiling of `sendCommand` itself was found.** The Windows run carried an MHTML
+of 163.8 million characters. The MHTML fixture, `/big` in the
 script, is one page holding that many megabytes of text that does not compress.
 
 | Page           | `Page.captureSnapshot`, Chromium 155                                                                                                   |
@@ -161,8 +166,9 @@ in 202 ms, and the 50 MB page's tab read `unloaded` after 131 seconds in its one
 An `unloaded` tab is one the browser discarded or whose renderer ended; the probe did not find out
 which, and the host had about 6 GB of memory available.
 
-`MAX_MHTML_SIZE` is 200 MB. No MHTML above 55 million characters came back, so whether one
-`sendCommand` answer can carry an MHTML near that cap is not measured.
+`MAX_MHTML_SIZE` is 200 MB. No MHTML above 55 million characters came back on this host. On the
+Windows host one answer carried 163.8 million characters, and the 200 MB page did not finish
+loading, so whether one `sendCommand` answer can carry an MHTML at that cap is not measured.
 
 | Artifact                         | Chromium 155                                                                     |
 | -------------------------------- | -------------------------------------------------------------------------------- |
@@ -176,11 +182,12 @@ The tall pages are a plain gradient, which compresses well, so these PNG sizes a
 `Page.captureScreenshot` returned the whole 30,000-pixel height in one image: the browser applied no
 cap of its own at that size.
 
-| Product and platform              | Answer                                                                                           |
-| --------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Chromium 155, Linux               | 54.6 million characters of MHTML in one answer in about 1 to 1.5 s; no larger page stayed loaded |
-| Chrome for Testing 159, Linux     | 10.9 million characters in one answer; the 50 MB page did not stay loaded                        |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host                                                         |
+| Product and platform          | Answer                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------ |
+| Chromium 155, Linux           | 54.6 million characters of MHTML in one answer in about 1 to 1.5 s; no larger page stayed loaded |
+| Chrome for Testing 159, Linux | 10.9 million characters in one answer; the 50 MB page did not stay loaded                        |
+| Brave 158, Windows            | 163.8 million characters of MHTML in one answer in 5.4 s; the 200 MB page did not finish loading |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run)                                            |
 
 ### P4: Device pixels
 
@@ -201,14 +208,15 @@ does not bring it back to CSS pixels. The CSS height itself moved by a pixel bet
 Chromium the screenshot with no clip had the same size as the one with the clip; on Chrome for
 Testing it was 15 CSS pixels wider, the scroll bar.
 
-`--force-device-scale-factor` stands in for a display's scale here. A real display at that scale
-was not measured.
+`--force-device-scale-factor` stands in for a display's scale here. The Windows run read a real
+ratio of 1.18 with no switch.
 
-| Product and platform              | Answer                                                                               |
-| --------------------------------- | ------------------------------------------------------------------------------------ |
-| Chromium 155, Linux               | Image size is the CSS content size times `devicePixelRatio`; the caps need the ratio |
-| Chrome for Testing 159, Linux     | Same, less the scroll bar's width                                                    |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host                                             |
+| Product and platform          | Answer                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| Chromium 155, Linux           | Image size is the CSS content size times `devicePixelRatio`; the caps need the ratio         |
+| Chrome for Testing 159, Linux | Same, less the scroll bar's width                                                            |
+| Brave 158, Windows            | Image size is the CSS content size times `devicePixelRatio`, at a real ratio of 1.18 as well |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run)                                        |
 
 ### P5: The infobar
 
@@ -243,7 +251,8 @@ button at the right edge.
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Chromium 155, Linux           | Every window; 56 pixels; about 5.3 s after the last detach; Cancel and the close button detach with `canceled_by_user` |
 | Chrome for Testing 159, Linux | Same; the close button was not clicked                                                                                 |
-| Edge, Brave wording; Chrome   | Not measured: not installed on this host                                                                               |
+| Brave 158, Windows            | Every window; 55 pixels; about 5 s after the last detach; Cancel and the close button detach with `canceled_by_user`   |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run)                                                                  |
 
 ### P6: Refused attaches
 
@@ -270,11 +279,12 @@ browsers gave the same answers and the same text.
 A screenshot policy (`DisableScreenshots`, or a Data Loss Prevention rule) was not measured: the
 host has no managed policy.
 
-| Product and platform              | Answer                                   |
-| --------------------------------- | ---------------------------------------- |
-| Chromium 155, Linux               | As the table                             |
-| Chrome for Testing 159, Linux     | Same                                     |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host |
+| Product and platform          | Answer                                                |
+| ----------------------------- | ----------------------------------------------------- |
+| Chromium 155, Linux           | As the table                                          |
+| Chrome for Testing 159, Linux | Same                                                  |
+| Brave 158, Windows            | As the table, with the same error strings             |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run) |
 
 ### P7: Service worker lifetime
 
@@ -294,11 +304,12 @@ and no `fetch`.
 The 330-second command outlasted the five minutes the lifecycle page gives a single request. A
 120-second Scroll-to-load made of round trips (D9) is inside what was measured.
 
-| Product and platform              | Answer                                                            |
-| --------------------------------- | ----------------------------------------------------------------- |
-| Chromium 155, Linux               | An attached session keeps the worker alive; one command ran 330 s |
-| Chrome for Testing 159, Linux     | An attached session keeps the worker alive; one command ran 120 s |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host                          |
+| Product and platform          | Answer                                                            |
+| ----------------------------- | ----------------------------------------------------------------- |
+| Chromium 155, Linux           | An attached session keeps the worker alive; one command ran 330 s |
+| Chrome for Testing 159, Linux | An attached session keeps the worker alive; one command ran 120 s |
+| Brave 158, Windows            | An attached session keeps the worker alive; one command ran 330 s |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run)             |
 
 ### P8: Waiting for lazy loads
 
@@ -325,11 +336,12 @@ count, read zero with `Runtime.enable` on as well, so it failed its positive con
 nothing about `Network`. The stage-2 probe's stronger check for `Runtime.enable` (its P3, second
 host) was not run here.
 
-| Product and platform              | Answer                                                                                                                                                |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Chromium 155, Linux               | Finished loads are visible without `Network`; in-flight requests are not. Nothing recorded changed with `Network` on, by checks that cannot detect it |
-| Chrome for Testing 159, Linux     | Same                                                                                                                                                  |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host                                                                                                              |
+| Product and platform          | Answer                                                                                                                                                |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chromium 155, Linux           | Finished loads are visible without `Network`; in-flight requests are not. Nothing recorded changed with `Network` on, by checks that cannot detect it |
+| Chrome for Testing 159, Linux | Same                                                                                                                                                  |
+| Brave 158, Windows            | Same as Chromium                                                                                                                                      |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run)                                                                                                 |
 
 ### P9: What the page can observe
 
@@ -355,11 +367,12 @@ as `true`.
 The comparison with today's stitcher was not measured: the probe did not load the shipped
 extension, which needs the app running to capture.
 
-| Product and platform              | Answer                                                                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Chromium 155, Linux               | `resize` at the infobar and at the screenshot, `scroll`, `beforeprint`, `afterprint`; `navigator.webdriver` stays `false` |
-| Chrome for Testing 159, Linux     | Same                                                                                                                      |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host                                                                                  |
+| Product and platform          | Answer                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Chromium 155, Linux           | `resize` at the infobar and at the screenshot, `scroll`, `beforeprint`, `afterprint`; `navigator.webdriver` stays `false` |
+| Chrome for Testing 159, Linux | Same                                                                                                                      |
+| Brave 158, Windows            | Same as Chromium                                                                                                          |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run)                                                                     |
 
 ### P10: Install and reload
 
@@ -374,11 +387,13 @@ the same profile with the same `--load-extension`. On the second launch the work
 display showed no warning. An extension loaded from the command line is loaded anew at each launch,
 so this says nothing about what an Operator sees on Reload, and nothing about a packed update.
 
-| Product and platform                                                  | Answer                                      |
-| --------------------------------------------------------------------- | ------------------------------------------- |
-| Reload of an unpacked extension at `chrome://extensions`, any product | Not measured: needs a person at the browser |
-| Update of a packed extension, any product                             | Not measured: no packed extension was built |
-| Command-line load, Chromium 155 and Chrome for Testing 159, Linux     | The permission is granted with no warning   |
+| Product and platform                                                  | Answer                                                |
+| --------------------------------------------------------------------- | ----------------------------------------------------- |
+| Reload of an unpacked extension at `chrome://extensions`, any product | Not measured: needs a person at the browser           |
+| Update of a packed extension, any product                             | Not measured: no packed extension was built           |
+| Command-line load, Chromium 155 and Chrome for Testing 159, Linux     | The permission is granted with no warning             |
+| Command-line load, Brave 158, Windows                                 | The permission is granted with no warning             |
+| Chrome, Edge, any platform                                            | Not measured: see [The Windows run](#the-windows-run) |
 
 ### P11: Browser identity
 
@@ -394,13 +409,15 @@ so this says nothing about what an Operator sees on Reload, and nothing about a 
 | `getHighEntropyValues`: `platformVersion`, `model`                  | Empty strings                                                                                           | Empty strings                    |
 
 Neither build names a product beyond `Chromium`, so these readings do not tell Chrome for Testing
-from Chromium. What Chrome, Edge, and Brave put in the brand list was not measured.
+from Chromium. Brave on Windows adds `Brave` to the brand list. What Chrome and Edge put there
+was not measured.
 
-| Product and platform              | Answer                                                               |
-| --------------------------------- | -------------------------------------------------------------------- |
-| Chromium 155, Linux               | Reduced user agent; full version only through `getHighEntropyValues` |
-| Chrome for Testing 159, Linux     | Same; brands name `Chromium`                                         |
-| Chrome, Edge, Brave, any platform | Not measured: not installed on this host                             |
+| Product and platform          | Answer                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| Chromium 155, Linux           | Reduced user agent; full version only through `getHighEntropyValues`         |
+| Chrome for Testing 159, Linux | Same; brands name `Chromium`                                                 |
+| Brave 158, Windows            | Reduced user agent; brands name `Brave`; the full version is reduced as well |
+| Chrome, Edge, any platform    | Not measured: see [The Windows run](#the-windows-run)                        |
 
 ### P12: Tabs not in front
 
@@ -412,19 +429,198 @@ full content size (1,200 × 2,000 on Chromium, 1,185 × 2,000 on Chrome for Test
 The page recorded one `resize` event, then `beforeprint` and `afterprint`. The probe checked the
 image's size, not that it showed the page's current content.
 
-A tab in a minimized window was not measured. With no window manager,
+A tab in a minimized window was not measured on Linux. With no window manager,
 `chrome.windows.update({ state: 'minimized' })` returned `normal` and the window stayed as it was.
+The Windows run measured it.
 
-| Product and platform                                             | Answer                                              |
-| ---------------------------------------------------------------- | --------------------------------------------------- |
-| A background tab, Chromium 155 and Chrome for Testing 159, Linux | All three artifacts returned; the tab stayed behind |
-| A tab in a minimized window, any product                         | Not measured: the display has no window manager     |
-| Chrome, Edge, Brave, any platform                                | Not measured: not installed on this host            |
+| Product and platform                                                        | Answer                                                                                                                   |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| A background tab, Chromium 155 and Chrome for Testing 159, Linux            | All three artifacts returned; the tab stayed behind                                                                      |
+| A tab in a minimized window, Chromium 155 and Chrome for Testing 159, Linux | Not measured: the display has no window manager                                                                          |
+| Brave 158, Windows                                                          | A background tab as Linux. In a minimized window MHTML and PDF return at once, and the screenshot after 1.5 to 3 minutes |
+| Chrome, Edge, any platform                                                  | Not measured: see [The Windows run](#the-windows-run)                                                                    |
+
+## The Windows run
+
+A second run on 2026-12-07 took the same probe to a Windows desktop. It measured Brave. Chrome
+did not load the extension, and Edge is not installed there, so both stay unmeasured. Each
+configuration ran once, apart from `main`, the 10 MB size, and the 50 MB size, which ran twice.
+
+**Host.** Windows 11 Pro 25H2, build `26200.10075`, 20 logical processors, 63.7 GB of memory with
+18.9 GB free at the start. The primary monitor is 3440 × 1440 at 100% scale, and the Windows text
+size setting is 118%. Node `24.14.0` ran the script.
+
+**Desktop.** The browser ran on the real desktop, and a person was using that desktop during the
+runs. Three readings were affected, and each is named where it appears.
+
+| Product        | Version                        | Executable                                                           | Extension loaded |
+| -------------- | ------------------------------ | -------------------------------------------------------------------- | ---------------- |
+| Brave          | `Brave Browser 158.1.100.62`   | `C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe` | Yes              |
+| Google Chrome  | `Google Chrome 158.0.8127.108` | `C:\Program Files\Google\Chrome\Application\chrome.exe`              | No               |
+| Microsoft Edge | None                           | No `msedge.exe` on the machine                                       | Not run          |
+
+Both installed browsers came from the per-machine installer. The versions come from each
+executable's version resource: on Windows `chrome.exe --version` prints nothing.
+
+- **Chrome ignores `--load-extension`.** With the probe's switches, the service worker posted
+  nothing in `reload` or in `main` within 30 seconds. The browser's log reads
+  `--load-extension is not allowed in Google Chrome, ignoring.`, from `extension_service.cc`. The
+  same line appears with and without `--disable-features=DisableLoadExtensionCommandLineSwitch`.
+  The probe did not work around it: it changed no policy and used no existing profile.
+- **Edge is not installed.** The machine holds the WebView2 runtime, a Store stub package, and a
+  folder of leftover files with no browser executable. The run installed nothing.
+- **Brave loaded the extension** with the same switches and logged no warning. Brave without the
+  `--disable-features` switch was not tried.
+
+### What changed in the script
+
+The Windows port is not reproduced in this document. Its changes to the files under
+[The probe](#the-probe) were these:
+
+- **Display helpers.** A PowerShell helper replaced `import` and `xdotool`. It captures each window
+  of the browser process with `PrintWindow`, sends F12 with `keybd_event`, and clicks with
+  `SetCursorPos` and `mouse_event`. The script no longer runs under `xvfb-run`, and
+  `--ozone-platform=x11` is gone.
+- **Launch and exit.** The version comes from the executable's version resource. The script closes
+  the browser with `WM_CLOSE`, then `taskkill` after eight seconds. Brave asks for confirmation
+  when a window with several tabs closes, so most runs ended with `taskkill`.
+- **Server.** The fixture server listens on `127.0.0.1` and `127.0.0.2`, not on every address, so
+  Windows Firewall does not prompt.
+- **Window on top.** A new `top=1` argument keeps the browser's windows above the others without
+  activating them. The first `main` run lacked it, and another window covered the probe.
+- **Service worker.** The Cancel run records the time the pending command settled, the size run
+  takes its load wait from a `waitTicks` argument, and the size run records detaches.
+
+### Answers for Brave 158
+
+**P1.** Every listed command answered, with no `Runtime.enable`, over protocol version `1.3`, and
+the session received no event. `Page.getFrameTree` returned the main frame and the same-site
+iframe, not the cross-site iframe. `Browser.getVersion` failed with
+`'Browser.getVersion' wasn't found`, and `Target.getTargets` failed with `Not allowed`.
+`Page.printToPDF` returned the fixture's PDF as 86,704 base64 characters, and with
+`ReturnAsStream` it returned a handle that `IO.read` and `IO.close` served.
+
+**P2.** `Page.captureSnapshot` matched `pageCapture.saveAsMHTML` part for part. All six parts have
+the decoded sizes and SHA-256 digests of the table under [P2](#p2-mhtml-equivalence).
+
+**P3.** The largest answer one `sendCommand` carried was an MHTML of 163.8 million characters. No
+ceiling was found, and nothing at or above the 200 MB cap was measured.
+
+| Page           | Loaded after       | `Page.captureSnapshot`                                          |
+| -------------- | ------------------ | --------------------------------------------------------------- |
+| 10 MB of text  | 19 s and 22 s      | 10,923,465 characters in 216 ms and in 156 ms, over two runs    |
+| 50 MB of text  | 554 s              | 54,614,105 characters in 664 ms                                 |
+| 100 MB of text | 920 s              | 109,227,407 characters in 1,737 ms                              |
+| 150 MB of text | 4,910 s            | 163,840,707 characters in 5,352 ms                              |
+| 200 MB of text | Not within 4,862 s | Not measured: the browser's window was closed, not by the probe |
+| 250 MB of text | Not run            | Not measured                                                    |
+
+The 150 MB page's renderer used about 5.2 GB of memory and more than 5,400 seconds of processor
+time, so on this host the page's load was the limit, not memory. The 150 MB and 200 MB runs
+overlapped, which may have slowed both. A first 50 MB run read the page after 120 seconds while the
+tab was still loading and is not counted. After its snapshot the 150 MB run stalled with its window
+minimized, not by the probe, so that run has no tall-page readings.
+
+| Artifact                         | Brave 158                                                                                                                                                   |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PDF of the 10 MB page            | 17,785,704 base64 characters in 6,213 ms. An earlier run failed with `Detached while handling command.` after 5,923 ms, for a reason the run did not record |
+| PNG of a page 5,000 pixels tall  | 1,383 × 5,900; 99,504 base64 characters in 109 to 175 ms                                                                                                    |
+| PNG of a page 16,384 pixels tall | 1,383 × 19,333; 327,288 characters in 306 to 574 ms                                                                                                         |
+| PNG of a page 30,000 pixels tall | 1,383 × 35,400; 593,264 characters in 475 to 985 ms                                                                                                         |
+| PDF of each of those three pages | 22,316 to 36,876 characters in 25 to 75 ms                                                                                                                  |
+
+**P4.** The image is the CSS content size times `devicePixelRatio`, with a clip `scale` of 1. With
+no scale switch the browser read a `devicePixelRatio` of 1.18, from the Windows text size, so this
+is a reading at a real display setting.
+
+| Scale                           | `cssContentSize` | PNG with the clip | PNG with no clip |
+| ------------------------------- | ---------------- | ----------------- | ---------------- |
+| `--force-device-scale-factor=1` | 1,169 × 2,363    | 1,169 × 2,363     | 1,184 × 2,363    |
+| 1.25                            | 1,171 × 2,361    | 1,464 × 2,951     | 1,483 × 2,951    |
+| 1.5                             | 1,170 × 2,363    | 1,755 × 3,545     | 1,779 × 3,545    |
+| 2                               | 1,172 × 2,363    | 2,344 × 4,726     | 2,374 × 4,726    |
+| No switch, ratio 1.18           | 1,172 × 2,362    | 1,383 × 2,787     | 1,401 × 2,787    |
+
+The image with no clip is wider by the scroll bar, as on Chrome for Testing.
+
+**P5.** The label reads `"Companion Probe" started debugging this browser`, with a Cancel button
+and a close button, the same wording as Chromium's.
+
+- **Size.** `innerHeight` went from 813 to 758, which is 55 CSS pixels.
+- **Which windows.** With a second window open, both tabs lost the 55 pixels, and a screenshot of
+  each window shows the infobar. On Windows `--window-size` and `--window-position` also placed the
+  second window, so it sat exactly over the first.
+- **How long.** `innerHeight` was back at readings between 5,010 and 5,259 ms after the last
+  detach, at a 250 ms poll. The covered window's tab was `hidden` and still read 758 after 10
+  seconds.
+- **Cancel and the close button.** Each failed the pending command with
+  `Detached while handling command.`, 267 ms and 268 ms after the click was sent, and `onDetach`
+  reported `canceled_by_user`.
+
+**P6.** Every row of the table under [P6](#p6-refused-attaches) had the same outcome and the same
+error string. The PDF viewer's snapshot was 421,517 characters. The developer tools did not detach
+the session, whether they were open before the attach or opened with F12 during a command.
+
+**P7.** An attached session kept the worker alive through 150 seconds of commands, 75 idle
+seconds, one command of 120 seconds, and one command of 330 seconds. Detached and idle for 75
+seconds, the worker posted nothing more.
+
+**P8.** The same as Linux: `/lazy.png` showed one second after the scroll, `/slow.png` only once
+it finished, and nothing the page recorded changed with `Network` on. The detector check failed its
+positive control here too.
+
+**P9.** In the second `main` run the page recorded one `resize` at the infobar, two `scroll`
+events, one `resize` at the screenshot, `beforeprint` and `afterprint`, and one `resize` when the
+infobar went. `navigator.webdriver` stayed `false`. The first `main` run recorded `blur` and
+`visibilitychange` while another window covered the probe, and is not counted.
+
+**P10.** The command-line case matched Linux: after the reload that added `debugger`, the
+extension was enabled with no `disabledReason` and no warning on screen. The two cases the design
+asks about were not driven.
+
+**P11.**
+
+| Reading in the service worker               | Brave 158                                                                                                         |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `navigator.userAgent`                       | `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36` |
+| `navigator.userAgentData.brands`            | `Chromium` 158, `Not.A/Brand` 24, `Brave` 158                                                                     |
+| `fullVersionList`                           | `Chromium` `158.0.0.0`, `Not.A/Brand` `24.0.0.0`, `Brave` `158.0.0.0`                                             |
+| `uaFullVersion`, `platform`, `architecture` | `158.0.0.0`, `Windows`, `x86`                                                                                     |
+| `platformVersion`, `model`                  | `19.0.0`, an empty string                                                                                         |
+
+Brave names itself in the brand list, and it reduces the full version to the major version even
+through `getHighEntropyValues`.
+
+**P12.** A background tab gave all three artifacts and stayed behind: a PNG of 1,383 × 2,360 in
+560 ms, a snapshot, and a PDF. A tab in a minimized window was measured here.
+`chrome.windows.update` returned `minimized`, the attach succeeded, and `visibilityState` read
+`hidden`. `Page.captureSnapshot` answered in 10 ms and `Page.printToPDF` in 26 to 33 ms.
+`Page.captureScreenshot` returned an image of the right size only after 91,584 ms in one run and
+178,548 ms in the other. These readings come from both `main` runs, including the one another
+window covered, which P9 does not count.
+
+### Where Brave on Windows differs from Linux
+
+- **Size (P3).** Pages of 100 MB and 150 MB stayed loaded and came back in one answer. The 50 MB
+  count is the same number as on Linux.
+- **A minimized window (P12).** The screenshot takes one and a half to three minutes. The other two
+  artifacts are immediate.
+- **Brands (P11).** The list names `Brave`, the full version is reduced, and `platformVersion` is
+  `19.0.0`.
+- **The infobar (P5).** It is 55 pixels, not 56. Cancel took about 267 ms from the click, against
+  about 110 ms on Linux, with a different way of sending the click.
+- **PDF sizes.** The fixture's PDF is 86,704 base64 characters, against 39,428 on Linux, and the 10
+  MB page's is 17.8 million, against 29.1 million. The PDF viewer's snapshot is 421,517 characters,
+  against 67,191.
+
+Brave on Windows agrees with each of the seven items under
+[Answers that contradict the design](#answers-that-contradict-the-design).
 
 ## Answers that contradict the design
 
 Each item names the answer and the part of the design it affects. None was put to the maintainer
-before this report.
+before this report. The items come from the Linux run, and Brave 158 on Windows gave the same
+answer for each.
 
 - **D8, the caps (P4).** The design's arithmetic takes the screenshot's size in CSS pixels. Over
   `chrome.debugger` the image is the CSS content size times `devicePixelRatio`, with a clip
@@ -460,14 +656,17 @@ fixture.
 
 ## What this does not show
 
-- Chrome, Edge, or Brave on any platform, and anything on Windows or macOS.
+- Chrome or Edge on any platform, Brave on Linux or macOS, and anything on macOS. Branded Chrome
+  158 refused the command-line extension, so measuring Chrome needs an extension loaded another way.
+- An MHTML answer at or above the 200 MB cap (P3).
 - An extension loaded at `chrome://extensions` or installed packed. The probe's extension came
   from `--load-extension`, which grants file access and shows no permission warning (P6, P10).
-- A desktop session. Every run used `Xvfb` with no window manager: no minimized window, no window
-  stacking, and focus as `Xvfb` gives it.
-- A real display scale. P4 used `--force-device-scale-factor`.
-- Anything beyond one run per configuration per browser, apart from P3's reruns. Timings are from
-  those runs on one 18-CPU machine.
+- A desktop session on Linux. Every Linux run used `Xvfb` with no window manager: no minimized
+  window, no window stacking, and focus as `Xvfb` gives it.
+- Two windows side by side on Windows. The second window sat exactly over the first (P5).
+- A real display scale on Linux. P4 used `--force-device-scale-factor` there.
+- Anything beyond one run per configuration per browser, apart from the named reruns. Timings are
+  from those runs on one machine per platform.
 - That a page cannot detect the session. P8 and P9 cover the listed facts; the one detector check
   failed its positive control.
 - Whether a screenshot of a background tab is current (P12), and what a PDF viewer's MHTML holds

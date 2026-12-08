@@ -49,6 +49,16 @@ const parentOf = (url) => {
   return match ? Number(match[1]) : null
 }
 
+// A count GitHub left out is not a count of zero: an issue read as having no sub-issues
+// is never walked, and one read as having no blockers is offered as ready.
+const count = (raw, summary, field) => {
+  const value = raw[summary]?.[field]
+  if (!Number.isInteger(value)) {
+    throw new Error(`GitHub returned issue #${raw.number} without ${summary}.${field}`)
+  }
+  return value
+}
+
 const issueOf = (raw) => ({
   number: raw.number,
   title: raw.title,
@@ -60,8 +70,8 @@ const issueOf = (raw) => ({
   createdAt: raw.created_at,
   updatedAt: raw.updated_at,
   parent: parentOf(raw.parent_issue_url),
-  blockedBy: raw.issue_dependencies_summary?.blocked_by ?? 0,
-  subTotal: raw.sub_issues_summary?.total ?? 0
+  blockedBy: count(raw, 'issue_dependencies_summary', 'blocked_by'),
+  subTotal: count(raw, 'sub_issues_summary', 'total')
 })
 
 // GitHub lets a parent hold a sub-issue from another repository. Everything here keys an

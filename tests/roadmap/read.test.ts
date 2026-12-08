@@ -160,6 +160,25 @@ describe('readSnapshot', () => {
     expect(readSnapshot({ gh, repo: REPO }).pulls[0].closes).toEqual([10])
   })
 
+  it.each(['sub_issues_summary', 'issue_dependencies_summary'] as const)(
+    'fails when a sub-issue arrives without %s, instead of reading the count as zero',
+    (summary) => {
+      const child = { ...rawIssue(10, { parent: 1 }), [summary]: undefined }
+      const gh = fakeGh({ [OPEN]: [[ROOT]], [subs(1)]: [[child]], graphql: [pullsPage([])] })
+      expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+        `GitHub returned issue #10 without ${summary}`
+      )
+    }
+  )
+
+  it('fails when an open issue arrives without its sub-issue count', () => {
+    const loose = { ...rawIssue(30), sub_issues_summary: null }
+    const gh = fakeGh({ [OPEN]: [[ROOT, loose]] })
+    expect(() => readSnapshot({ gh, repo: REPO })).toThrow(
+      'GitHub returned issue #30 without sub_issues_summary.total'
+    )
+  })
+
   it('fails when a pull request closes more issues than GitHub listed', () => {
     const gh = fakeGh({
       [OPEN]: [[ROOT]],

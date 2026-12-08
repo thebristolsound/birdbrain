@@ -248,4 +248,41 @@ describe('RecaptureWithPersonaDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(enqueueCaptures).not.toHaveBeenCalled()
   })
+
+  it('starts again at No Persona when reopened on new Captures before it has closed', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const dialog = (captureIds: string[], open: boolean) => (
+      <QueryClientProvider client={client}>
+        <RecaptureWithPersonaDialog
+          caseId="case1"
+          captureIds={captureIds}
+          open={open}
+          onOpenChange={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(dialog(['cap-1', 'cap-2'], true))
+    await choose('Harbor Desk')
+
+    rerender(dialog(['cap-1', 'cap-2'], false))
+    // Still on screen: the closing animation has not let the old content go.
+    expect(screen.getByTestId('recapture-persona-dialog')).toBeTruthy()
+    rerender(dialog(['cap-3'], true))
+
+    expect(screen.getAllByTestId('recapture-persona-dialog')).toHaveLength(1)
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'No Persona' }).checked).toBe(true)
+    expect(sendButton().disabled).toBe(true)
+    expect(sendButton().textContent).toBe('Recapture')
+    fireEvent.click(sendButton())
+    expect(enqueueCaptures).not.toHaveBeenCalled()
+
+    await choose('Quay Watch')
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(enqueueCaptures).toHaveBeenCalledTimes(1))
+    expect(enqueueCaptures).toHaveBeenCalledWith({
+      caseId: 'case1',
+      captureIds: ['cap-3'],
+      personaId: 'p-quay'
+    })
+  })
 })

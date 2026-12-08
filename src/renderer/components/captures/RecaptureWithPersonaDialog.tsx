@@ -34,13 +34,34 @@ export function RecaptureWithPersonaDialog({
   open,
   onOpenChange
 }: RecaptureWithPersonaDialogProps) {
+  // The closing animation keeps the old content mounted, and an opening inside it reuses that
+  // content, so each opening gets a body of its own and starts again at No Persona, as
+  // PasteUrlsDialog does for its box.
+  const [wasOpen, setWasOpen] = useState(open)
+  const [opening, setOpening] = useState(0)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setOpening(opening + 1)
+  }
+
+  function close() {
+    onOpenChange(false)
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <RecaptureWithPersonaContent
-        caseId={caseId}
-        captureIds={captureIds}
-        onClose={() => onOpenChange(false)}
-      />
+      <DialogContent
+        onClose={close}
+        className="w-[440px] max-w-[440px]"
+        data-testid="recapture-persona-dialog"
+      >
+        <RecaptureWithPersonaContent
+          key={opening}
+          caseId={caseId}
+          captureIds={captureIds}
+          onClose={close}
+        />
+      </DialogContent>
     </Dialog>
   )
 }
@@ -132,11 +153,7 @@ function RecaptureWithPersonaContent({
   }
 
   return (
-    <DialogContent
-      onClose={onClose}
-      className="w-[440px] max-w-[440px]"
-      data-testid="recapture-persona-dialog"
-    >
+    <>
       <DialogHeader className="mb-3 space-y-1">
         <DialogTitle>Recapture with a Persona</DialogTitle>
         <p
@@ -206,7 +223,7 @@ function RecaptureWithPersonaContent({
           </Button>
         )}
       </DialogFooter>
-    </DialogContent>
+    </>
   )
 }
 

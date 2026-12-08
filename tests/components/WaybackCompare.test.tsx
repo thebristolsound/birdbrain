@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Capture } from '@shared/types'
+import type { WebviewRequestsBlockedEvent } from '@shared/ipc'
 import { LEGACY_HTML_PARTITION, WAYBACK_PARTITION } from '@shared/constants'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
@@ -281,6 +282,92 @@ describe('WaybackCompare', () => {
     renderCompare({ ...capture, format: 'html' })
 
     expect(await screen.findByText('No stored page archive available')).toBeDefined()
+  })
+
+  describe('the count of refused requests (#898)', () => {
+    let push: (event: WebviewRequestsBlockedEvent) => void
+
+    beforeEach(() => {
+      push = () => {}
+      fakeBridge({
+        wayback,
+        captures: { openExternal, getHtmlUrl: vi.fn().mockResolvedValue(LEGACY_FILE_URL) },
+        egress: quietVpnWarning(),
+        onWebviewRequestsBlocked: (callback: typeof push) => {
+          push = callback
+          return () => {}
+        }
+      })
+    })
+
+    // Readies the replay guest as guest 7, as Electron does at dom-ready.
+    function readyGuest() {
+      const guest = screen.getByTestId('wayback-replay-webview')
+      Object.assign(guest, { getWebContentsId: () => 7 })
+      fireEvent(guest, new Event('dom-ready'))
+      return guest
+    }
+
+    it('says nothing new on the line while nothing is refused', () => {
+      select()
+      renderCompare()
+      readyGuest()
+      act(() => push({ guestWebContentsId: 7, count: 0 }))
+
+      expect(screen.queryByTestId('wayback-blocked-count')).toBeNull()
+      expect(screen.queryByText(/Birdbrain/)).toBeNull()
+    })
+
+    it('shows the count, attributed to Birdbrain, once a request is refused', () => {
+      select()
+      renderCompare()
+      const guest = readyGuest()
+
+      act(() => push({ guestWebContentsId: 7, count: 1 }))
+      const count = screen.getByTestId('wayback-blocked-count')
+      expect(count.textContent).toContain('Birdbrain has blocked 1 request so far')
+      expect(count.getAttribute('title')).toBe(
+        'Birdbrain blocks requests from this snapshot to any host but web.archive.org. ' +
+          "Some are the archive's own banner and analytics. " +
+          'A count does not show that the archived page is missing anything.'
+      )
+      expect(count.className).not.toContain('amber')
+
+      act(() => push({ guestWebContentsId: 7, count: 412 }))
+      fireEvent(guest, new Event('did-stop-loading'))
+      expect(screen.getByTestId('wayback-blocked-count').textContent).toContain(
+        'Birdbrain blocked 412 requests'
+      )
+      expect(screen.getByTestId('wayback-blocked-count').textContent).not.toContain('so far')
+    })
+
+    it('ignores the count of another guest, such as the stored page beside it', () => {
+      select()
+      renderCompare()
+      readyGuest()
+
+      act(() => push({ guestWebContentsId: 3, count: 12 }))
+
+      expect(screen.queryByTestId('wayback-blocked-count')).toBeNull()
+    })
+
+    it('drops the count when another snapshot is chosen', () => {
+      select()
+      renderCompare()
+      readyGuest()
+      act(() => push({ guestWebContentsId: 7, count: 9 }))
+      expect(screen.getByTestId('wayback-blocked-count')).toBeDefined()
+
+      act(() =>
+        useAppStore.getState().setWaybackSelection({
+          captureId: 'cap1',
+          snapshotUrl: 'https://web.archive.org/web/20250101000000/https://example.com/',
+          timestamp: '2025-01-01T00:00:00.000Z'
+        })
+      )
+
+      expect(screen.queryByTestId('wayback-blocked-count')).toBeNull()
+    })
   })
 
   // #1128. Both stored-page viewers word a missing archive the same way in this pane.

@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach, type Mock } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
-import type { Capture, MhtmlPartsListing } from '@shared/types'
+import type {
+  Capture,
+  InventoryStagedRow,
+  MhtmlPartsListing,
+  StagingToolReportResult
+} from '@shared/types'
 
 vi.mock('@tanstack/react-router', () => ({
   useParams: () => ({ caseId: 'case1' }),
@@ -19,8 +24,9 @@ import { notify } from '@renderer/lib/notify'
 import { PARTS_CAPTION, UNANCHORED_PARTS_CAPTION } from '@renderer/components/data/mhtmlPartsModel'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
+import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
-import { CAPTURES, HASH_A, INVENTORY } from '../renderer/dataFixtures'
+import { CAPTURES, HASH_A, INVENTORY, STAGED_PDF } from '../renderer/dataFixtures'
 
 function renderExplorer(
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -1039,5 +1045,126 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
 
     expect(screen.queryByTestId('node-verify')).toBeNull()
     expect(screen.queryByTestId('row-verify')).toBeNull()
+  })
+})
+
+// The Tool report tab for a pooled file (#2443). The fixture's pooled PDF stays unread; a
+// pooled attachment is read once its row shows in the strip.
+describe('DataExplorer Tool report tab (#2443)', () => {
+  const STAGED_REPORT: InventoryStagedRow = {
+    ...STAGED_PDF,
+    id: 'staged-report',
+    kind: 'attachment',
+    name: 'sherlock.csv',
+    path: 'case1/staging/staged-report.csv'
+  }
+  const READING: StagingToolReportResult = {
+    status: 'report',
+    report: {
+      ok: true,
+      adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
+      records: [
+        { site: 'ExampleForum', address: 'https://example.com/page/', identifier: 'h', line: 2 },
+        { site: 'ExampleCode', address: 'https://code.example/h', identifier: 'h', line: 3 }
+      ]
+    }
+  }
+  let readToolReport: Mock<() => Promise<StagingToolReportResult>>
+
+  beforeEach(() => {
+    readToolReport = vi.fn(async () => READING)
+    Object.assign(window.birdbrain.staging, { readToolReport })
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, STAGED_REPORT]
+    })
+  })
+
+  afterEach(() => useAppStore.getState().setSelectedCaptureId(null))
+
+  async function openPooled(id: string) {
+    fireEvent.click(
+      (await tree()).getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
+    )
+    fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
+  }
+
+  const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+
+  it('reads a pooled attachment once, and adds the tab after Properties with the count', async () => {
+    renderExplorer()
+    await openPooled('staged-report')
+    await waitFor(() => expect(tabNames()).toEqual(['Properties', 'Tool report']))
+    expect(readToolReport.mock.calls).toEqual([['case1', 'staged-report']])
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
+    const strip = within(screen.getByTestId('artifact-tabs'))
+    expect(await strip.findByText('2 records')).toBeTruthy()
+    expect(strip.getByTestId('tool-report-adapter').textContent).toBe(
+      'Preview · read by the Sherlock adapter sherlock-csv.v1'
+    )
+    // ExampleForum's address is cap-a's under a trailing slash: the Case holds it.
+    fireEvent.click(strip.getByTestId('tool-report-held-0'))
+    expect(useAppStore.getState().selectedCaptureId).toBe('cap-a')
+    expect(readToolReport).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not read a pooled PDF', async () => {
+    renderExplorer()
+    await openPooled('staged-1')
+    await screen.findByTestId('properties-tab')
+    expect(tabNames()).toEqual(['Properties'])
+    expect(readToolReport).not.toHaveBeenCalled()
+  })
+
+  it('says in Properties that a file no adapter recognized was not read, with no tab', async () => {
+    readToolReport.mockResolvedValue({
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+    })
+    renderExplorer()
+    await openPooled('staged-report')
+    const props = within(await screen.findByTestId('properties-tab'))
+    expect(text((await props.findByText('Tool report')).nextSibling)).toBe(
+      'Not read as a tool report. No adapter reads this format. ' +
+        'Birdbrain reads Maigret JSON and Sherlock CSV.'
+    )
+    expect(tabNames()).toEqual(['Properties'])
+  })
+
+  it('shows a pool refusal in the tab with its reason, and no Properties line', async () => {
+    readToolReport.mockResolvedValue({ status: 'refused', reason: 'changed' })
+    renderExplorer()
+    await openPooled('staged-report')
+    expect(within(await screen.findByTestId('properties-tab')).queryByText('Tool report')).toBe(
+      null
+    )
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
+      'Not read as a tool report. The stored file does not match its recorded hash. ' +
+        'No records are shown.'
+    )
+  })
+
+  it('shows the reading state, then a failed read with a Retry that reads again', async () => {
+    let fail!: (reason: Error) => void
+    readToolReport.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject
+        })
+    )
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-reading')).toBeTruthy()
+
+    fail(new Error('database is locked'))
+    expect(
+      await screen.findByText('Failed to load the tool report: database is locked')
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    expect(readToolReport).toHaveBeenCalledTimes(2)
   })
 })

@@ -1,0 +1,378 @@
+import { useMemo, useState } from 'react'
+import { LoaderCircle, TriangleAlert } from 'lucide-react'
+import type { EnqueueResult } from '@shared/ipc'
+import type { Capture } from '@shared/types'
+import { Badge, Button, Skeleton } from '@renderer/components/ui'
+import { useRecaptureMutations } from '@renderer/lib/api/recapture'
+import { cn } from '@renderer/lib/utils'
+import {
+  adapterName,
+  adapterShortName,
+  filterCounts,
+  heldLabel,
+  NOT_READ,
+  recordRows,
+  selectedAddresses,
+  type RecordFilter,
+  type RecordRow,
+  type ToolReportOutcome
+} from '@renderer/components/data/toolReportModel'
+import type { ToolReportSuccess } from '../../../packages/tool-report/index'
+
+// The Tool report tab for a pooled file (#2443), frames 1 to 5 of the drawing accepted on
+// #2299. Every field a report holds renders as React text: no address is a link, nothing is
+// fetched, and the one outbound action is Capture, through the queue's `enqueue`.
+
+interface ToolReportTabProps {
+  caseId: string
+  // Absent while the file is read.
+  outcome: Exclude<ToolReportOutcome, { place: 'properties' }> | undefined
+  captures: readonly Capture[]
+  onOpenCapture: (captureId: string) => void
+}
+
+export function ToolReportTab({ caseId, outcome, captures, onOpenCapture }: ToolReportTabProps) {
+  if (outcome === undefined) {
+    return (
+      <div className="flex flex-col gap-2.5 p-3.5" data-testid="tool-report-reading">
+        <p className="flex items-start gap-2 text-xs text-text-muted">
+          <LoaderCircle
+            aria-hidden
+            className="mt-px h-3.5 w-3.5 shrink-0 animate-spin text-accent"
+          />
+          Reading the file. A report is read whole or not at all.
+        </p>
+        <Skeleton className="h-2 w-[90%] rounded-sm bg-hover" />
+        <Skeleton className="h-2 w-[70%] rounded-sm bg-hover" />
+        <Skeleton className="h-2 w-[80%] rounded-sm bg-hover" />
+      </div>
+    )
+  }
+  if (outcome.place === 'refused') {
+    return (
+      <p
+        className="flex items-start gap-2 p-3.5 text-xs text-danger-fg"
+        data-testid="tool-report-refused"
+      >
+        <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+        <span>
+          {NOT_READ} {outcome.reason} No records are shown.
+        </span>
+      </p>
+    )
+  }
+  const { report } = outcome
+  if (report.records.length === 0) {
+    return (
+      <div className="flex flex-col gap-2.5 p-3.5" data-testid="tool-report-empty">
+        <p className="flex items-start gap-2 text-xs text-text-secondary">
+          <span aria-hidden className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-control" />
+          Read by the {adapterName(report.adapter)}: 0 records. Nothing to capture.
+        </p>
+        <div className="flex justify-end">
+          <Button size="sm" disabled data-testid="tool-report-capture">
+            Capture
+          </Button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <RecordList caseId={caseId} report={report} captures={captures} onOpenCapture={onOpenCapture} />
+  )
+}
+
+const FILTERS: { id: RecordFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'new', label: 'Not in this Case' },
+  { id: 'held', label: 'In this Case' },
+  { id: 'no-address', label: 'No address' }
+]
+
+// Below the container width the five columns need, the tab takes frame 5's form: the short
+// adapter label and no filters, and each record stacked, site and identifier above the address
+// or the held mark.
+const ROW_GRID =
+  'grid grid-cols-[34px_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 @2xl/report:grid-cols-[34px_170px_160px_minmax(0,1fr)_170px]'
+
+function RecordList({
+  caseId,
+  report,
+  captures,
+  onOpenCapture
+}: {
+  caseId: string
+  report: ToolReportSuccess
+  captures: readonly Capture[]
+  onOpenCapture: (captureId: string) => void
+}) {
+  const { adapter, records } = report
+  const rows = useMemo(() => recordRows(records, captures), [records, captures])
+  const counts = filterCounts(rows)
+  const [filter, setFilter] = useState<RecordFilter>('all')
+  const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set())
+  const [sent, setSent] = useState<EnqueueResult | null>(null)
+  const { enqueue } = useRecaptureMutations(caseId)
+
+  const shown = filter === 'all' ? rows : rows.filter((row) => row.filter === filter)
+  // A record selected before the Case came to hold its address no longer counts.
+  const selectedCount = rows.filter((row) => row.filter === 'new' && selected.has(row.key)).length
+  const allSelected = counts.new > 0 && selectedCount === counts.new
+  const addresses = selectedAddresses(rows, selected)
+
+  function toggle(key: number) {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+  function selectAll() {
+    setSelected(new Set(rows.filter((row) => row.filter === 'new').map(({ key }) => key)))
+  }
+  function capture() {
+    enqueue.mutate(
+      { urls: addresses },
+      {
+        onSuccess: (result) => {
+          setSent(result)
+          setSelected(new Set())
+        }
+      }
+    )
+  }
+
+  return (
+    <div className="@container/report flex h-full min-h-0 flex-col" data-testid="tool-report">
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-3.5 py-2.5">
+        <Badge
+          variant="outline"
+          size="default"
+          className="border-dashed border-border-strong text-[11px] text-text-muted"
+          data-testid="tool-report-not-anchored"
+        >
+          not anchored
+        </Badge>
+        <span
+          className="hidden text-xs font-medium text-text-primary @2xl/report:inline"
+          data-testid="tool-report-adapter"
+        >
+          Preview · read by the {adapterName(adapter)}
+        </span>
+        <span className="text-[11px] text-text-muted @2xl/report:hidden">
+          {adapterShortName(adapter)}
+        </span>
+        <div
+          role="group"
+          aria-label="Show records"
+          className="ml-auto hidden overflow-hidden rounded border border-border-strong @2xl/report:inline-flex"
+        >
+          {FILTERS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={filter === id}
+              disabled={counts[id] === 0}
+              onClick={() => setFilter(id)}
+              className={cn(
+                'border-l border-border-strong px-2.5 py-1 text-[11px] font-medium first:border-l-0 disabled:opacity-50',
+                filter === id ? 'bg-hover text-text-primary' : 'text-text-muted'
+              )}
+              data-testid={`tool-report-filter-${id}`}
+            >
+              {label} {counts[id]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p
+        className="flex shrink-0 items-start gap-2 border-b border-border bg-canvas px-3.5 py-2 text-xs text-text-secondary"
+        data-testid="tool-report-notice"
+      >
+        <span
+          aria-hidden
+          className="mt-1 h-2 w-2 shrink-0 rounded-full border-[1.5px] border-warning-mark"
+        />
+        A Capture made from a preview carries no record of this report. Commit the file to keep one.
+      </p>
+      <div
+        role="table"
+        aria-label="Records"
+        className="min-h-0 flex-1 overflow-auto"
+        data-testid="tool-report-list"
+      >
+        <div
+          role="row"
+          className={cn(
+            ROW_GRID,
+            'hidden border-b border-border py-1.5 text-[11px] font-medium text-text-muted @2xl/report:grid'
+          )}
+        >
+          <span role="columnheader">
+            <input
+              type="checkbox"
+              aria-label="Select all not in this Case"
+              checked={allSelected}
+              disabled={counts.new === 0}
+              ref={(input) => {
+                if (input) input.indeterminate = selectedCount > 0 && !allSelected
+              }}
+              onChange={() => (allSelected ? setSelected(new Set()) : selectAll())}
+              className="accent-accent-fill"
+            />
+          </span>
+          <span role="columnheader">Site</span>
+          <span role="columnheader">Identifier</span>
+          <span role="columnheader">Address</span>
+          <span role="columnheader">In this Case</span>
+        </div>
+        {shown.map((row) => (
+          <RecordLine
+            key={row.key}
+            row={row}
+            checked={row.filter === 'new' && selected.has(row.key)}
+            onToggle={() => toggle(row.key)}
+            onOpenCapture={onOpenCapture}
+          />
+        ))}
+      </div>
+      {sent && (
+        <div
+          className="shrink-0 border-t border-border px-3.5 py-2 text-xs text-text-secondary"
+          data-testid="tool-report-sent"
+        >
+          <span className="font-medium text-text-primary">
+            {sent.accepted} queued
+            {sent.rejected.length > 0 && `, ${sent.rejected.length} rejected`}
+          </span>
+          {sent.rejected.length > 0 && (
+            <ul className="mt-1 flex flex-col gap-0.5" data-testid="tool-report-rejections">
+              {sent.rejected.map(({ url, reason }) => (
+                <li key={url} className="min-w-0 break-all text-text-muted">
+                  <span className="font-mono text-text-secondary">{url}</span>: {reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-border bg-canvas px-3.5 py-2.5 text-xs">
+        <span className="font-medium text-text-primary" data-testid="tool-report-selected">
+          {allSelected
+            ? `All ${counts.new} not in this Case selected`
+            : `${selectedCount} selected`}
+        </span>
+        {counts.new > 0 && (
+          <button
+            type="button"
+            onClick={allSelected ? () => setSelected(new Set()) : selectAll}
+            className="text-accent underline underline-offset-2"
+            data-testid="tool-report-select-all"
+          >
+            {allSelected ? 'Clear selection' : `Select all ${counts.new} not in this Case`}
+          </button>
+        )}
+        <div className="flex-1" />
+        <span className="hidden text-[11px] text-text-muted @2xl/report:inline">
+          Sorted by site · plain text, no address is a link
+        </span>
+        <Button
+          size="sm"
+          disabled={addresses.length === 0 || enqueue.isPending}
+          onClick={capture}
+          data-testid="tool-report-capture"
+        >
+          {addresses.length > 0 ? `Capture ${addresses.length}` : 'Capture'}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function RecordLine({
+  row: { key, record, held, filter },
+  checked,
+  onToggle,
+  onOpenCapture
+}: {
+  row: RecordRow
+  checked: boolean
+  onToggle: () => void
+  onOpenCapture: (captureId: string) => void
+}) {
+  const { site, identifier, address } = record
+  return (
+    <div
+      role="row"
+      className={cn(
+        ROW_GRID,
+        'border-b border-border py-2 text-xs @2xl/report:h-[30px] @2xl/report:py-0',
+        checked && 'bg-accent-subtle'
+      )}
+      data-testid={`tool-report-record-${key}`}
+    >
+      <span
+        role="cell"
+        className="row-span-2 self-start @2xl/report:row-span-1 @2xl/report:self-center"
+      >
+        <input
+          type="checkbox"
+          aria-label={
+            filter === 'held'
+              ? 'Already in this Case'
+              : filter === 'no-address'
+                ? 'No address'
+                : `Select ${site}`
+          }
+          checked={checked}
+          disabled={filter !== 'new'}
+          onChange={onToggle}
+          className="accent-accent-fill"
+        />
+      </span>
+      <span className="flex min-w-0 items-baseline gap-1 @2xl/report:contents">
+        <span role="cell" className="min-w-0 truncate text-text-primary">
+          {site}
+        </span>
+        <span aria-hidden className="text-text-muted @2xl/report:hidden">
+          ·
+        </span>
+        <span
+          role="cell"
+          className={cn(
+            'min-w-0 truncate',
+            identifier === null ? 'text-[11px] text-text-muted' : 'font-mono text-text-primary'
+          )}
+        >
+          {identifier ?? 'No identifier'}
+        </span>
+      </span>
+      <span
+        role="cell"
+        className={cn(
+          'min-w-0 truncate',
+          address === null ? 'text-[11px] text-text-muted' : 'font-mono text-text-secondary',
+          held && 'hidden @2xl/report:block'
+        )}
+      >
+        {address ?? 'No address'}
+      </span>
+      <span role="cell" className={cn('min-w-0', !held && 'hidden @2xl/report:block')}>
+        {held && (
+          <span className="inline-flex max-w-full items-center gap-1.5 text-[11px] text-hue-teal-fg">
+            <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+            <button
+              type="button"
+              onClick={() => onOpenCapture(held.id)}
+              className="truncate text-text-secondary underline underline-offset-2 hover:text-text-primary"
+              data-testid={`tool-report-held-${key}`}
+            >
+              {heldLabel(held)}
+            </button>
+          </span>
+        )}
+      </span>
+    </div>
+  )
+}

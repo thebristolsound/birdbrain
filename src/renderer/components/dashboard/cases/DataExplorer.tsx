@@ -18,7 +18,7 @@ import {
   extractedDataCategoriesQueryOptions,
   extractedDataSubcategoriesQueryOptions
 } from '@renderer/lib/api/extractedData'
-import { useStagingMutations } from '@renderer/lib/api/staging'
+import { stagingToolReportQueryOptions, useStagingMutations } from '@renderer/lib/api/staging'
 import { useAppStore } from '@renderer/stores/appStore'
 import {
   selectorMatchCountsQueryOptions,
@@ -29,6 +29,12 @@ import { DataTree } from '@renderer/components/data/DataTree'
 import { ArtifactTable, type StagingRowActions } from '@renderer/components/data/ArtifactTable'
 import { ArtifactTabs, type ArtifactTab } from '@renderer/components/data/ArtifactTabs'
 import { PropertiesTab } from '@renderer/components/data/PropertiesTab'
+import { ToolReportTab } from '@renderer/components/data/ToolReportTab'
+import {
+  NOT_READ,
+  readsAsToolReport,
+  toolReportOutcome
+} from '@renderer/components/data/toolReportModel'
 import { ExtractedTextTab } from '@renderer/components/data/ExtractedTextTab'
 import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
 import { MhtmlPartsTab } from '@renderer/components/data/MhtmlPartsTab'
@@ -319,6 +325,17 @@ export function DataExplorer() {
     ...captureContentQueryOptions(selectedCapture?.id ?? '', 'txt'),
     enabled: selectedCapture !== undefined
   })
+  // Read whichever tab shows, since an unrecognized file's line belongs in Properties.
+  const pooledReport = selectedRow && readsAsToolReport(selectedRow) ? selectedRow : null
+  const {
+    data: toolReportRead,
+    isError: toolReportFailed,
+    error: toolReportError,
+    refetch: refetchToolReport
+  } = useQuery({
+    ...stagingToolReportQueryOptions(caseId, pooledReport?.id ?? ''),
+    enabled: pooledReport !== null
+  })
   const highlightSelector = keywordSelectorId
     ? selectors.find((selector) => selector.id === keywordSelectorId)
     : undefined
@@ -578,6 +595,11 @@ export function DataExplorer() {
         )
       })
     }
+    // A failed re-read keeps the earlier reading as data; it shows as failed, not as read.
+    const toolReport =
+      pooledReport && toolReportRead && !toolReportFailed
+        ? toolReportOutcome(toolReportRead)
+        : undefined
     tabs.push({
       id: 'properties',
       label: 'Properties',
@@ -587,11 +609,37 @@ export function DataExplorer() {
           row={selectedRow}
           rows={rows}
           capture={selectedCapture}
+          toolReport={
+            toolReport?.place === 'properties' ? `${NOT_READ} ${toolReport.reason}` : undefined
+          }
           onCopy={(value, label) => void copyValue(value, label)}
           onCopyDigest={(value, label) => void copyDigest(value, label)}
         />
       )
     })
+    if (pooledReport && toolReport?.place !== 'properties') {
+      const count = toolReport?.place === 'list' ? toolReport.report.records.length : null
+      tabs.push({
+        id: 'tool-report',
+        label: 'Tool report',
+        hint: count === null ? undefined : `${count} ${count === 1 ? 'record' : 'records'}`,
+        content: toolReportFailed ? (
+          <ReadFailed
+            what="the tool report"
+            error={toolReportError}
+            onRetry={() => void refetchToolReport()}
+          />
+        ) : (
+          <ToolReportTab
+            key={pooledReport.id}
+            caseId={caseId}
+            outcome={toolReport}
+            captures={captures}
+            onOpenCapture={openCapture}
+          />
+        )
+      })
+    }
   }
 
   const anchoredExhibitIds = rows

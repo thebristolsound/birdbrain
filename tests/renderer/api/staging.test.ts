@@ -4,7 +4,7 @@ import { renderHook, waitFor, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import { fakeBridge } from '../fakeBridge'
-import { useStagingMutations } from '@renderer/lib/api/staging'
+import { stagingToolReportQueryOptions, useStagingMutations } from '@renderer/lib/api/staging'
 import { queryKeys } from '@renderer/lib/api/keys'
 
 const notifyWarn = vi.hoisted(() => vi.fn())
@@ -91,5 +91,21 @@ describe('useStagingMutations', () => {
     await waitFor(() =>
       expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.exhibitInventory('case1') })
     )
+  })
+})
+
+// Decision 2 on #2443: one read per pooled row, kept, and not read again on window focus.
+describe('stagingToolReportQueryOptions', () => {
+  it('reads a pooled row as a tool report once and keeps the reading', async () => {
+    const readToolReport = vi.fn(async () => ({ status: 'refused', reason: 'missing' }))
+    fakeBridge({ staging: { readToolReport } })
+    const options = stagingToolReportQueryOptions('case1', 's1')
+    expect(options.queryKey).toEqual(['staging', 'toolReport', 'case1', 's1'])
+    expect(options.queryKey).toEqual(queryKeys.stagingToolReport('case1', 's1'))
+    expect(options.refetchOnWindowFocus).toBe(false)
+    const client = new QueryClient()
+    expect(await client.fetchQuery(options)).toEqual({ status: 'refused', reason: 'missing' })
+    await client.fetchQuery(options)
+    expect(readToolReport.mock.calls).toEqual([['case1', 's1']])
   })
 })

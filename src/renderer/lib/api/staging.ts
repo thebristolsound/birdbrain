@@ -1,10 +1,27 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { StagingCommitResult, StagingDiscardResult, StagingFile } from '@shared/types'
+import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import type {
+  StagingCommitResult,
+  StagingDiscardResult,
+  StagingFile,
+  StagingToolReportResult
+} from '@shared/types'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
 const COMMIT_NEEDS_OPERATOR = 'Set an operator name in Settings before committing a pooled file'
+
+// For a file within the report limit, main allocates a buffer one byte over that limit and
+// parses it on the main process (#2421), so a pooled row is read once and its reading kept:
+// never stale, and not read again on window focus.
+export function stagingToolReportQueryOptions(caseId: string, stagingId: string) {
+  return queryOptions<StagingToolReportResult>({
+    queryKey: queryKeys.stagingToolReport(caseId, stagingId),
+    queryFn: () => birdbrain.staging.readToolReport(caseId, stagingId),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false
+  })
+}
 
 // The Staging Pool's three writes (ADR-0024, #1148). Upload and discard touch
 // the pool only, so they invalidate the inventory; commit anchors bytes, so it

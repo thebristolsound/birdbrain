@@ -108,7 +108,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function waitForQuiet(recording: TabRecording, idleMs: number, maxMs: number) {
+export async function waitForQuiet(recording: TabRecording, idleMs: number, maxMs: number) {
   const startedAt = Date.now()
   for (;;) {
     const { open, lastActivityAt } = recording.activity()

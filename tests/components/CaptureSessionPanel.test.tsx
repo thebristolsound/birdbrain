@@ -354,6 +354,65 @@ describe('the popover form', () => {
   })
 })
 
+// Two tabs the engine checked (#2423): one page matched two Selectors, the other none.
+const MATCHING: LaunchedBrowserStatus = {
+  state: 'open',
+  browser: {
+    ...SUMMARY,
+    tabs: [
+      {
+        targetId: 't1',
+        title: 'Tuesday sailings',
+        url: 'https://ferry.test/routes/tue',
+        firstRequest: true,
+        matchesNow: [
+          { id: 's1', pattern: 'tuesday', label: 'Sailing day' },
+          { id: 's2', pattern: 'ferry\\.test' }
+        ]
+      },
+      {
+        targetId: 't2',
+        title: 'Fares',
+        url: 'https://ferry.test/fares',
+        firstRequest: true,
+        matchesNow: []
+      }
+    ]
+  }
+}
+
+describe('the Selectors a tab matches now (#2423)', () => {
+  it.each([
+    ['rail', false],
+    ['overlay', false],
+    ['rail', true]
+  ] as const)(
+    'lists them on the row in the %s (tabbed: %s), and no list where none matched',
+    async (form, tabbed) => {
+      mount({ status: MATCHING, form, tabbed })
+      const list = await screen.findByRole('list', { name: 'Tabs' })
+      const [matching, other] = within(list).getAllByRole('listitem')
+      expect(within(matching).getByText('matches now')).toBeTruthy()
+      expect(within(matching).getByText('Sailing day')).toBeTruthy()
+      expect(within(matching).getByText('ferry\\.test')).toBeTruthy()
+      expect(within(matching).queryByText('tuesday')).toBeNull()
+      expect(within(matching).getByRole('img', { name: /This list saves nothing/ })).toBeTruthy()
+      expect(within(other).queryByText('matches now')).toBeNull()
+      expect(other.textContent).toBe('Faresfrom first requestihttps://ferry.test/fares')
+    }
+  )
+
+  it.each(['popover', 'window'] as const)(
+    'lists none in the %s, which counts the tabs',
+    async (form) => {
+      mount({ status: MATCHING, form })
+      expect(await screen.findByText('2 tabs')).toBeTruthy()
+      expect(screen.queryByText('matches now')).toBeNull()
+      expect(screen.queryByText('Sailing day')).toBeNull()
+    }
+  )
+})
+
 const CLOSED: LaunchedBrowserStatus = { state: 'closed', browser: { ...SUMMARY, tabs: [] } }
 
 describe('the window form, in the pop-out', () => {

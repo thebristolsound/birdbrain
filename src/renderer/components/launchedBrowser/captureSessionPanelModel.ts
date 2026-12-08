@@ -15,7 +15,7 @@ import { WAYBACK_PANEL_WIDTH_PX } from '@renderer/components/captures/waybackPan
 
 // What the Capture Session panel (S3: `1f`, `2a`, `2c`, `2d`) shows, and where it docks, with the
 // clicked-Capture step's capture target, Capture control and per-tab "from first request" chip
-// (#1832).
+// (#1832), and each tab's "matches now" Selectors (#2423).
 
 export const PANEL_WIDTH_PX = 320
 
@@ -172,6 +172,29 @@ export function tabStatus(tab: LaunchedBrowserTab): TabStatus | null {
   return tab.firstRequest
     ? { label: 'from first request', tip: FROM_FIRST_REQUEST, tone: 'chip' }
     : { label: 'not from first request', tip: NOT_FROM_FIRST_REQUEST, tone: 'muted' }
+}
+
+export interface MatchesNow {
+  label: string
+  // Each Selector by its label, or by its pattern when it has none.
+  selectors: Array<{ id: string; name: string }>
+  tip: string
+}
+
+// Neutral, like the chip (feasibility assessment, answer 9): a reading of the page, not a verdict
+// on it, and not a saved match.
+const MATCHES_NOW_TIP =
+  "The Case's Selectors found in this page's text after it loaded. This list saves nothing: a " +
+  "Capture's matches come from the text the Capture stores."
+
+// The row's "matches now" Selectors (#2423), or null when its page matched none.
+export function matchesNow(tab: LaunchedBrowserTab): MatchesNow | null {
+  if (!tab.matchesNow?.length) return null
+  return {
+    label: 'matches now',
+    selectors: tab.matchesNow.map(({ id, label, pattern }) => ({ id, name: label || pattern })),
+    tip: MATCHES_NOW_TIP
+  }
 }
 
 export interface ProgressLine {

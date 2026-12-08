@@ -350,17 +350,23 @@ describe('the live Selector check', () => {
     expect(h.row(TAB)).not.toHaveProperty('matchesNow')
   })
 
-  it('lists nothing for a Case that stopped being the Active Case during the read', async () => {
-    let caseId = 'case-1'
+  // The read was already sent, so the page answers it, and the text goes no further.
+  it.each([
+    ['the Active Case changes', 'case-2'],
+    ['the Capture Session stops', null]
+  ])('lists nothing when %s during the read', async (_, next) => {
+    let caseId: string | null = 'case-1'
     const h = harness({
       caseId: () => caseId,
-      world: () => {
-        caseId = 'case-2'
+      evaluate: () => {
+        caseId = next
+        return undefined
       }
     })
     h.open(TAB)
     h.commit(TAB, 'https://a.test/')
     await flush()
+    expect(h.page(TAB).textReads).toBe(1)
     expect(h.matchSelectors).not.toHaveBeenCalled()
     expect(h.row(TAB)).not.toHaveProperty('matchesNow')
   })

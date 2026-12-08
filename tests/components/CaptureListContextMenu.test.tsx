@@ -489,8 +489,16 @@ describe('capture row context menu, Recapture with Persona', () => {
     expect(useAppStore.getState().selectedCaptureIds.size).toBe(2)
   })
 
-  it('keeps the one-click Recapture free of a Persona', async () => {
+  it('keeps the one-click Recapture free of a Persona, even on a Capture that carries one', async () => {
     stubPersonas([harbor])
+    const { captures } = window.birdbrain
+    captures.list = vi.fn(async () =>
+      CAPTURES.map((capture) =>
+        capture.id === 'cap-b'
+          ? { ...capture, personaId: harbor.id, personaLabel: harbor.label }
+          : capture
+      )
+    )
     renderList()
     await openRowMenu(1)
     await screen.findByTestId('context-menu-item-capture-recapture-persona')

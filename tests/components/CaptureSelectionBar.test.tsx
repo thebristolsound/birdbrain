@@ -247,8 +247,15 @@ describe('CaptureSelectionBar', () => {
         cases: { list: vi.fn(async () => [{ id: 'case1', name: 'Nightjar' }]) },
         captures: {
           listFavorites,
+          // cap-1 was taken under Harbor Desk, so a one-click Recapture that inherited it would
+          // send its id.
           list: vi.fn(async () => [
-            { id: 'cap-1', url: 'https://ferrylog.example/schedule' },
+            {
+              id: 'cap-1',
+              url: 'https://ferrylog.example/schedule',
+              personaId: harbor.id,
+              personaLabel: harbor.label
+            },
             { id: 'cap-2', url: 'https://ferrylog.example/notices' }
           ])
         },
@@ -268,12 +275,13 @@ describe('CaptureSelectionBar', () => {
       expect(button.querySelector('[aria-hidden="true"].rounded-full')).not.toBeNull()
     })
 
-    it('keeps the one-click Recapture free of a Persona', async () => {
+    it('keeps the one-click Recapture free of a Persona, even on a Capture that carries one', async () => {
       renderBar()
       await screen.findByTitle('Recapture with Persona…')
       fireEvent.click(screen.getByTitle('Recapture selection'))
 
       await waitFor(() => expect(enqueueCaptures).toHaveBeenCalledOnce())
+      expect(enqueueCaptures.mock.calls[0][0]).toEqual({ caseId: 'case1', captureIds: SELECTED })
       expect(enqueueCaptures.mock.calls[0][0]).not.toHaveProperty('personaId')
     })
 

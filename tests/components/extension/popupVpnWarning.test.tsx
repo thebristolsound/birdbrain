@@ -40,6 +40,7 @@ const OPEN_WARNING_KEY = 'birdbrainOpenVpnWarning'
 const WARNING_TEXT =
   'Sites may see this computer’s own connection. A VPN on your router or network does not show here.'
 const NO_MUTE_TEXT = 'This network cannot be identified, so it cannot be muted.'
+const UNANSWERED = 'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
 
 const DUE: VpnWarningCheck = { caseId: 'case-a', warn: true, canMute: true, network: 'net-1' }
 const QUIET: VpnWarningCheck = { caseId: 'case-a', warn: false, canMute: false }
@@ -329,5 +330,65 @@ describe('the VPN warning in the popup', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(manualCaptures()).toEqual([])
     expect(vi.mocked(answerVpnWarning)).not.toHaveBeenCalled()
+  })
+})
+
+// The real calls over a stubbed fetch, so the popup reads each body as it would read the app's.
+describe('a body the app does not send', () => {
+  async function appAnswers(bodies: { check: unknown; answer: unknown }): Promise<void> {
+    const actual =
+      await vi.importActual<typeof import('@extension/utils/api')>('@extension/utils/api')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = new URL(url).pathname
+        const body =
+          path === '/api/status'
+            ? { running: true, serverToken: 'popup-token' }
+            : path === '/api/vpn-warning/check'
+              ? bodies.check
+              : bodies.answer
+        return { ok: true, status: 200, statusText: 'OK', json: async () => body } as Response
+      })
+    )
+    vi.mocked(checkVpnWarning).mockImplementation(actual.checkVpnWarning)
+    vi.mocked(answerVpnWarning).mockImplementation(actual.answerVpnWarning)
+  }
+
+  // Self-proving: the same calls with the app's own bodies do send.
+  it('sends the Capture when both bodies are the app’s', async () => {
+    await appAnswers({ check: DUE, answer: { ok: true } })
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(manualCaptures()).toHaveLength(1))
+  })
+
+  it.each([
+    ['an empty body', {}],
+    ['null', null],
+    ['warn as text', { ...QUIET, warn: 'false' }],
+    ['no canMute', { caseId: 'case-a', warn: false }],
+    ['another case', { ...QUIET, caseId: 'case-b' }]
+  ])('sends nothing when the check comes back with %s', async (_shape, check) => {
+    await appAnswers({ check, answer: { ok: true } })
+    await pressCaptureNow()
+
+    expect(await screen.findByText(UNANSWERED)).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(manualCaptures()).toEqual([])
+  })
+
+  it.each([
+    ['an empty body', {}],
+    ['null', null],
+    ['ok false', { ok: false }]
+  ])('sends nothing when the answer comes back with %s', async (_shape, answer) => {
+    await appAnswers({ check: DUE, answer })
+    await pressCaptureNow()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+
+    expect(await screen.findByText(UNANSWERED)).toBeTruthy()
+    expect(manualCaptures()).toEqual([])
   })
 })

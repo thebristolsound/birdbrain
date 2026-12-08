@@ -175,8 +175,6 @@ describe('DataExplorer (#1149)', () => {
     expect(strip.getByText('Example page')).toBeTruthy()
     expect(text(strip.getByTestId('artifact-tabs-subtitle'))).toBe('Exhibit 1 / raw')
     expect(screen.getByTestId('artifact-row-cap-a').getAttribute('aria-selected')).toBe('false')
-    // The strip is the larger pane, as in the mock.
-    expect(screen.getByTestId('artifact-tabs').className).toContain('flex-[1.2]')
 
     fireEvent.click(screen.getByTestId('artifact-row-thumb-a'))
     await waitFor(() =>

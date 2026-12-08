@@ -337,6 +337,35 @@ describe('DbUtilities — database copies (#1740)', () => {
     expect(within(copiesCard()).queryByRole('alert')).toBeNull()
   })
 
+  // A later restore can prune the copy an earlier result's Undo restore names.
+  it('shows one result at a time, so a later restore removes the earlier Undo restore', async () => {
+    const restoreSnapshot = vi.fn().mockResolvedValue({ restored: true, savedCopy: SAVED })
+    const restore = vi
+      .fn()
+      .mockRejectedValue(
+        ipcError(
+          'The chosen file is not a Birdbrain database. Nothing was changed.',
+          'DB_RESTORE_REJECTED'
+        )
+      )
+    fakeBridge({
+      db: { snapshots: vi.fn().mockResolvedValue([snapshot]), restoreSnapshot, restore }
+    })
+
+    renderUtilities()
+    await screen.findByText('Before an update')
+    fireEvent.click(restoreButtonFor(snapshot.fileName))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Restore' }))
+    expect(await screen.findByRole('button', { name: 'Undo restore' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore from File' }))
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: 'Choose file...' }))
+
+    expect(await screen.findByRole('alert')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Undo restore' })).toBeNull()
+    expect(within(copiesCard()).queryByRole('status')).toBeNull()
+  })
+
   it('shows an unreadable database as a dialog only Quit closes', async () => {
     const message =
       'Quit Birdbrain. At the next start, the recovery window offers the copy saved before this ' +

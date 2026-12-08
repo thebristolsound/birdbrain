@@ -1977,10 +1977,13 @@ describe('startCaptureServer bind failure', () => {
 // tests/components/extension/popupVpnWarning.test.tsx.
 describe('the VPN warning routes', () => {
   const NETWORK = { name: 'Example Network', routerMac: '00:00:5e:00:53:02' }
+  const OTHER_NETWORK = { name: 'Harbour Wi-Fi', routerMac: '00:00:5e:00:53:03' }
   let tempDir: string
   let baseUrl: string
   let vpnWarning: VpnWarningService
   let muted: string[]
+  // The network the next reading sees.
+  let network: typeof NETWORK
 
   beforeEach(async () => {
     tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-vpn-route-test-'))
@@ -1992,8 +1995,9 @@ describe('the VPN warning routes', () => {
     initInstallationId(tempDir)
     sessionService = createSessionService()
     muted = []
+    network = NETWORK
     vpnWarning = createVpnWarningService({
-      detect: async () => ({ vpnSeen: false, network: NETWORK }),
+      detect: async () => ({ vpnSeen: false, network }),
       egressKind: () => 'direct',
       mutedNetworks: () => muted,
       muteNetwork: (hash) => {
@@ -2060,6 +2064,24 @@ describe('the VPN warning routes', () => {
 
     expect(muted).toEqual([networkHash(NETWORK)])
     expect(await check(second.id)).toMatchObject({ warn: false })
+  })
+
+  // A second check for the Case, after the network changed, replaces the network the app holds
+  // for its warning. The mute names the network the Operator was shown, so it mutes neither.
+  it('mutes nothing when the network shown is not the one a later check holds', async () => {
+    const { id } = createCase({ name: 'Ferry Line' })
+
+    const shown = await check(id)
+    network = OTHER_NETWORK
+    expect(await check(id)).toMatchObject({ warn: true, network: networkHash(OTHER_NETWORK) })
+    const answered = await postJson('/api/vpn-warning/answer', {
+      caseId: id,
+      choice: 'mute-network',
+      network: shown.network
+    })
+
+    expect(answered.status).toBe(200)
+    expect(muted).toEqual([])
   })
 
   it('answers that no warning is due inside a Capture Session recording into the Case', async () => {

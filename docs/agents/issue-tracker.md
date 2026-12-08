@@ -23,6 +23,28 @@ Keep scratch drafts outside the worktree, and move accepted decisions into a spe
 The `plan` label exempts the issue from the stale-issue workflow. It grants no dispatch authority.
 See [ADR-0065](../adr/0065-keep-working-plans-in-github-issues.md).
 
+## The roadmap
+
+The delivery roadmap is a tree of sub-issues
+([ADR-0066](../adr/0066-the-roadmap-is-a-tree-of-sub-issues-and-its-status-is-computed.md)). One
+open issue carries `roadmap:root`. Its sub-issues, in order, are the programmes
+(`roadmap:programme`) and the standing lanes (`roadmap:lane`), and their sub-issues, in order,
+are the work.
+
+- **Read the state**: `pnpm roadmap` prints what waits on the maintainer, what is in flight,
+  what comes next in each lane, and the drift checks. `pnpm roadmap --json` prints the same
+  facts for a script. The open issue labelled `roadmap-status` holds the last published copy.
+- **Put work on the roadmap**: add it as a sub-issue of its programme or lane with
+  `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<db-id>`,
+  where `<db-id>` is the issue's numeric database id, as under "Wayfinding operations". File a
+  slice of a roadmap issue under that issue, never under the roadmap issue.
+- **Change the order**: move a sub-issue with
+  `gh api --method PATCH repos/<owner>/<repo>/issues/<parent>/sub_issues/priority -F sub_issue_id=<db-id> -F after_id=<db-id>`
+  (or `before_id`). Programme order is the maintainer's to change.
+- **Record a dependency**: add a native "blocked by" link, as under "Wayfinding operations".
+- **Fix drift**: when the status lists an issue you own under "Drift", fix the tracker so the
+  line goes. The command never changes an issue, and it never applies `queued`.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

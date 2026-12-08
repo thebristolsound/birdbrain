@@ -115,6 +115,10 @@ maintainer applies `review:requested` (ADR-0046). A weekly Repo health run measu
 and rewrites one `repo-health` issue; it holds no stored credential, calls no model, and never
 fails on a finding
 ([ADR-0058](docs/adr/0058-a-weekly-report-shows-repository-health-and-never-fails-a-build.md)).
+A half-hourly Roadmap status run rewrites one `roadmap-status` issue from the roadmap's tree of
+sub-issues, also with no stored credential and no model; `pnpm roadmap` prints the same status,
+and `--json` gives it to an agent
+([ADR-0066](docs/adr/0066-the-roadmap-is-a-tree-of-sub-issues-and-its-status-is-computed.md)).
 Before adding automation machinery, read
 [ADR-0029](docs/adr/0029-measure-before-expanding-agent-automation.md): verify basic spending
 limits and obtain explicit maintainer authorization.

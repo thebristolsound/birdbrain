@@ -55,6 +55,20 @@ const NOT_SENT = 'Not captured. Nothing was sent.'
 const CHECK_UNANSWERED = 'Not captured. Birdbrain did not answer, so nothing was sent. Try again.'
 const CLOSED_UNANSWERED = 'Not captured. The popup closed before you chose, so nothing was sent.'
 
+// How long the popup waits for the app to answer the check or record the choice, token refresh
+// included: past the app's slowest network reading, four commands that each stop at 5 s
+// (vpnDetection.ts).
+const APP_ANSWER_MS = 30_000
+
+// Rejects when the app has not answered in time, as no answer does. An answer that comes later
+// settles nothing, so it cannot send a Capture.
+function withinAnswerTime<T>(answer: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('No answer in time')), APP_ANSWER_MS)
+    answer.then(resolve, reject).finally(() => clearTimeout(timer))
+  })
+}
+
 // Holds the tab id while the warning shows. Closing the popup counts as Don't capture, as
 // closing the app's warning does, and its next open on that tab says so.
 const OPEN_WARNING_KEY = 'birdbrainOpenVpnWarning'
@@ -525,7 +539,7 @@ export function Popup(): React.JSX.Element {
     setVpnPrompt({ step: 'checking' })
     let check: VpnWarningCheck
     try {
-      check = await checkVpnWarning(caseId)
+      check = await withinAnswerTime(checkVpnWarning(caseId))
     } catch {
       if (pressRef.current === press) endPress(CHECK_UNANSWERED)
       return
@@ -556,7 +570,8 @@ export function Popup(): React.JSX.Element {
     setVpnPrompt({ step: 'checking' })
     try {
       // The mute names the network this warning was raised on.
-      await answerVpnWarning({ caseId, choice, ...(choice === 'mute-network' ? { network } : {}) })
+      const mute = choice === 'mute-network' ? { network } : {}
+      await withinAnswerTime(answerVpnWarning({ caseId, choice, ...mute }))
     } catch {
       if (pressRef.current === press) endPress(CHECK_UNANSWERED)
       return

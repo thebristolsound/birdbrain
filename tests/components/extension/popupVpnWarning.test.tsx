@@ -486,6 +486,51 @@ describe('one Capture now at a time, for the case it was pressed in', () => {
   })
 })
 
+// The popup waits 30 s for the app, then reads the silence as no answer.
+describe('an app that does not answer in time', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('stops waiting on the check at 30 s, and a check that comes later sends nothing', async () => {
+    let answer!: (check: VpnWarningCheck) => void
+    vi.mocked(checkVpnWarning).mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    render(<Popup />)
+    const press = await screen.findByRole('button', { name: 'Capture now' })
+    vi.useFakeTimers()
+
+    fireEvent.click(press)
+    await act(() => vi.advanceTimersByTimeAsync(29_999))
+    expect(screen.getByRole('button', { name: 'Checking' })).toBeTruthy()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText(UNANSWERED)).toBeTruthy()
+
+    await act(async () => answer(QUIET))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(manualCaptures()).toEqual([])
+    expect(screen.getByRole('button', { name: 'Capture now' })).toBeTruthy()
+  })
+
+  it('stops waiting on the answer at 30 s, and an answer that comes later sends nothing', async () => {
+    let recorded!: (value: { ok: true }) => void
+    vi.mocked(answerVpnWarning).mockReturnValue(new Promise((resolve) => (recorded = resolve)))
+    await pressCaptureNow()
+    const proceed = await screen.findByRole('button', { name: 'Continue' })
+    vi.useFakeTimers()
+
+    fireEvent.click(proceed)
+    await act(() => vi.advanceTimersByTimeAsync(29_999))
+    expect(screen.getByRole('button', { name: 'Checking' })).toBeTruthy()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText(UNANSWERED)).toBeTruthy()
+
+    await act(async () => recorded({ ok: true }))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(manualCaptures()).toEqual([])
+    expect(screen.getByRole('button', { name: 'Capture now' })).toBeTruthy()
+  })
+})
+
 // The real calls over a stubbed fetch, so the popup reads each body as it would read the app's.
 describe('a body the app does not send', () => {
   async function appAnswers(bodies: { check: unknown; answer: unknown }): Promise<void> {

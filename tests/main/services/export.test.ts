@@ -78,6 +78,7 @@ import {
 } from '../../helpers/captureEnginePackage'
 import { updateRow } from '@main/services/db/dbAdmin'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
+import { discardStagedFiles, uploadToStaging } from '@main/services/staging'
 import {
   PDF_PACKAGE_DIRECTORY,
   TRANSACTION_RECORD_PACKAGE_DIRECTORY,
@@ -467,6 +468,28 @@ describe('export', () => {
       count: 0,
       sites: []
     })
+  })
+
+  // Review finding on #2400: pooling a file creates the Case directory and writes no Manifest,
+  // so a new Case holding only the pool has nothing to count either.
+  it('counts no deleted Captures for a new Case holding only the Staging Pool', async () => {
+    const fresh = createCase({ name: 'Pooled' })
+    const source = join(tempDir, 'pooled.pdf')
+    writeFileSync(source, '%PDF-1.4 pooled')
+    const [pooled] = await uploadToStaging(fresh.id, [source])
+    const caseDir = join(tempDir, 'captures', fresh.id)
+    expect(existsSync(join(caseDir, 'manifest.jsonl'))).toBe(false)
+    const none = { status: 'read', count: 0, sites: [] }
+
+    expect(getExportPreflight(fresh.id).deletedCaptures).toEqual(none)
+
+    // Discarding the file leaves the empty pool behind, still with nothing to count.
+    expect(await discardStagedFiles(fresh.id, [pooled.id])).toEqual({ discarded: [pooled.id] })
+    expect(getExportPreflight(fresh.id).deletedCaptures).toEqual(none)
+
+    // Anything beside the pool makes a missing Manifest unreadable again.
+    writeFileSync(join(caseDir, 'stray.mhtml'), '')
+    expect(getExportPreflight(fresh.id).deletedCaptures).toEqual({ status: 'unreadable' })
   })
 
   it('fails the preflight, rather than counting zero, when the Manifest cannot be read', () => {

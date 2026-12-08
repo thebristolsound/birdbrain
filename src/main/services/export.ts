@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'fs'
+import { existsSync, readdirSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import * as caseRepo from '@main/services/db/caseRepo'
@@ -13,7 +13,7 @@ import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import * as noteRepo from '@main/services/db/noteRepo'
 import * as waybackRefRepo from '@main/services/db/waybackRefRepo'
 import { getStorageRoot } from '@main/services/storage'
-import { defaultCaptureStore } from '@main/services/captureStore'
+import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
 import { getAnnotations } from '@main/services/annotations'
 import { burnAnnotations } from '@main/services/burnAnnotations'
@@ -452,14 +452,18 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   }
 }
 
-// Creating a Case writes no Case directory, so a missing directory holds no
-// Manifest and no deletion to count. readManifestSnapshot returns no entries
-// for a missing file, which would count as no deletions, so a Case directory
-// without its Manifest is unreadable instead. A read that throws fails the
-// whole preflight, which the dialog shows as a failed read.
+// Creating a Case writes no Case directory, and pooling a file writes only the
+// Staging Pool into it, with no Manifest Entry (ADR-0024). Neither leaves a
+// Manifest or a deletion to count. readManifestSnapshot returns no
+// entries for a missing file, which would count as no deletions, so any other
+// Case directory without its Manifest, an empty one included, is unreadable
+// instead. A read that throws fails the whole preflight, which the dialog shows
+// as a failed read.
 function readDeletedCaptures(caseDir: string): DeletedCaptureSummary {
-  if (!existsSync(caseDir)) return { status: 'read', count: 0, sites: [] }
-  if (!existsSync(join(caseDir, MANIFEST_FILENAME))) return { status: 'unreadable' }
+  if (!existsSync(join(caseDir, MANIFEST_FILENAME))) {
+    const unwritten = !existsSync(caseDir) || readdirSync(caseDir).join() === STAGING_SUBDIRECTORY
+    return unwritten ? { status: 'read', count: 0, sites: [] } : { status: 'unreadable' }
+  }
   return { status: 'read', ...resolveDeletedCaptures(readManifestSnapshot(caseDir).entries) }
 }
 

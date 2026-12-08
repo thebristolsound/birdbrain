@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'motion/react'
-import { Check, RefreshCcw, Star, Tag as TagIcon, Trash2, X } from 'lucide-react'
+import { Check, RefreshCcw, Star, Tag as TagIcon, Trash2, UserRound, X } from 'lucide-react'
 import { captureFavoritesQueryOptions, useCapturesMutations } from '@renderer/lib/api/captures'
 import { casesQueryOptions } from '@renderer/lib/api/cases'
+import { personasQueryOptions } from '@renderer/lib/api/personas'
 import { useRecaptureMutations } from '@renderer/lib/api/recapture'
 import { ExportDialog } from '@renderer/components/export/ExportDialog'
 import { ExportIcon } from '@renderer/components/export/exportIcon'
 import { BatchTagPopover } from '@renderer/components/captures/BatchTagPopover'
+import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import { notify } from '@renderer/lib/notify'
 
@@ -44,10 +46,13 @@ export function CaptureSelectionBar({
   const reduceMotion = useReduceMotion()
   const [showTagPicker, setShowTagPicker] = useState(false)
   const [showExport, setShowExport] = useState(false)
+  const [showPersonaDialog, setShowPersonaDialog] = useState(false)
   const tagButtonRef = useRef<HTMLButtonElement>(null)
 
   const { data: cases = [] } = useQuery(casesQueryOptions)
   const { data: favoriteIds = [] } = useQuery(captureFavoritesQueryOptions(caseId))
+  // An unread list offers no second Recapture, as no Persona does.
+  const { data: personas = [] } = useQuery(personasQueryOptions)
   const { setFavoriteMany } = useCapturesMutations(caseId)
   const { enqueueCaptures } = useRecaptureMutations(caseId)
 
@@ -72,17 +77,20 @@ export function CaptureSelectionBar({
   }
 
   function handleRecapture() {
-    enqueueCaptures.mutate(selectedIds, {
-      onSuccess: (result) => {
-        if (result.rejected.length > 0) {
-          notify.warn(
-            `Recapture: ${result.accepted} queued, ${result.rejected.length} rejected (${result.rejected[0].reason})`
-          )
-        } else {
-          notify.success(`Recapture queued — ${pluralCaptures(result.accepted)}`)
+    enqueueCaptures.mutate(
+      { captureIds: selectedIds },
+      {
+        onSuccess: (result) => {
+          if (result.rejected.length > 0) {
+            notify.warn(
+              `Recapture: ${result.accepted} queued, ${result.rejected.length} rejected (${result.rejected[0].reason})`
+            )
+          } else {
+            notify.success(`Recapture queued — ${pluralCaptures(result.accepted)}`)
+          }
         }
       }
-    })
+    )
   }
 
   return (
@@ -155,6 +163,22 @@ export function CaptureSelectionBar({
       >
         <RefreshCcw className="h-[13px] w-[13px]" strokeWidth={1.9} />
       </button>
+      {personas.length > 0 && (
+        // The person badge is all that tells it from Recapture; the tooltip carries the name.
+        <button
+          onClick={() => setShowPersonaDialog(true)}
+          title="Recapture with Persona…"
+          className={`${ICON_BTN} relative text-text-secondary`}
+        >
+          <RefreshCcw className="h-[13px] w-[13px]" strokeWidth={1.9} />
+          <span
+            aria-hidden="true"
+            className="absolute bottom-0.5 right-0.5 flex h-2.5 w-2.5 items-center justify-center rounded-full bg-accent-fill text-white"
+          >
+            <UserRound className="h-[7px] w-[7px]" strokeWidth={3} />
+          </span>
+        </button>
+      )}
       <button
         onClick={() => onDeleteSelection(selectedIds)}
         title="Delete selection"
@@ -182,6 +206,12 @@ export function CaptureSelectionBar({
           />
         </div>
       )}
+      <RecaptureWithPersonaDialog
+        caseId={caseId}
+        captureIds={selectedIds}
+        open={showPersonaDialog}
+        onOpenChange={setShowPersonaDialog}
+      />
     </motion.div>
   )
 }

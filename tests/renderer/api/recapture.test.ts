@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fakeBridge } from '../fakeBridge'
+import type { EnqueueResult, RecaptureCapturesPayload, RecaptureEnqueuePayload } from '@shared/ipc'
+import { fakeBridge, quietVpnWarning } from '../fakeBridge'
 import {
   enqueueEventRecapture,
   recaptureQueueQueryOptions,
@@ -89,6 +90,55 @@ describe('the VPN warning before a recapture', () => {
     })
     expect(outcome).toBeInstanceOf(ContactStoppedError)
     expect(enqueue).not.toHaveBeenCalled()
+  })
+})
+
+// One Persona id covers every job of the call; a call made without one sends no such key, so
+// main queues it with none (#1499).
+describe('the Persona on a queued call', () => {
+  const accepted: EnqueueResult = { batchId: 'b', accepted: 1, jobIds: ['j'], rejected: [] }
+
+  function wrapper({ children }: { children: ReactNode }) {
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    return createElement(QueryClientProvider, { client }, children)
+  }
+
+  it('passes the Persona id on a pasted address, and no key without one', async () => {
+    const enqueue = vi
+      .fn<(payload: RecaptureEnqueuePayload) => Promise<EnqueueResult>>()
+      .mockResolvedValue(accepted)
+    fakeBridge({ recapture: { enqueue }, egress: quietVpnWarning() })
+    const { result } = renderHook(() => useRecaptureMutations('case-a'), { wrapper })
+
+    await act(async () => {
+      await result.current.enqueue.mutateAsync({ urls: ['https://a.test'], personaId: 'p-1' })
+      await result.current.enqueue.mutateAsync({ urls: ['https://b.test'] })
+    })
+    expect(enqueue.mock.calls[0]).toEqual([
+      { urls: ['https://a.test'], caseId: 'case-a', personaId: 'p-1' }
+    ])
+    expect(enqueue.mock.calls[1][0]).not.toHaveProperty('personaId')
+  })
+
+  it('passes the Persona id with the Capture ids, and no key without one', async () => {
+    const enqueueCaptures = vi
+      .fn<(payload: RecaptureCapturesPayload) => Promise<EnqueueResult>>()
+      .mockResolvedValue(accepted)
+    fakeBridge({ recapture: { enqueueCaptures }, egress: quietVpnWarning() })
+    const { result } = renderHook(() => useRecaptureMutations('case-a'), { wrapper })
+
+    await act(async () => {
+      await result.current.enqueueCaptures.mutateAsync({
+        captureIds: ['cap-1', 'cap-2'],
+        personaId: 'p-1'
+      })
+      await result.current.enqueueCaptures.mutateAsync({ captureIds: ['cap-3'] })
+    })
+    expect(enqueueCaptures.mock.calls).toEqual([
+      [{ caseId: 'case-a', captureIds: ['cap-1', 'cap-2'], personaId: 'p-1' }],
+      [{ caseId: 'case-a', captureIds: ['cap-3'] }]
+    ])
+    expect(enqueueCaptures.mock.calls[1][0]).not.toHaveProperty('personaId')
   })
 })
 

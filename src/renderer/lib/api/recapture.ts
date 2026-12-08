@@ -33,21 +33,26 @@ export function testCaptureHttp(): Promise<{
 
 // Every recapture and added URL contacts a site, so each passes the VPN warning first
 // (ADR-0032). A contact stopped there rejects with ContactStoppedError, which the mutation
-// cache does not toast.
+// cache does not toast. A call with no `personaId` sends no such key, so main reads none.
 export function useRecaptureMutations(caseId: string) {
   const queryClient = useQueryClient()
   const enqueue = useMutation({
-    mutationFn: async (params: {
+    mutationFn: async ({
+      personaId,
+      ...params
+    }: {
       urls: string[]
       supersedesCaptureId?: string
       linkedFrom?: LinkedFrom
+      personaId?: string
     }) => {
       await requireContact({ caseId }, 'site')
       return birdbrain.recapture.enqueue({
         urls: params.urls,
         caseId,
         supersedesCaptureId: params.supersedesCaptureId,
-        linkedFrom: params.linkedFrom
+        linkedFrom: params.linkedFrom,
+        ...(personaId !== undefined ? { personaId } : {})
       })
     },
     meta: { action: 'queue recapture' }
@@ -56,10 +61,18 @@ export function useRecaptureMutations(caseId: string) {
   // which useServerStatus already folds into the captures cache.
 
   // Batch recapture (#394): one job per capture, each superseding itself.
-  const enqueueCaptures = useMutation<EnqueueResult, unknown, string[]>({
-    mutationFn: async (captureIds) => {
+  const enqueueCaptures = useMutation<
+    EnqueueResult,
+    unknown,
+    { captureIds: string[]; personaId?: string }
+  >({
+    mutationFn: async ({ captureIds, personaId }) => {
       await requireContact({ caseId }, 'site')
-      return birdbrain.recapture.enqueueCaptures({ caseId, captureIds })
+      return birdbrain.recapture.enqueueCaptures({
+        caseId,
+        captureIds,
+        ...(personaId !== undefined ? { personaId } : {})
+      })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })

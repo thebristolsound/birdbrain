@@ -217,6 +217,7 @@ const excludesPrivate = (url: string): IgnoredUrlOutcome =>
   url.includes('/private/') ? { kind: 'match', pattern: '/private/' } : { kind: 'no-match' }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -256,6 +257,12 @@ describe('the live Selector check', () => {
       contextId: 7,
       returnByValue: true
     })
+    // The recording's own body fetches aside, those are the check's only commands: it brings no
+    // tab to the front.
+    expect(session.sent.filter((method) => !method.startsWith('Network.'))).toEqual([
+      'Page.createIsolatedWorld',
+      'Runtime.evaluate'
+    ])
   })
 
   it('waits for a page that has not loaded, and leaves one unchecked past its bound', async () => {
@@ -269,9 +276,14 @@ describe('the live Selector check', () => {
     await vi.waitFor(() => expect(h.row(TAB).matchesNow).toHaveLength(2))
     expect(h.matchSelectors).toHaveBeenCalledTimes(1)
 
+    // The clock stands still, so the read lands exactly at the bound, where a page still loading
+    // is left unchecked.
+    vi.useFakeTimers({ toFake: ['Date'] })
     const late = harness({ read: () => null })
     late.open(TAB)
     late.commit(TAB, 'https://a.test/')
+    await flush()
+    await new Promise((resolve) => setTimeout(resolve, 20))
     await flush()
     expect(late.reads(TAB)).toBe(1)
     expect(late.matchSelectors).not.toHaveBeenCalled()

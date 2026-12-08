@@ -61,8 +61,11 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
   ): Promise<boolean> {
     if (accepted > 0 || rejected.length === 0) return false
     if (rejected.some(({ reason }) => reason !== rejected[0].reason)) return false
-    const live = await queryClient.fetchQuery({ ...personasQueryOptions, staleTime: 0 })
-    return !live.some(({ id }) => id === personaId)
+    // A list that cannot be read cannot show the Persona gone, so main's reasons are listed.
+    const live = await queryClient
+      .fetchQuery({ ...personasQueryOptions, staleTime: 0 })
+      .catch(() => null)
+    return live !== null && !live.some(({ id }) => id === personaId)
   }
 
   async function submit() {

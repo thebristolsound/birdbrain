@@ -219,6 +219,33 @@ describe('AddUrlsBox, Capture as', () => {
     expect(screen.queryByTestId('add-urls-refused')).toBeNull()
   })
 
+  it("keeps main's reasons on screen when the Persona list cannot be read again", async () => {
+    let readFails = false
+    const list = vi.fn(async () => {
+      if (readFails) throw new Error('persona list unreadable')
+      return live
+    })
+    fakeBridge({ recapture: { enqueue }, egress: quietVpnWarning(), persona: { list } })
+    enqueue.mockImplementation(async ({ urls }: { urls: string[] }) => {
+      readFails = true
+      return { accepted: 0, rejected: urls.map((url) => ({ url, reason: refusal })) }
+    })
+    renderBox()
+    fireEvent.change(await picker(), { target: { value: 'p-harbor' } })
+    paste('https://example.com/a\nhttps://example.com/b')
+
+    const items = (await screen.findByTestId('add-urls-rejections')).querySelectorAll('li')
+    expect([...items].map((li) => li.textContent)).toEqual([
+      `https://example.com/a: ${refusal}`,
+      `https://example.com/b: ${refusal}`
+    ])
+    expect(screen.getByTestId('add-urls-feedback').querySelector('span')?.textContent).toBe(
+      '0 queued as Harbor Desk, 2 rejected'
+    )
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('persona list unreadable')).toBeNull()
+  })
+
   it('lists one shared reason as rejections while the Persona still exists', async () => {
     enqueue.mockResolvedValue({
       accepted: 0,

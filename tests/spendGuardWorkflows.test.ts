@@ -152,7 +152,6 @@ describe('spend guard on jobs that read a stored secret', () => {
     expect(secretJobs.map(([file, job]) => `${file} ${job}`).sort()).toEqual([
       'claude.yml claude',
       'dispatch.yml cycle',
-      'doc-curator.yml curate',
       'health.yml check',
       'jev-lens.yml hunks',
       'jev-lens.yml triage',

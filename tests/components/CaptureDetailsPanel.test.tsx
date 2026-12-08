@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Mock } from 'vitest'
-import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { BirdbrainSettings, Capture } from '@shared/types'
+import type { EnqueueResult, RecaptureEnqueuePayload } from '@shared/ipc'
 
 // The panel's own chrome is what is under test. The custody section's body, the
 // tag popover and the inline note editor each drag in their own data graph and
@@ -25,7 +26,7 @@ vi.mock('@renderer/components/notes/useNoteEditor', () => ({
 import { CaptureDetailsPanel } from '@renderer/components/captures/CaptureDetailsPanel'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
-import { fakeBridge } from '../renderer/fakeBridge'
+import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { pinNonUtcTimeZone } from './timeZoneStub'
 import { MAC_PLATFORM, restorePlatform, stubPlatform } from '../renderer/platformStub'
@@ -454,6 +455,115 @@ describe('CaptureDetailsPanel Recapture at the VPN warning', () => {
     )
     expect(enqueue).not.toHaveBeenCalled()
     expect(screen.queryByTestId('capture-details-recapture-error')).toBeNull()
+  })
+})
+
+describe('CaptureDetailsPanel Recapture with Persona', () => {
+  const harbor = {
+    id: 'p-harbor',
+    label: 'Harbor Desk',
+    notes: '',
+    createdAt: '',
+    lastImportAt: null,
+    lastImportCount: null
+  }
+  const stamped: Capture = {
+    ...capture,
+    method: 'background',
+    personaId: 'p-harbor',
+    personaLabel: 'Harbor Desk'
+  }
+  const accepted: EnqueueResult = { batchId: 'batch', accepted: 1, jobIds: ['job'], rejected: [] }
+
+  function stubPersonas(list: (typeof harbor)[]) {
+    const { birdbrain } = window
+    birdbrain.persona.list = vi.fn(async () => list)
+    birdbrain.persona.describe = vi.fn(async () => ({ count: 14, earliestExpiry: null }))
+    birdbrain.captures.list = vi.fn(async () => [capture])
+    birdbrain.egress.checkVpnWarning = quietVpnWarning().checkVpnWarning
+  }
+
+  async function openMenu() {
+    fireEvent.click(await screen.findByTestId('capture-details-actions-btn'))
+    await screen.findByRole('menu')
+  }
+
+  it('offers no second Recapture while no Persona exists', async () => {
+    stubPersonas([])
+    renderPanel()
+    await waitFor(() => expect(window.birdbrain.persona.list).toHaveBeenCalled())
+    await nextTurn()
+    await openMenu()
+
+    expect(screen.getByTestId('capture-details-recapture-btn')).toBeTruthy()
+    expect(screen.queryByTestId('capture-details-recapture-persona-btn')).toBeNull()
+  })
+
+  it('keeps the one-click Recapture free of a Persona, even on a Capture that carries one', async () => {
+    stubPersonas([harbor])
+    const enqueue = vi
+      .fn<(payload: RecaptureEnqueuePayload) => Promise<EnqueueResult>>()
+      .mockResolvedValue(accepted)
+    window.birdbrain.recapture.enqueue = enqueue
+    renderPanel({ capture: stamped })
+    await openMenu()
+    await screen.findByTestId('capture-details-recapture-persona-btn')
+    fireEvent.click(screen.getByTestId('capture-details-recapture-btn'))
+
+    await waitFor(() => expect(enqueue).toHaveBeenCalledOnce())
+    expect(enqueue.mock.calls[0]).toEqual([
+      { urls: [capture.url], caseId: 'case1', supersedesCaptureId: 'cap1' }
+    ])
+    expect(enqueue.mock.calls[0][0]).not.toHaveProperty('personaId')
+  })
+
+  it('recaptures this Capture with the Persona chosen in its dialog', async () => {
+    stubPersonas([harbor])
+    const enqueueCaptures = vi.fn(async () => accepted)
+    window.birdbrain.recapture.enqueueCaptures = enqueueCaptures
+    renderPanel()
+    await openMenu()
+    const item = await screen.findByTestId('capture-details-recapture-persona-btn')
+    expect(item.textContent).toBe('Recapture with Persona…')
+    fireEvent.click(item)
+
+    const dialog = await screen.findByTestId('recapture-persona-dialog')
+    fireEvent.click(await within(dialog).findByRole('radio', { name: /^Harbor Desk/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recapture as Harbor Desk' }))
+
+    await waitFor(() => expect(enqueueCaptures).toHaveBeenCalledOnce())
+    expect(enqueueCaptures.mock.calls[0]).toEqual([
+      { caseId: 'case1', captureIds: ['cap1'], personaId: 'p-harbor' }
+    ])
+  })
+})
+
+describe('CaptureDetailsPanel Persona row', () => {
+  it('names the Persona of a background Capture, in full on hover', async () => {
+    const label = 'Harbor Desk, the night-shift account for the ferry line operator'
+    renderPanel({ capture: { ...capture, method: 'background', personaLabel: label } })
+
+    const row = await screen.findByTestId('capture-details-persona')
+    expect(row.textContent).toBe(`${label}· persona session used`)
+    const name = within(row).getByText(label)
+    expect(name.getAttribute('title')).toBe(label)
+    expect(name.className).toContain('truncate')
+  })
+
+  it('shows no row for a background Capture made with no Persona', async () => {
+    renderPanel({ capture: { ...capture, method: 'background' } })
+    await screen.findByTestId('capture-details-actions-btn')
+    expect(screen.queryByTestId('capture-details-persona')).toBeNull()
+  })
+
+  // A duplicate copies its source's Persona fields, but no Persona session rendered it.
+  it('shows no row for any other method, even one that carries a Persona', async () => {
+    for (const method of ['duplicate', 'extension'] as const) {
+      renderPanel({ capture: { ...capture, method, personaLabel: 'Harbor Desk' } })
+      await screen.findByTestId('capture-details-actions-btn')
+      expect(screen.queryByTestId('capture-details-persona')).toBeNull()
+      cleanup()
+    }
   })
 })
 

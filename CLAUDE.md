@@ -100,7 +100,7 @@ Single-context layout: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/ag
 
 ### Background jobs (project-local carve-out)
 
-Scheduled Dispatch runs every hour with two slots, under the spend cap; Doc curator is paused.
+Scheduled Dispatch runs every hour with two slots, under the spend cap.
 A weekly T3 Code task on the maintainer's machine runs the `curate-friction` skill, which opens at
 most one pull request of wording and hook fixes and never merges
 ([ADR-0062](docs/adr/0062-a-weekly-task-drafts-the-friction-fixes.md)).
@@ -119,8 +119,7 @@ A half-hourly Roadmap status run rewrites one `roadmap-status` issue from the ro
 sub-issues, also with no stored credential and no model; `pnpm roadmap` prints the same status,
 and `--json` gives it to an agent
 ([ADR-0066](docs/adr/0066-the-roadmap-is-a-tree-of-sub-issues-and-its-status-is-computed.md)).
-Before restarting Doc curator or adding
-automation machinery, read
+Before adding automation machinery, read
 [ADR-0029](docs/adr/0029-measure-before-expanding-agent-automation.md): verify basic spending
 limits and obtain explicit maintainer authorization.
 

@@ -451,7 +451,7 @@ describe('useRecaptureMutations.enqueueCaptures (#394)', () => {
     const { result } = renderHook(() => useRecaptureMutations('c1'), { wrapper })
 
     await act(async () => {
-      await result.current.enqueueCaptures.mutateAsync(['cap1', 'cap2'])
+      await result.current.enqueueCaptures.mutateAsync({ captureIds: ['cap1', 'cap2'] })
     })
     expect(api.recapture.enqueueCaptures).toHaveBeenCalledWith({
       caseId: 'c1',

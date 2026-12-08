@@ -42,7 +42,8 @@ or `failed`, or when a ticket in its wave has no issue that meets the implemente
 bar; a ticket that builds on a `failed` or unmerged one stays out of its run. Past that
 check, and unless the next action line says its wave was handed over, it makes sure the line
 holds the running mark for its own wave, adding one beside any other wave's and replacing
-only a mark for its own wave.
+only a mark for its own wave. A session with no link of its own writes "wave N running:
+started by hand".
 
 A session can die between opening a
 pull request and recording it, so first search for a pull request, open or merged, that names
@@ -54,7 +55,8 @@ fix push does not reopen it. When every row is merged, dropped or `failed`, the 
 finished: a planner goes to step 6, and a wave session says so and ends. When the rest are reviewed and the next action line
 says the wave was handed over, the session tells the maintainer which pull requests wait on
 their merge and its turn ends. When the rest are reviewed and the line does not say so, the
-session runs step 5. Otherwise go to step 4, which runs
+session runs step 5. Otherwise go to step 4, a planner by way of step 6's re-read when a wave
+has merged since the plan was written. Step 4 runs
 only what each remaining row lacks: the implementer for a row with no pull request, each
 review the row does not record at head, the fix push for a must-fix finding. When they gave a
 goal with no issue, file one labelled `plan` and use it; the label grants no dispatch authority (ADR-0065). Done
@@ -99,8 +101,9 @@ verification path and starting files, and write each number into its row. Later 
 theirs when they start, because a merged wave reshapes them.
 
 A wave with one row left to run or review, whose ticket changes no blocking-tier file, is too
-small for a session of its own. The planner runs the three steps under "The wave session
-runs it" with the Agent tool, and step 5, itself.
+small for a session of its own. The planner removes any hand-over note for that wave from
+the next action line, then runs the three steps under "The wave session runs it" with the
+Agent tool, and step 5, itself.
 
 For any other wave, start the wave session with the harness's tool for a new top-level session, asking it
 for a worktree cut from `origin/main`. The prompt is one line: the word `ultracode`, then

@@ -98,6 +98,16 @@ module.exports = {
         path: '^src/(shared/verify/|verifier/|main/services/verify(Script|Runbook|Procedure)\\.ts$)'
       },
       to: { path: `^${R}/evidence-package-contents/`, reachable: true }
+    },
+    {
+      name: 'tool-report-imports-stay-inside',
+      comment:
+        'The tool report package takes bytes and returns data (ADR-0061). Its production files ' +
+        'import only production files inside the package: no Node built-in, no Electron, no ' +
+        'third-party package and no other application module. Its tests keep the package rules.',
+      severity: 'error',
+      from: { path: `^${R}/tool-report/`, pathNot: `^${R}/tool-report/tests/` },
+      to: { pathNot: `^${R}/tool-report/(?!tests/)` }
     }
 
     // --- Layering (optional, off by default) ----------------------------------

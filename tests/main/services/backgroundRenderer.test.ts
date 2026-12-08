@@ -23,7 +23,7 @@ import {
   scrollToLoadLazyContent,
   trimTrailingBackground
 } from '@main/services/backgroundRenderer'
-import { ConsentBlockingUndoFailed } from '@main/services/consentBlocker'
+import { ConsentBlockingUndoFailed, getConsentBlocker } from '@main/services/consentBlocker'
 import { disposeLogger, initLogger, logger, readRecentEntries } from '@main/services/logger'
 import { sanitizeError } from '@main/services/logSafe'
 import { ManifestEntrySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
@@ -32,6 +32,7 @@ import { EgressUnavailableError } from '@main/services/egress'
 import { E2E_TRUSTED_CERT_SWITCH } from '@main/services/testCertificateAllowance'
 import {
   CANCELLED_JOB_ERROR,
+  PersonaSessionUnusable,
   RecaptureCancelled,
   RecaptureTimeout,
   createRecaptureService,
@@ -59,6 +60,11 @@ const ctl = vi.hoisted(() => ({
   blocker: null as unknown,
   lastWindow: null as FakeWindow | null,
   createdWindows: 0,
+  // The options the render made its last window with.
+  windowOptions: null as { webPreferences?: Record<string, unknown> } | null,
+  // Each partition `session.fromPartition` opened, with the options of every call: a Persona's
+  // session, which outlives the windows that render on it.
+  partitions: new Map<string, { session: unknown; options: unknown[] }>(),
   // A navigation hop the fake load reports before it settles, as Chromium does for a
   // server redirect (`will-redirect`) or a page that navigates itself (`will-navigate`).
   hop: null as { event: string; url: string; isMainFrame: boolean } | null,
@@ -122,6 +128,9 @@ const ctl = vi.hoisted(() => ({
   // The same navigations, made while the page prints (the review of #2000, a later round).
   navigateDuringPrint: null as null | 'other-page' | 'reload' | 'in-page',
   setProxyDelayMs: 0,
+  // The one step of a Persona session's preparation that is held back, as `setProxyDelayMs`
+  // holds the proxy setup.
+  slowSessionStep: null as null | 'closeAllConnections' | 'clearStorageData',
   // A URL the page navigates to after it loads without sending a request, as going back to the
   // blank page does: the window reports `did-navigate` and the debugger reports nothing.
   navigatesTo: null as string | null,
@@ -196,7 +205,7 @@ interface FakeWebContents {
 
 // Defined via vi.hoisted so the class exists before the hoisted vi.mock factory
 // below references it. It closes over `ctl` (also hoisted) for per-test steering.
-const { MockBrowserWindow } = vi.hoisted(() => {
+const { MockBrowserWindow, fromPartition } = vi.hoisted(() => {
   let preloads = 0
   const nextPreloadId = () => `preload-${++preloads}`
   const makeSession = () => ({
@@ -219,8 +228,26 @@ const { MockBrowserWindow } = vi.hoisted(() => {
       if (ctl.setProxyDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, ctl.setProxyDelayMs))
       }
+    }),
+    closeAllConnections: vi.fn(async () => {
+      ctl.calls.push('closeAllConnections')
+      if (ctl.slowSessionStep === 'closeAllConnections') {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
+    }),
+    clearStorageData: vi.fn(async (options: unknown) => {
+      ctl.calls.push(`clearStorageData ${JSON.stringify(options)}`)
+      if (ctl.slowSessionStep === 'clearStorageData') {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+      }
     })
   })
+  const fromPartition = (partition: string, options: unknown) => {
+    const opened = ctl.partitions.get(partition) ?? { session: makeSession(), options: [] }
+    opened.options.push(options)
+    ctl.partitions.set(partition, opened)
+    return opened.session
+  }
 
   // The page's navigation after the save, as Chromium reports each kind: a
   // cross-document one emits `did-navigate`, an in-page one changes only the URL.
@@ -276,9 +303,10 @@ const { MockBrowserWindow } = vi.hoisted(() => {
   class MockBrowserWindow implements FakeWindow {
     destroyed = false
     webContents: FakeWebContents
-    constructor() {
+    constructor(options?: { webPreferences?: Record<string, unknown> }) {
       ctl.createdWindows += 1
-      const session = makeSession()
+      ctl.windowOptions = options ?? null
+      const session = options?.webPreferences?.session ?? makeSession()
       const handlers = new Map<string, Handler>()
       this.webContents = {
         handlers,
@@ -426,11 +454,12 @@ const { MockBrowserWindow } = vi.hoisted(() => {
     }
   }
 
-  return { MockBrowserWindow }
+  return { MockBrowserWindow, fromPartition }
 })
 
 vi.mock('electron', () => ({
   BrowserWindow: MockBrowserWindow,
+  session: { fromPartition },
   ipcMain: {
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
       if (ctl.ipcHandlers.has(channel)) {
@@ -710,6 +739,7 @@ function resetPrint(): void {
   ctl.navigateDuringPrint = null
   ctl.reloadsBeforeSave = false
   ctl.setProxyDelayMs = 0
+  ctl.slowSessionStep = null
 }
 
 describe('trimTrailingBackground', () => {
@@ -1918,6 +1948,34 @@ describe('renderPageInHiddenWindow', () => {
     await result.cleanup()
   }, 30_000)
 
+  // The pin a job with no Persona keeps (#2404): a partition of its own, in memory, per render.
+  it('renders on a new in-memory recapture-<uuid> partition each time', async () => {
+    const partitions: unknown[] = []
+    for (let i = 0; i < 2; i++) {
+      const result = await renderPageInHiddenWindow('https://example.test/', {
+        timeoutMs: 30_000,
+        ...IDS
+      })
+      const { webPreferences } = ctl.windowOptions!
+      partitions.push(webPreferences?.partition)
+      expect(webPreferences).toMatchObject({
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        offscreen: true
+      })
+      expect(webPreferences).not.toHaveProperty('session')
+      for await (const _chunk of result.mhtmlStream) void _chunk
+      await result.cleanup()
+    }
+    for (const partition of partitions) {
+      expect(partition).toMatch(
+        /^recapture-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+      )
+    }
+    expect(partitions[0]).not.toBe(partitions[1])
+  }, 30_000)
+
   it('records no suppression when the consent blocker is unavailable', async () => {
     ctl.blocker = null
     const result = await renderPageInHiddenWindow('https://example.test/', {
@@ -2390,6 +2448,388 @@ describe('renderPageInHiddenWindow', () => {
 
     expect(ctl.createdWindows).toBe(before)
     expect(ctl.calls).toEqual([])
+  }, 30_000)
+})
+
+// #2404, slice 2 of #1499: with `personaId` the render loads its page on that Persona's
+// persistent session, which the Persona's next render gets as this one left it.
+describe("renderPageInHiddenWindow, on a Persona's session", () => {
+  const PERSONA = '0b0e7a52-3c1d-4f6a-9d2e-5a1c8e7f4b21'
+  const PARTITION = `persist:persona-${PERSONA}`
+  const TARGET = 'https://example.test/'
+  type Page = Awaited<ReturnType<typeof renderPageInHiddenWindow>>
+  type Listener = ReturnType<typeof vi.fn>
+  interface PersonaSession {
+    webRequest: { onSendHeaders: Listener; onCompleted: Listener; onErrorOccurred: Listener }
+    setPermissionRequestHandler: Listener
+    setPermissionCheckHandler: Listener
+  }
+
+  beforeAll(async () => {
+    const png = await sharp({ create: { width: 100, height: 100, channels: 3, background: WHITE } })
+      .png()
+      .toBuffer()
+    ctl.pngBase64 = png.toString('base64')
+  })
+
+  beforeEach(() => {
+    ctl.loadUrlShouldReject = false
+    ctl.loadUrlShouldHang = false
+    ctl.blocker = null
+    ctl.hop = null
+    ctl.egress = { kind: 'direct' }
+    ctl.loadUrlError = null
+    ctl.calls = []
+    ctl.order = []
+    ctl.failingCommands = new Set()
+    ctl.savedPaths = []
+    ctl.writerDelayMs = 0
+    ctl.duringWrite = null
+    ctl.loadGate = null
+    ctl.partitions.clear()
+    ctl.ipcHandlers.clear()
+    resetPrint()
+    resetPin()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    ctl.ipcHandlers.clear()
+  })
+
+  const render = (opts: Partial<Parameters<typeof renderPageInHiddenWindow>[1]> = {}) =>
+    renderPageInHiddenWindow(TARGET, { timeoutMs: 30_000, ...IDS, personaId: PERSONA, ...opts })
+
+  const drain = async (page: Page): Promise<void> => {
+    for await (const _chunk of page.mhtmlStream) void _chunk
+    await page.cleanup()
+  }
+
+  const personaSession = (): PersonaSession =>
+    ctl.partitions.get(PARTITION)!.session as PersonaSession
+
+  // The three listeners the network idle tracker sets: every one was set, and is now cleared.
+  function expectListenersCleared(): void {
+    const { onSendHeaders, onCompleted, onErrorOccurred } = personaSession().webRequest
+    for (const listener of [onSendHeaders, onCompleted, onErrorOccurred]) {
+      expect(listener.mock.calls.some(([handler]) => typeof handler === 'function')).toBe(true)
+      expect(listener.mock.calls.at(-1)).toEqual([null])
+    }
+  }
+
+  it("opens the Persona's partition with the HTTP cache off and gives the window that session", async () => {
+    const page = await render()
+
+    expect([...ctl.partitions.keys()]).toEqual([PARTITION])
+    expect(ctl.partitions.get(PARTITION)!.options).toEqual([{ cache: false }])
+    const { webPreferences } = ctl.windowOptions!
+    expect(webPreferences).toMatchObject({
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      offscreen: true,
+      backgroundThrottling: false
+    })
+    expect(webPreferences?.session).toBe(personaSession())
+    expect(webPreferences).not.toHaveProperty('partition')
+    await drain(page)
+  }, 30_000)
+
+  it('denies every permission request and check on the session, as on a throwaway one', async () => {
+    const page = await render()
+    const { setPermissionRequestHandler, setPermissionCheckHandler } = personaSession()
+    const [check] = setPermissionCheckHandler.mock.calls[0] as [(...args: unknown[]) => boolean]
+    for (const permission of ['notifications', 'geolocation']) {
+      expect(check(null, permission, 'https://example.test', {})).toBe(false)
+    }
+    const [request] = setPermissionRequestHandler.mock.calls[0] as [
+      (wc: unknown, permission: string, callback: (granted: boolean) => void) => void
+    ]
+    const callback = vi.fn()
+    request(null, 'geolocation', callback)
+    expect(callback).toHaveBeenCalledWith(false)
+    await drain(page)
+  }, 30_000)
+
+  it('sets the Egress, drops open connections and clears service workers and cache storage before the first load', async () => {
+    await drain(await render())
+    expect(ctl.calls).toEqual([
+      'setProxy {"mode":"direct"}',
+      'closeAllConnections',
+      'clearStorageData {"storages":["serviceworkers","cachestorage"]}',
+      'loadURL about:blank',
+      `loadURL ${TARGET}`
+    ])
+  }, 30_000)
+
+  it('follows the Egress on every render, from a proxy to Direct and back', async () => {
+    const proxy =
+      'setProxy {"mode":"fixed_servers","proxyRules":"socks5://127.0.0.1:9150","proxyBypassRules":"<-loopback>"}'
+    const routes: Array<[string[], unknown]> = []
+    const egresses: EgressSetting[] = [
+      { kind: 'tor', proxyUrl: 'socks5://127.0.0.1:9150', label: 'Tor Browser' },
+      { kind: 'direct' },
+      { kind: 'tor', proxyUrl: 'socks5://127.0.0.1:9150', label: 'Tor Browser' }
+    ]
+    for (const egress of egresses) {
+      ctl.egress = egress
+      ctl.calls = []
+      const page = await render()
+      routes.push([ctl.calls.filter((call) => /^(setProxy|webrtc)/.test(call)), page.egress])
+      await drain(page)
+    }
+    expect(routes).toEqual([
+      [[proxy, 'webrtc disable_non_proxied_udp'], { kind: 'tor', label: 'Tor Browser' }],
+      [['setProxy {"mode":"direct"}'], undefined],
+      [[proxy, 'webrtc disable_non_proxied_udp'], { kind: 'tor', label: 'Tor Browser' }]
+    ])
+    // One session throughout, opened with the cache off each time.
+    expect(ctl.partitions.get(PARTITION)!.options).toEqual(egresses.map(() => ({ cache: false })))
+  }, 30_000)
+
+  it.each([
+    { ending: 'returning its page', arrange: () => {}, timeoutMs: 30_000, error: null },
+    {
+      ending: 'a failed load',
+      arrange: () => {
+        ctl.loadUrlShouldReject = true
+      },
+      timeoutMs: 30_000,
+      error: Error
+    },
+    {
+      ending: 'the deadline',
+      arrange: () => {
+        ctl.loadUrlShouldHang = true
+      },
+      timeoutMs: 50,
+      error: RecaptureTimeout
+    },
+    {
+      ending: 'a refused hop',
+      arrange: () => {
+        ctl.hop = { event: 'will-redirect', url: 'http://127.0.0.1:8080/', isMainFrame: true }
+      },
+      timeoutMs: 30_000,
+      error: RefusedAddressError
+    }
+  ])(
+    'leaves the session with no consent blocking and no request listener after $ending, and the next render gets both again',
+    async ({ arrange, timeoutMs, error }) => {
+      const blocker = ElectronBlocker.parse('example.test##.consent-wall')
+      ctl.blocker = blocker
+      arrange()
+      const first = render({ timeoutMs })
+      if (error) await expect(first).rejects.toBeInstanceOf(error)
+      else await drain(await first)
+
+      const session = personaSession() as unknown as Parameters<typeof blocker.isBlockingEnabled>[0]
+      expect(blocker.isBlockingEnabled(session)).toBe(false)
+      expectListenersCleared()
+      expect(ctl.ipcHandlers.size).toBe(0)
+
+      ctl.loadUrlShouldReject = false
+      ctl.loadUrlShouldHang = false
+      ctl.hop = null
+      const before = personaSession().webRequest.onSendHeaders.mock.calls.length
+      const second = await render()
+      expect(second.consentSuppression).toBe('filter-list')
+      // The second render set its own listeners, and waited on them, then cleared them.
+      const later = personaSession().webRequest.onSendHeaders.mock.calls.slice(before)
+      expect(later.map(([handler]) => typeof handler)).toEqual(['function', 'object'])
+      expect(blocker.isBlockingEnabled(session)).toBe(false)
+      await drain(second)
+    },
+    30_000
+  )
+
+  it('clears both after a cancel, and the next render gets both again', async () => {
+    const blocker = ElectronBlocker.parse('example.test##.consent-wall')
+    ctl.blocker = blocker
+    const controller = new AbortController()
+    await expect(
+      render({
+        signal: controller.signal,
+        onStep: (step) => {
+          if (step === 'scroll') controller.abort()
+        }
+      })
+    ).rejects.toBeInstanceOf(RecaptureCancelled)
+
+    const session = personaSession() as unknown as Parameters<typeof blocker.isBlockingEnabled>[0]
+    expect(blocker.isBlockingEnabled(session)).toBe(false)
+    expectListenersCleared()
+    const second = await render()
+    expect(second.consentSuppression).toBe('filter-list')
+    await drain(second)
+  }, 30_000)
+
+  it('tells the queue the session is unusable when the blocker fails to enable and the undo fails too', async () => {
+    ctl.blocker = {
+      enableBlockingInSession: vi.fn(() => {
+        throw new Error('enable broke')
+      }),
+      isBlockingEnabled: vi.fn(() => true),
+      disableBlockingInSession: vi.fn(() => {
+        throw new Error('undo broke')
+      })
+    }
+    const failed = render()
+    await expect(failed).rejects.toBeInstanceOf(PersonaSessionUnusable)
+    const error = (await failed.catch((err: unknown) => err)) as Error
+    expect(error.cause).toBeInstanceOf(ConsentBlockingUndoFailed)
+    expect(ctl.calls).not.toContain(`loadURL ${TARGET}`)
+    expect(ctl.lastWindow!.isDestroyed()).toBe(true)
+  }, 30_000)
+
+  // On a throwaway session a render the deadline ended goes on to enable the blocker and undo
+  // it. A Persona's session may belong to the next render by then.
+  it('does nothing more to the session once the deadline has ended the render during its setup', async () => {
+    ctl.egress = { kind: 'proxy', proxyUrl: 'socks5://127.0.0.1:1080', label: '' }
+    ctl.setProxyDelayMs = 200
+    const consentBlocker = {
+      enableBlockingInSession: vi.fn(),
+      isBlockingEnabled: vi.fn(() => true),
+      disableBlockingInSession: vi.fn()
+    }
+    ctl.blocker = consentBlocker
+
+    await expect(render({ timeoutMs: 50 })).rejects.toBeInstanceOf(RecaptureTimeout)
+    expect(ctl.calls).toEqual([
+      'setProxy {"mode":"fixed_servers","proxyRules":"socks5://127.0.0.1:1080","proxyBypassRules":"<-loopback>"}'
+    ])
+    expect(consentBlocker.enableBlockingInSession).not.toHaveBeenCalled()
+    expect(personaSession().webRequest.onSendHeaders).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it.each([
+    {
+      step: 'closeAllConnections' as const,
+      calls: ['setProxy {"mode":"direct"}', 'closeAllConnections']
+    },
+    {
+      step: 'clearStorageData' as const,
+      calls: [
+        'setProxy {"mode":"direct"}',
+        'closeAllConnections',
+        'clearStorageData {"storages":["serviceworkers","cachestorage"]}'
+      ]
+    }
+  ])(
+    'does nothing more to the session once the deadline has ended the render during $step',
+    async ({ step, calls }) => {
+      ctl.slowSessionStep = step
+      const consentBlocker = {
+        enableBlockingInSession: vi.fn(),
+        isBlockingEnabled: vi.fn(() => true),
+        disableBlockingInSession: vi.fn()
+      }
+      ctl.blocker = consentBlocker
+
+      await expect(render({ timeoutMs: 50 })).rejects.toBeInstanceOf(RecaptureTimeout)
+      // Past the held step's 200 ms, so a render that went on would have made its next call.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(ctl.calls).toEqual(calls)
+      expect(personaSession().setPermissionCheckHandler).not.toHaveBeenCalled()
+      expect(consentBlocker.enableBlockingInSession).not.toHaveBeenCalled()
+      expect(personaSession().webRequest.onSendHeaders).not.toHaveBeenCalled()
+    },
+    30_000
+  )
+
+  it('does nothing more to the session once the render has ended while the consent blocker loaded', async () => {
+    const consentBlocker = {
+      enableBlockingInSession: vi.fn(),
+      isBlockingEnabled: vi.fn(() => true),
+      disableBlockingInSession: vi.fn()
+    }
+    let entered = false
+    let load: () => void = () => {}
+    const loading = new Promise<void>((resolve) => (load = resolve))
+    vi.mocked(getConsentBlocker).mockImplementationOnce(async () => {
+      entered = true
+      await loading
+      return consentBlocker as unknown as ElectronBlocker
+    })
+    const controller = new AbortController()
+    const cancelled = render({ signal: controller.signal })
+    await vi.waitFor(() => expect(entered).toBe(true))
+    controller.abort()
+    load()
+
+    await expect(cancelled).rejects.toBeInstanceOf(RecaptureCancelled)
+    expect(consentBlocker.enableBlockingInSession).not.toHaveBeenCalled()
+    expect(personaSession().webRequest.onSendHeaders).not.toHaveBeenCalled()
+    expect(ctl.calls).not.toContain(`loadURL ${TARGET}`)
+  }, 30_000)
+
+  // Only the failed undo of an enable is reported to the queue (the test above that expects
+  // PersonaSessionUnusable). A disable that throws as the render ends is not.
+  it('logs a consent blocking disable that throws at teardown, returns the page, and renders on the session again', async () => {
+    const consentBlocker = {
+      enableBlockingInSession: vi.fn(),
+      isBlockingEnabled: vi.fn(() => true),
+      disableBlockingInSession: vi.fn(() => {
+        throw new Error('disable broke')
+      })
+    }
+    ctl.blocker = consentBlocker
+    const error = vi.spyOn(logger, 'error')
+    const disableFailures = (): number =>
+      error.mock.calls.filter(
+        ([, code]) => code === 'backgroundRenderer.consent_blocker_disable_failed'
+      ).length
+
+    const first = await render()
+    expect(first.consentSuppression).toBe('filter-list')
+    await drain(first)
+    expect(disableFailures()).toBe(1)
+
+    const second = await render()
+    expect(second.consentSuppression).toBe('filter-list')
+    expect(consentBlocker.enableBlockingInSession).toHaveBeenCalledTimes(2)
+    await drain(second)
+    error.mockRestore()
+  }, 30_000)
+
+  // A cancel during the record's writer lets the first render outlast the end path's 2 s wait, so
+  // its own teardown runs while the next render on the session holds the blocking.
+  it("keeps the next render's consent blocking when an ended render's teardown runs late", async () => {
+    const blocker = ElectronBlocker.parse('example.test##.consent-wall')
+    ctl.blocker = blocker
+    const controller = new AbortController()
+    ctl.writerDelayMs = 2_500
+    ctl.duringWrite = () => controller.abort()
+    await expect(render({ signal: controller.signal })).rejects.toBeInstanceOf(RecaptureCancelled)
+    ctl.writerDelayMs = 0
+    ctl.duringWrite = null
+
+    let open: () => void = () => {}
+    const second = 'https://example.test/second'
+    ctl.loadGate = {
+      url: second,
+      entered: false,
+      opened: new Promise((resolve) => (open = resolve))
+    }
+    const held = renderPageInHiddenWindow(second, {
+      timeoutMs: 30_000,
+      ...IDS,
+      personaId: PERSONA
+    })
+    await vi.waitFor(() => expect(ctl.loadGate?.entered).toBe(true))
+    const session = personaSession() as unknown as Parameters<typeof blocker.isBlockingEnabled>[0]
+    expect(blocker.isBlockingEnabled(session)).toBe(true)
+
+    // The first render's writer answers, and its teardown runs.
+    await vi.waitFor(() => expect(ctl.order).toContain('printToPDF'), { timeout: 10_000 })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(blocker.isBlockingEnabled(session)).toBe(true)
+    expect(personaSession().webRequest.onSendHeaders.mock.calls.at(-1)).not.toEqual([null])
+
+    open()
+    const page = await held
+    expect(page.consentSuppression).toBe('filter-list')
+    await drain(page)
   }, 30_000)
 })
 

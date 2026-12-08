@@ -13,8 +13,8 @@ import { logger } from '@main/services/logger'
 // keeps it unencrypted in the partition's `Cookies` database under the
 // user-data folder, because Electron's `EnableCookieEncryption` fuse is off
 // in the build Birdbrain ships (turning it on is #88), and nothing here
-// copies the file's bytes under the install. Phase 3 renders through the
-// partition; this phase only seeds and clears it.
+// copies the file's bytes under the install. A background render under the
+// Persona loads its page on the partition (`openRenderSession`).
 export function partitionForPersona(personaId: string): string {
   return `persist:persona-${personaId}`
 }
@@ -46,6 +46,13 @@ function resolveSession(personaId: string, deps: PersonaSessionDeps): Session {
     deps.fromPartition ??
     ((p: string, options: FromPartitionOptions) => session.fromPartition(p, options))
   return fromPartition(partitionForPersona(personaId), { cache: false })
+}
+
+// The session a background render under the Persona loads its page on. The
+// queue has read the Persona as live, runs one render on the session at a time,
+// and holds a delete until that render has ended (`withPersonaStopped`).
+export function openRenderSession(personaId: string, deps: PersonaSessionDeps = {}): Session {
+  return resolveSession(personaId, deps)
 }
 
 // Import and delete for one persona run one at a time. Without this a delete

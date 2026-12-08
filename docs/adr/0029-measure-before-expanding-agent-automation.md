@@ -13,6 +13,10 @@ fired every four hours since 2026-10-02, bounded by the spend cap in
 `.github/scripts/dispatch/pregate.sh` (the maintainer's ruling of 2026-09-28 on #1310). Doc
 curator stays off under the condition below.
 
+**Amended 2026-12-06:** Doc curator is removed
+([ADR-0012](0012-doc-curation-as-a-two-model-pre-gated-job.md) is retired), so the restart
+condition below now applies only to new automation.
+
 ## Context
 
 ADR-0028 records unsustainable agent spend and maintainer review load. A subsequent

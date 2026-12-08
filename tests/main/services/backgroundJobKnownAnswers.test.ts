@@ -7,6 +7,7 @@ import { MANIFEST_FILENAME } from '@shared/constants'
 import { initStorage, ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase, setAutoCapturePolicy, updateCase } from '@main/services/db/caseRepo'
+import { createPersona } from '@main/services/db/personaRepo'
 import {
   getInstallationId,
   initInstallationId,
@@ -25,13 +26,14 @@ import { canonicalStringify } from '@shared/verify'
 import type { Capture, CaptureEvent } from '@shared/types'
 
 // What a Background Job tells the activity feed, how its job row ends, and the entry and row a
-// stored one writes, for the fifteen scenarios below. Not pinned here: an archived Case at
+// stored one writes, for the sixteen scenarios below. Not pinned here: an archived Case at
 // job start, a link source that no longer holds, a refused address, and cancel. The answers
 // in the fixture file were recorded from the queue before the Case check, the exclusion policy
 // and the stored report moved into Capture Lifecycle admission: the commit that added this
 // file and its fixture changed no source. Two answers are newer, re-recorded with that move:
 // the two archived-Case scenarios, which the queue stored as Captures and admission now
-// refuses.
+// refuses. The sixteenth, a job under a Persona, was recorded with the change that lets the
+// queue take one (#2404); the fifteen before it were left as they were.
 // The feed takes the lifecycle's events and the queue's on one channel, as main wires them, so
 // the recorded order holds whichever of the two emits an event. Content is invented.
 //
@@ -372,6 +374,15 @@ describe('what a Background Job reports and stores', () => {
       await held.started
       expect(updateCase({ id: caseId, archived: true })?.archived).toBe(true)
       held.release()
+      await settle(svc)
+      return svc
+    },
+    'a job under a Persona, whose page looks like a sign-in page': async () => {
+      const { id: personaId } = createPersona({ label: 'Harbor Desk' })
+      const svc = makeService(
+        fakeRender({ finalUrl: 'https://example.com/login', title: 'Sign in' })
+      )
+      results.push(svc.enqueue([{ url: PAGE, caseId }], { personaId }))
       await settle(svc)
       return svc
     }

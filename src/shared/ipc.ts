@@ -24,6 +24,7 @@ import type {
   StagingCommitResult,
   StagingDiscardResult,
   StagingFile,
+  StagingToolReportResult,
   DiagnosticsSnapshot,
   UnreconciledDeletionReport,
   ExportOptions,
@@ -338,6 +339,8 @@ export const IPC_CHANNELS = {
   STAGING_UPLOAD: 'staging:upload',
   STAGING_COMMIT: 'staging:commit',
   STAGING_DISCARD: 'staging:discard',
+  // Read-only: re-hashes a pooled file and reads it as a tool report (#2419).
+  STAGING_READ_TOOL_REPORT: 'staging:readToolReport',
 
   // App
   APP_GET_VERSION: 'app:getVersion',
@@ -1110,6 +1113,8 @@ export interface BackgroundJobView {
   warning?: string
   supersedesCaptureId?: string
   linkedFrom?: LinkedFrom
+  // The Persona the job was queued with. Absent for a job with none.
+  personaId?: string
 }
 
 export type RecaptureListJobsQuery = { caseId: string } | { batchId: string }
@@ -1146,7 +1151,12 @@ export interface RecaptureEnqueuePayload {
   supersedesCaptureId?: string
   // Set by Capture link only. The queue then takes exactly one URL, equal to `linkHref`.
   linkedFrom?: LinkedFrom
+  // The Persona every job of the call renders under. Refused together with `linkedFrom`.
+  personaId?: string
 }
+
+// `recapture:enqueueCaptures` alone reads `personaId`, which covers every Capture of the call.
+export type RecaptureCapturesPayload = CaptureBatchPayload & { personaId?: string }
 
 // Result of the capture-pipeline and HTTP self-tests. `error` carries the
 // failure reason when `success` is false.
@@ -1249,7 +1259,10 @@ export interface IpcInvokeContract {
 
   'recapture:enqueue': { args: [payload: RecaptureEnqueuePayload]; result: EnqueueResult }
   'recapture:queueStatus': { args: []; result: RecaptureQueueStatus }
-  'recapture:enqueueCaptures': { args: [payload: CaptureBatchPayload]; result: EnqueueResult }
+  'recapture:enqueueCaptures': {
+    args: [payload: RecaptureCapturesPayload]
+    result: EnqueueResult
+  }
   'recapture:listJobs': { args: [query: RecaptureListJobsQuery]; result: BackgroundJobView[] }
   'recapture:resume': {
     args: [payload: { batchId: string }]
@@ -1525,6 +1538,10 @@ export interface IpcInvokeContract {
   'staging:discard': {
     args: [caseId: string, stagingIds: string[]]
     result: StagingDiscardResult
+  }
+  'staging:readToolReport': {
+    args: [caseId: string, stagingId: string]
+    result: StagingToolReportResult
   }
 
   'app:getVersion': { args: []; result: string }

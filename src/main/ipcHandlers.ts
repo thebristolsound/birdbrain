@@ -33,6 +33,7 @@ import type {
   OrphanReport,
   SaveAnnotationsParams,
   UpsertAnnotationPinParams,
+  RecaptureCapturesPayload,
   RecaptureEnqueuePayload,
   RecaptureJobTarget,
   SelfTestResult,
@@ -75,7 +76,13 @@ import { SharingError } from '@main/services/sharing/errors'
 import { isSharingAvailable, setRelayUrl } from '@main/services/sharing/irohTransport'
 import type { SharingService } from '@main/services/sharing/sharingService'
 import { registerFakeInvestigationHandlers } from '@main/services/investigation/fakeEngine'
-import { commitStagedFiles, discardStagedFiles, uploadToStaging } from '@main/services/staging'
+import {
+  commitStagedFiles,
+  discardStagedFiles,
+  readPooledReport,
+  uploadToStaging
+} from '@main/services/staging'
+import { readToolReport } from '../packages/tool-report/index'
 import * as settings from '@main/services/settings'
 import { getExtensionPath, extensionPathExists } from '@main/services/extensionPath'
 import { lookupSnapshots, isPersistableSnapshot } from '@main/services/waybackMachine'
@@ -165,6 +172,16 @@ function validateBatchPayload(payload: unknown): CaptureBatchPayload {
     throw new IpcFailure('Invalid batch payload', 'INVALID_BATCH_PAYLOAD')
   }
   return { caseId: p.caseId, captureIds: p.captureIds }
+}
+
+// An absent Persona id queues with no Persona. One that is not a non-empty string names
+// nothing the queue could look up, so it fails here as a malformed payload does.
+function recapturePersonaId(personaId: unknown): string | undefined {
+  if (personaId === undefined) return undefined
+  if (typeof personaId !== 'string' || personaId === '') {
+    throw new IpcFailure('Invalid recapture payload', 'INVALID_RECAPTURE_PAYLOAD')
+  }
+  return personaId
 }
 
 // An absent recapture link is a first-time capture; a present one that names
@@ -628,7 +645,11 @@ export function registerIpcHandlers(deps: {
     if (label === '') throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
     return personaRepo.updatePersona({ ...params, ...(label !== undefined ? { label } : {}) })
   })
-  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) => personaSessions.clearPersona(id))
+  // The queue first ends every render on the Persona's session and starts none until the
+  // session is cleared and the row is deleted.
+  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) =>
+    recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))
+  )
   handle(IPC_CHANNELS.PERSONAS_IMPORT, async (_, personaId: string) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: 'Import cookies',
@@ -1184,14 +1205,16 @@ export function registerIpcHandlers(deps: {
       throw new IpcFailure('Invalid recapture payload', 'INVALID_RECAPTURE_PAYLOAD')
     }
     refuseBlankRecaptureLink(payload.supersedesCaptureId)
+    const personaId = recapturePersonaId(payload.personaId)
     if (payload.linkedFrom !== undefined) return recaptureService.enqueueLink(payload)
-    return recaptureService.enqueue(
-      payload.urls.map((url) => ({
-        url,
-        caseId: payload.caseId,
-        supersedesCaptureId: payload.supersedesCaptureId
-      }))
-    )
+    const jobs = payload.urls.map((url) => ({
+      url,
+      caseId: payload.caseId,
+      supersedesCaptureId: payload.supersedesCaptureId
+    }))
+    return personaId === undefined
+      ? recaptureService.enqueue(jobs)
+      : recaptureService.enqueue(jobs, { personaId })
   })
 
   // Batch recapture (#394): fan the snapshot out to the existing queue, one job
@@ -1205,7 +1228,12 @@ export function registerIpcHandlers(deps: {
       supersedesCaptureId: capture.id
     }))
     for (const { supersedesCaptureId } of jobs) refuseBlankRecaptureLink(supersedesCaptureId)
-    return recaptureService.enqueue(jobs)
+    // Read here and not in `validateBatchPayload`, which the delete, favorite and tag channels
+    // share: a Persona id on one of those names nothing.
+    const personaId = recapturePersonaId((payload as RecaptureCapturesPayload).personaId)
+    return personaId === undefined
+      ? recaptureService.enqueue(jobs)
+      : recaptureService.enqueue(jobs, { personaId })
   })
 
   handle(IPC_CHANNELS.RECAPTURE_QUEUE_STATUS, () => recaptureService.status())
@@ -1402,6 +1430,14 @@ export function registerIpcHandlers(deps: {
   handle(IPC_CHANNELS.STAGING_DISCARD, (_, caseId: string, stagingIds: string[]) =>
     discardStagedFiles(caseId, validateIds(stagingIds))
   )
+  // Parsed here, so the renderer gets records and never the file's bytes. One argument: only
+  // the built-in adapters read a pooled file.
+  handle(IPC_CHANNELS.STAGING_READ_TOOL_REPORT, async (_, caseId: string, stagingId: string) => {
+    if (typeof stagingId !== 'string') throw new IpcFailure('Invalid id', 'INVALID_STAGING_ID')
+    const pooled = await readPooledReport(caseId, stagingId)
+    if (pooled.status !== 'read') return pooled
+    return { status: 'report', report: readToolReport(pooled.bytes) }
+  })
 
   // App
   handle(IPC_CHANNELS.APP_GET_VERSION, () => app.getVersion())

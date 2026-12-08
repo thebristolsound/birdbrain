@@ -356,6 +356,22 @@ export interface ExtensionNoteCreateResult {
   note: Note
 }
 
+// --- Capture server: the VPN warning before a popup Capture (#2060) -------
+
+// POST /api/vpn-warning/check. A POST behind the token guard, like URL lookup: the check holds
+// the network a warning was raised on until the answer arrives.
+export const VpnWarningCheckRequestSchema = z.object({
+  caseId: z.string().min(1)
+})
+
+// POST /api/vpn-warning/answer. `network` is the reference the check returned, sent with a mute
+// so the mute applies to the network the Operator was shown.
+export const VpnWarningAnswerRequestSchema = z.object({
+  caseId: z.string().min(1),
+  choice: z.enum(['continue', 'mute-network']),
+  network: z.string().min(1).optional()
+})
+
 // --- Zod → HTTP error formatting ------------------------------------------
 
 // Maps the first Zod issue to an error string that matches the shapes the

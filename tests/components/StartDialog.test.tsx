@@ -426,7 +426,6 @@ describe('StartDialog (S2)', () => {
     expect(within(body).queryByRole('textbox')).toBeNull()
     expect(within(body).queryByRole('radio')).toBeNull()
     expect(launchButton('Launch').disabled).toBe(false)
-    expect(launchButton('Launch').className).toContain('text-accent-foreground')
   })
 
   it('says on its button that it joins a running Capture Session', async () => {

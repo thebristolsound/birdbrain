@@ -5,6 +5,7 @@ import type { NoteAnchor } from '@shared/noteAnchor'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { ClaimCheck } from '@shared/investigation'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
+import type { ToolReport } from '../packages/tool-report/index'
 
 export interface Case {
   id: string
@@ -2088,6 +2089,13 @@ export interface StagingCommitResult {
 export interface StagingDiscardResult {
   discarded: string[]
 }
+
+// A pooled file read as a tool report (#2419). `refused` is the pool's answer, with the
+// commit's reason names. Otherwise `report` is the package's answer; a file over the size
+// limit is its `size-limit` refusal whichever side refused it.
+export type StagingToolReportResult =
+  | { status: 'refused'; reason: 'changed' | 'missing' | 'not_found' }
+  | { status: 'report'; report: ToolReport }
 
 // --- Shared Case sync (#1512) ----------------------------------------------
 

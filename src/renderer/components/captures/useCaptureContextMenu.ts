@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Capture } from '@shared/types'
 import { useCapturesMutations } from '@renderer/lib/api/captures'
+import { personasQueryOptions } from '@renderer/lib/api/personas'
 import { useRecaptureMutations } from '@renderer/lib/api/recapture'
 import { tagsQueryOptions, useTagsMutations } from '@renderer/lib/api/tags'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -21,6 +22,8 @@ interface CaptureContextMenuOptions {
   onDeleteSelection: (ids: string[]) => void
   onOpenExternal: (url: string) => void
   onQuoteIntoNote: (captureId: string) => void
+  /** Opens the Recapture dialog for these ids, which the list mounts. */
+  onRecaptureWithPersona: (ids: string[]) => void
 }
 
 function pluralCaptures(n: number): string {
@@ -47,7 +50,8 @@ export function useCaptureContextMenu({
   onToggleFavorite,
   onDeleteSelection,
   onOpenExternal,
-  onQuoteIntoNote
+  onQuoteIntoNote,
+  onRecaptureWithPersona
 }: CaptureContextMenuOptions): (capture: Capture) => CaptureMenuTarget {
   const selectCapture = useAppStore((s) => s.selectCapture)
   const toggleCaptureSelection = useAppStore((s) => s.toggleCaptureSelection)
@@ -55,6 +59,9 @@ export function useCaptureContextMenu({
   const setSelectionAnchor = useAppStore((s) => s.setSelectionAnchor)
 
   const { data: tags = [] } = useQuery(tagsQueryOptions)
+  // An unread list offers no second Recapture, as no Persona does.
+  const { data: personas = [] } = useQuery(personasQueryOptions)
+  const hasPersona = personas.length > 0
   const { addToCaptures } = useTagsMutations(caseId)
   const { enqueueCaptures } = useRecaptureMutations(caseId)
   const { setFavoriteMany } = useCapturesMutations(caseId)
@@ -119,17 +126,21 @@ export function useCaptureContextMenu({
           },
           duplicate: () => duplicate(capture.id),
           recapture: () =>
-            enqueueCaptures.mutate(targetIds, {
-              onSuccess: (result) => {
-                if (result.rejected.length > 0) {
-                  notify.warn(
-                    `Recapture: ${result.accepted} queued, ${result.rejected.length} rejected (${result.rejected[0].reason})`
-                  )
-                } else {
-                  notify.success(`Recapture queued — ${pluralCaptures(result.accepted)}`)
+            enqueueCaptures.mutate(
+              { captureIds: targetIds },
+              {
+                onSuccess: (result) => {
+                  if (result.rejected.length > 0) {
+                    notify.warn(
+                      `Recapture: ${result.accepted} queued, ${result.rejected.length} rejected (${result.rejected[0].reason})`
+                    )
+                  } else {
+                    notify.success(`Recapture queued — ${pluralCaptures(result.accepted)}`)
+                  }
                 }
               }
-            }),
+            ),
+          ...(hasPersona ? { recaptureWithPersona: () => onRecaptureWithPersona(targetIds) } : {}),
           remove: () => onDeleteSelection(targetIds)
         }
       }
@@ -145,11 +156,13 @@ export function useCaptureContextMenu({
       addToCaptures,
       setFavoriteMany,
       enqueueCaptures,
+      hasPersona,
       duplicate,
       onToggleFavorite,
       onDeleteSelection,
       onOpenExternal,
-      onQuoteIntoNote
+      onQuoteIntoNote,
+      onRecaptureWithPersona
     ]
   )
 }

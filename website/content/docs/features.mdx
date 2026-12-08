@@ -303,8 +303,9 @@ prove and what they do not.
 - Choose a dark or light theme, one of three density settings, and reduced motion.
 - First launch opens a guided tour, an extension setup guide, and a demo case. Exports from the
   demo case are marked as demo material.
-- Create personas, the research identities you browse as, and import their cookies. Captures do
-  not use a persona yet.
+- Create personas, the research identities you browse as, and import their cookies. When you paste
+  URLs to capture, or choose **Recapture with Persona…** on a capture, you can capture under a
+  persona: the site receives that persona's cookies, and the capture's details name the persona.
 - Problem reports stay local until you send them. The app also includes a log viewer and a
   capture pipeline self-test.
 - Database tools cover backup and restore, snapshots before upgrades, vacuum, and search index
@@ -335,7 +336,8 @@ you cannot afford to lose.
   Click **Re-verify** for a current result.
 - Export is the only backup that includes capture files. The in-app database backup copies the
   database alone.
-- You can create personas and import their cookies, but captures do not use a persona yet.
+- Only a pasted URL's capture and a recapture can load under a persona. A report on such a capture
+  does not name the persona yet, though the capture's signed manifest entry records it.
 - The extension runs in Chrome and Chromium only.
 - Data formats may change between beta releases.
 

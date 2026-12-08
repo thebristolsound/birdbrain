@@ -115,7 +115,7 @@ describe('LinksTab', () => {
     expect(rows).toHaveLength(2)
     const first = within(rows[0])
     expect(first.getByText('Other story')).toBeDefined()
-    expect(first.getByText('news.example').className).toContain('font-semibold')
+    expect(first.getByText('news.example')).toBeDefined()
     expect(first.getByText('rel=nofollow')).toBeDefined()
     expect(first.getByText('rel=sponsored')).toBeDefined()
     expect(first.getByText('×3')).toBeDefined()

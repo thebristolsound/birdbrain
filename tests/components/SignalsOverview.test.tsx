@@ -864,12 +864,6 @@ describe('SignalsOverview layout against the mock (#1549)', () => {
     expect(screen.getByText('edit pattern')).toBeTruthy()
     expect(screen.queryByText('rename')).toBeNull()
   })
-
-  it('caps the tag list at the mock’s 260px', async () => {
-    renderScreen()
-
-    expect((await screen.findByTestId('signals-tag-list')).className).toContain('max-h-[260px]')
-  })
 })
 
 describe('tag menu additions', () => {

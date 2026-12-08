@@ -268,7 +268,7 @@ upgrade demonstrates.
       `chrome://extensions` and confirm it connects again (#653).
 - [ ] A pre-migration snapshot exists in the `db-snapshots` folder next to the database in
       the user data directory, and it is listed under **Settings → Database → Utilities →
-      Pre-Migration Snapshots**.
+      Database copies**.
 
 **Why the in-app path is now first.** Until `1.0.1-beta.18` every shipped build had the
 private source repository baked into its `app-update.yml`, so electron-updater's

@@ -102,6 +102,10 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
       }
     case 'BROWSER_ALREADY_RUNNING':
       return { state: 4, title: BUSY_TITLES.open }
+    case 'PERSONA_NOT_FOUND':
+      return { title: 'Persona not found', detail: message }
+    case 'PERSONA_PROFILE_IN_USE':
+      return { title: "The Persona's browser profile is in use", detail: message }
     case 'EGRESS_WEBRTC_CANDIDATE':
     case 'EGRESS_WEBRTC_UNCHECKED':
     case 'EGRESS_BYPASS':

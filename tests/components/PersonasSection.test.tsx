@@ -3,9 +3,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { Persona, PersonaImportResult } from '@shared/types'
+import type {
+  LaunchedBrowserStatus,
+  LaunchedBrowserSummary,
+  Persona,
+  PersonaImportResult
+} from '@shared/types'
 import type { PersonaCookieSummary } from '@shared/ipc'
 import { PersonasSection } from '@renderer/components/settings/PersonasSection'
+import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const persona: Persona = {
@@ -46,7 +52,11 @@ async function cookieLine() {
   return screen.getByTestId('persona-cookies')
 }
 
-function bridge(personas: Persona[], encryptionAvailable = true) {
+function bridge(
+  personas: Persona[],
+  encryptionAvailable = true,
+  launched: LaunchedBrowserStatus = { state: 'none' }
+) {
   list = vi.fn(async () => personas)
   create = vi.fn(async (params: { label: string }) => ({ ...persona, id: 'p-new', ...params }))
   update = vi.fn(async (params: { id: string; label?: string }) => ({ ...persona, ...params }))
@@ -66,7 +76,8 @@ function bridge(personas: Persona[], encryptionAvailable = true) {
       import: importCookies,
       storageState,
       describe: describePersona
-    }
+    },
+    launchedBrowser: { status: vi.fn(async () => launched) }
   })
 }
 
@@ -244,6 +255,79 @@ describe('PersonasSection rows', () => {
     fireEvent.click(screen.getByTestId('delete-persona-confirm'))
     await waitFor(() => expect(remove).toHaveBeenCalled())
     expect(screen.getByTestId('delete-persona-dialog')).toBeTruthy()
+  })
+})
+
+// State 15 (`1q`, #1833): no delete of a Persona whose launched browser runs.
+describe('PersonasSection delete while the Persona’s browser runs', () => {
+  const launchedUnder = (id: string): LaunchedBrowserSummary => ({
+    family: 'chrome',
+    label: 'Google Chrome',
+    caseId: 'case-1',
+    persona: { id, label: 'Research account' },
+    version: '149.0.7827.55',
+    extensionWarnings: [],
+    sessionStartedAt: null,
+    tabs: []
+  })
+
+  beforeEach(() => useAppStore.setState({ stopConfirmOpen: false }))
+
+  it('refuses with the reason, offers to end the Capture Session, and deletes nothing', async () => {
+    bridge([persona], true, { state: 'open', browser: launchedUnder('p-1') })
+    renderSection()
+    fireEvent.click(await screen.findByTestId('persona-delete'))
+    const dialog = await screen.findByTestId('delete-persona-refused')
+    expect(dialog.textContent).toBe(
+      'Research account’s browser is open' +
+        'End the Capture Session before deleting this Persona.' +
+        'CancelEnd Capture Session…'
+    )
+    expect(screen.queryByTestId('delete-persona-confirm')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'End Capture Session…' }))
+    await waitFor(() => expect(screen.queryByTestId('delete-persona-refused')).toBeNull())
+    expect(useAppStore.getState().stopConfirmOpen).toBe(true)
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['starting', { state: 'starting', browser: launchedUnder('p-1'), step: 'browser' }],
+    ['closing', { state: 'closing', browser: launchedUnder('p-1') }]
+  ] as const)('refuses while the browser is %s, with only Cancel', async (_state, status) => {
+    bridge([persona], true, status)
+    renderSection()
+    fireEvent.click(await screen.findByTestId('persona-delete'))
+    const dialog = await screen.findByTestId('delete-persona-refused')
+    expect(screen.queryByRole('button', { name: 'End Capture Session…' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(dialog.isConnected).toBe(false))
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('shows the refusal when main refuses a delete the status had not caught up with', async () => {
+    bridge([persona])
+    remove.mockRejectedValueOnce({
+      message: "Research account's browser is open.",
+      code: 'PERSONA_BROWSER_OPEN'
+    })
+    renderSection()
+    fireEvent.click(await screen.findByTestId('persona-delete'))
+    await screen.findByTestId('delete-persona-dialog')
+    fireEvent.click(screen.getByTestId('delete-persona-confirm'))
+    expect(await screen.findByTestId('delete-persona-refused')).toBeTruthy()
+    expect(screen.queryByTestId('delete-persona-dialog')).toBeNull()
+  })
+
+  it.each([
+    ['another Persona', { state: 'open', browser: launchedUnder('p-2') }],
+    ['the browser has closed', { state: 'closed', browser: launchedUnder('p-1') }]
+  ] as const)('confirms the delete as usual when %s', async (_case, status) => {
+    bridge([persona], true, status)
+    renderSection()
+    fireEvent.click(await screen.findByTestId('persona-delete'))
+    await screen.findByTestId('delete-persona-dialog')
+    fireEvent.click(screen.getByTestId('delete-persona-confirm'))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('p-1'))
   })
 })
 

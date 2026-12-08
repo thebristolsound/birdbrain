@@ -12,6 +12,8 @@ import {
   personaStorageStateQueryOptions,
   usePersonasMutations
 } from '@renderer/lib/api/personas'
+import { launchedBrowserStatusQueryOptions } from '@renderer/lib/api/launchedBrowser'
+import { useAppStore } from '@renderer/stores/appStore'
 import {
   Button,
   Dialog,
@@ -450,14 +452,54 @@ interface DeletePersonaDialogProps {
 // captures keep their label; the copy says both.
 export function DeletePersonaDialog({ open, onOpenChange, persona }: DeletePersonaDialogProps) {
   const { remove } = usePersonasMutations()
+  const { data: status } = useQuery(launchedBrowserStatusQueryOptions)
+  const setStopConfirmOpen = useAppStore((s) => s.setStopConfirmOpen)
+  // Main refuses the delete while it holds this Persona's launched browser; a status read before
+  // main's next push can still miss it.
+  const [refused, setRefused] = useState(false)
+  const launched =
+    status && status.state !== 'none' && status.state !== 'closed' ? status : undefined
 
   async function handleDelete() {
     try {
       await remove.mutateAsync(persona.id)
-    } catch {
+    } catch (err) {
+      if (refusalCode(err, 'persona:delete') === 'PERSONA_BROWSER_OPEN') setRefused(true)
       return
     }
     onOpenChange(false)
+  }
+
+  // State 15 (`1q`): the Persona's browser is starting, open or closing.
+  if (refused || launched?.browser.persona?.id === persona.id) {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent onClose={() => onOpenChange(false)} data-testid="delete-persona-refused">
+          <DialogHeader>
+            <DialogTitle>{persona.label}&rsquo;s browser is open</DialogTitle>
+            <DialogDescription>
+              End the Capture Session before deleting this Persona.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            {/* The stop confirmation asks only while the browser is open. */}
+            {launched?.state === 'open' && (
+              <Button
+                onClick={() => {
+                  onOpenChange(false)
+                  setStopConfirmOpen(true)
+                }}
+              >
+                End Capture Session…
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )
   }
 
   return (

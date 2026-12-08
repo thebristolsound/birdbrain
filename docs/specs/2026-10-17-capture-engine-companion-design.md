@@ -8,7 +8,7 @@ recommendations; the "Design input" section of
 [#1500](https://github.com/thebristolsound/birdbrain/issues/1500) records it. The text below is the spec
 as proposed, with each answer noted under its question. The probe of step 1 has run, and
 [Amendments proposed from the probe](#amendments-proposed-from-the-probe) lists the seven changes
-its answers ask for; none is approved yet.
+its answers ask for. Four are ruled and three are still proposals.
 
 **Decisions this rests on:**
 [ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) (the app is the only
@@ -968,10 +968,11 @@ Answered 2026-12-05: (a). ADR-0034 carries the amendment under that date.
 
 ## Amendments proposed from the probe
 
-**Status of this section:** proposed on 2026-12-08, not approved. The text above is unchanged.
-Each amendment below is a proposal until the maintainer rules on it. The relay and capture steps
-of the [PR split](#proposed-pr-split) wait for those rulings, and so does the verifier step if A1
-is ruled for its first option.
+**Status of this section:** proposed on 2026-12-08. The text above is unchanged. In a T3 Code
+chat on 2026-12-08 the maintainer ruled on the four amendments that hold a choice, A1, A4, A5, and
+A6, taking the recommended option of each; the ruling is noted under each. A2, A3, and A7 hold no
+choice and are still proposals. The relay and capture steps of the
+[PR split](#proposed-pr-split) wait for those three.
 
 The [probe](2026-12-06-capture-engine-companion-probe-spike.md) measured P1 to P12 on Chromium 155
 and Chrome for Testing 159 on Linux, and on Brave 158 and Chrome 158 on Windows. Seven of its
@@ -1007,6 +1008,12 @@ ratios 1.25, 1.5, and 2. Either way, D9's height cap for Scroll-to-load follows 
 the comparison that sets `truncated` allows the one pixel by which the image height differed from
 `contentSize` at a ratio of 2.
 
+Ruled 2026-12-08: option 2, once a probe run confirmed it. The run was made the same day and is
+under P4 of the probe: with a clip `scale` of one over the ratio the image came back at exactly
+the CSS content size, at ratios 1.25, 1.5, and 2 on Chromium 155 and at 1.25 and 2 on Chrome for
+Testing 159, on Linux. It was not run on Windows or at a ratio that is not forced. The verifier
+step gains no ratio field.
+
 **A2. Open developer tools do not end the Capture (the `debugger` permission, the failure table,
 P6).** The session attached with the developer tools already open, survived their opening during
 a command, and `onDetach` did not fire. Two passages change. The sentence that quotes the API
@@ -1036,6 +1043,8 @@ refuse a Capture while it can see that another extension is debugging the tab, w
 check the probe did not look for. Recommended: the first, because this stage adds no way to see
 the other session.
 
+Ruled 2026-12-08: the first. The threat model names it as a limit when the capture step ships.
+
 **A5. A PDF in the browser's viewer attaches (P6).** The attach to the PDF viewer succeeded, and
 `Page.captureSnapshot` returned a file the probe did not inspect: 67,191 characters on Chromium,
 421,517 on Brave, and 122,137 on Chrome for the same PDF. This spec does not say what a
@@ -1046,6 +1055,9 @@ the second, because nobody has looked at what the first produces. Open: how the 
 a tab shows the PDF viewer. Reading `document.contentType` in the isolated world is the obvious
 candidate, and the probe did not measure it. A PDF embedded in a frame of an ordinary page is not
 covered by either option.
+
+Ruled 2026-12-08: the second. A Capture of a PDF tab is abandoned with a message, for now. How the
+engine detects the viewer is still open, and the capture step measures it before it relies on it.
 
 **A6. The settle wait cannot see a request in flight without `Network` (D7 step 4, D3, P8).**
 Without `Network` the engine sees a load in the page's resource timing only once it has finished.
@@ -1066,6 +1078,8 @@ can tell failed its positive control on every build, so that half is unanswered.
 Recommended: option 1 for the first release of the capture step, with its cost named in the
 published description of a `companion` Capture, and a later probe with a detector that passes its
 positive control before `Network` joins D3's list.
+
+Ruled 2026-12-08: option 1, with its cost stated and the later probe of detection.
 
 **A7. A navigation fails the session's commands without `onDetach` (D7, the failure table, P6).**
 When the tab navigated during a command, the command failed with

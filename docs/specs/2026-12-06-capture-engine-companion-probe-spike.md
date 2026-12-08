@@ -22,8 +22,8 @@ unpacked extensions to a temporary directory, and launched a browser on a new pr
 loaded. The first extension's service worker ran one configuration and posted each result to the
 script. The second extension exists only so P6 has another extension's page and another
 extension's debugger session to meet. Each configuration ran once per browser on 2026-12-06, apart
-from the reruns [P3](#p3-size) names. The Linux run is described here, and the Windows run in its
-own section. Runs made while the script was written are not counted.
+from the reruns [P3](#p3-size) names. The Linux run is described here, and the Windows run and the
+Chrome run each in a section of its own. Runs made while the script was written are not counted.
 
 **Host.** Omarchy 4.5.0 (Arch Linux), kernel `7.2.15-1-omarchy`, x86-64, 18 processor cores, 14 GB of memory.
 The shell that ran the probe had `DISPLAY` and `WAYLAND_DISPLAY` unset.
@@ -59,9 +59,9 @@ otherwise looks for a Wayland display. Chrome for Testing also ran with
 `--force-device-scale-factor`, and one developer tools run added `--auto-open-devtools-for-tabs`.
 
 **The extension.** Manifest version 3, with `debugger`, `pageCapture`, `tabs`, `scripting`,
-`storage`, `management`, and `<all_urls>`. An extension loaded with `--load-extension` is not the
-same as one the Operator loads at `chrome://extensions`: Chrome gave it access to `file:` pages
-without being asked (P6), and the launch never showed a permission warning (P10).
+`storage`, `management`, and `<all_urls>`. An extension loaded with `--load-extension` got access to
+`file:` pages without being asked (P6), and the launch never showed a permission warning (P10).
+The Chrome run found both of an extension loaded by hand at `chrome://extensions` as well.
 
 **Reading the page.** Where an entry says what the page recorded, the fixture page kept its own
 log of `resize`, `scroll`, `focus`, `blur`, `visibilitychange`, `beforeprint`, `afterprint`,
@@ -266,21 +266,21 @@ button at the right edge.
 `view-source:`. It did not refuse the PDF viewer, a second extension's session, or the developer tools.** Both
 browsers gave the same answers and the same text.
 
-| Target                                                                                     | `chrome.debugger.attach`                                                                                                                                                                                     |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `chrome://version`, `chrome://extensions`                                                  | Refused: `Cannot access a chrome:// URL`                                                                                                                                                                     |
-| `https://chromewebstore.google.com/`, which did not load, because the probe has no network | Refused: `The extensions gallery cannot be scripted.`                                                                                                                                                        |
-| Another extension's page                                                                   | Refused: `Cannot access a chrome-extension:// URL of different extension`                                                                                                                                    |
-| `view-source:` of a fixture page                                                           | Refused: `Cannot access contents of url "view-source:…". Extension manifest must request permission to access this host.`                                                                                    |
-| A `file:` page                                                                             | Attached, and `Page.captureSnapshot` answered. `chrome.extension.isAllowedFileSchemeAccess()` was `true`: an extension loaded from the command line has file access. The refusal without it was not measured |
-| A PDF in Chrome's viewer                                                                   | Attached. `Page.captureSnapshot` returned 67,191 characters, which the probe did not open                                                                                                                    |
-| `about:blank`, a `data:` page                                                              | Attached                                                                                                                                                                                                     |
-| A tab the second extension had already attached to                                         | Attached, and commands answered. Two extensions held sessions on one tab                                                                                                                                     |
-| A tab this extension had already attached to                                               | Refused: `Another debugger is already attached to the tab with id: …`                                                                                                                                        |
-| A tab with the developer tools already open (`--auto-open-devtools-for-tabs`)              | Attached; commands and `Page.captureSnapshot` answered                                                                                                                                                       |
-| The developer tools opened with F12 while a command was pending                            | The session stayed. The pending command finished after its 12 seconds, the next command answered, and `onDetach` did not fire. A screenshot shows them docked in the tab with the infobar above it           |
-| The tab closed while a command was pending                                                 | The command failed with `Detached while handling command.`; `onDetach` reported `target_closed`                                                                                                              |
-| The tab navigated while a command was pending in the isolated world                        | The command failed with `Inspected target navigated or closed`, and the next command failed with `Not attached to an active page`. `onDetach` did not fire for it                                            |
+| Target                                                                                     | `chrome.debugger.attach`                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `chrome://version`, `chrome://extensions`                                                  | Refused: `Cannot access a chrome:// URL`                                                                                                                                                                                                                             |
+| `https://chromewebstore.google.com/`, which did not load, because the probe has no network | Refused: `The extensions gallery cannot be scripted.`                                                                                                                                                                                                                |
+| Another extension's page                                                                   | Refused: `Cannot access a chrome-extension:// URL of different extension`                                                                                                                                                                                            |
+| `view-source:` of a fixture page                                                           | Refused: `Cannot access contents of url "view-source:…". Extension manifest must request permission to access this host.`                                                                                                                                            |
+| A `file:` page                                                                             | Attached, and `Page.captureSnapshot` answered. `chrome.extension.isAllowedFileSchemeAccess()` was `true`: an extension loaded from the command line has file access. The refusal without it was measured on Chrome 158 only, under [The Chrome run](#the-chrome-run) |
+| A PDF in Chrome's viewer                                                                   | Attached. `Page.captureSnapshot` returned 67,191 characters, which the probe did not open                                                                                                                                                                            |
+| `about:blank`, a `data:` page                                                              | Attached                                                                                                                                                                                                                                                             |
+| A tab the second extension had already attached to                                         | Attached, and commands answered. Two extensions held sessions on one tab                                                                                                                                                                                             |
+| A tab this extension had already attached to                                               | Refused: `Another debugger is already attached to the tab with id: …`                                                                                                                                                                                                |
+| A tab with the developer tools already open (`--auto-open-devtools-for-tabs`)              | Attached; commands and `Page.captureSnapshot` answered                                                                                                                                                                                                               |
+| The developer tools opened with F12 while a command was pending                            | The session stayed. The pending command finished after its 12 seconds, the next command answered, and `onDetach` did not fire. A screenshot shows them docked in the tab with the infobar above it                                                                   |
+| The tab closed while a command was pending                                                 | The command failed with `Detached while handling command.`; `onDetach` reported `target_closed`                                                                                                                                                                      |
+| The tab navigated while a command was pending in the isolated world                        | The command failed with `Inspected target navigated or closed`, and the next command failed with `Not attached to an active page`. `onDetach` did not fire for it                                                                                                    |
 
 A screenshot policy (`DisableScreenshots`, or a Data Loss Prevention rule) was not measured: the
 host has no managed policy.
@@ -381,33 +381,34 @@ extension, which needs the app running to capture.
 | Chromium 155, Linux           | `resize` at the infobar and at the screenshot, `scroll`, `beforeprint`, `afterprint`; `navigator.webdriver` stays `false` |
 | Chrome for Testing 159, Linux | Same                                                                                                                      |
 | Brave 158, Windows            | Same as Chromium                                                                                                          |
-| Chrome 158, Windows           | Same as Chromium                                                                                                          |
+| Chrome 158, Windows           | Same events as Chromium, and one `blur` in each run whose cause is not established                                        |
 | Edge, any platform            | Not measured: not installed on either host                                                                                |
 
 ### P10: Install and reload
 
 **A Reload at `chrome://extensions` that adds `debugger` left the extension enabled with no
-warning, on Chrome 158 on Windows. A packed update is not measured.** The Reload reading is under
+warning, on Chrome 158 on Windows, in a profile that had held the permission before. A packed
+update is not measured.** The Reload reading is under
 [The Chrome run](#the-chrome-run). The Linux run and the Brave run could not press Reload, and no
 run packed an extension.
 
-What those two runs measured is narrower. It launched each browser with the extension's manifest lacking
-`debugger`, closed it, added `debugger` and a higher version to the manifest, and launched again on
+What those two runs measured is narrower. The probe launched each browser with the extension's
+manifest lacking `debugger`, closed it, added `debugger` and a higher version to the manifest, and launched again on
 the same profile with the same `--load-extension`. On the second launch the worker ran,
 `chrome.management.getSelf()` reported `enabled: true`, `installType: 'development'`, and no
 `disabledReason`, `chrome.permissions.contains` reported `debugger`, and the screenshot of the
 display showed no warning. An extension loaded from the command line is loaded anew at each launch,
 so this says nothing about what an Operator sees on Reload, and nothing about a packed update.
 
-| Product and platform                                                          | Answer                                                                      |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Reload of an unpacked extension at `chrome://extensions`, Chrome 158, Windows | Enabled, `debugger` granted, no warning or prompt                           |
-| Reload of an unpacked extension at `chrome://extensions`, any other product   | Not measured: needs a person at the browser                                 |
-| Update of a packed extension, any product                                     | Not measured: no packed extension was built                                 |
-| Command-line load, Chromium 155 and Chrome for Testing 159, Linux             | The permission is granted with no warning                                   |
-| Command-line load, Brave 158, Windows                                         | The permission is granted with no warning                                   |
-| Chrome 158, Windows                                                           | A Reload that adds `debugger` leaves the extension enabled, with no warning |
-| Edge, any platform                                                            | Not measured: not installed on either host                                  |
+| Product and platform                                                          | Answer                                                                                                            |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Reload of an unpacked extension at `chrome://extensions`, Chrome 158, Windows | Enabled, `debugger` granted, no warning or prompt; the profile had held the permission before                     |
+| Reload of an unpacked extension at `chrome://extensions`, any other product   | Not measured: needs a person at the browser                                                                       |
+| Update of a packed extension, any product                                     | Not measured: no packed extension was built                                                                       |
+| Command-line load, Chromium 155 and Chrome for Testing 159, Linux             | The permission is granted with no warning                                                                         |
+| Command-line load, Brave 158, Windows                                         | The permission is granted with no warning                                                                         |
+| Chrome 158, Windows                                                           | A Reload that adds `debugger` leaves the extension enabled, with no warning, in a profile that had held it before |
+| Edge, any platform                                                            | Not measured: not installed on either host                                                                        |
 
 ### P11: Browser identity
 
@@ -423,8 +424,8 @@ so this says nothing about what an Operator sees on Reload, and nothing about a 
 | `getHighEntropyValues`: `platformVersion`, `model`                  | Empty strings                                                                                           | Empty strings                    |
 
 Neither build names a product beyond `Chromium`, so these readings do not tell Chrome for Testing
-from Chromium. Brave on Windows adds `Brave` to the brand list, and Chrome on Windows adds `Google Chrome`.
-What Edge puts there was not measured.
+from Chromium. Brave on Windows adds `Brave` to the brand list, and Chrome on Windows adds
+`Google Chrome`. What Edge puts there was not measured.
 
 | Product and platform          | Answer                                                                                       |
 | ----------------------------- | -------------------------------------------------------------------------------------------- |
@@ -448,13 +449,13 @@ A tab in a minimized window was not measured on Linux. With no window manager,
 `chrome.windows.update({ state: 'minimized' })` returned `normal` and the window stayed as it was.
 The Windows run measured it.
 
-| Product and platform                                                        | Answer                                                                                                                    |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| A background tab, Chromium 155 and Chrome for Testing 159, Linux            | All three artifacts returned; the tab stayed behind                                                                       |
-| A tab in a minimized window, Chromium 155 and Chrome for Testing 159, Linux | Not measured: the display has no window manager                                                                           |
-| Brave 158, Windows                                                          | A background tab as Linux. In a minimized window MHTML and PDF return at once, and the screenshot after 1.5 to 3 minutes  |
-| Chrome 158, Windows                                                         | A background tab as Linux. In a minimized window MHTML and PDF return at once, and the screenshot after about 110 seconds |
-| Edge, any platform                                                          | Not measured: not installed on either host                                                                                |
+| Product and platform                                                        | Answer                                                                                                                      |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A background tab, Chromium 155 and Chrome for Testing 159, Linux            | All three artifacts returned; the tab stayed behind                                                                         |
+| A tab in a minimized window, Chromium 155 and Chrome for Testing 159, Linux | Not measured: the display has no window manager                                                                             |
+| Brave 158, Windows                                                          | A background tab as Linux. In a minimized window MHTML and PDF return at once, and the screenshot after 1.5 to 3 minutes    |
+| Chrome 158, Windows                                                         | A background tab as Linux. In a minimized window MHTML and PDF return at once, and the screenshot after 111 and 114 seconds |
+| Edge, any platform                                                          | Not measured: not installed on either host                                                                                  |
 
 ## The Windows run
 
@@ -666,9 +667,9 @@ open for a person's click, and a `filetab` test attaches to a `file:` tab that i
 ### Answers for Chrome 158
 
 **P1.** Every listed command answered, with no `Runtime.enable`, over protocol version `1.3`, and
-the session received no event. The outcomes, the two control errors, and the sizes are those of
-Brave: a frame tree without the cross-site iframe, a PNG of 1,383 × 2,787, a snapshot of 3,389
-characters, and a PDF of 86,704 base64 characters, also through `ReturnAsStream` and `IO.read`.
+the session received no event. The outcomes and the two control errors are those of Brave. The frame
+tree lacked the cross-site iframe, the PNG was 1,383 × 2,787, the snapshot 3,389 characters, and
+the PDF 86,704 base64 characters, also through `ReturnAsStream` and `IO.read`.
 
 **P2.** `Page.captureSnapshot` matched `pageCapture.saveAsMHTML` part for part in both `main`
 runs. All six parts have the decoded sizes and SHA-256 digests of the table under
@@ -688,8 +689,8 @@ The two larger pages ended with the browser gone, so no ceiling of `sendCommand`
 
 The crash dump was not opened, so which process ended is not known, and neither run was repeated.
 The PDF of the 10 MB page was 17,786,316 base64 characters in 5,978 ms. The tall pages gave PNG
-files of 1,383 × 5,900, 1,383 × 19,333, and 1,383 × 35,400 in 103 to 518 ms, the same sizes as on
-Brave.
+files of 1,383 × 5,900, 1,383 × 19,333, and 1,383 × 35,400 in 103 to 518 ms, the same pixel sizes
+as on Brave.
 
 **P4.** Every image size in the P4 table of the Windows run is the same on Chrome, at each forced
 scale and at the real ratio of 1.18.
@@ -719,13 +720,16 @@ seconds, the worker posted nothing more.
 **P9.** Both `main` runs recorded the sequence Brave recorded: a `resize` at the infobar, two
 `scroll` events, a `resize` at the screenshot, `beforeprint` and `afterprint`, and a `resize` when
 the infobar went. `navigator.webdriver` stayed `false`. Each run also recorded one `blur`, at a
-different time in each, on a desktop a person was using. Its cause is not established.
+different time in each, after which `document.hasFocus()` read `false`. A person was using the
+desktop, and the cause is not established, so the run does not show that the session caused it.
 
 **P10.** A Reload at `chrome://extensions` was measured. Chrome ran with the loaded extension at
 version `1.0.7` and no `debugger` permission, and `chrome.debugger` was `undefined` in the worker.
 The script wrote version `1.0.8` with `debugger` to the manifest, and the person clicked Reload
 once. Afterwards the extension was enabled with no `disabledReason`, `chrome.permissions.contains`
-reported `debugger`, and the card showed no warning, prompt, or Errors button. A packed update was
+reported `debugger`, and the card showed no warning, prompt, or Errors button. The profile had
+already held `debugger` for this extension, from the hand load, so this does not show what Chrome
+does the first time an update adds the permission. A packed update was
 not measured: branded Chrome on Windows installs a packed extension from outside the store only
 through policy or the registry.
 
@@ -755,6 +759,11 @@ returned an image of the right size only after 110,531 ms and 113,547 ms.
 - **The infobar (P5).** It is 56 pixels, as on Linux, against Brave's 55.
 - **Brands (P11).** Chrome gives its full version. Brave reduces it.
 - **The PDF viewer's snapshot (P6).** It is 122,137 characters, against 421,517.
+- **File access (P6).** The refusal with file access off was measured on Chrome only.
+- **Timings.** Cancel took 322 and 340 ms from the click, against 267 and 268 ms. The 10 MB page
+  loaded in 1.6 seconds, against 19 and 22. The minimized-window screenshot took 111 and 114
+  seconds, against 92 and 179.
+- **Focus (P9).** Both Chrome runs recorded a `blur`. The one Brave run that did is not counted.
 
 Chrome agrees with each of the seven items under
 [Answers that contradict the design](#answers-that-contradict-the-design).
@@ -805,6 +814,8 @@ fixture.
 - An extension installed packed, or one loaded at `chrome://extensions` anywhere but Chrome 158 on
   Windows. On Linux and on Brave the probe's extension came from `--load-extension`.
 - Why the hand-loaded extension had file access from the start on Chrome (P6).
+- What Chrome shows the first time a Reload or an update adds `debugger` to an extension whose
+  profile never held it (P10).
 - A desktop session on Linux. Every Linux run used `Xvfb` with no window manager: no minimized
   window, no window stacking, and focus as `Xvfb` gives it.
 - Two windows side by side on Windows. The second window sat exactly over the first (P5).

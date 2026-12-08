@@ -33,7 +33,8 @@ import {
   Camera,
   Image as ImageIcon,
   Link as LinkIcon,
-  TextSelect
+  TextSelect,
+  UserRound
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { accelerator } from '@renderer/lib/accelerator'
@@ -108,6 +109,8 @@ export interface CaptureMenuActions {
   toggleFavorite: () => void
   duplicate: () => void
   recapture: () => void
+  /** Opens the Recapture dialog on `targetIds`. Absent while no Persona exists, so its item is. */
+  recaptureWithPersona?: () => void
   remove: () => void
 }
 
@@ -355,6 +358,18 @@ function captureNoun(n: number): string {
 export function captureMenuEntries(target: CaptureMenuTarget): MenuEntry[] {
   const { actions, targetIds, inSelection, isFavorite, allFavorite, tags } = target
   const count = targetIds.length
+  const withPersona: MenuAction[] = actions.recaptureWithPersona
+    ? [
+        {
+          id: 'capture-recapture-persona',
+          label: 'Recapture with Persona…',
+          icon: UserRound,
+          // The dialog takes focus, so the row must not take it back as the menu closes.
+          takesFocus: true,
+          run: actions.recaptureWithPersona
+        }
+      ]
+    : []
 
   if (count > 1) {
     const noun = captureNoun(count)
@@ -386,6 +401,7 @@ export function captureMenuEntries(target: CaptureMenuTarget): MenuEntry[] {
         icon: RefreshCcw,
         run: actions.recapture
       },
+      ...withPersona,
       {
         id: 'capture-delete',
         label: `Delete ${noun}…`,
@@ -458,6 +474,7 @@ export function captureMenuEntries(target: CaptureMenuTarget): MenuEntry[] {
       icon: RefreshCcw,
       run: actions.recapture
     },
+    ...withPersona,
     {
       id: 'capture-delete',
       label: 'Delete capture…',

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
@@ -216,6 +216,81 @@ describe('CaptureSelectionBar', () => {
   it('draws the export button with the one export icon', () => {
     renderBar()
     expect(screen.getByTitle('Export selection').querySelector(exportIconSelector())).not.toBeNull()
+  })
+
+  it('offers no Recapture with Persona while no Persona exists', async () => {
+    const list = vi.fn(async () => [])
+    fakeBridge({
+      cases: { list: vi.fn(async () => [{ id: 'case1', name: 'Nightjar' }]) },
+      captures: { listFavorites },
+      persona: { list },
+      recapture: { enqueueCaptures }
+    })
+    renderBar()
+    await waitFor(() => expect(list).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 0))
+    expect(screen.queryByTitle('Recapture with Persona…')).toBeNull()
+  })
+
+  describe('with a Persona', () => {
+    const harbor = {
+      id: 'p-harbor',
+      label: 'Harbor Desk',
+      notes: '',
+      createdAt: '',
+      lastImportAt: null,
+      lastImportCount: null
+    }
+
+    beforeEach(() => {
+      fakeBridge({
+        cases: { list: vi.fn(async () => [{ id: 'case1', name: 'Nightjar' }]) },
+        captures: {
+          listFavorites,
+          list: vi.fn(async () => [
+            { id: 'cap-1', url: 'https://ferrylog.example/schedule' },
+            { id: 'cap-2', url: 'https://ferrylog.example/notices' }
+          ])
+        },
+        tags: { list: vi.fn(async () => []), countsForCaptures },
+        persona: {
+          list: vi.fn(async () => [harbor]),
+          describe: vi.fn(async () => ({ count: 14, earliestExpiry: null }))
+        },
+        recapture: { enqueueCaptures },
+        egress: quietVpnWarning()
+      })
+    })
+
+    it('draws the second Recapture as a badged icon, named by its tooltip', async () => {
+      renderBar()
+      const button = await screen.findByTitle('Recapture with Persona…')
+      expect(button.querySelector('[aria-hidden="true"].rounded-full')).not.toBeNull()
+    })
+
+    it('keeps the one-click Recapture free of a Persona', async () => {
+      renderBar()
+      await screen.findByTitle('Recapture with Persona…')
+      fireEvent.click(screen.getByTitle('Recapture selection'))
+
+      await waitFor(() => expect(enqueueCaptures).toHaveBeenCalledOnce())
+      expect(enqueueCaptures.mock.calls[0][0]).not.toHaveProperty('personaId')
+    })
+
+    it('recaptures the selection with the Persona chosen in its dialog', async () => {
+      renderBar()
+      fireEvent.click(await screen.findByTitle('Recapture with Persona…'))
+      const dialog = await screen.findByTestId('recapture-persona-dialog')
+      fireEvent.click(await within(dialog).findByRole('radio', { name: /^Harbor Desk/ }))
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Recapture as Harbor Desk' }))
+
+      await waitFor(() => expect(enqueueCaptures).toHaveBeenCalledOnce())
+      expect(enqueueCaptures).toHaveBeenCalledWith({
+        caseId: 'case1',
+        captureIds: SELECTED,
+        personaId: 'p-harbor'
+      })
+    })
   })
 
   it('opens the export dialog scoped to the selection (#399)', async () => {

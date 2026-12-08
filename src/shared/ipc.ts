@@ -385,6 +385,7 @@ export const IPC_CHANNELS = {
   GUEST_FRAME_REPLACED: 'event:guestFrameReplaced',
   GUEST_MOUSE_DOWN: 'event:guestMouseDown',
   GUEST_MOUSE_UP: 'event:guestMouseUp',
+  WEBVIEW_REQUESTS_BLOCKED: 'event:webviewRequestsBlocked',
   INVESTIGATION_PROGRESS: 'event:investigationProgress',
   WAYBACK_LINK_PROGRESS: 'event:waybackLinkProgress',
   LAUNCHED_BROWSER_STATUS_CHANGED: 'event:launchedBrowserStatus',
@@ -557,6 +558,13 @@ export interface GuestMouseUpEvent {
   button: GuestMouseButton | null
   clickCount: number
   modifiers: GuestKeyModifier[]
+}
+
+// How many of a guest's requests its partition's allow-list has refused since the guest was
+// created (#898). A count and nothing else: no address, host or path of a refused request.
+export interface WebviewRequestsBlockedEvent {
+  guestWebContentsId: number
+  count: number
 }
 
 export type SelectorRematchedStatus = 'done' | 'error'
@@ -1668,6 +1676,7 @@ export interface IpcEventContract {
   'event:guestFrameReplaced': GuestFrameReplacedEvent
   'event:guestMouseDown': GuestMouseDownEvent
   'event:guestMouseUp': GuestMouseUpEvent
+  'event:webviewRequestsBlocked': WebviewRequestsBlockedEvent
   'event:logEntry': LogEntry
   // Shared Cases (#1810): any invite, pending join or roster change in a
   // Case, and each step of a join in flight.

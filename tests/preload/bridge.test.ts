@@ -123,6 +123,7 @@ const ROOT_LEVEL_LEAVES = new Set([
   'onGuestFrameReplaced',
   'onGuestMouseDown',
   'onGuestMouseUp',
+  'onWebviewRequestsBlocked',
   'onSharingChanged',
   'onSharingJoinProgress',
   'onInvestigationProgress',

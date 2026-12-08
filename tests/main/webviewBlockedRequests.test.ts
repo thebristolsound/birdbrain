@@ -1,0 +1,222 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const loggerInfo = vi.hoisted(() => vi.fn())
+
+vi.mock('@main/services/logger', () => ({ logger: { info: loggerInfo } }))
+
+import {
+  BLOCKED_LOG_INTERVAL_MS,
+  BLOCKED_PUSH_INTERVAL_MS,
+  createBlockedRequestCounter,
+  type CountedGuest
+} from '@main/webviewBlockedRequests'
+import { context } from '@main/services/logSafe'
+import {
+  decideWebviewRequest,
+  MHTML_PARTITION,
+  WAYBACK_PARTITION,
+  WEBVIEW_PARTITIONS
+} from '@main/webviewPolicy'
+import { IPC_CHANNELS } from '@shared/ipc'
+
+function fakeHost() {
+  return {
+    destroyed: false,
+    isDestroyed() {
+      return this.destroyed
+    },
+    send: vi.fn<(channel: string, ...args: unknown[]) => void>()
+  }
+}
+
+// Stands in for a webview's WebContents, holding the listener the counter registers so a
+// test can destroy the guest.
+function fakeGuest(id: number, host: ReturnType<typeof fakeHost> | null) {
+  let destroyed: (() => void) | null = null
+  const guest: CountedGuest = {
+    id,
+    hostWebContents: host,
+    once: (_event, listener) => {
+      destroyed = listener
+    }
+  }
+  return { guest, destroy: () => destroyed?.() }
+}
+
+const LINE = ['app', 'app.webview_requests_blocked'] as const
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  loggerInfo.mockReset()
+})
+
+describe('createBlockedRequestCounter', () => {
+  it('writes one line per partition per interval, with the partition and its count', () => {
+    const counter = createBlockedRequestCounter()
+    for (let i = 0; i < 500; i += 1) counter.record(WAYBACK_PARTITION, {})
+    counter.record(MHTML_PARTITION, {})
+    counter.record(MHTML_PARTITION, {})
+
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS - 1)
+    expect(loggerInfo).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1)
+    expect(loggerInfo).toHaveBeenCalledTimes(2)
+    expect(loggerInfo).toHaveBeenCalledWith(...LINE, { partition: WAYBACK_PARTITION, count: 500 })
+    expect(loggerInfo).toHaveBeenCalledWith(...LINE, { partition: MHTML_PARTITION, count: 2 })
+  })
+
+  it('counts each line from the line before it, and writes nothing while nothing is refused', () => {
+    const counter = createBlockedRequestCounter()
+    counter.record(WAYBACK_PARTITION, {})
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+    loggerInfo.mockReset()
+
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS * 3)
+    expect(loggerInfo).not.toHaveBeenCalled()
+
+    counter.record(WAYBACK_PARTITION, {})
+    counter.record(WAYBACK_PARTITION, {})
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+    expect(loggerInfo).toHaveBeenCalledExactlyOnceWith(...LINE, {
+      partition: WAYBACK_PARTITION,
+      count: 2
+    })
+  })
+
+  it('names every partition a webview may run on in a form the log accepts', () => {
+    const counter = createBlockedRequestCounter()
+    for (const partition of WEBVIEW_PARTITIONS) counter.record(partition, {})
+
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+
+    expect(loggerInfo.mock.calls.map(([, , ctx]) => ctx.partition)).toEqual([...WEBVIEW_PARTITIONS])
+  })
+
+  it("sends a guest's running total to the window that embeds it, four times a second at most", () => {
+    const host = fakeHost()
+    const { guest } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+
+    for (let i = 0; i < 5; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS - 1)
+    expect(host.send).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1)
+    expect(host.send).toHaveBeenCalledExactlyOnceWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
+      guestWebContentsId: 7,
+      count: 5
+    })
+
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    expect(host.send).toHaveBeenCalledTimes(2)
+    expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
+      guestWebContentsId: 7,
+      count: 7
+    })
+  })
+
+  // Criterion 7: the pane mounts a new guest for each snapshot, so its number starts at zero.
+  it("keeps each guest's total apart, and a new guest starts from zero", () => {
+    const host = fakeHost()
+    const first = fakeGuest(7, host)
+    const second = fakeGuest(8, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(first.guest)
+    for (let i = 0; i < 4; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    first.destroy()
+
+    counter.watchGuest(second.guest)
+    counter.record(WAYBACK_PARTITION, { webContentsId: 8 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+
+    expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
+      guestWebContentsId: 8,
+      count: 1
+    })
+  })
+
+  it('sends nothing for a guest once it is destroyed, a pending update included', () => {
+    const host = fakeHost()
+    const { guest, destroy } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    destroy()
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS * 4)
+
+    expect(host.send).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+    expect(loggerInfo).toHaveBeenCalledExactlyOnceWith(...LINE, {
+      partition: WAYBACK_PARTITION,
+      count: 2
+    })
+  })
+
+  it('sends nothing to a window that has gone, or for a guest with none', () => {
+    const host = fakeHost()
+    const withHost = fakeGuest(7, host)
+    const orphan = fakeGuest(9, null)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(withHost.guest)
+    counter.watchGuest(orphan.guest)
+
+    host.destroyed = true
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, { webContentsId: 9 })
+
+    expect(() => vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)).not.toThrow()
+    expect(host.send).not.toHaveBeenCalled()
+  })
+
+  it('counts a refusal Electron names no guest for, or an unwatched guest, toward its partition', () => {
+    const host = fakeHost()
+    const { guest } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+
+    counter.record(WAYBACK_PARTITION, {})
+    counter.record(WAYBACK_PARTITION, { webContentsId: 42 })
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+
+    expect(host.send).not.toHaveBeenCalled()
+    expect(loggerInfo).toHaveBeenCalledExactlyOnceWith(...LINE, {
+      partition: WAYBACK_PARTITION,
+      count: 2
+    })
+  })
+
+  // Criterion 6. index.ts hands `record` Electron's whole request details, the address
+  // included, so the test does the same with an address no line or count may carry.
+  it('lets no part of a refused address reach the log line or the window', () => {
+    const url = 'https://tracker-898.distinctive-host.example/pixel.gif?case=Operation%20Blackbird'
+    expect(decideWebviewRequest({ partition: WAYBACK_PARTITION, url })).toBe('block')
+    const host = fakeHost()
+    const { guest } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+
+    const details = { id: 1, url, method: 'GET', resourceType: 'image', webContentsId: 7 }
+    counter.record(WAYBACK_PARTITION, details)
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+
+    const [, , ctx] = loggerInfo.mock.calls[0]
+    expect(Object.keys(ctx).sort()).toEqual(['count', 'partition'])
+    expect(context(ctx)).toEqual(ctx)
+    const emitted = JSON.stringify([loggerInfo.mock.calls, host.send.mock.calls])
+    for (const part of ['distinctive-host', 'tracker-898', 'pixel.gif', 'Operation', 'https']) {
+      expect(emitted).not.toContain(part)
+    }
+    expect(emitted).toContain(WAYBACK_PARTITION)
+  })
+})

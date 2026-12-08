@@ -59,6 +59,7 @@ import {
   WEBVIEW_PARTITIONS
 } from '@main/webviewPolicy'
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
+import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { initSettings, getSettings, onEgressChange, onThemeChange } from '@main/services/settings'
 import {
   createRoutedSession,
@@ -269,6 +270,8 @@ app.on('child-process-gone', (_event, details) => {
 // `activate` path) would stack a duplicate listener on a Session that is
 // already hardened.
 let webviewSessionsHardened = false
+// What the request filter below refused, per partition and per guest (#898).
+const blockedRequests = createBlockedRequestCounter()
 
 // Gates the Wayback partition on the Egress; set at startup, before any window.
 let waybackRoute: RoutedSession | null = null
@@ -298,14 +301,17 @@ function hardenWebviewSessions(): void {
     // Every request the guest issues, not only the navigations `will-navigate`
     // sees (#886, #810). No filter argument, so subresources are in scope: that
     // is the whole gap, since an <img>, a font or a fetch from script raises no
-    // navigation event. Denials are deliberately not logged — one replay page
-    // can issue hundreds and the fact worth keeping is the allow-list, which is
-    // written down in webviewPolicy.ts rather than inferred from a log.
+    // navigation event. Denials are deliberately not logged one by one — one replay
+    // page can issue hundreds and the fact worth keeping is the allow-list, which is
+    // written down in webviewPolicy.ts rather than inferred from a log. What the
+    // allow-list refuses is counted instead, after the answer is given (#898):
+    // webviewBlockedRequests.ts says which counts leave it and how often. A cancel
+    // while the Wayback route is not ready is not the allow-list's, and is not counted.
     guestSession.webRequest.onBeforeRequest((details, callback) => {
       const unrouted = partition === WAYBACK_PARTITION && waybackRoute?.allowsRequests() === false
-      callback({
-        cancel: unrouted || decideWebviewRequest({ partition, url: details.url }) === 'block'
-      })
+      const refused = !unrouted && decideWebviewRequest({ partition, url: details.url }) === 'block'
+      callback({ cancel: unrouted || refused })
+      if (refused) blockedRequests.record(partition, details)
     })
   }
 }
@@ -626,6 +632,7 @@ app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview') return
   const partition = webviewPartitionOf(contents)
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  blockedRequests.watchGuest(contents)
   if (partition === WAYBACK_PARTITION) {
     contents.setWebRTCIPHandlingPolicy(webRtcPolicyFor(getSettings().egress))
   }

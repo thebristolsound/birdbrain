@@ -348,6 +348,13 @@ describe("the capture control's menu", () => {
     expect(value.className).toContain('text-warning-fg')
     expect(value.className).not.toContain('truncate')
     expect(within(value).getByText('chrome://extensions').className).toContain('font-mono')
+    // The icon drops to the wrapped text's first line; a one-line row keeps it centred.
+    expect(row.querySelector('svg')?.getAttribute('class')).toContain('mt-0.5')
+    cleanup()
+    useAppStore.setState({ extensionVersions: { version: '0.9.4', appVersion: '0.9.4' } })
+    setup()
+    const plain = within(openMenu()).getByTestId('launch-control-extension')
+    expect(plain.querySelector('svg')?.getAttribute('class')).not.toContain('mt-0.5')
   })
 
   // ADR-0032 VPN rule 2: the words the top bar no longer prints are printed where a contact

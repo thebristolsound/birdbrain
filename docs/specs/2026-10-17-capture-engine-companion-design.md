@@ -976,20 +976,21 @@ choice and are still proposals. The relay and capture steps of the
 
 The [probe](2026-12-06-capture-engine-companion-probe-spike.md) measured P1 to P12 on Chromium 155
 and Chrome for Testing 159 on Linux, and on Brave 158 and Chrome 158 on Windows. Seven of its
-answers differ from what this spec says or assumes. Five contradict its text (A1, A2, A3, A6, A7),
-and two meet a case it does not cover (A4, A5). The four builds agreed on each, with the one
-exception A3 names. Each amendment gives the measured answer, the text it changes, and what the
+answers differ from what this spec says or assumes. Two contradict its text (A2, A3). Three
+answer a question it left to the probe, in a way that changes a decision (A1, A6, A7). Two meet a
+case it does not cover (A4, A5). The four builds agreed on each, with the one exception A3 names. Each amendment gives the measured answer, the text it changes, and what the
 probe left open. A1, A4, A5, and A6 each hold a choice, stated as options with a recommendation.
 Edge and macOS are not measured.
 
 **A1. The screenshot comes back in device pixels (D8, D9, P4).** Over `chrome.debugger` the
 image is the CSS content size times `devicePixelRatio`, with a clip `scale` of 1, at forced scales
 of 1, 1.25, 1.5, and 2 and at a real ratio of 1.18. `contentSize` from `Page.getLayoutMetrics`
-already gives that device size, so the engine needs no script to learn the ratio. D8's bullet
+gives that device size, and the probe read the ratio itself as `devicePixelRatio` in the isolated
+world, a read D3's script list would gain. D8's bullet
 "The caps may need the device pixel ratio" is replaced by one of two rules:
 
 - **Option 1, keep the display's pixels.** The engine applies the renderer's arithmetic
-  (`captureScreenshot` in `backgroundRenderer.ts`) to the device size: the clip `scale` falls
+  (`fullPageScreenshotWith` in `backgroundRenderer.ts`) to the device size: the clip `scale` falls
   below 1 only when the device width passes `MAX_CAPTURE_DIMENSION_PX`, and the height is cut
   where the device height passes that cap or the image passes `MAX_CAPTURE_PIXELS`. The cost is
   coverage. At a ratio of 2 and a page 1,200 CSS pixels wide, the image stops at 6,666 CSS pixels
@@ -1000,13 +1001,16 @@ already gives that device size, so the engine needs no script to learn the ratio
 - **Option 2, bring the image back to CSS pixels.** The engine sets the clip `scale` to one over
   the ratio, times the renderer's own scale for an over-wide page. The image then has the size,
   the coverage, and the record of a `background` Capture of the same page, and the record needs no
-  new field. The cost is resolution: the image is coarser than the Operator's display. The probe
-  did not try a clip `scale` below 1 over `chrome.debugger`.
+  new field. `scaled` is true only when the renderer's own factor is below 1, never because of the
+  ratio, and `truncated` is set as the renderer sets it, from the clip's height against the
+  content height in CSS pixels. The cost is resolution: the image is coarser than the Operator's
+  display. The probe's first runs did not try a clip `scale` below 1 over `chrome.debugger`; the
+  run noted under the ruling did.
 
 Recommended: option 2, after one probe run that confirms the image comes back at the CSS size at
-ratios 1.25, 1.5, and 2. Either way, D9's height cap for Scroll-to-load follows the same rule, and
-the comparison that sets `truncated` allows the one pixel by which the image height differed from
-`contentSize` at a ratio of 2.
+ratios 1.25, 1.5, and 2. Either way, D9's height cap for Scroll-to-load follows the same rule.
+Option 1 alone would need a tolerance in the comparison that sets `truncated`, because the image
+height differed from `contentSize` by one pixel at a ratio of 2.
 
 Ruled 2026-12-08: option 2, once a probe run confirmed it. The run was made the same day and is
 under P4 of the probe: with a clip `scale` of one over the ratio the image came back at exactly
@@ -1029,8 +1033,8 @@ only button is **Cancel**" becomes: the infobar has **Cancel** and a close butto
 155, Brave 158, and Chrome 158 a click on either detached the session with the reason
 `canceled_by_user` and failed the pending command with `Detached while handling command.` On
 Chrome for Testing 159 only **Cancel** was clicked. The failure row for **Cancel** names both
-buttons. After either button the infobar closes within half a second. After a detach by the extension it stays
-about five seconds, in every window, as Q3's amended wording says. It took 55 to 57 CSS pixels
+buttons. After **Cancel** the infobar closed within half a second on the Linux builds. After a
+detach by the extension it stays about five seconds, in every window, as Q3's amended wording says. It took 55 to 57 CSS pixels
 from the viewport.
 
 **A4. Another extension's debugger session does not refuse the attach (P6).** Two extensions held
@@ -1057,7 +1061,7 @@ candidate, and the probe did not measure it. A PDF embedded in a frame of an ord
 covered by either option.
 
 Ruled 2026-12-08: the second. A Capture of a PDF tab is abandoned with a message, for now. How the
-engine detects the viewer is still open, and the capture step measures it before it relies on it.
+engine detects the viewer is still open.
 
 **A6. The settle wait cannot see a request in flight without `Network` (D7 step 4, D3, P8).**
 Without `Network` the engine sees a load in the page's resource timing only once it has finished.
@@ -1066,7 +1070,7 @@ loads, and that the page cannot tell". The probe shows the need. Its one check o
 can tell failed its positive control on every build, so that half is unanswered. Options:
 
 - **Option 1, wait without `Network`.** The engine sets a `PerformanceObserver` for resource
-  entries in the isolated world and waits until none has arrived for `NETWORK_IDLE_MS`, inside the
+  entries in the isolated world, a script D3's list would gain, and waits until none has arrived for `NETWORK_IDLE_MS`, inside the
   bounds D7 step 4 already names. It uses the observer and not the buffered list, because browsers
   cap that list at 250 entries by default and a page can clear it. This is a weaker wait than the
   renderer's, which counts requests in flight: any response that takes longer than

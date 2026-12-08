@@ -22,7 +22,7 @@ unpacked extensions to a temporary directory, and launched a browser on a new pr
 loaded. The first extension's service worker ran one configuration and posted each result to the
 script. The second extension exists only so P6 has another extension's page and another
 extension's debugger session to meet. Each configuration ran once per browser on 2026-12-06, apart
-from the reruns [P3](#p3-size) names. The Linux run is described here, and the Windows run and the
+from the reruns [P3](#p3-size) names and one later run [P4](#p4-device-pixels) names. The Linux run is described here, and the Windows run and the
 Chrome run each in a section of its own. Runs made while the script was written are not counted.
 
 **Host.** Omarchy 4.5.0 (Arch Linux), kernel `7.2.15-1-omarchy`, x86-64, 18 processor cores, 14 GB of memory.
@@ -229,7 +229,37 @@ ratio of 1.18 with no switch.
 
 The tall page came back at 1,200 × 20,000 at ratios 1.25 and 1.5 as well, and Chrome for Testing
 gave 1,184 × 2,362 and 1,184 × 20,000 at 1.25. Each ran once. Brave and Chrome on Windows, and a
-ratio that is not forced, were not run this way.
+ratio that is not forced, were not run this way. The scale passed was `1 / devicePixelRatio`, with
+the ratio read in the isolated world; an over-wide page, where a second factor multiplies it, was
+not run.
+
+The script under [The probe](#the-probe) does not hold this run. It added these lines to the
+`scale` configuration in `sw.js`, after `noClip`, and ran the `scale` commands of `batch.sh`:
+
+```js
+const dpr = out.devicePixelRatio
+const inv = async (tabId, size) =>
+  brief(
+    await cmd(tabId, 'Page.captureScreenshot', {
+      format: 'png',
+      captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width: size.width, height: size.height, scale: 1 / dpr }
+    }),
+    (r) => ({ base64Chars: r.data.length, ...pngSize(r.data) })
+  )
+out.clipInverse = await inv(tab.id, m.r.cssContentSize)
+const tall = await openTab(`${BASE}/tall?h=20000`)
+await sleep(500)
+await attach(tall.id)
+const mt = await cmd(tall.id, 'Page.getLayoutMetrics')
+out.tall = {
+  cssContentSize: mt.r?.cssContentSize,
+  contentSize: mt.r?.contentSize,
+  clipScale1: await screenshot(tall.id, mt.r?.cssContentSize),
+  clipInverse: await inv(tall.id, mt.r.cssContentSize)
+}
+await detach(tall.id)
+```
 
 | Product and platform          | Answer                                                                                       |
 | ----------------------------- | -------------------------------------------------------------------------------------------- |

@@ -17,7 +17,8 @@ import {
   Plus,
   StickyNote,
   ChevronRight,
-  ChevronDown
+  ChevronDown,
+  UserRound
 } from 'lucide-react'
 import type { Capture } from '@shared/types'
 import {
@@ -41,6 +42,7 @@ import {
   useVerifyCapture
 } from '@renderer/lib/queries'
 import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
+import { personasQueryOptions } from '@renderer/lib/api/personas'
 import { useAppStore } from '@renderer/stores/appStore'
 import { ContactStoppedError } from '@renderer/lib/vpnWarning'
 import { useFavorites } from '@renderer/hooks/useFavorites'
@@ -59,6 +61,7 @@ import { useNoteEditor } from '@renderer/components/notes/useNoteEditor'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
 import { ForensicsTab } from '@renderer/components/captures/ForensicsTab'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
+import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
 
 interface Props {
   capture: Capture
@@ -97,6 +100,9 @@ export function CaptureDetailsPanel({
   const { enqueue } = useRecaptureMutations(caseId)
   const { data: settings } = useQuery(settingsQueryOptions)
   const { update: updateSettings } = useSettingsMutations()
+  // An unread list offers no second Recapture, as no Persona does.
+  const { data: personas = [] } = useQuery(personasQueryOptions)
+  const [personaDialogOpen, setPersonaDialogOpen] = useState(false)
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)
@@ -316,6 +322,16 @@ export function CaptureDetailsPanel({
                   />
                   {isRecapturing ? 'Recapturing…' : 'Recapture current page'}
                 </MenuItem>
+                {personas.length > 0 && (
+                  <MenuItem
+                    data-testid="capture-details-recapture-persona-btn"
+                    disabled={isRecapturing}
+                    onSelect={() => setPersonaDialogOpen(true)}
+                  >
+                    <UserRound className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+                    Recapture with Persona…
+                  </MenuItem>
+                )}
                 <MenuItem
                   data-testid="capture-details-duplicate-btn"
                   disabled={isDuplicating}
@@ -351,6 +367,14 @@ export function CaptureDetailsPanel({
           </p>
         )}
         <CaptureSharingDetails key={capture.id} capture={capture} sharing={sharing} />
+        {/* Sends recapture:enqueueCaptures with this one id, as the other two places do. Main
+            sets supersedesCaptureId on the job, which isRecapturing above reads. */}
+        <RecaptureWithPersonaDialog
+          caseId={caseId}
+          captureIds={[capture.id]}
+          open={personaDialogOpen}
+          onOpenChange={setPersonaDialogOpen}
+        />
       </section>
 
       {/* Metadata */}
@@ -383,6 +407,25 @@ export function CaptureDetailsPanel({
             </span>
           }
         />
+        {/* Only a background render used the Persona's session. Any other method shows nothing
+            here, a duplicate that carries a Persona included (#1499, "Out of scope"). */}
+        {capture.method === 'background' && capture.personaLabel && (
+          <MetadataRow
+            icon={<UserRound className="h-3.5 w-3.5" />}
+            label="Persona"
+            value={
+              <span data-testid="capture-details-persona" className="flex flex-wrap gap-x-1">
+                <span
+                  className="max-w-full truncate text-text-primary"
+                  title={capture.personaLabel}
+                >
+                  {capture.personaLabel}
+                </span>
+                <span className="text-text-muted">· persona session used</span>
+              </span>
+            }
+          />
+        )}
       </section>
 
       {/* Chain of custody (absorbs the old Forensics tab) */}

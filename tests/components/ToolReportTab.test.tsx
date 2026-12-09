@@ -342,6 +342,23 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     expect([capture.textContent, capture.disabled]).toEqual(['Capture', true])
   })
 
+  it('ticks exactly the selected records, and no longer one the Case comes to hold', () => {
+    fakeBridge()
+    const { rerender } = renderTab({ outcome: list(RECORDS) })
+    const ticked = () =>
+      within(screen.getByTestId('tool-report-list'))
+        .getAllByRole('row')
+        .slice(1)
+        .filter((row) => (within(row).getByRole('checkbox') as HTMLInputElement).checked)
+        .map((row) => row.getAttribute('data-testid'))
+    expect(ticked()).toEqual([])
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select tidepool.example' }))
+    expect(ticked()).toEqual(['tool-report-record-3'])
+    rerender({ captures: [HELD, heldAt('cap-13', RECORDS[3].address!)] })
+    expect(ticked()).toEqual([])
+  })
+
   it('returns to All when the chosen filter has no record left under it', () => {
     fakeBridge()
     const { rerender } = renderTab({ outcome: list(RECORDS) })

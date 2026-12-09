@@ -195,7 +195,7 @@ function RecordList({
       <div
         role="table"
         aria-label="Records"
-        className="min-h-16 flex-1 overflow-auto"
+        className="min-h-12 flex-1 overflow-auto"
         data-testid="tool-report-list"
       >
         <div
@@ -234,11 +234,11 @@ function RecordList({
           />
         ))}
       </div>
-      {/* A rejection of every address scrolls in a bounded area, and gives way before the
-          records and the Capture controls do. */}
+      {/* A rejection of every address scrolls in a bounded area, and gives way down to its
+          heading before the records and the Capture controls do. */}
       {sent && (
         <div
-          className="flex max-h-32 min-h-0 flex-col border-t border-border px-3.5 py-2 text-xs text-text-secondary"
+          className="flex max-h-32 min-h-8 flex-col border-t border-border px-3.5 py-2 text-xs text-text-secondary"
           data-testid="tool-report-sent"
         >
           <span className="shrink-0 font-medium text-text-primary">

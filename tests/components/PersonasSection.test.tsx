@@ -270,6 +270,7 @@ describe('PersonasSection delete while the Persona’s browser runs', () => {
     family: 'chrome',
     label: 'Google Chrome',
     caseId: 'case-1',
+    connection: 'pipe',
     persona: { id, label: 'Research account' },
     version: '149.0.7827.55',
     extensionWarnings: [],

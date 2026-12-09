@@ -195,7 +195,7 @@ function RecordList({
       <div
         role="table"
         aria-label="Records"
-        className="min-h-0 flex-1 overflow-auto"
+        className="min-h-16 flex-1 overflow-auto"
         data-testid="tool-report-list"
       >
         <div
@@ -234,17 +234,22 @@ function RecordList({
           />
         ))}
       </div>
+      {/* A rejection of every address scrolls in a bounded area, and gives way before the
+          records and the Capture controls do. */}
       {sent && (
         <div
-          className="shrink-0 border-t border-border px-3.5 py-2 text-xs text-text-secondary"
+          className="flex max-h-32 min-h-0 flex-col border-t border-border px-3.5 py-2 text-xs text-text-secondary"
           data-testid="tool-report-sent"
         >
-          <span className="font-medium text-text-primary">
+          <span className="shrink-0 font-medium text-text-primary">
             {sent.accepted} queued
             {sent.rejected.length > 0 && `, ${sent.rejected.length} rejected`}
           </span>
           {sent.rejected.length > 0 && (
-            <ul className="mt-1 flex flex-col gap-0.5" data-testid="tool-report-rejections">
+            <ul
+              className="mt-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto"
+              data-testid="tool-report-rejections"
+            >
               {sent.rejected.map(({ url, reason }) => (
                 <li key={url} className="min-w-0 break-all text-text-muted">
                   <span className="font-mono text-text-secondary">{url}</span>: {reason}

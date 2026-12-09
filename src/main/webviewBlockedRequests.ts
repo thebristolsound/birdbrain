@@ -88,7 +88,8 @@ export function createBlockedRequestCounter(): BlockedRequestCounter {
       // A link followed inside a replay loads another document in the same guest. `did-navigate`
       // fires when a new main-frame document commits; not for a same-document or subframe
       // navigation, nor when the guard or the request filter stops one and the earlier document
-      // stays on screen. Its arguments, the address among them, are not read.
+      // stays on screen, nor for a network error page, which keeps the earlier page's count.
+      // Its arguments, the address among them, are not read.
       guest.on('did-navigate', () => {
         if (watched.push) clearTimeout(watched.push)
         watched.count = 0

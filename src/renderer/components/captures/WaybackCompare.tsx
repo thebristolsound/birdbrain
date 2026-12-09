@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ExternalLink, RefreshCw } from 'lucide-react'
 import type { Capture } from '@shared/types'
@@ -8,10 +9,15 @@ import { notify } from '@renderer/lib/notify'
 import { useAppStore } from '@renderer/stores/appStore'
 import { MhtmlViewer } from '@renderer/components/captures/MhtmlViewer'
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
-import { WaybackReplayView } from '@renderer/components/captures/WaybackReplayView'
 import {
+  WaybackReplayView,
+  type BlockedRequests
+} from '@renderer/components/captures/WaybackReplayView'
+import {
+  blockedRequestsLabel,
   formatUtcDate,
   formatUtcTime,
+  WAYBACK_BLOCKED_HINT,
   WAYBACK_DISCLOSURE_HINT,
   WAYBACK_NONEVIDENCE_HINT
 } from '@renderer/components/captures/waybackPanelModel'
@@ -36,6 +42,12 @@ interface Props {
 export function WaybackCompare({ capture }: Props) {
   const selection = useAppStore((s) => s.waybackSelection)
   const active = selection && selection.captureId === capture.id ? selection : null
+  const [blocked, setBlocked] = useState<BlockedRequests | null>(null)
+  // Shown only when nonzero (#898): at zero the line says nothing new, so it stays true.
+  const shownBlocked =
+    active && blocked && blocked.snapshotUrl === active.snapshotUrl && blocked.count > 0
+      ? blocked
+      : null
 
   const openSnapshot = (): void => {
     if (!active) return
@@ -61,14 +73,18 @@ export function WaybackCompare({ capture }: Props) {
           </div>
         </div>
 
-        <div className="flex min-w-[300px] flex-1 flex-col overflow-hidden">
-          <div className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-3 py-2">
+        <div className="@container/snapshot flex min-w-[300px] flex-1 flex-col overflow-hidden">
+          {/* As the accepted drawing has it (#898): below 420 pixels the label shortens to
+              "Snapshot" and the count takes a line of its own under this one. Only the date
+              truncates; the label and the count never do. */}
+          <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface px-3 py-2 @min-[420px]/snapshot:flex-nowrap">
             <span
               data-testid="wayback-snapshot-label"
               title={WAYBACK_NONEVIDENCE_HINT}
-              className="shrink-0 text-[11px] font-semibold text-text-secondary"
+              className="shrink-0 whitespace-nowrap text-[11px] font-semibold text-text-secondary"
             >
-              archive.org snapshot
+              <span className="@min-[420px]/snapshot:hidden">Snapshot</span>
+              <span className="hidden @min-[420px]/snapshot:inline">archive.org snapshot</span>
             </span>
             <span className="min-w-0 flex-1 truncate text-[11px] tabular-nums text-text-muted">
               {active
@@ -77,6 +93,18 @@ export function WaybackCompare({ capture }: Props) {
                   }`
                 : 'No snapshot selected'}
             </span>
+            {shownBlocked && (
+              <span
+                data-testid="wayback-blocked-count"
+                title={WAYBACK_BLOCKED_HINT}
+                className="order-last basis-full whitespace-nowrap text-[11px] tabular-nums text-text-muted @min-[420px]/snapshot:order-none @min-[420px]/snapshot:basis-auto @min-[420px]/snapshot:shrink-0"
+              >
+                <span aria-hidden className="hidden @min-[420px]/snapshot:inline">
+                  ·{' '}
+                </span>
+                {blockedRequestsLabel(shownBlocked.count, shownBlocked.loading)}
+              </span>
+            )}
             <button
               type="button"
               data-testid="wayback-open-external"
@@ -90,7 +118,7 @@ export function WaybackCompare({ capture }: Props) {
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             {active ? (
-              <WaybackReplayView snapshotUrl={active.snapshotUrl} />
+              <WaybackReplayView snapshotUrl={active.snapshotUrl} onBlockedRequests={setBlocked} />
             ) : (
               <div
                 data-testid="wayback-compare-empty"

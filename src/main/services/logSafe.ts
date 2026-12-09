@@ -273,6 +273,7 @@ export const QUERY_DOMAINS = [
   'session',
   'settings',
   'sharing',
+  'staging',
   'tags',
   'wayback',
   // queryClient's fallback when a key is empty.

@@ -449,6 +449,27 @@ describe('ToolReportTab Capture (#2443)', () => {
     rerender({ rowId: 'staged-1' })
     expect(screen.queryByTestId('tool-report-sent')).toBeNull()
   })
+
+  // jsdom applies no layout, so this reads the floors the smallest window relies on; the
+  // screenshots at 900 by 600 show them on screen.
+  it('floors the panel at its heading and one reason when main rejects, and the records at one line', async () => {
+    const enqueue = enqueueStub([{ url: TIDE, reason: WHY }])
+    enqueue.mockResolvedValueOnce({ batchId: 'b0', accepted: 1, jobIds: [], rejected: [] })
+    fakeBridge({ recapture: { enqueue }, egress: quietVpnWarning() })
+    renderTab({ outcome: list(RECORDS) })
+    expect(screen.getByTestId('tool-report-list').className.split(' ')).toContain('min-h-6')
+    const panel = async (heading: string) => {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select tidepool.example' }))
+      fireEvent.click(screen.getByTestId('tool-report-capture'))
+      await waitFor(() => expect(text(screen.queryByTestId('tool-report-sent'))).toBe(heading))
+      return screen.getByTestId('tool-report-sent').className.split(' ')
+    }
+
+    const queued = await panel('1 queued')
+    expect([queued.includes('min-h-8'), queued.includes('min-h-14')]).toEqual([true, false])
+    const rejected = await panel(`0 queued, 1 rejected${TIDE}: ${WHY}`)
+    expect(rejected).toEqual(expect.arrayContaining(['max-h-32', 'min-h-14']))
+  })
 })
 
 // The guarantees table of the adapter design: an address reaches the network only through

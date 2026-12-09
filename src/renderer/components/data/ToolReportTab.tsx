@@ -195,7 +195,7 @@ function RecordList({
       <div
         role="table"
         aria-label="Records"
-        className="min-h-12 flex-1 overflow-auto"
+        className="min-h-6 flex-1 overflow-auto"
         data-testid="tool-report-list"
       >
         <div
@@ -234,11 +234,14 @@ function RecordList({
           />
         ))}
       </div>
-      {/* A rejection of every address scrolls in a bounded area, and gives way down to its
-          heading before the records and the Capture controls do. */}
+      {/* Main's reasons scroll in a panel of bounded height. At the smallest window the panel
+          keeps its heading and one reason, and the records one line, so Capture stays on screen. */}
       {sent && (
         <div
-          className="flex max-h-32 min-h-8 flex-col border-t border-border px-3.5 py-2 text-xs text-text-secondary"
+          className={cn(
+            'flex max-h-32 flex-col border-t border-border px-3.5 py-2 text-xs text-text-secondary',
+            sent.rejected.length > 0 ? 'min-h-14' : 'min-h-8'
+          )}
           data-testid="tool-report-sent"
         >
           <span className="shrink-0 font-medium text-text-primary">

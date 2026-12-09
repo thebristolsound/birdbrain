@@ -976,9 +976,9 @@ choice and are still proposals. The relay and capture steps of the
 
 The [probe](2026-12-06-capture-engine-companion-probe-spike.md) measured P1 to P12 on Chromium 155
 and Chrome for Testing 159 on Linux, and on Brave 158 and Chrome 158 on Windows. Seven of its
-answers differ from what this spec says or assumes. Two contradict its text (A2, A3). Three
-answer a question it left to the probe, in a way that changes a decision (A1, A6, A7). Two meet a
-case it does not cover (A4, A5). The four builds agreed on each, with the one exception A3 names. Each amendment gives the measured answer, the text it changes, and what the
+answers differ from what this spec says or assumes. Two contradict its text (A2, A3). Two
+answer a question it left to the probe, in a way that changes a decision (A1, A6). Three meet a
+case it does not cover (A4, A5, A7). The four builds agreed on each, with the one exception A3 names. Each amendment gives the measured answer, the text it changes, and what the
 probe left open. A1, A4, A5, and A6 each hold a choice, stated as options with a recommendation.
 Edge and macOS are not measured.
 
@@ -1014,9 +1014,10 @@ height differed from `contentSize` by one pixel at a ratio of 2.
 
 Ruled 2026-12-08: option 2, once a probe run confirmed it. The run was made the same day and is
 under P4 of the probe: with a clip `scale` of one over the ratio the image came back at exactly
-the CSS content size, at ratios 1.25, 1.5, and 2 on Chromium 155 and at 1.25 and 2 on Chrome for
-Testing 159, on Linux. It was not run on Windows or at a ratio that is not forced. The verifier
-step gains no ratio field.
+the CSS content size, at ratios 1.25, 1.5, and 2 on Chromium 155 and at 2 on Chrome for Testing
+159, on Linux. At 1.25 Chrome for Testing gave 1,184 × 2,362, and the probe does not print that
+build's CSS content size at 1.25 to compare it with. The run was not made on Windows or at a
+ratio that is not forced. The verifier step gains no ratio field.
 
 **A2. Open developer tools do not end the Capture (the `debugger` permission, the failure table,
 P6).** The session attached with the developer tools already open, survived their opening during

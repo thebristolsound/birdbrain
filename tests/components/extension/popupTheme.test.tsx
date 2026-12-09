@@ -158,19 +158,26 @@ describe('the popup theme around the status fetch', () => {
     }
   )
 
-  it("applies and stores the app's theme once the status fetch answers", async () => {
-    stubSystemTheme(false)
-    vi.mocked(getStatus).mockResolvedValue(status('dark'))
-    preinit()
-    expect(isDark()).toBe(false)
-    render(<Popup />)
+  it.each([
+    { browserDark: false, app: 'dark' as const },
+    { browserDark: true, app: 'light' as const }
+  ])(
+    "applies and stores the app's theme once the status fetch answers (browser dark: $browserDark, app: $app)",
+    async ({ browserDark, app }) => {
+      const appDark = app === 'dark'
+      stubSystemTheme(browserDark)
+      vi.mocked(getStatus).mockResolvedValue(status(app))
+      preinit()
+      expect(isDark()).toBe(browserDark)
+      render(<Popup />)
 
-    await waitFor(() => expect(isDark()).toBe(true))
-    expect(localStorage.getItem('bb-theme')).toBe('dark')
+      await waitFor(() => expect(isDark()).toBe(appDark))
+      expect(localStorage.getItem('bb-theme')).toBe(app)
 
-    // The next open paints the stored app theme, not the browser preference.
-    document.documentElement.classList.remove('dark')
-    preinit()
-    expect(isDark()).toBe(true)
-  })
+      // The next open paints the stored app theme, not the browser preference.
+      document.documentElement.classList.remove('dark')
+      preinit()
+      expect(isDark()).toBe(appDark)
+    }
+  )
 })

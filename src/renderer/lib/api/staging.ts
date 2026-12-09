@@ -11,17 +11,24 @@ import { birdbrain } from '@renderer/lib/birdbrain'
 
 const COMMIT_NEEDS_OPERATOR = 'Set an operator name in Settings before committing a pooled file'
 
-// For a file within the report limit, main allocates a buffer one byte over that limit and
-// parses it on the main process (#2421), so a pooled row is read once and its reading kept:
-// never stale, and not read again on window focus.
+// The read is what checks the bytes against the hash recorded on arrival, so a reading is
+// stale from the moment it lands and each open of the row reads the file again (the design
+// reads it whenever the preview opens). For a file within the report limit, main allocates a
+// buffer one byte over that limit and parses it on the main process (#2421), so an open row
+// is not read again on a window focus or a reconnect.
 export function stagingToolReportQueryOptions(caseId: string, stagingId: string) {
   return queryOptions<StagingToolReportResult>({
     queryKey: queryKeys.stagingToolReport(caseId, stagingId),
     queryFn: () => birdbrain.staging.readToolReport(caseId, stagingId),
-    staleTime: Infinity,
-    refetchOnWindowFocus: false
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false
   })
 }
+
+// A commit refused because the stored file changed, is missing or left the pool says the
+// row's reading no longer holds; the next read shows why.
+const UNREADABLE: ReadonlySet<string> = new Set(['changed', 'missing', 'not_found'])
 
 // The Staging Pool's three writes (ADR-0024, #1148). Upload and discard touch
 // the pool only, so they invalidate the inventory; commit anchors bytes, so it
@@ -46,6 +53,13 @@ export function useStagingMutations(caseId: string) {
     onSuccess: ({ outcomes }) => {
       invalidateInventory()
       queryClient.invalidateQueries({ queryKey: queryKeys.manifestSnapshot(caseId) })
+      for (const outcome of outcomes) {
+        if (outcome.status === 'refused' && UNREADABLE.has(outcome.reason)) {
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.stagingToolReport(caseId, outcome.stagingId)
+          })
+        }
+      }
       // The refusal names something the operator can act on, so it is said (X47).
       if (outcomes.some((o) => o.status === 'refused' && o.reason === 'operator_name_required')) {
         notify.warn(COMMIT_NEEDS_OPERATOR)

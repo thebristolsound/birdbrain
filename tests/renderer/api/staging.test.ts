@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { renderHook, waitFor, cleanup } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver
+} from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import { fakeBridge } from '../fakeBridge'
 import { stagingToolReportQueryOptions, useStagingMutations } from '@renderer/lib/api/staging'
@@ -94,18 +100,64 @@ describe('useStagingMutations', () => {
   })
 })
 
-// Decision 2 on #2443: one read per pooled row, kept, and not read again on window focus.
+// Decision 2 on #2443, with the design's rule that the preview reads the file each time it
+// opens: one read per open, none on a window focus or a reconnect while the row stays open.
 describe('stagingToolReportQueryOptions', () => {
-  it('reads a pooled row as a tool report once and keeps the reading', async () => {
+  it('reads a pooled row for each open, and not again while it stays open', async () => {
     const readToolReport = vi.fn(async () => ({ status: 'refused', reason: 'missing' }))
     fakeBridge({ staging: { readToolReport } })
     const options = stagingToolReportQueryOptions('case1', 's1')
     expect(options.queryKey).toEqual(['staging', 'toolReport', 'case1', 's1'])
     expect(options.queryKey).toEqual(queryKeys.stagingToolReport('case1', 's1'))
-    expect(options.refetchOnWindowFocus).toBe(false)
     const client = new QueryClient()
-    expect(await client.fetchQuery(options)).toEqual({ status: 'refused', reason: 'missing' })
-    await client.fetchQuery(options)
-    expect(readToolReport.mock.calls).toEqual([['case1', 's1']])
+    // Mounted, as the provider mounts it, so focus and reconnect reach its queries.
+    client.mount()
+    const open = new QueryObserver(client, options)
+    const close = open.subscribe(() => {})
+    try {
+      await waitFor(() =>
+        expect(open.getCurrentResult().data).toEqual({ status: 'refused', reason: 'missing' })
+      )
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+      onlineManager.setOnline(false)
+      onlineManager.setOnline(true)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(readToolReport.mock.calls).toEqual([['case1', 's1']])
+    } finally {
+      close()
+      focusManager.setFocused(undefined)
+      onlineManager.setOnline(true)
+    }
+
+    const again = new QueryObserver(client, options).subscribe(() => {})
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    again()
+    client.unmount()
+  })
+})
+
+describe('useStagingMutations and the tool report reading', () => {
+  it('reads again each row a commit found changed, missing or gone, and no other', async () => {
+    const commit = vi.fn(async () => ({
+      outcomes: [
+        { stagingId: 's1', status: 'refused', reason: 'changed' },
+        { stagingId: 's2', status: 'refused', reason: 'missing' },
+        { stagingId: 's3', status: 'refused', reason: 'not_found' },
+        { stagingId: 's4', status: 'refused', reason: 'operator_name_required' },
+        { stagingId: 's5', status: 'committed', exhibitId: 'e5', exhibitNumber: 5 },
+        { stagingId: 's6', status: 'failed', error: 'Error' }
+      ]
+    }))
+    fakeBridge({ staging: { commit } })
+    const { result, invalidate } = setup()
+    result.current.commit.mutate(['s1', 's2', 's3', 's4', 's5', 's6'])
+    await waitFor(() => expect(result.current.commit.isSuccess).toBe(true))
+    const readings = invalidate.mock.calls
+      .map(([filters]) => filters?.queryKey)
+      .filter((key) => key?.[0] === 'staging')
+    expect(readings).toEqual(
+      ['s1', 's2', 's3'].map((id) => queryKeys.stagingToolReport('case1', id))
+    )
   })
 })

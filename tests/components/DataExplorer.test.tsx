@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach, type Mock } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider
+} from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
 import type {
@@ -1166,5 +1171,129 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
     expect(readToolReport).toHaveBeenCalledTimes(2)
+  })
+
+  // The design reads the file each time the preview opens, and the read is what compares the
+  // bytes with the hash recorded on arrival, so an earlier reading never stands in for it.
+  function readOnce() {
+    let answer!: (result: StagingToolReportResult) => void
+    readToolReport.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    return (result: StagingToolReportResult) => act(() => answer(result))
+  }
+  const CHANGED =
+    'Not read as a tool report. The stored file does not match its recorded hash. ' +
+    'No records are shown.'
+
+  it('reads the file again when the row is opened again, showing nothing of the earlier reading', async () => {
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+
+    const answer = readOnce()
+    fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
+    await waitFor(() => expect(tabNames()).toEqual(['Properties']))
+    fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
+    expect(screen.getByTestId('tool-report-reading')).toBeTruthy()
+    expect(screen.queryByTestId('tool-report-list')).toBeNull()
+    expect(screen.queryByTestId('tool-report-capture')).toBeNull()
+
+    // The file changed on disk after the first reading.
+    await answer({ status: 'refused', reason: 'changed' })
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(CHANGED)
+    expect(screen.queryByTestId('tool-report-list')).toBeNull()
+    expect(screen.queryByTestId('tool-report-capture')).toBeNull()
+  })
+
+  it('reads the file again when the Data screen opens again on the row', async () => {
+    const client = renderExplorer()
+    await openPooled('staged-report')
+    expect(await screen.findByRole('tab', { name: 'Tool report' })).toBeTruthy()
+    cleanup()
+
+    readToolReport.mockResolvedValueOnce({ status: 'refused', reason: 'missing' })
+    renderExplorer(client)
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toContain(
+      'The stored file is gone'
+    )
+    expect(readToolReport).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads nothing on a window focus or a reconnect while the row stays selected', async () => {
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    try {
+      act(() => {
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+        onlineManager.setOnline(false)
+        onlineManager.setOnline(true)
+      })
+      await act(async () => {})
+      expect(screen.getByTestId('tool-report-list')).toBeTruthy()
+      expect(readToolReport).toHaveBeenCalledTimes(1)
+    } finally {
+      focusManager.setFocused(undefined)
+      onlineManager.setOnline(true)
+    }
+  })
+
+  it('reads the row again when a Commit finds its stored file changed, and shows the refusal', async () => {
+    const commit = vi.fn(async () => ({
+      outcomes: [{ stagingId: 'staged-report', status: 'refused', reason: 'changed' }]
+    }))
+    Object.assign(window.birdbrain.staging, { commit })
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+
+    const answer = readOnce()
+    fireEvent.click(screen.getByTestId('staging-commit-staged-report'))
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    expect(screen.getByTestId('tool-report-reading')).toBeTruthy()
+    expect(screen.queryByTestId('tool-report-list')).toBeNull()
+    await answer({ status: 'refused', reason: 'changed' })
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(CHANGED)
+    expect(screen.queryByTestId('tool-report-capture')).toBeNull()
+  })
+
+  // Reading again must not make a Tool report tab appear on a file already found to be none.
+  it('shows no Tool report tab while a file an earlier reading found to be no report is read again', async () => {
+    const unknown: StagingToolReportResult = {
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+    }
+    readToolReport.mockResolvedValue(unknown)
+    renderExplorer()
+    await openPooled('staged-report')
+    expect(
+      await within(await screen.findByTestId('properties-tab')).findByText('Tool report')
+    ).toBeTruthy()
+
+    const answer = readOnce()
+    fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
+    await waitFor(() =>
+      expect(within(screen.getByTestId('properties-tab')).queryByText('Tool report')).toBeNull()
+    )
+    fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    expect(tabNames()).toEqual(['Properties'])
+    await answer(unknown)
+    expect(
+      await within(screen.getByTestId('properties-tab')).findByText('Tool report')
+    ).toBeTruthy()
+    expect(tabNames()).toEqual(['Properties'])
   })
 })

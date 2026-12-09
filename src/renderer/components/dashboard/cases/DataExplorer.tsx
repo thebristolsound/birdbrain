@@ -329,6 +329,7 @@ export function DataExplorer() {
   const pooledReport = selectedRow && readsAsToolReport(selectedRow) ? selectedRow : null
   const {
     data: toolReportRead,
+    isFetching: toolReportReading,
     isError: toolReportFailed,
     error: toolReportError,
     refetch: refetchToolReport
@@ -596,10 +597,12 @@ export function DataExplorer() {
       })
     }
     // A failed re-read keeps the earlier reading as data; it shows as failed, not as read.
-    const toolReport =
+    const lastReport =
       pooledReport && toolReportRead && !toolReportFailed
         ? toolReportOutcome(toolReportRead)
         : undefined
+    // Nothing the earlier reading said shows while the file is read again.
+    const toolReport = toolReportReading ? undefined : lastReport
     tabs.push({
       id: 'properties',
       label: 'Properties',
@@ -617,8 +620,10 @@ export function DataExplorer() {
         />
       )
     })
-    if (pooledReport && toolReport?.place !== 'properties') {
-      const count = toolReport?.place === 'list' ? toolReport.report.records.length : null
+    // A file an earlier reading found to be no report gets no tab while it is read again.
+    if (pooledReport && lastReport?.place !== 'properties') {
+      const outcome = toolReportReading ? undefined : lastReport
+      const count = outcome?.place === 'list' ? outcome.report.records.length : null
       tabs.push({
         id: 'tool-report',
         label: 'Tool report',
@@ -633,7 +638,7 @@ export function DataExplorer() {
           <ToolReportTab
             key={pooledReport.id}
             caseId={caseId}
-            outcome={toolReport}
+            outcome={outcome}
             captures={captures}
             onOpenCapture={openCapture}
           />

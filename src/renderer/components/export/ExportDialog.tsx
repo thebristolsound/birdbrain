@@ -15,6 +15,10 @@ import {
   useModalFocus
 } from '@renderer/components/ui'
 import { ExportProgress } from '@renderer/components/export/ExportProgress'
+import {
+  DeletedCapturesNotice,
+  type DeletedCapturesState
+} from '@renderer/components/export/DeletedCapturesNotice'
 import { notifyExportWritten } from '@renderer/components/export/exportNotice'
 import { useCaseExport } from '@renderer/components/export/useCaseExport'
 import { exportPreflightQueryOptions, useExportMutations } from '@renderer/lib/api/export'
@@ -176,10 +180,23 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
     if (present) panelRef.current?.focus()
   }, [present])
 
-  // A failed preflight leaves `data` undefined, which reads the same as "no
-  // warning to show" — the same silent fallback the mount effect had, minus
-  // the alive flag, since an unmounted query cannot write to state.
-  const { data: preflight } = useQuery(exportPreflightQueryOptions(caseId, selectedCaptureIds))
+  // A failed preflight leaves `data` undefined, which the trusted-time notice
+  // reads as "no warning to show". The deleted-Captures notice does not: it
+  // reads the pending and failed states as states of their own (#608).
+  const {
+    data: preflight,
+    isPending: preflightPending,
+    isError: preflightFailed
+  } = useQuery(exportPreflightQueryOptions(caseId, selectedCaptureIds))
+  const deletedCaptures: DeletedCapturesState = preflightPending
+    ? { kind: 'reading' }
+    : preflightFailed || preflight.deletedCaptures.status === 'unreadable'
+      ? { kind: 'failed' }
+      : {
+          kind: 'read',
+          count: preflight.deletedCaptures.count,
+          sites: preflight.deletedCaptures.sites
+        }
   // For the demonstration-case notice (#405): a demo case must say so before
   // the operator exports it. A failed read shows no notice, same as preflight.
   const { data: caseData } = useQuery(caseQueryOptions(caseId))
@@ -596,6 +613,14 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                     )}
                   </>
                 )}
+
+                {/* The last notice above the footer, for every choice, so it is the last thing
+                    read before Export. */}
+                <DeletedCapturesNotice
+                  state={deletedCaptures}
+                  carriesManifest={archiveChosen || !workingCopy}
+                  selection={scopedCount !== undefined}
+                />
               </div>
 
               <div className="shrink-0 border-t border-border px-6 py-4">

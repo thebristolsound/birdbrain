@@ -22,27 +22,40 @@ This skill is for a session the maintainer started and handed one change to. A j
    (`docs/specs/2026-07-31-evidence-affecting-paths-assessment.md`). Before the change, commit a
    known-answer test that passes on the unchanged source. Done when that commit exists; from
    then on its expected values stay as committed.
-3. **Change and prove.** Run `pnpm check` between edits. Proof is something you observed in this
-   session. For behaviour the app shows, that is the running app (`run-birdbrain`); for a
+3. **Change and prove.** Run `pnpm check` between edits. When the change is complete, and it
+   edits more than docs or tests, commit it and run `/simplify` once on the branch's diff; in a
+   session without that skill, skip the pass and say in step 6 that it did not run. `git diff`
+   then shows the pass's edits alone. Keep those that fall on lines the change added or edited
+   (`git diff origin/main...HEAD`) outside blocking-tier files, and revert the rest. Run
+   `pnpm check` again and commit what you kept. Proof is something you observed in this
+   session, after that pass. For
+   behaviour the app shows, that is the running app (`run-birdbrain`); for a
    change to what a Capture writes, it is that skill's `capture-proof.mjs` against a build of
    `origin/main`. Done when every changed behaviour has an observation you can quote.
 4. **Open.** Run `pnpm preflight` at head, write the description (`post-pr-body`), push, open
    the pull request non-draft, and label it (`docs/agents/background-jobs.md`, "Label it").
-   Non-draft, because the review fleet reads no draft (ADR-0057). Done when the description's
+   Non-draft, because step 6 hands it to the maintainer to merge. Done when the description's
    Verification block names the pushed head.
-5. **Review.** Wait for CI, `review/fleet` and Codex with the harness's pull request watcher,
-   then sort every finding by the table below. Done when `review/fleet` and every required
-   check, `merge-gate` included, are green at head, and each finding has its row in the
-   description's Review findings section and, when it came on a thread, its reply there. The
+5. **Review.** Spawn one `birdbrain-reviewer` in the foreground on the pull request at its
+   head. When the change touches a blocking-tier file, also run one `sol-loop` round, so a
+   second model family reads it (ADR-0057, amended 2026-12-06); without that skill, say in
+   step 6 that the round did not run. Wait for CI with the harness's
+   pull request watcher, and for `review/fleet` only on a pull request that carries
+   `review:fleet` while the fleet is on. Then sort every finding by the table below; a fix push
+   gets one more reviewer round, a delta pass only when it changed no executable line. Done when the reviewer has a verdict
+   at head, every required check, `merge-gate` included, is green at head, and each finding
+   has its row in the description's Review findings section and, when it came on a thread, its
+   reply there. The
    `evidence-affecting` label gates nothing (ADR-0064), so no label holds `merge-gate` here.
 6. **Hand over.** Ask the maintainer with `AskUserQuestion`: the link, the head sha, what you
    proved, and what is still theirs. On a pull request that changes a release-credential file
    (below) that is also their approving review or their `approved` label at head (ADR-0041,
    ADR-0048), which `merge-gate` does not ask of their account; on every pull request it is
-   the merge. Say which review the pull request had, the review fleet's verdict at head, and
+   the merge. Say which review the pull request had, the reviewer's verdict at head, and
    name both conditions `merge-gate` did not apply. It drops two for a pull request opened
    under the maintainer's account, on the premise that the maintainer watched the session, and
-   nobody watched this one. No reviewer pre-pass ran. And no sign-off at head was required for
+   nobody watched this one. It asked for no `agent/pre-pass` status, so the reviewer's verdict
+   gates nothing. And no sign-off at head was required for
    a change to a file that reaches the release credentials, which is every file under
    `.github/workflows/` and `.github/scripts/release/` (ADR-0048): list each such file the
    pull request changes, or say that it changes none. Done when they have answered.
@@ -61,7 +74,7 @@ This skill is for a session the maintainer started and handed one change to. A j
 
 ## A new head is expensive
 
-Every push costs a full `pnpm preflight`, a review fleet round, and on a pull request that
+Every push costs a full `pnpm preflight`, a review round, and on a pull request that
 changes a release-credential file a new approval. Spend heads on purpose:
 
 - **A pushed branch only gains commits.** Answer a finding with a new commit, and leave

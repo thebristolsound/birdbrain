@@ -26,7 +26,7 @@ import { getInstallationId } from '@main/services/installationId'
 import { getServerToken } from '@main/services/serverToken'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import type { CaptureEvent } from '@shared/types'
-import type { ExtensionAttachEvent } from '@shared/ipc'
+import type { ExtensionAttachEvent, VpnWarningCheck } from '@shared/ipc'
 import {
   CaptureUploadSchema,
   CaptureCardSchema,
@@ -36,6 +36,8 @@ import {
   ExtensionTagApplySchema,
   SelectorCreateSchema,
   UrlLookupSchema,
+  VpnWarningAnswerRequestSchema,
+  VpnWarningCheckRequestSchema,
   formatCaptureUploadError,
   formatExtensionAttachError,
   formatSelectorCreateError,
@@ -55,6 +57,7 @@ import { plainTextToNoteDoc } from '@shared/noteDoc'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import { createSessionService, type SessionService } from '@main/services/session'
+import { createVpnWarningService, type VpnWarningService } from '@main/services/vpnWarning'
 
 import { CAPTURE_SERVER_PORT } from '@shared/constants'
 import { effectiveIgnorePatternsForCase } from '@main/services/exclusionPolicy'
@@ -68,6 +71,9 @@ export interface CaptureServerDeps {
   // Owns the session state machine. Defaults to a module-level instance so
   // existing callers keep working; main supplies the real one.
   sessionService?: SessionService
+  // The popup's VPN warning (#2060). Main passes the instance the IPC handlers use, so a Case
+  // answered in the popup or the app is not warned again in the other. Optional for tests.
+  vpnWarning?: VpnWarningService
 }
 
 const OPERATOR_NAME_REQUIRED_MSG =
@@ -144,6 +150,7 @@ function screenshotFileOf(field: unknown): Blob | undefined {
 
 function createApp(deps: CaptureServerDeps): Hono {
   const { selectorLifecycle, captureLifecycle, token } = deps
+  const vpnWarning = deps.vpnWarning ?? createVpnWarningService()
   const app = new Hono()
   const requiredToken = token ?? getServerToken()
 
@@ -204,7 +211,10 @@ function createApp(deps: CaptureServerDeps): Hono {
     const origin = c.req.header('Origin') ?? ''
     const fromExtension = origin.startsWith('chrome-extension://')
     if (fromExtension) {
-      sessionService.touchExtension()
+      // The extension reports its version here, so a copy Chrome has not reloaded is flagged when
+      // it connects, not at its first Capture (#631). One built before that reports none, which
+      // passes on as null and so never matches the app's version.
+      sessionService.touchExtension(c.req.query('extensionVersion') || null)
     }
     const query = c.req.query()
     const includeCasesParam = query.includeCases
@@ -298,6 +308,32 @@ function createApp(deps: CaptureServerDeps): Hono {
   app.post('/api/session/stop', (c) => {
     sessionService.stop()
     return c.json({ status: 'ok', sessionActive: false })
+  })
+
+  // The popup's Capture now asks here before it sends anything (#2060, ADR-0032 rule 2). The
+  // session is read at each check, so one started or stopped after the popup opened counts.
+  // Inside a Capture Session recording into the Case the popup sends as before, as the maintainer
+  // ruled on #2060; a session in another Case was not warned for this one.
+  app.post(
+    '/api/vpn-warning/check',
+    zValidator('json', VpnWarningCheckRequestSchema),
+    async (c) => {
+      const { caseId } = c.req.valid('json')
+      if (!caseRepo.getCase(caseId)) return c.json({ error: 'Case not found' }, 404)
+      const { sessionActive, activeCaseId } = sessionService.snapshot()
+      const inSession = sessionActive && activeCaseId === caseId
+      const check: VpnWarningCheck = inSession
+        ? { caseId, warn: false, canMute: false }
+        : await vpnWarning.check(caseId, 'site')
+      return c.json(check)
+    }
+  )
+
+  app.post('/api/vpn-warning/answer', zValidator('json', VpnWarningAnswerRequestSchema), (c) => {
+    const { caseId, choice, network } = c.req.valid('json')
+    if (!caseRepo.getCase(caseId)) return c.json({ error: 'Case not found' }, 404)
+    vpnWarning.answer(caseId, 'site', choice, network)
+    return c.json({ ok: true })
   })
 
   // Unified capture endpoint (multipart/form-data with MHTML file)

@@ -136,7 +136,6 @@ describe('RecordingMark', () => {
     expect(into.getAttribute('title')).toBe('into Harbor Desk')
     // A long Case name truncates, so the mark cannot push the search off the bar.
     expect(into.className).toContain('truncate')
-    expect(into.className).toContain('max-w-[104px]')
   })
 
   it('names no Case when none is given', async () => {

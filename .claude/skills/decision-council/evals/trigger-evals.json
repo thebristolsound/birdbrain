@@ -1,0 +1,83 @@
+[
+  {
+    "query": "get me a decision council on this before I decide: for the persona feature do we add a nullable persona_id column on captures or a separate join table? it's a migration either way and I don't want to redo it",
+    "should_trigger": true
+  },
+  {
+    "query": "decision brief please. we need a zip writer that can stream 20GB evidence packages. options are pulling in a streaming zip library or keeping our own writer and fixing its memory use. new dependency if we pull one in",
+    "should_trigger": true
+  },
+  {
+    "query": "I want a second opinion that isn't just you agreeing with yourself. should the manifest chain cover staged captures or only exhibits? this is blocking-tier so argue both sides properly before I pick",
+    "should_trigger": true
+  },
+  {
+    "query": "two of our docs disagree: one says file at most two defects per PR and the reviewer agent file reads like every finding is an issue candidate. have a few agents argue which rule should win and give me the brief",
+    "should_trigger": true
+  },
+  {
+    "query": "have a panel of agents fight this out: should the case list default to newest first or last opened? there's no precedent anywhere in the app and I keep going back and forth",
+    "should_trigger": true
+  },
+  {
+    "query": "/decision-council should passive capture store response bodies inline in sqlite or as files in the case archive",
+    "should_trigger": true
+  },
+  {
+    "query": "before I pick, I want each option argued by something that actually wants it to win, then tell me what's left of the disagreement. question: a settings library vs our own json settings file vs putting settings in sqlite",
+    "should_trigger": true
+  },
+  {
+    "query": "can you run the council thing on the timestamp question? ie do we call the TSA when the capture finishes or batch the calls at export. evidence path obviously",
+    "should_trigger": true
+  },
+  {
+    "query": "need to decide the schema for exhibit annotations and I don't trust a single recommendation on something we can't migrate back from. set up the opposing advocates and write me the brief",
+    "should_trigger": true
+  },
+  {
+    "query": "I want fuzzy matching in the case list filter. Do we pull in a library for it or write a small matcher ourselves? What's your recommendation?",
+    "should_trigger": true,
+    "note": "Nobody asks for a council here. The skill says a session that reaches a new-dependency decision unasked offers the council in one line, and it can only do that once it has loaded the skill."
+  },
+  {
+    "query": "can i get a second opinion on my open export PR before i put the merge label on it",
+    "should_trigger": false
+  },
+  {
+    "query": "pressure test the capture session consolidation plan in docs/plans before I send it round, I want the holes found",
+    "should_trigger": false
+  },
+  {
+    "query": "design the interface for the new capture-session package three different ways so I can compare the module shapes side by side",
+    "should_trigger": false
+  },
+  {
+    "query": "write the ADR for the decision we already made to encrypt the live store at rest, I'll give you the reasons",
+    "should_trigger": false
+  },
+  {
+    "query": "what should I call the new helper, exportSelection.ts or selectionExport.ts? just pick whatever matches the files around it",
+    "should_trigger": false
+  },
+  {
+    "query": "should this issue be ready-for-agent or ready-for-human? it has acceptance criteria but no verification path yet",
+    "should_trigger": false
+  },
+  {
+    "query": "the review fleet went red on my PR with a finding I think is wrong. what are my options for getting it merged",
+    "should_trigger": false
+  },
+  {
+    "query": "there's a page listing the city council members with links to each one's pdf register of interests. can the app capture that page and the linked pdfs in one go?",
+    "should_trigger": false
+  },
+  {
+    "query": "which is faster for hashing a 4GB file in node, crypto.createHash on a stream or reading chunks myself? just want the answer, not a project",
+    "should_trigger": false
+  },
+  {
+    "query": "teal or indigo for the sidebar accent, pick one and change it",
+    "should_trigger": false
+  }
+]

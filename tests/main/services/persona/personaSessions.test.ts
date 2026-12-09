@@ -18,6 +18,8 @@ import { tmpdir } from 'os'
 const ctl = vi.hoisted(() => ({
   stores: new Map<string, Map<string, Record<string, unknown>>>(),
   cleared: [] as string[],
+  // Every `session.fromPartition` call, with the options it was given.
+  opened: [] as Array<{ partition: string; options: unknown }>,
   rejectNames: new Set<string>(),
   encryptionAvailable: true,
   // When set, every `cookies.set` waits on it, holding an import mid-flight.
@@ -28,7 +30,8 @@ const ctl = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   session: {
-    fromPartition: (partition: string) => {
+    fromPartition: (partition: string, options?: unknown) => {
+      ctl.opened.push({ partition, options })
       const store = ctl.stores.get(partition) ?? new Map<string, Record<string, unknown>>()
       ctl.stores.set(partition, store)
       return {
@@ -64,12 +67,16 @@ import {
   clearOrphanedPartitions,
   clearPersona,
   cookieUrl,
+  describePersona,
+  openRenderSession,
   getPersonaStorageState,
   importCookies,
   partitionForPersona,
   PersonaNotFoundError,
-  removeOrphanedPartitions
+  removeOrphanedPartitions,
+  type ClearPersonaDeps
 } from '@main/services/persona/personaSessions'
+import { openPersonaProfile, personaProfileDir } from '@main/services/launchedBrowser/profiles'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 
 const FIXTURES = join(process.cwd(), 'tests/fixtures/cookies')
@@ -81,6 +88,7 @@ let userData: string
 beforeEach(async () => {
   ctl.stores.clear()
   ctl.cleared.length = 0
+  ctl.opened.length = 0
   ctl.rejectNames.clear()
   ctl.encryptionAvailable = true
   ctl.gate = null
@@ -94,6 +102,11 @@ afterEach(() => {
   closeDatabase()
   rmSync(userData, { recursive: true, force: true })
 })
+
+// A delete whose Persona's browser profiles are under user data.
+function underUserData(): ClearPersonaDeps {
+  return { sessionDataPath: userData }
+}
 
 async function cookiesOn(personaId: string) {
   const store = ctl.stores.get(partitionForPersona(personaId))
@@ -241,7 +254,7 @@ describe('importCookies', () => {
       PersonaNotFoundError
     )
     const p = createPersona({ label: 'deleted' })
-    await clearPersona(p.id)
+    await clearPersona(p.id, underUserData())
     await expect(importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)).rejects.toThrow(
       PersonaNotFoundError
     )
@@ -259,7 +272,7 @@ describe('importCookies', () => {
       ...deps,
       fromPartition: fromPartition as unknown as (partition: string) => Electron.Session
     })
-    expect(fromPartition).toHaveBeenCalledWith(partitionForPersona(p.id))
+    expect(fromPartition).toHaveBeenCalledWith(partitionForPersona(p.id), { cache: false })
     expect(set).toHaveBeenCalledTimes(3)
     expect(flushStore).toHaveBeenCalledTimes(1)
   })
@@ -292,7 +305,7 @@ describe('clearPersona', () => {
     await importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
     expect(await cookiesOn(p.id)).toHaveLength(3)
 
-    expect(await clearPersona(p.id)).toBe(true)
+    expect(await clearPersona(p.id, underUserData())).toBe(true)
 
     expect(ctl.cleared).toEqual([partitionForPersona(p.id)])
     expect(await cookiesOn(p.id)).toEqual([])
@@ -310,7 +323,7 @@ describe('clearPersona', () => {
       release = resolve
     })
     const importing = importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
-    const deleting = clearPersona(p.id)
+    const deleting = clearPersona(p.id, underUserData())
     await Promise.resolve()
     expect(ctl.cleared).toEqual([])
     release()
@@ -322,7 +335,7 @@ describe('clearPersona', () => {
 
   it('refuses an import queued behind a delete of the same persona', async () => {
     const p = createPersona({ label: 'queued' })
-    const deleting = clearPersona(p.id)
+    const deleting = clearPersona(p.id, underUserData())
     const importing = importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
     await expect(deleting).resolves.toBe(true)
     await expect(importing).rejects.toThrow(PersonaNotFoundError)
@@ -330,11 +343,199 @@ describe('clearPersona', () => {
   })
 
   it('returns false and clears nothing for an unknown or already deleted persona', async () => {
-    expect(await clearPersona('missing')).toBe(false)
+    expect(await clearPersona('missing', underUserData())).toBe(false)
     const p = createPersona({ label: 'twice' })
-    await clearPersona(p.id)
-    expect(await clearPersona(p.id)).toBe(false)
+    await clearPersona(p.id, underUserData())
+    expect(await clearPersona(p.id, underUserData())).toBe(false)
     expect(ctl.cleared).toHaveLength(1)
+  })
+})
+
+// The launched browser's profiles of the Persona (#1833, design "Browser profiles per Persona").
+describe('clearPersona and the launched browser profiles', () => {
+  const live = (id: string) => getPersona(id) !== undefined
+
+  it("removes the Persona's launched-browsers folder after the partition clear, before the soft delete", async () => {
+    const p = createPersona({ label: 'profiled' })
+    await importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
+    const { profileDir } = openPersonaProfile(userData, p.id, 'chrome')
+    const seen: Array<{ cleared: string[]; live: boolean; folder: boolean }> = []
+    const result = await clearPersona(p.id, {
+      ...underUserData(),
+      removeBrowserProfiles: (path, id) => {
+        seen.push({ cleared: [...ctl.cleared], live: live(id), folder: existsSync(profileDir) })
+        rmSync(join(path, 'launched-browsers', `persona-${id}`), { recursive: true })
+      }
+    })
+    expect(result).toBe(true)
+    expect(seen).toEqual([{ cleared: [partitionForPersona(p.id)], live: true, folder: true }])
+    expect(existsSync(join(userData, 'launched-browsers', `persona-${p.id}`))).toBe(false)
+    expect(live(p.id)).toBe(false)
+  })
+
+  it('removes the folder with the real removal, every family in it', async () => {
+    const p = createPersona({ label: 'two browsers' })
+    openPersonaProfile(userData, p.id, 'chrome')
+    openPersonaProfile(userData, p.id, 'brave')
+    expect(await clearPersona(p.id, underUserData())).toBe(true)
+    expect(existsSync(personaProfileDir(userData, p.id, 'chrome'))).toBe(false)
+    expect(existsSync(join(userData, 'launched-browsers', `persona-${p.id}`))).toBe(false)
+  })
+
+  it('keeps the row live when the folder cannot be removed', async () => {
+    const p = createPersona({ label: 'stuck' })
+    const { profileDir } = openPersonaProfile(userData, p.id, 'chrome')
+    const busy = new Error('EBUSY: resource busy or locked')
+    const deleting = clearPersona(p.id, {
+      ...underUserData(),
+      removeBrowserProfiles: () => {
+        throw busy
+      }
+    })
+    await expect(deleting).rejects.toBe(busy)
+    expect(ctl.cleared).toEqual([partitionForPersona(p.id)])
+    expect(existsSync(profileDir)).toBe(true)
+    expect(listPersonas().map(({ id }) => id)).toEqual([p.id])
+  })
+})
+
+describe('describePersona', () => {
+  it("counts the JSON fixture's cookies and reports their earliest expirationDate", async () => {
+    const p = createPersona({ label: 'described' })
+    await importCookies(p.id, join(FIXTURES, 'cookie-editor.json'), deps)
+    expect(await describePersona(p.id)).toEqual({ count: 3, earliestExpiry: 4102444800 })
+  })
+
+  it('picks the earliest of several dates and leaves a cookie with none out of it', async () => {
+    const p = createPersona({ label: 'mixed' })
+    ctl.stores.set(
+      partitionForPersona(p.id),
+      new Map<string, Record<string, unknown>>([
+        ['a', { name: 'a', expirationDate: 1900000000 }],
+        ['b', { name: 'b' }],
+        ['c', { name: 'c', expirationDate: 1800000000.5 }],
+        ['d', { name: 'd', expirationDate: 2000000000 }]
+      ])
+    )
+    expect(await describePersona(p.id)).toEqual({ count: 4, earliestExpiry: 1800000000.5 })
+  })
+
+  it('reports zero and no expiry for a persona that has never imported', async () => {
+    const p = createPersona({ label: 'empty' })
+    expect(await describePersona(p.id)).toEqual({ count: 0, earliestExpiry: null })
+  })
+
+  it('counts cookies that carry no expirationDate and reports no expiry for them', async () => {
+    const p = createPersona({ label: 'session-only' })
+    ctl.stores.set(
+      partitionForPersona(p.id),
+      new Map<string, Record<string, unknown>>([
+        ['a', { name: 'a' }],
+        ['b', { name: 'b' }]
+      ])
+    )
+    expect(await describePersona(p.id)).toEqual({ count: 2, earliestExpiry: null })
+  })
+
+  // The channel returns this object as it is (ipcHandlers.test.ts), so what
+  // it holds is all that crosses to the renderer.
+  it('returns two numbers and neither a cookie name nor a value', async () => {
+    const p = createPersona({ label: 'sealed' })
+    await importCookies(p.id, join(FIXTURES, 'cookie-editor.json'), deps)
+    const stored = await cookiesOn(p.id)
+    expect(stored.map((c) => c.value)).toContain('SENTINEL-JSON-7c1d')
+
+    const result = await describePersona(p.id)
+    expect(Object.keys(result).sort()).toEqual(['count', 'earliestExpiry'])
+    expect(typeof result.count).toBe('number')
+    expect(typeof result.earliestExpiry).toBe('number')
+    const serialized = JSON.stringify(result)
+    for (const { name, value } of stored) {
+      expect(serialized).not.toContain(String(name))
+      expect(serialized).not.toContain(String(value))
+    }
+  })
+
+  it('refuses an unknown or deleted persona without opening its partition', async () => {
+    await expect(describePersona('missing')).rejects.toThrow(PersonaNotFoundError)
+    const p = createPersona({ label: 'deleted' })
+    await clearPersona(p.id, underUserData())
+    ctl.opened.length = 0
+    await expect(describePersona(p.id)).rejects.toThrow(PersonaNotFoundError)
+    expect(ctl.opened).toEqual([])
+  })
+
+  it('waits for an in-flight import, so it never counts a half-loaded store', async () => {
+    const p = createPersona({ label: 'racing' })
+    let release!: () => void
+    ctl.gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const importing = importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
+    let described: unknown = null
+    const describing = describePersona(p.id).then((result) => {
+      described = result
+      return result
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(described).toBeNull()
+    release()
+    await importing
+    expect((await describing).count).toBe(3)
+  })
+})
+
+// Electron fixes a session's options at the first open of a partition in a
+// run, so each opener is run alone here: whichever comes first in the app
+// must be one that turns the HTTP cache off.
+describe('opening a persona partition', () => {
+  const orphan = '0f8e2c1a-1b2c-4d5e-9f00-aabbccddeeff'
+  const openers: Array<[string, () => Promise<string>]> = [
+    [
+      'the import',
+      async () => {
+        const p = createPersona({ label: 'import' })
+        await importCookies(p.id, join(FIXTURES, 'netscape.txt'), deps)
+        return p.id
+      }
+    ],
+    [
+      'the delete',
+      async () => {
+        const p = createPersona({ label: 'delete' })
+        await clearPersona(p.id, underUserData())
+        return p.id
+      }
+    ],
+    [
+      'the orphan clear',
+      async () => {
+        mkdirSync(join(userData, 'Partitions', `persona-${orphan}`), { recursive: true })
+        await clearOrphanedPartitions(userData, { sessionDataPath: userData })
+        return orphan
+      }
+    ],
+    [
+      'the cookie count',
+      async () => {
+        const p = createPersona({ label: 'count' })
+        await describePersona(p.id)
+        return p.id
+      }
+    ],
+    [
+      'the render',
+      async () => {
+        const p = createPersona({ label: 'render' })
+        openRenderSession(p.id)
+        return p.id
+      }
+    ]
+  ]
+
+  it.each(openers)('%s opens it with the HTTP cache off', async (_name, open) => {
+    const id = await open()
+    expect(ctl.opened).toEqual([{ partition: partitionForPersona(id), options: { cache: false } }])
   })
 })
 
@@ -356,7 +557,7 @@ function seedPartitionFolders() {
 describe('removeOrphanedPartitions', () => {
   it('removes only the folder of a persona with no row, live or deleted', async () => {
     const { live, deleted, orphan, root } = seedPartitionFolders()
-    await clearPersona(deleted)
+    await clearPersona(deleted, underUserData())
     removeOrphanedPartitions(userData, { sessionDataPath: userData })
     expect(readdirSync(root).sort()).toEqual(
       ['other-partition', `persona-${deleted}`, `persona-${live}`].sort()

@@ -8,9 +8,8 @@ name: Health
 #
 # Added 2026-09-23 after the dispatch fire failed 39 times in a row on an
 # invalid CLAUDE_CODE_OAUTH_TOKEN and the doc curator every Monday since
-# 2026-08-24, with nothing raising either. Runs at 06:20 UTC, ahead of the
-# Monday curator (06:00 has a 20-minute skew) and between dispatch fires, and
-# again at 18:20 UTC since the stall checks were added on 2026-10-09.
+# 2026-08-24, with nothing raising either. Runs at 06:20 UTC, between dispatch
+# fires, and again at 18:20 UTC since the stall checks were added on 2026-10-09.
 
 on:
   schedule:
@@ -43,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -54,9 +53,11 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
+          BIRDBRAIN_AGENT_GH_TOKEN_SLOT: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT }}
+          BIRDBRAIN_AGENT_GH_TOKEN_B_SET: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN_B != '' }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           CLAUDE_CODE_OAUTH_TOKEN_EXPIRES: ${{ vars.CLAUDE_CODE_OAUTH_TOKEN_EXPIRES }}
         run: bash .github/scripts/health/check.sh

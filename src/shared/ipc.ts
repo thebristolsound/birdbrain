@@ -24,10 +24,11 @@ import type {
   StagingCommitResult,
   StagingDiscardResult,
   StagingFile,
+  StagingToolReportResult,
   DiagnosticsSnapshot,
   UnreconciledDeletionReport,
   ExportOptions,
-  ExportPreflight,
+  ExportDialogPreflight,
   ExtractedDataCategory,
   ExtractedDataItem,
   ExtractedDataSearchResult,
@@ -180,6 +181,7 @@ export const IPC_CHANNELS = {
   PERSONAS_DELETE: 'persona:delete',
   PERSONAS_IMPORT: 'persona:import',
   PERSONAS_STORAGE_STATE: 'persona:storageState',
+  PERSONAS_DESCRIBE: 'persona:describe',
 
   // Session (renderer-side session control; the extension drives HTTP)
   SESSION_SNAPSHOT: 'session:snapshot',
@@ -338,6 +340,8 @@ export const IPC_CHANNELS = {
   STAGING_UPLOAD: 'staging:upload',
   STAGING_COMMIT: 'staging:commit',
   STAGING_DISCARD: 'staging:discard',
+  // Read-only: re-hashes a pooled file and reads it as a tool report (#2419).
+  STAGING_READ_TOOL_REPORT: 'staging:readToolReport',
 
   // App
   APP_GET_VERSION: 'app:getVersion',
@@ -382,6 +386,7 @@ export const IPC_CHANNELS = {
   GUEST_FRAME_REPLACED: 'event:guestFrameReplaced',
   GUEST_MOUSE_DOWN: 'event:guestMouseDown',
   GUEST_MOUSE_UP: 'event:guestMouseUp',
+  WEBVIEW_REQUESTS_BLOCKED: 'event:webviewRequestsBlocked',
   INVESTIGATION_PROGRESS: 'event:investigationProgress',
   WAYBACK_LINK_PROGRESS: 'event:waybackLinkProgress',
   LAUNCHED_BROWSER_STATUS_CHANGED: 'event:launchedBrowserStatus',
@@ -410,6 +415,16 @@ export const IPC_CHANNELS = {
   DB_RESTORE: 'db:restore',
   DB_SNAPSHOTS: 'db:snapshots',
   DB_RESTORE_SNAPSHOT: 'db:restoreSnapshot',
+  DB_QUIT: 'db:quit',
+  // The startup recovery window (#1739). Live only while that window is open:
+  // once the app has started, every one of them refuses.
+  DB_RECOVERY_STATE: 'dbRecovery:state',
+  DB_RECOVERY_KEEP_UNREADABLE: 'dbRecovery:keepUnreadable',
+  DB_RECOVERY_RESTORE: 'dbRecovery:restore',
+  DB_RECOVERY_START_AS_IS: 'dbRecovery:startAsIs',
+  DB_RECOVERY_OPEN_COPIES_FOLDER: 'dbRecovery:openCopiesFolder',
+  DB_RECOVERY_OPEN_DATA_FOLDER: 'dbRecovery:openDataFolder',
+  DB_RECOVERY_QUIT: 'dbRecovery:quit',
   DB_EXPORT_TABLE: 'db:exportTable'
 } as const
 
@@ -469,9 +484,14 @@ export interface LaunchedBrowserPopOutEvent {
   poppedOut: boolean
 }
 
-// Extension reachability, pushed when the companion extension connects or drops.
+// Extension reachability, pushed when the companion extension connects or drops, and when a
+// connected extension reports another version.
 export interface ExtensionConnectionEvent {
   connected: boolean
+  /** The version the extension reported on its status check, or null when it reported none. */
+  version: string | null
+  /** This app's version, which the extension it bundles is stamped with at build. */
+  appVersion: string
 }
 
 // Whether this computer's route to the internet runs through a tunnel adapter
@@ -539,6 +559,13 @@ export interface GuestMouseUpEvent {
   button: GuestMouseButton | null
   clickCount: number
   modifiers: GuestKeyModifier[]
+}
+
+// How many of a guest's requests its partition's allow-list has refused since the guest was
+// created (#898). A count and nothing else: no address, host or path of a refused request.
+export interface WebviewRequestsBlockedEvent {
+  guestWebContentsId: number
+  count: number
 }
 
 export type SelectorRematchedStatus = 'done' | 'error'
@@ -609,6 +636,15 @@ export interface UpdatePersonaParams {
   id: string
   label?: string
   notes?: string
+}
+
+// What `persona:describe` returns about a Persona's cookie store: numbers
+// only, so no cookie's name or value crosses the channel.
+export interface PersonaCookieSummary {
+  count: number
+  // Seconds since the epoch, the unit of Electron's `expirationDate`; null
+  // when no cookie carries one.
+  earliestExpiry: number | null
 }
 
 export interface CaptureTagParams {
@@ -841,9 +877,11 @@ export interface DbExportTableParams {
 }
 
 /**
- * A pre-migration database snapshot on disk (#413). `fromVersion` is the
- * schema the snapshot holds; `toVersion` is the schema the app was about to
- * migrate it to, so a tester can tell which upgrade a snapshot belongs to.
+ * A copy of the database on disk: taken before a schema update (#413), or of
+ * the database a restore replaced (#1740). `fromVersion` is the schema the copy
+ * holds; `toVersion` is the schema the app was about to migrate it to, so a
+ * tester can tell which upgrade a snapshot belongs to, and null for a
+ * before-restore copy.
  *
  * No `path`: `fileName` is the only handle the renderer needs (and the only
  * one `db:restoreSnapshot` accepts), and the absolute path would disclose the
@@ -852,8 +890,9 @@ export interface DbExportTableParams {
  */
 export interface DbSnapshot {
   fileName: string
+  kind: 'pre-migration' | 'before-restore'
   fromVersion: number
-  toVersion: number
+  toVersion: number | null
   createdAt: string
   sizeBytes: number
 }
@@ -861,6 +900,76 @@ export interface DbSnapshot {
 export interface DbRestoreSnapshotParams {
   fileName: string
 }
+
+// `savedCopy` names the before-restore copy the restore saved, which Undo
+// restore passes back to `db:restoreSnapshot`. Null when no database was open
+// to copy.
+export interface DbRestoreResult {
+  restored: true
+  savedCopy: string | null
+}
+
+/**
+ * What the startup recovery window (#1739) shows when the database file is
+ * present and cannot be read. Unlike `DbSnapshot` it carries a path: the
+ * window names the file the operator has to keep. `databasePath` is for
+ * display, with the home folder shortened to `~`.
+ */
+export interface DbRecoveryState {
+  databasePath: string
+  snapshots: DbSnapshot[]
+  copiesFolderExists: boolean
+  // Set when a restore ended a recovery on an earlier launch, which is then why the
+  // window opened. `keptCopyPath` is the copy that restore kept, shortened for display,
+  // or null when the marker does not name one; `keptCopyFound` is whether it is there
+  // and can be opened. `database` is what the startup check makes of the file now.
+  earlierFailure?: {
+    keptCopyPath: string | null
+    keptCopyFound: boolean
+    database: 'reads' | 'unreadable' | 'missing'
+  }
+}
+
+export type DbRecoveryCopyFailure = 'disk-full' | 'no-permission' | 'unknown'
+
+// `snapshot_refused`: the chosen copy cannot be read, and nothing was copied
+// or replaced. `copy_failed`: the unreadable file could not be copied to the
+// snapshot folder, and nothing was replaced.
+export type DbRecoveryKeepResult =
+  | { status: 'kept' }
+  | { status: 'snapshot_refused' }
+  | { status: 'copy_failed'; cause: DbRecoveryCopyFailure }
+  // The file passes the startup check now: nothing was replaced, and the app
+  // starts on it. The call that answers this before staging copies nothing. A
+  // copy an earlier call made stays, as does the one a restore made before it
+  // staged the snapshot and found this.
+  | { status: 'readable' }
+  // A restore of this launch got as far as replacing files and failed there, or
+  // left a file that failed the startup check. The file may be changed, and may
+  // pass the check: a failed restore can remove the write-ahead log that made it
+  // unreadable. Every call after that restore answers this and touches no file.
+  // The marker that restore wrote beside the database makes the next launch open
+  // the recovery window whatever the file is; a marker that could not be written
+  // is logged. `keptCopyPath` is the copy that restore kept of the file as it
+  // was, shortened for display as `databasePath` is.
+  | { status: 'ended'; keptCopyPath: string }
+
+// `restore_failed`: the unreadable file was copied first and that copy is kept.
+// The restore stopped before it removed or replaced a file, so it can be tried again.
+export type DbRecoveryRestoreResult =
+  | { status: 'restored' }
+  | { status: 'restore_failed' }
+  | Exclude<DbRecoveryKeepResult, { status: 'kept' }>
+
+// The answer to starting on the file as it is, which the window offers only after a
+// restore ended a recovery on an earlier launch (`not_offered` otherwise). `started`:
+// nothing was replaced and the app starts on the file. `unreadable`: the file fails
+// the startup check now, and nothing was changed.
+export type DbRecoveryStartResult =
+  | { status: 'started' }
+  | { status: 'not_offered' }
+  | { status: 'unreadable' }
+  | Extract<DbRecoveryKeepResult, { status: 'ended' }>
 
 export interface OrphanReport {
   dbOrphans: Array<{
@@ -1030,6 +1139,8 @@ export interface BackgroundJobView {
   warning?: string
   supersedesCaptureId?: string
   linkedFrom?: LinkedFrom
+  // The Persona the job was queued with. Absent for a job with none.
+  personaId?: string
 }
 
 export type RecaptureListJobsQuery = { caseId: string } | { batchId: string }
@@ -1066,7 +1177,12 @@ export interface RecaptureEnqueuePayload {
   supersedesCaptureId?: string
   // Set by Capture link only. The queue then takes exactly one URL, equal to `linkHref`.
   linkedFrom?: LinkedFrom
+  // The Persona every job of the call renders under. Refused together with `linkedFrom`.
+  personaId?: string
 }
+
+// `recapture:enqueueCaptures` alone reads `personaId`, which covers every Capture of the call.
+export type RecaptureCapturesPayload = CaptureBatchPayload & { personaId?: string }
 
 // Result of the capture-pipeline and HTTP self-tests. `error` carries the
 // failure reason when `success` is false.
@@ -1169,7 +1285,10 @@ export interface IpcInvokeContract {
 
   'recapture:enqueue': { args: [payload: RecaptureEnqueuePayload]; result: EnqueueResult }
   'recapture:queueStatus': { args: []; result: RecaptureQueueStatus }
-  'recapture:enqueueCaptures': { args: [payload: CaptureBatchPayload]; result: EnqueueResult }
+  'recapture:enqueueCaptures': {
+    args: [payload: RecaptureCapturesPayload]
+    result: EnqueueResult
+  }
   'recapture:listJobs': { args: [query: RecaptureListJobsQuery]; result: BackgroundJobView[] }
   'recapture:resume': {
     args: [payload: { batchId: string }]
@@ -1225,6 +1344,7 @@ export interface IpcInvokeContract {
   // null when the operator cancelled the file dialog.
   'persona:import': { args: [personaId: string]; result: PersonaImportResult | null }
   'persona:storageState': { args: []; result: PersonaStorageState }
+  'persona:describe': { args: [personaId: string]; result: PersonaCookieSummary }
 
   'selectors:list': { args: [caseId: string]; result: Selector[] }
   'selectors:get': { args: [id: string]; result: Selector | undefined }
@@ -1277,7 +1397,9 @@ export interface IpcInvokeContract {
   'launchedBrowser:chosenRefusal': { args: []; result: string | null }
   'launchedBrowser:status': { args: []; result: LaunchedBrowserStatus }
   // `options.connection` is the pipe or port mode (ADR-0034, amended 2026-12-01). A launch that
-  // joins a running Capture Session must ask for that session's connection.
+  // joins a running Capture Session must ask for that session's connection. With
+  // `options.personaId` the browser runs on that Persona's browser profile; without, on a
+  // throwaway one.
   'launchedBrowser:launch': {
     args: [executablePath: string, options: LaunchedBrowserLaunchOptions]
     result: LaunchedBrowserStatus
@@ -1308,7 +1430,10 @@ export interface IpcInvokeContract {
   'settings:getIdentity': { args: []; result: OperatorIdentity }
   'settings:chooseStoragePath': { args: []; result: string | null }
 
-  'export:preflight': { args: [caseId: string, captureIds?: string[]]; result: ExportPreflight }
+  'export:preflight': {
+    args: [caseId: string, captureIds?: string[]]
+    result: ExportDialogPreflight
+  }
   'export:generate': { args: [caseId: string, options: ExportOptions]; result: ExportResult }
 
   'wayback:lookup': { args: [captureId: string]; result: WaybackLookupResult }
@@ -1363,12 +1488,20 @@ export interface IpcInvokeContract {
     result: { dbRecordsRemoved: number; filesRemoved: number }
   }
   'db:backup': { args: []; result: { path: string } | null }
-  'db:restore': { args: []; result: { restored: boolean } }
+  'db:restore': { args: []; result: DbRestoreResult | { restored: false } }
   'db:snapshots': { args: []; result: DbSnapshot[] }
   'db:restoreSnapshot': {
     args: [params: DbRestoreSnapshotParams]
-    result: { restored: boolean }
+    result: DbRestoreResult
   }
+  'db:quit': { args: []; result: void }
+  'dbRecovery:state': { args: []; result: DbRecoveryState }
+  'dbRecovery:keepUnreadable': { args: [fileName: string]; result: DbRecoveryKeepResult }
+  'dbRecovery:restore': { args: [fileName: string]; result: DbRecoveryRestoreResult }
+  'dbRecovery:startAsIs': { args: []; result: DbRecoveryStartResult }
+  'dbRecovery:openCopiesFolder': { args: []; result: void }
+  'dbRecovery:openDataFolder': { args: []; result: void }
+  'dbRecovery:quit': { args: []; result: void }
   'db:exportTable': { args: [params: DbExportTableParams]; result: { path: string } | null }
 
   'shell:showItemInFolder': { args: [path: string]; result: void }
@@ -1443,6 +1576,10 @@ export interface IpcInvokeContract {
     args: [caseId: string, stagingIds: string[]]
     result: StagingDiscardResult
   }
+  'staging:readToolReport': {
+    args: [caseId: string, stagingId: string]
+    result: StagingToolReportResult
+  }
 
   'app:getVersion': { args: []; result: string }
   'diagnostics:get': { args: []; result: DiagnosticsSnapshot }
@@ -1484,6 +1621,7 @@ export type ContractedChannel = keyof IpcInvokeContract
 // their own sharingErrorCode.
 export const IPC_REFUSALS = {
   'persona:import': ['PERSONA_COOKIE_FILE_UNSUPPORTED'],
+  'persona:delete': ['PERSONA_BROWSER_OPEN'],
   'launchedBrowser:launch': [
     'BROWSER_NOT_FOUND',
     'BROWSER_UNRECOGNIZED',
@@ -1493,6 +1631,8 @@ export const IPC_REFUSALS = {
     'BROWSER_LAUNCH_CANCELLED',
     'BROWSER_PORT_NOT_OURS',
     'BROWSER_CONNECTION_MISMATCH',
+    'PERSONA_NOT_FOUND',
+    'PERSONA_PROFILE_IN_USE',
     'EGRESS_PROXY_UNREACHABLE',
     'EGRESS_PROXY_INVALID',
     'EGRESS_WEBRTC_CANDIDATE',
@@ -1552,6 +1692,7 @@ export interface IpcEventContract {
   'event:guestFrameReplaced': GuestFrameReplacedEvent
   'event:guestMouseDown': GuestMouseDownEvent
   'event:guestMouseUp': GuestMouseUpEvent
+  'event:webviewRequestsBlocked': WebviewRequestsBlockedEvent
   'event:logEntry': LogEntry
   // Shared Cases (#1810): any invite, pending join or roster change in a
   // Case, and each step of a join in flight.

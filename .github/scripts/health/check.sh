@@ -13,6 +13,8 @@
 # Env in: GH_TOKEN (github.token, reads run history), GITHUB_REPOSITORY,
 #         BIRDBRAIN_AGENT_GH_TOKEN, BIRDBRAIN_AGENT_GH_LOGIN,
 #         BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES (as identity.sh),
+#         BIRDBRAIN_AGENT_GH_TOKEN_SLOT (a, b or empty: which secret the token came from),
+#         BIRDBRAIN_AGENT_GH_TOKEN_B_SET (true when slot B holds a token),
 #         CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN_EXPIRES (as claude-token.sh).
 # Output: findings=true|false.
 set -euo pipefail
@@ -20,9 +22,9 @@ set -euo pipefail
 WARN_DAYS=14
 # Two consecutive scheduled failures is an alert: one can be a runner flake,
 # two of the same job is a condition. For the 4-hourly dispatch that is eight
-# hours; for the weekly jobs, two weeks.
+# hours; for the weekly jobs, two weeks; for the half-hourly roadmap status, an hour.
 STREAK=2
-WORKFLOWS=(dispatch.yml doc-curator.yml stale-agent-issues.yml repo-health.yml)
+WORKFLOWS=(dispatch.yml stale-agent-issues.yml repo-health.yml roadmap-status.yml)
 
 R="${GITHUB_REPOSITORY:-thebristolsound/birdbrain}"
 out="${GITHUB_OUTPUT:-/dev/stdout}"
@@ -36,6 +38,18 @@ days_until() { echo $(( ( $(date -u -d "$1" +%s) - $(date -u -d "$today" +%s) ) 
 
 # 1. The machine account's GitHub token: same three checks as identity.sh, but a
 #    failure is a finding rather than an exit, so the other checks still run.
+#    The workflows test the slot with `== 'b'`, which GitHub evaluates without
+#    regard to case, so they read slot B for b or B and slot A for any other
+#    value, and for b or B when slot B is empty. Either mistake would quietly
+#    keep the old token in use.
+case "${BIRDBRAIN_AGENT_GH_TOKEN_SLOT:-}" in
+  '' | a | A) ;;
+  b | B)
+    [[ "${BIRDBRAIN_AGENT_GH_TOKEN_B_SET:-}" == true ]] \
+      || finding "BIRDBRAIN_AGENT_GH_TOKEN_SLOT is $BIRDBRAIN_AGENT_GH_TOKEN_SLOT but slot B is empty (workflows are reading slot A)"
+    ;;
+  *) finding "BIRDBRAIN_AGENT_GH_TOKEN_SLOT is '$BIRDBRAIN_AGENT_GH_TOKEN_SLOT'; set it to a or b (workflows are reading slot A)" ;;
+esac
 if [ -z "${BIRDBRAIN_AGENT_GH_TOKEN:-}" ]; then
   finding 'BIRDBRAIN_AGENT_GH_TOKEN secret is not set'
 else
@@ -64,7 +78,7 @@ fi
 # 3. Failure streaks. Only scheduled runs count: a supervised workflow_dispatch
 #    fire is someone already looking. Idle dispatch fires exit green at the
 #    pre-gate, so a streak here is a fire that had work and could not do it.
-#    A workflow the owner disabled (the paused doc curator) is skipped: its
+#    A workflow the owner disabled is skipped: its
 #    old streak is a known, chosen state, not a regression.
 for wf in "${WORKFLOWS[@]}"; do
   state="$(gh api "repos/$R/actions/workflows/$wf" --jq .state 2>/dev/null || echo unknown)"

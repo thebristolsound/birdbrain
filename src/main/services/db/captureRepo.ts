@@ -74,16 +74,26 @@ function withCitation(
   }
 }
 
-// One query for a batch snapshot (#394). Unordered and deduplicated by the
-// database: callers map rows back to their own id list. Ids with no row are
-// simply absent, and no case filter is applied — the caller decides whether a
-// foreign-case row is a fault.
+// One bound variable per id, so an unbounded IN list throws past SQLite's
+// variable limit (32766 in the better-sqlite3 build); the deletion
+// reconciliation scan passes one id per distinct deletion in a case's manifest (#692).
+const CAPTURE_ID_CHUNK = 500
+
+// A batch snapshot (#394). Unordered and deduplicated: callers map rows back
+// to their own id list. Ids with no row are simply absent, and no case filter
+// is applied — the caller decides whether a foreign-case row is a fault.
 export function getCapturesByIds(ids: string[]): Capture[] {
-  if (ids.length === 0) return []
-  const placeholders = ids.map(() => '?').join(', ')
-  const rows = getDb()
-    .prepare(`SELECT * FROM captures WHERE id IN (${placeholders})`)
-    .all(...ids) as Array<Record<string, unknown>>
+  // Deduplicated here because a repeated id in two chunks would return its row twice.
+  const unique = [...new Set(ids)]
+  const rows: Array<Record<string, unknown>> = []
+  for (let start = 0; start < unique.length; start += CAPTURE_ID_CHUNK) {
+    const chunk = unique.slice(start, start + CAPTURE_ID_CHUNK)
+    const placeholders = chunk.map(() => '?').join(', ')
+    const chunkRows = getDb()
+      .prepare(`SELECT * FROM captures WHERE id IN (${placeholders})`)
+      .all(...chunk) as Array<Record<string, unknown>>
+    rows.push(...chunkRows)
+  }
   return rows.map(rowToCapture)
 }
 

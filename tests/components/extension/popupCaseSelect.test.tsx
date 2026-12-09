@@ -14,10 +14,17 @@ vi.mock('@extension/utils/api', () => ({
   getStatus: vi.fn(),
   getCases: vi.fn(),
   activateCase: vi.fn(),
-  stopSession: vi.fn()
+  stopSession: vi.fn(),
+  checkVpnWarning: vi.fn()
 }))
 
-import { getStatus, getCases, activateCase, stopSession } from '@extension/utils/api'
+import {
+  getStatus,
+  getCases,
+  activateCase,
+  stopSession,
+  checkVpnWarning
+} from '@extension/utils/api'
 import { Popup } from '@extension/popup/PopupApp'
 
 const CASES: CaptureServerCase[] = [
@@ -99,6 +106,8 @@ beforeEach(() => {
     case: { id, name: CASES.find((entry) => entry.id === id)!.name }
   }))
   vi.mocked(stopSession).mockResolvedValue({ status: 'ok', sessionActive: false })
+  // Capture now asks the app first (#2060); popupVpnWarning.test.tsx covers a warning that is due.
+  vi.mocked(checkVpnWarning).mockResolvedValue({ caseId: 'case-a', warn: false, canMute: false })
 })
 
 afterEach(() => {

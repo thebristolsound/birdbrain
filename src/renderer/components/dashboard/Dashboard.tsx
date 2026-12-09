@@ -21,6 +21,7 @@ export function Dashboard() {
   const { data: captureCounts = {} } = useQuery(captureCountsQueryOptions)
   const { update, remove } = useCasesMutations()
   const connectedToExtension = useAppStore((s) => s.connectedToExtension)
+  const extensionVersions = useAppStore((s) => s.extensionVersions)
   const {
     report: importReport,
     error: importError,
@@ -90,7 +91,7 @@ export function Dashboard() {
 
       <div className="px-8 pb-16">
         <div className="max-w-5xl mx-auto">
-          <ExtensionBanner connected={connectedToExtension} />
+          <ExtensionBanner connected={connectedToExtension} versions={extensionVersions} />
         </div>
       </div>
 

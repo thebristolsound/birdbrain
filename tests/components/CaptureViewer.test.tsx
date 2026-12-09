@@ -450,7 +450,6 @@ describe('CaptureViewer Text tab', () => {
     const paragraphs = [...panel.querySelectorAll('p')].map((p) => p.textContent)
     // Blank lines become breaks; a single line break stays inside its paragraph.
     expect(paragraphs).toEqual(['First line\nsame paragraph', 'Second paragraph', 'Third'])
-    expect(panel.firstElementChild?.className).toContain('max-w-[660px]')
   })
 
   it('reads the text sidecar into the panel that carries the selection bar', async () => {

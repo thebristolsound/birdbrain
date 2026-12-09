@@ -11,6 +11,8 @@ interface PropertiesTabProps {
   rows: InventoryRow[]
   // The Capture row for a Capture Exhibit, for the Collector fields.
   capture?: Capture
+  // Why a pooled file no adapter recognized was not read as a tool report (#2443).
+  toolReport?: string
   // The inline route for the menu's Copy SHA-256 and Copy relative path
   // (#1151): a copy button beside each. The SHA-256 goes through
   // onCopyDigest, so an empty or malformed digest is not announced as copied.
@@ -31,7 +33,12 @@ interface Prop {
 // ingest, never a fresh stat), the real relative path, and Collector from the
 // four version fields. No Remote address — the app records none. A Derived
 // File adds its parent and derivation.
-export function propertiesFor(row: InventoryRow, rows: InventoryRow[], capture?: Capture): Prop[] {
+export function propertiesFor(
+  row: InventoryRow,
+  rows: InventoryRow[],
+  capture?: Capture,
+  toolReport?: string
+): Prop[] {
   const props: Prop[] = []
   if (row.entity === 'exhibit') {
     props.push({ label: 'Kind', value: kindSingular(row.kind) })
@@ -64,6 +71,7 @@ export function propertiesFor(row: InventoryRow, rows: InventoryRow[], capture?:
     props.push({ label: 'Created', value: row.createdAt })
   } else {
     props.push({ label: 'Kind', value: `${kindSingular(row.kind)} (not anchored)` })
+    if (toolReport) props.push({ label: 'Tool report', value: toolReport })
     props.push({ label: 'Origin', value: row.origin })
     if (row.sourceUrl) props.push({ label: 'Stated source', value: row.sourceUrl })
     props.push({ label: 'Arrived', value: row.arrivedAt })
@@ -96,13 +104,20 @@ export function propertiesFor(row: InventoryRow, rows: InventoryRow[], capture?:
   return props
 }
 
-export function PropertiesTab({ row, rows, capture, onCopy, onCopyDigest }: PropertiesTabProps) {
+export function PropertiesTab({
+  row,
+  rows,
+  capture,
+  toolReport,
+  onCopy,
+  onCopyDigest
+}: PropertiesTabProps) {
   return (
     <dl
       className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 p-4 text-xs"
       data-testid="properties-tab"
     >
-      {propertiesFor(row, rows, capture).map((prop) => {
+      {propertiesFor(row, rows, capture, toolReport).map((prop) => {
         const copy = prop.digest ? onCopyDigest : onCopy
         return (
           <div key={prop.label} className="contents">

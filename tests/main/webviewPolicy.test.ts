@@ -304,6 +304,18 @@ describe('decideWebviewAttach', () => {
       reason: 'unknown-partition'
     })
   })
+
+  // A Persona's session carries its cookies, so no guest may ever attach to it (#1499).
+  it("refuses a guest on a Persona's partition, and lists no such partition", () => {
+    const partition = 'persist:persona-0b0e7a52-3c1d-4f6a-9d2e-5a1c8e7f4b21'
+    for (const src of [REPLAY_URL, 'file:///a.mhtml', 'https://example.com/']) {
+      expect(decideWebviewAttach({ partition, src })).toEqual({
+        allowed: false,
+        reason: 'unknown-partition'
+      })
+    }
+    expect(WEBVIEW_PARTITIONS.filter((name) => name.includes('persona'))).toEqual([])
+  })
 })
 
 describe('sanitizeWebviewPreferences', () => {

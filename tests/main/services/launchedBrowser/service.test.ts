@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'fs'
-import { tmpdir } from 'os'
+import { spawnSync } from 'child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'fs'
+import { hostname, tmpdir } from 'os'
 import { join } from 'path'
 import type { EgressSetting, LaunchedBrowserStatus } from '@shared/types'
 import { EgressUnavailableError } from '@main/services/egress'
@@ -11,9 +12,11 @@ import {
   type EgressCheckDeps
 } from '@main/services/launchedBrowser/egressChecks'
 import { launchBrowser, type LauncherDeps } from '@main/services/launchedBrowser/launcher'
+import { personaProfileDir } from '@main/services/launchedBrowser/profiles'
 import {
   createLaunchedBrowserService,
-  type LaunchedBrowserService
+  type LaunchedBrowserService,
+  type LaunchedBrowserServiceDeps
 } from '@main/services/launchedBrowser/service'
 import {
   FAKE_VERSION,
@@ -84,6 +87,8 @@ interface HarnessOptions {
   egressChecks?: EgressCheckDeps
   saveVersion?: (executablePath: string, version: string) => void
   now?: () => number
+  readPersona?: LaunchedBrowserServiceDeps['readPersona']
+  profileHeld?: LaunchedBrowserServiceDeps['profileHeld']
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -117,6 +122,8 @@ function harness(options: HarnessOptions = {}) {
       return () => egressListeners.delete(listener)
     },
     emitStatus: (status) => statuses.push(status),
+    readPersona: options.readPersona,
+    profileHeld: options.profileHeld,
     log
   })
   ref.service = service
@@ -230,6 +237,178 @@ describe('launching a browser', () => {
     await h.service.endCaptureSession()
     h.session.activateCase('case-2')
     expect(h.session.snapshot().activeCaseId).toBe('case-2')
+  })
+})
+
+// The Persona at launch (#1833, design D21): read once, held for the browser's life.
+describe('launching under a Persona', () => {
+  const HARBOR = { id: 'p-harbor', label: 'Harbor Desk' }
+  const readPersona = (id: string) => (id === HARBOR.id ? { ...HARBOR } : undefined)
+
+  it('runs on the Persona profile, shows the Persona, and keeps the profile once closed', async () => {
+    const h = harness({ readPersona, profileHeld: () => false })
+    h.session.activateCase('case-1')
+    const launching = h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    // The slot holds the Persona from the launch's start.
+    expect(h.service.launchedPersona()).toEqual(HARBOR)
+    expect(h.statuses[0]).toMatchObject({ state: 'starting', browser: { persona: HARBOR } })
+    const status = await launching
+    expect(status).toMatchObject({ state: 'open', browser: { persona: HARBOR } })
+    const profileDir = personaProfileDir(sessionData, HARBOR.id, 'chrome')
+    expect(h.fakes[0].calls[0].args).toContain(`--user-data-dir=${profileDir}`)
+    await h.service.endCaptureSession()
+    expect(h.service.launchedPersona()).toBeUndefined()
+    expect(existsSync(profileDir)).toBe(true)
+    expect(sessionFolders()).toEqual([`persona-${HARBOR.id}`])
+  })
+
+  it('keeps the label the launch read, whatever the Persona is renamed to', async () => {
+    let label = HARBOR.label
+    const h = harness({ readPersona: (id) => ({ id, label }), profileHeld: () => false })
+    h.session.activateCase('case-1')
+    await h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    label = 'Renamed'
+    expect(h.service.launchedPersona()).toEqual(HARBOR)
+    const status = h.service.status()
+    expect(status.state === 'open' && status.browser.persona).toEqual(HARBOR)
+    await h.service.endCaptureSession()
+  })
+
+  it('releases the Persona when the browser closes and its Capture Session runs on', async () => {
+    const h = harness({ readPersona, profileHeld: () => false })
+    h.session.activateCase('case-1')
+    await h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    h.browser().exit(0)
+    await until(() => h.service.status().state === 'closed')
+    expect(h.service.launchedPersona()).toBeUndefined()
+    expect(h.session.snapshot().sessionActive).toBe(true)
+  })
+
+  it('carries no Persona on a launch without one', async () => {
+    const h = harness({ readPersona })
+    h.session.activateCase('case-1')
+    const status = await h.service.launch(CHROME)
+    expect(status.state === 'open' && status.browser).not.toHaveProperty('persona')
+    expect(h.service.launchedPersona()).toBeUndefined()
+    await h.service.endCaptureSession()
+  })
+
+  it('refuses a Persona deleted before the launch, and starts nothing', async () => {
+    const h = harness({ readPersona, profileHeld: () => false })
+    h.session.activateCase('case-1')
+    const error = await h.service
+      .launch(CHROME, { connection: 'pipe', personaId: 'p-deleted' })
+      .catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('PERSONA_NOT_FOUND')
+    expect((error as Error).message).toBe(
+      'That Persona was deleted. Choose another Persona, or none.'
+    )
+    expect(h.fakes).toEqual([])
+    expect(h.statuses).toEqual([])
+    expect(h.service.launchedPersona()).toBeUndefined()
+    expect(h.session.snapshot().sessionActive).toBe(false)
+  })
+
+  it('refuses a Persona its deletion holds until the last hold is released, and starts nothing', async () => {
+    const h = harness({ readPersona, profileHeld: () => false })
+    h.session.activateCase('case-1')
+    const releaseFirst = h.service.holdForDeletion(HARBOR.id)
+    const releaseSecond = h.service.holdForDeletion(HARBOR.id)
+    const refused = async () => {
+      const error = await h.service
+        .launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+        .catch((err: unknown) => err)
+      expect(codeOf(error)).toBe('PERSONA_NOT_FOUND')
+      expect((error as Error).message).toBe(
+        'That Persona is being deleted. Choose another Persona, or none.'
+      )
+      expect(h.fakes).toEqual([])
+      expect(h.statuses).toEqual([])
+      expect(h.service.launchedPersona()).toBeUndefined()
+    }
+    await refused()
+    releaseFirst()
+    await refused()
+    releaseSecond()
+    await expect(
+      h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    ).resolves.toMatchObject({
+      state: 'open',
+      browser: { persona: HARBOR }
+    })
+    await h.service.endCaptureSession()
+  })
+
+  it("holds only the Persona being deleted: another Persona's launch goes ahead", async () => {
+    const h = harness({ readPersona: (id) => ({ id, label: 'Other' }), profileHeld: () => false })
+    h.session.activateCase('case-1')
+    h.service.holdForDeletion('p-deleting')
+    await expect(
+      h.service.launch(CHROME, { connection: 'pipe', personaId: 'p-other' })
+    ).resolves.toMatchObject({
+      state: 'open',
+      browser: { persona: { id: 'p-other', label: 'Other' } }
+    })
+    await h.service.endCaptureSession()
+  })
+
+  it('refuses a Persona profile a browser left from an earlier run holds, and starts nothing', async () => {
+    const asked: string[] = []
+    const h = harness({
+      readPersona,
+      profileHeld: (dir) => {
+        asked.push(dir)
+        return true
+      }
+    })
+    h.session.activateCase('case-1')
+    const error = await h.service
+      .launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+      .catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('PERSONA_PROFILE_IN_USE')
+    expect((error as Error).message).toBe(
+      "A Google Chrome left running from an earlier run holds Harbor Desk's browser profile. " +
+        'Close it, then launch again.'
+    )
+    expect(asked).toEqual([personaProfileDir(sessionData, HARBOR.id, 'chrome')])
+    expect(h.fakes).toEqual([])
+    expect(h.statuses).toEqual([])
+  })
+
+  // The default lock read (`profileInUse`), on the `SingletonLock` link Chromium leaves in the
+  // profile: `<host>-<pid>`, still there after the browser is killed.
+  function lockedBy(pid: number): string {
+    const profileDir = personaProfileDir(sessionData, HARBOR.id, 'chrome')
+    mkdirSync(profileDir, { recursive: true })
+    symlinkSync(`${hostname()}-${pid}`, join(profileDir, 'SingletonLock'))
+    return profileDir
+  }
+
+  it('reads the real lock: a profile with no browser in it is free', async () => {
+    const { pid: exited } = spawnSync(process.execPath, ['-e', ''])
+    const profileDir = lockedBy(exited)
+    const h = harness({ readPersona })
+    h.session.activateCase('case-1')
+    await expect(
+      h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    ).resolves.toMatchObject({
+      state: 'open',
+      browser: { persona: HARBOR }
+    })
+    expect(h.fakes[0].calls[0].args).toContain(`--user-data-dir=${profileDir}`)
+    await h.service.endCaptureSession()
+  })
+
+  it('reads the real lock: a profile a running process holds refuses the launch', async () => {
+    lockedBy(process.pid)
+    const h = harness({ readPersona })
+    h.session.activateCase('case-1')
+    const error = await h.service
+      .launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+      .catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('PERSONA_PROFILE_IN_USE')
+    expect(h.fakes).toEqual([])
+    expect(h.statuses).toEqual([])
   })
 })
 

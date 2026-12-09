@@ -100,22 +100,26 @@ Single-context layout: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/ag
 
 ### Background jobs (project-local carve-out)
 
-Scheduled Dispatch runs every hour with two slots, under the spend cap; Doc curator is paused.
+Scheduled Dispatch runs every hour with two slots, under the spend cap.
 A weekly T3 Code task on the maintainer's machine runs the `curate-friction` skill, which opens at
 most one pull request of wording and hook fixes and never merges
 ([ADR-0062](docs/adr/0062-a-weekly-task-drafts-the-friction-fixes.md)).
-The review fleet runs four Claude passes and a Codex review on a non-draft PR the maintainer or
-the machine account opens, on each push while the PR carries the `review:fleet` label, has each
-model family check the other's findings, and posts the `review/fleet` status that `merge-gate`
-then requires
+The review fleet is off (`REVIEW_FLEET_ENABLED` is `false`). A session that opens a PR runs one
+`birdbrain-reviewer` pre-pass at its head, and a session the maintainer started runs one
+`sol-loop` round as well when the PR changes a blocking-tier file. Turned back on, the fleet runs four Claude passes and a Codex review on
+each push to a non-draft PR that carries the `review:fleet` label, and posts the `review/fleet`
+status that `merge-gate` then requires
 ([ADR-0057](docs/adr/0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)). Its
 limits are the `REVIEW_FLEET_*` repository variables. PR review now runs only when the
 maintainer applies `review:requested` (ADR-0046). A weekly Repo health run measures the codebase
 and rewrites one `repo-health` issue; it holds no stored credential, calls no model, and never
 fails on a finding
 ([ADR-0058](docs/adr/0058-a-weekly-report-shows-repository-health-and-never-fails-a-build.md)).
-Before restarting Doc curator or adding
-automation machinery, read
+A half-hourly Roadmap status run rewrites one `roadmap-status` issue from the roadmap's tree of
+sub-issues, also with no stored credential and no model; `pnpm roadmap` prints the same status,
+and `--json` gives it to an agent
+([ADR-0066](docs/adr/0066-the-roadmap-is-a-tree-of-sub-issues-and-its-status-is-computed.md)).
+Before adding automation machinery, read
 [ADR-0029](docs/adr/0029-measure-before-expanding-agent-automation.md): verify basic spending
 limits and obtain explicit maintainer authorization.
 

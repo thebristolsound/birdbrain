@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { BrowserConnection, EgressSetting, LaunchedBrowserStatus } from '@shared/types'
+import type {
+  BrowserConnection,
+  EgressSetting,
+  LaunchedBrowserStatus,
+  Selector
+} from '@shared/types'
 import { createCdpClient } from '@main/services/launchedBrowser/cdpClient'
 import type {
   AdmissionOutcome,
@@ -10,16 +15,21 @@ import type {
   LaunchedAdmissionRequest
 } from '@main/services/captureLifecycle'
 import { createSessionService } from '@main/services/session'
+import { closeDatabase, initDatabase } from '@main/services/db/core'
+import { createPersona, softDeletePersona } from '@main/services/db/personaRepo'
 import type {
   TabCaptureArtifacts,
   TabCaptureInput
 } from '@main/services/launchedBrowser/captureTab'
+import { LAUNCHED_BROWSER_COMMANDS } from '@main/services/launchedBrowser/commands'
 import { prepareEgressChecks } from '@main/services/launchedBrowser/egressChecks'
 import { launchBrowser } from '@main/services/launchedBrowser/launcher'
+import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import {
   CAPTURE_SHORTCUT,
   createLaunchedBrowserService,
-  MACOS_UNAVAILABLE
+  MACOS_UNAVAILABLE,
+  type LaunchedBrowserServiceDeps
 } from '@main/services/launchedBrowser/service'
 import {
   fakeBrowser,
@@ -106,6 +116,8 @@ interface Options {
   browser?: FakeBrowserOptions
   capture?: (input: TabCaptureInput) => Promise<TabCaptureArtifacts>
   connection?: BrowserConnection
+  selectorCheck?: Omit<SelectorCheckDeps, 'caseId'>
+  readPersona?: LaunchedBrowserServiceDeps['readPersona']
 }
 
 function harness(options: Options = {}) {
@@ -149,6 +161,7 @@ function harness(options: Options = {}) {
       prepareEgressChecks(setting, label, { connect: async () => {} }),
     subscribeEgressChange: () => () => {},
     emitStatus: (status) => statuses.push(status),
+    readPersona: options.readPersona,
     log,
     platform: options.platform ?? 'linux',
     shortcut: { register, unregister },
@@ -170,7 +183,8 @@ function harness(options: Options = {}) {
       },
       birdbrainVersion: 'test',
       citationOf: (_id, exhibitNumber) => `NK-${exhibitNumber}`,
-      capture
+      capture,
+      ...(options.selectorCheck ? { selectorCheck: options.selectorCheck } : {})
     }
   })
   ref.stop = () => service.sessionEnded()
@@ -201,9 +215,12 @@ function harness(options: Options = {}) {
     browser().event('Target.targetInfoChanged', { targetInfo: { ...FIRST, url, title: 'A' } })
     await settle()
   }
-  const open = async () => {
+  const open = async (personaId?: string) => {
     session.activateCase('case-1')
-    await service.launch(CHROME, { connection: options.connection ?? 'pipe' })
+    await service.launch(CHROME, {
+      connection: options.connection ?? 'pipe',
+      ...(personaId === undefined ? {} : { personaId })
+    })
   }
   const tabs = () => {
     const status = service.status()
@@ -289,6 +306,67 @@ describe('clicked Captures in the launched browser', () => {
       targetId: 'first-tab',
       captureId: 'capture-1',
       citation: 'NK-12'
+    })
+  })
+
+  it('stamps each Capture with the Persona the launch took, whatever it is renamed to', async () => {
+    let label = 'Harbor Desk'
+    const h = harness({ readPersona: (id) => ({ id, label }) })
+    await h.open('p-harbor')
+    label = 'Renamed'
+    await h.loadFirstTab()
+    await h.service.capture('first-tab', { scrollToLoad: false })
+    await h.service.capture('first-tab', { scrollToLoad: false })
+    expect(h.admitted).toHaveLength(2)
+    for (const request of h.admitted) {
+      expect(request.persona).toEqual({ id: 'p-harbor', label: 'Harbor Desk' })
+    }
+  })
+
+  it('stamps no Persona on a Capture from a browser launched without one', async () => {
+    const h = harness({ readPersona: (id) => ({ id, label: 'Harbor Desk' }) })
+    await h.open()
+    await h.loadFirstTab()
+    await h.service.capture('first-tab', { scrollToLoad: false })
+    expect(h.admitted).toHaveLength(1)
+    expect(h.admitted[0]).not.toHaveProperty('persona')
+  })
+
+  // The service's own Persona read, the source of the stamp, against the Persona repository.
+  describe('with the default Persona read', () => {
+    beforeEach(async () => {
+      await initDatabase(join(sessionData, 'birdbrain.db'))
+    })
+
+    afterEach(() => {
+      closeDatabase()
+    })
+
+    it("stamps each Capture with the live row's id and label", async () => {
+      const row = createPersona({ label: 'Harbor Desk' })
+      const h = harness()
+      await h.open(row.id)
+      await h.loadFirstTab()
+      await h.service.capture('first-tab', { scrollToLoad: false })
+      expect(h.admitted).toHaveLength(1)
+      expect(h.admitted[0].persona).toEqual({ id: row.id, label: 'Harbor Desk' })
+    })
+
+    it('refuses a launch under a deleted or absent row, and starts nothing', async () => {
+      const row = createPersona({ label: 'Harbor Desk' })
+      softDeletePersona(row.id)
+      const h = harness()
+      h.session.activateCase('case-1')
+      for (const id of [row.id, 'p-absent']) {
+        await expect(
+          h.service.launch(CHROME, { connection: 'pipe', personaId: id })
+        ).rejects.toMatchObject({
+          code: 'PERSONA_NOT_FOUND',
+          message: 'That Persona was deleted. Choose another Persona, or none.'
+        })
+      }
+      expect(h.statuses).toEqual([])
+      expect(h.service.status()).toEqual({ state: 'none' })
     })
   })
 
@@ -738,6 +816,100 @@ describe('releasing the recordings', () => {
     const before = released.count
     await h.service.endCaptureSession()
     expect(released.count).toBe(before + 1)
+  })
+})
+
+// The live Selector check (#2423) as the service wires it: the Active Case of the running Capture
+// Session, and the panel's status.
+describe('the live Selector check', () => {
+  const TEXT = 'Acme Widgets order'
+  const BRAND: Selector = {
+    id: 'brand',
+    caseId: 'case-1',
+    pattern: 'acme widgets',
+    isRegex: false,
+    enabled: true,
+    label: 'Brand',
+    createdAt: '2026-12-07T00:00:00.000Z'
+  }
+  const pageText: NonNullable<FakeBrowserOptions['respond']> = ({ method }) => {
+    if (method === 'Page.createIsolatedWorld') return { result: { executionContextId: 5 } }
+    if (method === 'Runtime.evaluate') {
+      return { result: { result: { type: 'string', value: TEXT } } }
+    }
+    return undefined
+  }
+  const checking = () => {
+    const matchSelectors = vi.fn(async () => ({
+      ok: true as const,
+      outcomes: ['match' as const],
+      durationMs: 1
+    }))
+    const readSelectors = vi.fn(() => [BRAND])
+    return {
+      matchSelectors,
+      readSelectors,
+      deps: {
+        client: { matchSelectors },
+        readSelectors,
+        exclusion: () => ({ kind: 'no-match' as const }),
+        timings: { networkIdleMs: 0, networkIdleMaxMs: 0, loadMaxMs: 0, retryMs: 0 }
+      }
+    }
+  }
+  const selectorWorlds = (h: ReturnType<typeof harness>) =>
+    h
+      .browser()
+      .commands.filter(
+        ({ method, params }) =>
+          method === 'Page.createIsolatedWorld' && params.worldName === 'birdbrain-selector-check'
+      )
+
+  it("lists a tab's matches on the panel's status, sending only the engine's listed commands", async () => {
+    const check = checking()
+    const h = harness({ browser: { respond: pageText }, selectorCheck: check.deps })
+    await h.open()
+    await h.loadFirstTab()
+    const listed = [{ id: 'brand', pattern: 'acme widgets', label: 'Brand' }]
+    await vi.waitFor(() => expect(h.tabs()[0]).toMatchObject({ matchesNow: listed }))
+    const last = h.statuses.at(-1)
+    expect(last?.state === 'open' && last.browser.tabs[0]).toMatchObject({ matchesNow: listed })
+    expect(check.matchSelectors).toHaveBeenCalledWith(TEXT, [BRAND])
+    expect(check.readSelectors.mock.calls).toEqual([['case-1']])
+    const methods = h
+      .browser()
+      .methods()
+      .map((method) => method.split('@')[0])
+    for (const method of methods) expect(LAUNCHED_BROWSER_COMMANDS).toContain(method)
+    expect(methods).not.toContain('Runtime.enable')
+  })
+
+  it('reads no page once the Capture Session has stopped, while the browser closes', async () => {
+    const check = checking()
+    const h = harness({
+      browser: {
+        respond: (command) => (command.method === 'Browser.close' ? 'silent' : pageText(command)),
+        exitOnKill: false
+      },
+      selectorCheck: check.deps
+    })
+    await h.open()
+    h.session.stop()
+    await h.loadFirstTab()
+    await settle()
+    expect(h.service.status().state).toBe('closing')
+    expect(selectorWorlds(h)).toEqual([])
+    expect(check.readSelectors).not.toHaveBeenCalled()
+    expect(check.matchSelectors).not.toHaveBeenCalled()
+  })
+
+  it('reads no page without the check, as before it existed', async () => {
+    const h = harness({ browser: { respond: pageText } })
+    await h.open()
+    await h.loadFirstTab()
+    await settle()
+    expect(selectorWorlds(h)).toEqual([])
+    expect(h.tabs()[0]).not.toHaveProperty('matchesNow')
   })
 })
 

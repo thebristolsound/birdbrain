@@ -28,7 +28,9 @@ import {
 } from '@main/services/launchedBrowser/launchArgs'
 import {
   createSessionProfile,
+  openPersonaProfile,
   removeSessionProfile,
+  type PersonaProfile,
   type SessionProfile
 } from '@main/services/launchedBrowser/profiles'
 
@@ -140,6 +142,9 @@ export interface LaunchRequest {
   // The pipe when absent.
   connection?: BrowserConnection
   sessionDataPath: string
+  // The browser runs on this Persona's profile, which stays once it exits. Without one it runs
+  // on a throwaway profile.
+  personaId?: string
   signal?: AbortSignal
   hooks?: LaunchHooks
 }
@@ -150,6 +155,11 @@ export interface LauncherDeps {
   buildArgs?: (input: LaunchArgsInput) => string[]
   createProfile?: (sessionDataPath: string, family: BrowserFamily) => SessionProfile
   removeProfile?: (sessionDataPath: string, profile: SessionProfile) => void
+  openPersonaProfile?: (
+    sessionDataPath: string,
+    personaId: string,
+    family: BrowserFamily
+  ) => PersonaProfile
   timeouts?: Partial<typeof LAUNCHER_TIMEOUTS>
   // Port mode. A free loopback port; what `/json/version` on it answered, or a throw while
   // nothing answers; and the WebSocket connection to the URL it named.
@@ -170,10 +180,10 @@ export interface LaunchedBrowser {
   // The connection the engine drove the browser over, which each Capture states.
   connection: BrowserConnection
   identity: BrowserIdentity
-  profile: SessionProfile
+  profile: SessionProfile | PersonaProfile
   client: CdpClient
   firstTab: FirstTab
-  // Settles once the process has exited, for any reason, and its profile is removed.
+  // Settles once the process has exited, for any reason, and a throwaway profile is removed.
   exited: Promise<BrowserExit>
   stop: () => Promise<BrowserExit>
   // SIGKILL with nothing to await, for quitting: Electron does not await before-quit.
@@ -258,12 +268,21 @@ export async function launchBrowser(
   request: LaunchRequest,
   deps: LauncherDeps = {}
 ): Promise<LaunchedBrowser> {
-  const { browser, egress, sessionDataPath, signal, hooks = {}, connection = 'pipe' } = request
+  const {
+    browser,
+    egress,
+    sessionDataPath,
+    personaId,
+    signal,
+    hooks = {},
+    connection = 'pipe'
+  } = request
   const {
     spawn = defaultSpawn,
     buildArgs = buildLaunchArgs,
     createProfile = (path: string, family: BrowserFamily) => createSessionProfile(path, family),
     removeProfile = removeSessionProfile,
+    openPersonaProfile: openPersona = openPersonaProfile,
     pickPort = pickFreePort,
     readEndpoint = readJsonVersion,
     connectSocket = (url: string, timeoutMs: number) => connectCdpSocket(url, { timeoutMs })
@@ -275,7 +294,15 @@ export async function launchBrowser(
 
   const port = connection === 'port' ? await pickPort() : null
   if (signal?.aborted) throw cancelled()
-  const profile = createProfile(sessionDataPath, browser.family)
+  let profile: SessionProfile | PersonaProfile
+  let discardProfile = (): void => {}
+  if (personaId === undefined) {
+    const throwaway = createProfile(sessionDataPath, browser.family)
+    profile = throwaway
+    discardProfile = () => removeProfile(sessionDataPath, throwaway)
+  } else {
+    profile = openPersona(sessionDataPath, personaId, browser.family)
+  }
   let child: BrowserChild
   try {
     const args = buildArgs({
@@ -290,7 +317,7 @@ export async function launchBrowser(
       detached: false
     })
   } catch (error) {
-    removeProfile(sessionDataPath, profile)
+    discardProfile()
     throw error
   }
 
@@ -317,7 +344,7 @@ export async function launchBrowser(
   })
   const exited = processExited.then((exit): BrowserExit => {
     try {
-      removeProfile(sessionDataPath, profile)
+      discardProfile()
       return exit
     } catch (profileError) {
       return { ...exit, profileError }

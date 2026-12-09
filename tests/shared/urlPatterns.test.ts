@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest'
 import {
   globToRegex,
   matchIgnoredUrl,
+  matchIgnoredUrlOutcome,
   resolveEffectiveIgnorePatterns,
   validateIgnorePattern,
   validateIgnorePatternAsStored,
   type RegexTest
 } from '@shared/urlPatterns'
-import { safeRegexTest } from '@main/services/safeRegex'
+import { safeRegexOutcome, safeRegexTest } from '@main/services/safeRegex'
 
 // Known-answer table for the ignored-URL matcher (#227).
 //
@@ -369,6 +370,75 @@ describe('evaluator divergence (server fails open when its budget expires)', () 
     expect(extensionSide).toBe(PATTERN)
     expect(matchIgnoredUrl(TARGET_URL, [PATTERN], budgetedServerTest)).toBe(null)
   }, 60_000)
+
+  // #2383. The search goes on past a pattern that runs out of its budget, so a pattern listed
+  // after it still excludes the URL and is the one named.
+  it('a pattern that times out does not hide a later pattern that matches', () => {
+    expect(safeRegexOutcome(REGEX_BODY, '', TARGET_URL, SERVER_BUDGET_MS)).toBe('timeout')
+    expect(matchIgnoredUrl(TARGET_URL, [PATTERN, 'example.com'], budgetedServerTest)).toBe(
+      'example.com'
+    )
+  })
+
+  // #2383. The same budget through the evaluator that reports a timeout apart from no match.
+  describe('matchIgnoredUrlOutcome under the same budget', () => {
+    const budgetedOutcomeTest: RegexTest = (source, flags, text) =>
+      safeRegexOutcome(source, flags, text, SERVER_BUDGET_MS)
+
+    it('answers timeout, naming the pattern, where matchIgnoredUrl answers null', () => {
+      expect(matchIgnoredUrlOutcome(TARGET_URL, [PATTERN], budgetedOutcomeTest)).toEqual({
+        kind: 'timeout',
+        pattern: PATTERN
+      })
+      expect(matchIgnoredUrl(TARGET_URL, [PATTERN], budgetedOutcomeTest)).toBe(null)
+    })
+
+    it('answers the later pattern that matches, not the timeout before it', () => {
+      const patterns = [PATTERN, 'example.com']
+      expect(matchIgnoredUrlOutcome(TARGET_URL, patterns, budgetedOutcomeTest)).toEqual({
+        kind: 'match',
+        pattern: 'example.com'
+      })
+      expect(matchIgnoredUrl(TARGET_URL, patterns, budgetedOutcomeTest)).toBe('example.com')
+    })
+
+    it('names the first of two patterns that time out', () => {
+      const SECOND = `${PATTERN}i`
+      const patterns = [PATTERN, SECOND]
+      expect(SECOND).not.toBe(PATTERN)
+      expect(safeRegexOutcome(REGEX_BODY, 'i', TARGET_URL, SERVER_BUDGET_MS)).toBe('timeout')
+      expect(matchIgnoredUrlOutcome(TARGET_URL, patterns, budgetedOutcomeTest)).toEqual({
+        kind: 'timeout',
+        pattern: PATTERN
+      })
+    })
+
+    it('cannot answer timeout through an evaluator that answers a boolean', () => {
+      expect(matchIgnoredUrlOutcome(TARGET_URL, [PATTERN], budgetedServerTest)).toEqual({
+        kind: 'no-match'
+      })
+    })
+  })
+})
+
+// #2383. Every row of the table above, through the form that reports a timeout apart from no
+// match: with no timeout it is matchIgnoredUrl's answer under another shape.
+describe('matchIgnoredUrlOutcome', () => {
+  const OUTCOME_EVALUATORS: Array<{ name: string; regexTest?: RegexTest }> = [
+    ...EVALUATORS,
+    { name: 'capture server (safeRegexOutcome)', regexTest: safeRegexOutcome }
+  ]
+
+  for (const { name, regexTest } of OUTCOME_EVALUATORS) {
+    it(`gives every known-answer row its expected value: ${name}`, () => {
+      for (const row of ROWS) {
+        expect(matchIgnoredUrlOutcome(row.url, row.patterns, regexTest), row.name).toEqual(
+          row.expected === null ? { kind: 'no-match' } : { kind: 'match', pattern: row.expected }
+        )
+        expect(matchIgnoredUrl(row.url, row.patterns, regexTest), row.name).toBe(row.expected)
+      }
+    })
+  }
 })
 
 describe('globToRegex', () => {

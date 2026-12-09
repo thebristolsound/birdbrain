@@ -132,13 +132,12 @@ export function CapturePreferences({ settings, onUpdate }: CapturePreferencesPro
             </div>
           </div>
 
-          {/* The selector auto-capture mode radio is not rendered while auto-capture is
-              out of service. Both auto paths in extension/src/background.ts are commented
-              out behind HOTFIX markers (#211), so every mode behaves as 'notify' — selector
-              matches update the extension badge and nothing is captured. The stored setting
-              and its schema are left untouched, so restoring the control is a revert rather
-              than a migration. See #570; #571 tracks whether auto-capture returns at all.
-              The switch writes that setting between 'notify' and 'per-case'. */}
+          {/* The selector auto-capture mode radio is not rendered: the extension has no
+              auto-capture code (removed in #2377), so every mode behaves as 'notify' —
+              selector matches update the extension badge and nothing is captured. The
+              stored setting and its schema are left untouched; see #570, and #571 for
+              their future. The switch writes that setting between 'notify' and
+              'per-case'. */}
           <div>
             <div className="flex items-center justify-between">
               <span id="auto-capture-label" className="text-sm text-text-secondary">

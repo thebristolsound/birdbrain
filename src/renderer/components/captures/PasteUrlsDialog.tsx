@@ -1,12 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@renderer/components/ui'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@renderer/components/ui'
 import { AddUrlsBox } from '@renderer/components/captures/AddUrlsBox'
 
 // The dialog that queues background Captures of pasted addresses into a Case. The add button
@@ -46,18 +39,15 @@ export function PasteUrlsDialog({
         <DialogHeader className="mb-2">
           <DialogTitle className="text-sm">Paste URLs to capture</DialogTitle>
         </DialogHeader>
+        {/* The box draws the footer, so its Capture button sits beside Cancel. */}
         <AddUrlsBox
           key={opening}
           caseId={caseId}
+          onCancel={close}
           onQueued={() => {
             if (now.current.open && now.current.opening === opening) close()
           }}
         />
-        <DialogFooter>
-          <Button type="button" variant="outline" size="sm" onClick={close}>
-            Cancel
-          </Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

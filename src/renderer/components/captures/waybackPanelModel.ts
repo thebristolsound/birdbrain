@@ -21,6 +21,23 @@ export const WAYBACK_DISCLOSURE_HINT = 'Looking up this URL discloses it to arch
 export const WAYBACK_NONEVIDENCE_HINT =
   'Loaded live from archive.org; not captured, hashed or stored in this case. ' +
   'Pinning records the reference only.'
+// On the count of refused requests (#898). The host it names is the Wayback partition's one
+// allowed request host in src/main/webviewPolicy.ts.
+export const WAYBACK_BLOCKED_HINT =
+  'Birdbrain blocks requests from this snapshot to any host but web.archive.org. ' +
+  "Some are the archive's own banner and analytics. " +
+  'A count does not show that the archived page is missing anything.'
+
+/**
+ * The compare line's count of the requests Birdbrain refused for the snapshot on screen (#898).
+ * It names what Birdbrain did and nothing about the page, and says "so far" while the page loads.
+ */
+export function blockedRequestsLabel(count: number, loading: boolean): string {
+  const requests = count === 1 ? 'request' : 'requests'
+  return loading
+    ? `Birdbrain has blocked ${count} ${requests} so far`
+    : `Birdbrain blocked ${count} ${requests}`
+}
 
 const DAY_MS = 86_400_000
 

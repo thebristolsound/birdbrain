@@ -7,7 +7,7 @@ import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { getCapture, listCaptures } from '@main/services/db/captureRepo'
-import { initManifest, readEntries } from '@main/services/manifest'
+import { initManifest, readEntries, verifyManifestChain } from '@main/services/manifest'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import {
@@ -178,6 +178,67 @@ describe('Capture Lifecycle: the launched route', () => {
       })
     }
   )
+
+  // Known answer for the Persona stamp on the launched route (#1833): the verifier accepts the
+  // signed pair, and a Capture from a browser launched with no Persona carries none. Every launched
+  // entry also states its connection, so both are stamped 8.
+  it('signs the Persona the browser was launched under, and the row mirrors it', async () => {
+    const lifecycle = buildLifecycle()
+    const persona = { id: 'persona-harbor', label: 'Harbor Desk' }
+    const stamped = await lifecycle.admit(launchedRequest(caseId, { persona }))
+    const plain = await lifecycle.admit(launchedRequest(caseId))
+    expect(stamped.ok && plain.ok).toBe(true)
+    if (!stamped.ok || !plain.ok) return
+    expect(getCapture(stamped.capture.id)).toMatchObject({
+      method: 'launched',
+      personaId: 'persona-harbor',
+      personaLabel: 'Harbor Desk'
+    })
+    const plainRow = getCapture(plain.capture.id)
+    expect([plainRow?.personaId, plainRow?.personaLabel]).toEqual([undefined, undefined])
+    const [stampedEntry, plainEntry] = entries().filter((e) => e.type === 'capture')
+    expect(stampedEntry).toMatchObject({
+      captureId: stamped.capture.id,
+      method: 'launched',
+      personaId: 'persona-harbor',
+      personaLabel: 'Harbor Desk',
+      browserConnection: 'pipe',
+      schemaVersion: 8
+    })
+    expect(ManifestEntrySchema.safeParse(stampedEntry).success).toBe(true)
+    expect(plainEntry).toMatchObject({
+      captureId: plain.capture.id,
+      browserConnection: 'pipe',
+      schemaVersion: 8
+    })
+    expect(plainEntry).not.toHaveProperty('personaId')
+    expect(plainEntry).not.toHaveProperty('personaLabel')
+    expect(verifyManifestChain(caseDir()).valid).toBe(true)
+  })
+
+  it('signs the Persona and port mode together on one entry, and the row keeps the Persona', async () => {
+    const persona = { id: 'persona-harbor', label: 'Harbor Desk' }
+    const request = launchedRequest(caseId, {
+      persona,
+      browser: { ...BROWSER, connection: 'port' }
+    })
+    const outcome = await buildLifecycle().admit(request)
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    expect(getCapture(outcome.capture.id)).toMatchObject({
+      personaId: 'persona-harbor',
+      personaLabel: 'Harbor Desk'
+    })
+    const entry = entries().find((e) => e.type === 'capture')!
+    expect(entry).toMatchObject({
+      personaId: 'persona-harbor',
+      personaLabel: 'Harbor Desk',
+      browserConnection: 'port',
+      schemaVersion: 8
+    })
+    expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
+    expect(verifyManifestChain(caseDir()).valid).toBe(true)
+  })
 
   it('stores the page archive the browser returned, and signs its hash', async () => {
     const request = launchedRequest(caseId)

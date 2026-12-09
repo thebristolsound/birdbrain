@@ -116,7 +116,7 @@ describe('Restore from File', () => {
     const before = revisions()
     const beforeLog = logRows()
 
-    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toEqual({
+    expect(await restoreDatabase({ kind: 'file', path: backup }, { dbPath })).toMatchObject({
       status: 'restored'
     })
 

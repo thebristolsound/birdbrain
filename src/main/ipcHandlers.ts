@@ -33,6 +33,7 @@ import type {
   OrphanReport,
   SaveAnnotationsParams,
   UpsertAnnotationPinParams,
+  RecaptureCapturesPayload,
   RecaptureEnqueuePayload,
   RecaptureJobTarget,
   SelfTestResult,
@@ -45,7 +46,14 @@ import type {
 } from '@shared/ipc'
 import * as dbAdmin from '@main/services/db/dbAdmin'
 import * as dbSnapshots from '@main/services/db/dbSnapshots'
-import { restoreDatabase, type RestoreRejection } from '@main/services/db/dbRestore'
+import {
+  discardBeforeRestoreCopy,
+  pruneAfterRestore,
+  restoreDatabase,
+  saveBeforeRestoreCopy,
+  type BeforeRestoreCopy,
+  type RestoreRejection
+} from '@main/services/db/dbRestore'
 import { existsSync, statSync } from 'fs'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
@@ -75,7 +83,13 @@ import { SharingError } from '@main/services/sharing/errors'
 import { isSharingAvailable, setRelayUrl } from '@main/services/sharing/irohTransport'
 import type { SharingService } from '@main/services/sharing/sharingService'
 import { registerFakeInvestigationHandlers } from '@main/services/investigation/fakeEngine'
-import { commitStagedFiles, discardStagedFiles, uploadToStaging } from '@main/services/staging'
+import {
+  commitStagedFiles,
+  discardStagedFiles,
+  readPooledReport,
+  uploadToStaging
+} from '@main/services/staging'
+import { readToolReport } from '../packages/tool-report/index'
 import * as settings from '@main/services/settings'
 import { getExtensionPath, extensionPathExists } from '@main/services/extensionPath'
 import { lookupSnapshots, isPersistableSnapshot } from '@main/services/waybackMachine'
@@ -110,11 +124,13 @@ import {
   createLaunchedBrowserService,
   type LaunchedBrowserService
 } from '@main/services/launchedBrowser/service'
+import { refuseHeldPersonaProfiles } from '@main/services/launchedBrowser/profiles'
 import { handle, IpcFailure, sendEvent } from '@main/ipcWrap'
 import { registerHandlers } from '@main/ipc/handlers'
 import { caseHandlers } from '@main/ipc/caseHandlers'
 import { exportHandlers } from '@main/ipc/exportHandlers'
 import { createRevealFiles } from '@main/ipc/revealFiles'
+import { closedDbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { diagnosticsService } from '@main/services/diagnostics'
 import { scanUnreconciledDeletions } from '@main/services/deletionReconciliation'
 import { flushSync, getLogDir, getLogPath, logger, readRecentEntries } from '@main/services/logger'
@@ -166,6 +182,16 @@ function validateBatchPayload(payload: unknown): CaptureBatchPayload {
     throw new IpcFailure('Invalid batch payload', 'INVALID_BATCH_PAYLOAD')
   }
   return { caseId: p.caseId, captureIds: p.captureIds }
+}
+
+// An absent Persona id queues with no Persona. One that is not a non-empty string names
+// nothing the queue could look up, so it fails here as a malformed payload does.
+function recapturePersonaId(personaId: unknown): string | undefined {
+  if (personaId === undefined) return undefined
+  if (typeof personaId !== 'string' || personaId === '') {
+    throw new IpcFailure('Invalid recapture payload', 'INVALID_RECAPTURE_PAYLOAD')
+  }
+  return personaId
 }
 
 // An absent recapture link is a first-time capture; a present one that names
@@ -372,6 +398,7 @@ export function registerIpcHandlers(deps: {
     if (!BROWSER_CONNECTIONS.some((known) => known === connection)) {
       throw new IpcFailure('The launch named no known browser connection.', 'BAD_REQUEST')
     }
+    const { personaId } = options
     const browser = launchableBrowsers().find((found) => found.executablePath === executablePath)
     if (!browser) {
       throw new IpcFailure(
@@ -381,7 +408,8 @@ export function registerIpcHandlers(deps: {
     }
     try {
       return await launchedBrowser.launch(browser, {
-        connection: connection as BrowserConnection
+        connection: connection as BrowserConnection,
+        ...(personaId === undefined ? {} : { personaId })
       })
     } catch (err) {
       throw launchRefusal(err)
@@ -635,7 +663,29 @@ export function registerIpcHandlers(deps: {
     if (label === '') throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
     return personaRepo.updatePersona({ ...params, ...(label !== undefined ? { label } : {}) })
   })
-  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) => personaSessions.clearPersona(id))
+  // A Persona whose launched browser holds the slot keeps its browser profile.
+  const refuseWhileLaunched = (personaId: string): void => {
+    const persona = launchedBrowser.launchedPersona()
+    if (persona?.id !== personaId) return
+    throw new IpcFailure(
+      `${persona.label}'s browser is open. End the Capture Session before deleting this Persona.`,
+      'PERSONA_BROWSER_OPEN'
+    )
+  }
+  // The slot check and the profile lock check run before anything changes, and from that turn
+  // until the delete settles no launch takes the Persona, so its browser cannot refuse the delete
+  // after a render stopped or the partition cleared (#1833). The queue then ends every render on
+  // the Persona's session and starts none until the session is cleared and the row is deleted.
+  handle(IPC_CHANNELS.PERSONAS_DELETE, async (_, id: string) => {
+    refuseWhileLaunched(id)
+    refuseHeldPersonaProfiles(app.getPath('sessionData'), id)
+    const release = launchedBrowser.holdForDeletion(id)
+    try {
+      return await recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))
+    } finally {
+      release()
+    }
+  })
   handle(IPC_CHANNELS.PERSONAS_IMPORT, async (_, personaId: string) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: 'Import cookies',
@@ -659,6 +709,16 @@ export function registerIpcHandlers(deps: {
     }
   })
   handle(IPC_CHANNELS.PERSONAS_STORAGE_STATE, () => personaSessions.getPersonaStorageState())
+  handle(IPC_CHANNELS.PERSONAS_DESCRIBE, async (_, personaId: string) => {
+    try {
+      return await personaSessions.describePersona(personaId)
+    } catch (err) {
+      if (err instanceof personaSessions.PersonaNotFoundError) {
+        throw new IpcFailure(err.message, 'PERSONA_NOT_FOUND')
+      }
+      throw err
+    }
+  })
   // Note-level tags (#391). A payload channel, so it gets the same shape check
   // the other payload channels get: a missing noteId would otherwise reach the
   // repo and come back as a foreign-key error the renderer cannot interpret.
@@ -1181,14 +1241,16 @@ export function registerIpcHandlers(deps: {
       throw new IpcFailure('Invalid recapture payload', 'INVALID_RECAPTURE_PAYLOAD')
     }
     refuseBlankRecaptureLink(payload.supersedesCaptureId)
+    const personaId = recapturePersonaId(payload.personaId)
     if (payload.linkedFrom !== undefined) return recaptureService.enqueueLink(payload)
-    return recaptureService.enqueue(
-      payload.urls.map((url) => ({
-        url,
-        caseId: payload.caseId,
-        supersedesCaptureId: payload.supersedesCaptureId
-      }))
-    )
+    const jobs = payload.urls.map((url) => ({
+      url,
+      caseId: payload.caseId,
+      supersedesCaptureId: payload.supersedesCaptureId
+    }))
+    return personaId === undefined
+      ? recaptureService.enqueue(jobs)
+      : recaptureService.enqueue(jobs, { personaId })
   })
 
   // Batch recapture (#394): fan the snapshot out to the existing queue, one job
@@ -1202,7 +1264,12 @@ export function registerIpcHandlers(deps: {
       supersedesCaptureId: capture.id
     }))
     for (const { supersedesCaptureId } of jobs) refuseBlankRecaptureLink(supersedesCaptureId)
-    return recaptureService.enqueue(jobs)
+    // Read here and not in `validateBatchPayload`, which the delete, favorite and tag channels
+    // share: a Persona id on one of those names nothing.
+    const personaId = recapturePersonaId((payload as RecaptureCapturesPayload).personaId)
+    return personaId === undefined
+      ? recaptureService.enqueue(jobs)
+      : recaptureService.enqueue(jobs, { personaId })
   })
 
   handle(IPC_CHANNELS.RECAPTURE_QUEUE_STATUS, () => recaptureService.status())
@@ -1300,6 +1367,9 @@ export function registerIpcHandlers(deps: {
   // Shell — reveal/open a file the main process just wrote (export completion).
   registerHandlers(revealFiles.handlers)
 
+  // The startup recovery window's channels (#1739) refuse once the app has started.
+  registerHandlers(closedDbRecoveryHandlers())
+
   // Exhibits (ADR-0023). The inventory returns anchored and pooled rows in one
   // list; the snapshot is the only place chain state is computed, so the
   // renderer never derives a verdict of its own.
@@ -1396,6 +1466,14 @@ export function registerIpcHandlers(deps: {
   handle(IPC_CHANNELS.STAGING_DISCARD, (_, caseId: string, stagingIds: string[]) =>
     discardStagedFiles(caseId, validateIds(stagingIds))
   )
+  // Parsed here, so the renderer gets records and never the file's bytes. One argument: only
+  // the built-in adapters read a pooled file.
+  handle(IPC_CHANNELS.STAGING_READ_TOOL_REPORT, async (_, caseId: string, stagingId: string) => {
+    if (typeof stagingId !== 'string') throw new IpcFailure('Invalid id', 'INVALID_STAGING_ID')
+    const pooled = await readPooledReport(caseId, stagingId)
+    if (pooled.status !== 'read') return pooled
+    return { status: 'report', report: readToolReport(pooled.bytes) }
+  })
 
   // App
   handle(IPC_CHANNELS.APP_GET_VERSION, () => app.getVersion())
@@ -1671,6 +1749,42 @@ export function registerIpcHandlers(deps: {
       'See the log for details.'
   }
 
+  const COPY_NOT_SAVED_DETAIL: Record<
+    Extract<BeforeRestoreCopy, { status: 'not_saved' }>['failure'],
+    string
+  > = {
+    'disk-full': ': the disk is full.',
+    'no-permission': ': Birdbrain does not have permission.',
+    unknown: '.'
+  }
+
+  // Both restores save a copy of the current database before they close it (#1740), and refuse
+  // when they cannot.
+  const copyNotSaved = (
+    failure: Extract<BeforeRestoreCopy, { status: 'not_saved' }>['failure']
+  ): IpcFailure =>
+    new IpcFailure(
+      'Birdbrain could not save a copy of the current database first' +
+        `${COPY_NOT_SAVED_DETAIL[failure]} Nothing was changed.`,
+      'DB_RESTORE_COPY_FAILED'
+    )
+
+  // Both restores empty the WAL before they close the database, so a failure that leaves the
+  // previous file in place has lost nothing from it.
+  const RESTORE_FAILED_INTACT_MESSAGE = 'The current database is unchanged and still open.'
+
+  // The file is no longer a database and nothing re-opened it, so every later call in this
+  // session would fail. At the next start the recovery window (#1739) opens for a file in this
+  // state, and its list holds the copy the restore saved, when it saved one.
+  const restoreUnreadable = (savedCopy: string | null): IpcFailure =>
+    new IpcFailure(
+      savedCopy
+        ? 'Quit Birdbrain. At the next start, the recovery window offers the copy saved ' +
+            'before this restore.'
+        : 'Quit Birdbrain. At the next start, the recovery window opens.',
+      'DB_RESTORE_UNREADABLE'
+    )
+
   handle(IPC_CHANNELS.DB_RESTORE, async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       filters: [{ name: 'SQLite Database', extensions: ['db'] }],
@@ -1698,28 +1812,22 @@ export function registerIpcHandlers(deps: {
         // an older file drops newer personas.
         recaptureService.finishRestore(jobsBefore)
         await personaSessions.clearOrphanedPartitions(userDataPath)
-        return { restored: true }
+        return { restored: true, savedCopy: outcome.savedCopy }
       case 'rejected':
         if (outcome.reason === 'in_use') throw new IpcFailure(DB_IN_USE_MESSAGE, 'DB_IN_USE')
         throw new IpcFailure(
           `${RESTORE_REJECTED_MESSAGES[outcome.reason]} Nothing was changed.`,
           'DB_RESTORE_REJECTED'
         )
+      case 'copy_not_saved':
+        throw copyNotSaved(outcome.failure)
       case 'replace_failed':
         // The session's own database is open again with its queued jobs, and the close may have
         // stopped the queue.
         if (outcome.databaseIntact) recaptureService.restartQueue()
-        // Not "restart" when the file is damaged: startup has no intact check
-        // and would migrate it, while a restore works with no database open.
-        throw new IpcFailure(
-          outcome.databaseIntact
-            ? 'The restore could not replace the database. Your database is still open, as ' +
-                'it was before. See the log for details.'
-            : 'The restore could not replace the database, and the database file is no ' +
-                'longer readable. Do not restart Birdbrain: restore a backup now. See the log ' +
-                'for details.',
-          'DB_RESTORE_FAILED'
-        )
+        throw outcome.databaseIntact
+          ? new IpcFailure(RESTORE_FAILED_INTACT_MESSAGE, 'DB_RESTORE_FAILED')
+          : restoreUnreadable(outcome.savedCopy)
       case 'reopen_failed':
         throw new IpcFailure(
           'The database could not be re-opened after the restore. Restart Birdbrain.',
@@ -1745,6 +1853,10 @@ export function registerIpcHandlers(deps: {
       throw new IpcFailure(`Snapshot "${params.fileName}" was not found`, 'NOT_FOUND')
     }
     if (!emptyWalBeforeReplace()) throw new IpcFailure(DB_IN_USE_MESSAGE, 'DB_IN_USE')
+    // Nothing is awaited between the check above and the close below, so the copy holds what
+    // the restore replaces.
+    const copy = saveBeforeRestoreCopy(dbPath)
+    if (copy.status === 'not_saved') throw copyNotSaved(copy.failure)
 
     const jobsBefore = recaptureService.beginRestore()
     closeDatabase()
@@ -1769,18 +1881,12 @@ export function registerIpcHandlers(deps: {
     // must prove the file is still a database before anything migrates it.
     if (restoreErr && !dbSnapshots.isIntactDatabase(dbPath)) {
       logger.error('db', 'db.snapshot_restore_left_no_database', undefined, restoreErr)
-      // Says "restart" for the same reason the re-open failure below does: this
-      // path returns without calling `initDatabase`, so `db` stays unset in
-      // core.ts and every later IPC call in this session fails with "Database
-      // not initialized". Without it the operator is told the restore failed
-      // and then watches the whole app fail, with nothing connecting the two.
-      throw new IpcFailure(
-        'The snapshot could not be restored, and the database file it was writing over is no ' +
-          'longer readable. Birdbrain has not touched it further. See the log for details. ' +
-          'Restart Birdbrain.',
-        'DB_RESTORE_FAILED'
-      )
+      throw restoreUnreadable(copy.fileName)
     }
+    // A failure with the database in place keeps the slot's earlier copy; a replacement makes
+    // the new copy the one the slot keeps.
+    if (restoreErr) discardBeforeRestoreCopy(dbPath, copy.fileName)
+    else pruneAfterRestore(dbPath, copy.fileName)
 
     try {
       // Re-open either way — a half-done restore must not leave the running app
@@ -1814,15 +1920,13 @@ export function registerIpcHandlers(deps: {
     // `handle()` passes anything that is not an IpcFailure straight through to
     // the renderer. The cause is in the log line above, where it is useful and
     // stays in the main process.
-    if (restoreErr) {
-      throw new IpcFailure(
-        'The snapshot could not be restored. See the log for details.',
-        'DB_RESTORE_FAILED'
-      )
-    }
+    if (restoreErr) throw new IpcFailure(RESTORE_FAILED_INTACT_MESSAGE, 'DB_RESTORE_FAILED')
 
-    return { restored: true }
+    return { restored: true, savedCopy: copy.fileName }
   })
+
+  // The Quit in the dialog a restore that left the database unreadable shows.
+  handle(IPC_CHANNELS.DB_QUIT, () => app.quit())
 
   handle(IPC_CHANNELS.DB_EXPORT_TABLE, async (_, params: DbExportTableParams) => {
     const content = dbAdmin.exportTableData(params.table, params.format)

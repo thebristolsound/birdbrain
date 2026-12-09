@@ -5,6 +5,7 @@ import type { KnownEgress, LaunchedBrowserOption } from '@shared/types'
 import { refusalCode, type VpnWarningCheck } from '@shared/ipc'
 import { Button, Dialog, DialogContent, DialogTitle, Input } from '@renderer/components/ui'
 import { casesQueryOptions } from '@renderer/lib/api/cases'
+import { personasQueryOptions } from '@renderer/lib/api/personas'
 import { useSessionMutations } from '@renderer/lib/api/session'
 import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import { vpnStatusQueryOptions } from '@renderer/lib/api/egress'
@@ -68,8 +69,8 @@ const STEP_MARKS: Readonly<Record<StepProgress, { mark: string; className: strin
 // The start dialog (S2: `1b` to `1e`), mounted once at the root and opened for a Case from the
 // top bar or the command palette. It launches into the Case it was opened for, which it
 // activates first, as the capture menu's session start does. Opened where no Case is on screen,
-// it asks which Case, preset to the last one opened. The Persona picker is the Persona step's
-// (#1833).
+// it asks which Case, preset to the last one opened. The Persona picker defaults to none, and the
+// launch takes the Persona once (#1833).
 export function StartDialog() {
   const namedCaseId = useAppStore((s) => s.startDialogCaseId)
   const picking = useAppStore((s) => s.startDialogPicking)
@@ -115,6 +116,11 @@ export function StartDialog() {
   const { update } = useSettingsMutations()
 
   const [selectedPath, setSelectedPath] = useState('')
+  const { data: personas = [] } = useQuery({ ...personasQueryOptions, enabled: open })
+  const [pickedPersonaId, setPickedPersonaId] = useState('')
+  // Live Personas only: one deleted while the dialog is open drops back to none, as the select
+  // then shows.
+  const persona = personas.find(({ id }) => id === pickedPersonaId)
   // The browser being launched and the Egress it was launched with.
   const [launching, setLaunching] = useState<{
     browser: LaunchedBrowserOption
@@ -139,6 +145,7 @@ export function StartDialog() {
     setCancelling(false)
     setCancelError('')
     setPickedCaseId('')
+    setPickedPersonaId('')
     setTypedName('')
     setNameError('')
     setWarning(null)
@@ -264,6 +271,8 @@ export function StartDialog() {
     setRefusal(null)
     setLaunching({ browser, egress: knownEgress })
     const connection = portMode.checked ? 'port' : 'pipe'
+    // Read before the try: the React Compiler skips a component with optional chaining inside one.
+    const personaId = persona?.id
     let launchSent = false
     try {
       // A launch starts or joins a Capture Session, so it passes the VPN warning first
@@ -296,7 +305,10 @@ export function StartDialog() {
         return
       }
       launchSent = true
-      await launchBrowser(browser.executablePath, { connection })
+      await launchBrowser(
+        browser.executablePath,
+        personaId === undefined ? { connection } : { connection, personaId }
+      )
       dismiss()
     } catch (error) {
       // A cancelled attempt closes the dialog: when main says the launch was cancelled, and
@@ -445,8 +457,30 @@ export function StartDialog() {
                     browsers && <span className="block pt-1.5 text-text-faint">None found</span>
                   )}
                 </dd>
+                <dt className="pt-1.5 text-text-muted">
+                  <label htmlFor="launch-persona-select">Persona</label>
+                </dt>
+                <dd>
+                  <select
+                    id="launch-persona-select"
+                    value={persona?.id ?? ''}
+                    onChange={(e) => setPickedPersonaId(e.target.value)}
+                    className="h-7 w-full rounded border border-input bg-surface px-2 text-xs text-text-primary"
+                  >
+                    <option value="">None</option>
+                    {personas.map(({ id, label }) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </dd>
                 <dt className="text-text-muted">Profile</dt>
-                <dd className="text-text-secondary">New profile, deleted on close</dd>
+                <dd className="text-text-secondary">
+                  {persona
+                    ? `${persona.label}'s profile, kept on close`
+                    : 'New profile, deleted on close'}
+                </dd>
                 <dt className="text-text-muted">Egress</dt>
                 <dd>
                   {knownEgress ? (

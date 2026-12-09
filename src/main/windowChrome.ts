@@ -18,15 +18,27 @@ export type WindowTheme = 'dark' | 'light'
 export const TITLE_BAR_HEIGHT = 48
 
 // Mirrors --color-surface (the top bar's fill), --color-canvas (behind the renderer until
-// first paint) and --color-text-muted in globals.css, and `tint` is --color-accent-subtle
-// over --color-surface (the pop-out's bar). Hex because BrowserWindow takes a colour, not a
+// first paint), --color-text-muted and --color-elevated (the recovery window's fill) in
+// globals.css, and `tint` is --color-accent-subtle over --color-surface (the pop-out's bar). Hex because BrowserWindow takes a colour, not a
 // token.
 const THEME_COLORS: Record<
   WindowTheme,
-  { surface: string; canvas: string; symbol: string; tint: string }
+  { surface: string; canvas: string; symbol: string; tint: string; elevated: string }
 > = {
-  dark: { surface: '#111114', canvas: '#0b0b0d', symbol: '#a8a8b2', tint: '#1f2035' },
-  light: { surface: '#f1f1f4', canvas: '#fbfbfc', symbol: '#52525b', tint: '#e2e3f2' }
+  dark: {
+    surface: '#111114',
+    canvas: '#0b0b0d',
+    symbol: '#a8a8b2',
+    tint: '#1f2035',
+    elevated: '#202025'
+  },
+  light: {
+    surface: '#f1f1f4',
+    canvas: '#fbfbfc',
+    symbol: '#52525b',
+    tint: '#e2e3f2',
+    elevated: '#ffffff'
+  }
 }
 
 export function windowBackgroundColor(theme: WindowTheme): string {
@@ -105,6 +117,46 @@ export function popOutWindowOptions(
     show: false,
     title: 'Birdbrain · Capture Session',
     backgroundColor: popOutBackgroundColor(theme),
+    ...chrome
+  }
+}
+
+// The startup recovery window (#1739), drawn 480 pixels wide under a 30-pixel bar. A fixed
+// size: the page lays its states out for that width, and the tallest fits the height.
+export const RECOVERY_TITLE_BAR_HEIGHT = 30
+export const RECOVERY_SIZE = { width: 480, height: 460 } as const
+
+export function recoveryTitleBarOverlay(
+  theme: WindowTheme,
+  platform: NodeJS.Platform = process.platform
+): TitleBarOverlay | null {
+  if (platform === 'darwin') return null
+  const { surface, symbol } = THEME_COLORS[theme]
+  return { color: surface, symbolColor: symbol, height: RECOVERY_TITLE_BAR_HEIGHT }
+}
+
+// It opens before settings are read, so `theme` is the operating system's, not the saved one.
+export function recoveryWindowOptions(
+  theme: WindowTheme,
+  platform: NodeJS.Platform = process.platform
+): BrowserWindowConstructorOptions {
+  const chrome: BrowserWindowConstructorOptions =
+    platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 12, y: 8 } }
+      : {
+          titleBarStyle: 'hidden',
+          titleBarOverlay: recoveryTitleBarOverlay(theme, platform) ?? undefined,
+          autoHideMenuBar: true
+        }
+  return {
+    ...RECOVERY_SIZE,
+    useContentSize: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    show: false,
+    title: 'Birdbrain · Database recovery',
+    backgroundColor: THEME_COLORS[theme].elevated,
     ...chrome
   }
 }

@@ -24,12 +24,17 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/queries'
 import type { Capture, LaunchedBrowserStatus } from '@shared/types'
-import type { DeepLinkTarget, ExtensionAttachEvent, SessionStateEvent } from '@shared/ipc'
+import type {
+  DeepLinkTarget,
+  ExtensionAttachEvent,
+  ExtensionConnectionEvent,
+  SessionStateEvent
+} from '@shared/ipc'
 import { fakeBridge } from '../fakeBridge'
 
 // Registry of the callbacks the hook subscribes with, keyed by channel.
 type Handlers = {
-  extension?: (p: { connected: boolean }) => void
+  extension?: (p: ExtensionConnectionEvent) => void
   session?: (s: { sessionActive: boolean; activeCaseId?: string | null }) => void
   capture?: (e: unknown) => void
   newCapture?: (c: Capture) => void
@@ -120,12 +125,17 @@ describe('useServerStatus', () => {
     expect(useAppStore.getState().selectedCaptureId).toBe('cap-9')
   })
 
-  it('mirrors extension connection state into the store', () => {
+  it('mirrors extension connection state and its versions into the store', () => {
     renderHook(() => useServerStatus())
-    act(() => handlers.extension?.({ connected: true }))
+    act(() => handlers.extension?.({ connected: true, version: '0.9.2', appVersion: '0.9.4' }))
     expect(useAppStore.getState().connectedToExtension).toBe(true)
-    act(() => handlers.extension?.({ connected: false }))
+    expect(useAppStore.getState().extensionVersions).toEqual({
+      version: '0.9.2',
+      appVersion: '0.9.4'
+    })
+    act(() => handlers.extension?.({ connected: false, version: null, appVersion: '0.9.4' }))
     expect(useAppStore.getState().connectedToExtension).toBe(false)
+    expect(useAppStore.getState().extensionVersions).toBeNull()
   })
 
   it('updates session active state and appends capture activity', () => {

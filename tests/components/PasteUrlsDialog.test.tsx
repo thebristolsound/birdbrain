@@ -4,17 +4,26 @@ import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 // Each render of the box hands over the way that opening reports a finished queue, as the
-// queue's own late answer would still hold it.
+// queue's own late answer would still hold it. The box draws the dialog's Cancel button.
 const finishes = vi.hoisted(() => [] as Array<() => void>)
 vi.mock('@renderer/components/captures/AddUrlsBox', () => ({
-  AddUrlsBox: ({ caseId, onQueued }: { caseId: string; onQueued?: () => void }) => {
+  AddUrlsBox: ({
+    caseId,
+    onQueued,
+    onCancel
+  }: {
+    caseId: string
+    onQueued?: () => void
+    onCancel?: () => void
+  }) => {
     // Stands in for what the Operator has typed, which belongs to one opening.
     const [typed, setTyped] = useState('')
     finishes.push(() => onQueued?.())
     return (
       <div data-testid="box">
-        {caseId}
+        <span data-testid="box-case">{caseId}</span>
         <input aria-label="URLs" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <button onClick={onCancel}>Cancel</button>
       </div>
     )
   }
@@ -41,7 +50,7 @@ describe('PasteUrlsDialog', () => {
   it('closes when the queue of the opening on screen finishes', async () => {
     const onOpenChange = vi.fn()
     render(<PasteUrlsDialog caseId="case-1" open onOpenChange={onOpenChange} />)
-    expect((await screen.findByTestId('box')).textContent).toBe('case-1')
+    expect((await screen.findByTestId('box-case')).textContent).toBe('case-1')
     finishes[finishes.length - 1]()
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
@@ -58,7 +67,7 @@ describe('PasteUrlsDialog', () => {
     rerender(<PasteUrlsDialog caseId="case-1" open={false} onOpenChange={onOpenChange} />)
     await waitFor(() => expect(screen.queryByTestId('box')).toBeNull())
     rerender(<PasteUrlsDialog caseId="case-2" open onOpenChange={onOpenChange} />)
-    expect((await screen.findByTestId('box')).textContent).toBe('case-2')
+    expect((await screen.findByTestId('box-case')).textContent).toBe('case-2')
 
     finishFirst()
     expect(onOpenChange).not.toHaveBeenCalled()

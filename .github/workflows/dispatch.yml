@@ -79,7 +79,7 @@ jobs:
     # The `if:`. On main, anyone with write access can still start or re-run a
     # workflow, and a re-run keeps github.actor from the first attempt. So the job
     # admits a scheduled fire's first attempt, or an attempt github.triggering_actor
-    # says the maintainer started. doc-curator.yml and health.yml carry this guard,
+    # says the maintainer started. health.yml carries this guard,
     # claude.yml and jev-lens.yml's triage their own.
     #
     # Neither part stops a write collaborator who merges his own workflow change to
@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+      GH_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
     steps:
       # fetch-depth: 0 because the implementer's diff base and the reviewer's
       # completion controls are computed against origin/main, and the post-check
@@ -102,12 +102,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          token: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
 
       - name: Identity
         id: identity
         env:
-          BIRDBRAIN_AGENT_GH_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          BIRDBRAIN_AGENT_GH_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           BIRDBRAIN_AGENT_GH_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_EXPIRES }}
         run: bash .github/scripts/dispatch/identity.sh
@@ -124,7 +124,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.gate.outputs.run == 'true'
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.gate.outputs.run == 'true'
         with:
           node-version-file: .nvmrc
@@ -137,7 +137,7 @@ jobs:
       # so rename both together.
       # Pinned: on 2026-10-02 an unversioned install resolved to 2.1.197 while the
       # `latest` tag read 2.1.288, and DISPATCH_MODEL needs 2.1.280 or newer. Bump
-      # health.yml and doc-curator.yml with it.
+      # health.yml, pr-review.yml and review-fleet.yml with it.
       - name: Claude credential
         if: steps.gate.outputs.run == 'true'
         env:

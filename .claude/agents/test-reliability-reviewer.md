@@ -31,7 +31,9 @@ Write each claim as one sentence that names the behaviour said to be tested.
 
 Read the `Test reliability` check on the PR first. `gh pr checks <n> --json name,state,link`
 gives the `probe` job's state and its link, which ends in the job id;
-`gh run view --job <id> --log` prints the same report the job summary shows. The commit the
+`gh run view --job <id> --log` prints the same report the job summary shows, after the install
+output: `gh run view --job <id> --log | sed -n '/## Test reliability probe/,$p' | cut -f3-`
+prints only the report. The commit the
 report names is the merge commit GitHub builds from the head and `main`, not the head itself,
 so match the job to the pinned sha through `gh pr checks`. Use the job only when its `state` is `SUCCESS`: a pending
 job has no full report yet, and a failed one could not run. If no `probe` job for the pinned

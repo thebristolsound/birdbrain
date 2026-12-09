@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import type { CaptureEvent, FieldHit, LaunchedBrowserNotice } from '@shared/types'
+import type { ExtensionConnectionEvent } from '@shared/ipc'
+import type { ExtensionVersions } from '@renderer/lib/extensionVersion'
 
 // The viewer's tab lives in the store rather than in CaptureViewer because the
 // captures route has to know about it: the Wayback tab takes the full width,
@@ -21,6 +23,8 @@ interface AppState {
   // Session records into its Active Case wherever the Operator is looking.
   activeCaseId: string | null
   connectedToExtension: boolean
+  // The connected extension's reported version beside the app's, or null while none is connected.
+  extensionVersions: ExtensionVersions | null
   selectedCaptureId: string | null
   selectedCaptureIds: Set<string>
   // Which note the Notes tab should mark as selected when it next renders.
@@ -117,6 +121,7 @@ interface AppState {
   setSessionActive: (active: boolean) => void
   setActiveCaseId: (caseId: string | null) => void
   setConnectedToExtension: (connected: boolean) => void
+  setExtensionConnection: (event: ExtensionConnectionEvent) => void
   setCommandPaletteOpen: (open: boolean) => void
   toggleCommandPalette: () => void
   openStartDialog: (caseId: string) => void
@@ -204,6 +209,7 @@ export const useAppStore = create<AppState>((set) => ({
   sessionActive: false,
   activeCaseId: null,
   connectedToExtension: false,
+  extensionVersions: null,
   selectedCaptureId: null,
   selectedCaptureIds: new Set(),
   selectedNoteId: null,
@@ -241,6 +247,11 @@ export const useAppStore = create<AppState>((set) => ({
   setSessionActive: (active) => set({ sessionActive: active }),
   setActiveCaseId: (caseId) => set({ activeCaseId: caseId }),
   setConnectedToExtension: (connected) => set({ connectedToExtension: connected }),
+  setExtensionConnection: ({ connected, version, appVersion }) =>
+    set({
+      connectedToExtension: connected,
+      extensionVersions: connected ? { version, appVersion } : null
+    }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   toggleCommandPalette: () => set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
   openStartDialog: (caseId) => set({ startDialogCaseId: caseId, startDialogPicking: false }),

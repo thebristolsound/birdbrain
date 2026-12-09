@@ -2,9 +2,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import type { Selector } from '@shared/types'
 import * as dataExtractor from '@main/services/dataExtractor'
 import * as fieldExtractor from '@main/services/search/fieldExtractor'
-import { handleExtractionMessage } from '@main/services/extraction/processHandler'
+import {
+  handleExtractionMessage,
+  handleProcessMessage,
+  handleSelectorCheckMessage
+} from '@main/services/extraction/processHandler'
 import {
   FIXTURE_DIR,
   FIXTURE_KNOWN_ANSWERS,
@@ -190,5 +195,96 @@ describe('handleExtractionMessage', () => {
       ok: false,
       error: { name: 'Error', code: null, message: 'not an Error' }
     })
+  })
+})
+
+// The launched browser's live Selector check (#2423), answered by the ingest rule.
+describe('handleSelectorCheckMessage', () => {
+  const selector = (id: string, pattern: string, isRegex = false): Selector => ({
+    id,
+    caseId: 'case-1',
+    pattern,
+    isRegex,
+    enabled: true,
+    createdAt: '2026-12-07T00:00:00.000Z'
+  })
+  const TEXT = 'Acme Widgets order ACME-4471 shipped'
+  // selectorMatch.test.ts's pair: a match given 30 s, nowhere near finished at 1 ms.
+  const BACKTRACKING = selector('slow', '(a+)+b', true)
+  const BACKTRACKING_TEXT = `${'a'.repeat(23)}X/aaab`
+
+  it('answers one outcome per Selector, in the order sent', () => {
+    const brand = selector('brand', 'acme widgets')
+    const order = selector('order', 'ACME-\\d{4}', true)
+    const harbor = selector('harbor', 'harbor')
+    const reply = handleSelectorCheckMessage({
+      id: 11,
+      kind: 'selectors',
+      text: TEXT,
+      selectors: [harbor, brand, order]
+    })
+    expect(reply).toEqual({
+      id: 11,
+      kind: 'selectors',
+      outcomes: ['no-match', 'match', 'match'],
+      durationMs: expect.any(Number)
+    })
+    const reversed = handleSelectorCheckMessage({
+      id: 12,
+      kind: 'selectors',
+      text: TEXT,
+      selectors: [order, brand, harbor]
+    })
+    expect(reversed.outcomes).toEqual(['match', 'match', 'no-match'])
+  })
+
+  it('answers timeout for a Selector its budget ran out on, apart from no-match', () => {
+    const reply = handleSelectorCheckMessage(
+      {
+        id: 13,
+        kind: 'selectors',
+        text: BACKTRACKING_TEXT,
+        selectors: [BACKTRACKING, selector('absent', 'harbor')]
+      },
+      1
+    )
+    expect(reply.outcomes).toEqual(['timeout', 'no-match'])
+  })
+
+  it('answers an empty list for no Selectors', () => {
+    expect(
+      handleSelectorCheckMessage({ id: 14, kind: 'selectors', text: TEXT, selectors: [] }).outcomes
+    ).toEqual([])
+  })
+})
+
+describe('handleProcessMessage', () => {
+  it('answers a Selector check as one', () => {
+    const reply = handleProcessMessage({
+      id: 21,
+      kind: 'selectors',
+      text: 'visit evil.com',
+      selectors: [
+        {
+          id: 's',
+          caseId: 'c',
+          pattern: 'evil.com',
+          isRegex: false,
+          enabled: true,
+          createdAt: '2026-12-07T00:00:00.000Z'
+        }
+      ]
+    })
+    expect(reply).toMatchObject({ id: 21, kind: 'selectors', outcomes: ['match'] })
+  })
+
+  it('answers a request with no kind as an extraction, as before the check existed', () => {
+    const reply = handleProcessMessage({
+      id: 22,
+      mhtmlPath: join(FIXTURE_DIR, 'cnn-pope-synthetic.mhtml'),
+      htmlPath: join(FIXTURE_DIR, 'absent.html')
+    })
+    if ('kind' in reply || !reply.ok) throw new Error('not an extraction reply')
+    expect(rowKeys(reply.rows)).toEqual(FIXTURE_KNOWN_ANSWERS['cnn-pope-synthetic.mhtml'])
   })
 })

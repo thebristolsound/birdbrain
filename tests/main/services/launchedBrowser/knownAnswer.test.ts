@@ -14,10 +14,11 @@ import { createServer } from 'net'
 import { tmpdir } from 'os'
 import { dirname, join, relative } from 'path'
 import { MANIFEST_FILENAME } from '@shared/constants'
-import type { BrowserFamily, EgressSetting, LaunchedBrowserStatus } from '@shared/types'
+import type { BrowserFamily, EgressSetting, LaunchedBrowserStatus, Persona } from '@shared/types'
 import { closeDatabase, initDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { getCaptureCount } from '@main/services/db/captureRepo'
+import { createPersona } from '@main/services/db/personaRepo'
 import { initManifest } from '@main/services/manifest'
 import { createSessionService, type SessionService } from '@main/services/session'
 import { ensureCaseDir, initStorage } from '@main/services/storage'
@@ -33,6 +34,7 @@ import {
   type LaunchHooks
 } from '@main/services/launchedBrowser/launcher'
 import type { LaunchArgsInput } from '@main/services/launchedBrowser/launchArgs'
+import { personaProfileDir } from '@main/services/launchedBrowser/profiles'
 import {
   createLaunchedBrowserService,
   type LaunchedBrowserService
@@ -352,6 +354,62 @@ describe.skipIf(skipReason !== null)(
           expect(await stopSession(h)).toEqual([])
           expect(existsSync(sessionFolder)).toBe(false)
           expect(h.service.status()).toEqual({ state: 'none' })
+          expect(h.logged).toEqual([])
+        },
+        LAUNCH_MS
+      )
+    })
+
+    // Persona at launch (#1833): the Persona's own profile, kept, with password saving off
+    // before the first launch and still off after Browser.close (probe P15).
+    describe('under a Persona', () => {
+      let h: Harness
+      let persona: Persona
+      let profileDir: string
+      let preferencesAtSpawn: unknown
+      const preferences = () =>
+        JSON.parse(readFileSync(join(profileDir, 'Default', 'Preferences'), 'utf8')) as Record<
+          string,
+          unknown
+        >
+
+      beforeAll(async () => {
+        persona = createPersona({ label: 'Harbor Desk' })
+        profileDir = personaProfileDir(sessionData, persona.id, FAMILY)
+        h = harness(DIRECT, (input) => {
+          preferencesAtSpawn = preferences()
+          return buildSuiteLaunchArgs(input)
+        })
+        await h.service.launch(BROWSER, { connection: 'pipe', personaId: persona.id })
+      }, LAUNCH_MS)
+
+      it("spawns the browser on the Persona's profile with sync and password saving off", () => {
+        expect(h.spawns).toHaveLength(1)
+        const [{ args }] = h.spawns
+        expect(args).toContain(`--user-data-dir=${profileDir}`)
+        expect(args).toContain('--disable-sync')
+        expect(h.browser().profile).toEqual({ personaId: persona.id, profileDir })
+        expect(preferencesAtSpawn).toEqual({ credentials_enable_service: false })
+      })
+
+      it('shows the Persona the launch took', () => {
+        expect(openSummary(h.service.status()).persona).toEqual({
+          id: persona.id,
+          label: 'Harbor Desk'
+        })
+        expect(h.service.launchedPersona()).toEqual({ id: persona.id, label: 'Harbor Desk' })
+      })
+
+      it(
+        'keeps the profile, with password saving still off, once Browser.close has closed it',
+        async () => {
+          expect(await stopSession(h)).toEqual([])
+          expect(h.service.status()).toEqual({ state: 'none' })
+          expect(existsSync(profileDir)).toBe(true)
+          // The browser rewrote the file it was given, and kept the preference.
+          expect(Object.keys(preferences()).length).toBeGreaterThan(1)
+          expect(preferences().credentials_enable_service).toBe(false)
+          expect(h.service.launchedPersona()).toBeUndefined()
           expect(h.logged).toEqual([])
         },
         LAUNCH_MS

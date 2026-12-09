@@ -63,7 +63,8 @@ export function chooseBrowserExecutable(): Promise<LaunchedBrowserOption | null>
 }
 
 // Resolves once the browser is open and its Capture Session runs. A refusal rejects with an
-// Error that keeps main's code, for the start dialog's cards.
+// Error that keeps main's code, for the start dialog's cards. A Persona's id in the options
+// launches the browser on that Persona's browser profile.
 export function launchBrowser(
   executablePath: string,
   options: LaunchedBrowserLaunchOptions

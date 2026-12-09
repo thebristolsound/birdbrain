@@ -2,9 +2,13 @@
 
 **Date:** 2026-10-17
 
-**Status:** Design, awaiting approval. Nothing here is implemented. Decisions D1 to D17 are
-proposals for the maintainer to rule on, and open questions Q1 to Q4 need an answer before the code
-briefs that name them.
+**Status:** Approved on 2026-12-05. Nothing here is implemented. In a T3 Code chat on 2026-12-05
+the maintainer approved decisions D1 to D17 and answered questions Q1 to Q4 with this spec's
+recommendations; the "Design input" section of
+[#1500](https://github.com/thebristolsound/birdbrain/issues/1500) records it. The text below is the spec
+as proposed, with each answer noted under its question. The probe of step 1 has run, and
+[Amendments proposed from the probe](#amendments-proposed-from-the-probe) lists the seven changes
+its answers ask for. Four are ruled and three are still proposals.
 
 **Decisions this rests on:**
 [ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) (the app is the only
@@ -801,7 +805,7 @@ code decides which bytes become evidence", not an amendment; the maintainer may 
 
 ## Decisions
 
-Each is a proposal awaiting the maintainer's ruling.
+Each was a proposal. The maintainer approved all seventeen on 2026-12-05.
 
 - **D1. The Companion relays and the engine decides** ([The pipe](#the-pipe)).
 - **D2. HTTP request and response round trips on the existing Capture Server**, opened by the
@@ -887,11 +891,15 @@ no host program. Option (d) can ship with (b) or before it, as the cheaper fix f
 other-extension case. Q1 needs a ruling before step 4, because it fixes the relay's
 message shape.
 
+Answered 2026-12-05: (b). Answered 2026-12-06: (d) ships with (b), in step 4.
+
 **Q2. Does the stage-2 verifier step also teach `companion`?** If this spec is approved before that
 step merges, `companion` and its absence reasons can ride the same release and schema number. A
 released verifier cannot be recalled, and each verifier release asks Shared Case members to upgrade
 together. Recommendation: yes, if the stage-2 step has not merged by then; otherwise step 3 takes
 the next number in the manifest schema lane.
+
+Answered 2026-12-05: as recommended.
 
 **Q3. Correct ADR-0034's infobar wording?** ADR-0034 says the per-Capture attach "shows Chrome's
 debugging infobar for the length of one Capture". Chromium's source shows it in every window and
@@ -899,6 +907,8 @@ hides it five seconds after the last detach (see
 [The `debugger` permission](#the-debugger-permission)). Recommendation: amend the sentence to "in
 every Chrome window, from the attach until about five seconds after the detach". The decision does
 not change.
+
+Answered 2026-12-05: amend it. ADR-0034 carries the amendment under that date.
 
 **Q4. Accept that a `companion` Capture records no HTTP status or response headers?** `extension`
 Captures anchor both, from `webRequest` (#119, #797). ADR-0034's consequences do not mention the
@@ -919,6 +929,8 @@ loss.
 Recommendation: (a), because (b) adds a field whose meaning a reader has to learn and (c) undoes
 part of ADR-0034. If the maintainer wants a status, (b) is the only option that leaves ADR-0034
 whole.
+
+Answered 2026-12-05: (a). ADR-0034 carries the amendment under that date.
 
 **Probe questions for step 1:**
 
@@ -953,6 +965,154 @@ whole.
 - **P12. Tabs not in front.** A Capture of a background tab, and of a tab in a minimized window.
   The stage-2 probe captured a tab behind another in launched Chrome 150 over the debugging pipe
   (probe P2); this checks the same over `chrome.debugger` in the everyday browser.
+
+## Amendments proposed from the probe
+
+**Status of this section:** proposed on 2026-12-08. The text above is unchanged. In a T3 Code
+chat on 2026-12-08 the maintainer ruled on the four amendments that hold a choice, A1, A4, A5, and
+A6, taking the recommended option of each; the ruling is noted under each. A2, A3, and A7 hold no
+choice and are still proposals. The relay and capture steps of the
+[PR split](#proposed-pr-split) wait for those three.
+
+The [probe](2026-12-06-capture-engine-companion-probe-spike.md) measured P1 to P12 on Chromium 155
+and Chrome for Testing 159 on Linux, and on Brave 158 and Chrome 158 on Windows. Seven of its
+answers differ from what this spec says or assumes. Two contradict its text (A2, A3). Three
+answer a question it left to the probe, in a way that changes a decision (A1, A6, A7). Two meet a
+case it does not cover (A4, A5). The four builds agreed on each, with the one exception A3 names. Each amendment gives the measured answer, the text it changes, and what the
+probe left open. A1, A4, A5, and A6 each hold a choice, stated as options with a recommendation.
+Edge and macOS are not measured.
+
+**A1. The screenshot comes back in device pixels (D8, D9, P4).** Over `chrome.debugger` the
+image is the CSS content size times `devicePixelRatio`, with a clip `scale` of 1, at forced scales
+of 1, 1.25, 1.5, and 2 and at a real ratio of 1.18. `contentSize` from `Page.getLayoutMetrics`
+gives that device size, and the probe read the ratio itself as `devicePixelRatio` in the isolated
+world, a read D3's script list would gain. D8's bullet
+"The caps may need the device pixel ratio" is replaced by one of two rules:
+
+- **Option 1, keep the display's pixels.** The engine applies the renderer's arithmetic
+  (`fullPageScreenshotWith` in `backgroundRenderer.ts`) to the device size: the clip `scale` falls
+  below 1 only when the device width passes `MAX_CAPTURE_DIMENSION_PX`, and the height is cut
+  where the device height passes that cap or the image passes `MAX_CAPTURE_PIXELS`. The cost is
+  coverage. At a ratio of 2 and a page 1,200 CSS pixels wide, the image stops at 6,666 CSS pixels
+  of height, against 16,384 at a ratio of 1, so `truncated` is true far sooner on a dense display.
+  The signed screenshot record has no field for the ratio (`src/shared/schemas.ts`), so an entry
+  would hold a content width of 1,200, an image width of 2,400, and `scaled: false` with nothing to
+  explain them. This option therefore adds a ratio to the record, in the verifier step (D17).
+- **Option 2, bring the image back to CSS pixels.** The engine sets the clip `scale` to one over
+  the ratio, times the renderer's own scale for an over-wide page. The image then has the size,
+  the coverage, and the record of a `background` Capture of the same page, and the record needs no
+  new field. `scaled` is true only when the renderer's own factor is below 1, never because of the
+  ratio, and `truncated` is set as the renderer sets it, from the clip's height against the
+  content height in CSS pixels. The cost is resolution: the image is coarser than the Operator's
+  display. The probe's first runs did not try a clip `scale` below 1 over `chrome.debugger`; the
+  run noted under the ruling did.
+
+Recommended: option 2, after one probe run that confirms the image comes back at the CSS size at
+ratios 1.25, 1.5, and 2. Either way, D9's height cap for Scroll-to-load follows the same rule.
+Option 1 alone would need a tolerance in the comparison that sets `truncated`, because the image
+height differed from `contentSize` by one pixel at a ratio of 2.
+
+Ruled 2026-12-08: option 2, once a probe run confirmed it. The run was made the same day and is
+under P4 of the probe: with a clip `scale` of one over the ratio the image came back at exactly
+the CSS content size, at ratios 1.25, 1.5, and 2 on Chromium 155 and at 1.25 and 2 on Chrome for
+Testing 159, on Linux. It was not run on Windows or at a ratio that is not forced. The verifier
+step gains no ratio field.
+
+**A2. Open developer tools do not end the Capture (the `debugger` permission, the failure table,
+P6).** The session attached with the developer tools already open, survived their opening during
+a command, and `onDetach` did not fire. Two passages change. The sentence that quotes the API
+reference, that the session ends when "Chrome DevTools is being invoked for the attached tab", and
+calls it a failure row, drops that case. The failure row "DevTools opens on the tab, or the tab
+closes" becomes "The tab closes", with the detach reason `target_closed`. A Capture taken with the
+tools docked proceeds, at the width the docked tools leave the page. Open: the probe did not check
+that the artifacts of such a Capture are sound, so the capture step's validation adds one Capture
+with the tools docked.
+
+**A3. The infobar has two buttons (the `debugger` permission, P5).** The bullet "The infobar's
+only button is **Cancel**" becomes: the infobar has **Cancel** and a close button. On Chromium
+155, Brave 158, and Chrome 158 a click on either detached the session with the reason
+`canceled_by_user` and failed the pending command with `Detached while handling command.` On
+Chrome for Testing 159 only **Cancel** was clicked. The failure row for **Cancel** names both
+buttons. After **Cancel** the infobar closed within half a second on the Linux builds. After a
+detach by the extension it stays about five seconds, in every window, as Q3's amended wording says. It took 55 to 57 CSS pixels
+from the viewport.
+
+**A4. Another extension's debugger session does not refuse the attach (P6).** Two extensions held
+a session on one tab at the same time. P6 lists "another extension attached" among refused
+attaches, so the probe question's premise is wrong, and no other text names the case. A second
+session can change the page during a Capture, and the engine cannot see that session. This spec
+does not say whether that is acceptable. Options: record nothing and name it as a limit in the
+threat model beside what any installed extension can already do to a page, or have the Companion
+refuse a Capture while it can see that another extension is debugging the tab, which needs a
+check the probe did not look for. Recommended: the first, because this stage adds no way to see
+the other session.
+
+Ruled 2026-12-08: the first. The threat model names it as a limit when the capture step ships.
+
+**A5. A PDF in the browser's viewer attaches (P6).** The attach to the PDF viewer succeeded, and
+`Page.captureSnapshot` returned a file the probe did not inspect: 67,191 characters on Chromium,
+421,517 on Brave, and 122,137 on Chrome for the same PDF. This spec does not say what a
+`companion` Capture of a PDF holds, and what today's extension saves for a PDF tab was not
+checked. Options: run the sequence and keep whatever it returns, or have the engine abandon the
+Capture of a PDF tab with a toast that says a PDF cannot be captured this way yet. Recommended:
+the second, because nobody has looked at what the first produces. Open: how the engine tells that
+a tab shows the PDF viewer. Reading `document.contentType` in the isolated world is the obvious
+candidate, and the probe did not measure it. A PDF embedded in a frame of an ordinary page is not
+covered by either option.
+
+Ruled 2026-12-08: the second. A Capture of a PDF tab is abandoned with a message, for now. How the
+engine detects the viewer is still open.
+
+**A6. The settle wait cannot see a request in flight without `Network` (D7 step 4, D3, P8).**
+Without `Network` the engine sees a load in the page's resource timing only once it has finished.
+D3 allows `Network.enable` "only if probe question P8 shows the engine needs them to wait for lazy
+loads, and that the page cannot tell". The probe shows the need. Its one check of whether the page
+can tell failed its positive control on every build, so that half is unanswered. Options:
+
+- **Option 1, wait without `Network`.** The engine sets a `PerformanceObserver` for resource
+  entries in the isolated world, a script D3's list would gain, and waits until none has arrived for `NETWORK_IDLE_MS`, inside the
+  bounds D7 step 4 already names. It uses the observer and not the buffered list, because browsers
+  cap that list at 250 entries by default and a page can clear it. This is a weaker wait than the
+  renderer's, which counts requests in flight: any response that takes longer than
+  `NETWORK_IDLE_MS` after the last finished one is missed. The probe's own fixture shows it, with
+  one lazy image finishing within a second and the next at three seconds.
+- **Option 2, enable `Network`.** The engine counts requests in flight, as the renderer does.
+  Whether a page can detect it is not known.
+
+Recommended: option 1 for the first release of the capture step, with its cost named in the
+published description of a `companion` Capture, and a later probe with a detector that passes its
+positive control before `Network` joins D3's list.
+
+Ruled 2026-12-08: option 1, with its cost stated and the later probe of detection.
+
+**A7. A navigation fails the session's commands without `onDetach` (D7, the failure table, P6).**
+When the tab navigated during a command, the command failed with
+`Inspected target navigated or closed`, the next command failed with
+`Not attached to an active page`, and `onDetach` did not fire. The relay treats either error as
+the end of the session, detaches, and the engine abandons the Capture. The failure row "The URL
+changes during the Capture" gains this as a second way to reach the same outcome and the same
+toast. The probe sent one further command after the navigation and did not test whether a later
+one would answer.
+
+**Further answers the plan has to account for.** None contradicts this spec.
+
+- **Size (P3).** The largest MHTML one `sendCommand` answer carried was 163.8 million characters,
+  on Brave. On Chrome the 150 MB and 200 MB pages ended with the browser gone. No answer at
+  `MAX_MHTML_SIZE` was measured. The failure table's timeout row is the path for an MHTML command
+  that never answers, and the capture step needs a test for it.
+- **A minimized window (P12).** MHTML and the PDF returned at once, and the screenshot took 91 to
+  179 seconds. The capture step's timeout for the screenshot decides whether such a Capture keeps
+  its screenshot or records it absent as `failed`.
+- **Reload (P10).** On Chrome 158 a Reload at `chrome://extensions` that added `debugger` left the
+  extension enabled with no warning, in a profile that had held the permission before. A first
+  grant and a packed update are not measured.
+- **File access (P6).** An extension loaded by hand on Chrome 158 had file access from the start.
+  With it off, the attach to a `file:` page failed with
+  `Cannot navigate to a file URL without local file access.`
+- **Branded Chrome ignores `--load-extension`.** Chrome 158 on Windows logged that the switch is
+  not allowed. Chrome for Testing 159 loaded the extension with the switch and
+  `--disable-features=DisableLoadExtensionCommandLineSwitch` together, and the probe did not try it
+  without that second switch or on the build [Validation](#validation) pins.
 
 ## Proposed PR split
 
@@ -1037,7 +1197,7 @@ Companion a permission that drives the Operator's signed-in tabs. It is evidence
 blocking tier, so it gets human review and does not merge automatically. The engine's `companion`
 module joins the blocking tier of the
 [evidence-affecting paths assessment](2026-07-31-evidence-affecting-paths-assessment.md). The plan
-waits for the maintainer's approval of this spec and answers to Q1 to Q4, and the changes to
+waited for the maintainer's approval of this spec and answers to Q1 to Q4, given on 2026-12-05, and the changes to
 `SECURITY.md`, the threat model, the published docs that describe extension capture
 (`website/content/docs/architecture.mdx`, `features.mdx`, `adoption-guide.mdx`, and
 `tester-guide.mdx`), the agent doc `docs/agents/capture-pipeline.md`, and the options page's

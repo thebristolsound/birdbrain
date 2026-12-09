@@ -91,7 +91,11 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    do not read it through the check-runs API. Find the run with
    `gh run list --workflow test-reliability.yml --commit <sha> --json databaseId,conclusion`
    and read the tables with `gh run view <run id> --log`; the `gh api .../jobs/<id>/logs`
-   route refuses the log without an extra flag. The job is advisory and never fails on a
+   route refuses the log without an extra flag. The log opens with the install output, and the
+   report starts at its `## Test reliability probe` line, with `### Revert probe` and
+   `### Mutation probe` under it:
+   `gh run view <run id> --log | sed -n '/## Test reliability probe/,$p' | cut -f3-` prints
+   the report without the job and step columns. The job is advisory and never fails on a
    finding. For each item on behaviour the PR claims is tested, decide whether a test would
    catch that behaviour breaking: one that would not is a finding, blocking on a blocking-tier
    evidence path, and an equivalent mutant is not. The `test-reliability-reviewer`

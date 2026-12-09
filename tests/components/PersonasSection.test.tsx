@@ -1,11 +1,23 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { Persona, PersonaImportResult } from '@shared/types'
+import type {
+  LaunchedBrowserStatus,
+  LaunchedBrowserSummary,
+  Persona,
+  PersonaImportResult
+} from '@shared/types'
+import type { PersonaCookieSummary } from '@shared/ipc'
 import { PersonasSection } from '@renderer/components/settings/PersonasSection'
+import { useAppStore } from '@renderer/stores/appStore'
+import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { fakeBridge } from '../renderer/fakeBridge'
+
+// The app's client toasts every failed mutation through notify.
+const notifyError = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/lib/notify', () => ({ notify: { error: notifyError } }))
 
 const persona: Persona = {
   id: 'p-1',
@@ -22,24 +34,56 @@ let update: ReturnType<typeof vi.fn>
 let remove: ReturnType<typeof vi.fn>
 let importCookies: ReturnType<typeof vi.fn>
 let storageState: ReturnType<typeof vi.fn>
+let describePersona: ReturnType<typeof vi.fn>
 
-function renderSection() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+// The clock every row is rendered against: 2026-12-01 12:00 UTC.
+const NOW_MS = Date.UTC(2026, 11, 1, 12)
+const NOW_S = NOW_MS / 1000
+const DAY_S = 86_400
+
+function renderSection(
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+) {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  return render(<PersonasSection />, { wrapper: Wrapper })
+  return render(<PersonasSection nowMs={NOW_MS} />, { wrapper: Wrapper })
 }
 
-function bridge(personas: Persona[], encryptionAvailable = true) {
+// The row's cookie line once the count has loaded.
+async function cookieLine() {
+  await waitFor(() =>
+    expect(screen.getByTestId('persona-cookies').getAttribute('data-state')).not.toBe('loading')
+  )
+  return screen.getByTestId('persona-cookies')
+}
+
+function bridge(
+  personas: Persona[],
+  encryptionAvailable = true,
+  launched: LaunchedBrowserStatus = { state: 'none' }
+) {
   list = vi.fn(async () => personas)
   create = vi.fn(async (params: { label: string }) => ({ ...persona, id: 'p-new', ...params }))
   update = vi.fn(async (params: { id: string; label?: string }) => ({ ...persona, ...params }))
   remove = vi.fn(async () => true)
   importCookies = vi.fn(async (): Promise<PersonaImportResult | null> => null)
   storageState = vi.fn(async () => ({ encryptionAvailable }))
+  describePersona = vi.fn(async (): Promise<PersonaCookieSummary> => ({
+    count: 0,
+    earliestExpiry: null
+  }))
   fakeBridge({
-    persona: { list, create, update, delete: remove, import: importCookies, storageState }
+    persona: {
+      list,
+      create,
+      update,
+      delete: remove,
+      import: importCookies,
+      storageState,
+      describe: describePersona
+    },
+    launchedBrowser: { status: vi.fn(async () => launched) }
   })
 }
 
@@ -95,23 +139,12 @@ describe('PersonasSection empty state', () => {
 describe('PersonasSection rows', () => {
   beforeEach(() => bridge([persona]))
 
-  it('lists the persona with no import yet and a second add button', async () => {
+  it('lists the persona with a second add button and no import summary', async () => {
     renderSection()
     await screen.findByTestId('persona-row-p-1')
-    expect(screen.getByTestId('persona-import-summary').textContent).toBe(
-      'No cookies imported yet.'
-    )
+    expect(screen.queryByTestId('persona-import-summary')).toBeNull()
     expect(screen.getByTestId('persona-add')).toBeTruthy()
     expect(screen.queryByTestId('personas-empty')).toBeNull()
-  })
-
-  it('shows the last import from the row when one is recorded', async () => {
-    bridge([{ ...persona, lastImportAt: '2026-09-22T09:30:00.000Z', lastImportCount: 1 }])
-    renderSection()
-    await screen.findByTestId('persona-row-p-1')
-    expect(screen.getByTestId('persona-import-summary').textContent).toMatch(
-      /^Last import: 1 cookie on /
-    )
   })
 
   it('renames on blur with a trimmed label and skips an unchanged or blank one', async () => {
@@ -192,8 +225,10 @@ describe('PersonasSection rows', () => {
     renderSection()
     fireEvent.click(await enabledImportButton())
     await waitFor(() => expect(importCookies).toHaveBeenCalled())
-    expect(screen.getByTestId('persona-import-summary').textContent).toBe(
-      'No cookies imported yet.'
+    await waitFor(() => expect(importCookies.mock.results[0]?.type).toBe('return'))
+    expect(screen.queryByTestId('persona-import-summary')).toBeNull()
+    expect((await cookieLine()).textContent).toBe(
+      'No cookies yet. Import cookies to sign this Persona in.'
     )
   })
 
@@ -226,6 +261,356 @@ describe('PersonasSection rows', () => {
     fireEvent.click(screen.getByTestId('delete-persona-confirm'))
     await waitFor(() => expect(remove).toHaveBeenCalled())
     expect(screen.getByTestId('delete-persona-dialog')).toBeTruthy()
+  })
+})
+
+// State 15 (`1q`, #1833): no delete of a Persona whose launched browser runs.
+describe('PersonasSection delete while the Persona’s browser runs', () => {
+  const launchedUnder = (id: string): LaunchedBrowserSummary => ({
+    family: 'chrome',
+    label: 'Google Chrome',
+    caseId: 'case-1',
+    persona: { id, label: 'Research account' },
+    version: '149.0.7827.55',
+    extensionWarnings: [],
+    sessionStartedAt: null,
+    tabs: []
+  })
+
+  beforeEach(() => useAppStore.setState({ stopConfirmOpen: false }))
+
+  it('refuses with the reason, offers to end the Capture Session, and deletes nothing', async () => {
+    bridge([persona], true, { state: 'open', browser: launchedUnder('p-1') })
+    renderSection()
+    fireEvent.click(await screen.findByTestId('persona-delete'))
+    const dialog = await screen.findByTestId('delete-persona-refused')
+    expect(dialog.textContent).toBe(
+      'Research account’s browser is open' +
+        'End the Capture Session before deleting this Persona.' +
+        'CancelEnd Capture Session…'
+    )
+    expect(screen.queryByTestId('delete-persona-confirm')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'End Capture Session…' }))
+    await waitFor(() => expect(screen.queryByTestId('delete-persona-refused')).toBeNull())
+    expect(useAppStore.getState().stopConfirmOpen).toBe(true)
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['starting', { state: 'starting', browser: launchedUnder('p-1'), step: 'browser' }],
+    ['closing', { state: 'closing', browser: launchedUnder('p-1') }]
+  ] as const)('refuses while the browser is %s, with only Cancel', async (_state, status) => {
+    bridge([persona], true, status)
+    renderSection()
+    fireEvent.click(await screen.findByTestId('persona-delete'))
+    const dialog = await screen.findByTestId('delete-persona-refused')
+    expect(screen.queryByRole('button', { name: 'End Capture Session…' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(dialog.isConnected).toBe(false))
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('shows the refusal when main refuses a delete the status had not caught up with', async () => {
+    bridge([persona])
+    remove.mockRejectedValueOnce({
+      message: "Research account's browser is open.",
+      code: 'PERSONA_BROWSER_OPEN'
+    })
+    renderSection()
+    fireEvent.click(await screen.findByTestId('persona-delete'))
+    await screen.findByTestId('delete-persona-dialog')
+    fireEvent.click(screen.getByTestId('delete-persona-confirm'))
+    expect(await screen.findByTestId('delete-persona-refused')).toBeTruthy()
+    expect(screen.queryByTestId('delete-persona-dialog')).toBeNull()
+  })
+
+  // The app's client: state 15 is the answer to main's refusal, so only another failure toasts.
+  describe('with the app’s failure toast', () => {
+    beforeEach(() => notifyError.mockReset())
+    afterEach(() => appQueryClient.clear())
+
+    it('shows state 15 and no toast when main refuses for the open browser', async () => {
+      bridge([persona])
+      remove.mockRejectedValueOnce({
+        message: "Research account's browser is open.",
+        code: 'PERSONA_BROWSER_OPEN'
+      })
+      renderSection(appQueryClient)
+      fireEvent.click(await screen.findByTestId('persona-delete'))
+      fireEvent.click(await screen.findByTestId('delete-persona-confirm'))
+      expect(await screen.findByTestId('delete-persona-refused')).toBeTruthy()
+      expect(notifyError).not.toHaveBeenCalled()
+    })
+
+    it('toasts any other failure and keeps the confirmation open', async () => {
+      bridge([persona])
+      const failure = new Error("A browser still holds the Persona's browser profile (chrome)")
+      remove.mockRejectedValueOnce(failure)
+      renderSection(appQueryClient)
+      fireEvent.click(await screen.findByTestId('persona-delete'))
+      fireEvent.click(await screen.findByTestId('delete-persona-confirm'))
+      await waitFor(() =>
+        expect(notifyError).toHaveBeenCalledWith("Couldn't delete persona.", {
+          code: 'mutation.failed',
+          cause: failure
+        })
+      )
+      expect(screen.getByTestId('delete-persona-dialog')).toBeTruthy()
+      expect(screen.queryByTestId('delete-persona-refused')).toBeNull()
+    })
+
+    it('closes and refetches the list once the delete is done', async () => {
+      bridge([persona])
+      renderSection(appQueryClient)
+      fireEvent.click(await screen.findByTestId('persona-delete'))
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+      fireEvent.click(await screen.findByTestId('delete-persona-confirm'))
+      await waitFor(() => expect(screen.queryByTestId('delete-persona-dialog')).toBeNull())
+      expect(remove).toHaveBeenCalledWith('p-1')
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+      expect(notifyError).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each([
+    ['another Persona', { state: 'open', browser: launchedUnder('p-2') }],
+    ['the browser has closed', { state: 'closed', browser: launchedUnder('p-1') }]
+  ] as const)('confirms the delete as usual when %s', async (_case, status) => {
+    bridge([persona], true, status)
+    renderSection()
+    fireEvent.click(await screen.findByTestId('persona-delete'))
+    await screen.findByTestId('delete-persona-dialog')
+    fireEvent.click(screen.getByTestId('delete-persona-confirm'))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('p-1'))
+  })
+})
+
+// #2382: each row shows what the Persona's session holds, read through
+// `persona:describe`, and points at "Import cookies" when it holds nothing or
+// its earliest expiry is within seven days of the injected clock.
+describe('PersonasSection cookie count and expiry', () => {
+  const imported = (agoMs: number): Persona => ({
+    ...persona,
+    lastImportAt: new Date(NOW_MS - agoMs).toISOString(),
+    lastImportCount: 3
+  })
+  const HOUR_MS = 3_600_000
+
+  function holds(summary: PersonaCookieSummary) {
+    describePersona.mockResolvedValue(summary)
+  }
+
+  it('asks main to describe each persona by id', async () => {
+    bridge([persona, { ...persona, id: 'p-2', label: 'Second' }])
+    renderSection()
+    await waitFor(() => expect(describePersona).toHaveBeenCalledTimes(2))
+    expect(describePersona.mock.calls.map(([id]) => id).sort()).toEqual(['p-1', 'p-2'])
+  })
+
+  it('shows zero and the hint for a persona that has never imported', async () => {
+    bridge([persona])
+    renderSection()
+    const line = await cookieLine()
+    expect(line.textContent).toBe('No cookies yet. Import cookies to sign this Persona in.')
+    expect(line.getAttribute('data-state')).toBe('hint')
+    const importButton = screen.getByTestId('persona-import')
+    expect(importButton.getAttribute('aria-describedby')).toBe(line.id)
+    expect(importButton.className).not.toContain('ring-accent')
+  })
+
+  // An empty session with an import on record must not read as never imported.
+  it('names the last import when a persona that imported holds no cookies', async () => {
+    bridge([imported(3 * 24 * HOUR_MS)])
+    renderSection()
+    const line = await cookieLine()
+    expect(line.textContent).toBe('No cookies now · imported 3 days ago. Import cookies again.')
+    expect(line.getAttribute('data-state')).toBe('hint')
+    const importButton = screen.getByTestId('persona-import')
+    expect(importButton.getAttribute('aria-describedby')).toBe(line.id)
+    expect(importButton.className).not.toContain('ring-accent')
+  })
+
+  it('shows the count and the earliest expiry after the fixture import', async () => {
+    bridge([persona])
+    renderSection()
+    expect((await cookieLine()).getAttribute('data-state')).toBe('hint')
+
+    // What main reports once tests/fixtures/cookies/cookie-editor.json is in
+    // the session (personaSessions.test.ts).
+    holds({ count: 3, earliestExpiry: 4102444800 })
+    list.mockResolvedValue([imported(0)])
+    importCookies.mockResolvedValueOnce({
+      accepted: 3,
+      rejected: [],
+      importedAt: new Date(NOW_MS).toISOString()
+    })
+    fireEvent.click(await enabledImportButton())
+
+    await waitFor(() =>
+      expect(screen.getByTestId('persona-cookies').textContent).toBe(
+        '3 cookies · earliest expiry 1 Jan 2100 · imported just now'
+      )
+    )
+    expect(screen.getByTestId('persona-cookies').getAttribute('data-state')).toBe('held')
+    expect(screen.getByTestId('persona-import-summary').textContent).toBe(
+      'Imported 3 cookies just now.'
+    )
+  })
+
+  it('shows no hint while the earliest expiry is more than seven days away', async () => {
+    bridge([imported(3 * 24 * HOUR_MS)])
+    holds({ count: 14, earliestExpiry: NOW_S + 7 * DAY_S + 1 })
+    renderSection()
+    const line = await cookieLine()
+    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026 · imported 3 days ago')
+    expect(line.getAttribute('data-state')).toBe('held')
+    const importButton = screen.getByTestId('persona-import')
+    expect(importButton.hasAttribute('aria-describedby')).toBe(false)
+    expect(importButton.className).not.toContain('ring-accent')
+  })
+
+  it('shows the hint and marks the import button when the expiry is within seven days', async () => {
+    bridge([imported(3 * 24 * HOUR_MS)])
+    holds({ count: 14, earliestExpiry: NOW_S + 3 * DAY_S + 3600 })
+    renderSection()
+    const line = await cookieLine()
+    expect(line.textContent).toBe(
+      '14 cookies · earliest expiry in 3 days, 4 Dec 2026. Import cookies again before then.'
+    )
+    expect(line.getAttribute('data-state')).toBe('hint')
+    const importButton = screen.getByTestId('persona-import')
+    expect(importButton.getAttribute('aria-describedby')).toBe(line.id)
+    expect(importButton.className).toContain('ring-accent')
+  })
+
+  const expiring: Array<[string, number, string]> = [
+    [
+      'exactly seven days',
+      7 * DAY_S,
+      '2 cookies · earliest expiry in 7 days, 8 Dec 2026. Import cookies again before then.'
+    ],
+    [
+      'one day',
+      DAY_S,
+      '2 cookies · earliest expiry in 1 day, 2 Dec 2026. Import cookies again before then.'
+    ],
+    [
+      'under a day',
+      3600,
+      '2 cookies · earliest expiry in less than a day, 1 Dec 2026. Import cookies again before then.'
+    ],
+    ['this second', 0, '2 cookies · earliest expiry passed, 1 Dec 2026. Import cookies again.'],
+    ['already past', -3600, '2 cookies · earliest expiry passed, 1 Dec 2026. Import cookies again.']
+  ]
+  it.each(expiring)('words an expiry of %s', async (_name, offset, text) => {
+    bridge([persona])
+    holds({ count: 2, earliestExpiry: NOW_S + offset })
+    renderSection()
+    const line = await cookieLine()
+    expect(line.textContent).toBe(text)
+    expect(line.getAttribute('data-state')).toBe('hint')
+  })
+
+  it('counts cookies with no expiry date and shows no hint for them', async () => {
+    bridge([imported(HOUR_MS)])
+    holds({ count: 6, earliestExpiry: null })
+    renderSection()
+    const line = await cookieLine()
+    expect(line.textContent).toBe('6 cookies, none with an expiry date · imported 1 hour ago')
+    expect(line.getAttribute('data-state')).toBe('held')
+  })
+
+  it('words one cookie in the singular and an old import by its date', async () => {
+    bridge([{ ...persona, lastImportAt: '2026-03-12T09:30:00.000Z', lastImportCount: 1 }])
+    holds({ count: 1, earliestExpiry: null })
+    renderSection()
+    expect((await cookieLine()).textContent).toBe(
+      '1 cookie, with no expiry date · imported 12 Mar 2026'
+    )
+  })
+
+  it('leaves the import time out when the row records none', async () => {
+    bridge([persona])
+    holds({ count: 1, earliestExpiry: 4102444800 })
+    renderSection()
+    expect((await cookieLine()).textContent).toBe('1 cookie · earliest expiry 1 Jan 2100')
+  })
+
+  it('shows a placeholder while the count is loading', async () => {
+    bridge([persona])
+    describePersona.mockImplementation(() => new Promise(() => undefined))
+    renderSection()
+    const line = await screen.findByTestId('persona-cookies')
+    expect(line.getAttribute('data-state')).toBe('loading')
+    expect(line.textContent).toBe('Reading this Persona’s cookies')
+    expect(screen.getByTestId('persona-import').hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('says so when the cookies cannot be read', async () => {
+    bridge([persona])
+    describePersona.mockRejectedValue(new Error('store locked'))
+    renderSection()
+    const line = await cookieLine()
+    expect(line.getAttribute('data-state')).toBe('unreadable')
+    expect(line.getAttribute('role')).toBe('alert')
+    expect(line.textContent).toBe('Could not read this Persona’s cookies.')
+  })
+
+  it('shows a failed re-read as unreadable, not the earlier count', async () => {
+    bridge([persona])
+    holds({ count: 3, earliestExpiry: 4102444800 })
+    renderSection()
+    expect((await cookieLine()).getAttribute('data-state')).toBe('held')
+
+    describePersona.mockRejectedValue(new Error('store locked'))
+    importCookies.mockResolvedValueOnce({
+      accepted: 1,
+      rejected: [],
+      importedAt: new Date(NOW_MS).toISOString()
+    })
+    fireEvent.click(await enabledImportButton())
+    await waitFor(() =>
+      expect(screen.getByTestId('persona-cookies').getAttribute('data-state')).toBe('unreadable')
+    )
+  })
+})
+
+// With no injected clock the section reads the time itself, once a minute.
+describe('PersonasSection clock while Settings stays open', () => {
+  beforeEach(() => {
+    // Timeouts stay real so waitFor can poll.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.setSystemTime(NOW_MS)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('moves the import time and the seven-day boundary as time passes', async () => {
+    bridge([{ ...persona, lastImportAt: new Date(NOW_MS).toISOString(), lastImportCount: 14 }])
+    describePersona.mockResolvedValue({ count: 14, earliestExpiry: NOW_S + 7 * DAY_S + 90 })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <PersonasSection />
+      </QueryClientProvider>
+    )
+    const line = await cookieLine()
+    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026 · imported just now')
+
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026 · imported 1 minute ago')
+    expect(line.getAttribute('data-state')).toBe('held')
+
+    act(() => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(line.textContent).toBe(
+      '14 cookies · earliest expiry in 6 days, 8 Dec 2026. Import cookies again before then.'
+    )
+    expect(line.getAttribute('data-state')).toBe('hint')
   })
 })
 

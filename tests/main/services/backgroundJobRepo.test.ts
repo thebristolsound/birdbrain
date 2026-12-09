@@ -192,6 +192,91 @@ describe('backgroundJobRepo', () => {
     expect(getJob('b')).toBeUndefined()
   })
 
+  // #2404: the Persona a job was queued with, on the row as its id.
+  describe('the Persona column', () => {
+    it('stores the id, reads it back on the view, and leaves the field out for a job with none', () => {
+      insertQueuedJobs([job('with', { personaId: 'persona-1' }), job('without')])
+      expect(getJob('with')).toEqual({
+        jobId: 'with',
+        batchId: 'batch-1',
+        caseId,
+        url: 'https://example.com/with',
+        state: 'queued',
+        attempts: 0,
+        queuedAt: '2026-11-09T10:00:00.000Z',
+        personaId: 'persona-1'
+      })
+      expect(getJob('without')).not.toHaveProperty('personaId')
+      expect(
+        getDb().prepare('SELECT id, persona_id FROM background_jobs ORDER BY id').all()
+      ).toEqual([
+        { id: 'with', persona_id: 'persona-1' },
+        { id: 'without', persona_id: null }
+      ])
+    })
+
+    it('hands the claim each row’s Persona id beside its address, null for none', () => {
+      insertQueuedJobs([
+        job('a', { personaId: 'persona-1' }),
+        job('b', { personaId: 'persona-1' }),
+        job('c', { personaId: 'persona-2' }),
+        job('d')
+      ])
+      const asked: Array<[string, string | null]> = []
+      const idle = (busy: string[]) => (url: string, personaId: string | null) => {
+        asked.push([url, personaId])
+        return personaId === null || !busy.includes(personaId)
+      }
+      expect(hasRunnableQueued(idle(['persona-1', 'persona-2']))).toBe(true)
+      expect(asked).toEqual([
+        ['https://example.com/a', 'persona-1'],
+        ['https://example.com/b', 'persona-1'],
+        ['https://example.com/c', 'persona-2'],
+        ['https://example.com/d', null]
+      ])
+      const next = (busy: string[]) =>
+        claimNextQueued({ startedAt: 'now', captureId: 'c' }, idle(busy))
+      expect(next(['persona-1'])).toMatchObject({ jobId: 'c', personaId: 'persona-2' })
+      expect(next(['persona-1', 'persona-2'])?.jobId).toBe('d')
+      expect(next(['persona-1', 'persona-2'])).toBeUndefined()
+      expect(next([])).toMatchObject({ jobId: 'a', personaId: 'persona-1' })
+    })
+
+    it('keeps the id through a resume, a retry and a cancel', () => {
+      insertQueuedJobs([job('a', { personaId: 'persona-1' })])
+      getDb().prepare("UPDATE background_jobs SET state = 'held'").run()
+      expect(resumeBatch('batch-1', 'later')[0].personaId).toBe('persona-1')
+      expect(claim()?.personaId).toBe('persona-1')
+      expect(finishJob('a', { state: 'failed', finishedAt: 'then' })?.personaId).toBe('persona-1')
+      expect(retryJobs({ jobId: 'a' }, 'again')[0].personaId).toBe('persona-1')
+      expect(
+        cancelWaitingJobs({ jobId: 'a' }, { error: 'Cancelled', finishedAt: 'then' })[0].personaId
+      ).toBe('persona-1')
+    })
+
+    it('writes a running job back after a restore with its Persona id, when the copy has no row', () => {
+      insertQueuedJobs([job('a', { personaId: 'persona-1' }), job('b')])
+      const attempts = ['a', 'b'].map((id) => ({
+        job: { ...claim(`cap-${id}`)!, phase: 'scrolling' as const },
+        captureId: `cap-${id}`
+      }))
+      getDb().prepare('DELETE FROM background_jobs').run()
+
+      const { running } = recoverWith(attempts)
+      expect(running.map(({ jobId, personaId }) => [jobId, personaId])).toEqual([
+        ['a', 'persona-1'],
+        ['b', undefined]
+      ])
+      expect(getJob('a')).toEqual(attempts[0].job)
+      expect(
+        getDb().prepare('SELECT id, persona_id FROM background_jobs ORDER BY id').all()
+      ).toEqual([
+        { id: 'a', persona_id: 'persona-1' },
+        { id: 'b', persona_id: null }
+      ])
+    })
+  })
+
   it('ends only a running job, and names its Capture only once stored', () => {
     insertQueuedJobs([job('a'), job('b')])
     const end = { finishedAt: '2026-11-09T11:01:00.000Z' }

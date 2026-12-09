@@ -150,6 +150,10 @@ export function refusalFor(error: unknown, label: string, egress: KnownEgress): 
       return { title: `Birdbrain closed ${label}`, detail: message }
     case 'BROWSER_CONNECTION_MISMATCH':
       return { title: 'The Capture Session uses another connection', detail: message }
+    case 'PERSONA_NOT_FOUND':
+      return { title: 'Persona not found', detail: message }
+    case 'PERSONA_PROFILE_IN_USE':
+      return { title: "The Persona's browser profile is in use", detail: message }
     case 'EGRESS_WEBRTC_CANDIDATE':
     case 'EGRESS_WEBRTC_UNCHECKED':
     case 'EGRESS_BYPASS':

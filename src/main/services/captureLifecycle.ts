@@ -223,6 +223,9 @@ export interface LaunchedAdmissionRequest {
   httpStatus: number
   userAgent: string
   browser: LaunchedBrowserIdentity
+  // The Persona the browser was launched under, as the launch read it (#1833); absent for a
+  // throwaway browser profile. The entry signs both and the row mirrors them.
+  persona?: Pick<Persona, 'id' | 'label'>
   // Absent for Direct.
   egress?: CaptureEgress
   inventory: CaptureInventory
@@ -1570,6 +1573,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         method: 'launched',
         screenshot: request.screenshot,
         egress: request.egress,
+        persona: request.persona,
         inventory: request.inventory,
         scrollToLoad: request.scrollToLoad,
         transactionRecord: request.transactionRecord,

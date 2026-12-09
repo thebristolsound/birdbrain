@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import type { ExportOptions, ExportPreflight } from '@shared/types'
+import type { ExportDialogPreflight, ExportOptions } from '@shared/types'
 import { fakeBridge } from '../fakeBridge'
 import {
   exportPreflightQueryOptions,
@@ -17,8 +17,13 @@ describe('exportPreflightQueryOptions', () => {
       stampedCaptureCount: 1,
       unstampedCaptureCount: 2,
       pendingCaptureCount: 1,
-      noneCaptureCount: 1
-    } satisfies ExportPreflight
+      noneCaptureCount: 1,
+      deletedCaptures: {
+        status: 'read',
+        count: 1,
+        sites: [{ site: 'ferrylog.example', count: 1 }]
+      }
+    } satisfies ExportDialogPreflight
     const preflight = vi.fn(async () => summary)
     fakeBridge({ export: { preflight } })
 
@@ -28,6 +33,12 @@ describe('exportPreflightQueryOptions', () => {
     expect(opts.enabled).toBe(true)
     await expect(opts.queryFn?.({} as never)).resolves.toEqual(summary)
     expect(preflight).toHaveBeenCalledWith('case1', undefined)
+  })
+
+  it('keeps no cached summary once the dialog closes', () => {
+    // #608: each opening reads afresh, or a Capture deleted since the last
+    // opening would be missing from the deleted-Captures count.
+    expect(exportPreflightQueryOptions('case1').gcTime).toBe(0)
   })
 
   it('forwards a selection so the counts describe what will export', async () => {

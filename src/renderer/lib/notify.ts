@@ -123,7 +123,7 @@ const CODE_LABELS: Record<LogCode, string> = {
   'app.child_process_gone': 'A helper process stopped',
   'app.storage_init_failed': "Couldn't open the storage folder — using the default location",
   'app.egress_apply_failed': "Couldn't send the Wayback pane through the Egress",
-  'app.vpn_check_failed': "Couldn't read this computer's route to check for a VPN",
+  'app.vpn_check_failed': "Couldn't read this computer's routing table to check for a VPN",
   'capture.failed': 'Capture failed',
   'capture.screenshot_dropped': 'Screenshot was skipped',
   'capture.server_started': 'Capture server started',
@@ -167,7 +167,7 @@ const CODE_LABELS: Record<LogCode, string> = {
   // naming the port as in use would be wrong in the only case it can toast.
   // The entry's errorCode carries the errno either way.
   'captureServer.listen_failed': "The capture server's listener failed",
-  'captureLifecycle.tls_refetch_failed': "Couldn't verify the site's certificate",
+  'captureLifecycle.tls_refetch_failed': "Couldn't re-fetch the site's certificate chain",
   'captureLifecycle.selector_match_failed': "Couldn't check this capture against selectors",
   'captureLifecycle.reprocess_failed': "Couldn't reprocess this capture",
   'captureLifecycle.duplicate_reconcile_failed':
@@ -200,18 +200,20 @@ const CODE_LABELS: Record<LogCode, string> = {
   'backgroundRenderer.job_view_failed': "Couldn't show a background capture's state",
   'consentBlocker.filter_engine_failed': "Couldn't load the cookie-notice filter lists",
   'selectorLifecycle.retroactive_match_failed':
-    "Couldn't match the new selector against existing captures",
+    "Couldn't match a Selector against existing Captures",
   'serverToken.token_invalid': 'Extension connection token was invalid',
   'serverToken.token_read_failed': "Couldn't read the extension connection token",
   'serverToken.token_persist_failed': "Couldn't save the extension connection token",
-  'settings.schema_invalid': 'Saved settings were invalid — restored defaults',
+  'settings.schema_invalid':
+    'Saved settings were invalid. Using defaults, except the Egress and timestamping choice.',
   'thumbnails.generate_failed': "Couldn't generate a thumbnail",
   'timestampWorker.stamp_failed': "Couldn't get a trusted timestamp for this capture",
   'timestampWorker.receipt_stamp_failed':
     "Couldn't get a trusted timestamp for a sync receipt in a shared case",
   'trustedTime.shared_case_walk_failed':
-    "Couldn't check other members' records in a shared case, so its trusted timestamps come from this computer alone",
+    "Couldn't read other members' records in a Shared Case. Trusted time shows only timestamps this computer recorded.",
   'app.webview_attach_refused': "A page view was blocked by the app's security policy",
+  'app.webview_requests_blocked': "Birdbrain blocked requests outside a page view's allow-list",
   'db.snapshot_created': 'Saved a database snapshot before upgrading',
   'db.snapshot_prune_failed': "Couldn't remove an old database snapshot",
   'db.snapshot_restore_failed': "Couldn't restore the database snapshot",
@@ -222,11 +224,17 @@ const CODE_LABELS: Record<LogCode, string> = {
   'db.restore_snapshot_move_failed':
     "Restored the database, but couldn't add its pre-migration snapshot to the list",
   'db.reopen_failed': "Couldn't re-open the database — restart Birdbrain",
+  'db.startup_unreadable': 'Birdbrain could not read its database at startup',
+  'db.startup_recovery_failed': "Couldn't restore a database copy at startup",
+  'db.startup_restored': 'Restored a database copy at startup',
+  'db.startup_readable': 'The database could be read again at startup, and nothing was replaced',
+  'db.startup_restore_ended_earlier': 'A database restore failed on an earlier start',
+  'db.startup_started_as_is': 'Started on the database as it is after a failed restore',
   'signingKey.unprotected_key_acknowledged':
     "This installation's signing key is not protected at rest — see Settings → Diagnostics",
   'signingKey.generation_declined': 'Birdbrain quit — the signing key warning was not acknowledged',
   'settings.unreadable_timestamping_fail_closed':
-    "Couldn't read saved settings — restored defaults and turned trusted timestamping off",
+    "Couldn't read saved settings. Timestamping stays off unless switched on, and only Shared Case sync is sent unless an Egress is chosen.",
   'settings.unreadable_write_refused':
     "Couldn't read saved settings — the change applies until Birdbrain quits but was not saved",
   'settings.fresh_install_seed_failed': "Couldn't save initial settings",
@@ -285,7 +293,9 @@ const CODE_LABELS: Record<LogCode, string> = {
   'launchedBrowser.capture_failed': 'A Capture in the launched browser failed',
   'launchedBrowser.capture_part_failed':
     'A Capture in the launched browser stored without its Transaction Record or PDF',
-  'launchedBrowser.shortcut_failed': 'The capture shortcut could not be registered'
+  'launchedBrowser.shortcut_failed': 'The capture shortcut could not be registered',
+  'launchedBrowser.selector_check_failed':
+    "Couldn't check a page in the launched browser against the Case's Selectors"
 }
 
 export function labelForCode(code: LogCode): string {

@@ -4,7 +4,8 @@ import type {
   KnownEgress,
   LaunchedBrowserTab,
   LaunchedCaptureProgress,
-  LaunchedTabRefusal
+  LaunchedTabRefusal,
+  Persona
 } from '@shared/types'
 import type {
   AdmissionOutcome,
@@ -25,6 +26,11 @@ import {
   type TabCaptureInput
 } from '@main/services/launchedBrowser/captureTab'
 import {
+  createSelectorChecks,
+  type CheckableTab,
+  type SelectorCheckDeps
+} from '@main/services/launchedBrowser/selectorCheck'
+import {
   createTabRecording,
   TAB_RECORDING_BUDGET,
   type TabRecording
@@ -33,7 +39,8 @@ import type { TabFocusState } from '@main/services/launchedBrowser/tabPicking'
 
 // Clicked Captures in one launched browser (#1832): a recording per tab from the moment it
 // attaches, the flags the panel shows for each tab, and the Capture itself, which goes through
-// the Capture Lifecycle's launched route. One Capture runs at a time.
+// the Capture Lifecycle's launched route. One Capture runs at a time. Each recorded tab's page is
+// also checked against the Active Case's Selectors once it loads (#2423), for the panel only.
 
 // What the engine needs of the Capture Lifecycle.
 export interface LaunchedCaptureSink {
@@ -47,6 +54,8 @@ export interface LaunchedCapturesDeps {
   sink: LaunchedCaptureSink
   // The Capture Session's Active Case at the moment of the trigger.
   activeCaseId: () => string | null
+  // The Persona the browser was launched under, which every Capture taken in it carries.
+  persona?: Pick<Persona, 'id' | 'label'>
   birdbrainVersion: string
   // How the panel writes the stored Capture's Exhibit Number.
   citationOf: (captureId: string, exhibitNumber: number | undefined) => string
@@ -55,6 +64,8 @@ export interface LaunchedCapturesDeps {
   // The known-answer suite and the unit tests pass their own.
   capture?: (input: TabCaptureInput) => Promise<TabCaptureArtifacts>
   timings?: TabCaptureInput['timings']
+  // The live Selector check. Without it no page is read for one.
+  selectorCheck?: SelectorCheckDeps
 }
 
 interface TabState {
@@ -153,6 +164,9 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
   let progress: LaunchedCaptureProgress | undefined
   let running = false
   const unsubscribes: Array<() => void> = []
+  const checks = deps.selectorCheck
+    ? createSelectorChecks({ ...deps.selectorCheck, tab: checkable, onChange, log })
+    : null
 
   function setProgress(next: LaunchedCaptureProgress): LaunchedCaptureProgress {
     progress = next
@@ -165,7 +179,15 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     const { targetId, browserContextId, openerId } = target
     const inDefault =
       firstTabSeen && defaultContextId !== undefined && browserContextId === defaultContextId
-    const recording = inDefault ? createTabRecording({ tabId: targetId, onChange }) : null
+    const recording = inDefault
+      ? createTabRecording({
+          tabId: targetId,
+          onChange: () => {
+            onChange()
+            checks?.changed(targetId)
+          }
+        })
+      : null
     tabs.set(targetId, { recording, session, browserContextId, openerId })
     recording?.addSession(session, 'page', setup)
   }
@@ -199,15 +221,24 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     return undefined
   }
 
+  // A tab the live Selector check may read: one the engine records and does not refuse.
+  function checkable(targetId: string): CheckableTab | undefined {
+    const tab = tabs.get(targetId)
+    if (!tab?.recording || refusalOf(targetId)) return undefined
+    return { session: tab.session, recording: tab.recording }
+  }
+
   function decorate(list: readonly LaunchedBrowserTab[]): LaunchedBrowserTab[] {
     return list.map((tab) => {
       const state = tabs.get(tab.targetId)
       if (!state) return tab
       const refusal = refusalOf(tab.targetId)
+      const matchesNow = checks?.matchesNow(tab.targetId)
       return {
         ...tab,
         firstRequest: state.recording?.fromFirstRequest() ?? false,
-        ...(refusal ? { refusal } : {})
+        ...(refusal ? { refusal } : {}),
+        ...(matchesNow ? { matchesNow } : {})
       }
     })
   }
@@ -288,6 +319,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
         httpStatus: artifacts.httpStatus,
         userAgent,
         browser: { product, version, family, connection },
+        ...(deps.persona ? { persona: deps.persona } : {}),
         ...(egress ? { egress } : {}),
         inventory: artifacts.inventory,
         ...(artifacts.scrollToLoad ? { scrollToLoad: artifacts.scrollToLoad } : {}),
@@ -364,6 +396,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
           if (!tab) return
           tab.recording?.discard()
           tabs.delete(targetId)
+          checks?.closed(targetId)
         })
       )
       onChange()
@@ -376,6 +409,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
       return Promise.all(candidates.map(([targetId, tab]) => focusOf(targetId, tab)))
     },
     dispose: () => {
+      checks?.dispose()
       for (const unsubscribe of unsubscribes.splice(0)) unsubscribe()
       for (const { recording } of tabs.values()) recording?.discard()
       tabs.clear()

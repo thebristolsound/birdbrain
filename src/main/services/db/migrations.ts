@@ -2002,4 +2002,25 @@ export function runMigrations(db: Database.Database): void {
       db.pragma('user_version = 47')
     })()
   }
+
+  if (version < 48) {
+    db.transaction(() => {
+      // The Persona a background job was queued with (#1499): the queue renders the job on that
+      // Persona's session and stamps its Capture with the Persona it reads when the job starts.
+      // The id only, never the label. Null is a job with no Persona, which every existing row
+      // is. No foreign key to personas: a restored copy can hold a job whose Persona it lacks,
+      // and the queue ends that job without rendering it.
+      //
+      // Skips a column already present, as v45 does, because a restored copy marked one
+      // version back runs this block again.
+      const present = new Set(
+        (db.pragma('table_info(background_jobs)') as Array<{ name: string }>).map(
+          ({ name }) => name
+        )
+      )
+      if (!present.has('persona_id'))
+        db.exec('ALTER TABLE background_jobs ADD COLUMN persona_id TEXT')
+      db.pragma('user_version = 48')
+    })()
+  }
 }

@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   statSync,
@@ -24,7 +25,9 @@ import Database from 'better-sqlite3'
 const fsHooks = vi.hoisted(() => ({
   failOn: null as
     null | ((op: 'copyFileSync' | 'renameSync' | 'rmSync', target: string) => boolean),
-  onFailedCopy: null as null | ((dest: string) => void)
+  onFailedCopy: null as null | ((dest: string) => void),
+  // The errno a failed copy carries, for the result that names its cause.
+  copyCode: null as string | null
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -34,7 +37,10 @@ vi.mock('node:fs', async (importOriginal) => {
     copyFileSync: (src: string, dest: string) => {
       if (fsHooks.failOn?.('copyFileSync', dest)) {
         fsHooks.onFailedCopy?.(dest)
-        throw new Error('injected copyFileSync failure')
+        throw Object.assign(
+          new Error('injected copyFileSync failure'),
+          fsHooks.copyCode ? { code: fsHooks.copyCode } : {}
+        )
       }
       return actual.copyFileSync(src, dest)
     },
@@ -49,7 +55,13 @@ vi.mock('node:fs', async (importOriginal) => {
   }
 })
 
-import { restoreSnapshotFile, snapshotDirFor } from '@main/services/db/dbSnapshots'
+import {
+  BeforeRestoreCopyError,
+  createBeforeRestoreCopy,
+  listSnapshots,
+  restoreSnapshotFile,
+  snapshotDirFor
+} from '@main/services/db/dbSnapshots'
 
 // A one-table database carrying a single marker row, so which file ended up
 // where is readable rather than inferred from sizes or timestamps.
@@ -91,6 +103,7 @@ describe('snapshot restore', () => {
   afterEach(() => {
     fsHooks.failOn = null
     fsHooks.onFailedCopy = null
+    fsHooks.copyCode = null
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -98,11 +111,77 @@ describe('snapshot restore', () => {
     restoreSnapshotFile(dbPath, snapshotName)
 
     expect(markerOf(dbPath)).toBe('snapshot')
-    // The restore is irreversible, and this is what that means on disk: the
-    // database it replaced is gone, not renamed aside under some other name.
-    // The retained snapshots are the safety net, so nothing beside the
-    // database survives the call.
+    // The database it replaced is gone, not renamed aside under some other
+    // name: this function keeps no copy, and nothing beside the database
+    // survives the call. The copy a restore can be undone to is the caller's,
+    // saved first as a listed before-restore copy (#1740).
     expect(readdirSync(dir).sort()).toEqual(['birdbrain.db', 'db-snapshots'])
+  })
+
+  // #1740: the copy of the live database a restore saves before replacing it.
+  describe('the before-restore copy', () => {
+    const SAVED_AT = new Date(Date.UTC(2026, 11, 1, 10, 21))
+    const SAVED_NAME = 'before-restore-v27-2026-12-01T10-21-00-000Z.db'
+
+    it('is the live database, read back and listed under its own name', () => {
+      const copy = createBeforeRestoreCopy(dbPath, 27, SAVED_AT)
+
+      expect(copy).toEqual({
+        fileName: SAVED_NAME,
+        path: join(snapshotDirFor(dbPath), SAVED_NAME),
+        kind: 'before-restore',
+        fromVersion: 27,
+        toVersion: null,
+        createdAt: '2026-12-01T10:21:00.000Z',
+        sizeBytes: statSync(dbPath).size
+      })
+      expect(readFileSync(copy.path).equals(readFileSync(dbPath))).toBe(true)
+      // No staging name and no read-back sidecars left beside it.
+      expect(readdirSync(snapshotDirFor(dbPath)).sort()).toEqual([SAVED_NAME, snapshotName])
+      expect(listSnapshots(dbPath).map(({ fileName }) => fileName)).toEqual([
+        SAVED_NAME,
+        snapshotName
+      ])
+      expect(markerOf(copy.path)).toBe('live')
+    })
+
+    it.each([
+      { code: 'ENOSPC', failure: 'disk-full' },
+      { code: 'EACCES', failure: 'no-permission' },
+      { code: 'EPERM', failure: 'no-permission' },
+      { code: 'EROFS', failure: 'no-permission' },
+      { code: null, failure: 'unknown' }
+    ])('names a $code copy failure $failure and leaves nothing behind', ({ code, failure }) => {
+      fsHooks.copyCode = code
+      fsHooks.failOn = (op, target) => op === 'copyFileSync' && target.includes('before-restore-')
+      // What an interrupted copy leaves: the staging file, part-written.
+      fsHooks.onFailedCopy = (dest) => writeFileSync(dest, 'half a database')
+
+      let thrown: unknown
+      try {
+        createBeforeRestoreCopy(dbPath, 27, SAVED_AT)
+      } catch (err) {
+        thrown = err
+      }
+
+      expect(thrown).toBeInstanceOf(BeforeRestoreCopyError)
+      expect((thrown as BeforeRestoreCopyError).failure).toBe(failure)
+      expect(readdirSync(snapshotDirFor(dbPath))).toEqual([snapshotName])
+      expect(markerOf(dbPath)).toBe('live')
+    })
+
+    it('is refused when it does not read back at the schema it was saved for', () => {
+      expect(() => createBeforeRestoreCopy(dbPath, 28, SAVED_AT)).toThrow(BeforeRestoreCopyError)
+      expect(readdirSync(snapshotDirFor(dbPath))).toEqual([snapshotName])
+    })
+
+    it('can itself be restored over the live database', () => {
+      writeDb(join(snapshotDirFor(dbPath), SAVED_NAME), 'replaced earlier', 27)
+
+      restoreSnapshotFile(dbPath, SAVED_NAME)
+
+      expect(markerOf(dbPath)).toBe('replaced earlier')
+    })
   })
 
   it('removes the replaced database sidecars rather than leaving them to be replayed', () => {
@@ -117,6 +196,87 @@ describe('snapshot restore', () => {
     expect(existsSync(`${dbPath}-wal`)).toBe(false)
     expect(existsSync(`${dbPath}-shm`)).toBe(false)
     expect(markerOf(dbPath)).toBe('snapshot')
+  })
+
+  // Known answer for the two-argument restore (#2390 review): the point where it
+  // first touches a live file. Everything before that point is staging, so a
+  // check placed there sees the database exactly as the caller left it.
+  it('has the snapshot staged and every live file untouched when it reaches the sidecars', () => {
+    writeFileSync(`${dbPath}-wal`, 'wal')
+    writeFileSync(`${dbPath}-shm`, 'shm')
+    const live = readFileSync(dbPath)
+    const partial = `${dbPath}.restore.partial`
+    const atFirstRemoval: Array<Record<string, unknown>> = []
+    fsHooks.failOn = (op, target) => {
+      if (op === 'rmSync' && target === `${dbPath}-wal`) {
+        atFirstRemoval.push({
+          stagedBytes: statSync(partial).size > 0,
+          liveUnchanged: readFileSync(dbPath).equals(live),
+          wal: readFileSync(`${dbPath}-wal`, 'utf8'),
+          shm: readFileSync(`${dbPath}-shm`, 'utf8')
+        })
+      }
+      return false
+    }
+
+    restoreSnapshotFile(dbPath, snapshotName)
+
+    expect(atFirstRemoval).toEqual([
+      { stagedBytes: true, liveUnchanged: true, wal: 'wal', shm: 'shm' }
+    ])
+    expect(markerOf(dbPath)).toBe('snapshot')
+    expect(existsSync(`${dbPath}-wal`)).toBe(false)
+    expect(existsSync(`${dbPath}-shm`)).toBe(false)
+    expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([])
+  })
+
+  it('asks the caller once, after staging and before it touches a live file', () => {
+    writeFileSync(`${dbPath}-wal`, 'wal')
+    writeFileSync(`${dbPath}-shm`, 'shm')
+    const live = readFileSync(dbPath)
+    const asked: Array<Record<string, unknown>> = []
+
+    restoreSnapshotFile(dbPath, snapshotName, () => {
+      asked.push({
+        stagedBytes: statSync(`${dbPath}.restore.partial`).size > 0,
+        liveUnchanged: readFileSync(dbPath).equals(live),
+        wal: readFileSync(`${dbPath}-wal`, 'utf8'),
+        shm: readFileSync(`${dbPath}-shm`, 'utf8')
+      })
+    })
+
+    expect(asked).toEqual([{ stagedBytes: true, liveUnchanged: true, wal: 'wal', shm: 'shm' }])
+    expect(markerOf(dbPath)).toBe('snapshot')
+    expect(existsSync(`${dbPath}-wal`)).toBe(false)
+    expect(existsSync(`${dbPath}-shm`)).toBe(false)
+  })
+
+  it('changes no live file when the caller stops it, and clears the staged copy', () => {
+    writeFileSync(`${dbPath}-wal`, 'wal')
+    writeFileSync(`${dbPath}-shm`, 'shm')
+    const live = readFileSync(dbPath)
+
+    expect(() =>
+      restoreSnapshotFile(dbPath, snapshotName, () => {
+        throw new Error('the caller stopped the restore')
+      })
+    ).toThrow('the caller stopped the restore')
+
+    expect(readFileSync(dbPath).equals(live)).toBe(true)
+    expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('wal')
+    expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('shm')
+    expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([])
+  })
+
+  it('does not ask the caller when the snapshot cannot be staged', () => {
+    fsHooks.failOn = (op, target) => op === 'copyFileSync' && target.startsWith(dbPath)
+    let asked = 0
+
+    expect(() => restoreSnapshotFile(dbPath, snapshotName, () => void asked++)).toThrow(
+      'injected copyFileSync failure'
+    )
+
+    expect(asked).toBe(0)
   })
 
   it('leaves the live database alone when a sidecar cannot be removed', () => {

@@ -30,7 +30,7 @@ and no loose control offers either.
 
 ## Already drawn: do not redraw
 
-Frame G of `docs/design-handoff/2026-11-17-one-row-chrome/` is the export dialog. The
+Frame G of [`docs/design-handoff/2026-11-17-one-row-chrome/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-17-one-row-chrome) is the export dialog. The
 [plan it was drawn from](../plans/2026-11-15-consolidation-phase-0-design-bundle.md) asks for a scope
 line, three choices and a footer, and keeps loose files out.
 

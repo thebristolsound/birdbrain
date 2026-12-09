@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readlinkSync, rmSync } from 'fs'
+import { mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'fs'
 import { hostname as osHostname } from 'os'
 import { basename, dirname, join, resolve } from 'path'
 import { randomUUID as cryptoRandomUUID } from 'crypto'
@@ -29,7 +29,85 @@ export function personaProfileDir(
   personaId: string,
   family: BrowserFamily
 ): string {
-  return join(launchedBrowsersRoot(sessionDataPath), `${PERSONA_PREFIX}${personaId}`, family)
+  return join(personaFolder(sessionDataPath, personaId), family)
+}
+
+function personaFolder(sessionDataPath: string, personaId: string): string {
+  return join(launchedBrowsersRoot(sessionDataPath), `${PERSONA_PREFIX}${personaId}`)
+}
+
+// A Persona's profile for one browser family, kept from one launch to the next.
+export interface PersonaProfile {
+  personaId: string
+  profileDir: string
+}
+
+// Password saving off (decision D15). Probe P15 found every browser it measured kept this value
+// when it was written as `Default/Preferences` before the first launch.
+const PERSONA_PREFERENCES = { credentials_enable_service: false }
+
+// Opens the Persona's profile for `family`, making it on first use with the preferences above.
+// A profile a browser has already written keeps its own preferences file.
+export function openPersonaProfile(
+  sessionDataPath: string,
+  personaId: string,
+  family: BrowserFamily
+): PersonaProfile {
+  const profileDir = personaProfileDir(sessionDataPath, personaId, family)
+  const preferences = join(profileDir, 'Default', 'Preferences')
+  mkdirSync(dirname(preferences), { recursive: true })
+  try {
+    writeFileSync(preferences, JSON.stringify(PERSONA_PREFERENCES), { flag: 'wx' })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+  return { personaId, profileDir }
+}
+
+// The Persona's folder of browser profiles, or undefined when it has none. Throws for a folder
+// that is not that Persona's directly under the root, and for one a browser still holds, which
+// would write to it again.
+function removablePersonaFolder(
+  sessionDataPath: string,
+  personaId: string,
+  deps: ProfileLockDeps
+): string | undefined {
+  const root = resolve(launchedBrowsersRoot(sessionDataPath))
+  const dir = resolve(personaFolder(sessionDataPath, personaId))
+  if (dirname(dir) !== root || basename(dir) !== `${PERSONA_PREFIX}${personaId}`) {
+    throw new Error(`${dir} is not a Persona's browser profiles`)
+  }
+  let held: string[]
+  try {
+    held = heldProducts(dir, deps)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+  if (held.length > 0) {
+    throw new Error(`A browser still holds the Persona's browser profile (${held.join(', ')})`)
+  }
+  return dir
+}
+
+// Throws as `removePersonaProfiles` would, and removes nothing: a Persona's delete asks it before
+// anything changes, so a browser left running from an earlier run refuses the whole delete.
+export function refuseHeldPersonaProfiles(
+  sessionDataPath: string,
+  personaId: string,
+  deps: ProfileLockDeps = {}
+): void {
+  removablePersonaFolder(sessionDataPath, personaId, deps)
+}
+
+// Removes every browser profile of the Persona, refusing as `removablePersonaFolder` does.
+export function removePersonaProfiles(
+  sessionDataPath: string,
+  personaId: string,
+  deps: ProfileLockDeps = {}
+): void {
+  const dir = removablePersonaFolder(sessionDataPath, personaId, deps)
+  if (dir) rmSync(dir, { recursive: true, force: true })
 }
 
 export interface SessionProfile {

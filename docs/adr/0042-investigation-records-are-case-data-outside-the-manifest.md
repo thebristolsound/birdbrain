@@ -86,9 +86,12 @@ below are **Case data**: rows in the app's SQLite database, keyed to the Case, l
   Operator's working material, never as evidence
   ([ADR-0010](0010-evidence-package-vs-working-copy.md)). Each exported Joint carries the lineage
   of the proposal its decision was made on. An export scoped to selected Exhibits carries a Joint
-  only when every Exhibit it cites is selected. Full run records are not exported in the first
-  slice; whether a past run's record can be reopened, and so whether it exports, is the engine
-  spec's open decision 2.
+  only when every Exhibit it cites is selected. **Amended 2026-12-05:** the maintainer ruled
+  on 2026-12-04, in an agent chat session recorded on the
+  [delivery roadmap](https://github.com/thebristolsound/birdbrain/issues/2357#issuecomment-7428725555),
+  that the Operator can open a past run's record in the app and that no Evidence Package or
+  Working Copy includes run records. This sentence had left that to the engine spec's open
+  decision 2, which is now closed. A Case Archive still carries run records, as above.
 
 ### The Case revision
 

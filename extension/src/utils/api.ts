@@ -1,7 +1,10 @@
 // The wire contract lives in the shared source tree, next to the Zod schemas
-// that validate the requests these responses answer. Type-only imports: the
-// extension trusts the server and adds no runtime validation, so nothing from
-// @shared is bundled.
+// that validate the requests these responses answer. Those imports are
+// type-only, so no schema is bundled; the one runtime import from @shared is
+// extensionVersionOf, which reads the version from the extension's own
+// manifest. The extension trusts the server's bodies, apart from the VPN
+// warning's two answers below, which decide whether the popup sends a Capture.
+import { extensionVersionOf } from '@shared/extensionVersion'
 import type {
   ActiveSelectorsResult,
   CaptureCardDetails,
@@ -16,6 +19,7 @@ import type {
   UrlLookup,
   UrlLookupResult
 } from '@shared/schemas'
+import type { VpnWarningAnswer, VpnWarningCheck } from '@shared/ipc'
 
 /** Mirrors CAPTURE_SERVER_PORT. Exported so the options page displays the one
  *  address the extension actually talks to rather than a second literal. */
@@ -121,9 +125,21 @@ export interface StatusOptions {
   includeCases?: boolean
 }
 
+// The status check reports this extension's version, so the app can say when Chrome is running
+// another copy than the one it bundles (#631). Outside the extension there is no manifest to read.
+function reportedVersion(): string | null {
+  return typeof chrome !== 'undefined' && chrome.runtime?.getManifest
+    ? extensionVersionOf(chrome.runtime.getManifest())
+    : null
+}
+
 async function fetchStatus(options?: StatusOptions): Promise<CaptureServerStatus> {
-  const query = options?.includeCases === false ? '?includeCases=0' : ''
-  const res = await fetch(`${BASE_URL}/api/status${query}`)
+  const params = new URLSearchParams()
+  if (options?.includeCases === false) params.set('includeCases', '0')
+  const version = reportedVersion()
+  if (version) params.set('extensionVersion', version)
+  const query = params.toString()
+  const res = await fetch(`${BASE_URL}/api/status${query ? `?${query}` : ''}`)
   await throwIfNotOk(res)
   const data = (await res.json()) as CaptureServerStatus
   if (data.serverToken) {
@@ -202,6 +218,47 @@ export async function activateCase(
   id: string
 ): Promise<{ status: string; case: { id: string; name: string } }> {
   return request(`/api/cases/${id}/activate`, { method: 'POST' })
+}
+
+function isVpnWarningCheck(body: unknown, caseId: string): body is VpnWarningCheck {
+  if (typeof body !== 'object' || body === null) return false
+  const { caseId: checked, warn, canMute, network } = body as Record<string, unknown>
+  return (
+    checked === caseId &&
+    typeof warn === 'boolean' &&
+    typeof canMute === 'boolean' &&
+    (network === undefined || (typeof network === 'string' && network !== ''))
+  )
+}
+
+/**
+ * Whether the app's VPN warning is due before a Capture from the popup into the case (#2060).
+ * A body that is not a check for that case throws, as no answer does.
+ */
+export async function checkVpnWarning(caseId: string): Promise<VpnWarningCheck> {
+  const check = await request<unknown>('/api/vpn-warning/check', {
+    method: 'POST',
+    body: JSON.stringify({ caseId })
+  })
+  if (!isVpnWarningCheck(check, caseId)) throw new Error('Unreadable VPN warning check')
+  return check
+}
+
+/**
+ * Records the Operator's choice at that warning, as the app's own warning does. A body without
+ * `ok: true` throws, as no answer does.
+ */
+export async function answerVpnWarning(
+  answer: Omit<VpnWarningAnswer, 'occasion'>
+): Promise<{ ok: true }> {
+  const recorded = await request<unknown>('/api/vpn-warning/answer', {
+    method: 'POST',
+    body: JSON.stringify(answer)
+  })
+  if ((recorded as { ok?: unknown } | null)?.ok !== true) {
+    throw new Error('Unconfirmed VPN warning answer')
+  }
+  return { ok: true }
 }
 
 export async function startSession(): Promise<{ status: string; sessionActive: boolean }> {

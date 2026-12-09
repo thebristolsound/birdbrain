@@ -10,6 +10,7 @@ import {
   captureTarget,
   extensionWarningTitle,
   formatElapsed,
+  matchesNow,
   noticeCard,
   panelView,
   popOutTitle,
@@ -186,6 +187,49 @@ describe('captureTarget (#1832)', () => {
 
   it('takes no tab the engine does not record yet', () => {
     expect(captureTarget([tab('a', { firstRequest: undefined })], null)).toBeNull()
+  })
+})
+
+describe('matchesNow (#2423)', () => {
+  const tab = (extra: Partial<LaunchedBrowserTab> = {}): LaunchedBrowserTab => ({
+    targetId: 't1',
+    title: 'Order',
+    url: 'https://acme.test/order',
+    firstRequest: true,
+    ...extra
+  })
+
+  it('names each Selector by its label, or by its pattern when it has none, in order', () => {
+    const line = matchesNow(
+      tab({
+        matchesNow: [
+          { id: 's1', pattern: 'acme widgets', label: 'Acme brand' },
+          { id: 's2', pattern: 'ACME-\\d{4}' },
+          { id: 's3', pattern: 'harbor', label: '' }
+        ]
+      })
+    )
+    expect(line).toMatchObject({
+      label: 'matches now',
+      selectors: [
+        { id: 's1', name: 'Acme brand' },
+        { id: 's2', name: 'ACME-\\d{4}' },
+        { id: 's3', name: 'harbor' }
+      ]
+    })
+  })
+
+  it('reads as a reading of the page, and says the list saves nothing', () => {
+    const line = matchesNow(tab({ matchesNow: [{ id: 's1', pattern: 'acme' }] }))
+    expect(line?.tip).toBe(
+      "The Case's Selectors found in this page's text after it loaded. This list saves nothing: " +
+        "a Capture's matches come from the text the Capture stores."
+    )
+  })
+
+  it('shows no list for a page that matched none, or that no check has answered for', () => {
+    expect(matchesNow(tab({ matchesNow: [] }))).toBeNull()
+    expect(matchesNow(tab())).toBeNull()
   })
 })
 

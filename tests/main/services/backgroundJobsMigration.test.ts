@@ -29,7 +29,9 @@ const COLUMNS: Array<[name: string, type: string, notnull: number, dflt: unknown
   ['capture_id', 'TEXT', 0, null, 0],
   ['failure_kind', 'TEXT', 0, null, 0],
   ['error', 'TEXT', 0, null, 0],
-  ['warning', 'TEXT', 0, null, 0]
+  ['warning', 'TEXT', 0, null, 0],
+  // Added by migration 48; the table read here is the one at the latest version.
+  ['persona_id', 'TEXT', 0, null, 0]
 ]
 
 // Every schema object but the new table's, as SQLite stores its definition.

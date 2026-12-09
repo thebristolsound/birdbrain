@@ -7,6 +7,7 @@ describe('appStore', () => {
     useAppStore.setState({
       sessionActive: false,
       connectedToExtension: false,
+      extensionVersions: null,
       selectedCaptureId: null,
       selectedCaptureIds: new Set(),
       selectedNoteId: null,
@@ -374,6 +375,21 @@ describe('appStore', () => {
     it('sets connectedToExtension', () => {
       useAppStore.getState().setConnectedToExtension(true)
       expect(useAppStore.getState().connectedToExtension).toBe(true)
+    })
+
+    // #631: the connection event carries the versions the warning compares.
+    it('keeps the versions a connection reports, and drops them on a disconnection', () => {
+      const { setExtensionConnection } = useAppStore.getState()
+      setExtensionConnection({ connected: true, version: '0.9.2', appVersion: '0.9.4' })
+      expect(useAppStore.getState()).toMatchObject({
+        connectedToExtension: true,
+        extensionVersions: { version: '0.9.2', appVersion: '0.9.4' }
+      })
+      setExtensionConnection({ connected: false, version: null, appVersion: '0.9.4' })
+      expect(useAppStore.getState()).toMatchObject({
+        connectedToExtension: false,
+        extensionVersions: null
+      })
     })
   })
 

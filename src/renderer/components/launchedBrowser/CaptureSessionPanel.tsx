@@ -26,11 +26,13 @@ import {
   captureTarget,
   extensionWarningTitle,
   formatElapsed,
+  matchesNow,
   noticeCard,
   panelView,
   tabCount,
   tabStatus,
   tabTitle,
+  type MatchesNow,
   type PanelView
 } from '@renderer/components/launchedBrowser/captureSessionPanelModel'
 
@@ -105,9 +107,21 @@ function BrowserBody({
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState('')
 
-  const { label, caseId, version, sessionStartedAt, tabs, extensionWarnings, connection } = browser
+  const { label, caseId, persona, version, sessionStartedAt, tabs, extensionWarnings, connection } =
+    browser
   const portBadge = connection === 'port' && <PortModeBadge />
   const name = launchedBrowserName(label)
+  // "Launched Chrome · Harbor Desk" (`1f`): the Persona the launch took, fixed for its life.
+  const personaPart = persona && (
+    <>
+      <span aria-hidden="true" className="text-text-faint">
+        ·
+      </span>
+      <span data-testid="launched-persona" className="text-text-primary">
+        {persona.label}
+      </span>
+    </>
+  )
   const caseName = cases.find(({ id }) => id === caseId)?.name ?? ''
   const egress = settings?.egress
   // The Egress is fixed for the browser's life: a change ends its Capture Session first.
@@ -202,6 +216,7 @@ function BrowserBody({
           <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <div className="flex flex-wrap items-baseline gap-x-1.5">
               <span className="font-semibold text-text-primary">{name}</span>
+              {personaPart}
               {version && <span className="text-text-muted">{version}</span>}
               {portBadge}
             </div>
@@ -234,6 +249,7 @@ function BrowserBody({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold text-text-primary">{name}</span>
+            {personaPart}
             {egressText && (
               <>
                 <span aria-hidden="true" className="text-text-faint">
@@ -367,8 +383,8 @@ function ExtensionWarning({ count, egress }: { count: number; egress: string | n
 }
 
 // Each row names its tab, and once the engine records it, whether its page was recorded from
-// its first request or why it cannot be captured (`1k`). A row the Capture control can take
-// is a button that makes it the capture target.
+// its first request or why it cannot be captured (`1k`), and the Selectors its page matches now.
+// A row the Capture control can take is a button that makes it the capture target.
 function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable: boolean }) {
   const pickedId = useAppStore((s) => s.captureTargetId)
   const setTarget = useAppStore((s) => s.setCaptureTargetId)
@@ -383,6 +399,7 @@ function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable:
           <ul aria-label="Tabs" className="flex flex-col gap-1.5">
             {tabs.map((tab) => {
               const status = tabStatus(tab)
+              const matches = matchesNow(tab)
               const takes =
                 selectable && tab.refusal === undefined && tab.firstRequest !== undefined
               const chosen = target?.targetId === tab.targetId
@@ -395,6 +412,7 @@ function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable:
                     {status && <TabStatusLabel status={status} />}
                   </div>
                   <div className="truncate font-mono text-[10px] text-text-muted">{tab.url}</div>
+                  {matches && <MatchesNowLine matches={matches} />}
                   {tab.refusal === 'crashed' && (
                     <div className="text-danger-fg">Reload it in the browser, then capture.</div>
                   )}
@@ -433,6 +451,25 @@ function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable:
           </ul>
         </>
       )}
+    </div>
+  )
+}
+
+function MatchesNowLine({ matches }: { matches: MatchesNow }) {
+  const { label, selectors, tip } = matches
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1 text-[10px]">
+      <span className="text-text-muted">{label}</span>
+      {selectors.map(({ id, name }) => (
+        <span
+          key={id}
+          title={name}
+          className="max-w-full truncate rounded border border-border px-1 font-mono text-text-secondary"
+        >
+          {name}
+        </span>
+      ))}
+      <InfoTip text={tip} />
     </div>
   )
 }

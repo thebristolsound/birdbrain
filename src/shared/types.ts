@@ -5,6 +5,7 @@ import type { NoteAnchor } from '@shared/noteAnchor'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { ClaimCheck } from '@shared/investigation'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
+import type { ToolReport } from '../packages/tool-report/index'
 
 export interface Case {
   id: string
@@ -127,6 +128,16 @@ export interface LaunchedBrowserTab {
   url: string
   firstRequest?: boolean
   refusal?: LaunchedTabRefusal
+  // The Active Case Selectors the tab's page matched when the engine last checked it (#2423);
+  // absent until a check of the page has answered. Live only: no Persisted Match stands behind it.
+  matchesNow?: LaunchedTabSelector[]
+}
+
+// A Selector as a tab row names it: by its label, or by its pattern when it has none.
+export interface LaunchedTabSelector {
+  id: string
+  pattern: string
+  label?: string
 }
 
 // The last clicked Capture in the launched browser, as the panel shows it (`1l`).
@@ -153,6 +164,8 @@ export interface LaunchedBrowserSummary {
   // How Birdbrain drives this browser, which is the Capture Session's connection: the pipe, or
   // port mode (ADR-0034, amended 2026-12-01).
   connection: BrowserConnection
+  // The Persona the launch took (#1833), read once at launch; absent on a throwaway profile.
+  persona?: Pick<Persona, 'id' | 'label'>
   // The version `Browser.getVersion` reported; null until the browser is open.
   version: string | null
   // Extensions that appeared while the Egress is not Direct (D14), by ID: the engine has no name.
@@ -170,9 +183,11 @@ export interface LaunchedBrowserSummary {
 }
 
 // What the start dialog asks of a launch: the connection, chosen at the Capture Session's first
-// launch and held for the session.
+// launch and held for the session, and the Persona whose browser profile the browser runs on
+// (absent for a throwaway one).
 export interface LaunchedBrowserLaunchOptions {
   connection: BrowserConnection
+  personaId?: string
 }
 
 // What the Operator is told about how the last launched browser closed, when Birdbrain ended its
@@ -1144,6 +1159,9 @@ export const LOG_CODES = [
   // outside the policy (#401). Both guests the app mounts are inside it, so this
   // entry means a bug or an attempt, and either is worth having in the log.
   'app.webview_attach_refused',
+  // How many requests a <webview> partition's allow-list refused since the partition's last
+  // such line (#898): the partition and the count, at most once a minute per partition.
+  'app.webview_requests_blocked',
   // Pre-migration snapshots (#413). The creation entry is the only durable
   // record that an upgrade was recoverable; the prune entry is the only place
   // a snapshot directory that has stopped bounding itself shows up.
@@ -1166,6 +1184,20 @@ export const LOG_CODES = [
   // restored file stayed in the staging folder rather than joining the list.
   'db.restore_snapshot_move_failed',
   'db.reopen_failed',
+  // Startup recovery (#1739): the database file was present and unreadable,
+  // a copy or a restore in the recovery window failed, and a restore went
+  // through. The first is the only record that a launch stopped there.
+  'db.startup_unreadable',
+  'db.startup_recovery_failed',
+  'db.startup_restored',
+  // The file passed the check when the operator chose a copy, so the launch
+  // went on with nothing replaced.
+  'db.startup_readable',
+  // A restore ended a recovery on an earlier launch, so this launch opened the
+  // recovery window whatever the file was; and the operator then chose to start
+  // on the file as it is.
+  'db.startup_restore_ended_earlier',
+  'db.startup_started_as_is',
   // Fallback for notify.error() with no explicit code. Its presence in a log
   // is a signal to give that call site a real code.
   'app.unclassified_error',
@@ -1308,7 +1340,9 @@ export const LOG_CODES = [
   // Capture stored.
   'launchedBrowser.capture_failed',
   'launchedBrowser.capture_part_failed',
-  'launchedBrowser.shortcut_failed'
+  'launchedBrowser.shortcut_failed',
+  // A live Selector check (#2423) of a page that is still open, which failed.
+  'launchedBrowser.selector_check_failed'
 ] as const
 export type LogCode = (typeof LOG_CODES)[number]
 
@@ -1367,7 +1401,9 @@ export const LOG_CONTEXT_KEYS = [
   'artifactsMs',
   'transactionRecordMs',
   'pdfMs',
-  'ingestMs'
+  'ingestMs',
+  // The <webview> partition whose allow-list refused the requests a line counts (#898).
+  'partition'
 ] as const
 export type LogContextKey = (typeof LOG_CONTEXT_KEYS)[number]
 
@@ -1498,6 +1534,26 @@ export interface ExportPreflight {
   unstampedCaptureCount: number
   pendingCaptureCount: number
   noneCaptureCount: number
+}
+
+// One site among the deleted Captures the Manifest still holds entries for (#608): the host of
+// the address in the Capture's entry, never the full address, so the dialog cannot show one.
+// `site` is null for a Capture whose entry carries no address a host can be read from.
+export interface DeletedCaptureSite {
+  site: string | null
+  count: number
+}
+
+// The Captures with a recorded deletion in the Case's Manifest. Separate from the
+// `unreconciledChainCaptureCount` in evidence.json, which leaves these Captures out.
+// `unreadable` is its own state so that a Manifest the read could not open never reads as zero.
+export type DeletedCaptureSummary =
+  { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
+
+// What the export dialog reads before anything is written. The package path resolves only the
+// ExportPreflight part, from its own snapshot.
+export interface ExportDialogPreflight extends ExportPreflight {
+  deletedCaptures: DeletedCaptureSummary
 }
 
 export interface HashVerification {
@@ -2078,6 +2134,13 @@ export interface StagingCommitResult {
 export interface StagingDiscardResult {
   discarded: string[]
 }
+
+// A pooled file read as a tool report (#2419). `refused` is the pool's answer, with the
+// commit's reason names. Otherwise `report` is the package's answer; a file over the size
+// limit is its `size-limit` refusal whichever side refused it.
+export type StagingToolReportResult =
+  | { status: 'refused'; reason: 'changed' | 'missing' | 'not_found' }
+  | { status: 'report'; report: ToolReport }
 
 // --- Shared Case sync (#1512) ----------------------------------------------
 

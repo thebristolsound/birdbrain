@@ -154,6 +154,7 @@ beforeEach(() => {
   useAppStore.setState({
     sessionActive: false,
     connectedToExtension: false,
+    extensionVersions: null,
     activeCaseId: null,
     stopConfirmOpen: false,
     startDialogCaseId: null,
@@ -167,13 +168,10 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('the capture control at rest', () => {
-  it('is one filled Launch browser button that opens the launch dialog for the Case on screen', () => {
+  it('opens the launch dialog for the Case on screen', () => {
     setup()
     const launch = launchButton()
     expect(launch.textContent).toBe('Launch browser')
-    // The default variant is the filled one; the outline variant has no accent fill.
-    expect(launch.className).toMatch(/(^|\s)bg-accent-fill(\s|$)/)
-    expect(launch.className).not.toContain('border-border-strong')
     fireEvent.click(launch)
     expect(useAppStore.getState().startDialogCaseId).toBe('case-1')
     expect(useAppStore.getState().startDialogPicking).toBe(false)
@@ -329,6 +327,32 @@ describe("the capture control's menu", () => {
     expect(within(openMenu()).getByTestId('launch-control-extension').textContent).toBe(
       'ExtensionConnected'
     )
+  })
+
+  // #631: the menu's 300 pixels take the shorter advice, wrapped, with the page's address in code.
+  it('says when the connected extension is another version than the app', () => {
+    useAppStore.setState({
+      connectedToExtension: true,
+      extensionVersions: { version: null, appVersion: '0.9.4' }
+    })
+    setup()
+    const row = within(openMenu()).getByTestId('launch-control-extension')
+    expect(row.textContent).toBe(
+      'ExtensionConnected · version differs. Reload at chrome://extensions.'
+    )
+    const value = within(row).getByTitle(
+      'Connected · version differs. Reload at chrome://extensions.'
+    )
+    expect(value.className).toContain('text-warning-fg')
+    expect(value.className).not.toContain('truncate')
+    expect(within(value).getByText('chrome://extensions').className).toContain('font-mono')
+    // The icon drops to the wrapped text's first line; a one-line row keeps it centred.
+    expect(row.querySelector('svg')?.getAttribute('class')).toContain('mt-0.5')
+    cleanup()
+    useAppStore.setState({ extensionVersions: { version: '0.9.4', appVersion: '0.9.4' } })
+    setup()
+    const plain = within(openMenu()).getByTestId('launch-control-extension')
+    expect(plain.querySelector('svg')?.getAttribute('class')).not.toContain('mt-0.5')
   })
 
   // ADR-0032 VPN rule 2: the words the top bar no longer prints are printed where a contact

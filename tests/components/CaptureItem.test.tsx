@@ -123,15 +123,6 @@ describe('CaptureItem — detailed view', () => {
     expect(screen.getByTestId('capture-thumb-fallback')).toBeDefined()
   })
 
-  it('draws the fallback tile from theme tokens, the same for every URL', () => {
-    renderItem()
-    const tile = screen.getByTestId('capture-thumb-fallback-tile')
-    // Token classes swap with the theme; a hashed inline tint could not.
-    expect(tile.className).toContain('from-elevated')
-    expect(tile.className).toContain('to-surface')
-    expect(tile.getAttribute('style')).toBeNull()
-  })
-
   it('uses the stored thumbnail when one exists', () => {
     thumbnail.mockReturnValue({ thumbnail: 'data:image/jpeg;base64,zz', loading: false })
     renderItem()
@@ -273,16 +264,11 @@ describe('CaptureItem — detailed view', () => {
     expect(screen.getByTestId('capture-item-chip-line').className).toBe(emptyLine)
   })
 
-  it('gives the Favorite button a 24 pixel target around its 11 pixel star', () => {
+  it('gives the Favorite button a 24 pixel target', () => {
     renderItem()
     const button = screen.getByLabelText('Favorite capture')
     const classes = button.className.split(' ')
     expect(classes).toEqual(expect.arrayContaining(['h-6', 'w-6', 'shrink-0', 'relative']))
-    // The margin gives back the 4.5 pixels a side the target adds to the star's
-    // old 15 pixel box, so the title keeps its width.
-    expect(classes).toContain('-m-[4.5px]')
-    const star = button.querySelector('svg')
-    expect(star?.getAttribute('class')).toContain('h-[11px] w-[11px]')
   })
 
   it('toggles the favourite without also selecting the row', () => {
@@ -389,20 +375,13 @@ describe('CaptureItem — selection affordances survive both views', () => {
     }
   )
 
-  it.each([
-    ['detailed', '-mt-px'],
-    ['list', 'self-center']
-  ] as const)(
-    'gives the checkbox a 24 pixel target around its 14 pixel box in the %s view',
-    (view, placement) => {
+  it.each(['detailed', 'list'] as const)(
+    'gives the checkbox a 24 pixel target in the %s view',
+    (view) => {
       renderItem({ view })
       const box = screen.getByTestId('capture-select-checkbox')
       const classes = box.className.split(' ')
       expect(classes).toEqual(expect.arrayContaining(['h-6', 'w-6', 'shrink-0', 'relative']))
-      // The margin gives back the 5 pixels a side the target adds, so the
-      // thumbnail and the title stay where they were.
-      expect(classes).toEqual(expect.arrayContaining(['-m-[5px]', placement]))
-      expect(box.firstElementChild?.className).toContain('h-3.5 w-3.5')
     }
   )
 

@@ -28,11 +28,14 @@ const SUMMARY: LaunchedBrowserSummary = {
 }
 const OPEN: LaunchedBrowserStatus = { state: 'open', browser: SUMMARY }
 
-function mount(endSession: () => Promise<LaunchedBrowserStatus> = async () => ({ state: 'none' })) {
+function mount(
+  endSession: () => Promise<LaunchedBrowserStatus> = async () => ({ state: 'none' }),
+  status: LaunchedBrowserStatus = OPEN
+) {
   const end = vi.fn(endSession)
   fakeBridge({
     cases: { list: vi.fn(async () => [FERRY]) },
-    launchedBrowser: { status: vi.fn(async () => OPEN), endSession: end }
+    launchedBrowser: { status: vi.fn(async () => status), endSession: end }
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -65,6 +68,19 @@ describe('StopSessionDialog (1i)', () => {
       expect(within(dialog).getByRole('img').getAttribute('title')).toBe(
         'The extension records into the same Capture Session in Ferry Line, so stopping ends ' +
           'it there too. Birdbrain deletes the throwaway browser profile.'
+      )
+    )
+  })
+
+  it("says nothing of a deleted profile for a Persona's browser, whose profile stays", async () => {
+    const persona = { id: 'persona-harbor', label: 'Harbor Desk' }
+    mount(undefined, { state: 'open', browser: { ...SUMMARY, persona } })
+    openConfirm()
+    const dialog = await screen.findByRole('dialog', { name: 'Stop the Capture Session?' })
+    await waitFor(() =>
+      expect(within(dialog).getByRole('img').getAttribute('title')).toBe(
+        'The extension records into the same Capture Session in Ferry Line, so stopping ends ' +
+          'it there too.'
       )
     )
   })

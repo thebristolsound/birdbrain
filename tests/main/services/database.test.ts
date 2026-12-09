@@ -279,6 +279,44 @@ describe('database', () => {
       expect(getCapturesByIds([])).toEqual([])
     })
 
+    it('getCapturesByIds returns every row when the ids span several chunks (#692)', () => {
+      const inserted = getDb().transaction(() =>
+        Array.from({ length: 1201 }, (_, i) =>
+          insertCapture({
+            caseId,
+            url: `https://c${i}.com`,
+            title: `C${i}`,
+            hash: `h${i}`,
+            timestamp: 't'
+          })
+        )
+      )()
+      const ids = inserted.map(({ id }) => id)
+      // The first id repeated at the end lands in a later chunk than its first
+      // occurrence, and must still come back once.
+      const rows = getCapturesByIds([...ids, 'missing', ids[0]])
+      expect(rows).toHaveLength(1201)
+      expect(rows.map(({ id }) => id).sort()).toEqual([...ids].sort())
+      const byId = new Map(rows.map((row) => [row.id, row]))
+      expect(byId.get(ids[1200])?.url).toBe('https://c1200.com')
+    })
+
+    it('getCapturesByIds does not throw past the SQLite variable limit (#692)', () => {
+      const a = insertCapture({
+        caseId,
+        url: 'https://a.com',
+        title: 'A',
+        hash: 'h1',
+        timestamp: 't'
+      })
+      // 32766 is SQLITE_MAX_VARIABLE_NUMBER in the better-sqlite3 build; one
+      // IN list of this many placeholders fails with "too many SQL variables".
+      const missing = Array.from({ length: 40000 }, (_, i) => `missing-${i}`)
+      const ids = [...missing.slice(0, 20000), a.id, ...missing.slice(20000)]
+      const rows = getCapturesByIds(ids)
+      expect(rows.map(({ id }) => id)).toEqual([a.id])
+    })
+
     it('setFavoriteMany is an idempotent SET in one transaction (#394)', () => {
       const a = insertCapture({
         caseId,

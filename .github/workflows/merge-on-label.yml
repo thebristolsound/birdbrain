@@ -72,13 +72,13 @@ jobs:
             .claude/skills/post-pr-body/scripts
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
       - name: Enable auto-merge as the machine account
         env:
           GH_TOKEN: ${{ github.token }}
-          AGENT_TOKEN: ${{ secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
+          AGENT_TOKEN: ${{ vars.BIRDBRAIN_AGENT_GH_TOKEN_SLOT == 'b' && secrets.BIRDBRAIN_AGENT_GH_TOKEN_B || secrets.BIRDBRAIN_AGENT_GH_TOKEN }}
           AGENT_LOGIN: ${{ vars.BIRDBRAIN_AGENT_GH_LOGIN }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}

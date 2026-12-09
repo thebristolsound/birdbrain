@@ -434,6 +434,12 @@ holds, or a listener that reports another browser process, closes the browser an
 launch. The id comes from the listener's own answer, so the check catches another browser on the
 port and does not stop a program that answers with the expected id.
 
+**Status, 2026-12-09:** in the PR Sweep chat of that date the maintainer kept port mode open to
+a Persona's launch and kept the connection fixed for the whole Capture Session, whichever Persona
+each launch picks. The warning therefore names the accounts already signed in on a Persona's
+profile as well as those signed in to during the session. It shows whether or not the launch
+picks a Persona, because a later launch in the same session may pick one.
+
 Whatever the transport, the engine never sends `Emulation.setAutomationOverride` (experimental in
 `devtools-protocol` 0.0.1716261): hiding the automation flag presents a browser that did not exist,
 which ADR-0032 excludes.
@@ -1139,7 +1145,9 @@ unchanged, and each learned by the verifier in a release before any build writes
   the signed record of a port-mode Capture to state it. Step 2's release does not carry this
   field; a later verifier release learns it before any build in port mode writes it.
   **Status, 2026-12-01:** the field is `browserConnection`, with the values `pipe` and `port`,
-  at schema 8, and every `launched` Capture states it, the pipe included;
+  at schema 8, and every `launched` Capture states it, the pipe included. In the PR Sweep chat
+  of 2026-12-09 the maintainer accepted that every `launched` Capture, a Persona's included,
+  signs at schema 8 from then on;
 - the inventory values stage 2 adds, as ruled on 2026-10-31 (see
   [Decisions and rulings](#decisions-and-rulings)): the absence reasons "recording did not cover
   the page" and "restored from the back-forward cache" on the Transaction Record and "not taken

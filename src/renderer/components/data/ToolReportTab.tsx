@@ -95,7 +95,7 @@ const FILTERS: { id: RecordFilter; label: string }[] = [
 
 // Below the container width the five columns need, the tab takes frame 5's form: the short
 // adapter label and no filters, and each record stacked, site and identifier above the address
-// or the held mark.
+// or the held mark. With no filters on screen, every record is listed whichever was chosen.
 const ROW_GRID =
   'grid grid-cols-[34px_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 @2xl/report:grid-cols-[34px_170px_160px_minmax(0,1fr)_170px]'
 
@@ -116,7 +116,6 @@ function RecordList({
   const [filter, setFilter] = useState<RecordFilter>('all')
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set())
 
-  const shown = filter === 'all' ? rows : rows.filter((row) => row.filter === filter)
   // A record selected before the Case came to hold its address no longer counts.
   const selectedCount = rows.filter((row) => row.filter === 'new' && selected.has(row.key)).length
   const allSelected = counts.new > 0 && selectedCount === counts.new
@@ -221,10 +220,11 @@ function RecordList({
           <span role="columnheader">Address</span>
           <span role="columnheader">In this Case</span>
         </div>
-        {shown.map((row) => (
+        {rows.map((row) => (
           <RecordLine
             key={row.key}
             row={row}
+            outside={filter !== 'all' && row.filter !== filter}
             checked={row.filter === 'new' && selected.has(row.key)}
             onToggle={() => toggle(row.key)}
             onOpenCapture={onOpenCapture}
@@ -286,11 +286,14 @@ function RecordList({
 
 function RecordLine({
   row: { key, record, held, filter },
+  outside,
   checked,
   onToggle,
   onOpenCapture
 }: {
   row: RecordRow
+  // Outside the chosen filter: hidden only at the width that shows the filters.
+  outside: boolean
   checked: boolean
   onToggle: () => void
   onOpenCapture: (captureId: string) => void
@@ -302,7 +305,8 @@ function RecordLine({
       className={cn(
         ROW_GRID,
         'border-b border-border py-2 text-xs @2xl/report:h-[30px] @2xl/report:py-0',
-        checked && 'bg-accent-subtle'
+        checked && 'bg-accent-subtle',
+        outside && '@2xl/report:hidden'
       )}
       data-testid={`tool-report-record-${key}`}
     >

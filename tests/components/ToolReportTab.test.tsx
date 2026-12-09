@@ -70,6 +70,15 @@ const list = (records: ToolReportRecord[]): ToolReportOutcome & { place: 'list' 
   report: { ok: true, adapter: MAIGRET, records }
 })
 
+// The records the list shows at full width. jsdom applies no container query, so a record
+// outside the chosen filter is read by the class that hides it at that width.
+const listed = () =>
+  within(screen.getByTestId('tool-report-list'))
+    .getAllByRole('row')
+    .slice(1)
+    .filter((row) => !row.className.split(' ').includes('@2xl/report:hidden'))
+    .map((row) => row.getAttribute('data-testid'))
+
 interface HarnessProps {
   outcome: Parameters<typeof ToolReportTab>[0]['outcome']
   captures: Capture[]
@@ -275,8 +284,30 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     ).toBe(true)
     fireEvent.click(screen.getByTestId('tool-report-filter-held'))
     expect(screen.getByTestId('tool-report-filter-held').getAttribute('aria-pressed')).toBe('true')
+    expect(listed()).toEqual(['tool-report-record-1'])
+  })
+
+  // Frame 5 draws no filters, so the narrow layout cannot leave one hiding records.
+  it('hides a record outside the chosen filter only at the width that shows the filters', () => {
+    fakeBridge()
+    renderTab({ outcome: list(RECORDS) })
+    const filters = screen.getByRole('group', { name: 'Show records' })
+    expect(filters.className.split(' ')).toEqual(
+      expect.arrayContaining(['hidden', '@2xl/report:inline-flex'])
+    )
+    fireEvent.click(screen.getByTestId('tool-report-filter-held'))
     const rows = within(screen.getByTestId('tool-report-list')).getAllByRole('row').slice(1)
-    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual(['tool-report-record-1'])
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
+      'tool-report-record-1',
+      'tool-report-record-0',
+      'tool-report-record-2',
+      'tool-report-record-3'
+    ])
+    for (const row of rows.slice(1)) {
+      const classes = row.className.split(' ')
+      expect(classes).toContain('@2xl/report:hidden')
+      expect(classes).not.toContain('hidden')
+    }
   })
 
   it('offers no select-all when every address is held', () => {

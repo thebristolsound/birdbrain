@@ -124,6 +124,7 @@ import {
   createLaunchedBrowserService,
   type LaunchedBrowserService
 } from '@main/services/launchedBrowser/service'
+import { refuseHeldPersonaProfiles } from '@main/services/launchedBrowser/profiles'
 import { handle, IpcFailure, sendEvent } from '@main/ipcWrap'
 import { registerHandlers } from '@main/ipc/handlers'
 import { caseHandlers } from '@main/ipc/caseHandlers'
@@ -661,12 +662,13 @@ export function registerIpcHandlers(deps: {
       'PERSONA_BROWSER_OPEN'
     )
   }
-  // The slot check runs before anything changes, and from that turn until the delete settles no
-  // launch takes the Persona, so its browser cannot refuse the delete after a render stopped or
-  // the partition cleared (#1833). The queue then ends every render on the Persona's session and
-  // starts none until the session is cleared and the row is deleted.
+  // The slot check and the profile lock check run before anything changes, and from that turn
+  // until the delete settles no launch takes the Persona, so its browser cannot refuse the delete
+  // after a render stopped or the partition cleared (#1833). The queue then ends every render on
+  // the Persona's session and starts none until the session is cleared and the row is deleted.
   handle(IPC_CHANNELS.PERSONAS_DELETE, async (_, id: string) => {
     refuseWhileLaunched(id)
+    refuseHeldPersonaProfiles(app.getPath('sessionData'), id)
     const release = launchedBrowser.holdForDeletion(id)
     try {
       return await recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))

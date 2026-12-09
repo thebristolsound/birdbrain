@@ -20,6 +20,7 @@ import {
   personaProfileDir,
   processAlive,
   profileInUse,
+  refuseHeldPersonaProfiles,
   removePersonaProfiles,
   removeSessionProfile,
   sweepLaunchedBrowserProfiles,
@@ -150,6 +151,23 @@ describe('Persona profiles', () => {
     }
     expect(readdirSync(root())).toEqual(['session-a'])
     expect(existsSync(join(userData, 'birdbrain.db'))).toBe(true)
+  })
+
+  // The delete's check before anything changes.
+  it('refuses as the removal would and removes nothing, held or free', () => {
+    openPersonaProfile(userData, 'p-1', 'chrome')
+    profileFolder('persona-p-1', 'brave', `${HOST}-${LIVE_PID}`)
+    expect(() => refuseHeldPersonaProfiles(userData, 'p-1', lockDeps)).toThrow(
+      "A browser still holds the Persona's browser profile (brave)"
+    )
+    expect(() => refuseHeldPersonaProfiles(userData, '../session-a', lockDeps)).toThrow(
+      /not a Persona's browser profiles/
+    )
+    openPersonaProfile(userData, 'p-2', 'chrome')
+    expect(() => refuseHeldPersonaProfiles(userData, 'p-2', lockDeps)).not.toThrow()
+    expect(() => refuseHeldPersonaProfiles(userData, 'p-3', lockDeps)).not.toThrow()
+    expect(readdirSync(root()).sort()).toEqual(['persona-p-1', 'persona-p-2'])
+    expect(readdirSync(join(root(), 'persona-p-1')).sort()).toEqual(['brave', 'chrome'])
   })
 })
 

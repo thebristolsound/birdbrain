@@ -64,13 +64,14 @@ export function openPersonaProfile(
   return { personaId, profileDir }
 }
 
-// Removes every browser profile of the Persona. Refuses a folder that is not that Persona's
-// directly under the root, and one a browser still holds, which would write to it again.
-export function removePersonaProfiles(
+// The Persona's folder of browser profiles, or undefined when it has none. Throws for a folder
+// that is not that Persona's directly under the root, and for one a browser still holds, which
+// would write to it again.
+function removablePersonaFolder(
   sessionDataPath: string,
   personaId: string,
-  deps: ProfileLockDeps = {}
-): void {
+  deps: ProfileLockDeps
+): string | undefined {
   const root = resolve(launchedBrowsersRoot(sessionDataPath))
   const dir = resolve(personaFolder(sessionDataPath, personaId))
   if (dirname(dir) !== root || basename(dir) !== `${PERSONA_PREFIX}${personaId}`) {
@@ -80,13 +81,33 @@ export function removePersonaProfiles(
   try {
     held = heldProducts(dir, deps)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw error
   }
   if (held.length > 0) {
     throw new Error(`A browser still holds the Persona's browser profile (${held.join(', ')})`)
   }
-  rmSync(dir, { recursive: true, force: true })
+  return dir
+}
+
+// Throws as `removePersonaProfiles` would, and removes nothing: a Persona's delete asks it before
+// anything changes, so a browser left running from an earlier run refuses the whole delete.
+export function refuseHeldPersonaProfiles(
+  sessionDataPath: string,
+  personaId: string,
+  deps: ProfileLockDeps = {}
+): void {
+  removablePersonaFolder(sessionDataPath, personaId, deps)
+}
+
+// Removes every browser profile of the Persona, refusing as `removablePersonaFolder` does.
+export function removePersonaProfiles(
+  sessionDataPath: string,
+  personaId: string,
+  deps: ProfileLockDeps = {}
+): void {
+  const dir = removablePersonaFolder(sessionDataPath, personaId, deps)
+  if (dir) rmSync(dir, { recursive: true, force: true })
 }
 
 export interface SessionProfile {

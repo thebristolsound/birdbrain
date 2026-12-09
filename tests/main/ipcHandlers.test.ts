@@ -5721,14 +5721,18 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     personaId = personaRepo.createPersona({ label: 'Harbor Desk' }).id
     openPersonaProfile(userDataPath, personaId, 'chrome')
     personaFolder = join(userDataPath, 'launched-browsers', `persona-${personaId}`)
+    // Settled before or after the clear starts; a test that expects no clear settles it first, so
+    // a clear that does start ends at once and the test fails on what it changed.
     let settleClear: (error?: Error) => void = () => {}
+    const outcome = new Promise<void>((resolve, reject) => {
+      settleClear = (error) => (error ? reject(error) : resolve())
+    })
+    outcome.catch(() => {})
     partition = { clearing: false, cleared: false, settle: (error) => settleClear(error) }
     const session = {
       clearStorageData: async () => {
         partition.clearing = true
-        await new Promise<void>((resolve, reject) => {
-          settleClear = (error) => (error ? reject(error) : resolve())
-        })
+        await outcome
         partition.cleared = true
       }
     } as unknown as Session
@@ -5834,6 +5838,7 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     const job = await renderingUnderPersona()
     const launchedBrowser = register(job.queue)
     await launchedBrowser.launch(CHROME, personaId)
+    partition.settle()
 
     expect(await invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).toEqual({
       ok: false,
@@ -5842,6 +5847,19 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     })
     await nothingChanged(job)
     await launchedBrowser.endCaptureSession()
+  })
+
+  it("refuses the delete while a browser left from an earlier run holds the Persona's profile, before any store or job changes", async () => {
+    const job = await renderingUnderPersona()
+    register(job.queue)
+    const profileDir = personaProfileDir(userDataPath, personaId, 'chrome')
+    symlinkSync(`${hostname()}-${process.pid}`, join(profileDir, 'SingletonLock'))
+    partition.settle()
+
+    await expect(invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).rejects.toThrow(
+      "A browser still holds the Persona's browser profile (chrome)"
+    )
+    await nothingChanged(job)
   })
 
   it.each([

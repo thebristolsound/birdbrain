@@ -1155,6 +1155,41 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     )
   })
 
+  // Main answers the size limit before it compares hashes, so a file of 4 KB on arrival that
+  // is over the limit now is not the file that arrived.
+  const SIZE_LIMIT: StagingToolReportResult = {
+    status: 'report',
+    report: { ok: false, refusal: { kind: 'size-limit', message: 'main says' } }
+  }
+
+  it('shows a pooled file that grew past the size limit as changed, in the tab', async () => {
+    readToolReport.mockResolvedValue(SIZE_LIMIT)
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
+      'Not read as a tool report. The stored file does not match its recorded hash. ' +
+        'No records are shown.'
+    )
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    expect(within(screen.getByTestId('properties-tab')).queryByText('Tool report')).toBeNull()
+  })
+
+  it('says in Properties that a file which arrived over the size limit was not read', async () => {
+    readToolReport.mockResolvedValue(SIZE_LIMIT)
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, { ...STAGED_REPORT, sizeBytes: 40_000_000 }]
+    })
+    renderExplorer()
+    await openPooled('staged-report')
+    const props = within(await screen.findByTestId('properties-tab'))
+    expect(text((await props.findByText('Tool report')).nextSibling)).toBe(
+      'Not read as a tool report. The file is over 32 MB, the limit for a tool report.'
+    )
+    expect(tabNames()).toEqual(['Properties'])
+  })
+
   it('shows the reading state, then a failed read with a Retry that reads again', async () => {
     let fail!: (reason: Error) => void
     readToolReport.mockImplementationOnce(

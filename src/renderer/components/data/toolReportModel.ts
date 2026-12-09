@@ -5,11 +5,12 @@ import type {
   StagingToolReportResult
 } from '@shared/types'
 import { canonicalizeUrl, resolveCaptureForUrl } from '@shared/urlCanonicalize'
-import type {
-  AdapterDescription,
-  ToolReportRecord,
-  ToolReportRefusal,
-  ToolReportSuccess
+import {
+  MAX_REPORT_BYTES,
+  type AdapterDescription,
+  type ToolReportRecord,
+  type ToolReportRefusal,
+  type ToolReportSuccess
 } from '../../../packages/tool-report/index'
 
 // The Tool report tab's model (#2443): which pooled rows are read, where a refusal shows, and
@@ -73,10 +74,23 @@ export type ToolReportOutcome =
   | { place: 'refused'; reason: string }
   | { place: 'properties'; reason: string }
 
-export function toolReportOutcome(result: StagingToolReportResult): ToolReportOutcome {
+// `recordedSize` is the pooled row's size at arrival. Main answers the size limit before it
+// compares hashes (#2421), so a file that arrived within the limit and is over it now is not
+// the file that arrived, and says so as a changed file does.
+export function toolReportOutcome(
+  result: StagingToolReportResult,
+  recordedSize: number | null
+): ToolReportOutcome {
   if (result.status === 'refused') return { place: 'refused', reason: POOL_REASONS[result.reason] }
   const { report } = result
   if (report.ok) return { place: 'list', report }
+  if (
+    report.refusal.kind === 'size-limit' &&
+    recordedSize !== null &&
+    recordedSize <= MAX_REPORT_BYTES
+  ) {
+    return { place: 'refused', reason: POOL_REASONS.changed }
+  }
   const reason = refusalReason(report.refusal)
   return UNRECOGNIZED.has(report.refusal.kind)
     ? { place: 'properties', reason }

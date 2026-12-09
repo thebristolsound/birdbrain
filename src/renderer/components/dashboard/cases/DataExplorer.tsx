@@ -601,7 +601,7 @@ export function DataExplorer() {
     // A failed re-read keeps the earlier reading as data; it shows as failed, not as read.
     const lastReport =
       pooledReport && toolReportRead && !toolReportFailed
-        ? toolReportOutcome(toolReportRead)
+        ? toolReportOutcome(toolReportRead, pooledReport.sizeBytes)
         : undefined
     // Nothing the earlier reading said shows while the file is read again.
     const toolReport = toolReportReading ? undefined : lastReport

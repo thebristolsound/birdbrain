@@ -70,31 +70,48 @@ describe('adapter labels', () => {
 })
 
 describe('toolReportOutcome (decision 3)', () => {
+  // The size the pool recorded when the file arrived, within the 32 MB limit.
+  const ARRIVED = 1126
+  const outcome = (result: StagingToolReportResult) => toolReportOutcome(result, ARRIVED)
+
   it('puts a file no adapter recognized in Properties, with its reason', () => {
-    expect(toolReportOutcome(refused('empty-file'))).toEqual({
+    expect(outcome(refused('empty-file'))).toEqual({
       place: 'properties',
       reason: 'The file is empty, so no tool can be told from it.'
     })
-    expect(toolReportOutcome(refused('unknown-format'))).toEqual({
+    expect(outcome(refused('unknown-format'))).toEqual({
       place: 'properties',
       reason: 'No adapter reads this format. Birdbrain reads Maigret JSON and Sherlock CSV.'
     })
-    expect(toolReportOutcome(refused('size-limit'))).toEqual({
+  })
+
+  // Known-answer: main answers the size limit before it compares hashes, so the recorded size
+  // tells a file that arrived too large from one that grew after it arrived.
+  it('puts a file that arrived over the size limit in Properties, and one that grew past it in the tab as changed', () => {
+    const tooLarge = {
       place: 'properties',
       reason: 'The file is over 32 MB, the limit for a tool report.'
-    })
+    }
+    const changed = {
+      place: 'refused',
+      reason: 'The stored file does not match its recorded hash.'
+    }
+    expect(toolReportOutcome(refused('size-limit'), 33_554_433)).toEqual(tooLarge)
+    expect(toolReportOutcome(refused('size-limit'), null)).toEqual(tooLarge)
+    expect(toolReportOutcome(refused('size-limit'), 33_554_432)).toEqual(changed)
+    expect(toolReportOutcome(refused('size-limit'), ARRIVED)).toEqual(changed)
   })
 
   it('puts a claimed file’s refusal in the tab, with its reason', () => {
-    expect(toolReportOutcome(refused('invalid-record', 214))).toEqual({
+    expect(outcome(refused('invalid-record', 214))).toEqual({
       place: 'refused',
       reason: 'The adapter that claims this file could not read line 214.'
     })
-    expect(toolReportOutcome(refused('ambiguous-format'))).toEqual({
+    expect(outcome(refused('ambiguous-format'))).toEqual({
       place: 'refused',
       reason: 'More than one adapter claims this file.'
     })
-    expect(toolReportOutcome(refused('record-limit'))).toEqual({
+    expect(outcome(refused('record-limit'))).toEqual({
       place: 'refused',
       reason: 'The report holds more than 25,000 records, the limit for one reading.'
     })
@@ -102,7 +119,7 @@ describe('toolReportOutcome (decision 3)', () => {
 
   it('puts each pool refusal in the tab, saying the stored file does not match or is gone', () => {
     const pool = (reason: 'changed' | 'missing' | 'not_found') =>
-      toolReportOutcome({ status: 'refused', reason })
+      outcome({ status: 'refused', reason })
     expect(pool('changed')).toEqual({
       place: 'refused',
       reason: 'The stored file does not match its recorded hash.'
@@ -119,7 +136,7 @@ describe('toolReportOutcome (decision 3)', () => {
 
   it('lists a reading, zero records included', () => {
     const report = { ok: true as const, adapter: SHERLOCK, records: [] }
-    expect(toolReportOutcome({ status: 'report', report })).toEqual({
+    expect(outcome({ status: 'report', report })).toEqual({
       place: 'list',
       report
     })

@@ -56,7 +56,9 @@ describe('Popover', () => {
     // Radix starts listening for a press outside on the turn after it opens.
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
     const outside = screen.getByRole('button', { name: 'Outside' })
-    act(() => {
+    // Radix closes on the click that follows the press, and for an untrusted click, which every
+    // synthetic event is, it closes a microtask later, so the act has to be awaited.
+    await act(async () => {
       fireEvent.pointerDown(outside)
       fireEvent.click(outside)
     })

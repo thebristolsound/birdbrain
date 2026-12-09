@@ -40,6 +40,18 @@ export interface CountedGuest {
   readonly mainFrame: CountedFrame
   on(event: 'did-start-navigation', listener: () => void): unknown
   on(event: 'did-navigate', listener: () => void): unknown
+  on(
+    event: 'did-fail-load',
+    listener: (
+      event: unknown,
+      errorCode: number,
+      errorDescription: string,
+      validatedURL: string,
+      isMainFrame: boolean,
+      frameProcessId: number,
+      frameRoutingId: number
+    ) => void
+  ): unknown
   on(event: 'did-stop-loading', listener: () => void): unknown
   once(event: 'destroyed', listener: () => void): unknown
 }
@@ -135,6 +147,13 @@ export function createBlockedRequestCounter(): BlockedRequestCounter {
       guest.on('did-navigate', () => {
         const { processId, routingId } = guest.mainFrame
         show(watched, { processId, routingId })
+      })
+      // A link that ends in a network error commits an error page in a main frame of its own,
+      // with `did-fail-load` and no `did-navigate`. A failure in the frame on screen is that
+      // document's own load cut short, and it stays.
+      guest.on('did-fail-load', (_event, _code, _text, _url, isMainFrame, processId, routingId) => {
+        const main = { processId, routingId }
+        if (isMainFrame && !sameFrame(main, watched.shown)) show(watched, main)
       })
       guest.on('did-stop-loading', () => {
         watched.inFlight = null

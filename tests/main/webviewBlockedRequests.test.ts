@@ -40,8 +40,8 @@ type Emitted = readonly [event: string, ...args: unknown[]]
 type Step = Emitted | ((main: CountedFrame) => Emitted) | 'commit'
 
 // What Electron 45.2.3 emits on a guest for each kind of navigation, in order, as probes of a
-// webview on that version showed (#898). Every new main-frame document commits in a main frame of
-// its own.
+// webview on that version showed (#898). Every new main-frame document, an error page included,
+// commits in a main frame of its own.
 const NAVIGATIONS = {
   newDocument: (url: string): Step[] => [
     ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }],
@@ -59,6 +59,25 @@ const NAVIGATIONS = {
     ['did-navigate', {}, url, 200, 'OK'],
     ['did-stop-loading']
   ],
+  // A link that ends in a network error: an error page takes the screen, with no did-navigate.
+  errorPage: (url: string): Step[] => [
+    ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }],
+    'commit',
+    ...['did-fail-provisional-load', 'did-fail-load'].map(
+      (event) =>
+        ({ processId, routingId }: CountedFrame): Emitted => [
+          event,
+          {},
+          -102,
+          'ERR_CONNECTION_REFUSED',
+          url,
+          true,
+          processId,
+          routingId
+        ]
+    ),
+    ['did-stop-loading']
+  ],
   sameDocument: (url: string): Step[] => [
     ['did-start-navigation', { url, isMainFrame: true, isSameDocument: true }],
     ['did-navigate-in-page', {}, url, true, 1, 1],
@@ -66,13 +85,27 @@ const NAVIGATIONS = {
   ],
   subframe: (url: string): Step[] => [
     ['did-start-navigation', { url, isMainFrame: false, isSameDocument: false }],
-    ['did-frame-navigate', {}, url, 200, 'OK', false, 1, 2]
+    ['did-frame-navigate', {}, url, 200, 'OK', false, 1, 2],
+    ['did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', url, false, 1, 2]
   ],
   // A link the navigation guard refuses, a download, a reply with no content and a main-frame
   // request the filter refuses each commit nothing, and the page on screen stays.
   noCommit: (url: string): Step[] => [
     ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }],
     ['did-stop-loading']
+  ],
+  // A link followed while the page on screen still loads cuts that load short first.
+  loadCutShort: (url: string): Step[] => [
+    ({ processId, routingId }) => [
+      'did-fail-load',
+      {},
+      -3,
+      'ERR_ABORTED',
+      url,
+      true,
+      processId,
+      routingId
+    ]
   ]
 }
 
@@ -352,6 +385,7 @@ describe('createBlockedRequestCounter', () => {
 
     navigate(NAVIGATIONS.sameDocument(`${SECOND_PAGE}#section`))
     navigate(NAVIGATIONS.subframe(SECOND_PAGE))
+    navigate(NAVIGATIONS.loadCutShort(SECOND_PAGE))
     // A refusal while a navigation is on its way counts on the page on screen, and stays there
     // when the navigation ends with nothing committed.
     const [setOff, end] = NAVIGATIONS.noCommit('https://example.com/live-page')
@@ -437,6 +471,26 @@ describe('createBlockedRequestCounter', () => {
     navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
 
     expect(reads).toHaveBeenCalledOnce()
+  })
+
+  // A link that ends in a network error puts an error page on screen without did-navigate.
+  it('tells the window zero when an error page replaces the page', () => {
+    const host = fakeHost()
+    const counter = createBlockedRequestCounter()
+    const { guest, navigate, refused } = shownGuest(counter, 7, host)
+    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, refused())
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    const left = guest.mainFrame
+
+    navigate(NAVIGATIONS.errorPage(SECOND_PAGE))
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7, frame: left })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
+    counter.record(WAYBACK_PARTITION, refused())
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+
+    const counts = host.send.mock.calls.map(([, payload]) => (payload as { count: number }).count)
+    expect(counts).toEqual([3, 0, 0, 1])
   })
 
   it('sends nothing for a guest once it is destroyed, a pending update included', () => {
@@ -525,6 +579,7 @@ describe('createBlockedRequestCounter', () => {
     counter.record(WAYBACK_PARTITION, details())
     navigate(commit)
     counter.record(WAYBACK_PARTITION, details())
+    navigate(NAVIGATIONS.errorPage(url))
     vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
     expect(host.send).toHaveBeenCalled()
 

@@ -1150,7 +1150,13 @@ describe('launchBrowser: port mode', () => {
 
   it.each([
     ['another process', [{ type: 'browser', id: 777, cpuTime: 0 }], 'the listener is process 777'],
-    ['no browser process', [{ type: 'renderer', id: 4242, cpuTime: 0 }], 'named no browser process']
+    [
+      'no browser process',
+      [{ type: 'renderer', id: 4242, cpuTime: 0 }],
+      'named no browser process'
+    ],
+    ['a process list that is not a list', {}, 'named no browser process'],
+    ['an empty entry', [null], 'named no browser process']
   ])(
     'closes the browser when the listener names %s, sending nothing after the check',
     async (_, processInfo, why) => {

@@ -249,6 +249,16 @@ async function readJsonVersion(port: number, timeoutMs: number): Promise<unknown
   return response.json()
 }
 
+// The `browser` entry of a `SystemInfo.getProcessInfo` reply, read without trusting its shape: the
+// listener on the port may be another program, and a throw here would skip closing the browser.
+function browserProcessIn(processInfo: unknown): { id: unknown } | undefined {
+  if (!Array.isArray(processInfo)) return undefined
+  const found: unknown = processInfo.find(
+    (entry: unknown) => (entry as { type?: unknown } | null)?.type === 'browser'
+  )
+  return found as { id: unknown } | undefined
+}
+
 // The browser-level WebSocket `/json/version` names, if it is on this loopback port.
 export function browserSocketUrl(endpoint: unknown, port: number): string | null {
   const url = (endpoint as { webSocketDebuggerUrl?: unknown } | null)?.webSocketDebuggerUrl
@@ -484,7 +494,7 @@ export async function launchBrowser(
       }
       why = messageOf(error)
     }
-    const browserProcess = processInfo?.find(({ type }) => type === 'browser')
+    const browserProcess = browserProcessIn(processInfo)
     if (browserProcess === undefined || browserProcess.id !== child.pid) {
       // Closed from this side only: the browser behind the socket may be another program's.
       client.close()

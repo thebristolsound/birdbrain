@@ -76,6 +76,9 @@ export const queryKeys = {
   exhibitVerification: (caseId: string, exhibitId: string) =>
     ['exhibits', 'verification', caseId, exhibitId] as const,
   manifestSnapshot: (caseId: string) => ['manifest', 'snapshot', caseId] as const,
+  // A pooled file read as a tool report (#2443): one reading per pooled row.
+  stagingToolReport: (caseId: string, stagingId: string) =>
+    ['staging', 'toolReport', caseId, stagingId] as const,
   // Shared Case reads (#1514). The roster and the sync state are keyed per
   // Case so a sharing event can refetch one Case's screens; the invite
   // preview is keyed by the pasted string, which never leaves this process.

@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, rmSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -18,7 +26,11 @@ import {
   type LaunchHooks,
   type LauncherDeps
 } from '@main/services/launchedBrowser/launcher'
-import { removeSessionProfile, type SessionProfile } from '@main/services/launchedBrowser/profiles'
+import {
+  removeSessionProfile,
+  type PersonaProfile,
+  type SessionProfile
+} from '@main/services/launchedBrowser/profiles'
 import {
   FAKE_VERSION,
   fakeBrowser,
@@ -55,14 +67,15 @@ interface Setup {
   hooks?: LaunchHooks
   deps?: Omit<LauncherDeps, 'spawn'>
   signal?: AbortSignal
+  personaId?: string
 }
 
-function start({ options, egress = DIRECT, hooks, deps, signal }: Setup = {}) {
+function start({ options, egress = DIRECT, hooks, deps, signal, personaId }: Setup = {}) {
   const fake = fakeBrowser(options)
   // The tab refresh is a timer; a test that wants it asks for it, so no other test's command
   // list depends on how long it ran.
   const launching = launchBrowser(
-    { browser: CHROME, egress, sessionDataPath: sessionData, signal, hooks },
+    { browser: CHROME, egress, sessionDataPath: sessionData, signal, hooks, personaId },
     { spawn: fake.spawn, ...deps, timeouts: { tabRefreshMs: 3_600_000, ...deps?.timeouts } }
   )
   // Asserted later; marked handled so an early rejection is not reported before then.
@@ -78,6 +91,12 @@ function profileDirOf(args: readonly string[]): string {
 
 function sessionDirOf(args: readonly string[]): string {
   return join(profileDirOf(args), '..')
+}
+
+// The folder of a launch's throwaway profile; a launch under a Persona has none.
+function throwawayDir(profile: SessionProfile | PersonaProfile): string {
+  if (!('sessionDir' in profile)) throw new Error('the launch ran on a Persona profile')
+  return profile.sessionDir
 }
 
 function paramsOf(commands: { method: string; sessionId?: string; params: object }[], at: string) {
@@ -910,7 +929,7 @@ describe('launchBrowser: stopping', () => {
         }
       }
     })
-    const { sessionDir } = handle.profile
+    const sessionDir = throwawayDir(handle.profile)
     expect(existsSync(sessionDir)).toBe(true)
     const exit = await handle.stop()
     expect(exit).toEqual({ code: 0, signal: null })
@@ -938,7 +957,7 @@ describe('launchBrowser: stopping', () => {
     vi.advanceTimersByTime(1)
     expect(await stopping).toEqual({ code: null, signal: 'SIGKILL' })
     expect(browser.signals).toEqual(['SIGKILL'])
-    expect(existsSync(handle.profile.sessionDir)).toBe(false)
+    expect(existsSync(throwawayDir(handle.profile))).toBe(false)
   })
 
   it('rejects when even the kill does not end it, leaving the profile to the startup sweep', async () => {
@@ -955,14 +974,14 @@ describe('launchBrowser: stopping', () => {
     const error = await stopping.catch((err: unknown) => err)
     expect(codeOf(error)).toBe('BROWSER_DID_NOT_EXIT')
     expect((error as Error).message).toBe('Google Chrome did not exit after Birdbrain killed it.')
-    expect(existsSync(handle.profile.sessionDir)).toBe(true)
+    expect(existsSync(throwawayDir(handle.profile))).toBe(true)
   })
 
   it('removes the profile of a browser the Operator closed, and stop then sends nothing', async () => {
     const { browser, launched: handle } = await launched()
     browser.exit(0)
     expect(await handle.exited).toEqual({ code: 0, signal: null })
-    expect(existsSync(handle.profile.sessionDir)).toBe(false)
+    expect(existsSync(throwawayDir(handle.profile))).toBe(false)
     expect(await handle.stop()).toEqual({ code: 0, signal: null })
     expect(browser.methods()).not.toContain('Browser.close')
   })
@@ -998,5 +1017,60 @@ describe('launchBrowser: stopping', () => {
     handle.kill()
     expect(browser.signals).toEqual(['SIGKILL'])
     await handle.exited
+  })
+})
+
+// The Persona at launch (#1833): the browser runs on the Persona's own profile, which stays.
+describe('launchBrowser: a Persona profile', () => {
+  const PERSONA_PROFILE = () => join(sessionData, 'launched-browsers', 'persona-p-a', 'chrome')
+
+  // The preferences file as the browser would find it, read when the argument list is built,
+  // just before the spawn.
+  function readingPreferences(): { deps: Omit<LauncherDeps, 'spawn'>; read: () => unknown } {
+    let preferences: unknown
+    return {
+      deps: {
+        buildArgs: (input) => {
+          const file = join(input.profileDir, 'Default', 'Preferences')
+          preferences = JSON.parse(readFileSync(file, 'utf8'))
+          return buildLaunchArgs(input)
+        }
+      },
+      read: () => preferences
+    }
+  }
+
+  it('spawns on the Persona profile with password saving off and sync off, and keeps it', async () => {
+    const before = readingPreferences()
+    const { calls, launched: handle } = await launched({ personaId: 'p-a', deps: before.deps })
+    const { args } = calls[0]
+    expect(profileDirOf(args)).toBe(PERSONA_PROFILE())
+    expect(args).toContain('--disable-sync')
+    expect(before.read()).toEqual({ credentials_enable_service: false })
+    expect(handle.profile).toEqual({ personaId: 'p-a', profileDir: PERSONA_PROFILE() })
+    expect(await handle.stop()).toEqual({ code: 0, signal: null })
+    expect(existsSync(PERSONA_PROFILE())).toBe(true)
+    expect(readdirSync(join(sessionData, 'launched-browsers'))).toEqual(['persona-p-a'])
+  })
+
+  it('keeps the preferences a browser wrote at an earlier launch', async () => {
+    mkdirSync(join(PERSONA_PROFILE(), 'Default'), { recursive: true })
+    const written = { credentials_enable_service: false, profile: { name: 'Person 1' } }
+    writeFileSync(join(PERSONA_PROFILE(), 'Default', 'Preferences'), JSON.stringify(written))
+    const before = readingPreferences()
+    await launched({ personaId: 'p-a', deps: before.deps })
+    expect(before.read()).toEqual(written)
+  })
+
+  it('keeps the Persona profile when the spawn fails, and when the browser exits by itself', async () => {
+    const missing = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' })
+    const failed = start({ personaId: 'p-a', options: { spawnError: missing } })
+    expect(codeOf(await failed.launching.catch((err: unknown) => err))).toBe('BROWSER_SPAWN_FAILED')
+    expect(existsSync(PERSONA_PROFILE())).toBe(true)
+
+    const { browser, launched: handle } = await launched({ personaId: 'p-a' })
+    browser.exit(0)
+    expect(await handle.exited).toEqual({ code: 0, signal: null })
+    expect(existsSync(PERSONA_PROFILE())).toBe(true)
   })
 })

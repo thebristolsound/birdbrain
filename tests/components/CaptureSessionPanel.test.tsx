@@ -53,6 +53,7 @@ const SUMMARY: LaunchedBrowserSummary = {
   ]
 }
 const OPEN: LaunchedBrowserStatus = { state: 'open', browser: SUMMARY }
+const HARBOR = { id: 'persona-harbor', label: 'Harbor Desk' }
 
 interface MountOptions {
   status?: LaunchedBrowserStatus
@@ -144,6 +145,20 @@ describe('the Capture Session panel while the browser is open', () => {
     mount()
     expect(await screen.findByText('Into Ferry Line')).toBeTruthy()
     expect(screen.queryByText('Into this Case')).toBeNull()
+  })
+
+  // "Launched Chrome · Harbor Desk" (`1f`, #1833).
+  it('names the Persona the browser was launched under after the browser', async () => {
+    mount({ status: { state: 'open', browser: { ...SUMMARY, persona: HARBOR } } })
+    const name = await screen.findByText('Launched Google Chrome')
+    expect(name.parentElement?.textContent).toMatch(/^Launched Google Chrome·Harbor Desk/)
+    expect(screen.getByTestId('launched-persona').textContent).toBe('Harbor Desk')
+  })
+
+  it('names no Persona for a browser launched without one', async () => {
+    mount()
+    await screen.findByText('Launched Google Chrome')
+    expect(screen.queryByTestId('launched-persona')).toBeNull()
   })
 
   it('names a Direct Egress', async () => {
@@ -296,6 +311,13 @@ describe('the panel as a tab of the right panel', () => {
       egress: { kind: 'unavailable' }
     })
     expect(screen.getByText('Into this Case')).toBeTruthy()
+  })
+
+  it('names the Persona the browser was launched under between the browser and its version', async () => {
+    mount({ tabbed: true, status: { state: 'open', browser: { ...SUMMARY, persona: HARBOR } } })
+    const name = await screen.findByText('Launched Google Chrome')
+    expect(name.parentElement?.textContent).toBe('Launched Google Chrome·Harbor Desk149.0.7827.55')
+    expect(screen.getByTestId('launched-persona').textContent).toBe('Harbor Desk')
   })
 
   it('shows no version before the browser has given one', async () => {

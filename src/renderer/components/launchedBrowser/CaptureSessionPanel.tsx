@@ -107,8 +107,19 @@ function BrowserBody({
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState('')
 
-  const { label, caseId, version, sessionStartedAt, tabs, extensionWarnings } = browser
+  const { label, caseId, persona, version, sessionStartedAt, tabs, extensionWarnings } = browser
   const name = launchedBrowserName(label)
+  // "Launched Chrome · Harbor Desk" (`1f`): the Persona the launch took, fixed for its life.
+  const personaPart = persona && (
+    <>
+      <span aria-hidden="true" className="text-text-faint">
+        ·
+      </span>
+      <span data-testid="launched-persona" className="text-text-primary">
+        {persona.label}
+      </span>
+    </>
+  )
   const caseName = cases.find(({ id }) => id === caseId)?.name ?? ''
   const egress = settings?.egress
   // The Egress is fixed for the browser's life: a change ends its Capture Session first.
@@ -200,6 +211,7 @@ function BrowserBody({
           <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <div className="flex flex-wrap items-baseline gap-x-1.5">
               <span className="font-semibold text-text-primary">{name}</span>
+              {personaPart}
               {version && <span className="text-text-muted">{version}</span>}
             </div>
             <IntoCase form={form} caseId={caseId} caseName={caseName} egress={egressText} />
@@ -230,6 +242,7 @@ function BrowserBody({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold text-text-primary">{name}</span>
+            {personaPart}
             {egressText && (
               <>
                 <span aria-hidden="true" className="text-text-faint">

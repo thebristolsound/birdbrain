@@ -124,6 +124,7 @@ import {
   createLaunchedBrowserService,
   type LaunchedBrowserService
 } from '@main/services/launchedBrowser/service'
+import { refuseHeldPersonaProfiles } from '@main/services/launchedBrowser/profiles'
 import { handle, IpcFailure, sendEvent } from '@main/ipcWrap'
 import { registerHandlers } from '@main/ipc/handlers'
 import { caseHandlers } from '@main/ipc/caseHandlers'
@@ -390,7 +391,7 @@ export function registerIpcHandlers(deps: {
 
   handle(IPC_CHANNELS.LAUNCHED_BROWSER_STATUS, () => launchedBrowser.status())
 
-  handle(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, async (_, executablePath: string) => {
+  handle(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, async (_, executablePath: string, personaId) => {
     const browser = launchableBrowsers().find((found) => found.executablePath === executablePath)
     if (!browser) {
       throw new IpcFailure(
@@ -399,7 +400,7 @@ export function registerIpcHandlers(deps: {
       )
     }
     try {
-      return await launchedBrowser.launch(browser)
+      return await launchedBrowser.launch(browser, personaId)
     } catch (err) {
       throw launchRefusal(err)
     }
@@ -652,11 +653,29 @@ export function registerIpcHandlers(deps: {
     if (label === '') throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
     return personaRepo.updatePersona({ ...params, ...(label !== undefined ? { label } : {}) })
   })
-  // The queue first ends every render on the Persona's session and starts none until the
-  // session is cleared and the row is deleted.
-  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) =>
-    recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))
-  )
+  // A Persona whose launched browser holds the slot keeps its browser profile.
+  const refuseWhileLaunched = (personaId: string): void => {
+    const persona = launchedBrowser.launchedPersona()
+    if (persona?.id !== personaId) return
+    throw new IpcFailure(
+      `${persona.label}'s browser is open. End the Capture Session before deleting this Persona.`,
+      'PERSONA_BROWSER_OPEN'
+    )
+  }
+  // The slot check and the profile lock check run before anything changes, and from that turn
+  // until the delete settles no launch takes the Persona, so its browser cannot refuse the delete
+  // after a render stopped or the partition cleared (#1833). The queue then ends every render on
+  // the Persona's session and starts none until the session is cleared and the row is deleted.
+  handle(IPC_CHANNELS.PERSONAS_DELETE, async (_, id: string) => {
+    refuseWhileLaunched(id)
+    refuseHeldPersonaProfiles(app.getPath('sessionData'), id)
+    const release = launchedBrowser.holdForDeletion(id)
+    try {
+      return await recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))
+    } finally {
+      release()
+    }
+  })
   handle(IPC_CHANNELS.PERSONAS_IMPORT, async (_, personaId: string) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: 'Import cookies',

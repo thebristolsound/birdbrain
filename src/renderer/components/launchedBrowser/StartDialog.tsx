@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import type { KnownEgress, LaunchedBrowserOption } from '@shared/types'
+import type {
+  KnownEgress,
+  LaunchedBrowserLaunchOptions,
+  LaunchedBrowserOption
+} from '@shared/types'
 import { refusalCode, type VpnWarningCheck } from '@shared/ipc'
 import { Button, Dialog, DialogContent, DialogTitle, Input } from '@renderer/components/ui'
 import { casesQueryOptions } from '@renderer/lib/api/cases'
@@ -271,8 +275,11 @@ export function StartDialog() {
     setRefusal(null)
     setLaunching({ browser, egress: knownEgress })
     const connection = portMode.checked ? 'port' : 'pipe'
-    // Read before the try: the React Compiler skips a component with optional chaining inside one.
+    // Built before the try: the React Compiler skips a component with optional chaining or a
+    // conditional inside one.
     const personaId = persona?.id
+    const options: LaunchedBrowserLaunchOptions =
+      personaId === undefined ? { connection } : { connection, personaId }
     let launchSent = false
     try {
       // A launch starts or joins a Capture Session, so it passes the VPN warning first
@@ -305,10 +312,7 @@ export function StartDialog() {
         return
       }
       launchSent = true
-      await launchBrowser(
-        browser.executablePath,
-        personaId === undefined ? { connection } : { connection, personaId }
-      )
+      await launchBrowser(browser.executablePath, options)
       dismiss()
     } catch (error) {
       // A cancelled attempt closes the dialog: when main says the launch was cancelled, and

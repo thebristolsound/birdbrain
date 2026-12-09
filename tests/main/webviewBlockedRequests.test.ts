@@ -262,6 +262,21 @@ describe('createBlockedRequestCounter', () => {
     })
   })
 
+  // Main keeps a total only for a live guest, so its map does not grow for the whole session.
+  // A request under a destroyed guest's id finds no entry, and starts no update for it.
+  it('forgets a guest once it is destroyed', () => {
+    const host = fakeHost()
+    const { guest, destroy } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+    destroy()
+
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+
+    expect(host.send).not.toHaveBeenCalled()
+  })
+
   it('sends nothing to a window that has gone, or for a guest with none', () => {
     const host = fakeHost()
     const withHost = fakeGuest(7, host)

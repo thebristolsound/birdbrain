@@ -144,16 +144,19 @@ describe('theme-preinit.js', () => {
 })
 
 describe('the popup theme around the status fetch', () => {
-  it('keeps the browser preference while the app is unreachable, and stores nothing', async () => {
-    stubSystemTheme(false)
-    vi.mocked(getStatus).mockRejectedValue(new Error('connection refused'))
-    preinit()
-    render(<Popup />)
+  it.each([false, true])(
+    'keeps the browser preference while the app is unreachable, and stores nothing (browser dark: %s)',
+    async (dark) => {
+      stubSystemTheme(dark)
+      vi.mocked(getStatus).mockRejectedValue(new Error('connection refused'))
+      preinit()
+      render(<Popup />)
 
-    expect(await screen.findByText("Birdbrain isn't running")).toBeTruthy()
-    expect(isDark()).toBe(false)
-    expect(localStorage.getItem('bb-theme')).toBeNull()
-  })
+      expect(await screen.findByText("Birdbrain isn't running")).toBeTruthy()
+      expect(isDark()).toBe(dark)
+      expect(localStorage.getItem('bb-theme')).toBeNull()
+    }
+  )
 
   it("applies and stores the app's theme once the status fetch answers", async () => {
     stubSystemTheme(false)

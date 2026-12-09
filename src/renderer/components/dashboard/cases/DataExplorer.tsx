@@ -629,7 +629,7 @@ export function DataExplorer() {
       tabs.push({
         id: 'tool-report',
         label: 'Tool report',
-        hint: count === null ? undefined : `${count} ${count === 1 ? 'record' : 'records'}`,
+        hint: count === null ? undefined : String(count),
         content: toolReportFailed ? (
           <ReadFailed
             what="the tool report"

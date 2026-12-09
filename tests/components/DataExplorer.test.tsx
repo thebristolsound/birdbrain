@@ -1107,7 +1107,8 @@ describe('DataExplorer Tool report tab (#2443)', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
     const strip = within(screen.getByTestId('artifact-tabs'))
-    expect(await strip.findByText('2 records')).toBeTruthy()
+    // The count alone, as frames 1, 3 and 5 of the drawing show it.
+    expect(await within(strip.getByRole('tablist')).findByText('2')).toBeTruthy()
     expect(strip.getByTestId('tool-report-adapter').textContent).toBe(
       'Preview · read by the Sherlock adapter sherlock-csv.v1'
     )

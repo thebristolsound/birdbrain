@@ -42,11 +42,9 @@ export function WaybackReplayView({ snapshotUrl, onBlockedRequests }: Props) {
     return () => view.removeEventListener('new-window', block)
   }, [snapshotUrl])
 
-  // The main process sends each guest's running total of refused requests. The element is
-  // keyed on the snapshot, so every snapshot gets a guest of its own and a count from zero.
-  // `getWebContentsId` throws until the guest is attached, and Electron's error for that names
-  // `dom-ready` as the point from which it may be called, so a total that arrives sooner is kept
-  // and read then.
+  // The main process sends each guest's running total of refused requests for the page on
+  // screen. The element is keyed on the snapshot, so every snapshot gets a guest of its own.
+  // A total that arrives before the guest's id is known is kept, and read once it is.
   useEffect(() => {
     const view = ref.current as Electron.WebviewTag | null
     if (!view || !onBlockedRequests) return
@@ -57,8 +55,16 @@ export function WaybackReplayView({ snapshotUrl, onBlockedRequests }: Props) {
       const count = guestId === null ? 0 : (totals.get(guestId) ?? 0)
       onBlockedRequests({ snapshotUrl, count, loading })
     }
-    const onDomReady = (): void => {
-      guestId = view.getWebContentsId()
+    // In the app Electron 45 answers `getWebContentsId` at `did-attach`, before the page loads.
+    // It can dispatch that event before the element has the id, and then throws its
+    // not-attached error; by `load-commit`, which precedes the page's own requests, it answers.
+    const readGuestId = (): void => {
+      if (guestId !== null) return
+      try {
+        guestId = view.getWebContentsId()
+      } catch {
+        return
+      }
       report()
     }
     const onStartLoading = (): void => {
@@ -70,15 +76,18 @@ export function WaybackReplayView({ snapshotUrl, onBlockedRequests }: Props) {
       report()
     }
     const stopCount = window.birdbrain.onWebviewRequestsBlocked(({ guestWebContentsId, count }) => {
+      if (guestId !== null && guestWebContentsId !== guestId) return
       totals.set(guestWebContentsId, count)
       if (guestWebContentsId === guestId) report()
     })
     report()
-    view.addEventListener('dom-ready', onDomReady)
+    view.addEventListener('did-attach', readGuestId)
+    view.addEventListener('load-commit', readGuestId)
     view.addEventListener('did-start-loading', onStartLoading)
     view.addEventListener('did-stop-loading', onStopLoading)
     return () => {
-      view.removeEventListener('dom-ready', onDomReady)
+      view.removeEventListener('did-attach', readGuestId)
+      view.removeEventListener('load-commit', readGuestId)
       view.removeEventListener('did-start-loading', onStartLoading)
       view.removeEventListener('did-stop-loading', onStopLoading)
       stopCount()

@@ -316,11 +316,11 @@ describe('WaybackCompare', () => {
       })
     })
 
-    // Readies the replay guest as guest 7, as Electron does at dom-ready.
+    // Readies the replay guest as guest 7, as Electron does at did-attach.
     function readyGuest() {
       const guest = screen.getByTestId('wayback-replay-webview')
       Object.assign(guest, { getWebContentsId: () => 7 })
-      fireEvent(guest, new Event('dom-ready'))
+      fireEvent(guest, new Event('did-attach'))
       return guest
     }
 

@@ -68,11 +68,12 @@ describe('WaybackReplayView', () => {
 
     expect(last()).toEqual({ snapshotUrl: REPLAY_URL, count: 0, loading: true })
 
-    // A total can arrive before the guest is ready to name its id; it is read at dom-ready.
+    // A total can arrive before the guest names its id; the id is read at did-attach, before
+    // the page has loaded, so a slow script cannot hold the count back.
     push({ guestWebContentsId: 7, count: 3 })
     expect(last()).toEqual({ snapshotUrl: REPLAY_URL, count: 0, loading: true })
     Object.assign(guest, { getWebContentsId: () => 7 })
-    fireEvent(guest, new Event('dom-ready'))
+    fireEvent(guest, new Event('did-attach'))
     expect(last()).toEqual({ snapshotUrl: REPLAY_URL, count: 3, loading: true })
 
     push({ guestWebContentsId: 7, count: 5 })
@@ -85,6 +86,41 @@ describe('WaybackReplayView', () => {
     expect(last()).toEqual({ snapshotUrl: REPLAY_URL, count: 5, loading: false })
     fireEvent(guest, new Event('did-start-loading'))
     expect(last()).toEqual({ snapshotUrl: REPLAY_URL, count: 5, loading: true })
+  })
+
+  // Electron 45 can dispatch did-attach before the element knows its id, and getWebContentsId
+  // throws then; by load-commit it answers.
+  it('reads its id at load-commit when did-attach comes before the element has it', () => {
+    const { push } = blockedBridge()
+    const onBlocked = vi.fn()
+    render(<WaybackReplayView snapshotUrl={REPLAY_URL} onBlockedRequests={onBlocked} />)
+    const guest = screen.getByTestId('wayback-replay-webview')
+    const uncaught = vi.fn()
+    window.addEventListener('error', uncaught)
+    push({ guestWebContentsId: 7, count: 2 })
+
+    Object.assign(guest, {
+      getWebContentsId: () => {
+        throw new Error('The WebView must be attached to the DOM and the dom-ready event emitted')
+      }
+    })
+    fireEvent(guest, new Event('did-attach'))
+    expect(onBlocked.mock.lastCall?.[0]).toEqual({
+      snapshotUrl: REPLAY_URL,
+      count: 0,
+      loading: true
+    })
+
+    Object.assign(guest, { getWebContentsId: () => 7 })
+    fireEvent(guest, new Event('load-commit'))
+    window.removeEventListener('error', uncaught)
+
+    expect(uncaught).not.toHaveBeenCalled()
+    expect(onBlocked.mock.lastCall?.[0]).toEqual({
+      snapshotUrl: REPLAY_URL,
+      count: 2,
+      loading: true
+    })
   })
 
   it('stops listening for counts when it goes', () => {

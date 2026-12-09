@@ -8,6 +8,10 @@ export interface BlockedRequests {
   loading: boolean
 }
 
+// What Electron 45's <webview> throws from `getWebContentsId` before the element has its guest.
+const GUEST_NOT_ATTACHED =
+  'The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.'
+
 interface Props {
   snapshotUrl: string
   /** Told the count for this snapshot's guest whenever it or the loading state changes (#898). */
@@ -58,12 +62,14 @@ export function WaybackReplayView({ snapshotUrl, onBlockedRequests }: Props) {
     // In the app Electron 45 answers `getWebContentsId` at `did-attach`, before the page loads.
     // It can dispatch that event before the element has the id, and then throws its
     // not-attached error; by `load-commit`, which precedes the page's own requests, it answers.
+    // Any other error goes on to the window's handler for uncaught errors.
     const readGuestId = (): void => {
       if (guestId !== null) return
       try {
         guestId = view.getWebContentsId()
-      } catch {
-        return
+      } catch (error) {
+        if (error instanceof Error && error.message === GUEST_NOT_ATTACHED) return
+        throw error
       }
       report()
     }

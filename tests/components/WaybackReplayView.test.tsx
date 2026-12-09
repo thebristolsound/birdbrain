@@ -7,6 +7,9 @@ import type { WebviewRequestsBlockedEvent } from '@shared/ipc'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const REPLAY_URL = `${WAYBACK_REPLAY_PREFIX}20260610000000/https://example.com/`
+// The error Electron 45.2.3's <webview> throws from getWebContentsId before it has its guest.
+const NOT_ATTACHED =
+  'The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.'
 
 afterEach(cleanup)
 
@@ -101,7 +104,7 @@ describe('WaybackReplayView', () => {
 
     Object.assign(guest, {
       getWebContentsId: () => {
-        throw new Error('The WebView must be attached to the DOM and the dom-ready event emitted')
+        throw new Error(NOT_ATTACHED)
       }
     })
     fireEvent(guest, new Event('did-attach'))
@@ -121,6 +124,27 @@ describe('WaybackReplayView', () => {
       count: 2,
       loading: true
     })
+  })
+
+  it('lets any other error from reading its id reach the handler for uncaught errors', () => {
+    blockedBridge()
+    const onBlocked = vi.fn()
+    render(<WaybackReplayView snapshotUrl={REPLAY_URL} onBlockedRequests={onBlocked} />)
+    const guest = screen.getByTestId('wayback-replay-webview')
+    const uncaught = vi.fn((event: ErrorEvent) => event.preventDefault())
+    window.addEventListener('error', uncaught)
+    const failure = new Error('an error the view does not expect')
+
+    Object.assign(guest, {
+      getWebContentsId: () => {
+        throw failure
+      }
+    })
+    fireEvent(guest, new Event('did-attach'))
+    window.removeEventListener('error', uncaught)
+
+    expect(uncaught).toHaveBeenCalledOnce()
+    expect(uncaught.mock.calls[0][0].error).toBe(failure)
   })
 
   it('stops listening for counts when it goes', () => {

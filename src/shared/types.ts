@@ -1511,6 +1511,26 @@ export interface ExportPreflight {
   noneCaptureCount: number
 }
 
+// One site among the deleted Captures the Manifest still holds entries for (#608): the host of
+// the address in the Capture's entry, never the full address, so the dialog cannot show one.
+// `site` is null for a Capture whose entry carries no address a host can be read from.
+export interface DeletedCaptureSite {
+  site: string | null
+  count: number
+}
+
+// The Captures with a recorded deletion in the Case's Manifest. Separate from the
+// `unreconciledChainCaptureCount` in evidence.json, which leaves these Captures out.
+// `unreadable` is its own state so that a Manifest the read could not open never reads as zero.
+export type DeletedCaptureSummary =
+  { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
+
+// What the export dialog reads before anything is written. The package path resolves only the
+// ExportPreflight part, from its own snapshot.
+export interface ExportDialogPreflight extends ExportPreflight {
+  deletedCaptures: DeletedCaptureSummary
+}
+
 export interface HashVerification {
   captureId: string
   url: string

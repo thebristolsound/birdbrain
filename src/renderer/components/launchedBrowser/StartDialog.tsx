@@ -260,6 +260,8 @@ export function StartDialog() {
     cancelled.current = false
     setRefusal(null)
     setLaunching({ browser, egress: knownEgress })
+    // Read before the try: the React Compiler skips a component with optional chaining inside one.
+    const personaId = persona?.id
     let launchSent = false
     try {
       // A launch starts or joins a Capture Session, so it passes the VPN warning first
@@ -292,7 +294,7 @@ export function StartDialog() {
         return
       }
       launchSent = true
-      await launchBrowser(browser.executablePath, persona?.id)
+      await launchBrowser(browser.executablePath, personaId)
       dismiss()
     } catch (error) {
       // A cancelled attempt closes the dialog: when main says the launch was cancelled, and

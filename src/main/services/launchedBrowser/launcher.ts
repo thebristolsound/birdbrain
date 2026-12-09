@@ -241,12 +241,30 @@ export function pickFreePort(): Promise<number> {
   })
 }
 
-async function readJsonVersion(port: number, timeoutMs: number): Promise<unknown> {
+// What answers on the port may be another program, so its `/json/version` reply is read only up
+// to this many bytes.
+export const JSON_VERSION_MAX_BYTES = 64 * 1024
+
+export async function readJsonVersion(port: number, timeoutMs: number): Promise<unknown> {
   const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
     signal: AbortSignal.timeout(timeoutMs)
   })
   if (!response.ok) throw new Error(`/json/version answered ${response.status}`)
-  return response.json()
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('/json/version answered with no body')
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > JSON_VERSION_MAX_BYTES) {
+      await reader.cancel()
+      throw new Error(`/json/version answered more than ${JSON_VERSION_MAX_BYTES} bytes`)
+    }
+    chunks.push(value)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
 // The `browser` entry of a `SystemInfo.getProcessInfo` reply, read without trusting its shape: the

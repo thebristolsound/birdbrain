@@ -8,6 +8,8 @@ import {
   rmSync,
   writeFileSync
 } from 'fs'
+import { createServer as createHttpServer } from 'http'
+import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -22,7 +24,9 @@ import {
   browserSocketUrl,
   COMPONENT_EXTENSION_IDS,
   LAUNCHER_TIMEOUTS,
+  JSON_VERSION_MAX_BYTES,
   pickFreePort,
+  readJsonVersion,
   TAB_TEXT_LIMIT,
   launchBrowser,
   type LaunchHooks,
@@ -1241,6 +1245,44 @@ describe('pickFreePort', () => {
     const port = await pickFreePort()
     expect(port).toBeGreaterThan(0)
     expect(port).toBeLessThan(65_536)
+  })
+})
+
+describe('readJsonVersion', () => {
+  // A loopback HTTP server that answers every request with `body`.
+  async function serving(body: string): Promise<{ port: number; close: () => Promise<void> }> {
+    const server = createHttpServer((_, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(body)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    return {
+      port,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+
+  it('reads the answer on the port', async () => {
+    const answer = { webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/x' }
+    const { port, close } = await serving(JSON.stringify(answer))
+    try {
+      await expect(readJsonVersion(port, 2_000)).resolves.toEqual(answer)
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses an answer past the size cap', async () => {
+    const padding = 'x'.repeat(JSON_VERSION_MAX_BYTES)
+    const { port, close } = await serving(JSON.stringify({ padding }))
+    try {
+      await expect(readJsonVersion(port, 2_000)).rejects.toThrow(
+        `/json/version answered more than ${JSON_VERSION_MAX_BYTES} bytes`
+      )
+    } finally {
+      await close()
+    }
   })
 })
 

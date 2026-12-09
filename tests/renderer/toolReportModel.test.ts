@@ -1,0 +1,222 @@
+import { describe, it, expect } from 'vitest'
+import type { Capture, InventoryStagedRow, StagingToolReportResult } from '@shared/types'
+import {
+  adapterName,
+  adapterShortName,
+  filterCounts,
+  heldLabel,
+  readsAsToolReport,
+  recordRows,
+  refusalReason,
+  selectedAddresses,
+  toolReportOutcome
+} from '@renderer/components/data/toolReportModel'
+import type { AdapterDescription, ToolReportRefusal } from '../../src/packages/tool-report/index'
+import { CAPTURE_A, STAGED_PDF } from './dataFixtures'
+
+const MAIGRET: AdapterDescription = {
+  id: 'maigret-ndjson',
+  version: 1,
+  tool: 'Maigret',
+  identifierKind: 'handle'
+}
+const SHERLOCK: AdapterDescription = {
+  id: 'sherlock-csv',
+  version: 1,
+  tool: 'Sherlock',
+  identifierKind: 'handle'
+}
+
+function staged(kind: string): InventoryStagedRow {
+  return { ...STAGED_PDF, kind }
+}
+
+function capture(id: string, url: string, timestamp: string, exhibitCitation?: string): Capture {
+  return {
+    id,
+    caseId: 'case1',
+    url,
+    title: id,
+    hash: 'h',
+    timestamp,
+    createdAt: timestamp,
+    format: 'mhtml',
+    method: 'extension',
+    ...(exhibitCitation ? { exhibitCitation } : {})
+  }
+}
+
+function refused(kind: ToolReportRefusal['kind'], line?: number): StagingToolReportResult {
+  return {
+    status: 'report',
+    report: { ok: false, refusal: { kind, message: 'main says', ...(line ? { line } : {}) } }
+  }
+}
+
+describe('readsAsToolReport (decision 1: attachments only, as at commit)', () => {
+  it('reads a pooled attachment and nothing else', () => {
+    expect(readsAsToolReport(staged('attachment'))).toBe(true)
+    expect(readsAsToolReport(staged('document'))).toBe(false)
+    expect(readsAsToolReport(staged('image'))).toBe(false)
+    expect(readsAsToolReport({ ...CAPTURE_A, kind: 'attachment' })).toBe(false)
+  })
+})
+
+describe('adapter labels', () => {
+  it('name the tool, then the id and version as the Derivation name will', () => {
+    expect(adapterName(MAIGRET)).toBe('Maigret adapter maigret-ndjson.v1')
+    expect(adapterShortName({ ...SHERLOCK, version: 3 })).toBe('Sherlock sherlock-csv.v3')
+  })
+})
+
+describe('toolReportOutcome (decision 3)', () => {
+  // The size the pool recorded when the file arrived, within the 32 MB limit.
+  const ARRIVED = 1126
+  const outcome = (result: StagingToolReportResult) => toolReportOutcome(result, ARRIVED)
+
+  it('puts a file no adapter recognized in Properties, with its reason', () => {
+    expect(outcome(refused('empty-file'))).toEqual({
+      place: 'properties',
+      reason: 'The file is empty, so no tool can be told from it.'
+    })
+    expect(outcome(refused('unknown-format'))).toEqual({
+      place: 'properties',
+      reason: 'No adapter reads this format. Birdbrain reads Maigret JSON and Sherlock CSV.'
+    })
+  })
+
+  // Known-answer: main answers the size limit before it compares hashes, so the recorded size
+  // tells a file that arrived too large from one that grew after it arrived.
+  it('puts a file that arrived over the size limit in Properties, and one that grew past it in the tab as changed', () => {
+    const tooLarge = {
+      place: 'properties',
+      reason: 'The file is over 32 MB, the limit for a tool report.'
+    }
+    const changed = {
+      place: 'refused',
+      reason: 'The stored file does not match its recorded hash.'
+    }
+    expect(toolReportOutcome(refused('size-limit'), 33_554_433)).toEqual(tooLarge)
+    expect(toolReportOutcome(refused('size-limit'), null)).toEqual(tooLarge)
+    expect(toolReportOutcome(refused('size-limit'), 33_554_432)).toEqual(changed)
+    expect(toolReportOutcome(refused('size-limit'), ARRIVED)).toEqual(changed)
+  })
+
+  it('puts a claimed file’s refusal in the tab, with its reason', () => {
+    expect(outcome(refused('invalid-record', 214))).toEqual({
+      place: 'refused',
+      reason: 'The adapter that claims this file could not read line 214.'
+    })
+    expect(outcome(refused('ambiguous-format'))).toEqual({
+      place: 'refused',
+      reason: 'More than one adapter claims this file.'
+    })
+    expect(outcome(refused('record-limit'))).toEqual({
+      place: 'refused',
+      reason: 'The report holds more than 25,000 records, the limit for one reading.'
+    })
+  })
+
+  it('puts each pool refusal in the tab, saying the stored file does not match or is gone', () => {
+    const pool = (reason: 'changed' | 'missing' | 'not_found') =>
+      outcome({ status: 'refused', reason })
+    expect(pool('changed')).toEqual({
+      place: 'refused',
+      reason: 'The stored file does not match its recorded hash.'
+    })
+    expect(pool('missing')).toEqual({
+      place: 'refused',
+      reason: 'The stored file is gone, so it cannot be checked against its recorded hash.'
+    })
+    expect(pool('not_found')).toEqual({
+      place: 'refused',
+      reason: 'The file is no longer in the Staging Pool.'
+    })
+  })
+
+  it('lists a reading, zero records included', () => {
+    const report = { ok: true as const, adapter: SHERLOCK, records: [] }
+    expect(outcome({ status: 'report', report })).toEqual({
+      place: 'list',
+      report
+    })
+  })
+
+  it('words a bad line with no line number', () => {
+    expect(refusalReason({ kind: 'invalid-record', message: 'x' })).toBe(
+      'The adapter that claims this file could not read one of its lines.'
+    )
+  })
+})
+
+describe('recordRows', () => {
+  // Pinned literals: the held mark is a known-answer test, so nothing here is derived.
+  const RECORDS = [
+    {
+      site: 'harborboard.example',
+      address: 'https://harborboard.example/members/quayside_dana',
+      identifier: 'quayside_dana',
+      line: 1
+    },
+    {
+      site: 'ferrylog.example',
+      address: 'https://FERRYLOG.example/u/quayside_dana/',
+      identifier: 'quayside_dana',
+      line: 2
+    },
+    { site: 'pierchat.example', address: null, identifier: null, line: 3 },
+    {
+      site: 'ferrylog.example',
+      address: 'https://ferrylog.example/u/quayside.dana',
+      identifier: 'quayside.dana',
+      line: 4
+    }
+  ]
+  const CAPTURES = [
+    capture('cap-old', 'https://ferrylog.example/u/quayside_dana', '2026-12-01T09:00:00Z', '7'),
+    capture(
+      'cap-new',
+      'https://ferrylog.example/u/quayside_dana#top',
+      '2026-12-02T09:00:00Z',
+      '12'
+    ),
+    capture('cap-other', 'https://elsewhere.example/', '2026-12-03T09:00:00Z', '13')
+  ]
+
+  it('sorts by site, then source line, and marks exactly the held address', () => {
+    const rows = recordRows(RECORDS, CAPTURES)
+    expect(rows.map(({ key, filter, held }) => [key, filter, held?.id ?? null])).toEqual([
+      [1, 'held', 'cap-new'],
+      [3, 'new', null],
+      [0, 'new', null],
+      [2, 'no-address', null]
+    ])
+  })
+
+  it('counts each filter', () => {
+    expect(filterCounts(recordRows(RECORDS, CAPTURES))).toEqual({
+      all: 4,
+      new: 2,
+      held: 1,
+      'no-address': 1
+    })
+  })
+
+  it('sends each selected new address once, and never a held or absent one', () => {
+    const rows = recordRows(
+      [...RECORDS, { ...RECORDS[0], site: 'harborboard.example', line: 9 }],
+      CAPTURES
+    )
+    expect(selectedAddresses(rows, new Set([0, 1, 2, 4]))).toEqual([
+      'https://harborboard.example/members/quayside_dana'
+    ])
+    expect(selectedAddresses(rows, new Set())).toEqual([])
+  })
+})
+
+describe('heldLabel (decision 6)', () => {
+  it('names the Capture by its citation, and says when it has none', () => {
+    expect(heldLabel(capture('c', 'https://a.example/', 't', 'NK-12'))).toBe('Capture NK-12')
+    expect(heldLabel(capture('c', 'https://a.example/', 't'))).toBe('Unnumbered Capture')
+  })
+})

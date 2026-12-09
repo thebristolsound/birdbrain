@@ -1,10 +1,21 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach, type Mock } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
-import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider
+} from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
-import type { Capture, MhtmlPartsListing } from '@shared/types'
+import type { EnqueueResult } from '@shared/ipc'
+import type {
+  Capture,
+  InventoryStagedRow,
+  MhtmlPartsListing,
+  StagingToolReportResult
+} from '@shared/types'
 
 vi.mock('@tanstack/react-router', () => ({
   useParams: () => ({ caseId: 'case1' }),
@@ -19,8 +30,9 @@ import { notify } from '@renderer/lib/notify'
 import { PARTS_CAPTION, UNANCHORED_PARTS_CAPTION } from '@renderer/components/data/mhtmlPartsModel'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
-import { fakeBridge } from '../renderer/fakeBridge'
-import { CAPTURES, HASH_A, INVENTORY } from '../renderer/dataFixtures'
+import { useAppStore } from '@renderer/stores/appStore'
+import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
+import { CAPTURES, HASH_A, INVENTORY, STAGED_PDF } from '../renderer/dataFixtures'
 
 function renderExplorer(
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -1039,5 +1051,450 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
 
     expect(screen.queryByTestId('node-verify')).toBeNull()
     expect(screen.queryByTestId('row-verify')).toBeNull()
+  })
+})
+
+// The Tool report tab for a pooled file (#2443). The fixture's pooled PDF stays unread; a
+// pooled attachment is read whenever its row shows in the strip.
+describe('DataExplorer Tool report tab (#2443)', () => {
+  const STAGED_REPORT: InventoryStagedRow = {
+    ...STAGED_PDF,
+    id: 'staged-report',
+    kind: 'attachment',
+    name: 'sherlock.csv',
+    path: 'case1/staging/staged-report.csv'
+  }
+  // The one address the Case does not hold.
+  const CODE = 'https://code.example/h'
+  const READING: StagingToolReportResult = {
+    status: 'report',
+    report: {
+      ok: true,
+      adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
+      records: [
+        { site: 'ExampleForum', address: 'https://example.com/page/', identifier: 'h', line: 2 },
+        { site: 'ExampleCode', address: CODE, identifier: 'h', line: 3 }
+      ]
+    }
+  }
+  let readToolReport: Mock<() => Promise<StagingToolReportResult>>
+
+  beforeEach(() => {
+    readToolReport = vi.fn(async () => READING)
+    Object.assign(window.birdbrain.staging, { readToolReport })
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, STAGED_REPORT]
+    })
+  })
+
+  afterEach(() => useAppStore.getState().setSelectedCaptureId(null))
+
+  async function openPooled(id: string) {
+    fireEvent.click(
+      (await tree()).getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
+    )
+    fireEvent.click(await screen.findByTestId(`artifact-row-${id}`))
+  }
+
+  const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+
+  it('reads a pooled attachment once, and adds the tab after Properties with the count', async () => {
+    renderExplorer()
+    await openPooled('staged-report')
+    await waitFor(() => expect(tabNames()).toEqual(['Properties', 'Tool report']))
+    expect(readToolReport.mock.calls).toEqual([['case1', 'staged-report']])
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
+    const strip = within(screen.getByTestId('artifact-tabs'))
+    // The count alone, as frames 1, 3 and 5 of the drawing show it.
+    expect(await within(strip.getByRole('tablist')).findByText('2')).toBeTruthy()
+    expect(strip.getByTestId('tool-report-adapter').textContent).toBe(
+      'Preview · read by the Sherlock adapter sherlock-csv.v1'
+    )
+    // ExampleForum's address is cap-a's under a trailing slash: the Case holds it.
+    fireEvent.click(strip.getByTestId('tool-report-held-0'))
+    expect(useAppStore.getState().selectedCaptureId).toBe('cap-a')
+    expect(readToolReport).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not read a pooled PDF', async () => {
+    renderExplorer()
+    await openPooled('staged-1')
+    await screen.findByTestId('properties-tab')
+    expect(tabNames()).toEqual(['Properties'])
+    expect(readToolReport).not.toHaveBeenCalled()
+  })
+
+  it('says in Properties that a file no adapter recognized was not read, with no tab', async () => {
+    readToolReport.mockResolvedValue({
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+    })
+    renderExplorer()
+    await openPooled('staged-report')
+    const props = within(await screen.findByTestId('properties-tab'))
+    expect(text((await props.findByText('Tool report')).nextSibling)).toBe(
+      'Not read as a tool report. No adapter reads this format. ' +
+        'Birdbrain reads Maigret JSON and Sherlock CSV.'
+    )
+    expect(tabNames()).toEqual(['Properties'])
+  })
+
+  it('shows a pool refusal in the tab with its reason, and no Properties line', async () => {
+    readToolReport.mockResolvedValue({ status: 'refused', reason: 'changed' })
+    renderExplorer()
+    await openPooled('staged-report')
+    expect(within(await screen.findByTestId('properties-tab')).queryByText('Tool report')).toBe(
+      null
+    )
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
+      'Not read as a tool report. The stored file does not match its recorded hash. ' +
+        'No records are shown.'
+    )
+  })
+
+  // Main answers the size limit before it compares hashes, so a file of 4 KB on arrival that
+  // is over the limit now is not the file that arrived.
+  const SIZE_LIMIT: StagingToolReportResult = {
+    status: 'report',
+    report: { ok: false, refusal: { kind: 'size-limit', message: 'main says' } }
+  }
+
+  it('shows a pooled file that grew past the size limit as changed, in the tab', async () => {
+    readToolReport.mockResolvedValue(SIZE_LIMIT)
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(
+      'Not read as a tool report. The stored file does not match its recorded hash. ' +
+        'No records are shown.'
+    )
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    expect(within(screen.getByTestId('properties-tab')).queryByText('Tool report')).toBeNull()
+  })
+
+  it('says in Properties that a file which arrived over the size limit was not read', async () => {
+    readToolReport.mockResolvedValue(SIZE_LIMIT)
+    vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+      caseId: 'case1',
+      rows: [...INVENTORY, { ...STAGED_REPORT, sizeBytes: 40_000_000 }]
+    })
+    renderExplorer()
+    await openPooled('staged-report')
+    const props = within(await screen.findByTestId('properties-tab'))
+    expect(text((await props.findByText('Tool report')).nextSibling)).toBe(
+      'Not read as a tool report. The file is over 32 MB, the limit for a tool report.'
+    )
+    expect(tabNames()).toEqual(['Properties'])
+  })
+
+  it('shows the reading state, then a failed read with a Retry that reads again', async () => {
+    let fail!: (reason: Error) => void
+    readToolReport.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject
+        })
+    )
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-reading')).toBeTruthy()
+
+    fail(new Error('database is locked'))
+    expect(
+      await screen.findByText('Failed to load the tool report: database is locked')
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    expect(readToolReport).toHaveBeenCalledTimes(2)
+  })
+
+  // The design reads the file each time the preview opens, and the read is what compares the
+  // bytes with the hash recorded on arrival, so an earlier reading never stands in for it.
+  function readOnce() {
+    let answer!: (result: StagingToolReportResult) => void
+    readToolReport.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    return (result: StagingToolReportResult) => act(() => answer(result))
+  }
+  const CHANGED =
+    'Not read as a tool report. The stored file does not match its recorded hash. ' +
+    'No records are shown.'
+
+  it('reads the file again when the row is opened again, showing nothing of the earlier reading', async () => {
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+
+    const answer = readOnce()
+    fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
+    await waitFor(() => expect(tabNames()).toEqual(['Properties']))
+    fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
+    expect(screen.getByTestId('tool-report-reading')).toBeTruthy()
+    expect(screen.queryByTestId('tool-report-list')).toBeNull()
+    expect(screen.queryByTestId('tool-report-capture')).toBeNull()
+
+    // The file changed on disk after the first reading.
+    await answer({ status: 'refused', reason: 'changed' })
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(CHANGED)
+    expect(screen.queryByTestId('tool-report-list')).toBeNull()
+    expect(screen.queryByTestId('tool-report-capture')).toBeNull()
+  })
+
+  it('reads the file again when the Data screen opens again on the row', async () => {
+    const client = renderExplorer()
+    await openPooled('staged-report')
+    expect(await screen.findByRole('tab', { name: 'Tool report' })).toBeTruthy()
+    cleanup()
+
+    readToolReport.mockResolvedValueOnce({ status: 'refused', reason: 'missing' })
+    renderExplorer(client)
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toContain(
+      'The stored file is gone'
+    )
+    expect(readToolReport).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads nothing on a window focus or a reconnect while the row stays selected', async () => {
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    try {
+      act(() => {
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+        onlineManager.setOnline(false)
+        onlineManager.setOnline(true)
+      })
+      await act(async () => {})
+      expect(screen.getByTestId('tool-report-list')).toBeTruthy()
+      expect(readToolReport).toHaveBeenCalledTimes(1)
+    } finally {
+      focusManager.setFocused(undefined)
+      onlineManager.setOnline(true)
+    }
+  })
+
+  it('reads the row again when a Commit finds its stored file changed, and shows the refusal', async () => {
+    const commit = vi.fn(async () => ({
+      outcomes: [{ stagingId: 'staged-report', status: 'refused', reason: 'changed' }]
+    }))
+    Object.assign(window.birdbrain.staging, { commit })
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+
+    const answer = readOnce()
+    fireEvent.click(screen.getByTestId('staging-commit-staged-report'))
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    expect(screen.getByTestId('tool-report-reading')).toBeTruthy()
+    expect(screen.queryByTestId('tool-report-list')).toBeNull()
+    await answer({ status: 'refused', reason: 'changed' })
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(CHANGED)
+    expect(screen.queryByTestId('tool-report-capture')).toBeNull()
+  })
+
+  // Reading again must not make a Tool report tab appear on a file already found to be none.
+  it('shows no Tool report tab while a file an earlier reading found to be no report is read again', async () => {
+    const unknown: StagingToolReportResult = {
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+    }
+    readToolReport.mockResolvedValue(unknown)
+    renderExplorer()
+    await openPooled('staged-report')
+    expect(
+      await within(await screen.findByTestId('properties-tab')).findByText('Tool report')
+    ).toBeTruthy()
+
+    const answer = readOnce()
+    fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
+    await waitFor(() =>
+      expect(within(screen.getByTestId('properties-tab')).queryByText('Tool report')).toBeNull()
+    )
+    fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    expect(tabNames()).toEqual(['Properties'])
+    await answer(unknown)
+    expect(
+      await within(screen.getByTestId('properties-tab')).findByText('Tool report')
+    ).toBeTruthy()
+    expect(tabNames()).toEqual(['Properties'])
+  })
+
+  it('shows nothing of an earlier reading under Properties while the file is read again', async () => {
+    readToolReport.mockResolvedValue({
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+    })
+    renderExplorer()
+    await openPooled('staged-report')
+    const line = () => within(screen.getByTestId('properties-tab')).queryByText('Tool report')
+    await waitFor(() => expect(line()).toBeTruthy())
+
+    const answer = readOnce()
+    fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
+    await waitFor(() => expect(line()).toBeNull())
+    fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    expect(line()).toBeNull()
+
+    // The file changed on disk, and the refusal shows in the tab, not under Properties.
+    await answer({ status: 'refused', reason: 'changed' })
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(CHANGED)
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    expect(line()).toBeNull()
+  })
+
+  it('keeps main’s reasons when Properties is opened before the queue answers, until another row', async () => {
+    let answer!: (result: EnqueueResult) => void
+    const enqueue = vi.fn(
+      () =>
+        new Promise<EnqueueResult>((resolve) => {
+          answer = resolve
+        })
+    )
+    Object.assign(window.birdbrain.recapture, { enqueue })
+    Object.assign(window.birdbrain.egress, quietVpnWarning())
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    fireEvent.click(await screen.findByTestId('tool-report-select-all'))
+    fireEvent.click(screen.getByTestId('tool-report-capture'))
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    expect(screen.queryByTestId('tool-report')).toBeNull()
+    const reason = 'Set an operator name in Settings first'
+    await act(async () =>
+      answer({ batchId: 'b1', accepted: 0, jobIds: [], rejected: [{ url: CODE, reason }] })
+    )
+    fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-sent'))).toContain('0 queued, 1 rejected')
+    expect(
+      within(screen.getByTestId('tool-report-rejections'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual([`${CODE}: ${reason}`])
+
+    fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
+    await waitFor(() => expect(tabNames()).toEqual(['Properties']))
+    fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    expect(screen.queryByTestId('tool-report-sent')).toBeNull()
+  })
+
+  // Two pooled reports, each with CODE as its one address the Case does not hold.
+  describe('a Capture from a second pooled row while the first row’s waits', () => {
+    const OTHER_REPORT: InventoryStagedRow = {
+      ...STAGED_REPORT,
+      id: 'staged-report-2',
+      name: 'sherlock-2.csv',
+      path: 'case1/staging/staged-report-2.csv'
+    }
+    const WHY_FIRST = 'Points at a loopback address'
+    const WHY_OTHER = 'Set an operator name in Settings first'
+
+    beforeEach(() => {
+      vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+        caseId: 'case1',
+        rows: [...INVENTORY, STAGED_REPORT, OTHER_REPORT]
+      })
+    })
+
+    function pendingEnqueues() {
+      const answers: ((result: EnqueueResult) => void)[] = []
+      const enqueue = vi.fn<(params: { urls: string[] }) => Promise<EnqueueResult>>(
+        () =>
+          new Promise((resolve) => {
+            answers.push(resolve)
+          })
+      )
+      const egress = quietVpnWarning()
+      Object.assign(window.birdbrain.recapture, { enqueue })
+      Object.assign(window.birdbrain.egress, egress)
+      const answer = (call: number, reason: string) =>
+        act(async () =>
+          answers[call]({
+            batchId: 'b',
+            accepted: 0,
+            jobIds: [],
+            rejected: [{ url: CODE, reason }]
+          })
+        )
+      return { enqueue, egress, answer }
+    }
+
+    async function selectAllOn(id: string) {
+      fireEvent.click(screen.getByTestId(`artifact-row-${id}`))
+      fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+      fireEvent.click(await screen.findByTestId('tool-report-select-all'))
+      return screen.getByTestId('tool-report-capture') as HTMLButtonElement
+    }
+
+    const reasons = () =>
+      within(screen.getByTestId('tool-report-rejections'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+
+    // The first row's Capture waits on main while the Operator sends one from the other row.
+    async function sendFromBoth() {
+      const queue = pendingEnqueues()
+      renderExplorer()
+      await openPooled('staged-report')
+      fireEvent.click(await selectAllOn('staged-report'))
+      await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1))
+      const other = await selectAllOn('staged-report-2')
+      expect(other.disabled).toBe(false)
+      fireEvent.click(other)
+      await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(2))
+      expect(queue.enqueue.mock.calls.map(([{ urls }]) => urls)).toEqual([[CODE], [CODE]])
+      for (const call of [0, 1]) {
+        expect(queue.egress.checkVpnWarning.mock.invocationCallOrder[call]).toBeLessThan(
+          queue.enqueue.mock.invocationCallOrder[call]
+        )
+      }
+      return queue
+    }
+
+    it('keeps the first row’s answer on it when it answers before the other row', async () => {
+      const { answer } = await sendFromBoth()
+      const first = await selectAllOn('staged-report')
+      expect(first.disabled).toBe(true)
+
+      await answer(0, WHY_FIRST)
+      expect(reasons()).toEqual([`${CODE}: ${WHY_FIRST}`])
+      expect(first.disabled).toBe(false)
+      await answer(1, WHY_OTHER)
+      expect(reasons()).toEqual([`${CODE}: ${WHY_FIRST}`])
+    })
+
+    it('keeps the first row’s answer on it when the other row answers first', async () => {
+      const { answer } = await sendFromBoth()
+      await answer(1, WHY_OTHER)
+      expect(reasons()).toEqual([`${CODE}: ${WHY_OTHER}`])
+
+      const first = await selectAllOn('staged-report')
+      expect(screen.queryByTestId('tool-report-sent')).toBeNull()
+      expect(first.disabled).toBe(true)
+      await answer(0, WHY_FIRST)
+      expect(reasons()).toEqual([`${CODE}: ${WHY_FIRST}`])
+    })
   })
 })

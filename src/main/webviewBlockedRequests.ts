@@ -5,10 +5,10 @@ import { IPC_CHANNELS } from '@shared/ipc'
 
 // The requests a <webview> partition's allow-list refused (#898), counted rather than logged one
 // by one: a replay page can ask for hundreds, and a line for each would bury the failure beside
-// it. Two counts leave this module: a log line per partition, and a running total per guest for
-// the window that embeds it. No part of a refused request's address does; `record` reads the
-// guest's id and nothing else. Kept out of index.ts so it is reachable by tests, for the reason
-// windowSize.ts gives.
+// it. Two counts leave this module: a log line per partition, and a running total for each
+// guest's main-frame document, for the window that embeds it. No part of a refused request's
+// address does; `record` reads the guest's id and nothing else. Kept out of index.ts so it is
+// reachable by tests, for the reason windowSize.ts gives.
 
 /** The shortest gap between two log lines for one partition, in milliseconds: one a minute. */
 export const BLOCKED_LOG_INTERVAL_MS = 60_000
@@ -24,6 +24,7 @@ interface CountHost {
 export interface CountedGuest {
   readonly id: number
   readonly hostWebContents: CountHost | null
+  on(event: 'did-navigate', listener: () => void): unknown
   once(event: 'destroyed', listener: () => void): unknown
 }
 
@@ -33,7 +34,10 @@ export interface RefusedRequest {
 }
 
 export interface BlockedRequestCounter {
-  /** Keeps a running total for the guest, sent to the window that embeds it, until it is destroyed. */
+  /**
+   * Keeps a running total for the guest's main-frame document, sent to the window that embeds
+   * it, until the guest is destroyed.
+   */
   watchGuest(guest: CountedGuest): void
   /** Counts one request the allow-list of `partition` refused. */
   record(partition: string, request: RefusedRequest): void
@@ -71,6 +75,15 @@ export function createBlockedRequestCounter(): BlockedRequestCounter {
     watchGuest(guest) {
       const watched: WatchedGuest = { guest, count: 0, push: null }
       guests.set(guest.id, watched)
+      // A link followed inside a replay loads another document in the same guest. `did-navigate`
+      // fires when a new main-frame document commits; not for a same-document or subframe
+      // navigation, nor when the guard or the request filter stops one and the earlier document
+      // stays on screen. Its arguments, the address among them, are not read.
+      guest.on('did-navigate', () => {
+        if (watched.push) clearTimeout(watched.push)
+        watched.count = 0
+        sendCount(watched)
+      })
       guest.once('destroyed', () => {
         if (watched.push) clearTimeout(watched.push)
         guests.delete(guest.id)

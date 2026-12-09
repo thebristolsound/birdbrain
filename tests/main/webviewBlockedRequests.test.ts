@@ -31,19 +31,51 @@ function fakeHost() {
   }
 }
 
-// Stands in for a webview's WebContents, holding the listener the counter registers so a
-// test can destroy the guest.
+type Emitted = readonly [event: string, ...args: unknown[]]
+
+// What Electron 45.2.3 emits on a guest for each kind of navigation, in order, as a probe of a
+// webview on that version showed (#898). Only a new main-frame document raises `did-navigate`;
+// a link the navigation guard refuses raises `did-start-navigation` and nothing after it.
+const NAVIGATIONS = {
+  newDocument: (url: string): Emitted[] => [
+    ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }],
+    ['did-frame-navigate', {}, url, 200, 'OK', true, 1, 1],
+    ['did-navigate', {}, url, 200, 'OK']
+  ],
+  sameDocument: (url: string): Emitted[] => [
+    ['did-start-navigation', { url, isMainFrame: true, isSameDocument: true }],
+    ['did-navigate-in-page', {}, url, true, 1, 1]
+  ],
+  subframe: (url: string): Emitted[] => [
+    ['did-start-navigation', { url, isMainFrame: false, isSameDocument: false }],
+    ['did-frame-navigate', {}, url, 200, 'OK', false, 1, 2]
+  ],
+  refusedByGuard: (url: string): Emitted[] => [
+    ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }]
+  ]
+}
+
+// Stands in for a webview's WebContents, holding the listeners the counter registers so a
+// test can navigate or destroy the guest.
 function fakeGuest(id: number, host: ReturnType<typeof fakeHost> | null) {
-  let destroyed: (() => void) | null = null
-  const guest: CountedGuest = {
-    id,
-    hostWebContents: host,
-    once: (_event, listener) => {
-      destroyed = listener
+  const listeners = new Map<string, ((...args: unknown[]) => void)[]>()
+  const listen = (event: string, listener: (...args: unknown[]) => void): void => {
+    listeners.set(event, [...(listeners.get(event) ?? []), listener])
+  }
+  const guest: CountedGuest = { id, hostWebContents: host, on: listen, once: listen }
+  const emit = (event: string, ...args: unknown[]): void => {
+    for (const listener of listeners.get(event) ?? []) listener(...args)
+  }
+  return {
+    guest,
+    destroy: () => emit('destroyed'),
+    navigate: (events: Emitted[]) => {
+      for (const [event, ...args] of events) emit(event, ...args)
     }
   }
-  return { guest, destroy: () => destroyed?.() }
 }
+
+const SECOND_PAGE = 'https://web.archive.org/web/20260610000000/https://example.com/second'
 
 const LINE = ['app', 'app.webview_requests_blocked'] as const
 
@@ -146,6 +178,71 @@ describe('createBlockedRequestCounter', () => {
     })
   })
 
+  // Criterion 7 again: a link followed inside the replay loads another document in the same
+  // guest, and the pane's number describes the document on screen.
+  it('tells the window zero at a new main-frame document, with no stale update after it', () => {
+    const host = fakeHost()
+    const { guest, navigate } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+
+    navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
+
+    expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
+      guestWebContentsId: 7,
+      count: 0
+    })
+    const sent = host.send.mock.calls.length
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS * 4)
+    expect(host.send).toHaveBeenCalledTimes(sent)
+  })
+
+  it("counts a new document's refusals from one, and the log line keeps the partition's total", () => {
+    const host = fakeHost()
+    const { guest, navigate } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
+
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
+      guestWebContentsId: 7,
+      count: 1
+    })
+
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+    expect(loggerInfo).toHaveBeenCalledExactlyOnceWith(...LINE, {
+      partition: WAYBACK_PARTITION,
+      count: 4
+    })
+  })
+
+  it('resets nothing on a same-document or subframe navigation, or one the guard refuses', () => {
+    const host = fakeHost()
+    const { guest, navigate } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+
+    navigate(NAVIGATIONS.sameDocument(`${SECOND_PAGE}#section`))
+    navigate(NAVIGATIONS.subframe(SECOND_PAGE))
+    navigate(NAVIGATIONS.refusedByGuard('https://example.com/live-page'))
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+
+    const counts = () =>
+      host.send.mock.calls.map(([, payload]) => (payload as { count: number }).count)
+    expect(counts()).toEqual([3, 4])
+    navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
+    expect(counts()).toEqual([3, 4, 0])
+  })
+
   it('sends nothing for a guest once it is destroyed, a pending update included', () => {
     const host = fakeHost()
     const { guest, destroy } = fakeGuest(7, host)
@@ -199,18 +296,22 @@ describe('createBlockedRequestCounter', () => {
   })
 
   // Criterion 6. index.ts hands `record` Electron's whole request details, the address
-  // included, so the test does the same with an address no line or count may carry.
-  it('lets no part of a refused address reach the log line or the window', () => {
+  // included, and a navigation event carries the address it goes to, so the test does the same
+  // with an address no line or count may carry.
+  it('lets no part of a refused or navigated address reach the log line or the window', () => {
     const url = 'https://tracker-898.distinctive-host.example/pixel.gif?case=Operation%20Blackbird'
     expect(decideWebviewRequest({ partition: WAYBACK_PARTITION, url })).toBe('block')
     const host = fakeHost()
-    const { guest } = fakeGuest(7, host)
+    const { guest, navigate } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
     counter.watchGuest(guest)
 
     const details = { id: 1, url, method: 'GET', resourceType: 'image', webContentsId: 7 }
     counter.record(WAYBACK_PARTITION, details)
+    navigate(NAVIGATIONS.newDocument(url))
+    counter.record(WAYBACK_PARTITION, details)
     vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+    expect(host.send).toHaveBeenCalled()
 
     const [, , ctx] = loggerInfo.mock.calls[0]
     expect(Object.keys(ctx).sort()).toEqual(['count', 'partition'])

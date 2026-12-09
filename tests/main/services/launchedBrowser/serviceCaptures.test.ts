@@ -9,6 +9,8 @@ import type {
   LaunchedAdmissionRequest
 } from '@main/services/captureLifecycle'
 import { createSessionService } from '@main/services/session'
+import { closeDatabase, initDatabase } from '@main/services/db/core'
+import { createPersona, softDeletePersona } from '@main/services/db/personaRepo'
 import type {
   TabCaptureArtifacts,
   TabCaptureInput
@@ -300,6 +302,42 @@ describe('clicked Captures in the launched browser', () => {
     await h.service.capture('first-tab', { scrollToLoad: false })
     expect(h.admitted).toHaveLength(1)
     expect(h.admitted[0]).not.toHaveProperty('persona')
+  })
+
+  // The service's own Persona read, the source of the stamp, against the Persona repository.
+  describe('with the default Persona read', () => {
+    beforeEach(async () => {
+      await initDatabase(join(sessionData, 'birdbrain.db'))
+    })
+
+    afterEach(() => {
+      closeDatabase()
+    })
+
+    it("stamps each Capture with the live row's id and label", async () => {
+      const row = createPersona({ label: 'Harbor Desk' })
+      const h = harness()
+      await h.open(row.id)
+      await h.loadFirstTab()
+      await h.service.capture('first-tab', { scrollToLoad: false })
+      expect(h.admitted).toHaveLength(1)
+      expect(h.admitted[0].persona).toEqual({ id: row.id, label: 'Harbor Desk' })
+    })
+
+    it('refuses a launch under a deleted or absent row, and starts nothing', async () => {
+      const row = createPersona({ label: 'Harbor Desk' })
+      softDeletePersona(row.id)
+      const h = harness()
+      h.session.activateCase('case-1')
+      for (const id of [row.id, 'p-absent']) {
+        await expect(h.service.launch(CHROME, id)).rejects.toMatchObject({
+          code: 'PERSONA_NOT_FOUND',
+          message: 'That Persona was deleted. Choose another Persona, or none.'
+        })
+      }
+      expect(h.statuses).toEqual([])
+      expect(h.service.status()).toEqual({ state: 'none' })
+    })
   })
 
   it('screens the address a same-document navigation moved the tab to', async () => {

@@ -76,12 +76,15 @@ export function unavailableRefusal(
 // Port mode's control and warning, drawn as state 17 (`1t`), with the hint and warning the
 // maintainer gave on 2026-12-01 (ADR-0034's amendment of that date). The tooltip drops the
 // drawn clause "port mode changes which signal, not whether", which the feasibility assessment
-// cut: no source says another signal takes the place of `navigator.webdriver`.
+// cut: no source says another signal takes the place of `navigator.webdriver`. The warning names
+// a Persona's profile whether or not one is picked: the mode holds for the whole Capture Session,
+// and each later launch in it may pick a Persona.
 export const PORT_MODE_LABEL = 'Use a loopback port for this Capture Session'
 export const PORT_MODE_HINT = 'Use when a site refuses to sign you in over the default connection.'
 export const PORT_MODE_WARNING =
-  'Other programs on this computer, under any user account, could take over this browser and ' +
-  'read its cookies, including any account you sign in to.'
+  'For the whole Capture Session, other programs on this computer, under any user account, ' +
+  'could take over the browser and read its cookies. That includes every account already ' +
+  "signed in on a Persona's profile, not only the accounts you sign in to."
 export const PORT_MODE_TIP =
   'Another process on this machine could connect to the port and take over the browser. The ' +
   'panel header shows ‘Port mode’ for the whole Capture Session.'

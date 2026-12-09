@@ -367,8 +367,10 @@ Birdbrain makes these outbound connections:
   you can turn on **Use a loopback port for this Capture Session** at the first launch of a
   Capture Session. Birdbrain then controls the browser through a debugging port on the loopback
   address for the whole Capture Session, and any program on the computer, under any user
-  account, can connect to that port, take over the browser and read its cookies. The Capture
-  Session panel shows **Port mode**, and each Capture states the connection
+  account, can connect to that port, take over the browser and read its cookies. That includes
+  every account already signed in on a Persona's profile, not only the accounts you sign in to
+  during the Capture Session. The Capture Session panel shows **Port mode**, and each Capture
+  states the connection
 
 [SECURITY.md](https://github.com/thebristolsound/birdbrain/blob/main/SECURITY.md) lists the
 fixed hosts. If you work through a VPN or Tor, route the whole machine through it.

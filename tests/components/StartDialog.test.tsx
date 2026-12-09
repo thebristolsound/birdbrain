@@ -469,6 +469,11 @@ describe('StartDialog: the Persona picker', () => {
     fireEvent.change(await personaSelect(body), { target: { value: DOCK.id } })
     fireEvent.click(within(body).getByRole('checkbox', { name: /Use a loopback port/ }))
     expect(body.textContent).toContain("ProfileDock Watch's profile, kept on close")
+    // The accounts the kept profile already holds are exposed, not only those signed in now.
+    expect(within(body).getByTestId('launch-port-mode-warning').textContent).toContain(
+      "That includes every account already signed in on a Persona's profile, not only the " +
+        'accounts you sign in to.'
+    )
     await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
@@ -1655,8 +1660,9 @@ describe('StartDialog (S2)', () => {
   // State 17 (ADR-0034, amended 2026-12-01).
   describe('port mode', () => {
     const WARNING =
-      'Other programs on this computer, under any user account, could take over this browser ' +
-      'and read its cookies, including any account you sign in to.'
+      'For the whole Capture Session, other programs on this computer, under any user account, ' +
+      'could take over the browser and read its cookies. That includes every account already ' +
+      "signed in on a Persona's profile, not only the accounts you sign in to."
     // True over the pipe only: on a port, pages read `navigator.webdriver` as false.
     const SITES_CAN_TELL = 'Sites can tell that software drives this browser.'
 

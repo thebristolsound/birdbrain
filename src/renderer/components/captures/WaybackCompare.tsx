@@ -74,15 +74,17 @@ export function WaybackCompare({ capture }: Props) {
         </div>
 
         <div className="@container/snapshot flex min-w-[300px] flex-1 flex-col overflow-hidden">
-          {/* Below 420 pixels the count takes a line of its own under this one; above, the
-              label gives way before the count, which never truncates. */}
+          {/* As the accepted drawing has it (#898): below 420 pixels the label shortens to
+              "Snapshot" and the count takes a line of its own under this one. Only the date
+              truncates; the label and the count never do. */}
           <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface px-3 py-2 @min-[420px]/snapshot:flex-nowrap">
             <span
               data-testid="wayback-snapshot-label"
               title={WAYBACK_NONEVIDENCE_HINT}
-              className="min-w-0 truncate text-[11px] font-semibold text-text-secondary"
+              className="shrink-0 whitespace-nowrap text-[11px] font-semibold text-text-secondary"
             >
-              archive.org snapshot
+              <span className="@min-[420px]/snapshot:hidden">Snapshot</span>
+              <span className="hidden @min-[420px]/snapshot:inline">archive.org snapshot</span>
             </span>
             <span className="min-w-0 flex-1 truncate text-[11px] tabular-nums text-text-muted">
               {active

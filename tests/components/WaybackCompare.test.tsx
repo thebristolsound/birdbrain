@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Capture } from '@shared/types'
@@ -111,6 +111,22 @@ describe('WaybackCompare', () => {
     expect(label.parentElement?.className).not.toContain('amber')
     expect(screen.queryByText(/Live remote content/)).toBeNull()
     expect(screen.queryByText(/choose a snapshot to compare/)).toBeNull()
+  })
+
+  // The accepted drawing for #898: "Snapshot" below 420 pixels, "archive.org snapshot" from 420
+  // up, and a label that never truncates. jsdom applies no container query, so the test reads
+  // which words carry which rule.
+  it('shortens the snapshot label below 420 pixels and never truncates it', () => {
+    renderCompare()
+    const label = screen.getByTestId('wayback-snapshot-label')
+    const classes = (element: HTMLElement): string[] => element.className.split(' ')
+
+    expect(classes(label)).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']))
+    expect(classes(label)).not.toContain('truncate')
+    expect(classes(within(label).getByText('Snapshot'))).toContain('@min-[420px]/snapshot:hidden')
+    expect(classes(within(label).getByText('archive.org snapshot'))).toEqual(
+      expect.arrayContaining(['hidden', '@min-[420px]/snapshot:inline'])
+    )
   })
 
   it('renders the live capture beside the snapshot rather than a stored image', () => {

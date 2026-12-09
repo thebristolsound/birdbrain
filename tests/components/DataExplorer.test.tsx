@@ -1374,4 +1374,102 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
     expect(screen.queryByTestId('tool-report-sent')).toBeNull()
   })
+
+  // Two pooled reports, each with CODE as its one address the Case does not hold.
+  describe('a Capture from a second pooled row while the first row’s waits', () => {
+    const OTHER_REPORT: InventoryStagedRow = {
+      ...STAGED_REPORT,
+      id: 'staged-report-2',
+      name: 'sherlock-2.csv',
+      path: 'case1/staging/staged-report-2.csv'
+    }
+    const WHY_FIRST = 'Points at a loopback address'
+    const WHY_OTHER = 'Set an operator name in Settings first'
+
+    beforeEach(() => {
+      vi.mocked(window.birdbrain.exhibits.inventory).mockResolvedValue({
+        caseId: 'case1',
+        rows: [...INVENTORY, STAGED_REPORT, OTHER_REPORT]
+      })
+    })
+
+    function pendingEnqueues() {
+      const answers: ((result: EnqueueResult) => void)[] = []
+      const enqueue = vi.fn<(params: { urls: string[] }) => Promise<EnqueueResult>>(
+        () =>
+          new Promise((resolve) => {
+            answers.push(resolve)
+          })
+      )
+      const egress = quietVpnWarning()
+      Object.assign(window.birdbrain.recapture, { enqueue })
+      Object.assign(window.birdbrain.egress, egress)
+      const answer = (call: number, reason: string) =>
+        act(async () =>
+          answers[call]({
+            batchId: 'b',
+            accepted: 0,
+            jobIds: [],
+            rejected: [{ url: CODE, reason }]
+          })
+        )
+      return { enqueue, egress, answer }
+    }
+
+    async function selectAllOn(id: string) {
+      fireEvent.click(screen.getByTestId(`artifact-row-${id}`))
+      fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+      fireEvent.click(await screen.findByTestId('tool-report-select-all'))
+      return screen.getByTestId('tool-report-capture') as HTMLButtonElement
+    }
+
+    const reasons = () =>
+      within(screen.getByTestId('tool-report-rejections'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+
+    // The first row's Capture waits on main while the Operator sends one from the other row.
+    async function sendFromBoth() {
+      const queue = pendingEnqueues()
+      renderExplorer()
+      await openPooled('staged-report')
+      fireEvent.click(await selectAllOn('staged-report'))
+      await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1))
+      const other = await selectAllOn('staged-report-2')
+      expect(other.disabled).toBe(false)
+      fireEvent.click(other)
+      await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(2))
+      expect(queue.enqueue.mock.calls.map(([{ urls }]) => urls)).toEqual([[CODE], [CODE]])
+      for (const call of [0, 1]) {
+        expect(queue.egress.checkVpnWarning.mock.invocationCallOrder[call]).toBeLessThan(
+          queue.enqueue.mock.invocationCallOrder[call]
+        )
+      }
+      return queue
+    }
+
+    it('keeps the first row’s answer on it when it answers before the other row', async () => {
+      const { answer } = await sendFromBoth()
+      const first = await selectAllOn('staged-report')
+      expect(first.disabled).toBe(true)
+
+      await answer(0, WHY_FIRST)
+      expect(reasons()).toEqual([`${CODE}: ${WHY_FIRST}`])
+      expect(first.disabled).toBe(false)
+      await answer(1, WHY_OTHER)
+      expect(reasons()).toEqual([`${CODE}: ${WHY_FIRST}`])
+    })
+
+    it('keeps the first row’s answer on it when the other row answers first', async () => {
+      const { answer } = await sendFromBoth()
+      await answer(1, WHY_OTHER)
+      expect(reasons()).toEqual([`${CODE}: ${WHY_OTHER}`])
+
+      const first = await selectAllOn('staged-report')
+      expect(screen.queryByTestId('tool-report-sent')).toBeNull()
+      expect(first.disabled).toBe(true)
+      await answer(0, WHY_FIRST)
+      expect(reasons()).toEqual([`${CODE}: ${WHY_FIRST}`])
+    })
+  })
 })

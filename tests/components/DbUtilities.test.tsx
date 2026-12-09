@@ -221,6 +221,9 @@ describe('DbUtilities — database copies (#1740)', () => {
     ).toBeDefined()
     // The saved copy is at the top of the list once it is refetched.
     await waitFor(() => expect(rowFor(SAVED)).toBeDefined())
+    // The confirmation stays mounted for its exit animation, so it has to be gone before the
+    // check below can tell whether Undo restore opened another.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     // No confirmation: undoing is itself a restore that saves a copy first.
     fireEvent.click(screen.getByRole('button', { name: 'Undo restore' }))

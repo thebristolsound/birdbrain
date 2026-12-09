@@ -1,4 +1,5 @@
 import { homedir } from 'node:os'
+import { LEGACY_HTML_PARTITION, MHTML_PARTITION, WAYBACK_PARTITION } from '@shared/constants'
 import {
   ERROR_NAMES,
   LOG_CODES,
@@ -170,6 +171,10 @@ export const BACKGROUND_JOB_FAILURE_KINDS = [
   'persona-session'
 ] as const
 export type BackgroundJobFailureKind = (typeof BACKGROUND_JOB_FAILURE_KINDS)[number]
+// The partitions a <webview> may run on, `WEBVIEW_PARTITIONS` in webviewPolicy.ts, for the
+// aggregate line of the requests each one's allow-list refused (#898). Never a refused host:
+// that is attacker-chosen text, and no closed set holds it.
+const WEBVIEW_PARTITION_NAMES = [MHTML_PARTITION, LEGACY_HTML_PARTITION, WAYBACK_PARTITION] as const
 
 // Fixed vocabularies `tag()` may select from. `allowed` as a caller-supplied
 // parameter would let a call site mint its own allowlist —
@@ -186,7 +191,8 @@ const TAG_VOCABULARIES = {
   installFormat: INSTALL_FORMATS,
   screenshotDropReason: SCREENSHOT_DROP_REASONS,
   backgroundJobStep: BACKGROUND_JOB_STEPS,
-  backgroundJobFailureKind: BACKGROUND_JOB_FAILURE_KINDS
+  backgroundJobFailureKind: BACKGROUND_JOB_FAILURE_KINDS,
+  webviewPartition: WEBVIEW_PARTITION_NAMES
 } as const
 
 export function tag(value: string, vocabulary: keyof typeof TAG_VOCABULARIES): LogSafe {
@@ -334,7 +340,8 @@ const CONTEXT_FORMATS: Record<LogContextKey, ContextFormat> = {
   artifactsMs: 'number',
   transactionRecordMs: 'number',
   pdfMs: 'number',
-  ingestMs: 'number'
+  ingestMs: 'number',
+  partition: WEBVIEW_PARTITION_NAMES
 }
 
 function matchesFormat(value: unknown, format: ContextFormat): boolean {

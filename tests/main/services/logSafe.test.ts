@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { WEBVIEW_PARTITIONS } from '@main/webviewPolicy'
 import type { LogContext, LogValue } from '@main/services/logSafe'
 import {
   channel,
@@ -135,6 +136,17 @@ describe('tag', () => {
         tag('crashed', inherited)
       }).toThrow(/failed validation/)
     }
+  })
+
+  // #898: the aggregate line of refused webview requests names its partition and no host.
+  it('accepts every webview partition under webviewPartition, and refuses a host', () => {
+    expect(WEBVIEW_PARTITIONS).toEqual(['mhtml-sandbox', 'legacy-html-sandbox', 'wayback-replay'])
+    for (const partition of WEBVIEW_PARTITIONS) {
+      expect(tag(partition, 'webviewPartition')).toBe(partition)
+    }
+    expect(() => tag('web.archive.org', 'webviewPartition')).toThrow(/failed validation/)
+    expect(() => tag('persist:persona-1', 'webviewPartition')).toThrow(/failed validation/)
+    expect(asPackagedApp(() => tag('tracker.example', 'webviewPartition'))).toBe('[invalid]')
   })
 
   it('rejects a caller-supplied allowlist at compile time (no minting your own vocabulary), and throws rather than crashing at runtime', () => {
@@ -577,6 +589,14 @@ describe('context', () => {
     expect(() => tag('Blacklisted: example.com', 'backgroundJobFailureKind')).toThrow()
     expect(() => context({ step: ident('loading') })).toThrow(/disallowed value/)
     expect(() => context({ failureKind: ident('timeout'), loadMs: ident('3') })).toThrow()
+  })
+
+  it('accepts a webview partition and a count, and refuses a host under partition', () => {
+    expect(context({ partition: tag('wayback-replay', 'webviewPartition'), count: 3 })).toEqual({
+      partition: 'wayback-replay',
+      count: 3
+    })
+    expect(() => context({ partition: ident('tracker-example') })).toThrow(/disallowed value/)
   })
 
   it('rejects a value under a key whose format it does not match', () => {

@@ -213,6 +213,7 @@ const CODE_LABELS: Record<LogCode, string> = {
   'trustedTime.shared_case_walk_failed':
     "Couldn't read other members' records in a Shared Case. Trusted time shows only timestamps this computer recorded.",
   'app.webview_attach_refused': "A page view was blocked by the app's security policy",
+  'app.webview_requests_blocked': "Birdbrain blocked requests outside a page view's allow-list",
   'db.snapshot_created': 'Saved a database snapshot before upgrading',
   'db.snapshot_prune_failed': "Couldn't remove an old database snapshot",
   'db.snapshot_restore_failed': "Couldn't restore the database snapshot",

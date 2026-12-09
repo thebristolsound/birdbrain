@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ArchiveExportResult, ArchiveProgressEvent } from '@shared/ipc'
-import type { ArchiveInspectReport, Case, SharingMembers, SyncState } from '@shared/types'
+import type {
+  ArchiveInspectReport,
+  Case,
+  ExportDialogPreflight,
+  SharingMembers,
+  SyncState
+} from '@shared/types'
 
 const navigate = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }))
@@ -77,6 +83,16 @@ function sendProgress(event: ArchiveProgressEvent) {
   act(() => progressListeners.forEach((listener) => listener(event)))
 }
 
+// A preflight with nothing to warn about: the export dialog opened from the menu shows no notice.
+const QUIET_PREFLIGHT: ExportDialogPreflight = {
+  captureCount: 3,
+  stampedCaptureCount: 3,
+  unstampedCaptureCount: 0,
+  pendingCaptureCount: 0,
+  noneCaptureCount: 0,
+  deletedCaptures: { status: 'read', count: 0, sites: [] }
+}
+
 function setup(reads: Reads = {}) {
   const { available = true, roster = LOCAL, syncState = NO_PEERS, counts = { 'case-1': 3 } } = reads
   // An explicit undefined is the Case that has not loaded, so it must not fall back to CASE.
@@ -91,7 +107,7 @@ function setup(reads: Reads = {}) {
     },
     captures: { countsByCase: vi.fn(async () => counts) },
     cases: { exportArchive, inspectArchive, get: getCase },
-    export: { preflight: vi.fn(async () => null) },
+    export: { preflight: vi.fn(async () => QUIET_PREFLIGHT) },
     wayback: { listForCase: vi.fn(async () => []) },
     shell: { showItemInFolder },
     onArchiveProgress: vi.fn((cb: (event: ArchiveProgressEvent) => void) => {

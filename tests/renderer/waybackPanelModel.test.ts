@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { WaybackSnapshot } from '@shared/types'
 import { formatSnapshotDelta, snapshotDeltaMs } from '@shared/wayback'
 import {
+  blockedRequestsLabel,
   buildWaybackList,
   calendarHint,
   footerLine,
@@ -344,5 +345,19 @@ describe('monthGrid', () => {
     expect(bare.some((cell) => cell.inRange)).toBe(false)
     expect(bare.some((cell) => cell.isCaptureDay)).toBe(false)
     expect(bare.some((cell) => cell.isEndpoint)).toBe(false)
+  })
+})
+
+// #898, in the words of the accepted drawing.
+describe('blockedRequestsLabel', () => {
+  it('names what Birdbrain blocked, with the real number', () => {
+    expect(blockedRequestsLabel(1, false)).toBe('Birdbrain blocked 1 request')
+    expect(blockedRequestsLabel(3, false)).toBe('Birdbrain blocked 3 requests')
+    expect(blockedRequestsLabel(412, false)).toBe('Birdbrain blocked 412 requests')
+  })
+
+  it('says "so far" while the page is still loading', () => {
+    expect(blockedRequestsLabel(1, true)).toBe('Birdbrain has blocked 1 request so far')
+    expect(blockedRequestsLabel(9, true)).toBe('Birdbrain has blocked 9 requests so far')
   })
 })

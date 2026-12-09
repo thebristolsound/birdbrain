@@ -94,10 +94,11 @@ maintainer has answered.
 
 ### The planner starts it
 
-File a sub-issue of the tracking issue for each ticket in this wave that has no issue of its
-own, carrying the implementer's intake bar: acceptance criteria, a named verification path and
-starting files, and write each number into its row. Later waves get theirs when they start,
-because a merged wave reshapes them.
+File a sub-issue for each ticket in this wave that has no issue of its own, under the issue it
+slices, or under the tracking issue when it slices none (a slice filed under the roadmap issue
+shows as drift, ADR-0066), carrying the implementer's intake bar: acceptance criteria, a named
+verification path and starting files, and write each number into its row. Later waves get
+theirs when they start, because a merged wave reshapes them.
 
 A wave with one row left to run or review, whose ticket changes no blocking-tier file, is too
 small for a session of its own. The planner removes any hand-over note for that wave from

@@ -1139,6 +1139,9 @@ export const LOG_CODES = [
   // outside the policy (#401). Both guests the app mounts are inside it, so this
   // entry means a bug or an attempt, and either is worth having in the log.
   'app.webview_attach_refused',
+  // How many requests a <webview> partition's allow-list refused since the partition's last
+  // such line (#898): the partition and the count, at most once a minute per partition.
+  'app.webview_requests_blocked',
   // Pre-migration snapshots (#413). The creation entry is the only durable
   // record that an upgrade was recoverable; the prune entry is the only place
   // a snapshot directory that has stopped bounding itself shows up.
@@ -1378,7 +1381,9 @@ export const LOG_CONTEXT_KEYS = [
   'artifactsMs',
   'transactionRecordMs',
   'pdfMs',
-  'ingestMs'
+  'ingestMs',
+  // The <webview> partition whose allow-list refused the requests a line counts (#898).
+  'partition'
 ] as const
 export type LogContextKey = (typeof LOG_CONTEXT_KEYS)[number]
 
@@ -1509,6 +1514,26 @@ export interface ExportPreflight {
   unstampedCaptureCount: number
   pendingCaptureCount: number
   noneCaptureCount: number
+}
+
+// One site among the deleted Captures the Manifest still holds entries for (#608): the host of
+// the address in the Capture's entry, never the full address, so the dialog cannot show one.
+// `site` is null for a Capture whose entry carries no address a host can be read from.
+export interface DeletedCaptureSite {
+  site: string | null
+  count: number
+}
+
+// The Captures with a recorded deletion in the Case's Manifest. Separate from the
+// `unreconciledChainCaptureCount` in evidence.json, which leaves these Captures out.
+// `unreadable` is its own state so that a Manifest the read could not open never reads as zero.
+export type DeletedCaptureSummary =
+  { status: 'read'; count: number; sites: DeletedCaptureSite[] } | { status: 'unreadable' }
+
+// What the export dialog reads before anything is written. The package path resolves only the
+// ExportPreflight part, from its own snapshot.
+export interface ExportDialogPreflight extends ExportPreflight {
+  deletedCaptures: DeletedCaptureSummary
 }
 
 export interface HashVerification {

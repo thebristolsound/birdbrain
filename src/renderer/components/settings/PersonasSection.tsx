@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle } from 'lucide-react'
 import type { Persona, PersonaImportResult } from '@shared/types'
 import { refusalCode, type PersonaCookieSummary } from '@shared/ipc'
@@ -13,6 +13,8 @@ import {
   usePersonasMutations
 } from '@renderer/lib/api/personas'
 import { launchedBrowserStatusQueryOptions } from '@renderer/lib/api/launchedBrowser'
+import { queryKeys } from '@renderer/lib/api/keys'
+import { birdbrain } from '@renderer/lib/birdbrain'
 import { useAppStore } from '@renderer/stores/appStore'
 import {
   Button,
@@ -447,11 +449,34 @@ interface DeletePersonaDialogProps {
   persona: Persona
 }
 
+const BROWSER_OPEN = 'PERSONA_BROWSER_OPEN'
+
+// The delete, as `usePersonasMutations().remove` makes it, except that main's refusal while the
+// Persona's browser holds the slot resolves: state 15 answers it, so the app's failure toast is
+// left to every other error.
+function useDeletePersona() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      birdbrain.persona.delete(id).catch((err: unknown) => {
+        if (refusalCode(err, 'persona:delete') === BROWSER_OPEN) return BROWSER_OPEN
+        throw err
+      }),
+    // The list alone, for the reason `usePersonasMutations` gives.
+    onSuccess: (result) => {
+      if (result !== BROWSER_OPEN) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.personas, exact: true })
+      }
+    },
+    meta: { action: 'delete persona' }
+  })
+}
+
 // Confirmed because the delete is the security action (ADR-0030, decision
 // 4): it empties the persona's browser session. The row is kept so historic
 // captures keep their label; the copy says both.
 export function DeletePersonaDialog({ open, onOpenChange, persona }: DeletePersonaDialogProps) {
-  const { remove } = usePersonasMutations()
+  const remove = useDeletePersona()
   const { data: status } = useQuery(launchedBrowserStatusQueryOptions)
   const setStopConfirmOpen = useAppStore((s) => s.setStopConfirmOpen)
   // Main refuses the delete while it holds this Persona's launched browser; a status read before
@@ -461,13 +486,14 @@ export function DeletePersonaDialog({ open, onOpenChange, persona }: DeletePerso
     status && status.state !== 'none' && status.state !== 'closed' ? status : undefined
 
   async function handleDelete() {
+    let result: Awaited<ReturnType<typeof remove.mutateAsync>>
     try {
-      await remove.mutateAsync(persona.id)
-    } catch (err) {
-      if (refusalCode(err, 'persona:delete') === 'PERSONA_BROWSER_OPEN') setRefused(true)
+      result = await remove.mutateAsync(persona.id)
+    } catch {
       return
     }
-    onOpenChange(false)
+    if (result === BROWSER_OPEN) setRefused(true)
+    else onOpenChange(false)
   }
 
   // State 15 (`1q`): the Persona's browser is starting, open or closing.

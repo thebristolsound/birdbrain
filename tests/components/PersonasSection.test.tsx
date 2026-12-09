@@ -12,7 +12,12 @@ import type {
 import type { PersonaCookieSummary } from '@shared/ipc'
 import { PersonasSection } from '@renderer/components/settings/PersonasSection'
 import { useAppStore } from '@renderer/stores/appStore'
+import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { fakeBridge } from '../renderer/fakeBridge'
+
+// The app's client toasts every failed mutation through notify.
+const notifyError = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/lib/notify', () => ({ notify: { error: notifyError } }))
 
 const persona: Persona = {
   id: 'p-1',
@@ -36,8 +41,9 @@ const NOW_MS = Date.UTC(2026, 11, 1, 12)
 const NOW_S = NOW_MS / 1000
 const DAY_S = 86_400
 
-function renderSection() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderSection(
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+) {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
@@ -316,6 +322,54 @@ describe('PersonasSection delete while the Persona’s browser runs', () => {
     fireEvent.click(screen.getByTestId('delete-persona-confirm'))
     expect(await screen.findByTestId('delete-persona-refused')).toBeTruthy()
     expect(screen.queryByTestId('delete-persona-dialog')).toBeNull()
+  })
+
+  // The app's client: state 15 is the answer to main's refusal, so only another failure toasts.
+  describe('with the app’s failure toast', () => {
+    beforeEach(() => notifyError.mockReset())
+    afterEach(() => appQueryClient.clear())
+
+    it('shows state 15 and no toast when main refuses for the open browser', async () => {
+      bridge([persona])
+      remove.mockRejectedValueOnce({
+        message: "Research account's browser is open.",
+        code: 'PERSONA_BROWSER_OPEN'
+      })
+      renderSection(appQueryClient)
+      fireEvent.click(await screen.findByTestId('persona-delete'))
+      fireEvent.click(await screen.findByTestId('delete-persona-confirm'))
+      expect(await screen.findByTestId('delete-persona-refused')).toBeTruthy()
+      expect(notifyError).not.toHaveBeenCalled()
+    })
+
+    it('toasts any other failure and keeps the confirmation open', async () => {
+      bridge([persona])
+      const failure = new Error("A browser still holds the Persona's browser profile (chrome)")
+      remove.mockRejectedValueOnce(failure)
+      renderSection(appQueryClient)
+      fireEvent.click(await screen.findByTestId('persona-delete'))
+      fireEvent.click(await screen.findByTestId('delete-persona-confirm'))
+      await waitFor(() =>
+        expect(notifyError).toHaveBeenCalledWith("Couldn't delete persona.", {
+          code: 'mutation.failed',
+          cause: failure
+        })
+      )
+      expect(screen.getByTestId('delete-persona-dialog')).toBeTruthy()
+      expect(screen.queryByTestId('delete-persona-refused')).toBeNull()
+    })
+
+    it('closes and refetches the list once the delete is done', async () => {
+      bridge([persona])
+      renderSection(appQueryClient)
+      fireEvent.click(await screen.findByTestId('persona-delete'))
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+      fireEvent.click(await screen.findByTestId('delete-persona-confirm'))
+      await waitFor(() => expect(screen.queryByTestId('delete-persona-dialog')).toBeNull())
+      expect(remove).toHaveBeenCalledWith('p-1')
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+      expect(notifyError).not.toHaveBeenCalled()
+    })
   })
 
   it.each([

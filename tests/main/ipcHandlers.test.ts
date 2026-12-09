@@ -10,6 +10,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   unlinkSync,
   writeFileSync
@@ -18,11 +19,11 @@ import { join } from 'path'
 import { EgressUnavailableError, egressFetch } from '@main/services/egress'
 import { EventEmitter } from 'events'
 import { readStoredZip } from '@main/services/zipRead'
-import { tmpdir } from 'os'
+import { hostname, tmpdir } from 'os'
 import { pathToFileURL } from 'url'
 import { generateKeyPairSync } from 'crypto'
 import sharp from 'sharp'
-import type { IpcMainInvokeEvent } from 'electron'
+import type { IpcMainInvokeEvent, Session } from 'electron'
 
 // --- Module mocks -----------------------------------------------------------
 // Electron is mocked so registerIpcHandlers can register against a fake
@@ -250,7 +251,7 @@ import {
 import Database from 'better-sqlite3'
 import { closeDatabase, getDb, initDatabase, LATEST_SCHEMA_VERSION } from '@main/services/db/core'
 import { createPreMigrationSnapshot, listSnapshots } from '@main/services/db/dbSnapshots'
-import { listActiveJobs } from '@main/services/db/backgroundJobRepo'
+import { getJob, listActiveJobs } from '@main/services/db/backgroundJobRepo'
 import { scratchPathFor } from '@main/services/db/dbRestore'
 import type { RestoreOutcome, RestoreRejection } from '@main/services/db/dbRestore'
 import * as caseRepo from '@main/services/db/caseRepo'
@@ -276,6 +277,11 @@ import {
   createLaunchedBrowserService,
   type LaunchedBrowserService
 } from '@main/services/launchedBrowser/service'
+import { launchBrowser } from '@main/services/launchedBrowser/launcher'
+import { prepareEgressChecks } from '@main/services/launchedBrowser/egressChecks'
+import { openPersonaProfile, personaProfileDir } from '@main/services/launchedBrowser/profiles'
+import { fakeBrowser } from '../helpers/fakeLaunchedBrowser'
+import { MIN_FREE_MEMORY_BYTES } from '@main/services/backgroundJobPool'
 import { SharingService } from '@main/services/sharing/sharingService'
 import { irohBinding } from '@main/services/sharing/irohTransport'
 import { MemoryHub } from '@main/services/sharing/transport'
@@ -286,7 +292,11 @@ import {
   networkHash,
   type VpnWarningService
 } from '@main/services/vpnWarning'
-import type { RecaptureService } from '@main/services/recapture'
+import {
+  createRecaptureService,
+  RecaptureCancelled,
+  type RecaptureService
+} from '@main/services/recapture'
 import type { UpdaterService } from '@main/services/updater'
 import {
   CAPTURE_SERVER_PORT,
@@ -664,6 +674,7 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       status: vi.fn((): LaunchedBrowserStatus => ({ state: 'none' })),
       launch: vi.fn(async () => OPEN),
       launchedPersona: vi.fn(() => undefined),
+      holdForDeletion: vi.fn(() => () => {}),
       endCaptureSession: vi.fn(async () => {}),
       cancelLaunch: vi.fn(),
       sessionEnded: vi.fn(),
@@ -5549,13 +5560,18 @@ describe('ipcHandlers — personas (#1497)', () => {
   it('delete goes through the session service, which clears the partition first', async () => {
     clearPersona.mockResolvedValueOnce(true)
     expect(expectOk<boolean>(await invoke(IPC_CHANNELS.PERSONAS_DELETE, 'p-1'))).toBe(true)
-    expect(clearPersona).toHaveBeenCalledWith('p-1', { refuseWhileLaunched: expect.any(Function) })
+    expect(clearPersona).toHaveBeenCalledWith('p-1')
   })
 
   // #1833: while the Persona's launched browser holds the slot, its profile and its row stay.
   it("refuses the delete of the launched browser's Persona before any render stops", async () => {
     const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
     const launchedPersona = vi.fn(() => ({ id: 'p-1', label: 'Harbor Desk' }))
+    const order: string[] = []
+    const holdForDeletion = vi.fn((id: string) => {
+      order.push(`hold ${id}`)
+      return () => order.push(`release ${id}`)
+    })
     registerIpcHandlers({
       selectorLifecycle,
       captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
@@ -5563,7 +5579,7 @@ describe('ipcHandlers — personas (#1497)', () => {
       updaterService,
       sessionService,
       sharingService,
-      launchedBrowser: { launchedPersona } as unknown as LaunchedBrowserService
+      launchedBrowser: { launchedPersona, holdForDeletion } as unknown as LaunchedBrowserService
     })
     const refused = {
       ok: false,
@@ -5573,15 +5589,15 @@ describe('ipcHandlers — personas (#1497)', () => {
     expect(await invoke(IPC_CHANNELS.PERSONAS_DELETE, 'p-1')).toEqual(refused)
     expect(recaptureService.withPersonaStopped).not.toHaveBeenCalled()
     expect(clearPersona).not.toHaveBeenCalled()
+    expect(holdForDeletion).not.toHaveBeenCalled()
 
-    // Another Persona's delete goes ahead, and its step asks the same question again.
-    clearPersona.mockResolvedValueOnce(true)
+    // Another Persona's delete goes ahead, holding that Persona's launches off until it settles.
+    clearPersona.mockImplementationOnce(async (id: string) => {
+      order.push(`clear ${id}`)
+      return true
+    })
     expect(expectOk<boolean>(await invoke(IPC_CHANNELS.PERSONAS_DELETE, 'p-2'))).toBe(true)
-    const [[, { refuseWhileLaunched }]] = clearPersona.mock.calls as unknown as [
-      [string, { refuseWhileLaunched: (personaId: string) => void }]
-    ]
-    expect(() => refuseWhileLaunched('p-2')).not.toThrow()
-    expect(() => refuseWhileLaunched('p-1')).toThrow(refused.error)
+    expect(order).toEqual(['hold p-2', 'clear p-2', 'release p-2'])
   })
 
   // #2404: the queue ends the renders on the Persona's session before the session is cleared.
@@ -5605,7 +5621,7 @@ describe('ipcHandlers — personas (#1497)', () => {
 
     release(true)
     expect(expectOk<boolean>(await deleting)).toBe(true)
-    expect(clearPersona).toHaveBeenCalledWith('p-1', { refuseWhileLaunched: expect.any(Function) })
+    expect(clearPersona).toHaveBeenCalledWith('p-1')
   })
 
   it('import opens the file dialog and returns null when it is cancelled', async () => {
@@ -5681,6 +5697,182 @@ describe('ipcHandlers — personas (#1497)', () => {
 
     describePersona.mockRejectedValueOnce(new Error('store locked'))
     await expect(invoke(IPC_CHANNELS.PERSONAS_DESCRIBE, 'p-1')).rejects.toThrow('store locked')
+  })
+})
+
+// #1833: a Persona delete is refused only before anything changes, and from that turn until it
+// settles no launch takes the Persona. The launched browser service, the clear and the profile
+// removal are the real ones; the partition is a stand-in whose clear the test settles.
+describe('ipcHandlers — a Persona delete and a launch under that Persona', () => {
+  const CHROME = {
+    family: 'chrome' as const,
+    label: 'Google Chrome',
+    executablePath: '/opt/google/chrome/chrome'
+  }
+  let personaId = ''
+  let personaFolder = ''
+  let partition: {
+    clearing: boolean
+    cleared: boolean
+    settle: (error?: Error) => void
+  }
+
+  beforeEach(async () => {
+    personaId = personaRepo.createPersona({ label: 'Harbor Desk' }).id
+    openPersonaProfile(userDataPath, personaId, 'chrome')
+    personaFolder = join(userDataPath, 'launched-browsers', `persona-${personaId}`)
+    let settleClear: (error?: Error) => void = () => {}
+    partition = { clearing: false, cleared: false, settle: (error) => settleClear(error) }
+    const session = {
+      clearStorageData: async () => {
+        partition.clearing = true
+        await new Promise<void>((resolve, reject) => {
+          settleClear = (error) => (error ? reject(error) : resolve())
+        })
+        partition.cleared = true
+      }
+    } as unknown as Session
+    const actual = await vi.importActual<typeof import('@main/services/persona/personaSessions')>(
+      '@main/services/persona/personaSessions'
+    )
+    clearPersona.mockReset()
+    clearPersona.mockImplementation((id: string) =>
+      actual.clearPersona(id, { fromPartition: () => session, sessionDataPath: userDataPath })
+    )
+    sessionService.activateCase(caseId)
+  })
+
+  afterEach(() => {
+    clearPersona.mockReset()
+  })
+
+  // The real launched browser service on a fake browser, reading the Persona and its profile
+  // lock as the app does.
+  function register(recapture: RecaptureService = recaptureService): LaunchedBrowserService {
+    const launchedBrowser = createLaunchedBrowserService({
+      session: sessionService,
+      sessionDataPath: userDataPath,
+      readSettings: () => ({ operatorName: 'Matt', egress: { kind: 'direct' } }),
+      saveVersion: () => {},
+      launch: (request) => launchBrowser(request, { spawn: fakeBrowser().spawn }),
+      prepareEgress: (setting, label) =>
+        prepareEgressChecks(setting, label, { connect: async () => {} }),
+      subscribeEgressChange: () => () => {}
+    })
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    registerIpcHandlers({
+      selectorLifecycle,
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      recaptureService: recapture,
+      updaterService,
+      sessionService,
+      sharingService,
+      launchedBrowser
+    })
+    return launchedBrowser
+  }
+
+  // The real queue with one job under the Persona, its render held until the job is aborted.
+  async function renderingUnderPersona() {
+    settings.updateSettings({ operatorName: 'Matt' })
+    let signal: AbortSignal | undefined
+    const selectorLifecycle = createSelectorLifecycle({ emitRematched: vi.fn() })
+    const queue = createRecaptureService({
+      renderPage: (_url, opts) => {
+        signal = opts.signal
+        return new Promise<never>((_resolve, reject) =>
+          opts.signal?.addEventListener('abort', () => reject(new RecaptureCancelled()))
+        )
+      },
+      captureLifecycle: createCaptureLifecycle({ selectorLifecycle }),
+      emitEvent: () => {},
+      freeMemory: () => MIN_FREE_MEMORY_BYTES * 4
+    })
+    const {
+      jobIds: [jobId]
+    } = queue.enqueue([{ url: 'https://example.com/a', caseId }], { personaId })
+    await vi.waitFor(() => expect(signal).toBeDefined())
+    return { queue, jobId, aborted: () => signal?.aborted }
+  }
+
+  // Neither store, the row nor the job under the Persona has changed: a cancel now ends the job
+  // with the plain wording, not the one a deleted Persona's job gets.
+  async function nothingChanged(job: Awaited<ReturnType<typeof renderingUnderPersona>>) {
+    expect(partition.clearing).toBe(false)
+    expect(existsSync(personaProfileDir(userDataPath, personaId, 'chrome'))).toBe(true)
+    expect(personaRepo.getPersona(personaId)?.label).toBe('Harbor Desk')
+    expect(job.aborted()).toBe(false)
+    expect(getJob(job.jobId)?.state).toBe('running')
+    job.queue.cancel({ jobId: job.jobId })
+    await job.queue.idle()
+    expect(getJob(job.jobId)).toMatchObject({ state: 'cancelled', error: 'Cancelled' })
+  }
+
+  it('refuses a launch under the Persona while the delete clears its partition, then deletes it', async () => {
+    const launchedBrowser = register()
+    const deleting = invoke<{ ok: boolean; data?: boolean }>(
+      IPC_CHANNELS.PERSONAS_DELETE,
+      personaId
+    )
+    await vi.waitFor(() => expect(partition.clearing).toBe(true))
+
+    const refusal = await launchedBrowser.launch(CHROME, personaId).catch((err: unknown) => err)
+    expect(refusal).toMatchObject({
+      code: 'PERSONA_NOT_FOUND',
+      message: 'That Persona is being deleted. Choose another Persona, or none.'
+    })
+    expect(launchedBrowser.status()).toEqual({ state: 'none' })
+
+    partition.settle()
+    expect(expectOk<boolean>(await deleting)).toBe(true)
+    expect(partition.cleared).toBe(true)
+    expect(existsSync(personaFolder)).toBe(false)
+    expect(personaRepo.getPersona(personaId)).toBeUndefined()
+  })
+
+  it("refuses the delete while the Persona's browser is open, before any store or job changes", async () => {
+    const job = await renderingUnderPersona()
+    const launchedBrowser = register(job.queue)
+    await launchedBrowser.launch(CHROME, personaId)
+
+    expect(await invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).toEqual({
+      ok: false,
+      error: "Harbor Desk's browser is open. End the Capture Session before deleting this Persona.",
+      code: 'PERSONA_BROWSER_OPEN'
+    })
+    await nothingChanged(job)
+    await launchedBrowser.endCaptureSession()
+  })
+
+  it.each([
+    ['the partition clear fails', () => partition.settle(new Error('clear broke'))],
+    [
+      'a browser takes the profile before its removal',
+      () => {
+        const profileDir = personaProfileDir(userDataPath, personaId, 'chrome')
+        symlinkSync(`${hostname()}-${process.pid}`, join(profileDir, 'SingletonLock'))
+        partition.settle()
+      }
+    ]
+  ])('holds the Persona until a delete that fails settles, when %s', async (_case, fail) => {
+    const launchedBrowser = register()
+    const deleting = invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)
+    await vi.waitFor(() => expect(partition.clearing).toBe(true))
+    await expect(launchedBrowser.launch(CHROME, personaId)).rejects.toMatchObject({
+      code: 'PERSONA_NOT_FOUND'
+    })
+
+    fail()
+    await expect(deleting).rejects.toThrow()
+    expect(personaRepo.getPersona(personaId)?.label).toBe('Harbor Desk')
+    rmSync(join(personaProfileDir(userDataPath, personaId, 'chrome'), 'SingletonLock'), {
+      force: true
+    })
+    await expect(launchedBrowser.launch(CHROME, personaId)).resolves.toMatchObject({
+      state: 'open',
+      browser: { persona: { id: personaId, label: 'Harbor Desk' } }
+    })
+    await launchedBrowser.endCaptureSession()
   })
 })
 

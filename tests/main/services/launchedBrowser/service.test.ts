@@ -305,6 +305,43 @@ describe('launching under a Persona', () => {
     expect(h.session.snapshot().sessionActive).toBe(false)
   })
 
+  it('refuses a Persona its deletion holds until the last hold is released, and starts nothing', async () => {
+    const h = harness({ readPersona, profileHeld: () => false })
+    h.session.activateCase('case-1')
+    const releaseFirst = h.service.holdForDeletion(HARBOR.id)
+    const releaseSecond = h.service.holdForDeletion(HARBOR.id)
+    const refused = async () => {
+      const error = await h.service.launch(CHROME, HARBOR.id).catch((err: unknown) => err)
+      expect(codeOf(error)).toBe('PERSONA_NOT_FOUND')
+      expect((error as Error).message).toBe(
+        'That Persona is being deleted. Choose another Persona, or none.'
+      )
+      expect(h.fakes).toEqual([])
+      expect(h.statuses).toEqual([])
+      expect(h.service.launchedPersona()).toBeUndefined()
+    }
+    await refused()
+    releaseFirst()
+    await refused()
+    releaseSecond()
+    await expect(h.service.launch(CHROME, HARBOR.id)).resolves.toMatchObject({
+      state: 'open',
+      browser: { persona: HARBOR }
+    })
+    await h.service.endCaptureSession()
+  })
+
+  it("holds only the Persona being deleted: another Persona's launch goes ahead", async () => {
+    const h = harness({ readPersona: (id) => ({ id, label: 'Other' }), profileHeld: () => false })
+    h.session.activateCase('case-1')
+    h.service.holdForDeletion('p-deleting')
+    await expect(h.service.launch(CHROME, 'p-other')).resolves.toMatchObject({
+      state: 'open',
+      browser: { persona: { id: 'p-other', label: 'Other' } }
+    })
+    await h.service.endCaptureSession()
+  })
+
   it('refuses a Persona profile a browser left from an earlier run holds, and starts nothing', async () => {
     const asked: string[] = []
     const h = harness({

@@ -145,10 +145,6 @@ export function describePersona(
 }
 
 export interface ClearPersonaDeps extends PersonaSessionDeps {
-  // Throws while the Persona's launched browser holds the slot. Asked before the partition is
-  // cleared, and again in the turn that removes the browser profiles and soft-deletes the row,
-  // since a launch can start while the partition clears.
-  refuseWhileLaunched: (personaId: string) => void
   sessionDataPath?: string
   removeBrowserProfiles?: (sessionDataPath: string, personaId: string) => void
 }
@@ -157,14 +153,14 @@ export interface ClearPersonaDeps extends PersonaSessionDeps {
 // (ADR-0030): a delete that soft-deleted the row and then failed to clear
 // would hide a Persona whose cookies were still on disk. The launched
 // browser's profiles go next, before the soft delete, so a failed removal
-// leaves the row live too.
-export function clearPersona(personaId: string, deps: ClearPersonaDeps): Promise<boolean> {
-  const { refuseWhileLaunched, removeBrowserProfiles = removePersonaProfiles } = deps
+// leaves the row live too. Nothing here refuses the delete: the delete
+// handler refuses one whose Persona's browser is launched before anything
+// changes, and holds every launch off the Persona until this settles.
+export function clearPersona(personaId: string, deps: ClearPersonaDeps = {}): Promise<boolean> {
+  const { removeBrowserProfiles = removePersonaProfiles } = deps
   return serialised(personaId, async () => {
     if (!personaRepo.getPersona(personaId)) return false
-    refuseWhileLaunched(personaId)
     await resolveSession(personaId, deps).clearStorageData()
-    refuseWhileLaunched(personaId)
     removeBrowserProfiles(deps.sessionDataPath ?? app.getPath('sessionData'), personaId)
     return personaRepo.softDeletePersona(personaId)
   })

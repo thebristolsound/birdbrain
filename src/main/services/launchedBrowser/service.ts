@@ -94,6 +94,10 @@ export interface LaunchedBrowserService {
   launch: (browser: LaunchableBrowser, personaId?: string) => Promise<LaunchedBrowserStatus>
   // The Persona of the launch that holds the slot, from its start until its browser has exited.
   launchedPersona: () => LaunchedPersona | undefined
+  // Refuses every launch under the Persona until the returned release runs. A deletion takes it
+  // in the turn it checks the slot and releases it once it settles, so nothing can refuse the
+  // deletion after its first change.
+  holdForDeletion: (personaId: string) => () => void
   // Stops the Capture Session and settles once the launched browser has exited, or Birdbrain
   // has given up on it.
   endCaptureSession: () => Promise<void>
@@ -180,6 +184,8 @@ export function createLaunchedBrowserService(
     ? { state: 'none', launchUnavailable: unavailable }
     : { state: 'none' }
   let active: Attempt | null = null
+  // Holds per Persona being deleted, counted because two deletions of one Persona can overlap.
+  const deleting = new Map<string, number>()
 
   function setStatus(next: LaunchedBrowserStatus): void {
     current = next
@@ -477,9 +483,15 @@ export function createLaunchedBrowserService(
     return current
   }
 
-  // Read in the same turn as the attempt takes the slot, so a Persona's deletion, which checks
-  // the slot in the turn it deletes (`launchedPersona`), either refuses or goes before.
+  // Read in the same turn as the attempt takes the slot. A Persona's deletion checks the slot
+  // (`launchedPersona`) and takes its hold in one turn, so either it refuses or this launch does.
   function personaFor(found: LaunchableBrowser, personaId: string): LaunchedPersona {
+    if (deleting.has(personaId)) {
+      throw codedError(
+        'That Persona is being deleted. Choose another Persona, or none.',
+        'PERSONA_NOT_FOUND'
+      )
+    }
     const persona = readPersona(personaId)
     if (!persona) {
       throw codedError(
@@ -594,6 +606,14 @@ export function createLaunchedBrowserService(
     status: () => current,
     launch: launchOne,
     launchedPersona: () => active?.summary.persona,
+    holdForDeletion: (personaId) => {
+      deleting.set(personaId, (deleting.get(personaId) ?? 0) + 1)
+      return () => {
+        const left = (deleting.get(personaId) ?? 1) - 1
+        if (left > 0) deleting.set(personaId, left)
+        else deleting.delete(personaId)
+      }
+    },
     endCaptureSession: async () => {
       const attempt = active
       session.stop()

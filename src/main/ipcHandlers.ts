@@ -652,8 +652,7 @@ export function registerIpcHandlers(deps: {
     if (label === '') throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
     return personaRepo.updatePersona({ ...params, ...(label !== undefined ? { label } : {}) })
   })
-  // A Persona whose launched browser holds the slot keeps its browser profile: the delete is
-  // refused before any render stops, and again inside the delete's own step (`clearPersona`).
+  // A Persona whose launched browser holds the slot keeps its browser profile.
   const refuseWhileLaunched = (personaId: string): void => {
     const persona = launchedBrowser.launchedPersona()
     if (persona?.id !== personaId) return
@@ -662,13 +661,18 @@ export function registerIpcHandlers(deps: {
       'PERSONA_BROWSER_OPEN'
     )
   }
-  // The queue first ends every render on the Persona's session and starts none until the
-  // session is cleared and the row is deleted.
-  handle(IPC_CHANNELS.PERSONAS_DELETE, (_, id: string) => {
+  // The slot check runs before anything changes, and from that turn until the delete settles no
+  // launch takes the Persona, so its browser cannot refuse the delete after a render stopped or
+  // the partition cleared (#1833). The queue then ends every render on the Persona's session and
+  // starts none until the session is cleared and the row is deleted.
+  handle(IPC_CHANNELS.PERSONAS_DELETE, async (_, id: string) => {
     refuseWhileLaunched(id)
-    return recaptureService.withPersonaStopped(id, () =>
-      personaSessions.clearPersona(id, { refuseWhileLaunched })
-    )
+    const release = launchedBrowser.holdForDeletion(id)
+    try {
+      return await recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))
+    } finally {
+      release()
+    }
   })
   handle(IPC_CHANNELS.PERSONAS_IMPORT, async (_, personaId: string) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({

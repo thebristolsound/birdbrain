@@ -1336,6 +1336,31 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     expect(tabNames()).toEqual(['Properties'])
   })
 
+  it('shows nothing of an earlier reading under Properties while the file is read again', async () => {
+    readToolReport.mockResolvedValue({
+      status: 'report',
+      report: { ok: false, refusal: { kind: 'unknown-format', message: 'main says' } }
+    })
+    renderExplorer()
+    await openPooled('staged-report')
+    const line = () => within(screen.getByTestId('properties-tab')).queryByText('Tool report')
+    await waitFor(() => expect(line()).toBeTruthy())
+
+    const answer = readOnce()
+    fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
+    await waitFor(() => expect(line()).toBeNull())
+    fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
+    await waitFor(() => expect(readToolReport).toHaveBeenCalledTimes(2))
+    expect(line()).toBeNull()
+
+    // The file changed on disk, and the refusal shows in the tab, not under Properties.
+    await answer({ status: 'refused', reason: 'changed' })
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-refused'))).toBe(CHANGED)
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    expect(line()).toBeNull()
+  })
+
   it('keeps main’s reasons when Properties is opened before the queue answers, until another row', async () => {
     let answer!: (result: EnqueueResult) => void
     const enqueue = vi.fn(

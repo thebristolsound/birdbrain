@@ -10,7 +10,10 @@ import {
   BLOCKED_LOG_INTERVAL_MS,
   BLOCKED_PUSH_INTERVAL_MS,
   createBlockedRequestCounter,
-  type CountedGuest
+  type BlockedRequestCounter,
+  type CountedFrame,
+  type CountedGuest,
+  type RefusedRequest
 } from '@main/webviewBlockedRequests'
 import { context } from '@main/services/logSafe'
 import {
@@ -32,50 +35,138 @@ function fakeHost() {
 }
 
 type Emitted = readonly [event: string, ...args: unknown[]]
+// An event to emit, one built from the guest's main frame at that point, or `commit`, where the
+// document on its way takes the screen.
+type Step = Emitted | ((main: CountedFrame) => Emitted) | 'commit'
 
-// What Electron 45.2.3 emits on a guest for each kind of navigation, in order, as a probe of a
-// webview on that version showed (#898). Only a new main-frame document raises `did-navigate`;
-// a link the navigation guard refuses raises `did-start-navigation` and nothing after it.
+// What Electron 45.2.3 emits on a guest for each kind of navigation, in order, as probes of a
+// webview on that version showed (#898). Every new main-frame document commits in a main frame of
+// its own.
 const NAVIGATIONS = {
-  newDocument: (url: string): Emitted[] => [
+  newDocument: (url: string): Step[] => [
     ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }],
-    ['did-frame-navigate', {}, url, 200, 'OK', true, 1, 1],
-    ['did-navigate', {}, url, 200, 'OK']
+    'commit',
+    ({ processId, routingId }) => [
+      'did-frame-navigate',
+      {},
+      url,
+      200,
+      'OK',
+      true,
+      processId,
+      routingId
+    ],
+    ['did-navigate', {}, url, 200, 'OK'],
+    ['did-stop-loading']
   ],
-  sameDocument: (url: string): Emitted[] => [
+  sameDocument: (url: string): Step[] => [
     ['did-start-navigation', { url, isMainFrame: true, isSameDocument: true }],
-    ['did-navigate-in-page', {}, url, true, 1, 1]
+    ['did-navigate-in-page', {}, url, true, 1, 1],
+    ['did-stop-loading']
   ],
-  subframe: (url: string): Emitted[] => [
+  subframe: (url: string): Step[] => [
     ['did-start-navigation', { url, isMainFrame: false, isSameDocument: false }],
     ['did-frame-navigate', {}, url, 200, 'OK', false, 1, 2]
   ],
-  refusedByGuard: (url: string): Emitted[] => [
-    ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }]
+  // A link the navigation guard refuses, a download, a reply with no content and a main-frame
+  // request the filter refuses each commit nothing, and the page on screen stays.
+  noCommit: (url: string): Step[] => [
+    ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }],
+    ['did-stop-loading']
   ]
 }
 
 // Stands in for a webview's WebContents, holding the listeners the counter registers so a
-// test can navigate or destroy the guest.
+// test can navigate or destroy the guest. Its requests resolve `frame` when it is read, as
+// Electron 45.2.3's do.
 function fakeGuest(id: number, host: ReturnType<typeof fakeHost> | null) {
-  const listeners = new Map<string, ((...args: unknown[]) => void)[]>()
-  const listen = (event: string, listener: (...args: unknown[]) => void): void => {
-    listeners.set(event, [...(listeners.get(event) ?? []), listener])
+  type Listener = (...args: unknown[]) => void
+  const listeners = new Map<string, Listener[]>()
+  // Each event's listener takes its own arguments, which `emit` hands over as they come.
+  const listen = (event: string, listener: (...args: never[]) => void): void => {
+    listeners.set(event, [...(listeners.get(event) ?? []), listener as Listener])
   }
-  const guest: CountedGuest = { id, hostWebContents: host, on: listen, once: listen }
+  let frames = 0
+  const newFrame = (): CountedFrame => {
+    frames += 1
+    const frame: { processId: number; routingId: number; top: CountedFrame | null } = {
+      processId: 100 + id,
+      routingId: frames,
+      top: null
+    }
+    frame.top = frame
+    return frame
+  }
+  // The empty document a guest starts with, then the document on screen.
+  let mainFrame = newFrame()
+  // The main frame of a document on its way, until it commits or the navigation ends.
+  let next: CountedFrame | null = null
+  const guest: CountedGuest = {
+    id,
+    hostWebContents: host,
+    get mainFrame() {
+      return mainFrame
+    },
+    on: listen,
+    once: listen
+  }
   const emit = (event: string, ...args: unknown[]): void => {
     for (const listener of listeners.get(event) ?? []) listener(...args)
   }
+  // A refusal from the document whose main frame is `main`, from a frame inside it if asked.
+  // Before that document commits its frame reads as the one on screen; once it has gone, as
+  // none.
+  const refusal = (main: CountedFrame, { inSubframe = false } = {}): RefusedRequest => ({
+    webContentsId: id,
+    get frame() {
+      const top = main === mainFrame ? main : main === next ? mainFrame : null
+      return top && inSubframe ? { processId: 100 + id, routingId: 1000, top } : top
+    }
+  })
   return {
     guest,
     destroy: () => emit('destroyed'),
-    navigate: (events: Emitted[]) => {
-      for (const [event, ...args] of events) emit(event, ...args)
+    navigate: (steps: Step[]) => {
+      for (const step of steps) {
+        if (step === 'commit') {
+          mainFrame = next ?? newFrame()
+          next = null
+          continue
+        }
+        const [event, ...args] = typeof step === 'function' ? step(mainFrame) : step
+        const [details] = args as [{ isMainFrame?: boolean; isSameDocument?: boolean }]
+        if (event === 'did-start-navigation' && details.isMainFrame && !details.isSameDocument) {
+          next ??= newFrame()
+        }
+        if (event === 'did-stop-loading') next = null
+        emit(event, ...args)
+      }
+    },
+    /** A refusal from the document on screen. */
+    refused: (options?: { inSubframe?: boolean }) => refusal(mainFrame, options),
+    /** A refusal from the document on its way, before Electron reports its commit. */
+    refusedAhead: () => {
+      if (!next) throw new Error('no document is on its way')
+      return refusal(next)
     }
   }
 }
 
+const FIRST_PAGE = 'https://web.archive.org/web/20260610000000/https://example.com/'
 const SECOND_PAGE = 'https://web.archive.org/web/20260610000000/https://example.com/second'
+
+// A guest the counter watches, with its first document on screen and that document's zero sent.
+function shownGuest(
+  counter: BlockedRequestCounter,
+  id: number,
+  host: ReturnType<typeof fakeHost> | null
+) {
+  const fake = fakeGuest(id, host)
+  counter.watchGuest(fake.guest)
+  fake.navigate(NAVIGATIONS.newDocument(FIRST_PAGE))
+  host?.send.mockClear()
+  return fake
+}
 
 const LINE = ['app', 'app.webview_requests_blocked'] as const
 
@@ -168,11 +259,10 @@ describe('createBlockedRequestCounter', () => {
 
   it("sends a guest's running total to the window that embeds it, four times a second at most", () => {
     const host = fakeHost()
-    const { guest } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(guest)
+    const { refused } = shownGuest(counter, 7, host)
 
-    for (let i = 0; i < 5; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    for (let i = 0; i < 5; i += 1) counter.record(WAYBACK_PARTITION, refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS - 1)
     expect(host.send).not.toHaveBeenCalled()
 
@@ -182,8 +272,8 @@ describe('createBlockedRequestCounter', () => {
       count: 5
     })
 
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, refused())
+    counter.record(WAYBACK_PARTITION, refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
     expect(host.send).toHaveBeenCalledTimes(2)
     expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
@@ -195,16 +285,14 @@ describe('createBlockedRequestCounter', () => {
   // Criterion 7: the pane mounts a new guest for each snapshot, so its number starts at zero.
   it("keeps each guest's total apart, and a new guest starts from zero", () => {
     const host = fakeHost()
-    const first = fakeGuest(7, host)
-    const second = fakeGuest(8, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(first.guest)
-    for (let i = 0; i < 4; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    const first = shownGuest(counter, 7, host)
+    for (let i = 0; i < 4; i += 1) counter.record(WAYBACK_PARTITION, first.refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
     first.destroy()
 
-    counter.watchGuest(second.guest)
-    counter.record(WAYBACK_PARTITION, { webContentsId: 8 })
+    const second = shownGuest(counter, 8, host)
+    counter.record(WAYBACK_PARTITION, second.refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
 
     expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
@@ -217,12 +305,11 @@ describe('createBlockedRequestCounter', () => {
   // guest, and the pane's number describes the document on screen.
   it('tells the window zero at a new main-frame document, with no stale update after it', () => {
     const host = fakeHost()
-    const { guest, navigate } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(guest)
-    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    const { navigate, refused } = shownGuest(counter, 7, host)
+    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, refused())
 
     navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
 
@@ -237,13 +324,12 @@ describe('createBlockedRequestCounter', () => {
 
   it("counts a new document's refusals from one, and the log line keeps the partition's total", () => {
     const host = fakeHost()
-    const { guest, navigate } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(guest)
-    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    const { navigate, refused } = shownGuest(counter, 7, host)
+    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, refused())
     navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
 
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
     expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
       guestWebContentsId: 7,
@@ -257,36 +343,110 @@ describe('createBlockedRequestCounter', () => {
     })
   })
 
-  it('resets nothing on a same-document or subframe navigation, or one the guard refuses', () => {
+  it('resets nothing on a same-document or subframe navigation, or one that commits nothing', () => {
     const host = fakeHost()
-    const { guest, navigate } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(guest)
-    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    const { navigate, refused } = shownGuest(counter, 7, host)
+    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
 
     navigate(NAVIGATIONS.sameDocument(`${SECOND_PAGE}#section`))
     navigate(NAVIGATIONS.subframe(SECOND_PAGE))
-    navigate(NAVIGATIONS.refusedByGuard('https://example.com/live-page'))
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    // A refusal while a navigation is on its way counts on the page on screen, and stays there
+    // when the navigation ends with nothing committed.
+    const [setOff, end] = NAVIGATIONS.noCommit('https://example.com/live-page')
+    navigate([setOff])
+    counter.record(WAYBACK_PARTITION, refused())
+    navigate([end])
+    counter.record(WAYBACK_PARTITION, refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
 
     const counts = () =>
       host.send.mock.calls.map(([, payload]) => (payload as { count: number }).count)
-    expect(counts()).toEqual([3, 4])
+    expect(counts()).toEqual([3, 5])
     navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
-    expect(counts()).toEqual([3, 4, 0])
+    expect(counts()).toEqual([3, 5, 0])
+  })
+
+  // A new document's first refusal can reach the filter before Electron reports its commit.
+  it("counts a new document's refusal on its page when it comes before did-navigate", () => {
+    const host = fakeHost()
+    const counter = createBlockedRequestCounter()
+    const { navigate, refused, refusedAhead } = shownGuest(counter, 7, host)
+    for (let i = 0; i < 3; i += 1) counter.record(WAYBACK_PARTITION, refused())
+    const [setOff, ...commit] = NAVIGATIONS.newDocument(SECOND_PAGE)
+
+    navigate([setOff])
+    counter.record(WAYBACK_PARTITION, refused())
+    counter.record(WAYBACK_PARTITION, refusedAhead())
+    navigate(commit)
+
+    expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
+      guestWebContentsId: 7,
+      count: 1
+    })
+    counter.record(WAYBACK_PARTITION, refused())
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    expect(host.send).toHaveBeenLastCalledWith(IPC_CHANNELS.WEBVIEW_REQUESTS_BLOCKED, {
+      guestWebContentsId: 7,
+      count: 2
+    })
+  })
+
+  // The page left can still send a beacon as it goes, before or after the new page commits; a
+  // refusal from a frame inside the new page counts on it.
+  it('carries no refusal from the page left onto the new one, whenever it comes', () => {
+    const host = fakeHost()
+    const counter = createBlockedRequestCounter()
+    const { guest, navigate, refused } = shownGuest(counter, 7, host)
+    const left = guest.mainFrame
+    const [setOff, ...commit] = NAVIGATIONS.newDocument(SECOND_PAGE)
+
+    navigate([setOff])
+    counter.record(WAYBACK_PARTITION, refused())
+    const late = refused()
+    navigate(commit)
+    counter.record(WAYBACK_PARTITION, late)
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7, frame: left })
+    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, refused({ inSubframe: true }))
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+
+    const counts = host.send.mock.calls.map(([, payload]) => (payload as { count: number }).count)
+    expect(counts).toEqual([0, 1])
+  })
+
+  // So a page that stays on screen does not pile up the refusals it makes.
+  it('lets go of what it held once a navigation ends with nothing committed', () => {
+    const host = fakeHost()
+    const counter = createBlockedRequestCounter()
+    const { navigate, refused } = shownGuest(counter, 7, host)
+    const request = refused()
+    const reads = vi.fn()
+    const [setOff, end] = NAVIGATIONS.noCommit('https://example.com/live-page')
+
+    navigate([setOff])
+    counter.record(WAYBACK_PARTITION, {
+      webContentsId: 7,
+      get frame() {
+        reads()
+        return request.frame
+      }
+    })
+    navigate([end])
+    navigate(NAVIGATIONS.newDocument(SECOND_PAGE))
+
+    expect(reads).toHaveBeenCalledOnce()
   })
 
   it('sends nothing for a guest once it is destroyed, a pending update included', () => {
     const host = fakeHost()
-    const { guest, destroy } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(guest)
+    const { destroy, refused } = shownGuest(counter, 7, host)
 
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, refused())
     destroy()
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS * 4)
 
     expect(host.send).not.toHaveBeenCalled()
@@ -301,12 +461,11 @@ describe('createBlockedRequestCounter', () => {
   // A request under a destroyed guest's id finds no entry, and starts no update for it.
   it('forgets a guest once it is destroyed', () => {
     const host = fakeHost()
-    const { guest, destroy } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(guest)
+    const { destroy, refused } = shownGuest(counter, 7, host)
     destroy()
 
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    counter.record(WAYBACK_PARTITION, refused())
     vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
 
     expect(host.send).not.toHaveBeenCalled()
@@ -314,15 +473,13 @@ describe('createBlockedRequestCounter', () => {
 
   it('sends nothing to a window that has gone, or for a guest with none', () => {
     const host = fakeHost()
-    const withHost = fakeGuest(7, host)
-    const orphan = fakeGuest(9, null)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(withHost.guest)
-    counter.watchGuest(orphan.guest)
+    const withHost = shownGuest(counter, 7, host)
+    const orphan = shownGuest(counter, 9, null)
 
     host.destroyed = true
-    counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
-    counter.record(WAYBACK_PARTITION, { webContentsId: 9 })
+    counter.record(WAYBACK_PARTITION, withHost.refused())
+    counter.record(WAYBACK_PARTITION, orphan.refused())
 
     expect(() => vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)).not.toThrow()
     expect(host.send).not.toHaveBeenCalled()
@@ -330,9 +487,8 @@ describe('createBlockedRequestCounter', () => {
 
   it('counts a refusal Electron names no guest for, or an unwatched guest, toward its partition', () => {
     const host = fakeHost()
-    const { guest } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(guest)
+    shownGuest(counter, 7, host)
 
     counter.record(WAYBACK_PARTITION, {})
     counter.record(WAYBACK_PARTITION, { webContentsId: 42 })
@@ -352,14 +508,23 @@ describe('createBlockedRequestCounter', () => {
     const url = 'https://tracker-898.distinctive-host.example/pixel.gif?case=Operation%20Blackbird'
     expect(decideWebviewRequest({ partition: WAYBACK_PARTITION, url })).toBe('block')
     const host = fakeHost()
-    const { guest, navigate } = fakeGuest(7, host)
     const counter = createBlockedRequestCounter()
-    counter.watchGuest(guest)
+    const { guest, navigate } = shownGuest(counter, 7, host)
 
-    const details = { id: 1, url, method: 'GET', resourceType: 'image', webContentsId: 7 }
-    counter.record(WAYBACK_PARTITION, details)
-    navigate(NAVIGATIONS.newDocument(url))
-    counter.record(WAYBACK_PARTITION, details)
+    const details = () => ({
+      id: 1,
+      url,
+      method: 'GET',
+      resourceType: 'image',
+      webContentsId: 7,
+      frame: guest.mainFrame
+    })
+    counter.record(WAYBACK_PARTITION, details())
+    const [setOff, ...commit] = NAVIGATIONS.newDocument(url)
+    navigate([setOff])
+    counter.record(WAYBACK_PARTITION, details())
+    navigate(commit)
+    counter.record(WAYBACK_PARTITION, details())
     vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
     expect(host.send).toHaveBeenCalled()
 

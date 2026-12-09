@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'fs'
-import { tmpdir } from 'os'
+import { spawnSync } from 'child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'fs'
+import { hostname, tmpdir } from 'os'
 import { join } from 'path'
 import type { EgressSetting, LaunchedBrowserStatus } from '@shared/types'
 import { EgressUnavailableError } from '@main/services/egress'
@@ -363,11 +364,36 @@ describe('launching under a Persona', () => {
     expect(h.statuses).toEqual([])
   })
 
+  // The default lock read (`profileInUse`), on the `SingletonLock` link Chromium leaves in the
+  // profile: `<host>-<pid>`, still there after the browser is killed.
+  function lockedBy(pid: number): string {
+    const profileDir = personaProfileDir(sessionData, HARBOR.id, 'chrome')
+    mkdirSync(profileDir, { recursive: true })
+    symlinkSync(`${hostname()}-${pid}`, join(profileDir, 'SingletonLock'))
+    return profileDir
+  }
+
   it('reads the real lock: a profile with no browser in it is free', async () => {
+    const { pid: exited } = spawnSync(process.execPath, ['-e', ''])
+    const profileDir = lockedBy(exited)
     const h = harness({ readPersona })
     h.session.activateCase('case-1')
-    await expect(h.service.launch(CHROME, HARBOR.id)).resolves.toMatchObject({ state: 'open' })
+    await expect(h.service.launch(CHROME, HARBOR.id)).resolves.toMatchObject({
+      state: 'open',
+      browser: { persona: HARBOR }
+    })
+    expect(h.fakes[0].calls[0].args).toContain(`--user-data-dir=${profileDir}`)
     await h.service.endCaptureSession()
+  })
+
+  it('reads the real lock: a profile a running process holds refuses the launch', async () => {
+    lockedBy(process.pid)
+    const h = harness({ readPersona })
+    h.session.activateCase('case-1')
+    const error = await h.service.launch(CHROME, HARBOR.id).catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('PERSONA_PROFILE_IN_USE')
+    expect(h.fakes).toEqual([])
+    expect(h.statuses).toEqual([])
   })
 })
 

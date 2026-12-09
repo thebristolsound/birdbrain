@@ -22,7 +22,7 @@ unpacked extensions to a temporary directory, and launched a browser on a new pr
 loaded. The first extension's service worker ran one configuration and posted each result to the
 script. The second extension exists only so P6 has another extension's page and another
 extension's debugger session to meet. Each configuration ran once per browser on 2026-12-06, apart
-from the reruns [P3](#p3-size) names. The Linux run is described here, and the Windows run and the
+from the reruns [P3](#p3-size) names and one later run [P4](#p4-device-pixels) names. The Linux run is described here, and the Windows run and the
 Chrome run each in a section of its own. Runs made while the script was written are not counted.
 
 **Host.** Omarchy 4.5.0 (Arch Linux), kernel `7.2.15-1-omarchy`, x86-64, 18 processor cores, 14 GB of memory.
@@ -214,6 +214,52 @@ Testing it was 15 CSS pixels wider, the scroll bar.
 
 `--force-device-scale-factor` stands in for a display's scale here. The Windows run read a real
 ratio of 1.18 with no switch.
+
+**A clip `scale` of one over the ratio brings the image back to CSS pixels.** A further run on
+2026-12-08, on the Linux host, added one screenshot to the `scale` configuration with the clip
+`scale` set to `1 / devicePixelRatio`, on the fixture page and on a page 20,000 pixels tall.
+
+| Build and ratio            | CSS content size | Image, clip `scale` 1 | Image, clip `scale` 1 / ratio |
+| -------------------------- | ---------------- | --------------------- | ----------------------------- |
+| Chromium 155, 1.25         | 1,200 × 2,362    | 1,500 × 2,953         | 1,200 × 2,362                 |
+| Chromium 155, 1.5          | 1,200 × 2,364    | 1,800 × 3,546         | 1,200 × 2,364                 |
+| Chromium 155, 2            | 1,200 × 2,363    | 2,400 × 4,726         | 1,200 × 2,363                 |
+| Chromium 155, 2, tall page | 1,200 × 20,000   | 2,400 × 40,000        | 1,200 × 20,000                |
+| Chrome for Testing 159, 2  | 1,185 × 2,363    | 2,370 × 4,726         | 1,185 × 2,363                 |
+
+The tall page came back at 1,200 × 20,000 at ratios 1.25 and 1.5 as well, and Chrome for Testing
+gave 1,184 × 2,362 and 1,184 × 20,000 at 1.25. Each ran once. Brave and Chrome on Windows, and a
+ratio that is not forced, were not run this way. The scale passed was `1 / devicePixelRatio`, with
+the ratio read in the isolated world; an over-wide page, where a second factor multiplies it, was
+not run.
+
+The script under [The probe](#the-probe) does not hold this run. It added these lines to the
+`scale` configuration in `sw.js`, after `noClip`, and ran the `scale` commands of `batch.sh`:
+
+```js
+const dpr = out.devicePixelRatio
+const inv = async (tabId, size) =>
+  brief(
+    await cmd(tabId, 'Page.captureScreenshot', {
+      format: 'png',
+      captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width: size.width, height: size.height, scale: 1 / dpr }
+    }),
+    (r) => ({ base64Chars: r.data.length, ...pngSize(r.data) })
+  )
+out.clipInverse = await inv(tab.id, m.r.cssContentSize)
+const tall = await openTab(`${BASE}/tall?h=20000`)
+await sleep(500)
+await attach(tall.id)
+const mt = await cmd(tall.id, 'Page.getLayoutMetrics')
+out.tall = {
+  cssContentSize: mt.r?.cssContentSize,
+  contentSize: mt.r?.contentSize,
+  clipScale1: await screenshot(tall.id, mt.r?.cssContentSize),
+  clipInverse: await inv(tall.id, mt.r.cssContentSize)
+}
+await detach(tall.id)
+```
 
 | Product and platform          | Answer                                                                                       |
 | ----------------------------- | -------------------------------------------------------------------------------------------- |
@@ -777,7 +823,8 @@ gave the same answer for each.
 - **D8, the caps (P4).** The design's arithmetic takes the screenshot's size in CSS pixels. Over
   `chrome.debugger` the image is the CSS content size times `devicePixelRatio`, with a clip
   `scale` of 1. `MAX_CAPTURE_DIMENSION_PX` and `MAX_CAPTURE_PIXELS` need the ratio, or the clip
-  needs a `scale` of one over the ratio, which the probe did not try.
+  needs a `scale` of one over the ratio. A later run tried that on Linux and got the CSS size back
+  (P4).
 - **The developer tools row of the failure table (P6).** The design's section on how each failure
   is recorded says that when the developer tools open on the tab the session detaches and the
   Capture is abandoned, from the API reference. On both builds the session survived the developer

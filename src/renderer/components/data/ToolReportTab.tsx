@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react'
 import { LoaderCircle, TriangleAlert } from 'lucide-react'
-import type { EnqueueResult } from '@shared/ipc'
 import type { Capture } from '@shared/types'
 import { Badge, Button, Skeleton } from '@renderer/components/ui'
-import { useRecaptureMutations } from '@renderer/lib/api/recapture'
 import { cn } from '@renderer/lib/utils'
 import {
   adapterName,
@@ -17,6 +15,7 @@ import {
   type RecordRow,
   type ToolReportOutcome
 } from '@renderer/components/data/toolReportModel'
+import type { ToolReportCapture } from '@renderer/components/data/useToolReportCapture'
 import type { ToolReportSuccess } from '../../../packages/tool-report/index'
 
 // The Tool report tab for a pooled file (#2443), frames 1 to 5 of the drawing accepted on
@@ -24,14 +23,14 @@ import type { ToolReportSuccess } from '../../../packages/tool-report/index'
 // fetched, and the one outbound action is Capture, through the queue's `enqueue`.
 
 interface ToolReportTabProps {
-  caseId: string
   // Absent while the file is read.
   outcome: Exclude<ToolReportOutcome, { place: 'properties' }> | undefined
   captures: readonly Capture[]
+  capture: ToolReportCapture
   onOpenCapture: (captureId: string) => void
 }
 
-export function ToolReportTab({ caseId, outcome, captures, onOpenCapture }: ToolReportTabProps) {
+export function ToolReportTab({ outcome, captures, capture, onOpenCapture }: ToolReportTabProps) {
   if (outcome === undefined) {
     return (
       <div className="flex flex-col gap-2.5 p-3.5" data-testid="tool-report-reading">
@@ -78,7 +77,12 @@ export function ToolReportTab({ caseId, outcome, captures, onOpenCapture }: Tool
     )
   }
   return (
-    <RecordList caseId={caseId} report={report} captures={captures} onOpenCapture={onOpenCapture} />
+    <RecordList
+      report={report}
+      captures={captures}
+      capture={capture}
+      onOpenCapture={onOpenCapture}
+    />
   )
 }
 
@@ -96,14 +100,14 @@ const ROW_GRID =
   'grid grid-cols-[34px_minmax(0,1fr)] items-center gap-x-2.5 px-3.5 @2xl/report:grid-cols-[34px_170px_160px_minmax(0,1fr)_170px]'
 
 function RecordList({
-  caseId,
   report,
   captures,
+  capture: { sent, sending, send },
   onOpenCapture
 }: {
-  caseId: string
   report: ToolReportSuccess
   captures: readonly Capture[]
+  capture: ToolReportCapture
   onOpenCapture: (captureId: string) => void
 }) {
   const { adapter, records } = report
@@ -111,8 +115,6 @@ function RecordList({
   const counts = filterCounts(rows)
   const [filter, setFilter] = useState<RecordFilter>('all')
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set())
-  const [sent, setSent] = useState<EnqueueResult | null>(null)
-  const { enqueue } = useRecaptureMutations(caseId)
 
   const shown = filter === 'all' ? rows : rows.filter((row) => row.filter === filter)
   // A record selected before the Case came to hold its address no longer counts.
@@ -132,15 +134,7 @@ function RecordList({
     setSelected(new Set(rows.filter((row) => row.filter === 'new').map(({ key }) => key)))
   }
   function capture() {
-    enqueue.mutate(
-      { urls: addresses },
-      {
-        onSuccess: (result) => {
-          setSent(result)
-          setSelected(new Set())
-        }
-      }
-    )
+    send(addresses, () => setSelected(new Set()))
   }
 
   return (
@@ -279,7 +273,7 @@ function RecordList({
         </span>
         <Button
           size="sm"
-          disabled={addresses.length === 0 || enqueue.isPending}
+          disabled={addresses.length === 0 || sending}
           onClick={capture}
           data-testid="tool-report-capture"
         >

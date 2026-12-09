@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Capture } from '@shared/types'
 import { bridgePath } from '@shared/birdbrainApi'
-import { IPC_CHANNELS } from '@shared/ipc'
+import { IPC_CHANNELS, type EnqueueResult } from '@shared/ipc'
 import { ToolReportTab } from '@renderer/components/data/ToolReportTab'
 import type { ToolReportOutcome } from '@renderer/components/data/toolReportModel'
+import { useToolReportCapture } from '@renderer/components/data/useToolReportCapture'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import type { AdapterDescription, ToolReportRecord } from '../../src/packages/tool-report/index'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
@@ -66,27 +67,45 @@ const list = (records: ToolReportRecord[]): ToolReportOutcome & { place: 'list' 
   report: { ok: true, adapter: MAIGRET, records }
 })
 
+interface HarnessProps {
+  outcome: Parameters<typeof ToolReportTab>[0]['outcome']
+  captures: Capture[]
+  onOpenCapture: (id: string) => void
+  // The selected pooled row, and whether the strip shows this tab, as the Data screen sets them.
+  rowId: string
+  shown: boolean
+}
+
+function Harness({ rowId, shown, ...tab }: HarnessProps) {
+  const capture = useToolReportCapture('case1', rowId)
+  return shown ? <ToolReportTab {...tab} capture={capture} /> : null
+}
+
 function renderTab({
   outcome,
   captures = [HELD],
   onOpenCapture = vi.fn()
 }: {
-  outcome: Parameters<typeof ToolReportTab>[0]['outcome']
+  outcome: HarnessProps['outcome']
   captures?: Capture[]
   onOpenCapture?: (id: string) => void
 }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  let props: HarnessProps = { outcome, captures, onOpenCapture, rowId: 'staged-1', shown: true }
+  const view = render(
     <QueryClientProvider client={client}>
-      <ToolReportTab
-        caseId="case1"
-        outcome={outcome}
-        captures={captures}
-        onOpenCapture={onOpenCapture}
-      />
+      <Harness {...props} />
     </QueryClientProvider>
   )
-  return { onOpenCapture }
+  const rerender = (next: Partial<HarnessProps>) => {
+    props = { ...props, ...next }
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <Harness {...props} />
+      </QueryClientProvider>
+    )
+  }
+  return { onOpenCapture, rerender }
 }
 
 // Every Wayback method on the bridge, stubbed so a call to any of them is seen.
@@ -306,6 +325,53 @@ describe('ToolReportTab Capture (#2443)', () => {
       expect((screen.getByTestId('tool-report-capture') as HTMLButtonElement).disabled).toBe(false)
     )
     expect(enqueue).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('tool-report-sent')).toBeNull()
+  })
+
+  // The strip unmounts the tab when another of the row's tabs is opened.
+  function pendingEnqueue() {
+    let answer!: (result: EnqueueResult) => void
+    const enqueue = vi.fn(
+      () =>
+        new Promise<EnqueueResult>((resolve) => {
+          answer = resolve
+        })
+    )
+    fakeBridge({ recapture: { enqueue }, egress: quietVpnWarning() })
+    const settle = () =>
+      act(async () =>
+        answer({ batchId: 'b1', accepted: 0, jobIds: [], rejected: [{ url: TIDE, reason: WHY }] })
+      )
+    return { enqueue, settle }
+  }
+  const TIDE = 'https://tidepool.example/@quayside.dana'
+  const WHY = 'Points at a loopback address'
+
+  it('shows main’s reasons when the tab unmounts before the queue answers and mounts again', async () => {
+    const { enqueue, settle } = pendingEnqueue()
+    const { rerender } = renderTab({ outcome: list(RECORDS) })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select tidepool.example' }))
+    fireEvent.click(screen.getByTestId('tool-report-capture'))
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+
+    rerender({ shown: false })
+    await settle()
+    rerender({ shown: true })
+    expect(text(screen.getByTestId('tool-report-sent'))).toContain('0 queued, 1 rejected')
+    expect(text(screen.getByTestId('tool-report-rejections'))).toBe(`${TIDE}: ${WHY}`)
+  })
+
+  it('drops an answer that arrives after another row was selected', async () => {
+    const { enqueue, settle } = pendingEnqueue()
+    const { rerender } = renderTab({ outcome: list(RECORDS) })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select tidepool.example' }))
+    fireEvent.click(screen.getByTestId('tool-report-capture'))
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+
+    rerender({ rowId: 'staged-2' })
+    await settle()
+    expect(screen.queryByTestId('tool-report-sent')).toBeNull()
+    rerender({ rowId: 'staged-1' })
     expect(screen.queryByTestId('tool-report-sent')).toBeNull()
   })
 })

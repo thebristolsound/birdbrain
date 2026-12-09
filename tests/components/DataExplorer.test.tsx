@@ -9,6 +9,7 @@ import {
 } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
+import type { EnqueueResult } from '@shared/ipc'
 import type {
   Capture,
   InventoryStagedRow,
@@ -30,7 +31,7 @@ import { PARTS_CAPTION, UNANCHORED_PARTS_CAPTION } from '@renderer/components/da
 import { queryKeys } from '@renderer/lib/api/keys'
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { useAppStore } from '@renderer/stores/appStore'
-import { fakeBridge } from '../renderer/fakeBridge'
+import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 import { CAPTURES, HASH_A, INVENTORY, STAGED_PDF } from '../renderer/dataFixtures'
 
 function renderExplorer(
@@ -1054,7 +1055,7 @@ describe('DataExplorer Verify buttons: the Exhibits each one verifies', () => {
 })
 
 // The Tool report tab for a pooled file (#2443). The fixture's pooled PDF stays unread; a
-// pooled attachment is read once its row shows in the strip.
+// pooled attachment is read whenever its row shows in the strip.
 describe('DataExplorer Tool report tab (#2443)', () => {
   const STAGED_REPORT: InventoryStagedRow = {
     ...STAGED_PDF,
@@ -1063,6 +1064,8 @@ describe('DataExplorer Tool report tab (#2443)', () => {
     name: 'sherlock.csv',
     path: 'case1/staging/staged-report.csv'
   }
+  // The one address the Case does not hold.
+  const CODE = 'https://code.example/h'
   const READING: StagingToolReportResult = {
     status: 'report',
     report: {
@@ -1070,7 +1073,7 @@ describe('DataExplorer Tool report tab (#2443)', () => {
       adapter: { id: 'sherlock-csv', version: 1, tool: 'Sherlock', identifierKind: 'handle' },
       records: [
         { site: 'ExampleForum', address: 'https://example.com/page/', identifier: 'h', line: 2 },
-        { site: 'ExampleCode', address: 'https://code.example/h', identifier: 'h', line: 3 }
+        { site: 'ExampleCode', address: CODE, identifier: 'h', line: 3 }
       ]
     }
   }
@@ -1295,5 +1298,44 @@ describe('DataExplorer Tool report tab (#2443)', () => {
       await within(screen.getByTestId('properties-tab')).findByText('Tool report')
     ).toBeTruthy()
     expect(tabNames()).toEqual(['Properties'])
+  })
+
+  it('keeps main’s reasons when Properties is opened before the queue answers, until another row', async () => {
+    let answer!: (result: EnqueueResult) => void
+    const enqueue = vi.fn(
+      () =>
+        new Promise<EnqueueResult>((resolve) => {
+          answer = resolve
+        })
+    )
+    Object.assign(window.birdbrain.recapture, { enqueue })
+    Object.assign(window.birdbrain.egress, quietVpnWarning())
+    renderExplorer()
+    await openPooled('staged-report')
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    fireEvent.click(await screen.findByTestId('tool-report-select-all'))
+    fireEvent.click(screen.getByTestId('tool-report-capture'))
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    expect(screen.queryByTestId('tool-report')).toBeNull()
+    const reason = 'Set an operator name in Settings first'
+    await act(async () =>
+      answer({ batchId: 'b1', accepted: 0, jobIds: [], rejected: [{ url: CODE, reason }] })
+    )
+    fireEvent.click(screen.getByRole('tab', { name: 'Tool report' }))
+    expect(text(await screen.findByTestId('tool-report-sent'))).toContain('0 queued, 1 rejected')
+    expect(
+      within(screen.getByTestId('tool-report-rejections'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual([`${CODE}: ${reason}`])
+
+    fireEvent.click(screen.getByTestId('artifact-row-staged-1'))
+    await waitFor(() => expect(tabNames()).toEqual(['Properties']))
+    fireEvent.click(screen.getByTestId('artifact-row-staged-report'))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Tool report' }))
+    expect(await screen.findByTestId('tool-report-list')).toBeTruthy()
+    expect(screen.queryByTestId('tool-report-sent')).toBeNull()
   })
 })

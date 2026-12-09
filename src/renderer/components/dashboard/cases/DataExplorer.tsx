@@ -30,6 +30,7 @@ import { ArtifactTable, type StagingRowActions } from '@renderer/components/data
 import { ArtifactTabs, type ArtifactTab } from '@renderer/components/data/ArtifactTabs'
 import { PropertiesTab } from '@renderer/components/data/PropertiesTab'
 import { ToolReportTab } from '@renderer/components/data/ToolReportTab'
+import { useToolReportCapture } from '@renderer/components/data/useToolReportCapture'
 import {
   NOT_READ,
   readsAsToolReport,
@@ -337,6 +338,7 @@ export function DataExplorer() {
     ...stagingToolReportQueryOptions(caseId, pooledReport?.id ?? ''),
     enabled: pooledReport !== null
   })
+  const reportCapture = useToolReportCapture(caseId, pooledReport?.id ?? null)
   const highlightSelector = keywordSelectorId
     ? selectors.find((selector) => selector.id === keywordSelectorId)
     : undefined
@@ -637,9 +639,9 @@ export function DataExplorer() {
         ) : (
           <ToolReportTab
             key={pooledReport.id}
-            caseId={caseId}
             outcome={outcome}
             captures={captures}
+            capture={reportCapture}
             onOpenCapture={openCapture}
           />
         )

@@ -114,6 +114,9 @@ function RecordList({
   const rows = useMemo(() => recordRows(records, captures), [records, captures])
   const counts = filterCounts(rows)
   const [filter, setFilter] = useState<RecordFilter>('all')
+  // A filter the Case's Captures leave with no record returns to All, rather than listing
+  // nothing under a disabled button.
+  if (filter !== 'all' && counts[filter] === 0) setFilter('all')
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set())
 
   // A record selected before the Case came to hold its address no longer counts.

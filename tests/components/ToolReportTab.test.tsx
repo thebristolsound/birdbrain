@@ -341,6 +341,25 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
     const capture = screen.getByTestId('tool-report-capture') as HTMLButtonElement
     expect([capture.textContent, capture.disabled]).toEqual(['Capture', true])
   })
+
+  it('returns to All when the chosen filter has no record left under it', () => {
+    fakeBridge()
+    const { rerender } = renderTab({ outcome: list(RECORDS) })
+    fireEvent.click(screen.getByTestId('tool-report-filter-new'))
+    expect(listed()).toEqual(['tool-report-record-0', 'tool-report-record-3'])
+
+    rerender({
+      captures: [HELD, heldAt('cap-13', RECORDS[0].address!), heldAt('cap-14', RECORDS[3].address!)]
+    })
+    expect(screen.getByTestId('tool-report-filter-all').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('tool-report-filter-new').getAttribute('aria-pressed')).toBe('false')
+    expect(listed()).toEqual([
+      'tool-report-record-1',
+      'tool-report-record-0',
+      'tool-report-record-2',
+      'tool-report-record-3'
+    ])
+  })
 })
 
 describe('ToolReportTab Capture (#2443)', () => {

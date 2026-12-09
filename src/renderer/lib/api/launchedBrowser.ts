@@ -59,9 +59,15 @@ export function chooseBrowserExecutable(): Promise<LaunchedBrowserOption | null>
 }
 
 // Resolves once the browser is open and its Capture Session runs. A refusal rejects with an
-// Error that keeps main's code, for the start dialog's cards.
-export function launchBrowser(executablePath: string): Promise<LaunchedBrowserStatus> {
-  return birdbrain.launchedBrowser.launch(executablePath)
+// Error that keeps main's code, for the start dialog's cards. A Persona's id launches the browser
+// on that Persona's browser profile.
+export function launchBrowser(
+  executablePath: string,
+  personaId?: string
+): Promise<LaunchedBrowserStatus> {
+  return personaId === undefined
+    ? birdbrain.launchedBrowser.launch(executablePath)
+    : birdbrain.launchedBrowser.launch(executablePath, personaId)
 }
 
 // The launch then fails as BROWSER_LAUNCH_CANCELLED.

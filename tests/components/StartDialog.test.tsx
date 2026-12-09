@@ -8,7 +8,8 @@ import type {
   EgressSetting,
   LaunchedBrowserOption,
   LaunchedBrowserStatus,
-  LaunchedBrowserSummary
+  LaunchedBrowserSummary,
+  Persona
 } from '@shared/types'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -78,8 +79,9 @@ interface MountOptions {
   // The write of the settings, where a test needs it to fail or to stay in flight.
   saveSettings?: (partial: Partial<BirdbrainSettings>) => Promise<Partial<BirdbrainSettings>>
   egress?: EgressSetting
-  launch?: (executablePath: string) => Promise<LaunchedBrowserStatus>
+  launch?: (executablePath: string, personaId?: string) => Promise<LaunchedBrowserStatus>
   cancelLaunch?: () => Promise<LaunchedBrowserStatus>
+  personas?: Persona[]
   vpnSeen?: boolean
   // Whether main has a VPN warning due for a Case not yet warned; by default it has none.
   warn?: boolean
@@ -97,7 +99,8 @@ function mount(options: MountOptions = {}) {
     egress = PROXY,
     vpnSeen = true,
     warn = false,
-    canMute = true
+    canMute = true,
+    personas = []
   } = options
   const activateCase = vi.fn(async (caseId: string) => ({
     activeCaseId: caseId,
@@ -137,6 +140,7 @@ function mount(options: MountOptions = {}) {
     cases: { list: vi.fn(options.listCases ?? (async () => cases)) },
     settings: { get: vi.fn(async () => saved), update: saveSettings },
     session: { activateCase },
+    persona: { list: vi.fn(async () => personas) },
     launchedBrowser: {
       list: vi.fn(async () => browsers),
       status: vi.fn(async () => status),
@@ -406,6 +410,79 @@ describe('StartDialog with no Case named', () => {
   })
 })
 
+// The Persona at launch (#1833): the picker lists the live Personas and defaults to none.
+describe('StartDialog: the Persona picker', () => {
+  const PIER: Persona = {
+    id: 'p-pier',
+    label: 'Pier Clerk',
+    notes: '',
+    createdAt: '2026-11-01T10:00:00.000Z',
+    lastImportAt: null,
+    lastImportCount: null
+  }
+  const DOCK: Persona = { ...PIER, id: 'p-dock', label: 'Dock Watch' }
+
+  async function personaSelect(body: HTMLElement): Promise<HTMLSelectElement> {
+    await within(body).findByRole('option', { name: 'Pier Clerk' })
+    return within(body).getByRole('combobox', { name: 'Persona' }) as HTMLSelectElement
+  }
+
+  it('lists the live Personas after none, and launches with none by default', async () => {
+    const { launch } = mount({ personas: [PIER, DOCK] })
+    open()
+    const body = await dialog()
+    const select = await personaSelect(body)
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent)
+    ).toEqual(['None', 'Pier Clerk', 'Dock Watch'])
+    expect(select.value).toBe('')
+    expect(body.textContent).toContain('ProfileNew profile, deleted on close')
+    fireEvent.click(launchButton('Launch'))
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(CHROME.executablePath))
+  })
+
+  it("launches on the picked Persona's profile, which it says is kept", async () => {
+    const { launch } = mount({ personas: [PIER, DOCK] })
+    open()
+    const body = await dialog()
+    fireEvent.change(await personaSelect(body), { target: { value: DOCK.id } })
+    expect(body.textContent).toContain("ProfileDock Watch's profile, kept on close")
+    expect(body.textContent).not.toContain('deleted on close')
+    fireEvent.click(launchButton('Launch'))
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(CHROME.executablePath, DOCK.id))
+  })
+
+  it('forgets the Persona picked when it closes', async () => {
+    mount({ personas: [PIER] })
+    open()
+    const body = await dialog()
+    fireEvent.change(await personaSelect(body), { target: { value: PIER.id } })
+    fireEvent.click(within(body).getByRole('button', { name: 'Cancel' }))
+    expect(useAppStore.getState().startDialogCaseId).toBeNull()
+    open()
+    expect((await personaSelect(await dialog())).value).toBe('')
+  })
+
+  it.each([
+    ['PERSONA_NOT_FOUND', 'Persona not found', 'That Persona was deleted.'],
+    [
+      'PERSONA_PROFILE_IN_USE',
+      "The Persona's browser profile is in use",
+      'A Brave left running holds it.'
+    ]
+  ])('gives the reason main refused the Persona (%s)', async (code, title, message) => {
+    mount({ personas: [PIER], launch: async () => Promise.reject({ message, code }) })
+    open()
+    const body = await dialog()
+    fireEvent.change(await personaSelect(body), { target: { value: PIER.id } })
+    fireEvent.click(launchButton('Launch'))
+    const card = await within(body).findByRole('status')
+    expect(card.textContent).toBe(`${title}${message}`)
+  })
+})
+
 describe('StartDialog (S2)', () => {
   it('opens only when asked, for a Case', async () => {
     mount()
@@ -460,6 +537,7 @@ describe('StartDialog (S2)', () => {
       'Launch a browser for Ferry Line' +
         'Sites can tell that software drives this browser.' +
         'BrowserGoogle ChromeBrave149.0.7827.55from its last launch' +
+        'PersonaNone' +
         'ProfileNew profile, deleted on close' +
         egressRow +
         'OperatorA. Marsh' +
@@ -504,7 +582,7 @@ describe('StartDialog (S2)', () => {
     const body = await dialog()
     const only = await within(body).findByTestId('launch-browser-only')
     expect(only.textContent).toBe('Google Chrome')
-    expect(within(body).queryByRole('combobox')).toBeNull()
+    expect(within(body).queryByRole('combobox', { name: 'Browser' })).toBeNull()
     expect(within(body).getByText('149.0.7827.55')).toBeDefined()
     expect(within(body).getByText('from its last launch')).toBeDefined()
     await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))

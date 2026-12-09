@@ -110,6 +110,17 @@ describe('refusalFor', () => {
     })
   })
 
+  it.each([
+    ['PERSONA_NOT_FOUND', 'Persona not found'],
+    ['PERSONA_PROFILE_IN_USE', "The Persona's browser profile is in use"]
+  ])('names the Persona refusal %s, with the reason main sent', (code, title) => {
+    const message = 'A Google Chrome left running from an earlier run holds the profile.'
+    expect(refusalFor(coded(message, code), 'Google Chrome', DIRECT)).toEqual({
+      title,
+      detail: message
+    })
+  })
+
   it('points an unreadable Egress at the Network tab', () => {
     const error = coded('The Egress setting could not be read', 'EGRESS_UNAVAILABLE')
     expect(refusalFor(error, 'Google Chrome', DIRECT)).toEqual({

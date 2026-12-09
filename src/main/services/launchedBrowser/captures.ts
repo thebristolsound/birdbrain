@@ -3,7 +3,8 @@ import type {
   KnownEgress,
   LaunchedBrowserTab,
   LaunchedCaptureProgress,
-  LaunchedTabRefusal
+  LaunchedTabRefusal,
+  Persona
 } from '@shared/types'
 import type {
   AdmissionOutcome,
@@ -52,6 +53,8 @@ export interface LaunchedCapturesDeps {
   sink: LaunchedCaptureSink
   // The Capture Session's Active Case at the moment of the trigger.
   activeCaseId: () => string | null
+  // The Persona the browser was launched under, which every Capture taken in it carries.
+  persona?: Pick<Persona, 'id' | 'label'>
   birdbrainVersion: string
   // How the panel writes the stored Capture's Exhibit Number.
   citationOf: (captureId: string, exhibitNumber: number | undefined) => string
@@ -301,6 +304,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
         httpStatus: artifacts.httpStatus,
         userAgent,
         browser: { product, version, family },
+        ...(deps.persona ? { persona: deps.persona } : {}),
         ...(egress ? { egress } : {}),
         inventory: artifacts.inventory,
         ...(artifacts.scrollToLoad ? { scrollToLoad: artifacts.scrollToLoad } : {}),

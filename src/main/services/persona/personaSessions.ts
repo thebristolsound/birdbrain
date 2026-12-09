@@ -6,6 +6,7 @@ import type { CookieRejection, PersonaImportResult, PersonaStorageState } from '
 import type { PersonaCookieSummary } from '@shared/ipc'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { readCookieFile, type ImportedCookie } from '@main/services/persona/cookieFiles'
+import { removePersonaProfiles } from '@main/services/launchedBrowser/profiles'
 import { logger } from '@main/services/logger'
 
 // One persistent Electron partition per Persona (ADR-0030, mechanism). The
@@ -143,13 +144,24 @@ export function describePersona(
   })
 }
 
+export interface ClearPersonaDeps extends PersonaSessionDeps {
+  sessionDataPath?: string
+  removeBrowserProfiles?: (sessionDataPath: string, personaId: string) => void
+}
+
 // Clearing the partition is the security action and always runs first
 // (ADR-0030): a delete that soft-deleted the row and then failed to clear
-// would hide a Persona whose cookies were still on disk.
-export function clearPersona(personaId: string, deps: PersonaSessionDeps = {}): Promise<boolean> {
+// would hide a Persona whose cookies were still on disk. The launched
+// browser's profiles go next, before the soft delete, so a failed removal
+// leaves the row live too. Nothing here refuses the delete: the delete
+// handler refuses one whose Persona's browser is launched before anything
+// changes, and holds every launch off the Persona until this settles.
+export function clearPersona(personaId: string, deps: ClearPersonaDeps = {}): Promise<boolean> {
+  const { removeBrowserProfiles = removePersonaProfiles } = deps
   return serialised(personaId, async () => {
     if (!personaRepo.getPersona(personaId)) return false
     await resolveSession(personaId, deps).clearStorageData()
+    removeBrowserProfiles(deps.sessionDataPath ?? app.getPath('sessionData'), personaId)
     return personaRepo.softDeletePersona(personaId)
   })
 }

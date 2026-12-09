@@ -7,7 +7,7 @@ import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { getCapture, listCaptures } from '@main/services/db/captureRepo'
-import { initManifest, readEntries } from '@main/services/manifest'
+import { initManifest, readEntries, verifyManifestChain } from '@main/services/manifest'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import {
@@ -141,6 +141,37 @@ describe('Capture Lifecycle: the launched route', () => {
       'received:launched',
       'stored:launched'
     ])
+  })
+
+  // Known answer for the Persona stamp on the launched route (#1833): the schema 7 verifier
+  // accepts the signed pair, and a Capture from a browser launched with no Persona carries none.
+  it('signs the Persona the browser was launched under, and the row mirrors it', async () => {
+    const lifecycle = buildLifecycle()
+    const persona = { id: 'persona-harbor', label: 'Harbor Desk' }
+    const stamped = await lifecycle.admit(launchedRequest(caseId, { persona }))
+    const plain = await lifecycle.admit(launchedRequest(caseId))
+    expect(stamped.ok && plain.ok).toBe(true)
+    if (!stamped.ok || !plain.ok) return
+    expect(getCapture(stamped.capture.id)).toMatchObject({
+      method: 'launched',
+      personaId: 'persona-harbor',
+      personaLabel: 'Harbor Desk'
+    })
+    const plainRow = getCapture(plain.capture.id)
+    expect([plainRow?.personaId, plainRow?.personaLabel]).toEqual([undefined, undefined])
+    const [stampedEntry, plainEntry] = entries().filter((e) => e.type === 'capture')
+    expect(stampedEntry).toMatchObject({
+      captureId: stamped.capture.id,
+      method: 'launched',
+      personaId: 'persona-harbor',
+      personaLabel: 'Harbor Desk',
+      schemaVersion: 7
+    })
+    expect(ManifestEntrySchema.safeParse(stampedEntry).success).toBe(true)
+    expect(plainEntry).toMatchObject({ captureId: plain.capture.id, schemaVersion: 7 })
+    expect(plainEntry).not.toHaveProperty('personaId')
+    expect(plainEntry).not.toHaveProperty('personaLabel')
+    expect(verifyManifestChain(caseDir()).valid).toBe(true)
   })
 
   it('stores the page archive the browser returned, and signs its hash', async () => {

@@ -122,6 +122,41 @@ describe('createBlockedRequestCounter', () => {
     })
   })
 
+  // Criterion 3 for a session that ends within a minute of its first refusal: index.ts calls
+  // this at quit, before the logger closes.
+  it('writes the pending line at quit, once, with the partition and its count', () => {
+    const counter = createBlockedRequestCounter()
+    counter.record(WAYBACK_PARTITION, {})
+
+    counter.writePendingLines()
+
+    expect(loggerInfo).toHaveBeenCalledExactlyOnceWith(...LINE, {
+      partition: WAYBACK_PARTITION,
+      count: 1
+    })
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS * 2)
+    expect(loggerInfo).toHaveBeenCalledOnce()
+  })
+
+  it('writes nothing at quit once every line is written, and keeps the interval after it', () => {
+    const counter = createBlockedRequestCounter()
+    counter.record(WAYBACK_PARTITION, {})
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
+    loggerInfo.mockReset()
+
+    counter.writePendingLines()
+    expect(loggerInfo).not.toHaveBeenCalled()
+
+    counter.record(MHTML_PARTITION, {})
+    vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS - 1)
+    expect(loggerInfo).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(loggerInfo).toHaveBeenCalledExactlyOnceWith(...LINE, {
+      partition: MHTML_PARTITION,
+      count: 1
+    })
+  })
+
   it('names every partition a webview may run on in a form the log accepts', () => {
     const counter = createBlockedRequestCounter()
     for (const partition of WEBVIEW_PARTITIONS) counter.record(partition, {})
@@ -363,6 +398,21 @@ describe('the request filter in index.ts', () => {
     expect(filter.match(/blockedRequests\.\w+/g)).toEqual(['blockedRequests.record'])
     expect(filter.indexOf('callback(')).toBeLessThan(filter.indexOf('blockedRequests.record'))
     expect(filter).toContain('if (refused) blockedRequests.record(partition, details)')
+  })
+
+  // The quit path, not the filter: the filter's own test above still finds only `record` in it.
+  it('writes the pending lines at quit, after the clean-exit mark and before the logger closes', () => {
+    const quit = block("app.on('before-quit', async () => {", '\n  })')
+    const at = (call: string): number => {
+      expect(quit.split(call)).toHaveLength(2)
+      return quit.indexOf(call)
+    }
+    expect(at('markCleanExit(sessionLogDir())')).toBeLessThan(
+      at('blockedRequests.writePendingLines()')
+    )
+    expect(at('blockedRequests.writePendingLines()')).toBeLessThan(at('disposeLogger()'))
+    // Before the handler's first await, which Electron does not wait for.
+    expect(at('blockedRequests.writePendingLines()')).toBeLessThan(quit.search(/^\s+await /m))
   })
 
   it('keeps a count for every webview guest', () => {

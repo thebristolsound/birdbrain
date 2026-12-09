@@ -10,7 +10,10 @@ import { IPC_CHANNELS } from '@shared/ipc'
 // address does; `record` reads the guest's id and nothing else. Kept out of index.ts so it is
 // reachable by tests, for the reason windowSize.ts gives.
 
-/** The shortest gap between two log lines for one partition, in milliseconds: one a minute. */
+/**
+ * The shortest gap between two log lines for one partition, in milliseconds: one a minute. The
+ * app's quit writes a pending line before its interval is up (`writePendingLines`).
+ */
 export const BLOCKED_LOG_INTERVAL_MS = 60_000
 /** The shortest gap between two count updates for one guest, in milliseconds: four a second. */
 export const BLOCKED_PUSH_INTERVAL_MS = 250
@@ -41,6 +44,8 @@ export interface BlockedRequestCounter {
   watchGuest(guest: CountedGuest): void
   /** Counts one request the allow-list of `partition` refused. */
   record(partition: string, request: RefusedRequest): void
+  /** Writes every pending line now, so a session that quits within a minute loses none. */
+  writePendingLines(): void
 }
 
 interface WatchedGuest {
@@ -49,14 +54,19 @@ interface WatchedGuest {
   push: ReturnType<typeof setTimeout> | null
 }
 
+interface PendingLine {
+  count: number
+  timer: ReturnType<typeof setTimeout>
+}
+
 export function createBlockedRequestCounter(): BlockedRequestCounter {
   // Refused since the partition's last line, for each partition with a line pending.
-  const unlogged = new Map<string, number>()
+  const pendingLines = new Map<string, PendingLine>()
   const guests = new Map<number, WatchedGuest>()
 
-  const writeLine = (partition: string): void => {
-    const count = unlogged.get(partition) ?? 0
-    unlogged.delete(partition)
+  const writeLine = (partition: string, { count, timer }: PendingLine): void => {
+    clearTimeout(timer)
+    pendingLines.delete(partition)
     logger.info('app', 'app.webview_requests_blocked', {
       partition: tag(partition, 'webviewPartition'),
       count
@@ -90,13 +100,23 @@ export function createBlockedRequestCounter(): BlockedRequestCounter {
       })
     },
     record(partition, { webContentsId }) {
-      const pending = unlogged.get(partition)
-      if (pending === undefined) setTimeout(() => writeLine(partition), BLOCKED_LOG_INTERVAL_MS)
-      unlogged.set(partition, (pending ?? 0) + 1)
+      const pending = pendingLines.get(partition)
+      if (pending) {
+        pending.count += 1
+      } else {
+        const line: PendingLine = {
+          count: 1,
+          timer: setTimeout(() => writeLine(partition, line), BLOCKED_LOG_INTERVAL_MS)
+        }
+        pendingLines.set(partition, line)
+      }
       const watched = webContentsId === undefined ? undefined : guests.get(webContentsId)
       if (!watched) return
       watched.count += 1
       watched.push ??= setTimeout(() => sendCount(watched), BLOCKED_PUSH_INTERVAL_MS)
+    },
+    writePendingLines() {
+      for (const [partition, line] of pendingLines) writeLine(partition, line)
     }
   }
 }

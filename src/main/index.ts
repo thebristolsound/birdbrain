@@ -1189,6 +1189,8 @@ if (!gotSingleInstanceLock) {
     // rather than asked to close.
     launchedBrowserService?.killForQuit()
     launchedBrowserService?.dispose()
+    // Refusals not yet in a line of their own (#898), written while the logger is still open.
+    blockedRequests.writePendingLines()
     disposeLogger()
 
     stopExtensionConnectionCheck()

@@ -62,6 +62,9 @@ const HELD: Capture = {
   exhibitCitation: '12'
 }
 
+// The Case coming to hold another fixture address, as a Capture of it lands.
+const heldAt = (id: string, url: string): Capture => ({ ...HELD, id, url, exhibitCitation: id })
+
 const list = (records: ToolReportRecord[]): ToolReportOutcome & { place: 'list' } => ({
   place: 'list',
   report: { ok: true, adapter: MAIGRET, records }
@@ -284,6 +287,28 @@ describe('ToolReportTab list (#2443, frame 1)', () => {
       (screen.getByRole('checkbox', { name: 'Select all not in this Case' }) as HTMLInputElement)
         .disabled
     ).toBe(true)
+  })
+
+  it('reads 0 selected, not all selected, when every address is held', () => {
+    fakeBridge()
+    renderTab({ outcome: list([RECORDS[1]]) })
+    expect(screen.getByTestId('tool-report-selected').textContent).toBe('0 selected')
+    expect(
+      (screen.getByRole('checkbox', { name: 'Select all not in this Case' }) as HTMLInputElement)
+        .checked
+    ).toBe(false)
+  })
+
+  it('stops counting a selected record once the Case holds its address', () => {
+    fakeBridge()
+    const { rerender } = renderTab({ outcome: list(RECORDS) })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select tidepool.example' }))
+    expect(screen.getByTestId('tool-report-selected').textContent).toBe('1 selected')
+
+    rerender({ captures: [HELD, heldAt('cap-13', RECORDS[3].address!)] })
+    expect(screen.getByTestId('tool-report-selected').textContent).toBe('0 selected')
+    const capture = screen.getByTestId('tool-report-capture') as HTMLButtonElement
+    expect([capture.textContent, capture.disabled]).toEqual(['Capture', true])
   })
 })
 

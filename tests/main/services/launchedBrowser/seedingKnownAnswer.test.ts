@@ -83,11 +83,12 @@ const NONE_VALUE = 'SEED-NONE-5e8f'
 const LAX_VALUE = 'SEED-LAX-0a6b'
 const MARKERS = [DOMAIN_VALUE, HOST_ONLY_VALUE, REFUSED_VALUE, NONE_VALUE, LAX_VALUE]
 const EXPIRY = 4102444800
-// A Netscape export: a cookie for example.com and its subdomains (line 2), one for example.com
-// alone (line 3), and a `__Host-` cookie with a domain, which the browser cannot make (line 4).
+// A Netscape export: a cookie for example.com and its subdomains, written with no leading period
+// so Birdbrain adds it (line 2), one for example.com alone (line 3), and a `__Host-` cookie with a
+// domain, which the browser cannot make (line 4).
 const COOKIE_FILE = [
   '# Netscape HTTP Cookie File',
-  `.example.com\tTRUE\t/\tFALSE\t${EXPIRY}\tsid\t${DOMAIN_VALUE}`,
+  `example.com\tTRUE\t/\tFALSE\t${EXPIRY}\tsid\t${DOMAIN_VALUE}`,
   `example.com\tFALSE\t/\tFALSE\t${EXPIRY}\tpref\t${HOST_ONLY_VALUE}`,
   `.example.com\tTRUE\t/\tTRUE\t${EXPIRY}\t__Host-refused\t${REFUSED_VALUE}`,
   ''

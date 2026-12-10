@@ -2017,11 +2017,15 @@ function inventoryBlock(
     one shown from a <code>blob:</code> address were left as they were and are not counted.`
   const items = [
     pageArchive,
-    `<strong>Screenshot:</strong> taken, ${screenshot.width} × ${screenshot.height} pixels, of a
+    ...(screenshot.present
+      ? [
+          `<strong>Screenshot:</strong> taken, ${screenshot.width} × ${screenshot.height} pixels, of a
     content area of ${screenshot.contentWidth} × ${screenshot.contentHeight} CSS pixels. Scaled
     down: ${yesNo(screenshot.scaled)}. Cut short of the content height: ${yesNo(
       screenshot.truncated
-    )}. Trailing background trimmed: ${yesNo(screenshot.trimmed)}.`,
+    )}. Trailing background trimmed: ${yesNo(screenshot.trimmed)}.`
+        ]
+      : []),
     `<strong>Transaction Record:</strong> ${
       transactionRecord.present
         ? `taken${digest(transactionRecordHash)}.`

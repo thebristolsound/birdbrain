@@ -75,20 +75,23 @@ export type CaptureFormat = 'html' | 'mhtml'
 // D5 and D12). 'launched' = taken by the Operator's click in that browser;
 // 'launched-passive' = taken there without a click, by the Capture Session's
 // passive rule (ADR-0037). The verifier learns both before anything writes
-// them; `companion` waits for stage 3, and `persona-window` stays withdrawn
-// (ADR-0034).
+// them, and `persona-window` stays withdrawn (ADR-0034).
 export const LAUNCHED_CAPTURE_METHODS = ['launched', 'launched-passive'] as const
 
 // How the capture was produced (#recapture). 'extension' = operator-witnessed
 // via the Chrome extension; 'background' = silent hidden-window recapture;
 // 'duplicate' = a byte copy of another capture in the same case (#827), which
 // observed nothing itself and must never be read as a second sighting of the
-// page; the launched values above.
+// page; the launched values above; 'companion' = taken through the Companion
+// in the Operator's own browser, schema 8
+// (docs/specs/2026-10-17-capture-engine-companion-design.md, D17). The
+// verifier learns it before anything writes it.
 export const CAPTURE_METHODS = [
   'extension',
   'background',
   'duplicate',
-  ...LAUNCHED_CAPTURE_METHODS
+  ...LAUNCHED_CAPTURE_METHODS,
+  'companion'
 ] as const
 export type CaptureMethod = (typeof CAPTURE_METHODS)[number]
 
@@ -264,6 +267,12 @@ export const TRANSACTION_RECORD_ABSENCE_REASONS = [
   'back-forward-cache'
 ] as const
 export const PDF_ABSENCE_REASONS = [...INVENTORY_ABSENCE_REASONS, 'not-taken-passive'] as const
+
+// Why the inventory records the screenshot as absent, schema 8 (the Companion
+// design, D8 and D17): `failed`, the engine tried and failed; `turned-off`, the
+// `captureScreenshots` setting was off. D8 leaves out `not-taken`, which says
+// the build does not take the file.
+export const SCREENSHOT_ABSENCE_REASONS = ['failed', 'turned-off'] as const
 export type InventoryAbsenceReason =
   (typeof TRANSACTION_RECORD_ABSENCE_REASONS)[number] | (typeof PDF_ABSENCE_REASONS)[number]
 

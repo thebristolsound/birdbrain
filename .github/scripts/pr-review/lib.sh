@@ -19,12 +19,17 @@ REVIEW_REQUESTED='review:requested'
 # without it, and the pre-gate reads the reviewed commit back from it.
 REVIEWED_COMMIT_PREFIX='Reviewed commit: '
 
+# The line a light verdict carries inside its Full report block. light-output.mjs writes it.
+REVIEW_DEPTH_LIGHT_LINE='Depth: light'
+
 # The newest verdict the pipeline (login $3) posted on PR $2 of repository $1, as
-# {at, sha}, or {} when it has posted none.
+# {at, sha, depth}, or {} when it has posted none. depth is light or full.
 last_verdict() {
-  list "repos/$1/issues/$2/comments?per_page=100" | jq -c --arg me "$3" --arg p "$REVIEWED_COMMIT_PREFIX" '
+  list "repos/$1/issues/$2/comments?per_page=100" | jq -c --arg me "$3" --arg p "$REVIEWED_COMMIT_PREFIX" \
+    --arg light "$REVIEW_DEPTH_LIGHT_LINE" '
     [.[] | select(.user.login == $me and (.body | startswith("**Review verdict: ")))
-      | {at: .created_at, sha: ((.body | capture($p + "(?<s>[0-9a-f]{40})") // {}).s // "")}]
+      | {at: .created_at, sha: ((.body | capture($p + "(?<s>[0-9a-f]{40})") // {}).s // ""),
+         depth: (if (.body | split("\n") | index($light)) then "light" else "full" end)}]
     | last // {}'
 }
 

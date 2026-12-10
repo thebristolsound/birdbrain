@@ -55,9 +55,11 @@ type Pr = {
   repo?: string
   openedHoursAgo?: number
   labels?: string[]
+  draft?: boolean
   // Comments posted on the PR; a verdict is a pipeline comment naming its reviewed commit.
-  verdict?: { sha: string; hoursAgo: number }
-  reviews?: { by: string; hoursAgo: number }[]
+  verdict?: { sha: string; hoursAgo: number; depth?: 'light' }
+  // Reviews by other accounts, of the head unless `commit` names another commit.
+  reviews?: { by: string; hoursAgo: number; commit?: string }[]
   files?: string[]
   // Label events, oldest first.
   events?: { label: string; by: string }[]
@@ -70,6 +72,7 @@ const prFixtures = ({
   repo = REPO,
   openedHoursAgo = 3,
   labels = [],
+  draft = false,
   verdict,
   reviews = [],
   files = ['src/main/index.ts'],
@@ -77,6 +80,7 @@ const prFixtures = ({
 }: Pr) => ({
   pull: {
     number: n,
+    draft,
     user: { login: author },
     head: { sha: head, repo: { full_name: repo } },
     created_at: hoursAgo(openedHoursAgo),
@@ -89,14 +93,17 @@ const prFixtures = ({
           {
             user: { login: PIPELINE },
             created_at: hoursAgo(verdict.hoursAgo),
-            body: `**Review verdict: approve for human review**\n\n<details>\n<summary>Full report</summary>\n\nReviewed commit: ${verdict.sha}\n\n</details>\n`
+            body: `**Review verdict: approve for human review**\n\n<details>\n<summary>Full report</summary>\n\nReviewed commit: ${verdict.sha}\n\n${verdict.depth === 'light' ? 'Depth: light\n\n' : ''}</details>\n`
           }
         ]
       : [],
-    [`repos/${REPO}/pulls/${n}/reviews?per_page=100`]: reviews.map(({ by, hoursAgo: h }) => ({
-      user: { login: by },
-      submitted_at: hoursAgo(h)
-    })),
+    [`repos/${REPO}/pulls/${n}/reviews?per_page=100`]: reviews.map(
+      ({ by, hoursAgo: h, commit = head }) => ({
+        user: { login: by },
+        commit_id: commit,
+        submitted_at: hoursAgo(h)
+      })
+    ),
     [`repos/${REPO}/pulls/${n}/files?per_page=100`]: files.map((filename) => ({ filename })),
     [`repos/${REPO}/issues/${n}/events?per_page=100`]: events.map(({ label, by }) => ({
       event: 'labeled',
@@ -105,7 +112,7 @@ const prFixtures = ({
     })),
     [`POST repos/${REPO}/issues/${n}/labels`]: [],
     ...Object.fromEntries(
-      ['passed', 'changes', 'stale', 'failed', 'skipped'].map((s) => [
+      ['passed', 'changes', 'stale', 'failed', 'skipped', 'requested'].map((s) => [
         `DELETE repos/${REPO}/issues/${n}/labels/review%3A${s}`,
         []
       ])
@@ -115,8 +122,11 @@ const prFixtures = ({
 
 const RUNS = `repos/${REPO}/actions/workflows/pr-review.yml/runs?per_page=100&page=1`
 
-// Earlier reviews: each started its Claude credential step `hoursAgo` for PR `target`.
-const paidHistory = (paid: { hoursAgo: number; target: number }[]) => ({
+type Paid = { hoursAgo: number; target: number; light?: boolean }
+
+// Earlier reviews: each started its paid step `hoursAgo` for PR `target`, the full review's
+// step unless `light`.
+const paidHistory = (paid: Paid[]) => ({
   [RUNS]: {
     total_count: paid.length,
     workflow_runs: paid.map(({ hoursAgo: h }, i) => ({
@@ -128,7 +138,7 @@ const paidHistory = (paid: { hoursAgo: number; target: number }[]) => ({
     }))
   },
   ...Object.fromEntries(
-    paid.flatMap(({ hoursAgo: h, target }, i) => [
+    paid.flatMap(({ hoursAgo: h, target, light }, i) => [
       [
         `repos/${REPO}/actions/runs/${9000 + i}/jobs?filter=all&per_page=100`,
         {
@@ -140,7 +150,7 @@ const paidHistory = (paid: { hoursAgo: number; target: number }[]) => ({
               check_run_url: `https://api.github.com/repos/${REPO}/check-runs/${7000 + i}`,
               steps: [
                 {
-                  name: 'Claude credential',
+                  name: light ? 'Light review credential' : 'Claude credential',
                   status: 'completed',
                   conclusion: 'success',
                   started_at: hoursAgo(h)
@@ -176,7 +186,7 @@ const run = (
     mode = 'review',
     env = {}
   }: {
-    paid?: { hoursAgo: number; target: number }[]
+    paid?: Paid[]
     mode?: 'review' | 'report'
     env?: Record<string, string>
   } = {}
@@ -230,7 +240,7 @@ describe.skipIf(!HAS_JQ)('pr-review pregate.sh', () => {
   it('reviews an unreviewed maintainer PR and records it as the review target', () => {
     const r = run([{ n: 11 }])
     expect(r.status).toBe(0)
-    expect(r.outputs).toMatchObject({ run: 'true', pr: '11', sha: sha('a') })
+    expect(r.outputs).toMatchObject({ run: 'true', pr: '11', sha: sha('a'), depth: 'full' })
     expect(r.stdout).toContain('::notice title=Review target::11')
     expect(r.writes).toEqual([])
   })
@@ -256,10 +266,20 @@ describe.skipIf(!HAS_JQ)('pr-review pregate.sh', () => {
     expect(r.summary).toContain('#11: opened at')
   })
 
-  it('leaves a PR another reviewer has reviewed', () => {
+  it('leaves a PR whose head another reviewer has reviewed', () => {
     const r = run([{ n: 11, reviews: [{ by: CODEX, hoursAgo: 2 }] }])
     expect(r.outputs.run).toBe('false')
-    expect(r.summary).toContain(`#11: reviewed by ${CODEX}`)
+    expect(r.summary).toContain(`#11: head reviewed by ${CODEX}`)
+  })
+
+  it('reviews a PR whose only other review is of an older commit', () => {
+    const r = run([{ n: 11, reviews: [{ by: CODEX, hoursAgo: 2, commit: sha('b') }] }])
+    expect(r.outputs).toMatchObject({ run: 'true', pr: '11' })
+  })
+
+  it('reviews a draft', () => {
+    const r = run([{ n: 11, draft: true }])
+    expect(r.outputs).toMatchObject({ run: 'true', pr: '11' })
   })
 
   it('does not count the maintainer reviewing his own PR', () => {
@@ -388,6 +408,119 @@ describe.skipIf(!HAS_JQ)('pr-review pregate.sh', () => {
     const missing = run(prs, { env: { TARGET_PR: '99' } })
     expect(missing.outputs.run).toBe('false')
     expect(missing.outputs.reason).toContain('PR #99 is not an open PR')
+  })
+
+  it('picks at light depth when the run asks for it', () => {
+    const r = run([{ n: 11 }], { env: { DEPTH: 'light' } })
+    expect(r.outputs).toMatchObject({ run: 'true', pr: '11', depth: 'light' })
+    const report = run([{ n: 11 }], { env: { DEPTH: 'light' }, mode: 'report' })
+    expect(report.outputs).toMatchObject({ run: 'false', pr: '11', depth: 'light' })
+  })
+
+  it('refuses a depth it does not know', () => {
+    const r = run([{ n: 11 }], { env: { DEPTH: 'deep' } })
+    expect(r.status).toBe(2)
+    expect(r.outputs.run).toBeUndefined()
+  })
+
+  const requested = {
+    labels: ['review:requested'],
+    events: [{ label: 'review:requested', by: MAINTAINER }]
+  }
+
+  it('gives a requested review full depth in a light run', () => {
+    const r = run([{ n: 11, ...requested }], { env: { DEPTH: 'light' } })
+    expect(r.outputs).toMatchObject({ run: 'true', pr: '11', depth: 'full' })
+  })
+
+  it('answers a request with a full verdict at head, and not with a light one', () => {
+    const full = run([
+      {
+        n: 11,
+        labels: ['review:passed', 'review:requested'],
+        events: requested.events,
+        verdict: { sha: sha('a'), hoursAgo: 1 }
+      }
+    ])
+    expect(full.outputs.run).toBe('false')
+    expect(full.writes).toEqual([`DELETE repos/${REPO}/issues/11/labels/review%3Arequested`])
+    const light = run([
+      {
+        n: 11,
+        labels: ['review:passed', 'review:requested'],
+        events: requested.events,
+        verdict: { sha: sha('a'), hoursAgo: 1, depth: 'light' }
+      }
+    ])
+    expect(light.outputs).toMatchObject({ run: 'true', pr: '11', depth: 'full' })
+    expect(light.writes).toEqual([])
+  })
+
+  it('leaves a PR whose light verdict is at head', () => {
+    const r = run(
+      [
+        {
+          n: 11,
+          labels: ['review:passed'],
+          verdict: { sha: sha('a'), hoursAgo: 1, depth: 'light' }
+        }
+      ],
+      { env: { DEPTH: 'light' } }
+    )
+    expect(r.outputs).toMatchObject({ run: 'false', reason: 'no PR is owed a review' })
+  })
+
+  it('does not retry a failed light review', () => {
+    const r = run(
+      [
+        {
+          n: 11,
+          labels: ['review:failed'],
+          events: [{ label: 'review:failed', by: PIPELINE }]
+        }
+      ],
+      { env: { DEPTH: 'light' } }
+    )
+    expect(r.outputs.run).toBe('false')
+    expect(r.summary).toContain('#11: a light review is not retried')
+  })
+
+  // Each run reads every earlier run's jobs through the stub, which is slow when the whole
+  // suite runs beside it.
+  const CAP_TIMEOUT = 60_000
+  const lightPaid = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ hoursAgo: 7 + i, target: 20 + i, light: true }))
+  const fullPaid = [1, 5, 9, 13].map((h, i) => ({ hoursAgo: h, target: 30 + i }))
+
+  it(
+    'stops at eight light reviews in a day',
+    () => {
+      const r = run([{ n: 11 }], { paid: lightPaid(8), env: { DEPTH: 'light' } })
+      expect(r.outputs.run).toBe('false')
+      expect(r.outputs.reason).toContain('the spend cap holds this review: 8 started')
+    },
+    CAP_TIMEOUT
+  )
+
+  it(
+    'counts light reviews apart from full ones',
+    () => {
+      const paid = [...lightPaid(7), ...fullPaid]
+      const light = run([{ n: 11 }], { paid, env: { DEPTH: 'light' } })
+      expect(light.outputs).toMatchObject({ run: 'true', pr: '11', depth: 'light' })
+      const full = run([{ n: 11 }], { paid })
+      expect(full.outputs.reason).toContain('the spend cap holds this review: 4 started')
+    },
+    CAP_TIMEOUT
+  )
+
+  it('holds a PR that had a light review in the last six hours', () => {
+    const r = run([{ n: 11, openedHoursAgo: 8 }, { n: 12 }], {
+      paid: [{ hoursAgo: 2, target: 11, light: true }],
+      env: { DEPTH: 'light' }
+    })
+    expect(r.outputs).toMatchObject({ run: 'true', pr: '12', depth: 'light' })
+    expect(r.summary).toContain('#11: held by the spend cap')
   })
 
   it('ends the step when a read fails', () => {

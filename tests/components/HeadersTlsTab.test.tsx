@@ -11,7 +11,11 @@ import {
 } from '@shared/types'
 import { BoundTlsSchema } from '@shared/schemas'
 import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
-import { NOT_RECORDED_TEXT, WITHHELD_TEXT } from '@renderer/components/captures/captureMethodModel'
+import {
+  NOT_RECORDED_TEXT,
+  UNREADABLE_TEXT,
+  WITHHELD_TEXT
+} from '@renderer/components/captures/captureMethodModel'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { BOUND_TLS_ABSENCE_WORDING } from '../helpers/captureMethodWording'
 
@@ -125,6 +129,24 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     renderTab(capture({ method: 'extension' }))
     const value = await within(screen.getByTestId('bound-tls')).findByTestId('fact-not-recorded')
     expect(value.textContent).toBe(NOT_RECORDED_TEXT)
+  })
+
+  it("states a Duplicate's connection as a recorded None", async () => {
+    getMethodFacts.mockResolvedValue({ status: 'recorded', facts: {} })
+    renderTab(capture({ method: 'duplicate', duplicateOfCaptureId: 'src' }))
+    const value = await within(screen.getByTestId('bound-tls')).findByTestId('fact-recorded')
+    expect(value.textContent).toBe('None · a Duplicate observes nothing')
+  })
+
+  it('states a read that failed or found no Capture', async () => {
+    getMethodFacts.mockRejectedValue(new Error('no'))
+    renderTab(capture())
+    const block = screen.getByTestId('bound-tls')
+    expect(await within(block).findByText(UNREADABLE_TEXT)).toBeTruthy()
+    cleanup()
+    getMethodFacts.mockResolvedValue(null)
+    renderTab(capture())
+    expect(await within(screen.getByTestId('bound-tls')).findByText(UNREADABLE_TEXT)).toBeTruthy()
   })
 
   it('withholds them when the chain did not verify', async () => {

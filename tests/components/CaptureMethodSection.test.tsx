@@ -195,6 +195,9 @@ describe('captureMethodModel wording', () => {
     expect(scrollToLoadText({ requested: true, ran: false, scrollLockLifted: false })).toBe(
       'Did not run'
     )
+    expect(scrollToLoadText({ requested: true, ran: false, scrollLockLifted: true })).toBe(
+      'Did not run · lifted a scroll lock'
+    )
   })
 
   it.each(BOUND_TLS_ABSENCES)(
@@ -240,6 +243,16 @@ describe('captureMethodView', () => {
       'no PDF',
       '12 responses not recorded in full'
     ])
+  })
+
+  it('names no gap for a screenshot that only had its trailing background trimmed', () => {
+    const inventory = withInventory((i) => {
+      i.screenshot.trimmed = true
+    })
+    expect(inventoryGaps(inventory)).toEqual([])
+    expect(captureMethodView(capture(), recorded({ inventory }))).toMatchObject({
+      summary: { tone: 'clear', text: NOTHING_MISSING_TEXT }
+    })
   })
 
   it('names an absent Transaction Record as a gap', () => {
@@ -459,7 +472,23 @@ describe('CaptureMethodSection', () => {
     )
     renderSection(capture())
     const summary = await screen.findByText('Screenshot cut short')
-    expect(summary.closest('[data-tone]')?.getAttribute('data-tone')).toBe('gaps')
+    const line = summary.closest('[data-tone]')
+    expect(line?.getAttribute('data-tone')).toBe('gaps')
+    expect(line?.querySelector('.border-warning-mark')).not.toBeNull()
+  })
+
+  it('draws no ring when nothing is missing', async () => {
+    renderSection(capture())
+    const line = (await screen.findByText(NOTHING_MISSING_TEXT)).closest('[data-tone]')
+    expect(line?.querySelector('.border-warning-mark')).toBeNull()
+  })
+
+  it('opens and closes the section from its chevron', async () => {
+    renderSection(capture())
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand how it was taken' }))
+    expect(screen.getByTestId('capture-method-body')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse how it was taken' }))
+    expect(screen.queryByTestId('capture-method-body')).toBeNull()
   })
 
   it('withholds every value when the chain did not verify, and links to the verification result', async () => {
@@ -468,6 +497,9 @@ describe('CaptureMethodSection', () => {
     expect(await screen.findByText(WITHHELD_TEXT)).toBeTruthy()
     expect(screen.queryByTestId('fact-recorded')).toBeNull()
     expect(screen.getByTestId('capture-method-toggle')).toHaveProperty('disabled', true)
+    expect(
+      screen.queryByRole('button', { name: /^(Expand|Collapse) how it was taken$/ })
+    ).toBeNull()
     fireEvent.click(screen.getByTestId('capture-method-show-custody'))
     expect(onShowCustody).toHaveBeenCalledTimes(1)
   })

@@ -4412,6 +4412,31 @@ describe('ipcHandlers — database admin', () => {
     await expect(invoke(IPC_CHANNELS.DB_STATS)).rejects.toThrow('Database not initialized')
   })
 
+  // #2403. A zero-length file is refused before the check opens anything. One cut to its first
+  // page reaches the replica the check opens, and is refused there.
+  it('does not migrate a database cut to its first page forward when the restore failed', async () => {
+    const conn = new Database(dbPath)
+    try {
+      await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+    } finally {
+      conn.close()
+    }
+    const listed = expectOk<Array<{ fileName: string }>>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+    truncateSync(join(userDataPath, 'db-snapshots', listed[0].fileName), 24576)
+    closeDatabase()
+    truncateSync(dbPath, 4096)
+
+    const res = await invoke<{ ok: boolean; error?: string; code?: string }>(
+      IPC_CHANNELS.DB_RESTORE_SNAPSHOT,
+      { fileName: listed[0].fileName }
+    )
+
+    expect(res.ok).toBe(false)
+    expect(res.code).toBe('DB_RESTORE_UNREADABLE')
+    expect(statSync(dbPath).size).toBe(4096)
+    await expect(invoke(IPC_CHANNELS.DB_STATS)).rejects.toThrow('Database not initialized')
+  })
+
   it('reports a re-open failure as such when the restored snapshot cannot be migrated', async () => {
     // A snapshot that restores cleanly and then cannot be brought forward: it
     // reports schema v26, so the v27 block runs against it, and it has no

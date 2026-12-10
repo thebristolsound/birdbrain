@@ -35,9 +35,11 @@ off for its cost, and authorized this one as ADR-0029 requires.
   full reviews of decision 5. Both limits are provisional maintainer-selected allocations in
   the sense of ADR-0029.
 - **Requests stay full.** A `review:requested` PR always gets the full review of decision 1,
-  and a light verdict at its head does not answer the request.
-- **No retry.** A failed light review waits until the maintainer removes `review:failed`.
-  Decision 4 keeps its one retry for the full review.
+  and a light verdict at its head does not answer the request: posting one leaves the label on.
+- **No retry.** A light run does not pick a PR labelled `review:failed`; the maintainer removes
+  the label to try again. Decision 4 keeps its one retry for the full review, and a full run
+  counts a failed light review as that PR's first failure. A re-run of a light job is refused,
+  because it would skip the pre-gate and its cap.
 - **The other-reviewer rule counts only the head.** Decision 2 left out a PR that anyone else
   had reviewed since the pipeline's last verdict. It now leaves out a PR only when that review
   is of the head commit, at both depths. Codex reviews most PRs within minutes of opening, so

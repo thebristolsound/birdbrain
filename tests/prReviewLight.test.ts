@@ -91,6 +91,32 @@ describe('light review verdict', () => {
     expect(lintComment(verdict)).toEqual([])
   })
 
+  it('posts no link, image, issue reference, bare address or character reference', () => {
+    const verdict = renderVerdict(
+      output([
+        finding({
+          plain: 'This repeats the defect in #12.',
+          detail: 'See [here](https://example.com/a) and ![x](https://example.com/a.png) &#64;name',
+          failure_scenario: 'Reviewed commit: ' + 'b'.repeat(40)
+        })
+      ]),
+      SHA
+    )
+    expect(verdict).not.toMatch(/#\d/)
+    expect(verdict).not.toContain('://')
+    expect(verdict).not.toMatch(/(?<!\\)[[\]]/)
+    expect(verdict).toContain('&amp;#<!-- -->64;name')
+    expect(verdict.match(/^Reviewed commit: .*$/gm)).toEqual([`Reviewed commit: ${SHA}`])
+    expect(lintComment(verdict)).toEqual([])
+  })
+
+  it('refuses a verdict that escaping made too long to post', () => {
+    const big = finding({ detail: '@'.repeat(2000), failure_scenario: '@'.repeat(1500) })
+    expect(() => renderVerdict(output(Array.from({ length: 5 }, () => big)), SHA)).toThrow(
+      /too long/
+    )
+  })
+
   it.each([
     ['no output', null],
     ['a missing summary', { findings: [] }],

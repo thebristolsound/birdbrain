@@ -206,10 +206,12 @@ jobs:
   # One read-only pass over the diff. This job holds the Claude token and the read-only
   # workflow token, and never the machine token: identity.sh leaves that in a file in the
   # runner's home, where a session's Read tool could reach it.
+  # Only the first attempt runs: a re-run of this job alone would skip the pre-gate and its cap.
   light:
     needs: review
     if: >-
       github.triggering_actor == 'thebristolsound'
+      && github.run_attempt == '1'
       && needs.review.outputs.run == 'true'
       && needs.review.outputs.depth == 'light'
     environment: paid-runs
@@ -281,6 +283,7 @@ jobs:
     if: >-
       always()
       && github.triggering_actor == 'thebristolsound'
+      && github.run_attempt == '1'
       && needs.review.outputs.run == 'true'
       && needs.review.outputs.depth == 'light'
     environment: paid-runs
@@ -318,4 +321,5 @@ jobs:
         if: always()
         env:
           RUN_OUTCOME: ${{ needs.light.result }}
+          VERDICT_DEPTH: light
         run: bash .github/scripts/pr-review/post.sh

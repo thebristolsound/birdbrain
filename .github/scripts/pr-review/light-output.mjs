@@ -11,6 +11,8 @@ const MAX_FINDINGS = 5
 const SEVERITIES = ['BLOCKING', 'NON-BLOCKING']
 const LIMITS = { file: 300, plain: 300, detail: 2000, failure_scenario: 1500 }
 const SUMMARY_LIMIT = 600
+// GitHub refuses a comment over 65536 characters, and escaping lengthens model text.
+const MAX_COMMENT = 60000
 // lib.sh's last_verdict reads this line back to tell a light verdict from a full one.
 export const DEPTH_LINE = 'Depth: light'
 const NOTE =
@@ -46,15 +48,20 @@ export function invalidReason(output) {
 }
 
 // One line of model text made safe to post under the machine account: no line break, no HTML
-// that could close the report block, and no mention, which would ping an account or start a
-// review bot. The empty comment splits the mention and renders as nothing.
+// or character reference, no link or image, no reference to another issue, and no mention,
+// which would ping an account or start a review bot. The empty comment splits a mention,
+// an issue reference or a bare address and renders as nothing.
 const inline = (value) =>
   value
     .replace(/\s+/g, ' ')
     .trim()
+    .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+    .replace(/[[\]]/g, '\\$&')
     .replace(/@/g, '@<!-- -->')
+    .replace(/#(?=\d)/g, '#<!-- -->')
+    .replace(/:\/\//g, ':<!-- -->//')
 
 const cell = (value) => inline(value).replace(/\|/g, '\\|')
 
@@ -103,7 +110,9 @@ export function renderVerdict(output, sha) {
     })
   }
   lines.push('</details>')
-  return `${lines.join('\n')}\n`
+  const verdict = `${lines.join('\n')}\n`
+  if (verdict.length > MAX_COMMENT) throw new Error('the rendered verdict is too long to post')
+  return verdict
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {

@@ -28,7 +28,7 @@ last_verdict() {
   list "repos/$1/issues/$2/comments?per_page=100" | jq -c --arg me "$3" --arg p "$REVIEWED_COMMIT_PREFIX" \
     --arg light "$REVIEW_DEPTH_LIGHT_LINE" '
     [.[] | select(.user.login == $me and (.body | startswith("**Review verdict: ")))
-      | {at: .created_at, sha: ((.body | capture($p + "(?<s>[0-9a-f]{40})") // {}).s // ""),
+      | {at: .created_at, sha: ((.body | capture("(?:^|\\n)" + $p + "(?<s>[0-9a-f]{40})\\r?(?:\\n|$)") // {}).s // ""),
          depth: (if (.body | split("\n") | index($light)) then "light" else "full" end)}]
     | last // {}'
 }

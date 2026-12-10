@@ -545,12 +545,14 @@ const post = ({
   verdict,
   outcome = 'success',
   labels = [],
-  head = sha('a')
+  head = sha('a'),
+  depth
 }: {
   verdict?: string
   outcome?: string
   labels?: string[]
   head?: string
+  depth?: string
 }) => {
   const { routes } = prFixtures({ n: 11 })
   writeFileSync(
@@ -559,7 +561,8 @@ const post = ({
       ...routes,
       [`repos/${REPO}/issues/11/labels?per_page=100`]: labels.map((name) => ({ name })),
       [`repos/${REPO}/pulls/11`]: { head: { sha: head } },
-      [`POST repos/${REPO}/issues/11/comments`]: {}
+      [`POST repos/${REPO}/issues/11/comments`]: {},
+      [`DELETE repos/${REPO}/issues/11/labels/review%3Arequested`]: {}
     })
   )
   rmSync(join(dir, '.dispatch'), { recursive: true, force: true })
@@ -579,7 +582,8 @@ const post = ({
       GITHUB_STEP_SUMMARY: join(dir, 'summary'),
       PR: '11',
       SHA: sha('a'),
-      RUN_OUTCOME: outcome
+      RUN_OUTCOME: outcome,
+      ...(depth ? { VERDICT_DEPTH: depth } : {})
     }
   })
   const writes = join(dir, 'writes')
@@ -607,6 +611,17 @@ describe.skipIf(!HAS_JQ)('pr-review post.sh', () => {
       `DELETE repos/${REPO}/issues/11/labels/review%3Astale`,
       label('review:passed')
     ])
+  })
+
+  it('removes the request after a full review and keeps it after a light one', () => {
+    const verdict = verdictFile('**Review verdict: approve for human review**')
+    const request = `DELETE repos/${REPO}/issues/11/labels/review%3Arequested`
+    const full = post({ verdict, labels: ['review:requested'] })
+    expect(full.writes).toEqual([COMMENT, label('review:passed'), request])
+    const light = post({ verdict, labels: ['review:requested'], depth: 'light' })
+    expect(light.writes).toEqual([COMMENT, label('review:passed')])
+    const failed = post({ labels: ['review:requested'], depth: 'light' })
+    expect(failed.writes).toEqual([label('review:failed')])
   })
 
   it('labels the PR stale when its head moved during the review', () => {

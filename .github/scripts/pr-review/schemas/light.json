@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "findings"],
+  "properties": {
+    "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "findings": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "file", "line", "plain", "detail", "failure_scenario"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["BLOCKING", "NON-BLOCKING"] },
+          "file": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "line": { "type": "integer" },
+          "plain": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "detail": { "type": "string", "minLength": 1, "maxLength": 2000 },
+          "failure_scenario": { "type": "string", "minLength": 1, "maxLength": 1500 }
+        }
+      }
+    }
+  }
+}

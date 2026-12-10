@@ -18,6 +18,38 @@ detail; [the plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582
 replaces the hourly schedule with the review fleet, which reads every PR on each push. The
 `review:requested` label path of decision 6 stays; nothing else here runs on its own.
 
+**Amended 2026-12-10:** the review gains a light depth. In a T3 Code session on 2026-12-10 the
+maintainer asked for a lighter review in CI than the fleet of ADR-0057, which he had switched
+off for its cost, and authorized this one as ADR-0029 requires.
+
+- **The pass.** One read-only Claude session reads the PR's diff, its title, description and
+  commit messages, and the Code Review Rules of `CLAUDE.md` from `main`. It runs
+  `claude-opus-5-5` at `low` effort with the `Read`, `Grep` and `Glob` tools, and stops at 40
+  turns, 15 minutes or a diff over 256 KiB. It runs no tests. Its job holds the Claude token
+  and no machine token.
+- **The verdict.** Advisory, as in decision 1. A script renders the pass's structured output
+  into the same comment shape, with a `Depth: light` line inside the report, and a second job
+  posts it and sets the labels of decision 3. A missing input, an oversized diff, a pass that
+  hits its turn limit and output that fails validation each label the PR `review:failed`.
+- **The cap.** 8 light reviews in 24 hours and 1 per PR in 6 hours, counted apart from the 4
+  full reviews of decision 5. Both limits are provisional maintainer-selected allocations in
+  the sense of ADR-0029.
+- **Requests stay full.** A `review:requested` PR always gets the full review of decision 1,
+  and a light verdict at its head does not answer the request: posting one leaves the label on.
+- **No retry.** A light run does not pick a PR labelled `review:failed`; the maintainer removes
+  the label to try again. Decision 4 keeps its one retry for the full review, and a full run
+  counts a failed light review as that PR's first failure. A re-run of a light job is refused,
+  because it would skip the pre-gate and its cap.
+- **The other-reviewer rule counts only the head.** Decision 2 left out a PR that anyone else
+  had reviewed since the pipeline's last verdict. It now leaves out a PR only when that review
+  is of the head commit, at both depths. Codex reviews most PRs within minutes of opening, so
+  the old rule held a PR back for every later push.
+- **Drafts are read**, as they always were: the pre-gate has no draft rule, and the
+  maintainer's PRs stay drafts until the merge script marks them ready.
+- **No schedule yet.** Only a manual run with `depth: light` starts a light review. The hourly
+  schedule returns after supervised runs record what one pass uses, with its own dated
+  amendment here.
+
 ## Context
 
 The `pr-sweep` skill reviews, fixes and merges the open PRs, and it does so on the strength of

@@ -156,6 +156,8 @@ describe('spend guard on jobs that read a stored secret', () => {
       'jev-lens.yml hunks',
       'jev-lens.yml triage',
       'merge-on-label.yml request',
+      'pr-review.yml light',
+      'pr-review.yml light-post',
       'pr-review.yml review',
       'release.yml publish'
     ])

@@ -106,17 +106,20 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
   // the mutation toast.
   async function runImport(personaId: string) {
     setImportError(null)
+    let result: Awaited<ReturnType<typeof importCookies.mutateAsync>>
     try {
-      const result = await importCookies.mutateAsync(personaId)
-      if (result && 'refused' in result) {
-        setImportError({ personaId, message: result.refused, browserOpen: true })
-      } else if (result) {
-        setLastImport({ personaId, result })
-      }
+      result = await importCookies.mutateAsync(personaId)
     } catch (err) {
       if (isUnsupportedFileError(err)) {
         setImportError({ personaId, message: err.message, browserOpen: false })
       }
+      return
+    }
+    if (!result) return
+    if ('refused' in result) {
+      setImportError({ personaId, message: result.refused, browserOpen: true })
+    } else {
+      setLastImport({ personaId, result })
     }
   }
 

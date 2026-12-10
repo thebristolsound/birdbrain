@@ -302,11 +302,12 @@ function PersonaRow({
   const { update } = usePersonasMutations()
   const [label, setLabel] = useState(persona.label)
   const cookies = useQuery(personaCookiesQueryOptions(persona.id))
+  const recorded = recordedImport(persona, nowMs)
   // A failed read shows as unreadable even while an earlier answer is cached.
   const status =
     cookies.isError || !cookies.data
       ? null
-      : describeCookies(cookies.data, persona.lastImportAt, nowMs)
+      : describeCookies(cookies.data, recorded !== null, nowMs)
   const statusId = useId()
 
   async function commitRename() {
@@ -430,8 +431,18 @@ function PersonaRow({
           <span aria-hidden className={cn('mt-[5px]', DOT)} />
           {importingLine(profileLabels)}
         </p>
+      ) : lastImport ? (
+        <ImportSummaryLine result={lastImport} />
       ) : (
-        lastImport && <ImportSummaryLine result={lastImport} />
+        recorded && (
+          <p
+            data-testid="persona-last-import"
+            className="mt-1 flex items-start gap-2 text-[11px] text-text-muted"
+          >
+            <span aria-hidden className={cn('mt-[5px]', DOT)} />
+            {recorded}
+          </p>
+        )
       )}
       {importError && (
         <p
@@ -700,30 +711,28 @@ interface CookieStatus {
   hint: 'empty' | 'expiring' | null
 }
 
-// The row's one line: what the session holds now, when the earliest cookie
-// expires, and when the last import ran.
+// The row's first line: what the session holds now and when the earliest
+// cookie expires. The last import has a line of its own (#1833, frames A and B).
 function describeCookies(
   { count, earliestExpiry }: PersonaCookieSummary,
-  lastImportAt: string | null,
+  imported: boolean,
   nowMs: number
 ): CookieStatus {
-  const importedMs = lastImportAt === null ? NaN : new Date(lastImportAt).getTime()
-  const imported = Number.isNaN(importedMs) ? '' : ` · imported ${importedWhen(importedMs, nowMs)}`
   if (count === 0) {
     // A Persona with an import on record can hold none, so empty is not "never imported".
     return imported
-      ? { text: `No cookies now${imported}. Import cookies again.`, hint: 'empty' }
+      ? { text: 'No cookies now. Import cookies again.', hint: 'empty' }
       : { text: 'No cookies yet. Import cookies to sign this Persona in.', hint: 'empty' }
   }
   const held = `${count} cookie${count === 1 ? '' : 's'}`
   if (earliestExpiry === null) {
     const none = count === 1 ? 'with no expiry date' : 'none with an expiry date'
-    return { text: `${held}, ${none}${imported}`, hint: null }
+    return { text: `${held}, ${none}`, hint: null }
   }
   const date = DATE_FMT.format(earliestExpiry * 1000)
   const secondsLeft = earliestExpiry - nowMs / 1000
   if (secondsLeft > HINT_WINDOW_SECONDS) {
-    return { text: `${held} · earliest expiry ${date}${imported}`, hint: null }
+    return { text: `${held} · earliest expiry ${date}`, hint: null }
   }
   if (secondsLeft <= 0) {
     return {
@@ -739,10 +748,16 @@ function describeCookies(
   }
 }
 
-function importedWhen(importedMs: number, nowMs: number): string {
-  return nowMs - importedMs < RELATIVE_WINDOW_MS
-    ? formatRelativeTime(new Date(importedMs).toISOString(), nowMs)
-    : DATE_FMT.format(importedMs)
+// The last import as the row records it, all that a restart leaves (#1833, frame B): its count
+// and time, with no per-store counts.
+function recordedImport({ lastImportAt, lastImportCount }: Persona, nowMs: number): string | null {
+  const importedMs = lastImportAt === null ? NaN : new Date(lastImportAt).getTime()
+  if (Number.isNaN(importedMs) || lastImportCount === null) return null
+  const when =
+    nowMs - importedMs < RELATIVE_WINDOW_MS
+      ? formatRelativeTime(new Date(importedMs).toISOString(), nowMs)
+      : `on ${DATE_FMT.format(importedMs)}`
+  return `Imported ${lastImportCount} cookie${lastImportCount === 1 ? '' : 's'} ${when}.`
 }
 
 const REJECTION_LABELS: Readonly<Record<CookieRejectionReason, string>> = {

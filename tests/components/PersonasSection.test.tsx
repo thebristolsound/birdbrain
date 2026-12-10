@@ -457,8 +457,11 @@ describe('PersonasSection cookie count and expiry', () => {
     bridge([imported(3 * 24 * HOUR_MS)])
     renderSection()
     const line = await cookieLine()
-    expect(line.textContent).toBe('No cookies now · imported 3 days ago. Import cookies again.')
+    expect(line.textContent).toBe('No cookies now. Import cookies again.')
     expect(line.getAttribute('data-state')).toBe('hint')
+    expect(screen.getByTestId('persona-last-import').textContent).toBe(
+      'Imported 3 cookies 3 days ago.'
+    )
     const importButton = screen.getByTestId('persona-import')
     expect(importButton.getAttribute('aria-describedby')).toBe(line.id)
     expect(importButton.className).not.toContain('ring-accent')
@@ -483,7 +486,7 @@ describe('PersonasSection cookie count and expiry', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('persona-cookies').textContent).toBe(
-        '3 cookies · earliest expiry 1 Jan 2100 · imported just now'
+        '3 cookies · earliest expiry 1 Jan 2100'
       )
     )
     expect(screen.getByTestId('persona-cookies').getAttribute('data-state')).toBe('held')
@@ -491,6 +494,8 @@ describe('PersonasSection cookie count and expiry', () => {
       'Imported just now into the in-app session. No browser profile was filled, because no ' +
         'supported browser is set up. A later import fills it.'
     )
+    // The line from this import stands in for the recorded one.
+    expect(screen.queryByTestId('persona-last-import')).toBeNull()
   })
 
   it('shows no hint while the earliest expiry is more than seven days away', async () => {
@@ -498,7 +503,7 @@ describe('PersonasSection cookie count and expiry', () => {
     holds({ count: 14, earliestExpiry: NOW_S + 7 * DAY_S + 1 })
     renderSection()
     const line = await cookieLine()
-    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026 · imported 3 days ago')
+    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026')
     expect(line.getAttribute('data-state')).toBe('held')
     const importButton = screen.getByTestId('persona-import')
     expect(importButton.hasAttribute('aria-describedby')).toBe(false)
@@ -517,6 +522,9 @@ describe('PersonasSection cookie count and expiry', () => {
     const importButton = screen.getByTestId('persona-import')
     expect(importButton.getAttribute('aria-describedby')).toBe(line.id)
     expect(importButton.className).toContain('ring-accent')
+    expect(screen.getByTestId('persona-last-import').textContent).toBe(
+      'Imported 3 cookies 3 days ago.'
+    )
   })
 
   const expiring: Array<[string, number, string]> = [
@@ -552,18 +560,22 @@ describe('PersonasSection cookie count and expiry', () => {
     holds({ count: 6, earliestExpiry: null })
     renderSection()
     const line = await cookieLine()
-    expect(line.textContent).toBe('6 cookies, none with an expiry date · imported 1 hour ago')
+    expect(line.textContent).toBe('6 cookies, none with an expiry date')
     expect(line.getAttribute('data-state')).toBe('held')
+    expect(screen.getByTestId('persona-last-import').textContent).toBe(
+      'Imported 3 cookies 1 hour ago.'
+    )
   })
 
   it('words one cookie in the singular and an old import by its date', async () => {
     bridge([{ ...persona, lastImportAt: '2026-03-12T09:30:00.000Z', lastImportCount: 1 }])
     holds({ count: 1, earliestExpiry: null })
     renderSection()
-    expect((await cookieLine()).textContent).toBe(
-      '1 cookie, with no expiry date · imported 12 Mar 2026'
+    expect((await cookieLine()).textContent).toBe('1 cookie, with no expiry date')
+    // #1833, frame B: the row keeps no store counts, so a new render shows the recorded line.
+    expect(screen.getByTestId('persona-last-import').textContent).toBe(
+      'Imported 1 cookie on 12 Mar 2026.'
     )
-    // #1833: the row keeps no store counts, so a new render shows only this import line.
     expect(screen.queryByTestId('persona-import-summary')).toBeNull()
   })
 
@@ -635,12 +647,14 @@ describe('PersonasSection clock while Settings stays open', () => {
       </QueryClientProvider>
     )
     const line = await cookieLine()
-    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026 · imported just now')
+    const recorded = screen.getByTestId('persona-last-import')
+    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026')
+    expect(recorded.textContent).toBe('Imported 14 cookies just now.')
 
     act(() => {
       vi.advanceTimersByTime(60_000)
     })
-    expect(line.textContent).toBe('14 cookies · earliest expiry 8 Dec 2026 · imported 1 minute ago')
+    expect(recorded.textContent).toBe('Imported 14 cookies 1 minute ago.')
     expect(line.getAttribute('data-state')).toBe('held')
 
     act(() => {

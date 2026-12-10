@@ -51,19 +51,22 @@ export function invalidReason(output) {
 // or character reference, no link or image, no reference to another issue, and no mention,
 // which would ping an account or start a review bot. The empty comment splits a mention,
 // an issue reference or a bare address and renders as nothing.
-const inline = (value) =>
+// A backslash is escaped in the same pass as the characters it escapes, so model text cannot
+// bring its own backslash to undo one.
+const clean = (value, escaped) =>
   value
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/[[\]]/g, '\\$&')
+    .replace(escaped, '\\$&')
     .replace(/@/g, '@<!-- -->')
     .replace(/#(?=\d)/g, '#<!-- -->')
     .replace(/:\/\//g, ':<!-- -->//')
 
-const cell = (value) => inline(value).replace(/\|/g, '\\|')
+const inline = (value) => clean(value, /[\\[\]]/g)
+const cell = (value) => clean(value, /[\\[\]|]/g)
 
 /** The verdict comment for a valid output reviewed at `sha`. Throws on an invalid one. */
 export function renderVerdict(output, sha) {

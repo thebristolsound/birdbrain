@@ -110,6 +110,16 @@ describe('light review verdict', () => {
     expect(lintComment(verdict)).toEqual([])
   })
 
+  it('escapes a backslash, so model text cannot undo an escape', () => {
+    const verdict = renderVerdict(
+      output([finding({ plain: 'A stray \\[link\\] appears.', detail: 'a \\| b' })]),
+      SHA
+    )
+    expect(verdict).toContain('A stray \\\\\\[link\\\\\\] appears.')
+    expect(verdict).toContain('| a \\\\\\| b |')
+    expect(lintComment(verdict)).toEqual([])
+  })
+
   it('refuses a verdict that escaping made too long to post', () => {
     const big = finding({ detail: '@'.repeat(2000), failure_scenario: '@'.repeat(1500) })
     expect(() => renderVerdict(output(Array.from({ length: 5 }, () => big)), SHA)).toThrow(

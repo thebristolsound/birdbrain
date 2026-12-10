@@ -1,8 +1,61 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
+
+// A file system that cannot link, and a folder that cannot be removed, which real files do not
+// produce on demand. Both calls pass through unless a test names the path to refuse.
+const fsHooks = vi.hoisted(() => ({
+  refuse: null as null | ((op: 'linkSync' | 'rmSync', path: string) => string | null)
+}))
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  const refuse = (op: 'linkSync' | 'rmSync', path: unknown): void => {
+    const code = fsHooks.refuse?.(op, String(path))
+    if (code) throw Object.assign(new Error(`injected ${op} failure`), { code })
+  }
+  return {
+    ...actual,
+    linkSync: (...args: Parameters<typeof actual.linkSync>) => {
+      refuse('linkSync', args[1])
+      return actual.linkSync(...args)
+    },
+    rmSync: (...args: Parameters<typeof actual.rmSync>) => {
+      refuse('rmSync', args[0])
+      return actual.rmSync(...args)
+    }
+  }
+})
+
+// Another program opening the database while the check runs: the hook runs once, just before
+// the next connection opens.
+const sqliteHooks = vi.hoisted(() => ({ beforeOpen: null as null | (() => void) }))
+
+vi.mock('better-sqlite3', async (importOriginal) => {
+  const { default: Actual } = await importOriginal<{ default: typeof Database }>()
+  function HookedDatabase(...args: ConstructorParameters<typeof Actual>): Database.Database {
+    const hook = sqliteHooks.beforeOpen
+    sqliteHooks.beforeOpen = null
+    hook?.()
+    return new Actual(...args)
+  }
+  return { default: HookedDatabase }
+})
+
 import { isIntactDatabase } from '@main/services/db/dbSnapshots'
 
 // `isIntactDatabase` is the last thing between a failed restore and a
@@ -33,6 +86,55 @@ function writeMultiPageDb(path: string): void {
   }
 }
 
+// A database in write-ahead-log mode as a process that stopped without closing leaves it: the
+// file, a log holding its only table, and an index read before that table was written. The
+// file alone holds no schema, so only a check that reads the log accepts it.
+function writeDbInItsLog(path: string): void {
+  const db = new Database(path)
+  let main: Buffer
+  let log: Buffer
+  let index: Buffer
+  try {
+    db.pragma('journal_mode = WAL')
+    db.pragma('wal_autocheckpoint = 0')
+    db.prepare('SELECT count(*) FROM sqlite_master').get()
+    index = readFileSync(`${path}-shm`)
+    db.exec('CREATE TABLE marker (name TEXT)')
+    main = readFileSync(path)
+    log = readFileSync(`${path}-wal`)
+  } finally {
+    db.close()
+  }
+  writeFileSync(path, main)
+  writeFileSync(`${path}-wal`, log)
+  writeFileSync(`${path}-shm`, index)
+}
+
+// A write-ahead-log database closed cleanly, so no sidecar is beside it.
+function writeClosedWalDb(path: string): void {
+  const db = new Database(path)
+  try {
+    db.pragma('journal_mode = WAL')
+    db.exec('CREATE TABLE marker (name TEXT)')
+  } finally {
+    db.close()
+  }
+}
+
+// The SHA-256 of the file and of each sidecar, null for one that is not there.
+function bytesAt(path: string): Record<string, string | null> {
+  return Object.fromEntries(
+    ['', '-wal', '-shm'].map((suffix) => [
+      `file${suffix}`,
+      existsSync(`${path}${suffix}`)
+        ? createHash('sha256')
+            .update(readFileSync(`${path}${suffix}`))
+            .digest('hex')
+        : null
+    ])
+  )
+}
+
 describe('isIntactDatabase', () => {
   let dir: string
   let dbPath: string
@@ -43,7 +145,124 @@ describe('isIntactDatabase', () => {
   })
 
   afterEach(() => {
+    sqliteHooks.beforeOpen = null
+    fsHooks.refuse = null
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  // #2403. The startup recovery keeps a copy of an unreadable database after this check has
+  // run, and promises it holds the files as they were.
+  it('leaves the file, its log and its index byte for byte as it found them', () => {
+    writeDbInItsLog(dbPath)
+    const found = bytesAt(dbPath)
+    expect(Object.values(found)).not.toContain(null)
+
+    expect(isIntactDatabase(dbPath)).toBe(true)
+
+    expect(bytesAt(dbPath)).toEqual(found)
+  })
+
+  it('leaves the folder as it found it, with or without sidecars', () => {
+    writeClosedWalDb(dbPath)
+    expect(isIntactDatabase(dbPath)).toBe(true)
+    expect(readdirSync(dir)).toEqual(['birdbrain.db'])
+
+    rmSync(dbPath)
+    writeDbInItsLog(dbPath)
+    expect(isIntactDatabase(dbPath)).toBe(true)
+    expect(readdirSync(dir).sort()).toEqual([
+      'birdbrain.db',
+      'birdbrain.db-shm',
+      'birdbrain.db-wal'
+    ])
+  })
+
+  it('leaves the log and index another program opens while it runs', () => {
+    writeClosedWalDb(dbPath)
+    const others: Database.Database[] = []
+    sqliteHooks.beforeOpen = () => {
+      // Read-only, as the MCP server opens it (ADR-0038). Its first read creates both sidecars.
+      const other = new Database(dbPath, { readonly: true, fileMustExist: true })
+      others.push(other)
+      other.prepare('SELECT count(*) FROM sqlite_master').get()
+    }
+
+    try {
+      expect(isIntactDatabase(dbPath)).toBe(true)
+
+      expect(others).toHaveLength(1)
+      expect(existsSync(`${dbPath}-wal`)).toBe(true)
+      expect(existsSync(`${dbPath}-shm`)).toBe(true)
+    } finally {
+      for (const other of others) other.close()
+    }
+  })
+
+  it('refuses a database with a hot rollback journal beside it, and leaves the journal', () => {
+    // A read-only connection cannot roll the journal back, so SQLite refuses the file.
+    writeMultiPageDb(dbPath)
+    writeFileSync(`${dbPath}-journal`, 'hot')
+
+    expect(isIntactDatabase(dbPath)).toBe(false)
+
+    expect(readFileSync(`${dbPath}-journal`, 'utf8')).toBe('hot')
+  })
+
+  it('reads a copy of the file where the file system cannot link it', () => {
+    writeDbInItsLog(dbPath)
+    const found = bytesAt(dbPath)
+    const refused: string[] = []
+    fsHooks.refuse = (op, path) => {
+      if (op !== 'linkSync') return null
+      refused.push(path)
+      return 'EPERM'
+    }
+
+    expect(isIntactDatabase(dbPath)).toBe(true)
+
+    expect(refused).toHaveLength(1)
+    expect(bytesAt(dbPath)).toEqual(found)
+    expect(readdirSync(dir).sort()).toEqual([
+      'birdbrain.db',
+      'birdbrain.db-shm',
+      'birdbrain.db-wal'
+    ])
+  })
+
+  it('reads the file a symbolic link points at, and leaves its sidecars as they were', () => {
+    const elsewhere = join(dir, 'elsewhere')
+    mkdirSync(elsewhere)
+    const target = join(elsewhere, 'birdbrain.db')
+    writeDbInItsLog(target)
+    const found = bytesAt(target)
+    symlinkSync(target, dbPath)
+
+    expect(isIntactDatabase(dbPath)).toBe(true)
+
+    expect(bytesAt(target)).toEqual(found)
+    expect(readdirSync(elsewhere).sort()).toEqual([
+      'birdbrain.db',
+      'birdbrain.db-shm',
+      'birdbrain.db-wal'
+    ])
+    expect(readdirSync(dir).sort()).toEqual(['birdbrain.db', 'elsewhere'])
+  })
+
+  it('removes the folder an earlier check could not, and answers while it cannot', () => {
+    writeClosedWalDb(dbPath)
+    const leftovers = (): string[] =>
+      readdirSync(dir).filter((name) => name.startsWith('birdbrain.db.check-'))
+    fsHooks.refuse = (op, path) => (op === 'rmSync' && path.includes('.check-') ? 'EBUSY' : null)
+
+    expect(isIntactDatabase(dbPath)).toBe(true)
+    expect(leftovers()).toHaveLength(1)
+    expect(isIntactDatabase(dbPath)).toBe(true)
+    expect(leftovers()).toHaveLength(2)
+
+    fsHooks.refuse = null
+    expect(isIntactDatabase(dbPath)).toBe(true)
+
+    expect(readdirSync(dir)).toEqual(['birdbrain.db'])
   })
 
   it('accepts a database that opens and has a schema in it', () => {

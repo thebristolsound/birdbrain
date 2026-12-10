@@ -101,6 +101,14 @@ import type {
   CaseArchiveCounts
 } from '@shared/types'
 
+// 17 since manifest schema 8 (#2350, #2378): a chain may carry entries stamped
+// 8. A Birdbrain at version 8 to 16 stops at the first entry above its manifest
+// ceiling and checks that entry under the archive's own key only, so an entry
+// another member signed, inside an imported part of a re-exported Case, reads
+// as 'Invalid signature' instead of too old, and its import dialog offers the
+// tamper override (#1199, shape 1). The gate refuses instead. Nothing in the
+// archive changed shape, so an archive written before this bump imports as it
+// did.
 // 16 since selector match provenance (#1069, schema v46): data.json's
 // selectorMatches carry `matched_at` and `match_origin`, and the import keeps
 // both. A Birdbrain from before them drops both columns without an error, so
@@ -197,7 +205,7 @@ import type {
 // anchor_json, which a pre-v27 import would silently drop. Bump this whenever a
 // Case Archive gains data an older release would silently discard or reject
 // opaquely.
-export const CASE_ARCHIVE_SCHEMA_VERSION = 16
+export const CASE_ARCHIVE_SCHEMA_VERSION = 17
 
 export interface CaseArchiveData {
   case: Record<string, unknown>

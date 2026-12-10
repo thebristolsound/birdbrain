@@ -117,6 +117,30 @@ describe('design-system primitives', () => {
       expect(useAppStore.getState().openDialogCount).toBe(0)
     })
 
+    // jsdom does not hit-test, so this pins the class that lets a click through,
+    // not the click itself: while open both full-window layers take pointer
+    // input, and once the exit begins neither does (#2461).
+    it('lets clicks through its full-window layers once it starts to close', () => {
+      const layers = () => Array.from(document.querySelectorAll<HTMLElement>('.fixed.inset-0'))
+      const { rerender } = render(
+        <Dialog open onOpenChange={() => {}}>
+          <DialogContent onClose={() => {}}>body</DialogContent>
+        </Dialog>
+      )
+      expect(layers()).toHaveLength(2)
+      for (const layer of layers()) expect(layer.className).not.toContain('pointer-events-none')
+
+      rerender(
+        <Dialog open={false} onOpenChange={() => {}}>
+          <DialogContent onClose={() => {}}>body</DialogContent>
+        </Dialog>
+      )
+
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+      expect(layers()).toHaveLength(2)
+      for (const layer of layers()) expect(layer.className).toContain('pointer-events-none')
+    })
+
     it('counts nested dialogs so closing the inner one leaves the outer registered', () => {
       const { rerender } = render(
         <>

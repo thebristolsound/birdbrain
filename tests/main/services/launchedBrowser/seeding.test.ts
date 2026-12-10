@@ -293,6 +293,45 @@ describe('seedPersonaProfile', () => {
     expect(browser.exited).toBe(true)
   })
 
+  it('reports the stop, not a filled profile, when the run stops while the browser closes', async () => {
+    const controller = new AbortController()
+    const { browser, seeding } = start(
+      {
+        exitOnClose: false,
+        respond: ({ method }) => {
+          if (method !== 'Browser.close') return undefined
+          controller.abort()
+          return 'silent'
+        }
+      },
+      { signal: controller.signal }
+    )
+    await expect(seeding).rejects.toMatchObject({ code: 'BROWSER_SEEDING_STOPPED' })
+    expect(browser.methods().at(-1)).toBe('Browser.close')
+    expect(browser.signals).toContain('SIGKILL')
+  })
+
+  it.each([
+    ['a non-zero exit code', 1, null, 'exit code 1'],
+    ['a signal', null, 'SIGSEGV', 'SIGSEGV']
+  ] as const)(
+    'fails the store when the browser ends with %s while it closes',
+    async (_case, code, exitSignal, named) => {
+      const { browser, seeding } = start({
+        exitOnClose: false,
+        respond: ({ method }) => {
+          if (method !== 'Browser.close') return undefined
+          setImmediate(() => browser.exit(code, exitSignal))
+          return 'silent'
+        }
+      })
+      await expect(seeding).rejects.toMatchObject({
+        code: 'BROWSER_DID_NOT_CLOSE',
+        message: `Google Chrome did not close cleanly (${named}), and its profile may not hold the cookies.`
+      })
+    }
+  )
+
   it('reports a browser that outlives the kill', async () => {
     const { seeding } = start(
       { exitOnClose: false, exitOnKill: false },

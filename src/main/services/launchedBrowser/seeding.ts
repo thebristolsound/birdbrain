@@ -120,8 +120,8 @@ type ProcessExit = { code: number | null; signal: NodeJS.Signals | null }
 
 /**
  * Fills the Persona's profile for one browser with `cookies` and returns once the browser has
- * exited. A cookie the browser answers with an error for is counted as `rejected-by-session`; any
- * other failure kills the browser and throws.
+ * closed with exit code 0. A cookie the browser answers with an error for is counted as
+ * `rejected-by-session`; any other failure kills the browser and throws.
  */
 export async function seedPersonaProfile(
   request: SeedingRequest,
@@ -239,6 +239,15 @@ export async function seedPersonaProfile(
     if (!(await within(exited, timeouts.closeMs))) {
       throw codedError(
         `${label} did not close within ${seconds(timeouts.closeMs)}, so Birdbrain killed it, ` +
+          'and its profile may not hold the cookies.',
+        'BROWSER_DID_NOT_CLOSE'
+      )
+    }
+    // A stop kills the browser while it writes the cookies out, and a crash ends it the same way.
+    const exit = await exited
+    if (signal?.aborted || exit.code !== 0 || exit.signal !== null) {
+      throw codedError(
+        `${label} did not close cleanly (${exit.signal ?? `exit code ${exit.code}`}), ` +
           'and its profile may not hold the cookies.',
         'BROWSER_DID_NOT_CLOSE'
       )

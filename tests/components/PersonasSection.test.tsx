@@ -563,6 +563,8 @@ describe('PersonasSection cookie count and expiry', () => {
     expect((await cookieLine()).textContent).toBe(
       '1 cookie, with no expiry date · imported 12 Mar 2026'
     )
+    // #1833: the row keeps no store counts, so a new render shows only this import line.
+    expect(screen.queryByTestId('persona-import-summary')).toBeNull()
   })
 
   it('leaves the import time out when the row records none', async () => {

@@ -1211,27 +1211,40 @@ describe('seeding Persona profiles from an import', () => {
     expect(seed).not.toHaveBeenCalled()
   })
 
-  it('starts none with no browser listed', async () => {
+  it('starts none with no browser listed, and a later import with one fills it', async () => {
     const { seed } = seeder()
-    const h = harness({ seed })
+    const h = harness({ readPersona, profileHeld: () => false, seed })
     expect(await h.service.seedPersonaProfiles(HARBOR.id, [], COOKIES)).toEqual({
       state: 'not-seeded',
       reason: 'no-browser'
     })
     expect(seed).not.toHaveBeenCalled()
+    expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)).toEqual({
+      state: 'seeded',
+      stores: [
+        { family: 'chrome', label: 'Google Chrome', state: 'seeded', accepted: 1, rejected: [] }
+      ]
+    })
   })
 
-  it('starts none while a launched browser holds the slot', async () => {
+  it('starts none while a launched browser holds the slot, with no Persona or another', async () => {
+    const QUAY = { id: 'p-quay', label: 'Quay Office' }
     const { seed } = seeder()
-    const h = harness({ seed })
-    h.session.activateCase('case-1')
-    await h.service.launch(CHROME)
-    expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)).toEqual({
-      state: 'not-seeded',
-      reason: 'browser-running'
+    const h = harness({
+      readPersona: (id) => [HARBOR, QUAY].find((persona) => persona.id === id),
+      profileHeld: () => false,
+      seed
     })
+    h.session.activateCase('case-1')
+    for (const personaId of [undefined, QUAY.id]) {
+      await h.service.launch(CHROME, personaId)
+      expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)).toEqual({
+        state: 'not-seeded',
+        reason: 'browser-running'
+      })
+      await h.service.endCaptureSession()
+    }
     expect(seed).not.toHaveBeenCalled()
-    await h.service.endCaptureSession()
   })
 
   it('starts none while another import fills profiles, refuses a launch then, and stops on quit', async () => {

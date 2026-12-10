@@ -110,6 +110,22 @@ describe('WaybackPanel', () => {
     expect(wayback.lookup).not.toHaveBeenCalled()
   })
 
+  it('claims no snapshot count in the footer before a lookup (#889)', () => {
+    renderPanel()
+    expect(screen.getByTestId('wayback-footer').textContent).toBe('Not looked up yet')
+  })
+
+  it('reports zero snapshots in the footer once a lookup found none', async () => {
+    wayback.lookup.mockResolvedValue({ snapshots: [], closestIndex: null, checkedAt: CAPTURE_AT })
+    renderPanel()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-empty')
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('No snapshots found')
+    expect(screen.getByTestId('wayback-footer').textContent).toMatch(
+      /^0 snapshots total · 0 in range · checked /
+    )
+  })
+
   it('carries the archive.org disclosure on the look-up control, not as a standing line', () => {
     renderPanel()
     expect(screen.getByTestId('wayback-lookup-btn').getAttribute('title')).toBe(

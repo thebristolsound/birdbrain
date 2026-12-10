@@ -421,7 +421,8 @@ export function WaybackPanel({ capture, onClose }: Props) {
             totalCount: list.totalCount,
             inRangeCount: list.inRangeCount,
             checkedAt: result?.checkedAt ?? null,
-            now: Date.now()
+            now: Date.now(),
+            hasResult: !!result
           })}
         </span>
         <div className="flex-1" />

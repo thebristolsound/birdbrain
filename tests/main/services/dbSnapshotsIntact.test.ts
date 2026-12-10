@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,15 +17,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 
-// A file system that cannot link, and a folder that cannot be removed, which real files do not
-// produce on demand. Both calls pass through unless a test names the path to refuse.
+// A file system that cannot link, a full disk, and a folder that cannot be removed, which real
+// files do not produce on demand. Each call passes through unless a test names the path to
+// refuse; `linkSync` and `copyFileSync` are named by their destination.
+type FsOp = 'linkSync' | 'copyFileSync' | 'rmSync'
+
 const fsHooks = vi.hoisted(() => ({
-  refuse: null as null | ((op: 'linkSync' | 'rmSync', path: string) => string | null)
+  refuse: null as null | ((op: FsOp, path: string) => string | null)
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
-  const refuse = (op: 'linkSync' | 'rmSync', path: unknown): void => {
+  const refuse = (op: FsOp, path: unknown): void => {
     const code = fsHooks.refuse?.(op, String(path))
     if (code) throw Object.assign(new Error(`injected ${op} failure`), { code })
   }
@@ -33,6 +37,10 @@ vi.mock('node:fs', async (importOriginal) => {
     linkSync: (...args: Parameters<typeof actual.linkSync>) => {
       refuse('linkSync', args[1])
       return actual.linkSync(...args)
+    },
+    copyFileSync: (...args: Parameters<typeof actual.copyFileSync>) => {
+      refuse('copyFileSync', args[1])
+      return actual.copyFileSync(...args)
     },
     rmSync: (...args: Parameters<typeof actual.rmSync>) => {
       refuse('rmSync', args[0])
@@ -57,6 +65,7 @@ vi.mock('better-sqlite3', async (importOriginal) => {
 })
 
 import { isIntactDatabase } from '@main/services/db/dbSnapshots'
+import { logger } from '@main/services/logger'
 
 // `isIntactDatabase` is the last thing between a failed restore and a
 // migration that builds a fresh schema over the operator's data (#428), and it
@@ -147,6 +156,7 @@ describe('isIntactDatabase', () => {
   afterEach(() => {
     sqliteHooks.beforeOpen = null
     fsHooks.refuse = null
+    vi.restoreAllMocks()
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -264,6 +274,53 @@ describe('isIntactDatabase', () => {
 
     expect(readdirSync(dir)).toEqual(['birdbrain.db'])
   })
+
+  // #2403 review. A replica that cannot be built is no answer about the file, so the file is
+  // opened in place, as before #2403, and the error is logged with its code.
+  it.each<[string, (op: FsOp, path: string) => string | null]>([
+    [
+      'a sidecar',
+      (op, path) => (op === 'copyFileSync' && path.endsWith('.db-wal') ? 'ENOSPC' : null)
+    ],
+    [
+      'the file where it cannot be linked',
+      (op, path) => {
+        if (op === 'linkSync') return 'EPERM'
+        return op === 'copyFileSync' && path.endsWith('.db') ? 'ENOSPC' : null
+      }
+    ]
+  ])('reads the file in place when the disk has no room to copy %s', (_copied, refuse) => {
+    writeDbInItsLog(dbPath)
+    const info = vi.spyOn(logger, 'info')
+    fsHooks.refuse = refuse
+
+    expect(isIntactDatabase(dbPath)).toBe(true)
+
+    expect(info).toHaveBeenCalledWith(
+      'db',
+      'db.intact_check_in_place',
+      undefined,
+      expect.objectContaining({ code: 'ENOSPC' })
+    )
+    expect(readdirSync(dir).sort()).toEqual([
+      'birdbrain.db',
+      'birdbrain.db-shm',
+      'birdbrain.db-wal'
+    ])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'reads the file in place in a folder it cannot write to',
+    () => {
+      writeMultiPageDb(dbPath)
+      chmodSync(dir, 0o555)
+      try {
+        expect(isIntactDatabase(dbPath)).toBe(true)
+      } finally {
+        chmodSync(dir, 0o755)
+      }
+    }
+  )
 
   it('accepts a database that opens and has a schema in it', () => {
     writeMultiPageDb(dbPath)

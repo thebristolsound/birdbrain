@@ -4,10 +4,12 @@ import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-libra
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type {
+  LaunchedBrowserOption,
   LaunchedBrowserStatus,
   LaunchedBrowserSummary,
   Persona,
-  PersonaImportResult
+  PersonaImportResult,
+  PersonaProfilesResult
 } from '@shared/types'
 import type { PersonaCookieSummary } from '@shared/ipc'
 import { PersonasSection } from '@renderer/components/settings/PersonasSection'
@@ -36,6 +38,22 @@ let importCookies: ReturnType<typeof vi.fn>
 let storageState: ReturnType<typeof vi.fn>
 let describePersona: ReturnType<typeof vi.fn>
 
+const NO_BROWSER: PersonaProfilesResult = { state: 'not-seeded', reason: 'no-browser' }
+const SEEDED = {
+  family: 'chrome' as const,
+  label: 'Google Chrome',
+  state: 'seeded' as const,
+  accepted: 14,
+  rejected: []
+}
+
+// Each row of a table's text, header first.
+function rowsOf(container: HTMLElement): string[][] {
+  return [...container.querySelectorAll('tr')].map((row) =>
+    [...row.querySelectorAll('th, td')].map((cell) => cell.textContent ?? '')
+  )
+}
+
 // The clock every row is rendered against: 2026-12-01 12:00 UTC.
 const NOW_MS = Date.UTC(2026, 11, 1, 12)
 const NOW_S = NOW_MS / 1000
@@ -61,7 +79,8 @@ async function cookieLine() {
 function bridge(
   personas: Persona[],
   encryptionAvailable = true,
-  launched: LaunchedBrowserStatus = { state: 'none' }
+  launched: LaunchedBrowserStatus = { state: 'none' },
+  browsers: LaunchedBrowserOption[] = []
 ) {
   list = vi.fn(async () => personas)
   create = vi.fn(async (params: { label: string }) => ({ ...persona, id: 'p-new', ...params }))
@@ -83,7 +102,7 @@ function bridge(
       storageState,
       describe: describePersona
     },
-    launchedBrowser: { status: vi.fn(async () => launched) }
+    launchedBrowser: { status: vi.fn(async () => launched), list: vi.fn(async () => browsers) }
   })
 }
 
@@ -171,7 +190,7 @@ describe('PersonasSection rows', () => {
     expect(update).not.toHaveBeenCalled()
   })
 
-  it('imports through the bridge and summarises accepted and skipped rows', async () => {
+  it('imports through the bridge, and the Details list each store and the skipped lines', async () => {
     importCookies.mockResolvedValueOnce({
       accepted: 2,
       rejected: [
@@ -180,15 +199,30 @@ describe('PersonasSection rows', () => {
         { line: 9, reason: 'rejected-by-session' },
         { line: 10, reason: 'expired' }
       ],
-      importedAt: '2026-09-23T12:00:00.000Z'
+      importedAt: '2026-09-23T12:00:00.000Z',
+      profiles: {
+        state: 'seeded',
+        stores: [{ ...SEEDED, accepted: 3, rejected: [] }]
+      }
     })
     renderSection()
     fireEvent.click(await enabledImportButton())
     await waitFor(() => expect(importCookies).toHaveBeenCalledWith('p-1'))
-    await waitFor(() =>
-      expect(screen.getByTestId('persona-import-summary').textContent).toBe(
-        'Imported 2 cookies just now, 4 skipped (2 expired, 1 unknown SameSite, 1 refused by the browser).'
-      )
+    const summary = await screen.findByTestId('persona-import-summary')
+    expect(summary.textContent).toBe(
+      'Imported just now into the in-app session and the Google Chrome profile. ' +
+        'The in-app session refused 1 of 3. Details'
+    )
+    expect(summary.getAttribute('data-tone')).toBe('attention')
+    fireEvent.click(screen.getByTestId('persona-import-details'))
+    const panel = await screen.findByTestId('persona-import-details-panel')
+    expect(rowsOf(panel)).toEqual([
+      ['Store', 'Accepted', 'Refused'],
+      ['In-app session', '2', '1'],
+      ['Google Chrome profile', '3', '0']
+    ])
+    expect(panel.textContent).toContain(
+      '3 lines of the file skipped: 2 expired, 1 unknown SameSite.'
     )
   })
 
@@ -442,7 +476,8 @@ describe('PersonasSection cookie count and expiry', () => {
     importCookies.mockResolvedValueOnce({
       accepted: 3,
       rejected: [],
-      importedAt: new Date(NOW_MS).toISOString()
+      importedAt: new Date(NOW_MS).toISOString(),
+      profiles: NO_BROWSER
     })
     fireEvent.click(await enabledImportButton())
 
@@ -453,7 +488,8 @@ describe('PersonasSection cookie count and expiry', () => {
     )
     expect(screen.getByTestId('persona-cookies').getAttribute('data-state')).toBe('held')
     expect(screen.getByTestId('persona-import-summary').textContent).toBe(
-      'Imported 3 cookies just now.'
+      'Imported just now into the in-app session. No browser profile was filled, because no ' +
+        'supported browser is set up. A later import fills it.'
     )
   })
 
@@ -566,7 +602,8 @@ describe('PersonasSection cookie count and expiry', () => {
     importCookies.mockResolvedValueOnce({
       accepted: 1,
       rejected: [],
-      importedAt: new Date(NOW_MS).toISOString()
+      importedAt: new Date(NOW_MS).toISOString(),
+      profiles: NO_BROWSER
     })
     fireEvent.click(await enabledImportButton())
     await waitFor(() =>
@@ -675,5 +712,330 @@ describe('PersonasSection cookie warning and the #414 acknowledgement', () => {
       /^Imported cookies sit on disk unencrypted/
     )
     expect(screen.queryByTestId('persona-unprotected-acknowledge')).toBeNull()
+  })
+})
+
+// #1833, frame C and accepted answer 3: the two limits, once, under the warning.
+describe('PersonasSection launched-browser limits', () => {
+  it('states both limits under the warning, in the drawing’s wording', async () => {
+    renderSection()
+    const limits = await screen.findByTestId('persona-launched-limits')
+    expect(limits.textContent).toBe(
+      'In a launched browser' +
+        'A cookie with no expiry date may be gone once the launched browser closes.' +
+        'Signing in by hand in a launched browser does not carry over to background Captures.'
+    )
+  })
+})
+
+// #1833, frame B, under the ruling of 2026-12-09: the warning follows safeStorage alone.
+describe('PersonasSection fixed-key warning', () => {
+  const option = (
+    family: LaunchedBrowserOption['family'],
+    label: string,
+    executablePath: string,
+    chosen = false
+  ): LaunchedBrowserOption => ({ family, label, executablePath, chosen, lastVersion: null })
+  const CHROME = option('chrome', 'Google Chrome', '/opt/google/chrome/chrome')
+  const harbor: Persona = { ...persona, label: 'Harbor Desk' }
+
+  async function warning(): Promise<HTMLElement> {
+    await cookieLine()
+    return screen.findByTestId('persona-fixed-key')
+  }
+
+  it('shows alone under the cookie line when safeStorage reports no key', async () => {
+    bridge([harbor], false, { state: 'none' }, [CHROME])
+    describePersona.mockResolvedValue({ count: 14, earliestExpiry: 1_804_809_600 })
+    renderSection()
+    await waitFor(async () =>
+      expect((await warning()).textContent).toBe(
+        "The keyring on this computer was locked, so Harbor Desk's Google Chrome profile stores " +
+          'cookies under a key every copy of Chrome knows.'
+      )
+    )
+    expect((await cookieLine()).getAttribute('data-state')).toBe('held')
+  })
+
+  it('shows beside the expiry hint', async () => {
+    bridge([harbor], false, { state: 'none' }, [CHROME])
+    describePersona.mockResolvedValue({ count: 14, earliestExpiry: NOW_S + 3 * DAY_S + 3600 })
+    renderSection()
+    expect((await cookieLine()).getAttribute('data-state')).toBe('hint')
+    expect((await warning()).textContent).toMatch(/^The keyring on this computer was locked/)
+  })
+
+  it('shows nowhere when safeStorage reports a key', async () => {
+    bridge([harbor], true, { state: 'none' }, [CHROME])
+    renderSection()
+    await cookieLine()
+    await enabledImportButton()
+    expect(screen.queryByTestId('persona-fixed-key')).toBeNull()
+  })
+
+  it('names one profile per family, the chosen executable for its family', async () => {
+    bridge([harbor], false, { state: 'none' }, [
+      CHROME,
+      option('brave', 'Brave', '/opt/brave.com/brave/brave'),
+      option('brave', 'Brave Origin', '/opt/brave.com/brave-origin/brave', true),
+      option('chromium', 'Chromium', '/usr/lib/chromium/chromium')
+    ])
+    renderSection()
+    await waitFor(async () =>
+      expect((await warning()).textContent).toBe(
+        "The keyring on this computer was locked, so Harbor Desk's Google Chrome, Brave Origin " +
+          'and Chromium profiles store cookies under a key every copy of Chrome knows.'
+      )
+    )
+  })
+
+  it.each([
+    ['no browser is found', { state: 'none' } as const, []],
+    [
+      'the platform offers no launched browser',
+      { state: 'none', launchUnavailable: 'Not on macOS yet.' } as const,
+      [CHROME]
+    ]
+  ])('names the launched browser profile when %s', async (_case, status, browsers) => {
+    bridge([harbor], false, status, browsers)
+    renderSection()
+    await waitFor(async () =>
+      expect((await warning()).textContent).toBe(
+        "The keyring on this computer was locked, so Harbor Desk's launched browser profile " +
+          'stores cookies under a key every copy of Chrome knows.'
+      )
+    )
+  })
+})
+
+// #1833, frame A: one line for the stores an import filled, with the counts behind Details.
+describe('PersonasSection import result', () => {
+  const EDGE_LIKE = { ...SEEDED, family: 'chromium' as const, label: 'Chromium' }
+  const BRAVE = { ...SEEDED, family: 'brave' as const, label: 'Brave' }
+  const result = (profiles: PersonaProfilesResult, accepted = 14): PersonaImportResult => ({
+    accepted,
+    rejected: [],
+    importedAt: new Date(NOW_MS).toISOString(),
+    profiles
+  })
+
+  async function summaryAfter(imported: PersonaImportResult): Promise<HTMLElement> {
+    bridge([persona])
+    importCookies.mockResolvedValueOnce(imported)
+    renderSection()
+    fireEvent.click(await enabledImportButton())
+    return screen.findByTestId('persona-import-summary')
+  }
+
+  it('names the one browser profile it filled, with no Details', async () => {
+    const summary = await summaryAfter(result({ state: 'seeded', stores: [SEEDED] }))
+    expect(summary.textContent).toBe(
+      'Imported just now into the in-app session and the Google Chrome profile.'
+    )
+    expect(summary.getAttribute('data-tone')).toBe('plain')
+    expect(screen.queryByTestId('persona-import-details')).toBeNull()
+  })
+
+  it('counts several browser profiles, and the Details list every store', async () => {
+    const summary = await summaryAfter(
+      result({ state: 'seeded', stores: [SEEDED, EDGE_LIKE, BRAVE] })
+    )
+    expect(summary.textContent).toBe(
+      'Imported just now into the in-app session and 3 browser profiles. Details'
+    )
+    expect(summary.getAttribute('data-tone')).toBe('plain')
+    fireEvent.click(screen.getByTestId('persona-import-details'))
+    const panel = await screen.findByTestId('persona-import-details-panel')
+    expect(panel.textContent).toMatch(/^Last import · just now/)
+    expect(rowsOf(panel)).toEqual([
+      ['Store', 'Accepted', 'Refused'],
+      ['In-app session', '14', '0'],
+      ['Google Chrome profile', '14', '0'],
+      ['Chromium profile', '14', '0'],
+      ['Brave profile', '14', '0']
+    ])
+  })
+
+  it('names a store that refused some cookies', async () => {
+    const refusing = {
+      ...EDGE_LIKE,
+      accepted: 12,
+      rejected: [
+        { line: 3, reason: 'rejected-by-session' as const },
+        { line: 8, reason: 'rejected-by-session' as const }
+      ]
+    }
+    const summary = await summaryAfter(
+      result({ state: 'seeded', stores: [SEEDED, refusing, BRAVE] })
+    )
+    expect(summary.textContent).toBe(
+      'Imported just now into the in-app session and 3 browser profiles. ' +
+        'The Chromium profile refused 2 of 14. Details'
+    )
+    expect(summary.getAttribute('data-tone')).toBe('attention')
+  })
+
+  it('names a store that could not be filled, and the stores that were', async () => {
+    const failed = {
+      family: 'chromium' as const,
+      label: 'Chromium',
+      state: 'failed' as const,
+      message: 'Chromium could not be started: spawn EACCES'
+    }
+    const summary = await summaryAfter(result({ state: 'seeded', stores: [SEEDED, failed, BRAVE] }))
+    expect(summary.textContent).toBe(
+      'The Chromium profile could not be filled. The in-app session, Google Chrome and Brave ' +
+        'were. Details'
+    )
+    expect(summary.getAttribute('data-tone')).toBe('failed')
+    fireEvent.click(screen.getByTestId('persona-import-details'))
+    const panel = await screen.findByTestId('persona-import-details-panel')
+    expect(rowsOf(panel).slice(1)).toEqual([
+      ['In-app session', '14', '0'],
+      ['Google Chrome profile', '14', '0'],
+      ['Brave profile', '14', '0']
+    ])
+    expect(panel.textContent).toContain(
+      'Chromium profile: Chromium could not be started: spawn EACCES'
+    )
+  })
+
+  it('words two failed stores and the in-app session alone', async () => {
+    const failed = (label: string) => ({
+      family: 'chrome' as const,
+      label,
+      state: 'failed' as const,
+      message: 'Birdbrain stopped filling browser profiles.'
+    })
+    const summary = await summaryAfter(
+      result({ state: 'seeded', stores: [failed('Google Chrome'), failed('Brave')] })
+    )
+    expect(summary.textContent).toBe(
+      'The Google Chrome and Brave profiles could not be filled. The in-app session was. Details'
+    )
+  })
+
+  it.each([
+    [
+      'no supported browser is set up',
+      NO_BROWSER,
+      'Imported just now into the in-app session. No browser profile was filled, because no ' +
+        'supported browser is set up. A later import fills it.',
+      'plain'
+    ],
+    [
+      'another launched browser is open',
+      { state: 'not-seeded', reason: 'browser-running' } as const,
+      'Imported just now into the in-app session only. Browser profiles were not filled while ' +
+        'another launched browser is open. Import again after it closes.',
+      'attention'
+    ],
+    [
+      'no seeding launch could start',
+      {
+        state: 'not-seeded',
+        reason: 'not-started',
+        message: 'The launched browser is not available on macOS yet.'
+      } as const,
+      'Imported just now into the in-app session only. Browser profiles were not filled. ' +
+        'The launched browser is not available on macOS yet.',
+      'attention'
+    ]
+  ])('says so when %s', async (_case, profiles, text, tone) => {
+    const summary = await summaryAfter(result(profiles))
+    expect(summary.textContent).toBe(text)
+    expect(summary.getAttribute('data-tone')).toBe(tone)
+    expect(screen.queryByTestId('persona-import-details')).toBeNull()
+  })
+
+  it('says what it fills while the import runs, and holds the delete', async () => {
+    bridge([persona], true, { state: 'none' }, [
+      {
+        family: 'chrome',
+        label: 'Google Chrome',
+        executablePath: '/opt/google/chrome/chrome',
+        chosen: false,
+        lastVersion: null
+      },
+      {
+        family: 'brave',
+        label: 'Brave',
+        executablePath: '/opt/brave.com/brave/brave',
+        chosen: false,
+        lastVersion: null
+      }
+    ])
+    let finish: (value: PersonaImportResult) => void = () => {}
+    importCookies.mockImplementationOnce(
+      () => new Promise<PersonaImportResult>((resolve) => (finish = resolve))
+    )
+    renderSection()
+    await waitFor(() => expect(screen.queryByTestId('persona-row-p-1')).not.toBeNull())
+    fireEvent.click(await enabledImportButton())
+    const progress = await screen.findByTestId('persona-import-progress')
+    await waitFor(() =>
+      expect(progress.textContent).toBe(
+        'Filling the in-app session, then the Google Chrome and Brave profiles. Each browser ' +
+          'starts with no window.'
+      )
+    )
+    expect(screen.getByTestId('persona-import').textContent).toBe('Importing')
+    expect((screen.getByTestId('persona-delete') as HTMLButtonElement).disabled).toBe(true)
+
+    await act(async () => finish(result(NO_BROWSER)))
+    await screen.findByTestId('persona-import-summary')
+    expect(screen.queryByTestId('persona-import-progress')).toBeNull()
+    expect((screen.getByTestId('persona-delete') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it.each([
+    [[], 'Filling the in-app session.'],
+    [
+      [
+        {
+          family: 'chrome' as const,
+          label: 'Google Chrome',
+          executablePath: '/opt/google/chrome/chrome',
+          chosen: false,
+          lastVersion: null
+        }
+      ],
+      'Filling the in-app session, then the Google Chrome profile. The browser starts with no ' +
+        'window.'
+    ]
+  ])('words the running import for %j', async (browsers, text) => {
+    bridge([persona], true, { state: 'none' }, browsers)
+    importCookies.mockImplementationOnce(() => new Promise(() => undefined))
+    renderSection()
+    await waitFor(() => expect(screen.queryByTestId('persona-row-p-1')).not.toBeNull())
+    fireEvent.click(await enabledImportButton())
+    await waitFor(async () =>
+      expect((await screen.findByTestId('persona-import-progress')).textContent).toBe(text)
+    )
+  })
+
+  describe('with the app’s failure toast', () => {
+    beforeEach(() => notifyError.mockReset())
+    afterEach(() => appQueryClient.clear())
+
+    it("shows the refusal on the row, and no toast, while the Persona's browser is open", async () => {
+      bridge([persona])
+      importCookies.mockRejectedValueOnce({
+        message:
+          "Not imported. Research account's launched browser is open. Close it and import again. " +
+          'Nothing changed.',
+        code: 'PERSONA_BROWSER_OPEN'
+      })
+      renderSection(appQueryClient)
+      fireEvent.click(await enabledImportButton())
+      const refusal = await screen.findByTestId('persona-import-error')
+      expect(refusal.textContent).toBe(
+        "Not imported. Research account's launched browser is open. Close it and import again. " +
+          'Nothing changed.'
+      )
+      expect(refusal.querySelector('svg')).not.toBeNull()
+      expect(screen.queryByTestId('persona-import-summary')).toBeNull()
+      expect(notifyError).not.toHaveBeenCalled()
+    })
   })
 })

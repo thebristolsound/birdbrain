@@ -11,6 +11,7 @@ import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/se
 import { vpnStatusQueryOptions } from '@renderer/lib/api/egress'
 import { birdbrain } from '@renderer/lib/birdbrain'
 import { VPN_SESSION_CAVEAT } from '@renderer/components/status/VpnWarningDialog'
+import { PERSONA_LAUNCHED_LIMITS } from '@renderer/components/settings/PersonasSection'
 import {
   cancelBrowserLaunch,
   launchBrowser,
@@ -458,6 +459,14 @@ export function StartDialog() {
                       </option>
                     ))}
                   </select>
+                  {persona && (
+                    <p
+                      data-testid="launch-persona-limits"
+                      className="mt-0.5 text-[11px] text-text-muted"
+                    >
+                      {PERSONA_LAUNCHED_LIMITS.join(' ')}
+                    </p>
+                  )}
                 </dd>
                 <dt className="text-text-muted">Profile</dt>
                 <dd className="text-text-secondary">

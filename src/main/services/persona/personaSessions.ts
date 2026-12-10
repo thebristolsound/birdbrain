@@ -84,13 +84,13 @@ export interface ImportCookiesDeps extends PersonaSessionDeps {
 
 // Reads the file, loads every accepted cookie into the Persona's partition,
 // records the count and time on the row, then seeds the launched browser's
-// profiles, and returns what was and was not loaded. A cookie Chromium itself
-// refuses (a `__Host-` name on an insecure URL, say) joins the rejection list
-// as `rejected-by-session` rather than failing the whole import, so the
-// operator learns exactly which rows the session will not carry. The store is
-// flushed before the row records the import, since Chromium defers cookie
-// writes and a quit in between would otherwise leave a recorded import with
-// nothing on disk.
+// profiles unless it accepted none, and returns what was and was not loaded.
+// A cookie Chromium itself refuses (a `__Host-` name on an insecure URL, say)
+// joins the rejection list as `rejected-by-session` rather than failing the
+// whole import, so the operator learns exactly which rows the session will
+// not carry. The store is flushed before the row records the import, since
+// Chromium defers cookie writes and a quit in between would otherwise leave a
+// recorded import with nothing on disk.
 export function importCookies(
   personaId: string,
   filePath: string,
@@ -131,7 +131,10 @@ async function runImport(
   await ses.cookies.flushStore()
   const importedAt = new Date().toISOString()
   personaRepo.recordImport(personaId, accepted, importedAt)
-  const profiles = await deps.seedProfiles(parsed.cookies)
+  const profiles: PersonaProfilesResult =
+    accepted === 0
+      ? { state: 'not-seeded', reason: 'no-cookies' }
+      : await deps.seedProfiles(parsed.cookies)
   return { accepted, rejected, importedAt, profiles }
 }
 

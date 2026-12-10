@@ -499,7 +499,9 @@ interface ImportSummary {
   details: boolean
 }
 
-function notSeededLine(profiles: Exclude<PersonaProfilesResult, { state: 'seeded' }>): string {
+function notSeededLine(
+  profiles: Exclude<PersonaProfilesResult, { state: 'seeded' } | { reason: 'no-cookies' }>
+): string {
   switch (profiles.reason) {
     case 'no-browser':
       return (
@@ -522,6 +524,20 @@ function notSeededLine(profiles: Exclude<PersonaProfilesResult, { state: 'seeded
 // The line after an import in this visit (#1833, frame A): one sentence for how many stores were
 // filled, and one for each store that differs. The per-store counts wait behind Details.
 function summariseImport({ accepted, rejected, profiles }: PersonaImportResult): ImportSummary {
+  // An import that loaded nothing fills no browser profile, and says so with what it skipped.
+  if (profiles.state === 'not-seeded' && profiles.reason === 'no-cookies') {
+    const skippedAll = rejected.length
+      ? `, ${rejected.length} skipped (${summariseRejections(rejected)})`
+      : ''
+    return {
+      text: `Imported 0 cookies just now${skippedAll}. No browser profile was filled.`,
+      tone: 'attention',
+      stores: [],
+      failures: [],
+      skipped: null,
+      details: false
+    }
+  }
   const refusedByPartition = rejected.filter(({ reason }) => reason === 'rejected-by-session')
   const fileRejections = rejected.filter(({ reason }) => reason !== 'rejected-by-session')
   const partition = { name: 'In-app session', accepted, refused: refusedByPartition.length }

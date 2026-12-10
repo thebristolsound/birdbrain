@@ -950,6 +950,23 @@ describe('PersonasSection import result', () => {
     expect(screen.queryByTestId('persona-import-details')).toBeNull()
   })
 
+  it('words an import that loaded no cookie as such, with what it skipped', async () => {
+    const summary = await summaryAfter({
+      ...result({ state: 'not-seeded', reason: 'no-cookies' }, 0),
+      rejected: [
+        { line: 2, reason: 'expired' },
+        { line: 3, reason: 'expired' },
+        { line: 4, reason: 'malformed' }
+      ]
+    })
+    expect(summary.textContent).toBe(
+      'Imported 0 cookies just now, 3 skipped (2 expired, 1 malformed). No browser profile was ' +
+        'filled.'
+    )
+    expect(summary.getAttribute('data-tone')).toBe('attention')
+    expect(screen.queryByTestId('persona-import-details')).toBeNull()
+  })
+
   it('says what it fills while the import runs, and holds the delete', async () => {
     bridge([persona], true, { state: 'none' }, [
       {

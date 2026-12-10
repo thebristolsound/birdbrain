@@ -319,6 +319,23 @@ describe('importCookies', () => {
     expect(result.accepted).toBe(3)
   })
 
+  it('starts no seeding launch when the partition accepted no cookie', async () => {
+    const p = createPersona({ label: 'all expired' })
+    const file = join(userData, 'expired.txt')
+    writeFileSync(
+      file,
+      '# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t1000000000\told\tgone\n'
+    )
+    const seedProfiles = vi.fn(async () => NO_BROWSER)
+    const result = await importCookies(p.id, file, { ...deps, seedProfiles })
+    expect(result).toMatchObject({
+      accepted: 0,
+      rejected: [{ line: 2, reason: 'expired' }],
+      profiles: { state: 'not-seeded', reason: 'no-cookies' }
+    })
+    expect(seedProfiles).not.toHaveBeenCalled()
+  })
+
   it('seeds no browser profile from a file it refuses', async () => {
     const p = createPersona({ label: 'refused file' })
     const seedProfiles = vi.fn(async () => NO_BROWSER)

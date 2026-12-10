@@ -732,11 +732,13 @@ export type PersonaProfileStore =
   | { family: BrowserFamily; label: string; state: 'failed'; message: string }
 
 // No seeding launch started because no supported browser was found, because a launched browser
-// held the one-browser slot, or for the reason `message` gives: the platform offers no launched
-// browser, another Persona's import held the slot, or the Egress checks refused.
+// held the one-browser slot, because the in-app session accepted no cookie, or for the reason
+// `message` gives: the platform offers no launched browser, another Persona's import held the
+// slot, or the Egress checks refused.
 export type PersonaProfilesResult =
   | { state: 'seeded'; stores: PersonaProfileStore[] }
   | { state: 'not-seeded'; reason: 'no-browser' | 'browser-running' }
+  | { state: 'not-seeded'; reason: 'no-cookies' }
   | { state: 'not-seeded'; reason: 'not-started'; message: string }
 
 // Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It

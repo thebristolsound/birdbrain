@@ -13,6 +13,13 @@ import type { EnqueueResult, RecaptureEnqueuePayload } from '@shared/ipc'
 vi.mock('@renderer/components/captures/ForensicsTab', () => ({
   ForensicsTab: () => <div data-testid="forensics-tab-stub" />
 }))
+// The section's own facts are tested in CaptureMethodSection.test.tsx; here, where it sits and
+// that its link to the verification result opens Chain of custody.
+vi.mock('@renderer/components/captures/CaptureMethodSection', () => ({
+  CaptureMethodSection: ({ onShowCustody }: { onShowCustody: () => void }) => (
+    <button data-testid="capture-method-stub" onClick={onShowCustody} />
+  )
+}))
 vi.mock('@renderer/components/captures/TagEditorPopover', () => ({
   TagEditorPopover: () => null
 }))
@@ -634,6 +641,37 @@ describe('CaptureDetailsPanel capture time', () => {
 
     expect((await screen.findByText(/MHTML Archive/)).getAttribute('title')).toBe(
       'Aug 1, 2026 21:04:05 UTC'
+    )
+  })
+})
+
+describe('CaptureDetailsPanel How it was taken (#1816)', () => {
+  it('sits above Chain of custody', async () => {
+    renderPanel()
+    const section = await screen.findByTestId('capture-method-stub')
+    const custody = screen.getByTestId('custody-section-toggle')
+    expect(section.compareDocumentPosition(custody) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('opens Chain of custody from its link to the verification result, and keeps it open', async () => {
+    renderPanel()
+    await settingsSettled()
+    expect(screen.queryByTestId('custody-section-body')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('capture-method-stub'))
+    expect(screen.getByTestId('custody-section-body')).toBeTruthy()
+    await waitFor(() =>
+      expect(settingsUpdate).toHaveBeenLastCalledWith({ custodySectionOpen: true })
+    )
+
+    fireEvent.click(screen.getByTestId('capture-method-stub'))
+    expect(screen.getByTestId('custody-section-body')).toBeTruthy()
+  })
+
+  it('names the method of a launched Capture in the Captured row', async () => {
+    renderPanel({ capture: { ...capture, method: 'launched' } })
+    expect((await screen.findByText(/MHTML Archive/)).textContent).toMatch(
+      / · MHTML Archive · Launched browser$/
     )
   })
 })

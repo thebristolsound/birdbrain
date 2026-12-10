@@ -60,6 +60,7 @@ import { NoteEditor } from '@renderer/components/notes/NoteEditor'
 import { useNoteEditor } from '@renderer/components/notes/useNoteEditor'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
 import { ForensicsTab } from '@renderer/components/captures/ForensicsTab'
+import { CaptureMethodSection } from '@renderer/components/captures/CaptureMethodSection'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
 
@@ -206,10 +207,13 @@ export function CaptureDetailsPanel({
     onOpenAddNote()
   }
 
-  function toggleCustody() {
-    const open = !custodyOpen
+  function setCustodyOpen(open: boolean) {
     setCustodyChoice(open)
     updateSettings.mutate({ custodySectionOpen: open })
+  }
+
+  function toggleCustody() {
+    setCustodyOpen(!custodyOpen)
   }
 
   function handleRecapture() {
@@ -427,6 +431,12 @@ export function CaptureDetailsPanel({
           />
         )}
       </section>
+
+      <CaptureMethodSection
+        capture={capture}
+        caseId={caseId}
+        onShowCustody={() => setCustodyOpen(true)}
+      />
 
       {/* Chain of custody (absorbs the old Forensics tab) */}
       <section className="border-b border-border [&:last-child]:border-b-0">

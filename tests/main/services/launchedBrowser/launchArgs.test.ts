@@ -47,6 +47,24 @@ describe('buildLaunchArgs', () => {
     )
   })
 
+  // #1833: a seeding launch opens no window and no page, and is otherwise the same list.
+  it('pins the seeding list: the start page replaced by no startup window, and nothing else', () => {
+    expect(buildLaunchArgs({ profileDir: PROFILE, egress: DIRECT, windowless: true })).toEqual([
+      ...ALWAYS.slice(0, -1),
+      '--no-startup-window'
+    ])
+    expect(buildLaunchArgs({ profileDir: PROFILE, egress: TOR, windowless: true })).toEqual([
+      ...ALWAYS.slice(0, -1),
+      '--proxy-server=socks5://127.0.0.1:9050',
+      '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+      '--no-startup-window'
+    ])
+    for (const egress of [DIRECT, TOR, HTTP_PROXY]) {
+      const args = buildLaunchArgs({ profileDir: PROFILE, egress, windowless: true })
+      expect(excludedIn(args)).toEqual([])
+    }
+  })
+
   it('names no direct:// fallback and no bypass list in either list', () => {
     for (const egress of [DIRECT, TOR, HTTP_PROXY]) {
       const args = buildLaunchArgs({ profileDir: PROFILE, egress })

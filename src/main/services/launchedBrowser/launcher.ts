@@ -177,7 +177,7 @@ function seconds(ms: number): string {
 }
 
 // Resolves true if `promise` settles within `ms`, false otherwise.
-function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
+export function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), ms)
@@ -185,15 +185,16 @@ function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
   return Promise.race([promise.then(() => true), late]).finally(() => clearTimeout(timer))
 }
 
-function isWritable(stream: Readable | Writable | null | undefined): stream is Writable {
+export function isWritable(stream: Readable | Writable | null | undefined): stream is Writable {
   return typeof (stream as Writable | undefined)?.write === 'function'
 }
 
-function isReadable(stream: Readable | Writable | null | undefined): stream is Readable {
+export function isReadable(stream: Readable | Writable | null | undefined): stream is Readable {
   return typeof (stream as Readable | undefined)?.read === 'function'
 }
 
-const defaultSpawn: SpawnBrowser = (command, args, options) => nodeSpawn(command, args, options)
+export const defaultSpawn: SpawnBrowser = (command, args, options) =>
+  nodeSpawn(command, args, options)
 
 export async function launchBrowser(
   request: LaunchRequest,

@@ -79,7 +79,7 @@ function useModalEscape(open: boolean, onClose: () => void) {
   }, [open, onClose])
 
   // AnimatePresence keeps the content mounted for the exit animation, so the
-  // element carrying role="dialog" outlives `open` by roughly 150ms. Anything
+  // element carrying role="dialog" outlives `open` by about 600ms. Anything
   // asking "is a dialog up?" therefore cannot ask the DOM. This registration
   // is the answer instead, and it is deliberately keyed on `open` alone — the
   // same dependency as the Escape-to-close listener above, so the guard other
@@ -107,7 +107,7 @@ function useModalFocus(
   const openerRef = useRef<HTMLElement | null>(null)
 
   // Keyed on `open` rather than on the content unmounting, so the hand-back
-  // happens when the dialog stops owning the keyboard instead of ~150ms later
+  // happens when the dialog stops owning the keyboard instead of ~600ms later
   // when AnimatePresence finishes the exit animation.
   //
   // A layout effect, not a passive one, for the sake of the dialogs that pick

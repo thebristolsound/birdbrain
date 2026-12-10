@@ -96,7 +96,7 @@ describe('design-system primitives', () => {
     })
 
     // AnimatePresence keeps the content mounted for the exit animation, so
-    // role="dialog" outlives the close by ~150ms and a DOM query for it is not
+    // role="dialog" outlives the close by ~600ms and a DOM query for it is not
     // a truthful "a dialog is up" signal. The registration is, and it has to
     // track `open` rather than the unmount (#686).
     it('registers while open and releases on close, before the exit animation ends', () => {

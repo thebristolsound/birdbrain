@@ -11,12 +11,9 @@ import {
 } from '@shared/types'
 import { BoundTlsSchema } from '@shared/schemas'
 import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
-import {
-  BOUND_TLS_ABSENCE_TEXT,
-  NOT_RECORDED_TEXT,
-  WITHHELD_TEXT
-} from '@renderer/components/captures/captureMethodModel'
+import { NOT_RECORDED_TEXT, WITHHELD_TEXT } from '@renderer/components/captures/captureMethodModel'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { BOUND_TLS_ABSENCE_WORDING } from '../helpers/captureMethodWording'
 
 // The Bound TLS Details block of the Headers & TLS tab (#1816): a block of its own, apart from
 // the corroboration-only certificate chain, which describes a later connection.
@@ -120,7 +117,7 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     getMethodFacts.mockResolvedValue({ status: 'recorded', facts: { boundTlsAbsent: absence } })
     renderTab(capture())
     const value = await within(screen.getByTestId('bound-tls')).findByTestId('fact-recorded')
-    expect(value.textContent).toBe(`None · ${BOUND_TLS_ABSENCE_TEXT[absence]}`)
+    expect(value.textContent).toBe(`None · ${BOUND_TLS_ABSENCE_WORDING[absence]}`)
   })
 
   it('shows the not-recorded form for a Capture whose entry records neither', async () => {

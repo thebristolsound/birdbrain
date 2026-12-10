@@ -15,12 +15,9 @@ import {
 import { CaptureInventorySchema, type CaptureInventory } from '@shared/schemas'
 import { CaptureMethodSection } from '@renderer/components/captures/CaptureMethodSection'
 import {
-  BOUND_TLS_ABSENCE_TEXT,
   CAPTURE_METHOD_DOCS_URL,
   NOTHING_MISSING_TEXT,
   NOT_RECORDED_TEXT,
-  PDF_ABSENCE_TEXT,
-  TRANSACTION_RECORD_ABSENCE_TEXT,
   WITHHELD_TEXT,
   captureMethodView,
   factRows,
@@ -28,10 +25,15 @@ import {
   scrollToLoadText
 } from '@renderer/components/captures/captureMethodModel'
 import { fakeBridge } from '../renderer/fakeBridge'
+import {
+  BOUND_TLS_ABSENCE_WORDING,
+  PDF_ABSENCE_WORDING,
+  TRANSACTION_RECORD_ABSENCE_WORDING
+} from '../helpers/captureMethodWording'
 
 // The "How it was taken" section of Capture details (#1816), against the accepted drawing's
-// frames. The reason lists are iterated, so a reason added to the schema fails here until it has
-// wording.
+// frames. The reason lists are iterated against the wording the helper writes out, so a reason
+// added to the schema fails here until it has wording.
 
 const INVENTORY = CaptureInventorySchema.parse({
   mhtml: { present: true, pinnedImages: 2, pinnedImagesNotLoaded: 0 },
@@ -126,7 +128,6 @@ describe('captureMethodModel wording', () => {
   it.each(TRANSACTION_RECORD_ABSENCE_REASONS)(
     'words an absent Transaction Record for %s',
     (reason) => {
-      expect(TRANSACTION_RECORD_ABSENCE_TEXT[reason]).toBeTruthy()
       const facts = {
         inventory: withInventory((i) => {
           i.transactionRecord = { present: false, reason }
@@ -136,14 +137,13 @@ describe('captureMethodModel wording', () => {
         {
           recorded: true,
           text: 'Absent',
-          detail: TRANSACTION_RECORD_ABSENCE_TEXT[reason]
+          detail: TRANSACTION_RECORD_ABSENCE_WORDING[reason]
         }
       )
     }
   )
 
   it.each(PDF_ABSENCE_REASONS)('words an absent PDF for %s', (reason) => {
-    expect(PDF_ABSENCE_TEXT[reason]).toBeTruthy()
     const facts = {
       inventory: withInventory((i) => {
         i.pdf = { present: false, reason }
@@ -152,7 +152,7 @@ describe('captureMethodModel wording', () => {
     expect(rowValue(captureMethodView(capture(), recorded(facts)), 'pdf')).toEqual({
       recorded: true,
       text: 'Absent',
-      detail: PDF_ABSENCE_TEXT[reason]
+      detail: PDF_ABSENCE_WORDING[reason]
     })
   })
 
@@ -200,12 +200,11 @@ describe('captureMethodModel wording', () => {
   it.each(BOUND_TLS_ABSENCES)(
     'words absent Bound TLS Details for %s, as a recorded None',
     (absence) => {
-      expect(BOUND_TLS_ABSENCE_TEXT[absence]).toBeTruthy()
       const view = captureMethodView(capture(), recorded({ boundTlsAbsent: absence }))
       expect(rowValue(view, 'connection')).toEqual({
         recorded: true,
         text: 'None',
-        detail: BOUND_TLS_ABSENCE_TEXT[absence]
+        detail: BOUND_TLS_ABSENCE_WORDING[absence]
       })
     }
   )

@@ -11,7 +11,8 @@ import {
   COMPANION_FORMS,
   SCREENSHOT_FAILED,
   SCREENSHOT_TURNED_OFF,
-  SCROLL_NOT_REQUESTED
+  SCROLL_NOT_REQUESTED,
+  reExportedCompanionChain
 } from '../../helpers/companion'
 
 // A schema-7 verifier meeting an entry that carries a companion value
@@ -103,6 +104,15 @@ describe('a schema-7 verifier against entries carrying the companion values', ()
     const edited = JSON.parse(lines[1]) as Record<string, unknown>
     edited.signature = 'not-a-signature'
     const result = verify([lines[0], JSON.stringify(edited)])
+    expect(result.unsupported).toBeUndefined()
+    expect(result.brokenAt).toBe(1)
+    expect(result.reason).toBe('Invalid signature')
+  })
+
+  // #1199, shape 1. A schema-7 build reads this chain as tampering, so Case Archive
+  // version 17 keeps that build from importing an archive that holds it.
+  it('reports a companion entry another member signed, before an import, as tampering', () => {
+    const result = verify(reExportedCompanionChain())
     expect(result.unsupported).toBeUndefined()
     expect(result.brokenAt).toBe(1)
     expect(result.reason).toBe('Invalid signature')

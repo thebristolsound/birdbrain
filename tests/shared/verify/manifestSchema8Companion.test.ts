@@ -42,7 +42,8 @@ import {
   SCREENSHOT_TURNED_OFF,
   SCROLL_NOT_REQUESTED,
   companionFields,
-  companionFieldsWithout
+  companionFieldsWithout,
+  reExportedCompanionChain
 } from '../../helpers/companion'
 
 // Known-answer tests for the companion values of manifest schema 8
@@ -331,6 +332,12 @@ describe('manifest schema 8, companion values - the app verifier', () => {
 
   it('verifies the frozen companion entry in a signed chain', () => {
     const result = verify(buildSignedChain([SCHEMA_2_CAPTURE_BODY, COMPANION_CAPTURE_BODY]))
+    expect(result.reason).toBeUndefined()
+    expect(result.valid).toBe(true)
+  })
+
+  it('verifies a companion entry another member signed, before an import that carries its key', () => {
+    const result = verify(reExportedCompanionChain())
     expect(result.reason).toBeUndefined()
     expect(result.valid).toBe(true)
   })

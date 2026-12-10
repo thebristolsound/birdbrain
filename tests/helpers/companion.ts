@@ -1,3 +1,6 @@
+import { createHash, createSign, generateKeyPairSync } from 'crypto'
+import { signEntryHash } from '@main/services/signingKey'
+import { canonicalStringify } from '@shared/verify'
 import { ENGINE_HASHES, ENGINE_INVENTORY, ENGINE_SCROLL_TO_LOAD } from './captureEnginePackage'
 import { PERSONA_FIELDS, SCHEMA_2_CAPTURE_BODY } from './launchedBrowser'
 
@@ -82,4 +85,52 @@ export const COMPANION_CAPTURE_BODY = {
   pdfHash: 'e'.repeat(64),
   ...PERSONA_FIELDS,
   schemaVersion: 8
+}
+
+// The chain of a re-exported Shared Case (#1199, shape 1): another member's
+// schema-2 entry and the frozen companion entry, both signed by that member,
+// then this installation's import carrying the member's key. Verify it under
+// this installation's key, which must already be initialised.
+export function reExportedCompanionChain(): string[] {
+  const member = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  })
+  const signByMember = (hash: string): string =>
+    createSign('sha256').update(hash).sign(member.privateKey, 'base64')
+  const importBody = {
+    type: 'import',
+    caseId: 'case-reexported',
+    sourceCaseId: SCHEMA_2_CAPTURE_BODY.caseId,
+    sourceInstallationId: 'inst-member',
+    sourcePublicKeyPem: member.publicKey,
+    packageHash: 'a'.repeat(64),
+    idMapSha256: 'b'.repeat(64),
+    verificationResult: {
+      overallValid: true,
+      chainValid: true,
+      artifactCount: 1,
+      artifactFailureCount: 0,
+      captureCount: 2,
+      captureHashFailureCount: 0
+    },
+    timestamp: '2026-12-09T13:00:00.000Z',
+    operatorId: 'op-2',
+    operatorName: 'Robin Reviewer',
+    toolVersion: '0.4.0',
+    schemaVersion: 2
+  }
+  const steps: Array<[Record<string, unknown>, (hash: string) => string]> = [
+    [SCHEMA_2_CAPTURE_BODY, signByMember],
+    [COMPANION_CAPTURE_BODY, signByMember],
+    [importBody, signEntryHash]
+  ]
+  let prevHash = ''
+  return steps.map(([body, sign], index) => {
+    const full = { ...body, index, prevHash }
+    const entryHash = createHash('sha256').update(canonicalStringify(full)).digest('hex')
+    prevHash = entryHash
+    return JSON.stringify({ ...full, entryHash, signature: sign(entryHash) })
+  })
 }

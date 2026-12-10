@@ -139,23 +139,63 @@ describe('readCaptureMethodFacts', () => {
     expect(readCaptureMethodFacts('legacy-1', store)).toEqual({ status: 'no-entry' })
   })
 
+  it('answers no-entry for a legacy Capture even when its row carries an index', () => {
+    insertCapture({
+      id: 'legacy-2',
+      caseId,
+      url: 'https://example.com/legacy',
+      title: 'Legacy',
+      hash: 'a'.repeat(64),
+      timestamp: '2025-01-01T00:00:00.000Z',
+      format: 'html',
+      method: 'extension',
+      manifestIndex: 0
+    })
+    expect(readCaptureMethodFacts('legacy-2', store)).toEqual({ status: 'no-entry' })
+  })
+
   it('answers null for an id no row holds', () => {
     expect(readCaptureMethodFacts('no-such-capture', store)).toBeNull()
   })
 
-  it("gives a Duplicate its source's inventory, Scroll-to-load and Egress, and no Bound TLS Details", async () => {
+  async function duplicateOfEngine(): Promise<string> {
     await seed()
     const lifecycle = createCaptureLifecycle({
       selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle,
       store
     })
     const result = await lifecycle.duplicate(ENGINE_ID)
-    expect(result.status).toBe('duplicated')
-    if (result.status !== 'duplicated') return
+    if (result.status !== 'duplicated') throw new Error(`duplicate ${result.status}`)
+    return result.capture.id
+  }
+
+  function indexOf(id: string): number {
+    const row = getDb().prepare('SELECT manifest_index FROM captures WHERE id = ?').get(id) as {
+      manifest_index: number
+    }
+    return row.manifest_index
+  }
+
+  it("gives a Duplicate its source's inventory, Scroll-to-load and Egress, and no Bound TLS Details", async () => {
+    const duplicateId = await duplicateOfEngine()
     const { inventory, scrollToLoad } = ENGINE_ENTRY_FIELDS
-    expect(readCaptureMethodFacts(result.capture.id, store)).toEqual({
+    expect(readCaptureMethodFacts(duplicateId, store)).toEqual({
       status: 'recorded',
       facts: { inventory, scrollToLoad, ...EGRESS }
     })
+  })
+
+  // A Duplicate shares its source's Content Hash, so an index edited onto the other's entry still
+  // anchors the row's bytes; only the Capture id the entry names tells the two apart.
+  it("withholds every value when a Duplicate's row index is edited onto its source's entry", async () => {
+    const duplicateId = await duplicateOfEngine()
+    sql('UPDATE captures SET manifest_index = ? WHERE id = ?', indexOf(ENGINE_ID), duplicateId)
+    expect(readCaptureMethodFacts(duplicateId, store)).toEqual({ status: 'withheld' })
+  })
+
+  it("withholds every value when a source's row index is edited onto its Duplicate's entry", async () => {
+    const duplicateId = await duplicateOfEngine()
+    sql('UPDATE captures SET manifest_index = ? WHERE id = ?', indexOf(duplicateId), ENGINE_ID)
+    expect(readCaptureMethodFacts(ENGINE_ID, store)).toEqual({ status: 'withheld' })
   })
 })

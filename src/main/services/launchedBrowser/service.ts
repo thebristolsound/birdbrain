@@ -114,9 +114,9 @@ export interface LaunchedBrowserService {
   // check of the slot and its seeding launches.
   holdForImport: (personaId: string) => () => void
   // Fills the Persona's profile of each browser in `browsers` with `cookies`, one seeding launch
-  // at a time (#1833). It starts none on macOS, with no browser, while a launched browser holds
-  // the slot, or when the Egress checks refuse, and holds the slot while it runs. It checks the
-  // Egress before each browser and starts none after a refusal.
+  // at a time (#1833). It starts none on macOS, with no browser, while a launched browser or
+  // another import holds the slot, or when the Egress checks refuse, and holds the slot while it
+  // runs. It checks the Egress before each browser and starts none after a refusal.
   seedPersonaProfiles: (
     personaId: string,
     browsers: readonly LaunchableBrowser[],
@@ -640,7 +640,16 @@ export function createLaunchedBrowserService(
   ): Promise<PersonaProfilesResult> {
     if (unavailable) return { state: 'not-seeded', reason: 'not-started', message: unavailable }
     if (browsers.length === 0) return { state: 'not-seeded', reason: 'no-browser' }
-    if (active || seeding) return { state: 'not-seeded', reason: 'browser-running' }
+    if (active) return { state: 'not-seeded', reason: 'browser-running' }
+    if (seeding) {
+      return {
+        state: 'not-seeded',
+        reason: 'not-started',
+        message:
+          "Birdbrain was filling another Persona's browser profiles. Import again once that " +
+          'import ends.'
+      }
+    }
     const run = { controller: new AbortController(), egressChanged: false }
     seeding = run
     try {

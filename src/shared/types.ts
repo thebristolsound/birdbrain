@@ -733,7 +733,7 @@ export type PersonaProfileStore =
 
 // No seeding launch started because no supported browser was found, because a launched browser
 // held the one-browser slot, or for the reason `message` gives: the platform offers no launched
-// browser, or the Egress checks refused.
+// browser, another Persona's import held the slot, or the Egress checks refused.
 export type PersonaProfilesResult =
   | { state: 'seeded'; stores: PersonaProfileStore[] }
   | { state: 'not-seeded'; reason: 'no-browser' | 'browser-running' }

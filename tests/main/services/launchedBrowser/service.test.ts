@@ -1255,7 +1255,10 @@ describe('seeding Persona profiles from an import', () => {
     await until(() => seed.mock.calls.length === 1)
     expect(await h.service.seedPersonaProfiles('p-other', [CHROME], COOKIES)).toEqual({
       state: 'not-seeded',
-      reason: 'browser-running'
+      reason: 'not-started',
+      message:
+        "Birdbrain was filling another Persona's browser profiles. Import again once that " +
+        'import ends.'
     })
     const error = await h.service.launch(CHROME).catch((err: unknown) => err)
     expect(codeOf(error)).toBe('BROWSER_SEEDING')

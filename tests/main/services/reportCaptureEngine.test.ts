@@ -32,6 +32,12 @@ import {
   engineFields
 } from '../../helpers/captureEnginePackage'
 import { LAUNCHED_INVENTORY, LAUNCHED_TRANSACTION_RECORD } from '../../helpers/launchedBrowser'
+import {
+  SCREENSHOT_FAILED,
+  SCREENSHOT_TURNED_OFF,
+  companionFields,
+  companionFieldsWithout
+} from '../../helpers/companion'
 
 const OPTIONS: ExportOptions = {
   format: 'zip',
@@ -1047,5 +1053,48 @@ describe('report.html for a Capture taken in a launched browser', () => {
 
     // A source missing from the chain names no browser.
     expect(launchedFacts([duplicate]).get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
+  })
+})
+
+// Companion step 3 (#2378) gives the screenshot an absent form, and the report
+// takes one guard for it: no screenshot line. Its wording for the absence is
+// Companion step 5's.
+describe('report.html for a Capture whose screenshot is absent', () => {
+  it.each([SCREENSHOT_FAILED, SCREENSHOT_TURNED_OFF])(
+    'renders no screenshot line for a screenshot absent as $reason, and does not throw',
+    (screenshot) => {
+      const entry = engineCaptureEntry(companionFieldsWithout(screenshot), 8)
+      const facts = resolveCaptureEngineFacts(signedEntries([entry]), true)
+      expect(facts.get(ENGINE_CAPTURE_ID)?.facts.inventory?.screenshot).toEqual(screenshot)
+
+      let html = ''
+      expect(() => {
+        html = buildHtmlReport(
+          reportData([capture({ screenshotHash: undefined })], {
+            captureEngineByCaptureId: facts
+          }),
+          OPTIONS
+        )
+      }).not.toThrow()
+
+      expect(html).toContain('Artifact inventory')
+      expect(html).not.toContain('<strong>Screenshot:</strong>')
+      expect(html).toContain(
+        'Transaction Record:</strong> not taken: the network recording did not cover this page.'
+      )
+      expect(html).toContain('PDF:</strong> taken, printed after network collection stopped')
+    }
+  )
+
+  it('still renders the screenshot line for the same Capture with its screenshot', () => {
+    const entry = engineCaptureEntry(companionFields(), 8)
+    const facts = resolveCaptureEngineFacts(signedEntries([entry]), true)
+    const html = buildHtmlReport(
+      reportData([capture()], { captureEngineByCaptureId: facts }),
+      OPTIONS
+    )
+    expect(html).toMatch(
+      /<strong>Screenshot:<\/strong> taken, 1280 × 24800 pixels, of a\s+content area of 1280 × 40000 CSS/
+    )
   })
 })

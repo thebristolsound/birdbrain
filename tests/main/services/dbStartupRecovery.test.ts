@@ -821,6 +821,29 @@ describe('startup recovery of an unreadable database', () => {
       expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('later log')
     })
 
+    // #2403 review. The comparison runs after the last check, so a log written while that
+    // check runs is never removed without a copy.
+    it('stops when a write-ahead log appears during the check before the replace', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      let staged = false
+      fsHooks.afterCopy = (dest) => {
+        if (dest === `${dbPath}.restore.partial`) staged = true
+      }
+      fsHooks.failOn = (op, target) => {
+        if (staged && op === 'copyFileSync' && target.includes('.check-')) {
+          staged = false
+          writeFileSync(`${dbPath}-wal`, 'written during the check')
+        }
+        return null
+      }
+
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('written during the check')
+    })
+
     // What a failed restore leaves behind (#2390 review): the file's bytes can stay and
     // its write-ahead log still be gone, so the window may not say nothing changed.
     it('leaves a failed rename without the write-ahead log, which the kept copy holds', () => {

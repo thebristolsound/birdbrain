@@ -13,11 +13,14 @@ import {
 } from '@main/services/launchedBrowser/egressChecks'
 import { launchBrowser, type LauncherDeps } from '@main/services/launchedBrowser/launcher'
 import { personaProfileDir } from '@main/services/launchedBrowser/profiles'
+import type { SeedingRequest } from '@main/services/launchedBrowser/seeding'
 import {
   createLaunchedBrowserService,
+  MACOS_UNAVAILABLE,
   type LaunchedBrowserService,
   type LaunchedBrowserServiceDeps
 } from '@main/services/launchedBrowser/service'
+import type { ImportedCookie } from '@main/services/persona/cookieFiles'
 import {
   FAKE_VERSION,
   fakeBrowser,
@@ -89,6 +92,8 @@ interface HarnessOptions {
   now?: () => number
   readPersona?: LaunchedBrowserServiceDeps['readPersona']
   profileHeld?: LaunchedBrowserServiceDeps['profileHeld']
+  seed?: LaunchedBrowserServiceDeps['seed']
+  platform?: NodeJS.Platform
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -124,6 +129,8 @@ function harness(options: HarnessOptions = {}) {
     emitStatus: (status) => statuses.push(status),
     readPersona: options.readPersona,
     profileHeld: options.profileHeld,
+    seed: options.seed,
+    platform: options.platform,
     log
   })
   ref.service = service
@@ -1124,5 +1131,256 @@ describe('quitting and a browser that will not close', () => {
       expect.any(Error)
     )
     expect(h.service.status()).toEqual({ state: 'none' })
+  })
+})
+
+// #1833: an import fills each listed browser's Persona profile, one seeding launch at a time.
+describe('seeding Persona profiles from an import', () => {
+  const HARBOR = { id: 'p-harbor', label: 'Harbor Desk' }
+  const readPersona = (id: string) => (id === HARBOR.id ? { ...HARBOR } : undefined)
+  const BRAVE = {
+    family: 'brave' as const,
+    label: 'Brave',
+    executablePath: '/opt/brave.com/brave/brave'
+  }
+  const COOKIES: ImportedCookie[] = [
+    {
+      line: 1,
+      name: 'sid',
+      value: 'v',
+      domain: '.example.com',
+      hostOnly: false,
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'lax'
+    }
+  ]
+  const STOPPED_BY_EGRESS =
+    'The Egress changed while Birdbrain filled browser profiles, so it stopped.'
+
+  // A seeding launch that answers at once, or for a family in `held` waits until its run stops.
+  function seeder(held: string[] = []) {
+    const requests: SeedingRequest[] = []
+    const seed = vi.fn(async (request: SeedingRequest) => {
+      requests.push(request)
+      if (held.includes(request.browser.family)) {
+        await new Promise((_resolve, reject) =>
+          request.signal?.addEventListener('abort', () => reject(new Error('killed')))
+        )
+      }
+      return { accepted: request.cookies.length, rejected: [] }
+    })
+    return { seed, requests }
+  }
+
+  it("fills each browser's profile in turn through the Egress, and frees the slot after", async () => {
+    const { seed, requests } = seeder()
+    const h = harness({ egress: PROXY, readPersona, profileHeld: () => false, seed })
+    expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME, BRAVE], COOKIES)).toEqual({
+      state: 'seeded',
+      stores: [
+        { family: 'chrome', label: 'Google Chrome', state: 'seeded', accepted: 1, rejected: [] },
+        { family: 'brave', label: 'Brave', state: 'seeded', accepted: 1, rejected: [] }
+      ]
+    })
+    expect(requests.map(({ browser }) => browser)).toEqual([CHROME, BRAVE])
+    for (const request of requests) {
+      expect(request).toMatchObject({
+        egress: { kind: 'proxy', proxyUrl: 'socks5://10.0.0.2:1080' },
+        sessionDataPath: sessionData,
+        personaId: HARBOR.id,
+        cookies: COOKIES
+      })
+    }
+    expect(h.statuses).toEqual([])
+    expect(h.session.snapshot().sessionActive).toBe(false)
+    h.session.activateCase('case-1')
+    await expect(h.service.launch(CHROME)).resolves.toMatchObject({ state: 'open' })
+    await h.service.endCaptureSession()
+  })
+
+  it('starts none on macOS, and says why', async () => {
+    const { seed } = seeder()
+    const h = harness({ platform: 'darwin', seed })
+    expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)).toEqual({
+      state: 'not-seeded',
+      reason: 'not-started',
+      message: MACOS_UNAVAILABLE
+    })
+    expect(seed).not.toHaveBeenCalled()
+  })
+
+  it('starts none with no browser listed', async () => {
+    const { seed } = seeder()
+    const h = harness({ seed })
+    expect(await h.service.seedPersonaProfiles(HARBOR.id, [], COOKIES)).toEqual({
+      state: 'not-seeded',
+      reason: 'no-browser'
+    })
+    expect(seed).not.toHaveBeenCalled()
+  })
+
+  it('starts none while a launched browser holds the slot', async () => {
+    const { seed } = seeder()
+    const h = harness({ seed })
+    h.session.activateCase('case-1')
+    await h.service.launch(CHROME)
+    expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)).toEqual({
+      state: 'not-seeded',
+      reason: 'browser-running'
+    })
+    expect(seed).not.toHaveBeenCalled()
+    await h.service.endCaptureSession()
+  })
+
+  it('starts none while another import fills profiles, refuses a launch then, and stops on quit', async () => {
+    const { seed } = seeder(['chrome'])
+    const h = harness({ readPersona, profileHeld: () => false, seed })
+    h.session.activateCase('case-1')
+    const first = h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)
+    await until(() => seed.mock.calls.length === 1)
+    expect(await h.service.seedPersonaProfiles('p-other', [CHROME], COOKIES)).toEqual({
+      state: 'not-seeded',
+      reason: 'browser-running'
+    })
+    const error = await h.service.launch(CHROME).catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_SEEDING')
+    expect((error as Error).message).toBe(
+      "Birdbrain is filling a Persona's browser profiles from a cookie import. Launch again " +
+        'once the import ends.'
+    )
+    expect(h.fakes).toEqual([])
+    h.service.killForQuit()
+    expect(await first).toEqual({
+      state: 'seeded',
+      stores: [
+        {
+          family: 'chrome',
+          label: 'Google Chrome',
+          state: 'failed',
+          message: 'Birdbrain stopped filling browser profiles.'
+        }
+      ]
+    })
+    expect(seed).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts none when the proxy accepts no connection, and says why', async () => {
+    const { seed } = seeder()
+    const h = harness({
+      egress: PROXY,
+      seed,
+      egressChecks: { connect: async () => Promise.reject(new Error('connect ECONNREFUSED')) }
+    })
+    const result = await h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)
+    expect(result).toEqual({
+      state: 'not-seeded',
+      reason: 'not-started',
+      message: expect.stringContaining('socks5://10.0.0.2:1080')
+    })
+    expect(seed).not.toHaveBeenCalled()
+    expect(h.log.warn).toHaveBeenCalledWith(
+      'launchedBrowser',
+      'launchedBrowser.launch_failed',
+      undefined,
+      expect.objectContaining({ code: 'EGRESS_PROXY_UNREACHABLE' })
+    )
+  })
+
+  it('fails the store whose profile a leftover browser holds, and fills the rest', async () => {
+    const { seed, requests } = seeder()
+    const chromeProfile = personaProfileDir(sessionData, HARBOR.id, 'chrome')
+    const h = harness({ readPersona, profileHeld: (dir) => dir === chromeProfile, seed })
+    expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME, BRAVE], COOKIES)).toEqual({
+      state: 'seeded',
+      stores: [
+        {
+          family: 'chrome',
+          label: 'Google Chrome',
+          state: 'failed',
+          message:
+            "A Google Chrome left running from an earlier run holds Harbor Desk's browser " +
+            'profile. Close it, then import again.'
+        },
+        { family: 'brave', label: 'Brave', state: 'seeded', accepted: 1, rejected: [] }
+      ]
+    })
+    expect(requests.map(({ browser }) => browser.family)).toEqual(['brave'])
+  })
+
+  it('fails the store whose seeding launch fails, logs it, and fills the next', async () => {
+    const failure = Object.assign(new Error('Google Chrome could not be started: spawn EACCES'), {
+      code: 'BROWSER_SPAWN_FAILED'
+    })
+    const seed = vi.fn(async (request: SeedingRequest) => {
+      if (request.browser.family === 'chrome') throw failure
+      return { accepted: 1, rejected: [{ line: 2, reason: 'rejected-by-session' as const }] }
+    })
+    const h = harness({ readPersona, profileHeld: () => false, seed })
+    expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME, BRAVE], COOKIES)).toEqual({
+      state: 'seeded',
+      stores: [
+        {
+          family: 'chrome',
+          label: 'Google Chrome',
+          state: 'failed',
+          message: 'Google Chrome could not be started: spawn EACCES'
+        },
+        {
+          family: 'brave',
+          label: 'Brave',
+          state: 'seeded',
+          accepted: 1,
+          rejected: [{ line: 2, reason: 'rejected-by-session' }]
+        }
+      ]
+    })
+    expect(h.log.warn).toHaveBeenCalledWith(
+      'launchedBrowser',
+      'launchedBrowser.launch_failed',
+      undefined,
+      failure
+    )
+  })
+
+  it('stops when the Egress changes: the running store and the rest fail with the reason', async () => {
+    const { seed } = seeder(['chrome'])
+    const h = harness({ readPersona, profileHeld: () => false, seed })
+    const seeding = h.service.seedPersonaProfiles(HARBOR.id, [CHROME, BRAVE], COOKIES)
+    await until(() => seed.mock.calls.length === 1)
+    h.changeEgress(PROXY)
+    expect(await seeding).toEqual({
+      state: 'seeded',
+      stores: [
+        { family: 'chrome', label: 'Google Chrome', state: 'failed', message: STOPPED_BY_EGRESS },
+        { family: 'brave', label: 'Brave', state: 'failed', message: STOPPED_BY_EGRESS }
+      ]
+    })
+    expect(seed).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a launch under a Persona its import holds until the last hold is released', async () => {
+    const h = harness({ readPersona, profileHeld: () => false })
+    h.session.activateCase('case-1')
+    const releaseFirst = h.service.holdForImport(HARBOR.id)
+    const releaseSecond = h.service.holdForImport(HARBOR.id)
+    const refused = async () => {
+      const error = await h.service.launch(CHROME, HARBOR.id).catch((err: unknown) => err)
+      expect(codeOf(error)).toBe('PERSONA_IMPORTING')
+      expect((error as Error).message).toBe(
+        'Birdbrain is importing cookies for that Persona. Launch again once the import ends.'
+      )
+      expect(h.fakes).toEqual([])
+    }
+    await refused()
+    releaseFirst()
+    await refused()
+    releaseSecond()
+    await expect(h.service.launch(CHROME, HARBOR.id)).resolves.toMatchObject({
+      state: 'open',
+      browser: { persona: HARBOR }
+    })
+    await h.service.endCaptureSession()
   })
 })

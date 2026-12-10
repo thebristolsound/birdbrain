@@ -1,15 +1,19 @@
 import type {
   BirdbrainSettings,
   EgressSetting,
+  KnownEgress,
   LaunchedBrowserNotice,
   LaunchedBrowserStatus,
   LaunchedBrowserStep,
   LaunchedBrowserSummary,
-  Persona
+  Persona,
+  PersonaProfileStore,
+  PersonaProfilesResult
 } from '@shared/types'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { logger, type Logger } from '@main/services/logger'
 import type { SessionService } from '@main/services/session'
+import type { ImportedCookie } from '@main/services/persona/cookieFiles'
 import { getSettings, onEgressChange, recordLaunchedBrowserVersion } from '@main/services/settings'
 import type { FoundBrowser } from '@main/services/launchedBrowser/discovery'
 import { prepareEgressChecks, type EgressGuard } from '@main/services/launchedBrowser/egressChecks'
@@ -27,6 +31,11 @@ import {
   type LaunchedCapturesDeps
 } from '@main/services/launchedBrowser/captures'
 import { personaProfileDir, profileInUse } from '@main/services/launchedBrowser/profiles'
+import {
+  seedPersonaProfile,
+  type SeedingRequest,
+  type SeedingResult
+} from '@main/services/launchedBrowser/seeding'
 import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 
@@ -35,7 +44,8 @@ import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 // and starts the Capture Session, or joins the running one, only once the browser has passed
 // its checks. Ending the Capture Session closes the browser; the browser closing leaves the
 // Capture Session running. While the browser runs, opening another Case does not move the
-// Capture Session (the session service's pin).
+// Capture Session (the session service's pin). A Persona's cookie import seeds its profiles through
+// windowless seeding launches (#1833), which hold the same slot and start no Capture Session.
 
 export type LaunchableBrowser = Pick<FoundBrowser, 'family' | 'label' | 'executablePath'>
 
@@ -60,6 +70,8 @@ export interface LaunchedBrowserServiceDeps {
   readPersona?: (personaId: string) => LaunchedPersona | undefined
   // Whether a browser holds the profile folder (`profileInUse`).
   profileHeld?: (profileDir: string) => boolean
+  // One seeding launch (`seedPersonaProfile`).
+  seed?: (request: SeedingRequest) => Promise<SeedingResult>
   log?: Pick<Logger, 'info' | 'warn' | 'error'>
   // Clicked Captures (#1832). Without it the browser launches and records nothing. Without
   // `selectorCheck` no page is checked against the Active Case's Selectors (#2423).
@@ -98,6 +110,17 @@ export interface LaunchedBrowserService {
   // in the turn it checks the slot and releases it once it settles, so nothing can refuse the
   // deletion after its first change.
   holdForDeletion: (personaId: string) => () => void
+  // The same hold for a cookie import, so the Persona's browser cannot open between the import's
+  // check of the slot and its seeding launches.
+  holdForImport: (personaId: string) => () => void
+  // Fills the Persona's profile of each browser in `browsers` with `cookies`, one seeding launch
+  // at a time (#1833). It starts none on macOS, with no browser, while a launched browser holds
+  // the slot, or when the Egress checks refuse, and holds the slot while it runs.
+  seedPersonaProfiles: (
+    personaId: string,
+    browsers: readonly LaunchableBrowser[],
+    cookies: readonly ImportedCookie[]
+  ) => Promise<PersonaProfilesResult>
   // Stops the Capture Session and settles once the launched browser has exited, or Birdbrain
   // has given up on it.
   endCaptureSession: () => Promise<void>
@@ -148,6 +171,20 @@ function codedError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code })
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+// A counted hold per Persona, since two of one kind can overlap. Returns its release.
+function hold(holds: Map<string, number>, personaId: string): () => void {
+  holds.set(personaId, (holds.get(personaId) ?? 0) + 1)
+  return () => {
+    const left = (holds.get(personaId) ?? 1) - 1
+    if (left > 0) holds.set(personaId, left)
+    else holds.delete(personaId)
+  }
+}
+
 function noticeOf(error: unknown): LaunchedBrowserNotice {
   const { code, message } = error as { code?: unknown; message?: unknown }
   return { code: String(code), message: String(message) }
@@ -172,6 +209,7 @@ export function createLaunchedBrowserService(
     emitStatus,
     readPersona = livePersona,
     profileHeld = (profileDir: string) => profileInUse(profileDir),
+    seed = (request: SeedingRequest) => seedPersonaProfile(request),
     log = logger,
     platform = process.platform,
     shortcut,
@@ -184,8 +222,11 @@ export function createLaunchedBrowserService(
     ? { state: 'none', launchUnavailable: unavailable }
     : { state: 'none' }
   let active: Attempt | null = null
-  // Holds per Persona being deleted, counted because two deletions of one Persona can overlap.
+  // The seeding run that holds the slot; an Egress change or a quit stops it.
+  let seeding: { controller: AbortController; egressChanged: boolean } | null = null
+  // Holds per Persona being deleted, or importing.
   const deleting = new Map<string, number>()
+  const importing = new Map<string, number>()
 
   function setStatus(next: LaunchedBrowserStatus): void {
     current = next
@@ -320,6 +361,10 @@ export function createLaunchedBrowserService(
   }
 
   function egressChanged(): void {
+    if (seeding) {
+      seeding.egressChanged = true
+      seeding.controller.abort()
+    }
     const attempt = active
     if (!attempt || attempt.closing) return
     if (!attempt.browser) {
@@ -492,6 +537,12 @@ export function createLaunchedBrowserService(
         'PERSONA_NOT_FOUND'
       )
     }
+    if (importing.has(personaId)) {
+      throw codedError(
+        'Birdbrain is importing cookies for that Persona. Launch again once the import ends.',
+        'PERSONA_IMPORTING'
+      )
+    }
     const persona = readPersona(personaId)
     if (!persona) {
       throw codedError(
@@ -520,6 +571,13 @@ export function createLaunchedBrowserService(
         `Birdbrain runs one launched browser at a time, and ${current.browser.label} is ` +
           `${BUSY[current.state]}.`,
         'BROWSER_ALREADY_RUNNING'
+      )
+    }
+    if (seeding) {
+      throw codedError(
+        "Birdbrain is filling a Persona's browser profiles from a cookie import. Launch again " +
+          'once the import ends.',
+        'BROWSER_SEEDING'
       )
     }
     // Read the way the Capture Lifecycle's operator gate reads it (trimmedOperatorName).
@@ -574,6 +632,72 @@ export function createLaunchedBrowserService(
     }
   }
 
+  async function seedProfiles(
+    personaId: string,
+    browsers: readonly LaunchableBrowser[],
+    cookies: readonly ImportedCookie[]
+  ): Promise<PersonaProfilesResult> {
+    if (unavailable) return { state: 'not-seeded', reason: 'not-started', message: unavailable }
+    if (browsers.length === 0) return { state: 'not-seeded', reason: 'no-browser' }
+    if (active || seeding) return { state: 'not-seeded', reason: 'browser-running' }
+    const run = { controller: new AbortController(), egressChanged: false }
+    seeding = run
+    try {
+      // A seeding launch follows the Egress and fails closed, as every launch does (ADR-0034).
+      let egress: KnownEgress
+      try {
+        egress = (await prepareEgress(readSettings().egress, browsers[0].label)).egress
+      } catch (error) {
+        log.warn('launchedBrowser', 'launchedBrowser.launch_failed', undefined, error)
+        return { state: 'not-seeded', reason: 'not-started', message: messageOf(error) }
+      }
+      const personaLabel = readPersona(personaId)?.label ?? 'the Persona'
+      const { signal } = run.controller
+      const stopped = (): string =>
+        run.egressChanged
+          ? 'The Egress changed while Birdbrain filled browser profiles, so it stopped.'
+          : 'Birdbrain stopped filling browser profiles.'
+      const stores: PersonaProfileStore[] = []
+      for (const browser of browsers) {
+        const { family, label } = browser
+        if (signal.aborted) {
+          stores.push({ family, label, state: 'failed', message: stopped() })
+          continue
+        }
+        // A launch on a profile another browser holds exits without answering (P14).
+        if (profileHeld(personaProfileDir(sessionDataPath, personaId, family))) {
+          stores.push({
+            family,
+            label,
+            state: 'failed',
+            message:
+              `A ${label} left running from an earlier run holds ${personaLabel}'s browser ` +
+              'profile. Close it, then import again.'
+          })
+          continue
+        }
+        try {
+          const { accepted, rejected } = await seed({
+            browser,
+            egress,
+            sessionDataPath,
+            personaId,
+            cookies,
+            signal
+          })
+          stores.push({ family, label, state: 'seeded', accepted, rejected })
+        } catch (error) {
+          log.warn('launchedBrowser', 'launchedBrowser.launch_failed', undefined, error)
+          const message = signal.aborted ? stopped() : messageOf(error)
+          stores.push({ family, label, state: 'failed', message })
+        }
+      }
+      return { state: 'seeded', stores }
+    } finally {
+      seeding = null
+    }
+  }
+
   async function captureTabOf(
     targetId: string,
     request: CaptureRequest
@@ -606,14 +730,9 @@ export function createLaunchedBrowserService(
     status: () => current,
     launch: launchOne,
     launchedPersona: () => active?.summary.persona,
-    holdForDeletion: (personaId) => {
-      deleting.set(personaId, (deleting.get(personaId) ?? 0) + 1)
-      return () => {
-        const left = (deleting.get(personaId) ?? 1) - 1
-        if (left > 0) deleting.set(personaId, left)
-        else deleting.delete(personaId)
-      }
-    },
+    holdForDeletion: (personaId) => hold(deleting, personaId),
+    holdForImport: (personaId) => hold(importing, personaId),
+    seedPersonaProfiles: seedProfiles,
     endCaptureSession: async () => {
       const attempt = active
       session.stop()
@@ -628,6 +747,7 @@ export function createLaunchedBrowserService(
     capture: captureTabOf,
     shortcutPressed,
     killForQuit: () => {
+      seeding?.controller.abort()
       const attempt = active
       if (attempt?.browser) attempt.browser.kill()
       else if (attempt) abort(attempt, 'quit')

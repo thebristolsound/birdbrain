@@ -208,6 +208,20 @@ export interface LaunchedBrowserOption {
   lastVersion: string | null
 }
 
+// The browsers a Persona's cookie import seeds (#1833): one per family, since a family's
+// executables share its profile. The Operator's chosen executable stands for its family, and
+// otherwise the first one listed: discovery lists Brave before Brave Origin.
+export function seedingBrowsers<B extends Pick<LaunchedBrowserOption, 'family' | 'chosen'>>(
+  options: readonly B[]
+): B[] {
+  const byFamily = new Map<BrowserFamily, B>()
+  for (const option of options) {
+    const held = byFamily.get(option.family)
+    if (!held || (option.chosen && !held.chosen)) byFamily.set(option.family, option)
+  }
+  return [...byFamily.values()]
+}
+
 // A launched browser still running from before Birdbrain last quit (state 13), which Birdbrain
 // cannot reconnect to. `profile` is the browser profile it holds: a throwaway one, or the folder
 // of a Persona that has no row.
@@ -695,11 +709,35 @@ export interface CookieRejection {
   reason: CookieRejectionReason
 }
 
+// `accepted` and `rejected` are the partition's: every row it did not load, the file's own
+// rejections included. `profiles` is what the import did to the launched browser's profiles
+// (#1833), and the `personas` row keeps none of it.
 export interface PersonaImportResult {
   accepted: number
   rejected: CookieRejection[]
   importedAt: string
+  profiles: PersonaProfilesResult
 }
+
+// One browser family's Persona profile in an import (#1833), named by the browser the seeding
+// launch started. `rejected` holds only the lines that browser refused (`rejected-by-session`).
+export type PersonaProfileStore =
+  | {
+      family: BrowserFamily
+      label: string
+      state: 'seeded'
+      accepted: number
+      rejected: CookieRejection[]
+    }
+  | { family: BrowserFamily; label: string; state: 'failed'; message: string }
+
+// No seeding launch started because no supported browser was found, because a launched browser
+// held the one-browser slot, or for the reason `message` gives: the platform offers no launched
+// browser, or the Egress checks refused.
+export type PersonaProfilesResult =
+  | { state: 'seeded'; stores: PersonaProfileStore[] }
+  | { state: 'not-seeded'; reason: 'no-browser' | 'browser-running' }
+  | { state: 'not-seeded'; reason: 'not-started'; message: string }
 
 // Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It
 // does not protect the partition's cookie store, which the build writes

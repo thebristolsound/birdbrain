@@ -2,7 +2,12 @@ import { readdirSync, rmSync } from 'fs'
 import { join, resolve } from 'path'
 import { app, session, safeStorage } from 'electron'
 import type { FromPartitionOptions, Session } from 'electron'
-import type { CookieRejection, PersonaImportResult, PersonaStorageState } from '@shared/types'
+import type {
+  CookieRejection,
+  PersonaImportResult,
+  PersonaProfilesResult,
+  PersonaStorageState
+} from '@shared/types'
 import type { PersonaCookieSummary } from '@shared/ipc'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { readCookieFile, type ImportedCookie } from '@main/services/persona/cookieFiles'
@@ -71,18 +76,25 @@ function serialised<T>(personaId: string, run: () => Promise<T>): Promise<T> {
   return next
 }
 
+export interface ImportCookiesDeps extends PersonaSessionDeps {
+  // Fills the launched browser's profiles from the same parsed cookies, once the partition holds
+  // them (#1833): the launched-browser service's `seedPersonaProfiles`.
+  seedProfiles: (cookies: readonly ImportedCookie[]) => Promise<PersonaProfilesResult>
+}
+
 // Reads the file, loads every accepted cookie into the Persona's partition,
-// records the count and time on the row, and returns what was and was not
-// loaded. A cookie Chromium itself refuses (a `__Host-` name on an insecure
-// URL, say) joins the rejection list as `rejected-by-session` rather than
-// failing the whole import, so the operator learns exactly which rows the
-// session will not carry. The store is flushed before the row records the
-// import, since Chromium defers cookie writes and a quit in between would
-// otherwise leave a recorded import with nothing on disk.
+// records the count and time on the row, then seeds the launched browser's
+// profiles, and returns what was and was not loaded. A cookie Chromium itself
+// refuses (a `__Host-` name on an insecure URL, say) joins the rejection list
+// as `rejected-by-session` rather than failing the whole import, so the
+// operator learns exactly which rows the session will not carry. The store is
+// flushed before the row records the import, since Chromium defers cookie
+// writes and a quit in between would otherwise leave a recorded import with
+// nothing on disk.
 export function importCookies(
   personaId: string,
   filePath: string,
-  deps: PersonaSessionDeps = {}
+  deps: ImportCookiesDeps
 ): Promise<PersonaImportResult> {
   return serialised(personaId, () => runImport(personaId, filePath, deps))
 }
@@ -90,7 +102,7 @@ export function importCookies(
 async function runImport(
   personaId: string,
   filePath: string,
-  deps: PersonaSessionDeps
+  deps: ImportCookiesDeps
 ): Promise<PersonaImportResult> {
   if (!personaRepo.getPersona(personaId)) throw new PersonaNotFoundError(personaId)
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000))
@@ -119,7 +131,8 @@ async function runImport(
   await ses.cookies.flushStore()
   const importedAt = new Date().toISOString()
   personaRepo.recordImport(personaId, accepted, importedAt)
-  return { accepted, rejected, importedAt }
+  const profiles = await deps.seedProfiles(parsed.cookies)
+  return { accepted, rejected, importedAt, profiles }
 }
 
 // How many cookies the Persona's partition holds and when the earliest one

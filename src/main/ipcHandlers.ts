@@ -145,6 +145,7 @@ import type {
   LaunchedBrowserLeftover,
   LaunchedBrowserOption
 } from '@shared/types'
+import { seedingBrowsers } from '@shared/types'
 
 // Self-test fetches must fail fast when the capture server is down. Without an
 // explicit timeout they inherit undici's 10s default, which on platforms whose
@@ -676,6 +677,9 @@ export function registerIpcHandlers(deps: {
       release()
     }
   })
+  // The import seeds the partition and then each browser family's profile (#1833). It is refused
+  // before anything changes while the Persona's browser holds the slot or a browser left from an
+  // earlier run holds its profile, and from that turn no launch takes the Persona until it settles.
   handle(IPC_CHANNELS.PERSONAS_IMPORT, async (_, personaId: string) => {
     const { canceled, filePaths } = await dialog.showOpenDialog({
       title: 'Import cookies',
@@ -686,8 +690,25 @@ export function registerIpcHandlers(deps: {
       properties: ['openFile']
     })
     if (canceled || filePaths.length === 0) return null
+    const launched = launchedBrowser.launchedPersona()
+    if (launched?.id === personaId) {
+      throw new IpcFailure(
+        `Not imported. ${launched.label}'s launched browser is open. Close it and import again. ` +
+          'Nothing changed.',
+        'PERSONA_BROWSER_OPEN'
+      )
+    }
+    refuseHeldPersonaProfiles(app.getPath('sessionData'), personaId)
+    const release = launchedBrowser.holdForImport(personaId)
     try {
-      return await personaSessions.importCookies(personaId, filePaths[0])
+      return await personaSessions.importCookies(personaId, filePaths[0], {
+        seedProfiles: (cookies) =>
+          launchedBrowser.seedPersonaProfiles(
+            personaId,
+            seedingBrowsers(launchableBrowsers()),
+            cookies
+          )
+      })
     } catch (err) {
       if (err instanceof UnsupportedCookieFileError) {
         throw new IpcFailure(err.message, 'PERSONA_COOKIE_FILE_UNSUPPORTED')
@@ -696,6 +717,8 @@ export function registerIpcHandlers(deps: {
         throw new IpcFailure(err.message, 'PERSONA_NOT_FOUND')
       }
       throw err
+    } finally {
+      release()
     }
   })
   handle(IPC_CHANNELS.PERSONAS_STORAGE_STATE, () => personaSessions.getPersonaStorageState())

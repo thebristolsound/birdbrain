@@ -115,7 +115,8 @@ export interface LaunchedBrowserService {
   holdForImport: (personaId: string) => () => void
   // Fills the Persona's profile of each browser in `browsers` with `cookies`, one seeding launch
   // at a time (#1833). It starts none on macOS, with no browser, while a launched browser holds
-  // the slot, or when the Egress checks refuse, and holds the slot while it runs.
+  // the slot, or when the Egress checks refuse, and holds the slot while it runs. It checks the
+  // Egress before each browser and starts none after a refusal.
   seedPersonaProfiles: (
     personaId: string,
     browsers: readonly LaunchableBrowser[],
@@ -643,14 +644,6 @@ export function createLaunchedBrowserService(
     const run = { controller: new AbortController(), egressChanged: false }
     seeding = run
     try {
-      // A seeding launch follows the Egress and fails closed, as every launch does (ADR-0034).
-      let egress: KnownEgress
-      try {
-        egress = (await prepareEgress(readSettings().egress, browsers[0].label)).egress
-      } catch (error) {
-        log.warn('launchedBrowser', 'launchedBrowser.launch_failed', undefined, error)
-        return { state: 'not-seeded', reason: 'not-started', message: messageOf(error) }
-      }
       const personaLabel = readPersona(personaId)?.label ?? 'the Persona'
       const { signal } = run.controller
       const stopped = (): string =>
@@ -663,6 +656,20 @@ export function createLaunchedBrowserService(
         if (signal.aborted) {
           stores.push({ family, label, state: 'failed', message: stopped() })
           continue
+        }
+        // A seeding launch follows the Egress and fails closed, as every launch does (ADR-0034),
+        // so the check runs before each browser: the proxy can stop between two.
+        let egress: KnownEgress
+        try {
+          egress = (await prepareEgress(readSettings().egress, label)).egress
+        } catch (error) {
+          log.warn('launchedBrowser', 'launchedBrowser.launch_failed', undefined, error)
+          const message = messageOf(error)
+          if (stores.length === 0) return { state: 'not-seeded', reason: 'not-started', message }
+          for (const rest of browsers.slice(stores.length)) {
+            stores.push({ family: rest.family, label: rest.label, state: 'failed', message })
+          }
+          break
         }
         // A launch on a profile another browser holds exits without answering (P14).
         if (profileHeld(personaProfileDir(sessionDataPath, personaId, family))) {

@@ -1283,6 +1283,7 @@ describe('seeding Persona profiles from an import', () => {
     const { seed } = seeder()
     const h = harness({
       egress: PROXY,
+      readPersona,
       seed,
       egressChecks: { connect: async () => Promise.reject(new Error('connect ECONNREFUSED')) }
     })
@@ -1299,6 +1300,37 @@ describe('seeding Persona profiles from an import', () => {
       undefined,
       expect.objectContaining({ code: 'EGRESS_PROXY_UNREACHABLE' })
     )
+  })
+
+  it('checks the Egress before each browser, and fails the rest once the proxy stops', async () => {
+    const { seed } = seeder()
+    let proxyUp = true
+    const h = harness({
+      egress: PROXY,
+      readPersona,
+      profileHeld: () => false,
+      seed: async (request) => {
+        const result = await seed(request)
+        proxyUp = false
+        return result
+      },
+      egressChecks: {
+        connect: async () => (proxyUp ? undefined : Promise.reject(new Error('ECONNREFUSED')))
+      }
+    })
+    const EDGE = { family: 'edge' as const, label: 'Microsoft Edge', executablePath: '/opt/edge' }
+    const refused =
+      'The Egress proxy socks5://10.0.0.2:1080 did not accept a connection (ECONNREFUSED), so ' +
+      'the browser was not started.'
+    expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME, BRAVE, EDGE], COOKIES)).toEqual({
+      state: 'seeded',
+      stores: [
+        { family: 'chrome', label: 'Google Chrome', state: 'seeded', accepted: 1, rejected: [] },
+        { family: 'brave', label: 'Brave', state: 'failed', message: refused },
+        { family: 'edge', label: 'Microsoft Edge', state: 'failed', message: refused }
+      ]
+    })
+    expect(seed).toHaveBeenCalledTimes(1)
   })
 
   it('fails the store whose profile a leftover browser holds, and fills the rest', async () => {

@@ -474,7 +474,11 @@ function removeCheckFolders(source: string): void {
   const prefix = `${basename(source)}${CHECK_FOLDER_INFIX}`
   try {
     for (const name of readdirSync(dir)) {
-      if (name.startsWith(prefix)) rmSync(join(dir, name), { recursive: true, force: true })
+      // Only a name `mkdtempSync` could have given: six letters or digits after the prefix.
+      if (!name.startsWith(prefix) || !/^[A-Za-z0-9]{6}$/.test(name.slice(prefix.length))) {
+        continue
+      }
+      rmSync(join(dir, name), { recursive: true, force: true })
     }
   } catch {
     // See above.

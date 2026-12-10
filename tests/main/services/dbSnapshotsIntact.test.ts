@@ -275,6 +275,17 @@ describe('isIntactDatabase', () => {
     expect(readdirSync(dir)).toEqual(['birdbrain.db'])
   })
 
+  it('leaves a folder whose name only starts like the ones it makes', () => {
+    writeClosedWalDb(dbPath)
+    const backup = join(dir, 'birdbrain.db.check-manual-backup')
+    mkdirSync(backup)
+    writeFileSync(join(backup, 'birdbrain.db'), 'kept by hand')
+
+    expect(isIntactDatabase(dbPath)).toBe(true)
+
+    expect(readFileSync(join(backup, 'birdbrain.db'), 'utf8')).toBe('kept by hand')
+  })
+
   // #2403 review. A replica that cannot be built is no answer about the file, so the file is
   // opened in place, as before #2403, and the error is logged with its code.
   it.each<[string, (op: FsOp, path: string) => string | null]>([

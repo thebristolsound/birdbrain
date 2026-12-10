@@ -617,6 +617,27 @@ export interface Capture {
   trustedTimeStatus?: TrustedTime
 }
 
+// What a Capture's signed entry records about how the Capture was taken (#1816): the capture
+// engine's facts and the Egress. Each member is present only when the entry carries it.
+export interface CaptureMethodFacts {
+  inventory?: CaptureInventory
+  scrollToLoad?: ScrollToLoadRecord
+  boundTls?: BoundTls
+  boundTlsAbsent?: BoundTlsAbsence
+  egressKind?: EgressKind
+  egressLabel?: string
+  userAgent?: string
+  tlsSkipped?: TlsRefetchSkip
+}
+
+// The facts as main read them from the chain that answers for the Capture. `withheld`: that
+// chain did not verify, or does not anchor the Capture's bytes at its index, so no value is
+// given. `no-entry`: the Capture has no entry to read, as a legacy Capture has none.
+export type CaptureMethodRead =
+  | { status: 'recorded'; facts: CaptureMethodFacts }
+  | { status: 'withheld' }
+  | { status: 'no-entry' }
+
 // The three link provenance fields as a link Capture's entry and row carry them.
 export type LinkProvenance = Required<
   Pick<Capture, 'linkedFromCaptureId' | 'linkedFromContentHash' | 'linkHref'>

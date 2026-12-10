@@ -14,6 +14,7 @@ import type {
   BugReportResult,
   Capture,
   CaptureLinks,
+  CaptureMethodRead,
   MhtmlPartsListing,
   CaptureAnnotations,
   CaptureEvent,
@@ -135,6 +136,7 @@ export const IPC_CHANNELS = {
   CAPTURES_GET_HTML_URL: 'captures:getHtmlUrl',
   CAPTURES_GET_LINKS: 'captures:getLinks',
   CAPTURES_LIST_MHTML_PARTS: 'captures:listMhtmlParts',
+  CAPTURES_GET_METHOD_FACTS: 'captures:getMethodFacts',
   CAPTURES_DELETE_MANY: 'captures:deleteMany',
   CAPTURES_DUPLICATE: 'captures:duplicate',
   CAPTURES_SET_FAVORITE_MANY: 'captures:setFavoriteMany',
@@ -1273,6 +1275,7 @@ export interface IpcInvokeContract {
   'captures:getHtmlUrl': { args: [captureId: string]; result: string | null }
   'captures:getLinks': { args: [captureId: string]; result: CaptureLinks | null }
   'captures:listMhtmlParts': { args: [captureId: string]; result: MhtmlPartsListing | null }
+  'captures:getMethodFacts': { args: [captureId: string]; result: CaptureMethodRead | null }
   'captures:testPipeline': { args: []; result: SelfTestResult }
   'captures:testHttp': { args: []; result: SelfTestResult }
   'captures:deleteMany': { args: [payload: CaptureBatchPayload]; result: BatchDeleteResult }

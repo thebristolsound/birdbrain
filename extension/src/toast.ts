@@ -37,6 +37,17 @@ const STORED_SCREENSHOT_LABEL: Record<ScreenshotKind, string> = {
 }
 
 let removeTimeout: ReturnType<typeof setTimeout> | null = null
+// The fade's host removal (#2263). Held so that updateToast, which draws into
+// the host the fade is still holding, and the capture-suppression teardown can
+// cancel it; otherwise the fade removes whatever was drawn after it started.
+let fadeTimeout: ReturnType<typeof setTimeout> | null = null
+
+function cancelPendingRemoval(): void {
+  if (removeTimeout) clearTimeout(removeTimeout)
+  removeTimeout = null
+  if (fadeTimeout) clearTimeout(fadeTimeout)
+  fadeTimeout = null
+}
 
 function getOrCreateHost(): ShadowRoot {
   let host = document.querySelector<HTMLElement>(TOAST_SELECTOR)
@@ -156,10 +167,7 @@ export function showToast(options: ToastOptions): void {
 }
 
 export function updateToast(options: ToastOptions): void {
-  if (removeTimeout) {
-    clearTimeout(removeTimeout)
-    removeTimeout = null
-  }
+  cancelPendingRemoval()
 
   if (options.card) {
     showCaptureCard(options.card, {
@@ -192,10 +200,7 @@ export function updateToast(options: ToastOptions): void {
 // for its 200ms fade, long enough to be serialised into an MHTML snapshot or
 // screenshot taken right after — capture paths need the host gone synchronously.
 function removeToastImmediately(): void {
-  if (removeTimeout) {
-    clearTimeout(removeTimeout)
-    removeTimeout = null
-  }
+  cancelPendingRemoval()
   // All of them: a forged marker earlier in the document must not shadow ours.
   document.querySelectorAll(TOAST_SELECTOR).forEach((host) => host.remove())
 }
@@ -212,7 +217,11 @@ export function removeToast(): void {
   const toast = host.shadowRoot.querySelector('.toast') as HTMLElement
   if (toast) {
     toast.classList.remove('visible')
-    setTimeout(() => host.remove(), 200)
+    if (fadeTimeout) clearTimeout(fadeTimeout)
+    fadeTimeout = setTimeout(() => {
+      fadeTimeout = null
+      host.remove()
+    }, 200)
   }
 }
 

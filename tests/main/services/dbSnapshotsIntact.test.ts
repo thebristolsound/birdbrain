@@ -322,6 +322,26 @@ describe('isIntactDatabase', () => {
     }
   )
 
+  // A writer that checkpoints and closes after the file was copied: the copy holds no schema,
+  // and the log that held it is gone by the time the sidecars are copied.
+  it('reads the file in place when it changes while the replica is built', () => {
+    writeDbInItsLog(dbPath)
+    fsHooks.refuse = (op, path) => {
+      if (op === 'linkSync') return 'EPERM'
+      if (op === 'copyFileSync' && path.endsWith('.db-wal')) {
+        fsHooks.refuse = null
+        const writer = new Database(dbPath)
+        writer.prepare('SELECT count(*) FROM sqlite_master').get()
+        writer.close()
+      }
+      return null
+    }
+
+    expect(isIntactDatabase(dbPath)).toBe(true)
+
+    expect(existsSync(`${dbPath}-wal`)).toBe(false)
+  })
+
   it('accepts a database that opens and has a schema in it', () => {
     writeMultiPageDb(dbPath)
 

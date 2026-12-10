@@ -364,7 +364,8 @@ export function isRestorableSnapshot(dbPath: string, fileName: string): boolean 
  * its own: the file hard-linked, or copied in full where it cannot be linked,
  * and each sidecar there copied. While no connection in this process has the
  * file open, that leaves the file and its sidecars as they were. Where the
- * replica cannot be built, the file is opened in place as it was before #2403.
+ * replica cannot be built, or the files change while it is, the file is opened
+ * in place as it was before #2403.
  */
 export function isIntactDatabase(dbPath: string): boolean {
   let sizeBytes: number
@@ -383,6 +384,7 @@ export function isIntactDatabase(dbPath: string): boolean {
       // SQLite reads the sidecars beside the file a symbolic link points at.
       const source = realpathSync(dbPath)
       removeCheckFolders(source)
+      const found = stateOf(source)
       folder = mkdtempSync(`${source}${CHECK_FOLDER_INFIX}`)
       replica = join(folder, basename(source))
       try {
@@ -393,6 +395,8 @@ export function isIntactDatabase(dbPath: string): boolean {
       for (const suffix of CHECKED_SIDECAR_SUFFIXES) {
         copyIfPresent(`${source}${suffix}`, `${replica}${suffix}`)
       }
+      // Files copied at different moments can make a database that reads look unreadable.
+      if (stateOf(source) !== found) throw new Error('the database changed while it was copied')
     } catch (err) {
       // No answer about the file, such as a full disk or a folder that cannot be written.
       logger.info('db', 'db.intact_check_in_place', undefined, err)
@@ -442,6 +446,16 @@ function opensInPlace(dbPath: string): boolean {
       // See `isIntactDatabase`.
     }
   }
+}
+
+// The size and modification time of the file and of each sidecar copied with it.
+function stateOf(source: string): string {
+  return ['', ...CHECKED_SIDECAR_SUFFIXES]
+    .map((suffix) => {
+      const stat = statSync(`${source}${suffix}`, { throwIfNoEntry: false })
+      return stat ? `${stat.size}:${stat.mtimeMs}` : 'none'
+    })
+    .join(' ')
 }
 
 function copyIfPresent(from: string, to: string): void {

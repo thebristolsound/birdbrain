@@ -300,6 +300,17 @@ describe('WaybackCompare', () => {
     expect(await screen.findByText('No stored page archive available')).toBeDefined()
   })
 
+  // #951. The missing-archive copy waits for the lookup to answer null.
+  it('shows a loading state in the stored pane while a legacy page is looked up', async () => {
+    const getHtmlUrl = vi.fn(() => new Promise<string | null>(() => {}))
+    fakeBridge({ captures: { openExternal, getHtmlUrl } })
+    renderCompare({ ...capture, format: 'html' })
+
+    expect(await screen.findByText('Loading HTML...')).toBeDefined()
+    expect(getHtmlUrl).toHaveBeenCalledWith('cap1')
+    expect(screen.queryByText('No stored page archive available')).toBeNull()
+  })
+
   describe('the count of refused requests (#898)', () => {
     let push: (event: WebviewRequestsBlockedEvent) => void
 

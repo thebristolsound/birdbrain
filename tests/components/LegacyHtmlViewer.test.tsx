@@ -7,7 +7,7 @@
 // the partition the element declares. So the partition, the JavaScript setting and
 // the absence of the presence-is-truth attributes are the answers this file keeps.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { LEGACY_HTML_PARTITION } from '@shared/constants'
@@ -77,6 +77,42 @@ describe('LegacyHtmlViewer', () => {
 
     expect(await screen.findByText('No stored page archive available')).toBeDefined()
     expect(screen.queryByTestId('legacy-html-viewer')).toBeNull()
+  })
+
+  // #951. The handler answers null once it has looked and found no file, so the
+  // missing-artefact copy waits for that answer rather than showing while it is pending.
+  it('shows a loading state while the URL is pending, then the missing copy', async () => {
+    let resolve: (url: string | null) => void = () => {}
+    fakeBridge({
+      captures: {
+        getHtmlUrl: vi.fn(() => new Promise<string | null>((done) => (resolve = done)))
+      }
+    })
+    renderViewer()
+
+    expect(screen.getByText('Loading HTML...')).toBeDefined()
+    expect(screen.queryByText('No HTML available')).toBeNull()
+    expect(screen.queryByTestId('legacy-html-viewer')).toBeNull()
+
+    await act(async () => resolve(null))
+    expect(await screen.findByText('No HTML available')).toBeDefined()
+    expect(screen.queryByText('Loading HTML...')).toBeNull()
+  })
+
+  it('goes from the loading state to the guest when the artefact URL resolves', async () => {
+    let resolve: (url: string | null) => void = () => {}
+    fakeBridge({
+      captures: {
+        getHtmlUrl: vi.fn(() => new Promise<string | null>((done) => (resolve = done)))
+      }
+    })
+    renderViewer()
+
+    expect(screen.getByText('Loading HTML...')).toBeDefined()
+
+    await act(async () => resolve(FILE_URL))
+    expect(await screen.findByTestId('legacy-html-viewer')).toBeDefined()
+    expect(screen.queryByText('Loading HTML...')).toBeNull()
   })
 
   it('surfaces a failure to resolve the artefact rather than rendering an empty guest', async () => {

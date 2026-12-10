@@ -341,6 +341,19 @@ describe('CaptureViewer tabs', () => {
 
     expect(await screen.findByText('No HTML available')).toBeDefined()
   })
+
+  // #951. The missing-artefact copy waits for the lookup to answer null.
+  it('shows a loading state on the Page tab while the stored HTML is looked up', async () => {
+    const legacy: Capture = { ...capture, format: 'html' }
+    getHtmlUrl = vi.fn(() => new Promise<string | null>(() => {}))
+    fakeBridge({ captures: { list: vi.fn(async () => [legacy]), getContent, getHtmlUrl } })
+    renderViewer()
+    fireEvent.click(await screen.findByRole('tab', { name: 'Page' }))
+
+    expect(await screen.findByText('Loading HTML...')).toBeDefined()
+    expect(getHtmlUrl).toHaveBeenCalledWith('cap1')
+    expect(screen.queryByText('No HTML available')).toBeNull()
+  })
 })
 
 // #704. The Page tab renders a stored copy inside a guest that looks like a

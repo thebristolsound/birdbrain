@@ -107,8 +107,9 @@ export function dbRecoveryHandlers(
       copiesFolderExists: existsSync(snapshotDirFor(dbPath)),
       ...(afterEndedRestore ? { earlierFailure: earlierFailureAt(dbPath, homeDir) } : {})
     }),
-    'dbRecovery:keepUnreadable': (_caller, fileName) => started(recovery.keep(fileName)),
-    'dbRecovery:restore': (_caller, fileName) => started(recovery.restore(fileName)),
+    'dbRecovery:keepUnreadable': async (_caller, fileName) =>
+      started(await recovery.keep(fileName)),
+    'dbRecovery:restore': async (_caller, fileName) => started(await recovery.restore(fileName)),
     'dbRecovery:startAsIs': () => started(recovery.startAsIs()),
     'dbRecovery:openCopiesFolder': () => open(snapshotDirFor(dbPath)),
     'dbRecovery:openDataFolder': () => open(dirname(dbPath)),

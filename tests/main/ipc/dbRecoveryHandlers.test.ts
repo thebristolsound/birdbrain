@@ -44,8 +44,8 @@ describe('dbRecoveryHandlers', () => {
 
   function setup(restoreResult: DbRecoveryRestoreResult = { status: 'restored' }) {
     const recovery = {
-      keep: vi.fn((): DbRecoveryKeepResult => ({ status: 'kept' })),
-      restore: vi.fn(() => restoreResult),
+      keep: vi.fn(async (): Promise<DbRecoveryKeepResult> => ({ status: 'kept' })),
+      restore: vi.fn(async () => restoreResult),
       startAsIs: vi.fn((): DbRecoveryStartResult => ({ status: 'started' }))
     }
     const ports = {
@@ -100,48 +100,67 @@ describe('dbRecoveryHandlers', () => {
     })
   })
 
-  it('hands the chosen snapshot to the copy step', () => {
+  it('hands the chosen snapshot to the copy step', async () => {
     const { handlers, recovery, ports } = setup()
 
-    expect(handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT)).toEqual({ status: 'kept' })
+    expect(await handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT)).toEqual({
+      status: 'kept'
+    })
     expect(recovery.keep).toHaveBeenCalledWith(SNAPSHOT)
     expect(ports.onRestored).not.toHaveBeenCalled()
   })
 
-  it('lets startup go on once a restore succeeds', () => {
+  // #2392. The restore's answer is awaited, so the window's other calls are served meanwhile.
+  it('answers the state while a restore runs, and lets startup go on once it has restored', async () => {
+    const { handlers, recovery, ports } = setup()
+    let answer: (result: DbRecoveryRestoreResult) => void = () => {}
+    recovery.restore.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+
+    const restored = handlers['dbRecovery:restore'](caller, SNAPSHOT)
+
+    expect(handlers['dbRecovery:state'](caller)).toMatchObject({ snapshots: [] })
+    expect(ports.onRestored).not.toHaveBeenCalled()
+    answer({ status: 'restored' })
+    expect(await restored).toEqual({ status: 'restored' })
+    expect(ports.onRestored).toHaveBeenCalledOnce()
+  })
+
+  it('lets startup go on once a restore succeeds', async () => {
     const { handlers, recovery, ports } = setup()
 
-    expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual({ status: 'restored' })
+    expect(await handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual({ status: 'restored' })
     expect(recovery.restore).toHaveBeenCalledWith(SNAPSHOT)
     expect(ports.onRestored).toHaveBeenCalledOnce()
     expect(ports.onReadable).not.toHaveBeenCalled()
   })
 
-  it('lets startup go on, as a file that reads, when the copy step finds it readable', () => {
+  it('lets startup go on, as a file that reads, when the copy step finds it readable', async () => {
     const { handlers, recovery, ports } = setup()
-    recovery.keep.mockReturnValue({ status: 'readable' })
+    recovery.keep.mockResolvedValue({ status: 'readable' })
 
-    expect(handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT)).toEqual({ status: 'readable' })
+    expect(await handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT)).toEqual({
+      status: 'readable'
+    })
     expect(ports.onReadable).toHaveBeenCalledOnce()
     expect(ports.onRestored).not.toHaveBeenCalled()
   })
 
-  it('lets startup go on, as a file that reads, when the restore step finds it readable', () => {
+  it('lets startup go on, as a file that reads, when the restore step finds it readable', async () => {
     const { handlers, ports } = setup({ status: 'readable' })
 
-    expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual({ status: 'readable' })
+    expect(await handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual({ status: 'readable' })
     expect(ports.onReadable).toHaveBeenCalledOnce()
     expect(ports.onRestored).not.toHaveBeenCalled()
   })
 
-  it('holds startup back when the recovery has ended, and shortens the kept copy path', () => {
+  it('holds startup back when the recovery has ended, and shortens the kept copy path', async () => {
     const keptCopyPath = join(home, 'data', 'db-snapshots', 'unreadable-database-1.db')
     const { handlers, recovery, ports } = setup({ status: 'ended', keptCopyPath })
-    recovery.keep.mockReturnValue({ status: 'ended', keptCopyPath })
+    recovery.keep.mockResolvedValue({ status: 'ended', keptCopyPath })
     const shown = { status: 'ended', keptCopyPath: '~/data/db-snapshots/unreadable-database-1.db' }
 
-    expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual(shown)
-    expect(handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT)).toEqual(shown)
+    expect(await handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual(shown)
+    expect(await handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT)).toEqual(shown)
     expect(ports.onRestored).not.toHaveBeenCalled()
     expect(ports.onReadable).not.toHaveBeenCalled()
   })
@@ -150,10 +169,10 @@ describe('dbRecoveryHandlers', () => {
     { status: 'restore_failed' },
     { status: 'snapshot_refused' },
     { status: 'copy_failed', cause: 'disk-full' }
-  ])('holds startup back on $status', (result) => {
+  ])('holds startup back on $status', async (result) => {
     const { handlers, ports } = setup(result)
 
-    expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual(result)
+    expect(await handlers['dbRecovery:restore'](caller, SNAPSHOT)).toEqual(result)
     expect(ports.onRestored).not.toHaveBeenCalled()
     expect(ports.onReadable).not.toHaveBeenCalled()
   })

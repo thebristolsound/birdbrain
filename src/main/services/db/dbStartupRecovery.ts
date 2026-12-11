@@ -2,21 +2,22 @@ import { createHash } from 'node:crypto'
 import {
   closeSync,
   constants,
-  copyFileSync,
+  createReadStream,
   existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
   readFileSync,
-  readSync,
+  renameSync,
   rmSync,
   writeSync
 } from 'node:fs'
+import { copyFile, open } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import {
   isIntactDatabase,
   isRestorableSnapshot,
-  restoreSnapshotFile,
+  restoreSnapshotFileAsync,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
 import type {
@@ -56,20 +57,18 @@ const SIDECAR_SUFFIXES = ['-wal', '-shm'] as const
 
 const HASH_CHUNK_BYTES = 1024 * 1024
 
-function sha256Of(path: string): string {
+/**
+ * The SHA-256 of the bytes on disk at `path`, as hex: the digest a copy is proved by. It is
+ * read a chunk at a time, so the recovery window's other work runs between the reads.
+ */
+export function sha256OfFile(path: string): Promise<string> {
   const hash = createHash('sha256')
-  const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES)
-  const fd = openSync(path, 'r')
-  try {
-    for (;;) {
-      const read = readSync(fd, buffer, 0, buffer.length, null)
-      if (read === 0) break
-      hash.update(buffer.subarray(0, read))
-    }
-  } finally {
-    closeSync(fd)
-  }
-  return hash.digest('hex')
+  return new Promise((resolve, reject) => {
+    createReadStream(path, { highWaterMark: HASH_CHUNK_BYTES })
+      .on('data', (chunk) => hash.update(chunk))
+      .on('end', () => resolve(hash.digest('hex')))
+      .on('error', reject)
+  })
 }
 
 /**
@@ -77,15 +76,23 @@ function sha256Of(path: string): string {
  * the same bytes, and a sidecar on one side only is a difference. `unreadable` is a file
  * that is there and could not be read, which no caller may take for `same`.
  */
-function compareWithLive(copy: string, dbPath: string): 'same' | 'different' | 'unreadable' {
+async function compareWithLive(
+  copy: string,
+  dbPath: string
+): Promise<'same' | 'different' | 'unreadable'> {
   try {
-    const same = ['', ...SIDECAR_SUFFIXES].every((suffix) => {
+    for (const suffix of ['', ...SIDECAR_SUFFIXES]) {
       const kept = existsSync(`${copy}${suffix}`)
       const live = existsSync(`${dbPath}${suffix}`)
-      if (!kept || !live) return suffix !== '' && kept === live
-      return sha256Of(`${copy}${suffix}`) === sha256Of(`${dbPath}${suffix}`)
-    })
-    return same ? 'same' : 'different'
+      if (!kept || !live) {
+        if (suffix === '' || kept !== live) return 'different'
+        continue
+      }
+      if ((await sha256OfFile(`${copy}${suffix}`)) !== (await sha256OfFile(`${dbPath}${suffix}`))) {
+        return 'different'
+      }
+    }
+    return 'same'
   } catch {
     return 'unreadable'
   }
@@ -145,25 +152,32 @@ export class UnreadableCopyError extends Error {
   }
 }
 
+// Each copy is written and proved under its name with this added, which `KEPT_COPY_NAME`
+// cannot match, so an app that quits during the copy leaves no unproved kept copy.
+const STAGING_SUFFIX = '.partial'
+
 /**
  * Copy the file at `dbPath`, and any sidecar beside it, into the snapshot
- * folder, and return the copy's path. The copy is read back and compared with
- * its source before this returns, and a copy that fails is removed.
+ * folder, and return the copy's path. Each copy is flushed to disk, read back
+ * and compared with its source under a staging name; only once every one
+ * matches do they take their names, the sidecars before the file. A copy that
+ * fails is removed.
  *
  * `reuse` is the copy an earlier call made: when it still holds the bytes at
  * `dbPath` and of each sidecar, and has no sidecar the file lacks, it is returned
  * and nothing is written, so a second restore attempt does not store the file twice.
  */
-export function keepUnreadableDatabase(
+export async function keepUnreadableDatabase(
   dbPath: string,
   reuse: string | null = null,
   now: Date = new Date()
-): string {
-  if (reuse && compareWithLive(reuse, dbPath) === 'same') return reuse
+): Promise<string> {
+  if (reuse && (await compareWithLive(reuse, dbPath)) === 'same') return reuse
 
   const dir = snapshotDirFor(dbPath)
   const stamp = now.toISOString().replace(/[:.]/g, '-')
   const target = join(dir, `${UNREADABLE_COPY_PREFIX}${stamp}.db`)
+  const proved: Array<{ staged: string; copy: string }> = []
   const written: string[] = []
   try {
     mkdirSync(dir, { recursive: true })
@@ -171,18 +185,29 @@ export function keepUnreadableDatabase(
       const source = `${dbPath}${suffix}`
       if (suffix && !existsSync(source)) continue
       const copy = `${target}${suffix}`
+      const staged = `${copy}${STAGING_SUFFIX}`
       // EXCL: a name already taken is someone else's file, never overwritten.
-      copyFileSync(source, copy, constants.COPYFILE_EXCL)
-      written.push(copy)
-      const fd = openSync(copy, 'r+')
+      await copyFile(source, staged, constants.COPYFILE_EXCL)
+      written.push(staged)
+      const handle = await open(staged, 'r+')
       try {
-        fsyncSync(fd)
+        await handle.sync()
       } finally {
-        closeSync(fd)
+        await handle.close()
       }
-      if (sha256Of(source) !== sha256Of(copy)) {
+      if ((await sha256OfFile(source)) !== (await sha256OfFile(staged))) {
         throw new Error(`the copy of ${suffix || 'the database file'} does not match its source`)
       }
+      proved.push({ staged, copy })
+    }
+    // A rename replaces what is at its target, so every name is checked before the first one.
+    const taken = proved.find(({ copy }) => existsSync(copy))
+    if (taken) {
+      throw Object.assign(new Error(`${basename(taken.copy)} is already taken`), { code: 'EEXIST' })
+    }
+    for (const { staged, copy } of proved.reverse()) {
+      renameSync(staged, copy)
+      written.push(copy)
     }
   } catch (err) {
     for (const copy of written) {
@@ -222,14 +247,22 @@ export function startupRecoveryFailure(
 
 type RecoveryEnded = Extract<DbRecoveryKeepResult, { status: 'ended' }>
 
+/** Thrown by a recovery call made while a `keep` or a `restore` of that recovery runs. */
+export class RecoveryBusyError extends Error {
+  constructor() {
+    super('Another step of the database recovery is running')
+    this.name = 'RecoveryBusyError'
+  }
+}
+
 export interface UnreadableDatabaseRecovery {
   /**
    * Checks that the file is still unreadable, checks the chosen snapshot, then copies the
    * unreadable file. Replaces nothing.
    */
-  keep(fileName: string): DbRecoveryKeepResult
+  keep(fileName: string): Promise<DbRecoveryKeepResult>
   /** Runs `keep`, then restores the snapshot over the unreadable file. */
-  restore(fileName: string): DbRecoveryRestoreResult
+  restore(fileName: string): Promise<DbRecoveryRestoreResult>
   /**
    * After a restore that ended a recovery on an earlier launch: removes the marker so that
    * startup opens the file as it is. Replaces nothing.
@@ -252,6 +285,11 @@ export interface UnreadableDatabaseRecovery {
  * `afterEndedRestore` is that next launch. The operator chooses there between a
  * restore and the file as it is, so a file that reads is copied and restored over
  * like any other, and `startAsIs` is offered.
+ *
+ * `keep` and `restore` wait on the disk, so the window can call again before one
+ * answers. Until it does, every call is refused with `RecoveryBusyError` and
+ * touches no file: a call that queued instead could run after a restore that
+ * let startup open the database.
  */
 export function createUnreadableDatabaseRecovery(
   dbPath: string,
@@ -260,6 +298,17 @@ export function createUnreadableDatabaseRecovery(
 ): UnreadableDatabaseRecovery {
   let keptCopy: string | null = null
   let ended: RecoveryEnded | null = null
+  let running = false
+
+  const alone = async <T>(step: () => Promise<T>): Promise<T> => {
+    if (running) throw new RecoveryBusyError()
+    running = true
+    try {
+      return await step()
+    } finally {
+      running = false
+    }
+  }
 
   // Stored before anything that can throw runs, and the marker before the result is returned.
   const end = (copy: string, err: unknown): RecoveryEnded => {
@@ -282,16 +331,16 @@ export function createUnreadableDatabaseRecovery(
   }
 
   // The copy's path, or the result that stops the call before anything is replaced.
-  const copyStep = (
+  const copyStep = async (
     fileName: string
-  ): string | Exclude<DbRecoveryKeepResult, { status: 'kept' }> => {
+  ): Promise<string | Exclude<DbRecoveryKeepResult, { status: 'kept' }>> => {
     if (ended) return ended
     // The launch check can fail for a cause that passes, and an older copy must not replace
     // a database that reads.
     if (!afterEndedRestore && isIntactDatabase(dbPath)) return { status: 'readable' }
     if (!isRestorableSnapshot(dbPath, fileName)) return { status: 'snapshot_refused' }
     try {
-      keptCopy = keepUnreadableDatabase(dbPath, keptCopy)
+      keptCopy = await keepUnreadableDatabase(dbPath, keptCopy)
     } catch (err) {
       onError('copy', err)
       const cause = err instanceof UnreadableCopyError ? err.failure : 'unknown'
@@ -300,25 +349,25 @@ export function createUnreadableDatabaseRecovery(
     return keptCopy
   }
 
-  const keep = (fileName: string): DbRecoveryKeepResult => {
-    const copy = copyStep(fileName)
+  const keep = async (fileName: string): Promise<DbRecoveryKeepResult> => {
+    const copy = await copyStep(fileName)
     return typeof copy === 'string' ? { status: 'kept' } : copy
   }
 
-  const restore = (fileName: string): DbRecoveryRestoreResult => {
-    const copy = copyStep(fileName)
+  const restore = async (fileName: string): Promise<DbRecoveryRestoreResult> => {
+    const copy = await copyStep(fileName)
     if (typeof copy !== 'string') return copy
     let readsAgain = false
     let replaceAllowed = false
     try {
       // Staging takes a while, so the file is looked at again before a live file goes.
-      restoreSnapshotFile(dbPath, fileName, () => {
+      await restoreSnapshotFileAsync(dbPath, fileName, async () => {
         if (!afterEndedRestore && isIntactDatabase(dbPath)) {
           readsAgain = true
           throw new Error('the database reads again')
         }
         // After the check, so a sidecar written while it ran is not removed uncopied.
-        if (compareWithLive(copy, dbPath) !== 'same') {
+        if ((await compareWithLive(copy, dbPath)) !== 'same') {
           throw new Error('the database no longer matches the copy kept of it')
         }
         replaceAllowed = true
@@ -337,6 +386,7 @@ export function createUnreadableDatabaseRecovery(
   }
 
   const startAsIs = (): DbRecoveryStartResult => {
+    if (running) throw new RecoveryBusyError()
     if (ended) return ended
     if (!afterEndedRestore) return { status: 'not_offered' }
     if (!isIntactDatabase(dbPath)) return { status: 'unreadable' }
@@ -344,5 +394,9 @@ export function createUnreadableDatabaseRecovery(
     return { status: 'started' }
   }
 
-  return { keep, restore, startAsIs }
+  return {
+    keep: (fileName) => alone(() => keep(fileName)),
+    restore: (fileName) => alone(() => restore(fileName)),
+    startAsIs
+  }
 }

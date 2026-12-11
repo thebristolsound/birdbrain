@@ -1,4 +1,6 @@
 import type { ApplyTagToNoteParams, CreateTagParams, MergeTagsParams } from '@shared/ipc'
+import { seedingBrowsers } from '@shared/types'
+import * as settings from '@main/services/settings'
 import * as tagRepo from '@main/services/db/tagRepo'
 import * as personaRepo from '@main/services/db/personaRepo'
 import * as personaSessions from '@main/services/persona/personaSessions'
@@ -6,6 +8,7 @@ import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 import { applyTagToNote, NoteNotFoundError } from '@main/services/noteTags'
 import type { LaunchedBrowserService } from '@main/services/launchedBrowser/service'
 import { refuseHeldPersonaProfiles } from '@main/services/launchedBrowser/profiles'
+import { listLaunchableBrowsers } from '@main/services/launchedBrowser/discovery'
 import type { RecaptureService } from '@main/services/recapture'
 import { IpcFailure } from '@main/ipcWrap'
 import { snapshotSameCase, validateBatchPayload } from '@main/ipc/batchPayload'
@@ -14,7 +17,10 @@ import type { OpenDialog } from '@main/ipc/ports'
 
 export interface TagPorts {
   dialog: OpenDialog
-  launchedBrowser: Pick<LaunchedBrowserService, 'launchedPersona' | 'holdForDeletion'>
+  launchedBrowser: Pick<
+    LaunchedBrowserService,
+    'launchedPersona' | 'holdForDeletion' | 'holdForImport' | 'seedPersonaProfiles'
+  >
   recaptureService: Pick<RecaptureService, 'withPersonaStopped'>
   sessionDataPath: string
 }
@@ -187,8 +193,29 @@ export function tagHandlers({
         properties: ['openFile']
       })
       if (canceled || filePaths.length === 0) return null
+      const launched = launchedBrowser.launchedPersona()
+      if (launched?.id === personaId) {
+        throw new IpcFailure(
+          `Not imported. ${launched.label}'s launched browser is open. Close it and import again. ` +
+            'Nothing changed.',
+          'PERSONA_BROWSER_OPEN'
+        )
+      }
+      refuseHeldPersonaProfiles(sessionDataPath, personaId)
+      const release = launchedBrowser.holdForImport(personaId)
       try {
-        return await personaSessions.importCookies(personaId, filePaths[0])
+        return await personaSessions.importCookies(personaId, filePaths[0], {
+          seedProfiles: (cookies) => {
+            const { launchedBrowserExecutable, launchedBrowserVersions } = settings.getSettings()
+            return launchedBrowser.seedPersonaProfiles(
+              personaId,
+              seedingBrowsers(
+                listLaunchableBrowsers(launchedBrowserExecutable, launchedBrowserVersions)
+              ),
+              cookies
+            )
+          }
+        })
       } catch (err) {
         if (err instanceof UnsupportedCookieFileError) {
           throw new IpcFailure(err.message, 'PERSONA_COOKIE_FILE_UNSUPPORTED')
@@ -197,6 +224,8 @@ export function tagHandlers({
           throw new IpcFailure(err.message, 'PERSONA_NOT_FOUND')
         }
         throw err
+      } finally {
+        release()
       }
     },
     'persona:storageState': () => personaSessions.getPersonaStorageState(),

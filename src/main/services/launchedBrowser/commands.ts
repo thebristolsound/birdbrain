@@ -10,7 +10,8 @@
 // The client throws on any method not listed here. Clicked Captures (#1832) add the recording
 // setup (`Network.setCacheDisabled`, decision D6; `Page.enable`, the maintainer's P3 ruling of
 // 2026-11-05), the body fetch, and the artifact commands. No command that reads a request body
-// (`Network.getRequestPostData`) is listed: a launched record holds none (ADR-0051).
+// (`Network.getRequestPostData`) is listed: a launched record holds none (ADR-0051). The seeding
+// launch (#1833) adds `Storage.setCookies`, which writes cookies and returns none.
 
 export interface TargetInfo {
   targetId: string
@@ -68,6 +69,21 @@ export interface Viewport {
   width: number
   height: number
   scale: number
+}
+
+// One cookie for `Storage.setCookies`. A `domain` with a leading period makes a cookie for every
+// subdomain; a `url` with no `domain` makes a host-only one (spec, "Cookie seeding from the
+// Persona import"). `expires` is seconds since the epoch.
+export interface CookieParam {
+  name: string
+  value: string
+  url?: string
+  domain?: string
+  path?: string
+  secure?: boolean
+  httpOnly?: boolean
+  sameSite?: 'Strict' | 'Lax' | 'None'
+  expires?: number
 }
 
 type NoParams = Record<string, never>
@@ -170,6 +186,7 @@ export interface CdpCommandMap {
     params: { printBackground?: boolean; transferMode?: 'ReturnAsBase64' }
     result: { data: string }
   }
+  'Storage.setCookies': { params: { cookies: CookieParam[] }; result: NoResult }
 }
 
 export type CdpMethod = keyof CdpCommandMap
@@ -194,7 +211,8 @@ export const LAUNCHED_BROWSER_COMMANDS = [
   'Page.getLayoutMetrics',
   'Page.captureScreenshot',
   'Page.captureSnapshot',
-  'Page.printToPDF'
+  'Page.printToPDF',
+  'Storage.setCookies'
 ] as const satisfies readonly CdpMethod[]
 
 // Parameters the client refuses on a listed command, for a caller that gets past the types.

@@ -38,6 +38,11 @@ function fakeService(overrides: Partial<LaunchedBrowserService> = {}): LaunchedB
     launch: vi.fn(async () => OPEN),
     launchedPersona: vi.fn(() => undefined),
     holdForDeletion: vi.fn(() => () => {}),
+    holdForImport: vi.fn(() => () => {}),
+    seedPersonaProfiles: vi.fn(async () => ({
+      state: 'not-seeded' as const,
+      reason: 'no-browser' as const
+    })),
     endCaptureSession: vi.fn(async () => {}),
     cancelLaunch: vi.fn(),
     sessionEnded: vi.fn(),

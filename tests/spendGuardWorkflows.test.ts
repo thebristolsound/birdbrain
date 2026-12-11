@@ -100,9 +100,39 @@ function splitTop(expr: string, op: '&&' | '||'): string[] {
 // (pr-review.yml admits only one label event).
 function guardsPartner(alt: string): boolean {
   if (alt === GUARD) return true
-  if (!alt.startsWith('(') || splitTop(alt, '&&').length > 1) return false
+  if (!wrapped(alt)) return false
   const inner = alt.slice(1, -1)
   return splitTop(inner, '||').length === 1 && splitTop(inner, '&&')[0] === GUARD
+}
+
+// True when the expression is the scheduled first attempt or its guarded partner, and
+// nothing else.
+function scheduledOrGuarded(expr: string): boolean {
+  const alternatives = splitTop(expr, '||')
+  return (
+    alternatives.length === 2 && alternatives[0] === SCHEDULED && guardsPartner(alternatives[1])
+  )
+}
+
+// True when one parenthesis pair wraps the whole expression.
+function wrapped(expr: string): boolean {
+  if (!expr.startsWith('(') || !expr.endsWith(')')) return false
+  let depth = 0
+  for (let i = 0; i < expr.length - 1; i++) {
+    if (expr[i] === '(') depth++
+    else if (expr[i] === ')') depth--
+    if (depth === 0) return false
+  }
+  return true
+}
+
+// The schedule's form: that pair as the whole condition, or as one parenthesized top-level
+// conjunct, where the other conjuncts can only narrow it (pr-review.yml adds the schedule's
+// switch, and its light jobs the pre-gate's outputs).
+function admitsScheduleOrGuard(expr: string): boolean {
+  if (scheduledOrGuarded(expr)) return true
+  if (splitTop(expr, '||').length > 1) return false
+  return splitTop(expr, '&&').some((c) => wrapped(c) && scheduledOrGuarded(c.slice(1, -1)))
 }
 
 // The expression of a job's `if:`, on one line.
@@ -156,6 +186,8 @@ describe('spend guard on jobs that read a stored secret', () => {
       'jev-lens.yml hunks',
       'jev-lens.yml triage',
       'merge-on-label.yml request',
+      'pr-review.yml light',
+      'pr-review.yml light-post',
       'pr-review.yml review',
       'release.yml publish'
     ])
@@ -166,26 +198,32 @@ describe('spend guard on jobs that read a stored secret', () => {
   // alternative's partner.
   it.each(secretJobs)('%s job %s checks who started the attempt', (_file, _job, condition) => {
     const expr = expression(condition)
-    const alternatives = splitTop(expr, '||')
-    if (alternatives.length > 1) {
-      expect(alternatives).toHaveLength(2)
-      expect(alternatives[0]).toBe(SCHEDULED)
-      expect(guardsPartner(alternatives[1])).toBe(true)
-    } else {
-      const conjuncts = splitTop(expr, '&&')
-      expect(conjuncts.some((c) => c === GUARD || c === GUARD_OR_MACHINE)).toBe(true)
-    }
+    const guarded =
+      splitTop(expr, '||').length === 1 &&
+      splitTop(expr, '&&').some((c) => c === GUARD || c === GUARD_OR_MACHINE)
+    expect(guarded || admitsScheduleOrGuard(expr)).toBe(true)
   })
 
   it.each(secretJobs.filter(([, , , scheduled]) => scheduled))(
     '%s job %s admits a scheduled run only on its first attempt',
     (_file, _job, condition) => {
-      const alternatives = splitTop(expression(condition), '||')
-      expect(alternatives).toHaveLength(2)
-      expect(alternatives[0]).toBe(SCHEDULED)
-      expect(guardsPartner(alternatives[1])).toBe(true)
+      expect(admitsScheduleOrGuard(expression(condition))).toBe(true)
     }
   )
+
+  it.each([
+    [`${SCHEDULED} || ${GUARD}`, true],
+    [`(${SCHEDULED} || ${GUARD}) && needs.a.outputs.run == 'true'`, true],
+    [`always() && (${SCHEDULED} || (${GUARD} && github.run_attempt == '1'))`, true],
+    [`(${SCHEDULED} || ${GUARD}) || needs.a.outputs.run == 'true'`, false],
+    [`${SCHEDULED} || ${GUARD} || needs.a.outputs.run == 'true'`, false],
+    [`(${SCHEDULED} || needs.a.outputs.run == 'true') && ${GUARD.replace('==', '!=')}`, false],
+    [`(github.event_name == 'schedule' || ${GUARD}) && github.run_attempt == '1'`, false],
+    [`(${SCHEDULED}) || (${GUARD})`, false],
+    [`${SCHEDULED} || (${GUARD} && github.run_attempt == '1') == false`, false]
+  ])('reads %s as admitting only a scheduled first attempt or the guard: %s', (expr, admitted) => {
+    expect(admitsScheduleOrGuard(expr)).toBe(admitted)
+  })
 })
 
 describe('spend guard on the review fleet (ADR-0057)', () => {

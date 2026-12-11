@@ -13,7 +13,7 @@ import {
   type ReactNode,
   type RefObject
 } from 'react'
-import { motion, AnimatePresence } from 'motion/react'
+import { motion, AnimatePresence, useIsPresent } from 'motion/react'
 import { presets } from '@renderer/lib/motion/presets'
 import { useAppStore } from '@renderer/stores/appStore'
 import { cn } from '@renderer/lib/utils'
@@ -79,7 +79,7 @@ function useModalEscape(open: boolean, onClose: () => void) {
   }, [open, onClose])
 
   // AnimatePresence keeps the content mounted for the exit animation, so the
-  // element carrying role="dialog" outlives `open` by roughly 150ms. Anything
+  // element carrying role="dialog" outlives `open` by about 600ms. Anything
   // asking "is a dialog up?" therefore cannot ask the DOM. This registration
   // is the answer instead, and it is deliberately keyed on `open` alone — the
   // same dependency as the Escape-to-close listener above, so the guard other
@@ -107,7 +107,7 @@ function useModalFocus(
   const openerRef = useRef<HTMLElement | null>(null)
 
   // Keyed on `open` rather than on the content unmounting, so the hand-back
-  // happens when the dialog stops owning the keyboard instead of ~150ms later
+  // happens when the dialog stops owning the keyboard instead of ~600ms later
   // when AnimatePresence finishes the exit animation.
   //
   // A layout effect, not a passive one, for the sake of the dialogs that pick
@@ -222,9 +222,13 @@ function Dialog({ open, onOpenChange, children }: DialogProps) {
   )
 }
 
-function DialogOverlay({ onClose }: { onClose: () => void }) {
+function DialogOverlay({ onClose, className }: { onClose: () => void; className?: string }) {
   return (
-    <motion.div className="fixed inset-0 z-50 bg-black/50" onClick={onClose} {...presets.overlay} />
+    <motion.div
+      className={cn('fixed inset-0 z-50 bg-black/50', className)}
+      onClick={onClose}
+      {...presets.overlay}
+    />
   )
 }
 
@@ -247,6 +251,11 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
     const defaultTitleId = useId()
     const [titleId, setTitleId] = useState(defaultTitleId)
     const nodeRef = useRef<HTMLDivElement | null>(null)
+    // AnimatePresence keeps both full-window layers mounted until the box's exit
+    // spring settles, about 600ms after the close, and they would swallow every
+    // click on the page in that time (#2461). Once the exit has begun they let
+    // clicks through to whatever is underneath.
+    const exiting = useIsPresent() ? undefined : 'pointer-events-none'
 
     function setRef(node: HTMLDivElement | null) {
       nodeRef.current = node
@@ -262,8 +271,8 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
 
     return (
       <>
-        <DialogOverlay onClose={onClose} />
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <DialogOverlay onClose={onClose} className={exiting} />
+        <div className={cn('fixed inset-0 z-50 flex items-center justify-center', exiting)}>
           <motion.div
             // Kept for the whole exit animation on purpose: while the node is on
             // screen it is still a dialog, and dropping the role mid-exit would

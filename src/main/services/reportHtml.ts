@@ -150,14 +150,18 @@ const LAUNCHED_METHODS: ReadonlySet<string> = new Set(LAUNCHED_CAPTURE_METHODS)
 export interface CaptureEngineEntry {
   facts: CaptureEngineFacts
   chainVerified: boolean
+  // The Persona label a `launched` entry carries (#1833, ruling 47). Kept out of `facts`, so an
+  // entry with no capture engine field still prints no capture engine block.
+  launchedPersonaLabel?: string
 }
 
 /**
- * The capture engine's fields per Capture, read from the `capture` entries of
- * the manifest snapshot a package is built from, never from the `captures`
- * row: its mirror columns are a cache that Settings -> Database can edit (the
- * plan's D9). Keyed by the id the entry names, which is the chain id. An
- * entry the strict schema refuses yields nothing. This checks no hash or
+ * The capture engine's fields per Capture, with a `launched` entry's Persona
+ * label, read from the `capture` entries of the manifest snapshot a package is
+ * built from, never from the `captures` row: its mirror columns are a cache
+ * that Settings -> Database can edit (the plan's D9). Keyed by the id the
+ * entry names, which is the chain id. An entry the strict schema refuses
+ * yields nothing. This checks no hash or
  * signature: `chainVerified` is the caller's verdict on the chain the entries
  * were read from, and resolveExportCaptureEngine in export.ts reaches it by
  * verifying that same read. Where a Capture has more than one entry, the last
@@ -197,6 +201,7 @@ export function resolveCaptureEngineFacts(
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
     const parsed = ManifestEntrySchema.safeParse(raw)
     const facts: CaptureEngineFacts = {}
+    let launchedPersonaLabel: string | undefined
     if (parsed.success && parsed.data.type === 'capture') {
       const { inventory, scrollToLoad, transactionRecordHash, boundTls, boundTlsAbsent, pdfHash } =
         parsed.data
@@ -206,10 +211,18 @@ export function resolveCaptureEngineFacts(
       if (boundTls !== undefined) facts.boundTls = boundTls
       if (boundTlsAbsent !== undefined) facts.boundTlsAbsent = boundTlsAbsent
       if (pdfHash !== undefined) facts.pdfHash = pdfHash
+      // The entry's own method, exactly: `launched-passive` gains its wording with #600, and a
+      // Duplicate re-anchors its source's Persona fields under its own method.
+      if (parsed.data.method === 'launched') launchedPersonaLabel = parsed.data.personaLabel
     }
-    if (Object.keys(facts).length > 0) {
-      if (takenInLaunchedBrowser(raw.captureId)) facts.launchedBrowser = true
-      byCaptureId.set(raw.captureId, { facts, chainVerified })
+    const hasFacts = Object.keys(facts).length > 0
+    if (hasFacts && takenInLaunchedBrowser(raw.captureId)) facts.launchedBrowser = true
+    if (hasFacts || launchedPersonaLabel !== undefined) {
+      byCaptureId.set(raw.captureId, {
+        facts,
+        chainVerified,
+        ...(launchedPersonaLabel !== undefined ? { launchedPersonaLabel } : {})
+      })
     } else {
       byCaptureId.delete(raw.captureId)
     }
@@ -659,7 +672,7 @@ interface ExhibitView {
   waybackRefs: WaybackRef[]
   /** Derived Files computed from this Capture — its thumbnail at head (X34). */
   derivedFiles: ExportDerivedFile[]
-  /** The capture engine's fields as the entry records them; undefined when it has none. */
+  /** The entry's capture engine fields and launched Persona; undefined when it has neither. */
   engine: CaptureEngineEntry | undefined
   /** A link Capture's source as the entry records it; undefined for any other Capture. */
   linkSource: LinkSourceEntry | undefined
@@ -1703,6 +1716,10 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   }
   add('Format', c.format === 'mhtml' ? 'MHTML archive' : 'HTML page')
   add('Method', c.method)
+  // From the signed entry, and only over a chain that verified; nothing otherwise (#1833).
+  if (e.engine?.chainVerified && e.engine.launchedPersonaLabel !== undefined) {
+    add('Persona', `${e.engine.launchedPersonaLabel}, captured in the Persona's launched browser`)
+  }
   add('HTTP status', recordedHttpStatus(c.httpStatus))
   add('Size', c.sizeBytes !== undefined ? formatBytes(c.sizeBytes) : undefined)
   add('Browser', c.browserVersion)
@@ -1953,7 +1970,7 @@ const BOUND_TLS_ABSENCE_TEXT: Record<BoundTlsAbsence, string> = {
 }
 
 function captureEngineBlocks(engine: CaptureEngineEntry | undefined): string {
-  if (!engine) return ''
+  if (!engine || Object.keys(engine.facts).length === 0) return ''
   if (!engine.chainVerified) {
     return `<div class="note">
     <p class="note-title">Capture engine fields not reported</p>
@@ -2017,11 +2034,15 @@ function inventoryBlock(
     one shown from a <code>blob:</code> address were left as they were and are not counted.`
   const items = [
     pageArchive,
-    `<strong>Screenshot:</strong> taken, ${screenshot.width} × ${screenshot.height} pixels, of a
+    ...(screenshot.present
+      ? [
+          `<strong>Screenshot:</strong> taken, ${screenshot.width} × ${screenshot.height} pixels, of a
     content area of ${screenshot.contentWidth} × ${screenshot.contentHeight} CSS pixels. Scaled
     down: ${yesNo(screenshot.scaled)}. Cut short of the content height: ${yesNo(
       screenshot.truncated
-    )}. Trailing background trimmed: ${yesNo(screenshot.trimmed)}.`,
+    )}. Trailing background trimmed: ${yesNo(screenshot.trimmed)}.`
+        ]
+      : []),
     `<strong>Transaction Record:</strong> ${
       transactionRecord.present
         ? `taken${digest(transactionRecordHash)}.`

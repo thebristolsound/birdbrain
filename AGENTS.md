@@ -110,8 +110,9 @@ The review fleet is off (`REVIEW_FLEET_ENABLED` is `false`). A session that open
 each push to a non-draft PR that carries the `review:fleet` label, and posts the `review/fleet`
 status that `merge-gate` then requires
 ([ADR-0057](docs/adr/0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)). Its
-limits are the `REVIEW_FLEET_*` repository variables. PR review now runs only when the
-maintainer applies `review:requested` (ADR-0046). A weekly Repo health run measures the codebase
+limits are the `REVIEW_FLEET_*` repository variables. PR review runs when the maintainer
+applies `review:requested`, and every hour as one light read-only pass over a PR he opened
+while the `PR_REVIEW_SCHEDULE_ENABLED` repository variable is `true` (ADR-0046). A weekly Repo health run measures the codebase
 and rewrites one `repo-health` issue; it holds no stored credential, calls no model, and never
 fails on a finding
 ([ADR-0058](docs/adr/0058-a-weekly-report-shows-repository-health-and-never-fails-a-build.md)).

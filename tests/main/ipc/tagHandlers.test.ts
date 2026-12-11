@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
-import type { Capture } from '@shared/types'
+import type { ImportedCookie } from '@main/services/persona/cookieFiles'
+import type { Capture, LaunchedBrowserOption, PersonaProfilesResult } from '@shared/types'
 
 const TagNameTakenError = vi.hoisted(
   () =>
@@ -65,6 +66,8 @@ const personaSessions = vi.hoisted(() => ({
 }))
 const applyTagToNote = vi.hoisted(() => vi.fn())
 const refuseHeldPersonaProfiles = vi.hoisted(() => vi.fn())
+const listLaunchableBrowsers = vi.hoisted(() => vi.fn())
+const getSettings = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/services/db/tagRepo', () => tagRepo)
 vi.mock('@main/services/db/captureRepo', () => captureRepo)
@@ -72,6 +75,8 @@ vi.mock('@main/services/db/personaRepo', () => personaRepo)
 vi.mock('@main/services/persona/personaSessions', () => personaSessions)
 vi.mock('@main/services/noteTags', () => ({ applyTagToNote, NoteNotFoundError }))
 vi.mock('@main/services/launchedBrowser/profiles', () => ({ refuseHeldPersonaProfiles }))
+vi.mock('@main/services/launchedBrowser/discovery', () => ({ listLaunchableBrowsers }))
+vi.mock('@main/services/settings', () => ({ getSettings }))
 
 const { tagHandlers } = await import('@main/ipc/tagHandlers')
 
@@ -83,7 +88,12 @@ describe('tagHandlers', () => {
     const release = vi.fn()
     const launchedBrowser = {
       launchedPersona: vi.fn((): { id: string; label: string } | undefined => undefined),
-      holdForDeletion: vi.fn(() => release)
+      holdForDeletion: vi.fn(() => release),
+      holdForImport: vi.fn((): (() => void) => release),
+      seedPersonaProfiles: vi.fn(async (): Promise<PersonaProfilesResult> => ({
+        state: 'not-seeded',
+        reason: 'no-browser'
+      }))
     }
     const withPersonaStopped = vi.fn(async (_id: string, fn: () => Promise<unknown>) => fn())
     const recaptureService = {
@@ -102,7 +112,12 @@ describe('tagHandlers', () => {
   }
 
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
+    getSettings.mockReturnValue({
+      launchedBrowserExecutable: '/chosen',
+      launchedBrowserVersions: {}
+    })
+    listLaunchableBrowsers.mockReturnValue([])
   })
 
   it('maps TagNameTakenError on tags:create to TAG_NAME_TAKEN', () => {
@@ -204,9 +219,10 @@ describe('tagHandlers', () => {
   })
 
   it('opens the cookie file dialog on persona:import and maps cookie/not-found errors', async () => {
-    const { showOpenDialog, handlers } = setup()
+    const { showOpenDialog, release, handlers } = setup()
 
     await expect(handlers['persona:import'](caller, 'p1')).resolves.toBeNull()
+    expect(release).not.toHaveBeenCalled()
 
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
     personaSessions.importCookies.mockRejectedValueOnce(new UnsupportedCookieFileError('bad file'))
@@ -219,5 +235,88 @@ describe('tagHandlers', () => {
     await expect(handlers['persona:import'](caller, 'p1')).rejects.toMatchObject({
       code: 'PERSONA_NOT_FOUND'
     })
+    expect(release).toHaveBeenCalledTimes(2)
+  })
+
+  it("seeds each browser family's profile inside the Persona import hold", async () => {
+    const { showOpenDialog, launchedBrowser, handlers } = setup()
+    const browser = (executablePath: string, chosen: boolean): LaunchedBrowserOption => ({
+      family: 'chromium',
+      label: 'Chromium',
+      executablePath,
+      chosen,
+      lastVersion: null
+    })
+    const chosen = browser('/chosen', true)
+    const chrome: LaunchedBrowserOption = {
+      ...browser('/chrome', false),
+      family: 'chrome',
+      label: 'Chrome'
+    }
+    listLaunchableBrowsers.mockReturnValue([browser('/found', false), chosen, chrome])
+    const order: string[] = []
+    launchedBrowser.holdForImport.mockImplementationOnce(() => {
+      order.push('hold')
+      return () => order.push('release')
+    })
+    const cookies: ImportedCookie[] = [
+      {
+        line: 1,
+        name: 'sid',
+        value: 'test',
+        domain: 'example.com',
+        hostOnly: true,
+        path: '/',
+        secure: true,
+        httpOnly: true,
+        sameSite: 'lax'
+      }
+    ]
+    const profiles: PersonaProfilesResult = { state: 'not-seeded', reason: 'browser-running' }
+    launchedBrowser.seedPersonaProfiles.mockImplementationOnce(async () => {
+      order.push('seed')
+      return profiles
+    })
+    personaSessions.importCookies.mockImplementationOnce(
+      async (
+        _id: string,
+        _path: string,
+        deps: Parameters<typeof import('@main/services/persona/personaSessions').importCookies>[2]
+      ) => {
+        order.push('import')
+        return {
+          accepted: 1,
+          rejected: [],
+          importedAt: 'now',
+          profiles: await deps.seedProfiles(cookies)
+        }
+      }
+    )
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
+
+    await expect(handlers['persona:import'](caller, 'p1')).resolves.toMatchObject({ profiles })
+    expect(refuseHeldPersonaProfiles).toHaveBeenCalledWith('/session-data', 'p1')
+    expect(order).toEqual(['hold', 'import', 'seed', 'release'])
+    expect(listLaunchableBrowsers).toHaveBeenCalledWith('/chosen', {})
+    expect(launchedBrowser.seedPersonaProfiles).toHaveBeenCalledWith(
+      'p1',
+      [chosen, chrome],
+      cookies
+    )
+  })
+
+  it("refuses an import while the Persona's launched browser is open before changing anything", async () => {
+    const { showOpenDialog, launchedBrowser, handlers } = setup()
+    launchedBrowser.launchedPersona.mockReturnValueOnce({ id: 'p1', label: 'Analyst' })
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
+
+    await expect(handlers['persona:import'](caller, 'p1')).rejects.toMatchObject({
+      code: 'PERSONA_BROWSER_OPEN',
+      message:
+        "Not imported. Analyst's launched browser is open. Close it and import again. Nothing changed."
+    })
+    expect(personaSessions.importCookies).not.toHaveBeenCalled()
+    expect(refuseHeldPersonaProfiles).not.toHaveBeenCalled()
+    expect(launchedBrowser.holdForImport).not.toHaveBeenCalled()
   })
 })

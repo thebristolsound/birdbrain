@@ -28,7 +28,8 @@ name: PR review
 # PR (ADR-0046, decision 6), or a manual run does. pull_request_target, because its ref
 # is main, which the paid-runs environment admits. The concurrency group keeps one
 # pending run, so a request dropped behind another waits for the next scheduled fire, or
-# is made again by re-applying the label while the schedule is off.
+# is made again by re-applying the label while the schedule is off. A manual run that a
+# scheduled fire drops from the pending place is not replayed: start it again.
 on:
   schedule:
     - cron: '13 * * * *'
@@ -63,14 +64,15 @@ permissions:
   statuses: read
   actions: read
 
-# A label event the review job ignores takes a group of its own. GitHub keeps one pending run in
-# a group, so in the shared group the labels the post step sets would each start a skipped run
-# that cancels a review waiting its turn.
+# A run the review job skips takes a group of its own: a label event it ignores, and a
+# scheduled run while the switch is off. GitHub keeps one pending run in a group, so in the
+# shared group each of those would cancel a review waiting its turn and then review nothing.
 concurrency:
   group: >-
-    ${{ github.event_name == 'pull_request_target'
-    && (github.event.label.name != 'review:requested'
-      || github.event.sender.login != 'thebristolsound')
+    ${{ (github.event_name == 'pull_request_target'
+      && (github.event.label.name != 'review:requested'
+        || github.event.sender.login != 'thebristolsound')
+      || github.event_name == 'schedule' && vars.PR_REVIEW_SCHEDULE_ENABLED != 'true')
     && format('pr-review-ignored-{0}', github.run_id) || 'pr-review' }}
   cancel-in-progress: false
 

@@ -84,11 +84,14 @@ asked for it in the same T3 Code session once those runs and the check below had
 
 - **The fire.** `pr-review.yml` fires at minute 13 of every hour, as decision 1 first had it.
   A scheduled fire reviews at light depth. It still takes a `review:requested` PR first, at
-  full depth, so a request that lost its place in the queue is served by the next fire.
+  full depth. Decision 6 says no later fire takes a request the cap held or the queue
+  dropped; with the schedule on, the next fire does. A manual run that a scheduled fire
+  drops from the queue's one waiting place is not replayed, and is started again by hand.
 - **The switch.** A scheduled run does nothing unless the repository variable
   `PR_REVIEW_SCHEDULE_ENABLED` is exactly `true`. Unset, or set to anything else, the review
   job is skipped, and the light jobs with it, so no job starts and no credential is read.
-  The variable does not affect a request or a manual run. Merging the schedule does not turn
+  Such a run also takes a concurrency group of its own, as an ignored label event does, so it
+  cannot cancel a request or a manual run that is waiting. Merging the schedule does not turn
   it on: the maintainer sets the variable.
 - **The caps are unchanged.** 8 light and 4 full reviews in 24 hours, and 1 of each per PR in
   6 hours. Only the first attempt of a scheduled run is admitted, as the spend guard of #1310
@@ -96,7 +99,8 @@ asked for it in the same T3 Code session once those runs and the check below had
 - **The queue was checked first.** After the concurrency change above merged, two report-only
   runs were queued and a label the review ignores was added to #2466 while the first ran. The
   label's run was skipped in a group of its own, and the waiting run started after the first
-  and succeeded (runs 48717394561, 48717398551 and 48717408510).
+  and succeeded (runs 48717394561, 48717398551 and 48717408510). That check covered a label
+  event. No scheduled run with the switch off existed to check before this change merged.
 
 ## Context
 

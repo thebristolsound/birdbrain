@@ -146,8 +146,8 @@ the merge gate reads.
 - **The switch.** The schedule runs only while the repository variable
   `PR_REVIEW_SCHEDULE_ENABLED` is exactly `true`. Turn it on with
   `gh variable set PR_REVIEW_SCHEDULE_ENABLED --body true`, and off by setting any other value
-  or deleting it. Off, every job of a scheduled run is skipped, and requests and manual runs
-  still work.
+  or deleting it. Off, every job of a scheduled run is skipped, and the run queues apart from
+  requests and manual runs, so it cannot cancel one that is waiting.
 
 ## Jev shadow lenses
 

@@ -100,7 +100,7 @@ function splitTop(expr: string, op: '&&' | '||'): string[] {
 // (pr-review.yml admits only one label event).
 function guardsPartner(alt: string): boolean {
   if (alt === GUARD) return true
-  if (!alt.startsWith('(') || splitTop(alt, '&&').length > 1) return false
+  if (!wrapped(alt)) return false
   const inner = alt.slice(1, -1)
   return splitTop(inner, '||').length === 1 && splitTop(inner, '&&')[0] === GUARD
 }
@@ -219,7 +219,8 @@ describe('spend guard on jobs that read a stored secret', () => {
     [`${SCHEDULED} || ${GUARD} || needs.a.outputs.run == 'true'`, false],
     [`(${SCHEDULED} || needs.a.outputs.run == 'true') && ${GUARD.replace('==', '!=')}`, false],
     [`(github.event_name == 'schedule' || ${GUARD}) && github.run_attempt == '1'`, false],
-    [`(${SCHEDULED}) || (${GUARD})`, false]
+    [`(${SCHEDULED}) || (${GUARD})`, false],
+    [`${SCHEDULED} || (${GUARD} && github.run_attempt == '1') == false`, false]
   ])('reads %s as admitting only a scheduled first attempt or the guard: %s', (expr, admitted) => {
     expect(admitsScheduleOrGuard(expr)).toBe(admitted)
   })

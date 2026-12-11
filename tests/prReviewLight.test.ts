@@ -261,6 +261,28 @@ describe('pr-review.yml light settings', () => {
       "(github.event_name != 'pull_request_target' || (github.event.label.name == 'review:requested' && github.event.sender.login == 'thebristolsound'))"
     )
   })
+
+  it('fires hourly, at light depth', () => {
+    expect(workflow).toMatch(/^ {2}schedule:\n {4}- cron: '13 \* \* \* \*'$/m)
+    expect(workflow).toContain(
+      "DEPTH: ${{ github.event_name == 'workflow_dispatch' && inputs.depth || github.event_name == 'schedule' && 'light' || 'full' }}"
+    )
+  })
+
+  // The light jobs need the review job's outputs, so skipping it skips the whole fire.
+  it('skips a scheduled fire unless the switch is exactly true', () => {
+    const review = workflow.slice(workflow.indexOf('\n  review:'), workflow.indexOf('\n  light:'))
+    expect(review.replace(/\s+/g, ' ')).toContain(
+      "&& (github.event_name != 'schedule' || vars.PR_REVIEW_SCHEDULE_ENABLED == 'true') environment: paid-runs"
+    )
+    expect(workflow.match(/PR_REVIEW_SCHEDULE_ENABLED == 'true'/g)).toHaveLength(1)
+    for (const job of ['light', 'light-post']) {
+      const block = workflow.slice(workflow.indexOf(`\n  ${job}:`))
+      expect(block.slice(0, block.indexOf('runs-on:'))).toContain(
+        "needs.review.outputs.run == 'true'"
+      )
+    }
+  })
 })
 
 describe.skipIf(!HAS_JQ)('light.sh inputs', () => {

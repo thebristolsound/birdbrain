@@ -78,6 +78,26 @@ shared group, a label the post step set started a skipped run that cancelled a r
 its turn. That happened to a fourth manual run, the first start of the review of #2467, which
 was started again.
 
+**Amended 2026-12-10, the schedule:** the hourly schedule returns, at light depth. The
+maintainer approved it with the light depth, on the condition of the supervised runs above, and
+asked for it in the same T3 Code session once those runs and the check below had passed.
+
+- **The fire.** `pr-review.yml` fires at minute 13 of every hour, as decision 1 first had it.
+  A scheduled fire reviews at light depth. It still takes a `review:requested` PR first, at
+  full depth, so a request that lost its place in the queue is served by the next fire.
+- **The switch.** A scheduled run does nothing unless the repository variable
+  `PR_REVIEW_SCHEDULE_ENABLED` is exactly `true`. Unset, or set to anything else, the review
+  job is skipped, and the light jobs with it, so no job starts and no credential is read.
+  The variable does not affect a request or a manual run. Merging the schedule does not turn
+  it on: the maintainer sets the variable.
+- **The caps are unchanged.** 8 light and 4 full reviews in 24 hours, and 1 of each per PR in
+  6 hours. Only the first attempt of a scheduled run is admitted, as the spend guard of #1310
+  requires, or an attempt the maintainer starts.
+- **The queue was checked first.** After the concurrency change above merged, two report-only
+  runs were queued and a label the review ignores was added to #2466 while the first ran. The
+  label's run was skipped in a group of its own, and the waiting run started after the first
+  and succeeded (runs 48717394561, 48717398551 and 48717408510).
+
 ## Context
 
 The `pr-sweep` skill reviews, fixes and merges the open PRs, and it does so on the strength of

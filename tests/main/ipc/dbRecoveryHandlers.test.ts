@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
 import { closedDbRecoveryHandlers, dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
+import { RecoveryBusyError } from '@main/services/db/dbStartupRecovery'
 import type {
   DbRecoveryKeepResult,
   DbRecoveryRestoreResult,
@@ -123,6 +124,36 @@ describe('dbRecoveryHandlers', () => {
     answer({ status: 'restored' })
     expect(await restored).toEqual({ status: 'restored' })
     expect(ports.onRestored).toHaveBeenCalledOnce()
+  })
+
+  it('refuses a call made while another recovery step runs, and holds startup back', async () => {
+    const { handlers, recovery, ports } = setup()
+    recovery.keep.mockRejectedValue(new RecoveryBusyError())
+    recovery.restore.mockRejectedValue(new RecoveryBusyError())
+    recovery.startAsIs.mockImplementation(() => {
+      throw new RecoveryBusyError()
+    })
+    const busy = {
+      message: 'Another step of the database recovery is running',
+      code: 'RECOVERY_BUSY'
+    }
+
+    expect(await refusal(() => handlers['dbRecovery:keepUnreadable'](caller, SNAPSHOT))).toEqual(
+      busy
+    )
+    expect(await refusal(() => handlers['dbRecovery:restore'](caller, SNAPSHOT))).toEqual(busy)
+    expect(await refusal(() => handlers['dbRecovery:startAsIs'](caller))).toEqual(busy)
+    expect(ports.onRestored).not.toHaveBeenCalled()
+    expect(ports.onReadable).not.toHaveBeenCalled()
+    expect(ports.onStartedAsIs).not.toHaveBeenCalled()
+  })
+
+  it('passes any other failure of a recovery step on as it is', async () => {
+    const { handlers, recovery } = setup()
+    const failure = new Error('the disk went away')
+    recovery.restore.mockRejectedValue(failure)
+
+    await expect(handlers['dbRecovery:restore'](caller, SNAPSHOT)).rejects.toBe(failure)
   })
 
   it('lets startup go on once a restore succeeds', async () => {

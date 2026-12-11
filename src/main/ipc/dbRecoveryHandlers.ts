@@ -4,6 +4,7 @@ import { IpcFailure } from '@main/ipcWrap'
 import type { IpcHandlers } from '@main/ipc/handlers'
 import { isIntactDatabase, listSnapshots, snapshotDirFor } from '@main/services/db/dbSnapshots'
 import {
+  RecoveryBusyError,
   readRestoreEndedMarker,
   type UnreadableDatabaseRecovery
 } from '@main/services/db/dbStartupRecovery'
@@ -100,6 +101,12 @@ export function dbRecoveryHandlers(
     if (error) throw new IpcFailure('Could not open the folder', 'OPEN_FAILED')
   }
 
+  // A call made while a keep or a restore runs is a refusal, not a defect.
+  const refuseBusy = (err: unknown): never => {
+    if (err instanceof RecoveryBusyError) throw new IpcFailure(err.message, 'RECOVERY_BUSY')
+    throw err
+  }
+
   return {
     'dbRecovery:state': () => ({
       databasePath: displayPath(dbPath, homeDir),
@@ -107,9 +114,17 @@ export function dbRecoveryHandlers(
       copiesFolderExists: existsSync(snapshotDirFor(dbPath)),
       ...(afterEndedRestore ? { earlierFailure: earlierFailureAt(dbPath, homeDir) } : {})
     }),
-    'dbRecovery:keepUnreadable': (_caller, fileName) => started(recovery.keep(fileName)),
-    'dbRecovery:restore': (_caller, fileName) => started(recovery.restore(fileName)),
-    'dbRecovery:startAsIs': () => started(recovery.startAsIs()),
+    'dbRecovery:keepUnreadable': async (_caller, fileName) =>
+      started(await recovery.keep(fileName).catch(refuseBusy)),
+    'dbRecovery:restore': async (_caller, fileName) =>
+      started(await recovery.restore(fileName).catch(refuseBusy)),
+    'dbRecovery:startAsIs': () => {
+      try {
+        return started(recovery.startAsIs())
+      } catch (err) {
+        return refuseBusy(err)
+      }
+    },
     'dbRecovery:openCopiesFolder': () => open(snapshotDirFor(dbPath)),
     'dbRecovery:openDataFolder': () => open(dirname(dbPath)),
     'dbRecovery:quit': () => quit()

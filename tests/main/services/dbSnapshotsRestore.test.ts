@@ -60,8 +60,24 @@ import {
   createBeforeRestoreCopy,
   listSnapshots,
   restoreSnapshotFile,
+  restoreSnapshotFileAsync,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
+
+// `restoreSnapshotFileAsync` repeats `restoreSnapshotFile`'s steps for the startup window
+// (#2392), so the cases that clear the staging file run against both.
+const VARIANTS = [
+  {
+    variant: 'restoreSnapshotFile',
+    restoreFile: async (path: string, name: string, beforeReplace?: () => void) =>
+      restoreSnapshotFile(path, name, beforeReplace)
+  },
+  {
+    variant: 'restoreSnapshotFileAsync',
+    restoreFile: (path: string, name: string, beforeReplace?: () => void) =>
+      restoreSnapshotFileAsync(path, name, beforeReplace && (async () => beforeReplace()))
+  }
+]
 
 // A one-table database carrying a single marker row, so which file ended up
 // where is readable rather than inferred from sizes or timestamps.
@@ -251,22 +267,25 @@ describe('snapshot restore', () => {
     expect(existsSync(`${dbPath}-shm`)).toBe(false)
   })
 
-  it('changes no live file when the caller stops it, and clears the staged copy', () => {
-    writeFileSync(`${dbPath}-wal`, 'wal')
-    writeFileSync(`${dbPath}-shm`, 'shm')
-    const live = readFileSync(dbPath)
+  it.each(VARIANTS)(
+    'changes no live file when the caller stops it, and clears the staged copy ($variant)',
+    async ({ restoreFile }) => {
+      writeFileSync(`${dbPath}-wal`, 'wal')
+      writeFileSync(`${dbPath}-shm`, 'shm')
+      const live = readFileSync(dbPath)
 
-    expect(() =>
-      restoreSnapshotFile(dbPath, snapshotName, () => {
-        throw new Error('the caller stopped the restore')
-      })
-    ).toThrow('the caller stopped the restore')
+      await expect(
+        restoreFile(dbPath, snapshotName, () => {
+          throw new Error('the caller stopped the restore')
+        })
+      ).rejects.toThrow('the caller stopped the restore')
 
-    expect(readFileSync(dbPath).equals(live)).toBe(true)
-    expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('wal')
-    expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('shm')
-    expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([])
-  })
+      expect(readFileSync(dbPath).equals(live)).toBe(true)
+      expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('wal')
+      expect(readFileSync(`${dbPath}-shm`, 'utf8')).toBe('shm')
+      expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([])
+    }
+  )
 
   it('does not ask the caller when the snapshot cannot be staged', () => {
     fsHooks.failOn = (op, target) => op === 'copyFileSync' && target.startsWith(dbPath)
@@ -298,49 +317,58 @@ describe('snapshot restore', () => {
     expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([])
   })
 
-  it('clears a staging file left behind by an earlier interrupted restore', () => {
-    // The leak the sweep exists for: a crash or power loss between the staging
-    // copy and the rename leaves a full-size copy of the database beside it,
-    // under a name `sweepPartials` never sees — that only scans the snapshot
-    // directory, and this lives next to `dbPath`. Nothing else would ever
-    // remove it.
-    const orphan = `${dbPath}.restore.partial`
-    writeFileSync(orphan, 'x'.repeat(4096))
+  it.each(VARIANTS)(
+    'clears a staging file left behind by an earlier interrupted restore ($variant)',
+    async ({ restoreFile }) => {
+      // The leak the sweep exists for: a crash or power loss between the staging
+      // copy and the rename leaves a full-size copy of the database beside it,
+      // under a name `sweepPartials` never sees — that only scans the snapshot
+      // directory, and this lives next to `dbPath`. Nothing else would ever
+      // remove it.
+      const orphan = `${dbPath}.restore.partial`
+      writeFileSync(orphan, 'x'.repeat(4096))
 
-    restoreSnapshotFile(dbPath, snapshotName)
+      await restoreFile(dbPath, snapshotName)
 
-    expect(existsSync(orphan)).toBe(false)
-    expect(markerOf(dbPath)).toBe('snapshot')
-    expect(readdirSync(dir).sort()).toEqual(['birdbrain.db', 'db-snapshots'])
-  })
+      expect(existsSync(orphan)).toBe(false)
+      expect(markerOf(dbPath)).toBe('snapshot')
+      expect(readdirSync(dir).sort()).toEqual(['birdbrain.db', 'db-snapshots'])
+    }
+  )
 
-  it('restores anyway when the orphaned staging file cannot be removed', () => {
-    // The sweep is housekeeping, not a precondition: `copyFileSync` truncates
-    // its destination before it writes, so a leftover that refuses to be
-    // deleted is a disk-space problem and nothing the restore depends on. It
-    // must not be the thing that turns a working restore into a failed one.
-    const orphan = `${dbPath}.restore.partial`
-    writeFileSync(orphan, 'x'.repeat(4096))
-    fsHooks.failOn = (op, target) => op === 'rmSync' && target === orphan
+  it.each(VARIANTS)(
+    'restores anyway when the orphaned staging file cannot be removed ($variant)',
+    async ({ restoreFile }) => {
+      // The sweep is housekeeping, not a precondition: `copyFileSync` truncates
+      // its destination before it writes, so a leftover that refuses to be
+      // deleted is a disk-space problem and nothing the restore depends on. It
+      // must not be the thing that turns a working restore into a failed one.
+      const orphan = `${dbPath}.restore.partial`
+      writeFileSync(orphan, 'x'.repeat(4096))
+      fsHooks.failOn = (op, target) => op === 'rmSync' && target === orphan
 
-    restoreSnapshotFile(dbPath, snapshotName)
+      await restoreFile(dbPath, snapshotName)
 
-    expect(markerOf(dbPath)).toBe('snapshot')
-  })
+      expect(markerOf(dbPath)).toBe('snapshot')
+    }
+  )
 
-  it('clears an orphaned staging file even when the restore then stops', () => {
-    // Cleared before the snapshot is checked, so the space comes back on a
-    // restore that never gets as far as writing anything. Otherwise a bad
-    // snapshot would leave the operator paying for both copies indefinitely.
-    const orphan = `${dbPath}.restore.partial`
-    writeFileSync(orphan, 'x'.repeat(4096))
-    writeFileSync(join(snapshotDirFor(dbPath), snapshotName), 'not a database at all')
+  it.each(VARIANTS)(
+    'clears an orphaned staging file even when the restore then stops ($variant)',
+    async ({ restoreFile }) => {
+      // Cleared before the snapshot is checked, so the space comes back on a
+      // restore that never gets as far as writing anything. Otherwise a bad
+      // snapshot would leave the operator paying for both copies indefinitely.
+      const orphan = `${dbPath}.restore.partial`
+      writeFileSync(orphan, 'x'.repeat(4096))
+      writeFileSync(join(snapshotDirFor(dbPath), snapshotName), 'not a database at all')
 
-    expect(() => restoreSnapshotFile(dbPath, snapshotName)).toThrow()
+      await expect(restoreFile(dbPath, snapshotName)).rejects.toThrow()
 
-    expect(existsSync(orphan)).toBe(false)
-    expect(markerOf(dbPath)).toBe('live')
-  })
+      expect(existsSync(orphan)).toBe(false)
+      expect(markerOf(dbPath)).toBe('live')
+    }
+  )
 
   it('reports a copy that cannot be written rather than reporting success', () => {
     fsHooks.failOn = (op, target) => op === 'copyFileSync' && target.startsWith(dbPath)

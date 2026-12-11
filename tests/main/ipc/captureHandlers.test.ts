@@ -1,0 +1,248 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IpcFailure } from '@main/ipcWrap'
+import type { IpcCaller } from '@main/ipc/handlers'
+import { BatchCrossCaseError } from '@main/services/captureLifecycle'
+import { OperatorNameRequiredError } from '@main/services/operatorName'
+import type { Capture } from '@shared/types'
+
+const captureRepo = vi.hoisted(() => ({
+  listCaptures: vi.fn(),
+  getCapture: vi.fn(),
+  getCapturesByIds: vi.fn(),
+  setFavoriteMany: vi.fn(),
+  getCaptureCountsByCase: vi.fn(),
+  toggleFavorite: vi.fn(),
+  isFavorite: vi.fn(),
+  listFavorites: vi.fn()
+}))
+const exhibitRepo = vi.hoisted(() => ({ getExhibit: vi.fn() }))
+const selectorRepo = vi.hoisted(() => ({ getCaptureMatchingSelectors: vi.fn() }))
+const annotations = vi.hoisted(() => ({
+  getAnnotations: vi.fn(),
+  saveAnnotations: vi.fn(),
+  deleteAnnotations: vi.fn(),
+  upsertPin: vi.fn(),
+  deletePin: vi.fn()
+}))
+const defaultCaptureStore = vi.hoisted(() => ({
+  readArtifact: vi.fn(),
+  artifactPaths: vi.fn(),
+  resolveAbsolute: vi.fn()
+}))
+const renderCapturePdf = vi.hoisted(() => vi.fn())
+const getThumbnail = vi.hoisted(() => vi.fn())
+const getCaptureServerPort = vi.hoisted(() => vi.fn())
+const getServerToken = vi.hoisted(() => vi.fn(() => 'tok'))
+const getStorageRoot = vi.hoisted(() => vi.fn(() => '/storage'))
+const resolveTrustedTime = vi.hoisted(() => vi.fn())
+const readCaptureLinks = vi.hoisted(() => vi.fn())
+const readMhtmlParts = vi.hoisted(() => vi.fn())
+
+vi.mock('@main/services/db/captureRepo', () => captureRepo)
+vi.mock('@main/services/db/exhibitRepo', () => exhibitRepo)
+vi.mock('@main/services/db/selectorRepo', () => selectorRepo)
+vi.mock('@main/services/annotations', () => annotations)
+vi.mock('@main/services/captureStore', () => ({ defaultCaptureStore }))
+vi.mock('@main/services/pdfExport', () => ({ renderCapturePdf }))
+vi.mock('@main/services/thumbnails', () => ({ getThumbnail }))
+vi.mock('@main/services/captureServer', () => ({ getCaptureServerPort }))
+vi.mock('@main/services/serverToken', () => ({ getServerToken }))
+vi.mock('@main/services/storage', () => ({ getStorageRoot }))
+vi.mock('@main/services/trustedTime', () => ({ resolveTrustedTime }))
+vi.mock('@main/services/captureLinks', () => ({ readCaptureLinks }))
+vi.mock('@main/services/mhtmlParts', () => ({ readMhtmlParts }))
+
+const { captureHandlers } = await import('@main/ipc/captureHandlers')
+
+const caller: IpcCaller = { send: vi.fn() }
+const SAMPLE_CAPTURE = {
+  id: 'cap-1',
+  caseId: 'case-1',
+  url: 'https://example.com/',
+  title: 'Example / Page',
+  hash: 'abc123',
+  timestamp: '2026-04-05T12:00:00.000Z',
+  format: 'mhtml'
+} as Capture
+
+describe('captureHandlers', () => {
+  let outDir = ''
+
+  function setup() {
+    const showSaveDialog = vi.fn(async () => ({
+      canceled: false,
+      filePath: join(outDir, 'saved.out')
+    }))
+    const openExternal = vi.fn(async () => {})
+    const captureLifecycle = {
+      delete: vi.fn(async () => true),
+      deleteMany: vi.fn(async () => ({
+        outcomes: [],
+        deletedIds: [],
+        failedIds: [],
+        manifest: { baseIndex: 0, committedEntries: 0 }
+      })),
+      duplicate: vi.fn(),
+      verify: vi.fn()
+    }
+    const handlers = captureHandlers({
+      dialog: { showSaveDialog },
+      shell: { openExternal },
+      captureLifecycle
+    })
+    return { showSaveDialog, openExternal, captureLifecycle, handlers }
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    outDir = mkdtempSync(join(tmpdir(), 'birdbrain-capture-ipc-'))
+    getServerToken.mockReturnValue('tok')
+    getStorageRoot.mockReturnValue('/storage')
+  })
+
+  afterEach(() => {
+    rmSync(outDir, { recursive: true, force: true })
+  })
+
+  it('maps OperatorNameRequiredError on captures:delete without rejecting', async () => {
+    const { captureLifecycle, handlers } = setup()
+    captureLifecycle.delete.mockRejectedValueOnce(new OperatorNameRequiredError())
+
+    await expect(handlers['captures:delete'](caller, 'cap-1')).resolves.toEqual({
+      deleted: false,
+      reason: 'operator_name_required'
+    })
+  })
+
+  it('maps BatchCrossCaseError on captures:deleteMany to BATCH_CROSS_CASE', async () => {
+    const { captureLifecycle, handlers } = setup()
+    captureLifecycle.deleteMany.mockRejectedValueOnce(new BatchCrossCaseError(['cap-2']))
+
+    await expect(
+      handlers['captures:deleteMany'](caller, { caseId: 'case-1', captureIds: ['cap-2'] })
+    ).rejects.toMatchObject({ code: 'BATCH_CROSS_CASE' })
+  })
+
+  it('validates favorite flag and same-case ownership on captures:setFavoriteMany', () => {
+    const { handlers } = setup()
+
+    expect(() =>
+      handlers['captures:setFavoriteMany'](caller, {
+        caseId: 'case-1',
+        captureIds: ['cap-1'],
+        favorite: 'yes' as unknown as boolean
+      })
+    ).toThrow(IpcFailure)
+
+    captureRepo.getCapturesByIds.mockReturnValueOnce([SAMPLE_CAPTURE])
+    captureRepo.setFavoriteMany.mockReturnValueOnce(1)
+    expect(
+      handlers['captures:setFavoriteMany'](caller, {
+        caseId: 'case-1',
+        captureIds: ['cap-1'],
+        favorite: true
+      })
+    ).toEqual({ affected: 1 })
+  })
+
+  it('writes the capture archive on captures:download and returns null when cancelled', async () => {
+    const { showSaveDialog, handlers } = setup()
+    captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
+    defaultCaptureStore.readArtifact.mockReturnValue(Buffer.from('mhtml-data'))
+
+    const saved = await handlers['captures:download'](caller, 'cap-1')
+    expect(saved).toBe(join(outDir, 'saved.out'))
+    expect(readFileSync(saved!, 'utf-8')).toBe('mhtml-data')
+
+    showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' })
+    await expect(handlers['captures:download'](caller, 'cap-1')).resolves.toBeNull()
+  })
+
+  it('renders and writes a PDF with manifest-resolved trusted time on captures:downloadPdf', async () => {
+    const { handlers } = setup()
+    const mhtmlPath = join(outDir, 'cap-1.mhtml')
+    writeFileSync(mhtmlPath, 'mhtml-bytes')
+    captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
+    defaultCaptureStore.artifactPaths.mockReturnValue({ abs: mhtmlPath })
+    exhibitRepo.getExhibit.mockReturnValue({ authorInstallationId: 'inst-alice' })
+    resolveTrustedTime.mockReturnValue({ status: 'rfc3161' })
+    renderCapturePdf.mockResolvedValue(Buffer.from('%PDF-1.7'))
+
+    const saved = await handlers['captures:downloadPdf'](caller, 'cap-1')
+    expect(saved).toBe(join(outDir, 'saved.out'))
+    expect(resolveTrustedTime).toHaveBeenCalledWith('/storage/case-1', 'abc123', 'inst-alice')
+    expect(renderCapturePdf).toHaveBeenCalledWith(SAMPLE_CAPTURE, mhtmlPath, { status: 'rfc3161' })
+    expect(readFileSync(saved!, 'utf-8')).toBe('%PDF-1.7')
+  })
+
+  it('allows only http and https URLs on captures:openExternal', async () => {
+    const { openExternal, handlers } = setup()
+
+    await handlers['captures:openExternal'](caller, 'https://example.com/path')
+    expect(openExternal).toHaveBeenCalledWith('https://example.com/path')
+
+    await expect(handlers['captures:openExternal'](caller, 'not a url')).rejects.toMatchObject({
+      code: 'INVALID_URL'
+    })
+    await expect(
+      handlers['captures:openExternal'](caller, 'file:///etc/passwd')
+    ).rejects.toMatchObject({ code: 'INVALID_URL_PROTOCOL' })
+    expect(openExternal).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports capture server not running on self-tests when port is null', async () => {
+    const { handlers } = setup()
+    getCaptureServerPort.mockReturnValue(null)
+
+    await expect(handlers['captures:testPipeline'](caller)).resolves.toEqual({
+      success: false,
+      durationMs: 0,
+      error: 'Capture server is not running'
+    })
+    await expect(handlers['captures:testHttp'](caller)).resolves.toMatchObject({
+      success: false,
+      error: 'Capture server is not running'
+    })
+  })
+
+  it('passes persist: false to getThumbnail for received captures', async () => {
+    const { handlers } = setup()
+    captureRepo.getCapture.mockReturnValue(SAMPLE_CAPTURE)
+    exhibitRepo.getExhibit.mockReturnValue({ authorInstallationId: 'inst-peer' })
+    getThumbnail.mockResolvedValue(Buffer.from('thumb'))
+
+    const result = await handlers['captures:getThumbnail'](caller, 'cap-1')
+    expect(result).toBe(Buffer.from('thumb').toString('base64'))
+    expect(getThumbnail).toHaveBeenCalledWith('case-1', 'cap-1', defaultCaptureStore, {
+      persist: false
+    })
+  })
+
+  it('forwards all five annotations:* channels to the annotations module', () => {
+    const { handlers } = setup()
+    annotations.getAnnotations.mockReturnValue({ annotations: null, pins: [] })
+    annotations.saveAnnotations.mockReturnValue({ id: 'ann-1' })
+    annotations.upsertPin.mockReturnValue({ id: 'pin-1' })
+
+    expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({ annotations: null, pins: [] })
+    expect(
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    ).toEqual({ id: 'ann-1' })
+    expect(handlers['annotations:upsertPin'](caller, { captureId: 'cap-1', body: 'note' })).toEqual(
+      { id: 'pin-1' }
+    )
+    handlers['annotations:deletePin'](caller, 'pin-1')
+    handlers['annotations:delete'](caller, 'cap-1')
+
+    expect(annotations.deletePin).toHaveBeenCalledWith('pin-1')
+    expect(annotations.deleteAnnotations).toHaveBeenCalledWith('cap-1')
+  })
+})

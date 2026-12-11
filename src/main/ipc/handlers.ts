@@ -11,6 +11,9 @@ import type {
 export interface IpcCaller {
   // Pushes an event to that window only.
   send<E extends IpcEventChannel>(channel: E, payload: IpcEventContract[E]): void
+  // Runs `stop` when the calling window closes, crashes or loads a new document,
+  // returning an unsubscribe function.
+  onLeave?(stop: () => void): () => void
 }
 
 type IpcHandler<C extends ContractedChannel> = (
@@ -24,7 +27,32 @@ type IpcHandler<C extends ContractedChannel> = (
 export type IpcHandlers<C extends ContractedChannel> = { readonly [K in C]: IpcHandler<K> }
 
 function callerOf(event: IpcMainInvokeEvent): IpcCaller {
-  return { send: (channel, payload) => sendEvent(event.sender, channel, payload) }
+  const { sender } = event
+  return {
+    send: (channel, payload) => {
+      if (typeof sender.isDestroyed === 'function' && sender.isDestroyed()) return
+      sendEvent(sender, channel, payload)
+    },
+    onLeave: (stop) => {
+      const stopOnNewDocument = ({
+        isMainFrame,
+        isSameDocument
+      }: {
+        isMainFrame: boolean
+        isSameDocument: boolean
+      }) => {
+        if (isMainFrame && !isSameDocument) stop()
+      }
+      sender.on('destroyed', stop)
+      sender.on('render-process-gone', stop)
+      sender.on('did-start-navigation', stopOnNewDocument)
+      return () => {
+        sender.removeListener('destroyed', stop)
+        sender.removeListener('render-process-gone', stop)
+        sender.removeListener('did-start-navigation', stopOnNewDocument)
+      }
+    }
+  }
 }
 
 // Registers every handler of a table through handle(), which wraps results and

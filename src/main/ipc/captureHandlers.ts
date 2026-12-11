@@ -1,0 +1,305 @@
+import { existsSync, statSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
+import type { CaptureDeleteResult, SelfTestResult } from '@shared/ipc'
+import { safeFilename } from '@shared/safeFilename'
+import * as captureRepo from '@main/services/db/captureRepo'
+import * as exhibitRepo from '@main/services/db/exhibitRepo'
+import * as selectorRepo from '@main/services/db/selectorRepo'
+import * as annotations from '@main/services/annotations'
+import { defaultCaptureStore } from '@main/services/captureStore'
+import { readCaptureLinks } from '@main/services/captureLinks'
+import { readMhtmlParts } from '@main/services/mhtmlParts'
+import { renderCapturePdf } from '@main/services/pdfExport'
+import { getThumbnail } from '@main/services/thumbnails'
+import { getCaptureServerPort } from '@main/services/captureServer'
+import { getServerToken } from '@main/services/serverToken'
+import { getStorageRoot } from '@main/services/storage'
+import { resolveTrustedTime } from '@main/services/trustedTime'
+import { BatchCrossCaseError, type CaptureLifecycle } from '@main/services/captureLifecycle'
+import { OperatorNameRequiredError } from '@main/services/operatorName'
+import { logger } from '@main/services/logger'
+import { ident } from '@main/services/logSafe'
+import { IpcFailure } from '@main/ipcWrap'
+import { snapshotSameCase, validateBatchPayload } from '@main/ipc/batchPayload'
+import type { IpcHandlers } from '@main/ipc/handlers'
+import type { OpenExternal, SaveDialog } from '@main/ipc/ports'
+
+// Self-test fetches must fail fast when the capture server is down. Without an
+// explicit timeout they inherit undici's 10s default, which on platforms whose
+// loopback drops (rather than refuses) SYNs to unbound ports — e.g. WSL2 — hangs
+// long enough to blow past test/UI deadlines.
+const SELF_TEST_TIMEOUT_MS = 2000
+
+// The self-tests report on *this process's* capture server, so they resolve the
+// port from the live listener and refuse to probe at all when there is none.
+const SERVER_NOT_RUNNING_MSG = 'Capture server is not running'
+
+export interface CapturePorts {
+  dialog: SaveDialog
+  shell: OpenExternal
+  captureLifecycle: Pick<CaptureLifecycle, 'delete' | 'deleteMany' | 'duplicate' | 'verify'>
+}
+
+type CaptureChannel =
+  | 'captures:list'
+  | 'captures:get'
+  | 'captures:delete'
+  | 'captures:deleteMany'
+  | 'captures:duplicate'
+  | 'captures:setFavoriteMany'
+  | 'captures:countsByCase'
+  | 'captures:download'
+  | 'captures:downloadPdf'
+  | 'captures:downloadScreenshot'
+  | 'captures:openExternal'
+  | 'captures:testPipeline'
+  | 'captures:testHttp'
+  | 'captures:getContent'
+  | 'captures:getThumbnail'
+  | 'captures:getMatchingSelectors'
+  | 'captures:toggleFavorite'
+  | 'captures:isFavorite'
+  | 'captures:listFavorites'
+  | 'captures:getMhtmlUrl'
+  | 'captures:getHtmlUrl'
+  | 'captures:getLinks'
+  | 'captures:listMhtmlParts'
+  | 'captures:verify'
+  | 'annotations:get'
+  | 'annotations:save'
+  | 'annotations:delete'
+  | 'annotations:upsertPin'
+  | 'annotations:deletePin'
+
+export function captureHandlers({
+  dialog,
+  shell,
+  captureLifecycle
+}: CapturePorts): IpcHandlers<CaptureChannel> {
+  return {
+    'captures:list': (_, caseId) => captureRepo.listCaptures(caseId),
+    'captures:get': (_, id) => captureRepo.getCapture(id),
+    'captures:delete': async (_, id): Promise<CaptureDeleteResult> => {
+      try {
+        return (await captureLifecycle.delete(id)) ? { deleted: true } : { deleted: false }
+      } catch (err) {
+        if (err instanceof OperatorNameRequiredError) {
+          return { deleted: false, reason: 'operator_name_required' }
+        }
+        throw err
+      }
+    },
+    'captures:deleteMany': async (_, payload) => {
+      const { caseId, captureIds } = validateBatchPayload(payload)
+      try {
+        return await captureLifecycle.deleteMany(caseId, captureIds)
+      } catch (err) {
+        if (err instanceof BatchCrossCaseError) {
+          throw new IpcFailure(err.message, 'BATCH_CROSS_CASE')
+        }
+        throw err
+      }
+    },
+    'captures:duplicate': (_, id) => captureLifecycle.duplicate(id),
+    'captures:setFavoriteMany': (_, payload) => {
+      const { caseId, captureIds } = validateBatchPayload(payload)
+      if (typeof payload.favorite !== 'boolean') {
+        throw new IpcFailure('Invalid batch payload', 'INVALID_BATCH_PAYLOAD')
+      }
+      const ids = snapshotSameCase(caseId, captureIds).map((c) => c.id)
+      return { affected: captureRepo.setFavoriteMany(ids, payload.favorite) }
+    },
+    'captures:countsByCase': () => captureRepo.getCaptureCountsByCase(),
+
+    'captures:download': async (_, captureId): Promise<string | null> => {
+      const capture = captureRepo.getCapture(captureId)
+      if (!capture) return null
+      // Modern captures store a raw .mhtml artifact; only legacy pre-v11 rows have .html.
+      const ext = capture.format === 'mhtml' ? 'mhtml' : 'html'
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        defaultPath: `${safeFilename(capture.title, 'capture')}.${ext}`,
+        filters:
+          ext === 'mhtml'
+            ? [{ name: 'MHTML Archive', extensions: ['mhtml'] }]
+            : [{ name: 'HTML', extensions: ['html'] }]
+      })
+      if (canceled || !filePath) return null
+      const buffer = defaultCaptureStore.readArtifact(capture.caseId, captureId, ext)
+      if (!buffer) throw new IpcFailure(`Capture file (.${ext}) not found`)
+      writeFileSync(filePath, buffer)
+      return filePath
+    },
+
+    'captures:downloadPdf': async (_, captureId): Promise<string | null> => {
+      const capture = captureRepo.getCapture(captureId)
+      if (!capture) return null
+      const ext = capture.format === 'mhtml' ? 'mhtml' : 'html'
+      const artifact = defaultCaptureStore.artifactPaths(capture.caseId, captureId, ext)
+      if (!existsSync(artifact.abs)) throw new IpcFailure(`Capture file (.${ext}) not found`)
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        defaultPath: `${safeFilename(capture.title, 'capture')}.pdf`,
+        filters: [{ name: 'PDF Document', extensions: ['pdf'] }]
+      })
+      if (canceled || !filePath) return null
+      // The trusted-time axis on the cover comes from the case manifest, never
+      // from the captures.trustedTimeStatus mirror — the mirror is rebuildable
+      // and can disagree with the tokens actually retained (#509). resolveTrustedTime
+      // rather than reconcileCaptureTrustedTime: an export is a read path and
+      // must not write the mirror as a side effect.
+      const trustedTime = resolveTrustedTime(
+        join(getStorageRoot(), capture.caseId),
+        capture.hash,
+        exhibitRepo.getExhibit(capture.id)?.authorInstallationId
+      )
+      const pdf = await renderCapturePdf(capture, artifact.abs, trustedTime)
+      writeFileSync(filePath, pdf)
+      return filePath
+    },
+
+    'captures:downloadScreenshot': async (_, captureId): Promise<string | null> => {
+      const capture = captureRepo.getCapture(captureId)
+      if (!capture) return null
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        defaultPath: `${safeFilename(capture.title, 'capture')}.png`,
+        filters: [{ name: 'PNG Image', extensions: ['png'] }]
+      })
+      if (canceled || !filePath) return null
+      const buffer = defaultCaptureStore.readArtifact(capture.caseId, captureId, 'png')
+      if (!buffer) throw new IpcFailure('Screenshot (.png) not found')
+      writeFileSync(filePath, buffer)
+      return filePath
+    },
+
+    'captures:openExternal': async (_, url) => {
+      let parsed: URL
+      try {
+        parsed = new URL(url)
+      } catch {
+        throw new IpcFailure('Invalid URL', 'INVALID_URL')
+      }
+
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new IpcFailure('URL protocol not allowed', 'INVALID_URL_PROTOCOL')
+      }
+
+      await shell.openExternal(url)
+    },
+
+    'captures:testPipeline': async () => {
+      const port = getCaptureServerPort()
+      if (port === null) {
+        return { success: false, durationMs: 0, error: SERVER_NOT_RUNNING_MSG }
+      }
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/captures/test`, {
+          method: 'POST',
+          headers: { 'X-Birdbrain-Token': getServerToken() },
+          signal: AbortSignal.timeout(SELF_TEST_TIMEOUT_MS)
+        })
+        // The capture server owns this response shape; res.json() is untyped, so
+        // the contract entry is what pins it.
+        return (await res.json()) as SelfTestResult
+      } catch (err) {
+        return { success: false, durationMs: 0, error: String(err) }
+      }
+    },
+
+    'captures:testHttp': async () => {
+      const start = Date.now()
+      const port = getCaptureServerPort()
+      if (port === null) {
+        return { success: false, durationMs: Date.now() - start, error: SERVER_NOT_RUNNING_MSG }
+      }
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/status`, {
+          signal: AbortSignal.timeout(SELF_TEST_TIMEOUT_MS)
+        })
+        const ok = res.ok
+        return {
+          success: ok,
+          durationMs: Date.now() - start,
+          error: ok ? undefined : `HTTP ${res.status}`
+        }
+      } catch (err) {
+        return { success: false, durationMs: Date.now() - start, error: String(err) }
+      }
+    },
+
+    'captures:getContent': (_, captureId, type) => {
+      const capture = captureRepo.getCapture(captureId)
+      if (!capture) return null
+      const buffer = defaultCaptureStore.readArtifact(capture.caseId, captureId, type)
+      if (!buffer) return null
+      if (type === 'png') return buffer.toString('base64')
+      return buffer.toString('utf-8')
+    },
+
+    'captures:getThumbnail': async (_, captureId) => {
+      try {
+        const capture = captureRepo.getCapture(captureId)
+        if (!capture) return null
+        const received = typeof exhibitRepo.getExhibit(captureId)?.authorInstallationId === 'string'
+        const buffer = await getThumbnail(capture.caseId, captureId, defaultCaptureStore, {
+          persist: !received
+        })
+        if (!buffer) return null
+        return buffer.toString('base64')
+      } catch (err) {
+        logger.error('ipc', 'ipc.handler_threw', { captureId: ident(captureId) }, err)
+        return null
+      }
+    },
+
+    'captures:getMatchingSelectors': (_, captureId) =>
+      selectorRepo.getCaptureMatchingSelectors(captureId),
+
+    'captures:toggleFavorite': (_, captureId) => captureRepo.toggleFavorite(captureId),
+    'captures:isFavorite': (_, captureId) => captureRepo.isFavorite(captureId),
+    'captures:listFavorites': (_, caseId) => captureRepo.listFavorites(caseId),
+
+    'captures:getMhtmlUrl': (_, captureId): string | null => {
+      const capture = captureRepo.getCapture(captureId)
+      if (!capture || !capture.mhtmlPath) return null
+      const abs = defaultCaptureStore.resolveAbsolute(capture.mhtmlPath)
+      // The Page tab reports null as a missing archive (#1128), so a file that is not
+      // there is the only null; existsSync would read any failed stat as absent.
+      try {
+        statSync(abs)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw err
+      }
+      return pathToFileURL(abs).toString()
+    },
+
+    // The pre-v11 `format: 'html'` artefact, as a file URL for the legacy viewer's
+    // guest (#906). Resolved through artifactPaths rather than capture.htmlPath so it
+    // answers for exactly the file captures:getContent reads.
+    'captures:getHtmlUrl': (_, captureId): string | null => {
+      const capture = captureRepo.getCapture(captureId)
+      if (!capture) return null
+      const { abs } = defaultCaptureStore.artifactPaths(capture.caseId, captureId, 'html')
+      if (!existsSync(abs)) return null
+      return pathToFileURL(abs).toString()
+    },
+
+    // The stored page's links for the Links tab (#1708): derived on demand, never stored.
+    'captures:getLinks': (_, captureId) => readCaptureLinks(captureRepo.getCapture(captureId)),
+
+    // The stored MHTML's parts for the MHTML Parts tab (#991): read on demand, writes nothing.
+    'captures:listMhtmlParts': (_, captureId) => readMhtmlParts(captureRepo.getCapture(captureId)),
+
+    'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
+
+    'annotations:get': (_, captureId) => annotations.getAnnotations(captureId),
+    'annotations:save': (_, params) => annotations.saveAnnotations(params),
+    'annotations:delete': (_, captureId) => {
+      annotations.deleteAnnotations(captureId)
+    },
+    'annotations:upsertPin': (_, params) => annotations.upsertPin(params),
+    'annotations:deletePin': (_, pinId) => {
+      annotations.deletePin(pinId)
+    }
+  }
+}

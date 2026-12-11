@@ -4,14 +4,17 @@ import {
   copyFileSync,
   existsSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { replaceGenerationsInFile } from '@main/services/db/caseGenerations'
 import { logger } from '@main/services/logger'
 import type { DbRecoveryCopyFailure, DbSnapshot } from '@shared/ipc'
@@ -49,6 +52,14 @@ const RESTORE_PARTIAL_SUFFIX = `.restore${PARTIAL_SUFFIX}`
 // A SQLite database on disk is the file plus whatever WAL sidecars sit beside
 // it. They belong to the file they were written for and to no other.
 const DB_SIDECAR_SUFFIXES = ['-wal', '-shm'] as const
+
+// What `isIntactDatabase` copies into its replica: the WAL sidecars, and a rollback journal,
+// since a read-only open refuses a file whose journal it would have to roll back.
+const CHECKED_SIDECAR_SUFFIXES = [...DB_SIDECAR_SUFFIXES, '-journal'] as const
+
+// `isIntactDatabase` builds its replica in a folder beside the file it checks, and the
+// folder's name starts with `<file name>.check-`.
+const CHECK_FOLDER_INFIX = '.check-'
 
 // `pre-migration-v<from>-to-v<to>-<stamp>.db`: `<from>` is the schema the
 // snapshot holds and `<to>` the one the app was about to write, so the name
@@ -343,9 +354,18 @@ export function isRestorableSnapshot(dbPath: string, fileName: string): boolean 
  * operator's data (#428). So the emptiness has to be caught before anything
  * migrates the file.
  *
- * Deliberately cheap and deliberately not `integrity_check`: it reads the
- * header and `sqlite_master`, which is what a truncated or non-database file
- * fails, and says nothing about page-level integrity deeper in the file.
+ * Deliberately not `integrity_check`: it reads the header and `sqlite_master`,
+ * which is what a truncated or non-database file fails, and says nothing about
+ * page-level integrity deeper in the file.
+ *
+ * Opened in place, SQLite rewrites the index (`-shm`) and creates the sidecars
+ * it does not find, and the startup recovery keeps its copy of an unreadable
+ * file after this has run (#2403). So the probe opens a replica in a folder of
+ * its own: the file hard-linked, or copied in full where it cannot be linked,
+ * and each sidecar there copied. While no connection in this process has the
+ * file open, that leaves the file and its sidecars as they were. Where the
+ * replica cannot be built, or the files change while it is, the file is opened
+ * in place as it was before #2403.
  */
 export function isIntactDatabase(dbPath: string): boolean {
   let sizeBytes: number
@@ -357,12 +377,47 @@ export function isIntactDatabase(dbPath: string): boolean {
   }
   if (sizeBytes === 0) return false
 
-  // Same bookkeeping as `assertReadable`: only the sidecars this probe brings
-  // into existence are removed again.
-  const ours = DB_SIDECAR_SUFFIXES.filter((suffix) => !existsSync(`${dbPath}${suffix}`))
+  let folder: string | null = null
+  try {
+    let replica: string
+    try {
+      // SQLite reads the sidecars beside the file a symbolic link points at.
+      const source = realpathSync(dbPath)
+      removeCheckFolders(source)
+      const found = stateOf(source)
+      folder = mkdtempSync(`${source}${CHECK_FOLDER_INFIX}`)
+      replica = join(folder, basename(source))
+      try {
+        linkSync(source, replica)
+      } catch {
+        copyFileSync(source, replica)
+      }
+      for (const suffix of CHECKED_SIDECAR_SUFFIXES) {
+        copyIfPresent(`${source}${suffix}`, `${replica}${suffix}`)
+      }
+      // Files copied at different moments can make a database that reads look unreadable.
+      if (stateOf(source) !== found) throw new Error('the database changed while it was copied')
+    } catch (err) {
+      // No answer about the file, such as a full disk or a folder that cannot be written.
+      logger.info('db', 'db.intact_check_in_place', undefined, err)
+      return opensInPlace(dbPath)
+    }
+    return hasSchema(replica)
+  } finally {
+    try {
+      if (folder) rmSync(folder, { recursive: true, force: true })
+    } catch {
+      // A probe that cannot be tidied up says nothing about the file itself,
+      // and this function answers a question, so it must not throw.
+    }
+  }
+}
+
+// Read-only, so nothing reaches a linked file.
+function hasSchema(path: string): boolean {
   let probe: Database.Database | null = null
   try {
-    probe = new Database(dbPath, { readonly: true, fileMustExist: true })
+    probe = new Database(path, { readonly: true, fileMustExist: true })
     const { tables } = probe.prepare(`SELECT count(*) AS tables FROM sqlite_master`).get() as {
       tables: number
     }
@@ -372,11 +427,61 @@ export function isIntactDatabase(dbPath: string): boolean {
   } finally {
     try {
       probe?.close()
+    } catch {
+      // See `isIntactDatabase`.
+    }
+  }
+}
+
+// Same bookkeeping as `assertReadable`: only the sidecars this open brings into
+// existence are removed again.
+function opensInPlace(dbPath: string): boolean {
+  const ours = DB_SIDECAR_SUFFIXES.filter((suffix) => !existsSync(`${dbPath}${suffix}`))
+  try {
+    return hasSchema(dbPath)
+  } finally {
+    try {
       for (const suffix of ours) rmSync(`${dbPath}${suffix}`, { force: true })
     } catch {
-      // A probe that cannot be tidied up says nothing about the file itself,
-      // and this function answers a question, so it must not throw.
+      // See `isIntactDatabase`.
     }
+  }
+}
+
+// The size and modification time of the file and of each sidecar copied with it.
+function stateOf(source: string): string {
+  return ['', ...CHECKED_SIDECAR_SUFFIXES]
+    .map((suffix) => {
+      const stat = statSync(`${source}${suffix}`, { throwIfNoEntry: false })
+      return stat ? `${stat.size}:${stat.mtimeMs}` : 'none'
+    })
+    .join(' ')
+}
+
+function copyIfPresent(from: string, to: string): void {
+  try {
+    copyFileSync(from, to)
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code !== 'ENOENT') throw err
+  }
+}
+
+// A check that stopped before it removed its folder leaves it behind, and no
+// other path removes it. Housekeeping: a folder that cannot be removed does not
+// change the answer.
+function removeCheckFolders(source: string): void {
+  const dir = dirname(source)
+  const prefix = `${basename(source)}${CHECK_FOLDER_INFIX}`
+  try {
+    for (const name of readdirSync(dir)) {
+      // Only a name `mkdtempSync` could have given: six letters or digits after the prefix.
+      if (!name.startsWith(prefix) || !/^[A-Za-z0-9]{6}$/.test(name.slice(prefix.length))) {
+        continue
+      }
+      rmSync(join(dir, name), { recursive: true, force: true })
+    }
+  } catch {
+    // See above.
   }
 }
 

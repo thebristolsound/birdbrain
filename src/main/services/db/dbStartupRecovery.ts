@@ -313,13 +313,14 @@ export function createUnreadableDatabaseRecovery(
     try {
       // Staging takes a while, so the file is looked at again before a live file goes.
       restoreSnapshotFile(dbPath, fileName, () => {
-        // Compared first: the readability check can rewrite the index beside the file.
-        const unchanged = compareWithLive(copy, dbPath) === 'same'
         if (!afterEndedRestore && isIntactDatabase(dbPath)) {
           readsAgain = true
           throw new Error('the database reads again')
         }
-        if (!unchanged) throw new Error('the database no longer matches the copy kept of it')
+        // After the check, so a sidecar written while it ran is not removed uncopied.
+        if (compareWithLive(copy, dbPath) !== 'same') {
+          throw new Error('the database no longer matches the copy kept of it')
+        }
         replaceAllowed = true
       })
     } catch (err) {

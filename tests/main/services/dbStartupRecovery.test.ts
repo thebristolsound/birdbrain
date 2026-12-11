@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -137,6 +138,45 @@ function addLogWithUpdate(path: string, marker: string): void {
   rmSync(`${path}-shm`, { force: true })
 }
 
+// A WAL-mode database as a process that stopped without closing leaves it: the file, a log
+// holding `change`, and the index as it was before that change (#2403).
+function leaveLogWithStaleIndex(path: string, change: string): void {
+  const db = new Database(path)
+  let main: Buffer
+  let log: Buffer
+  let index: Buffer
+  try {
+    db.pragma('journal_mode = WAL')
+    db.pragma('wal_autocheckpoint = 0')
+    db.exec(`CREATE TABLE marker (name TEXT)`)
+    db.prepare(`INSERT INTO marker VALUES ('original')`).run()
+    db.pragma('wal_checkpoint(TRUNCATE)')
+    index = readFileSync(`${path}-shm`)
+    db.exec(change)
+    main = readFileSync(path)
+    log = readFileSync(`${path}-wal`)
+  } finally {
+    db.close()
+  }
+  writeFileSync(path, main)
+  writeFileSync(`${path}-wal`, log)
+  writeFileSync(`${path}-shm`, index)
+}
+
+// The SHA-256 of the file and of each sidecar, null for one that is not there.
+function bytesAt(path: string): Record<string, string | null> {
+  return Object.fromEntries(
+    ['', '-wal', '-shm'].map((suffix) => [
+      `file${suffix}`,
+      existsSync(`${path}${suffix}`)
+        ? createHash('sha256')
+            .update(readFileSync(`${path}${suffix}`))
+            .digest('hex')
+        : null
+    ])
+  )
+}
+
 const NEWER = 'pre-migration-v46-to-v47-2026-11-28T14-02-00-000Z.db'
 const OLDER = 'pre-migration-v45-to-v46-2026-11-02T17-40-00-000Z.db'
 const UNREADABLE = Buffer.from('what a bad write left where birdbrain.db was')
@@ -221,6 +261,74 @@ describe('startup recovery of an unreadable database', () => {
 
     it('is beside the database, outside the snapshot folder', () => {
       expect(restoreEndedMarkerPath(dbPath)).toBe(join(dir, 'birdbrain.db.restore-ended'))
+    })
+  })
+
+  // #2403. The launch check runs before any copy is kept, and the recovery runs it again
+  // during a restore: none of them may change the file or a sidecar beside it.
+  describe('the files beside the database through each check', () => {
+    it.each([
+      ['intact', `UPDATE marker SET name = 'updated'`],
+      ['unreadable', 'DROP TABLE marker']
+    ])(
+      'leaves the file, its log and its index as they were at a launch that finds it %s',
+      (state, change) => {
+        leaveLogWithStaleIndex(dbPath, change)
+        const found = bytesAt(dbPath)
+        expect(Object.values(found)).not.toContain(null)
+
+        expect(startupDatabaseState(dbPath)).toBe(state)
+
+        expect(bytesAt(dbPath)).toEqual(found)
+      }
+    )
+
+    it('keeps a copy of the file, its log and its index as the launch check found them', () => {
+      leaveLogWithStaleIndex(dbPath, 'DROP TABLE marker')
+      const found = bytesAt(dbPath)
+      expect(startupDatabaseState(dbPath)).toBe('unreadable')
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      vi.setSystemTime(new Date('2026-12-06T10:00:00.000Z'))
+      const copy = 'unreadable-database-2026-12-06T10-00-00-000Z.db'
+
+      expect(recovery.keep(NEWER)).toEqual({ status: 'kept' })
+
+      expect(bytesAt(dbPath)).toEqual(found)
+      expect(bytesAt(join(snapshotDir, copy))).toEqual(found)
+      // The restore checks the file again first, and reuses the copy only while the file and
+      // both sidecars still match it.
+      vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restored' })
+      expect(keptCopies().filter((name) => name.endsWith('.db'))).toEqual([copy])
+    })
+
+    it('leaves them as they were when the file reads by the time the snapshot is staged', () => {
+      leaveLogWithStaleIndex(dbPath, 'DROP TABLE marker')
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      let staged: Record<string, string | null> | null = null
+      fsHooks.afterCopy = (dest) => {
+        if (dest !== `${dbPath}.restore.partial`) return
+        for (const suffix of ['', '-wal', '-shm']) rmSync(`${dbPath}${suffix}`)
+        leaveLogWithStaleIndex(dbPath, `UPDATE marker SET name = 'repaired'`)
+        staged = bytesAt(dbPath)
+      }
+
+      expect(recovery.restore(NEWER)).toEqual({ status: 'readable' })
+
+      expect(staged).not.toBeNull()
+      expect(bytesAt(dbPath)).toEqual(staged)
+    })
+
+    it('leaves them as they were when the operator starts on the file after an ended restore', () => {
+      leaveLogWithStaleIndex(dbPath, `UPDATE marker SET name = 'updated'`)
+      writeFileSync(restoreEndedMarkerPath(dbPath), 'any bytes')
+      const found = bytesAt(dbPath)
+
+      expect(createUnreadableDatabaseRecovery(dbPath, () => {}, true).startAsIs()).toEqual({
+        status: 'started'
+      })
+
+      expect(bytesAt(dbPath)).toEqual(found)
     })
   })
 
@@ -588,12 +696,6 @@ describe('startup recovery of an unreadable database', () => {
       writeFileSync(`${dbPath}-wal`, 'later log')
       writeFileSync(`${dbPath}-shm`, 'its index')
       vi.setSystemTime(new Date('2026-12-06T10:00:01.000Z'))
-      // The readability check opens the file and can rewrite the index beside it, so the
-      // index the restore removes is read as the staged snapshot lands.
-      let indexRemoved: Buffer | null = null
-      fsHooks.afterCopy = (dest) => {
-        if (dest === `${dbPath}.restore.partial`) indexRemoved = readFileSync(`${dbPath}-shm`)
-      }
 
       expect(recovery.restore(NEWER)).toEqual({ status: 'restored' })
 
@@ -602,8 +704,7 @@ describe('startup recovery of an unreadable database', () => {
       const latest = join(snapshotDir, 'unreadable-database-2026-12-06T10-00-01-000Z.db')
       expect(readFileSync(latest)).toEqual(UNREADABLE)
       expect(readFileSync(`${latest}-wal`, 'utf8')).toBe('later log')
-      expect(indexRemoved).not.toBeNull()
-      expect(readFileSync(`${latest}-shm`)).toEqual(indexRemoved)
+      expect(readFileSync(`${latest}-shm`, 'utf8')).toBe('its index')
     })
 
     // A restore that stopped before its last check changed nothing, so it can be tried again,
@@ -718,6 +819,29 @@ describe('startup recovery of an unreadable database', () => {
 
       expect(readFileSync(dbPath)).toEqual(UNREADABLE)
       expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('later log')
+    })
+
+    // #2403 review. The comparison runs after the last check, so a log written while that
+    // check runs is never removed without a copy.
+    it('stops when a write-ahead log appears during the check before the replace', () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const recovery = createUnreadableDatabaseRecovery(dbPath)
+      let staged = false
+      fsHooks.afterCopy = (dest) => {
+        if (dest === `${dbPath}.restore.partial`) staged = true
+      }
+      fsHooks.failOn = (op, target) => {
+        if (staged && op === 'copyFileSync' && target.includes('.check-')) {
+          staged = false
+          writeFileSync(`${dbPath}-wal`, 'written during the check')
+        }
+        return null
+      }
+
+      expect(recovery.restore(NEWER)).toEqual({ status: 'restore_failed' })
+
+      expect(readFileSync(dbPath)).toEqual(UNREADABLE)
+      expect(readFileSync(`${dbPath}-wal`, 'utf8')).toBe('written during the check')
     })
 
     // What a failed restore leaves behind (#2390 review): the file's bytes can stay and

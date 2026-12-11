@@ -1180,6 +1180,9 @@ export const LOG_CODES = [
   // on the file as it is.
   'db.startup_restore_ended_earlier',
   'db.startup_started_as_is',
+  // `isIntactDatabase` (#2403) could not build the replica it reads, or the files changed
+  // while it did, and opened the database in place. The entry carries the error.
+  'db.intact_check_in_place',
   // Fallback for notify.error() with no explicit code. Its presence in a log
   // is a signal to give that call site a real code.
   'app.unclassified_error',

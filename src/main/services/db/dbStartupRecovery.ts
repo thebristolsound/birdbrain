@@ -8,6 +8,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeSync
@@ -157,6 +158,24 @@ export class UnreadableCopyError extends Error {
 const STAGING_SUFFIX = '.partial'
 
 /**
+ * Remove the full-size files an app that quit during a copy left in `dir` under a staging name,
+ * so that they do not take the space a new copy needs: a kept-copy name, or its log or index,
+ * with the staging suffix, and no other name. One that cannot be removed does not stop the copy.
+ */
+function clearAbandonedStaging(dir: string): void {
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(STAGING_SUFFIX)) continue
+    const kept = name.slice(0, -STAGING_SUFFIX.length).replace(/-(wal|shm)$/, '')
+    if (!KEPT_COPY_NAME.test(kept)) continue
+    try {
+      rmSync(join(dir, name), { force: true })
+    } catch {
+      // Deliberately swallowed: see above.
+    }
+  }
+}
+
+/**
  * Copy the file at `dbPath`, and any sidecar beside it, into the snapshot
  * folder, and return the copy's path. Each copy is flushed to disk, read back
  * and compared with its source under a staging name; only once every one
@@ -181,6 +200,7 @@ export async function keepUnreadableDatabase(
   const written: string[] = []
   try {
     mkdirSync(dir, { recursive: true })
+    clearAbandonedStaging(dir)
     for (const suffix of ['', ...SIDECAR_SUFFIXES]) {
       const source = `${dbPath}${suffix}`
       if (suffix && !existsSync(source)) continue

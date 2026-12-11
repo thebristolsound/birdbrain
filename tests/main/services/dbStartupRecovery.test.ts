@@ -544,6 +544,39 @@ describe('startup recovery of an unreadable database', () => {
       expect((thrown as UnreadableCopyError).failure).toBe(failure)
       expect(keptCopies()).toEqual([])
     })
+
+    it('removes what a stopped copy left under a staging name, and no other file', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const abandoned = ['', '-wal', '-shm'].map(
+        (suffix) => `unreadable-database-2026-12-05T09-00-00-000Z.db${suffix}.partial`
+      )
+      const others = [
+        'unreadable-database-2026-12-05T08-00-00-000Z.db',
+        'unreadable-database-2026-12-05T08-00-00-000Z.db-wal',
+        'unreadable-database-2026-12-05T09-00-00-000Z.db.restore',
+        'unreadable-database-2026-12-05T09-00-00-000Z.db-journal.partial',
+        'unreadable-database-notes.txt.partial',
+        `${NEWER}.partial`
+      ]
+      for (const name of [...abandoned, ...others]) writeFileSync(join(snapshotDir, name), name)
+
+      const copy = await keepUnreadableDatabase(dbPath, null, new Date('2026-12-06T10:00:00.000Z'))
+
+      expect(readdirSync(snapshotDir).sort()).toEqual(
+        [NEWER, OLDER, basename(copy), ...others].sort()
+      )
+      for (const name of others) expect(readFileSync(join(snapshotDir, name), 'utf8')).toBe(name)
+    })
+
+    it('copies anyway when a staging name it would remove cannot be removed', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      // `rmSync` refuses a folder without `recursive`.
+      const stuck = join(snapshotDir, 'unreadable-database-2026-12-05T09-00-00-000Z.db.partial')
+      mkdirSync(stuck)
+
+      expect(readFileSync(await keepUnreadableDatabase(dbPath))).toEqual(UNREADABLE)
+      expect(existsSync(stuck)).toBe(true)
+    })
   })
 
   // Known answers for the proof a kept copy carries (#2392): the digest is SHA-256, taken from

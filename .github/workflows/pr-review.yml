@@ -17,16 +17,22 @@ name: PR review
 # Depth. A full review is the reviewer agent in the `review` job. A light review
 # (ADR-0046, amended 2026-12-10) is one read-only pass over the diff, under its own cap
 # of 8 in 24 hours: the `light` job holds the Claude token and no machine token, and
-# `light-post` renders its findings by script and posts them. Only a manual run with
-# `depth: light` starts one; a requested review is always full.
+# `light-post` renders its findings by script and posts them. A scheduled fire and a manual
+# run with `depth: light` start one; a requested review is always full.
 #
-# On request only. Since ADR-0057 the review fleet (review-fleet.yml) reads every PR
-# the old hourly fire picked from, so the schedule is gone. The maintainer applying
-# `review:requested` to a PR starts a fire for that PR (ADR-0046, decision 6), or a
-# manual run does. pull_request_target, because its ref is main, which the paid-runs
-# environment admits. The concurrency group keeps one pending run, so a request
-# dropped behind another is made again by re-applying the label.
+# Schedule. The hourly fire reviews at light depth, and only while the repository variable
+# PR_REVIEW_SCHEDULE_ENABLED is exactly `true`: unset or anything else, every job of a
+# scheduled run is skipped. A fire still takes a requested review first, at full depth.
+#
+# On request. The maintainer applying `review:requested` to a PR starts a fire for that
+# PR (ADR-0046, decision 6), or a manual run does. pull_request_target, because its ref
+# is main, which the paid-runs environment admits. The concurrency group keeps one
+# pending run, so a request dropped behind another waits for the next scheduled fire, or
+# is made again by re-applying the label while the schedule is off. A manual run that a
+# scheduled fire drops from the pending place is not replayed: start it again.
 on:
+  schedule:
+    - cron: '13 * * * *'
   pull_request_target:
     types: [labeled]
   workflow_dispatch:
@@ -58,14 +64,15 @@ permissions:
   statuses: read
   actions: read
 
-# A label event the review job ignores takes a group of its own. GitHub keeps one pending run in
-# a group, so in the shared group the labels the post step sets would each start a skipped run
-# that cancels a review waiting its turn.
+# A run the review job skips takes a group of its own: a label event it ignores, and a
+# scheduled run while the switch is off. GitHub keeps one pending run in a group, so in the
+# shared group each of those would cancel a review waiting its turn and then review nothing.
 concurrency:
   group: >-
-    ${{ github.event_name == 'pull_request_target'
-    && (github.event.label.name != 'review:requested'
-      || github.event.sender.login != 'thebristolsound')
+    ${{ (github.event_name == 'pull_request_target'
+      && (github.event.label.name != 'review:requested'
+        || github.event.sender.login != 'thebristolsound')
+      || github.event_name == 'schedule' && vars.PR_REVIEW_SCHEDULE_ENABLED != 'true')
     && format('pr-review-ignored-{0}', github.run_id) || 'pr-review' }}
   cancel-in-progress: false
 
@@ -77,7 +84,7 @@ env:
     /etc/apt/apt-mirrors.txt; fi
   MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'review' }}
   TARGET_PR: ${{ github.event_name == 'workflow_dispatch' && inputs.pr || github.event.pull_request.number || '' }}
-  DEPTH: ${{ github.event_name == 'workflow_dispatch' && inputs.depth || 'full' }}
+  DEPTH: ${{ github.event_name == 'workflow_dispatch' && inputs.depth || github.event_name == 'schedule' && 'light' || 'full' }}
   DISPATCH_MODEL: claude-opus-5-5
   DISPATCH_EFFORT: high
   LIGHT_MODEL: claude-opus-5-5
@@ -89,13 +96,15 @@ jobs:
     # The spend guard of dispatch.yml (#1310): paid credentials live in `paid-runs`, and
     # the job admits a scheduled first attempt or an attempt the maintainer started.
     # A label event counts only for `review:requested` the maintainer applied, or every
-    # label he applies, `merge` included, would start a fire.
+    # label he applies, `merge` included, would start a fire. The last line is the
+    # schedule's switch: the light jobs need this job's outputs, so they are skipped with it.
     if: >-
-      (github.event_name == 'schedule' && github.run_attempt == '1')
-      || (github.triggering_actor == 'thebristolsound'
-        && (github.event_name != 'pull_request_target'
-          || (github.event.label.name == 'review:requested'
-            && github.event.sender.login == 'thebristolsound')))
+      ((github.event_name == 'schedule' && github.run_attempt == '1')
+        || (github.triggering_actor == 'thebristolsound'
+          && (github.event_name != 'pull_request_target'
+            || (github.event.label.name == 'review:requested'
+              && github.event.sender.login == 'thebristolsound'))))
+      && (github.event_name != 'schedule' || vars.PR_REVIEW_SCHEDULE_ENABLED == 'true')
     environment: paid-runs
     # Not ubuntu-latest: the agent sessions here run the unit tests, and on Ubuntu 26.04
     # the ones that load sharp under Electron segfault (electron/electron#46323). See
@@ -217,7 +226,8 @@ jobs:
   light:
     needs: review
     if: >-
-      github.triggering_actor == 'thebristolsound'
+      ((github.event_name == 'schedule' && github.run_attempt == '1')
+        || github.triggering_actor == 'thebristolsound')
       && github.run_attempt == '1'
       && needs.review.outputs.run == 'true'
       && needs.review.outputs.depth == 'light'
@@ -289,7 +299,8 @@ jobs:
     needs: [review, light]
     if: >-
       always()
-      && github.triggering_actor == 'thebristolsound'
+      && ((github.event_name == 'schedule' && github.run_attempt == '1')
+        || github.triggering_actor == 'thebristolsound')
       && github.run_attempt == '1'
       && needs.review.outputs.run == 'true'
       && needs.review.outputs.depth == 'light'

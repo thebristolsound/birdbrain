@@ -249,17 +249,42 @@ describe('pr-review.yml light settings', () => {
     expect(workflow).toMatch(/^ {2}LIGHT_EFFORT: medium$/m)
   })
 
-  // The group expression negates the review job's label clause. A label event the job would
-  // run on must stay in the shared group, and every other one must leave it.
-  it('keeps only ignored label events out of the shared concurrency group', () => {
+  // The group expression negates the review job's label clause and its schedule switch. A run
+  // the job would review in must stay in the shared group, and every other one must leave it.
+  it('keeps a run the review job skips out of the shared concurrency group', () => {
     const squash = (s: string) => s.replace(/\s+/g, ' ')
     const group = squash(workflow.slice(workflow.indexOf('concurrency:'), workflow.indexOf('env:')))
     expect(group).toContain(
-      "github.event_name == 'pull_request_target' && (github.event.label.name != 'review:requested' || github.event.sender.login != 'thebristolsound') && format('pr-review-ignored-{0}', github.run_id) || 'pr-review'"
+      "(github.event_name == 'pull_request_target' && (github.event.label.name != 'review:requested' || github.event.sender.login != 'thebristolsound') || github.event_name == 'schedule' && vars.PR_REVIEW_SCHEDULE_ENABLED != 'true') && format('pr-review-ignored-{0}', github.run_id) || 'pr-review'"
     )
     expect(squash(workflow)).toContain(
       "(github.event_name != 'pull_request_target' || (github.event.label.name == 'review:requested' && github.event.sender.login == 'thebristolsound'))"
     )
+  })
+
+  it('fires hourly, at light depth', () => {
+    expect(workflow).toMatch(/^ {2}schedule:\n {4}- cron: '13 \* \* \* \*'$/m)
+    expect(workflow).toContain(
+      "DEPTH: ${{ github.event_name == 'workflow_dispatch' && inputs.depth || github.event_name == 'schedule' && 'light' || 'full' }}"
+    )
+  })
+
+  // The light jobs need the review job's outputs, so skipping it skips the whole fire.
+  it('skips a scheduled fire unless the switch is exactly true', () => {
+    const review = workflow.slice(workflow.indexOf('\n  review:'), workflow.indexOf('\n  light:'))
+    expect(review.replace(/\s+/g, ' ')).toContain(
+      "&& (github.event_name != 'schedule' || vars.PR_REVIEW_SCHEDULE_ENABLED == 'true') environment: paid-runs"
+    )
+    expect(workflow.match(/vars\.PR_REVIEW_SCHEDULE_ENABLED [!=]= 'true'/g)).toEqual([
+      "vars.PR_REVIEW_SCHEDULE_ENABLED != 'true'",
+      "vars.PR_REVIEW_SCHEDULE_ENABLED == 'true'"
+    ])
+    for (const job of ['light', 'light-post']) {
+      const block = workflow.slice(workflow.indexOf(`\n  ${job}:`))
+      expect(block.slice(0, block.indexOf('runs-on:'))).toContain(
+        "needs.review.outputs.run == 'true'"
+      )
+    }
   })
 })
 

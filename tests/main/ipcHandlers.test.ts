@@ -4893,3 +4893,9 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
     expect(settings.getSettings().vpnWarningMutedNetworks).toHaveLength(1)
   })
 })
+
+describe('ipcHandlers — app version wiring', () => {
+  it('wires app:getVersion through Electron app.getVersion', async () => {
+    expect(expectOk(await invoke(IPC_CHANNELS.APP_GET_VERSION))).toBe('1.2.3')
+  })
+})

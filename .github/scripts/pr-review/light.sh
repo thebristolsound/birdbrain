@@ -71,7 +71,7 @@ case "$mode" in
     set +e
     claude -p "$prompt" \
       --model "${LIGHT_MODEL:-claude-opus-5-5}" \
-      --effort "${LIGHT_EFFORT:-low}" \
+      --effort "${LIGHT_EFFORT:-medium}" \
       --max-turns "$MAX_TURNS" \
       --setting-sources user \
       --add-dir "$in" \

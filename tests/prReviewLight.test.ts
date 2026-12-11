@@ -313,7 +313,7 @@ describe.skipIf(!HAS_JQ)('light.sh review', () => {
     const args = readFileSync(join(dir, 'claude-args'), 'utf8').split('\n')
     const after = (flag: string) => args[args.indexOf(flag) + 1]
     expect(after('--model')).toBe('claude-opus-5-5')
-    expect(after('--effort')).toBe('low')
+    expect(after('--effort')).toBe('medium')
     expect(after('--max-turns')).toBe('40')
     expect(after('--setting-sources')).toBe('user')
     expect(after('--permission-mode')).toBe('dontAsk')

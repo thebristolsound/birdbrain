@@ -58,8 +58,15 @@ permissions:
   statuses: read
   actions: read
 
+# A label event the review job ignores takes a group of its own. GitHub keeps one pending run in
+# a group, so in the shared group the labels the post step sets would each start a skipped run
+# that cancels a review waiting its turn.
 concurrency:
-  group: pr-review
+  group: >-
+    ${{ github.event_name == 'pull_request_target'
+    && (github.event.label.name != 'review:requested'
+      || github.event.sender.login != 'thebristolsound')
+    && format('pr-review-ignored-{0}', github.run_id) || 'pr-review' }}
   cancel-in-progress: false
 
 env:
@@ -74,7 +81,7 @@ env:
   DISPATCH_MODEL: claude-opus-5-5
   DISPATCH_EFFORT: high
   LIGHT_MODEL: claude-opus-5-5
-  LIGHT_EFFORT: low
+  LIGHT_EFFORT: medium
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:

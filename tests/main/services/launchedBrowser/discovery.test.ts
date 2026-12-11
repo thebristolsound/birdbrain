@@ -9,7 +9,7 @@ import {
   savedChoiceRefusal,
   type DiscoveryFs
 } from '@main/services/launchedBrowser/discovery'
-import { BROWSER_FAMILIES } from '@shared/types'
+import { BROWSER_FAMILIES, seedingBrowsers } from '@shared/types'
 
 // Every way Node starts a process, so a discovery that started one would be recorded here.
 const spawned = vi.hoisted(() => [] as string[])
@@ -403,6 +403,32 @@ describe('listLaunchableBrowsers', () => {
     expect(listed('/home/op/apps/chromium')).toEqual(['/usr/lib/chromium/chromium'])
     expect(listed('/home/op/gone/chromium')).toEqual(['/usr/lib/chromium/chromium'])
     expect(listed('')).toEqual(['/usr/lib/chromium/chromium'])
+  })
+})
+
+// #1833: the executables a Persona's cookie import starts, from the list Settings shows.
+describe('seedingBrowsers', () => {
+  const linux = (fs: DiscoveryFs) => ({ platform: 'linux' as const, env: {}, fs })
+  const BRAVE = '/opt/brave.com/brave/brave'
+  const BRAVE_ORIGIN = '/opt/brave.com/brave-origin/brave'
+  const paths = (chosen: string, fs: DiscoveryFs) =>
+    seedingBrowsers(listLaunchableBrowsers(chosen, {}, linux(fs))).map(
+      ({ executablePath }) => executablePath
+    )
+
+  it('takes one executable per family, the first listed when none is chosen', () => {
+    const fs = fakeFs(['/opt/google/chrome/chrome', BRAVE, BRAVE_ORIGIN])
+    expect(paths('', fs)).toEqual(['/opt/google/chrome/chrome', BRAVE])
+  })
+
+  it("takes the chosen executable for its family, wherever discovery lists the family's others", () => {
+    const fs = fakeFs([BRAVE, BRAVE_ORIGIN, '/usr/lib/chromium/chromium', '/home/op/chromium'])
+    expect(paths(BRAVE_ORIGIN, fs)).toEqual([BRAVE_ORIGIN, '/usr/lib/chromium/chromium'])
+    expect(paths('/home/op/chromium', fs)).toEqual([BRAVE, '/home/op/chromium'])
+  })
+
+  it('takes none from an empty list', () => {
+    expect(seedingBrowsers([])).toEqual([])
   })
 })
 

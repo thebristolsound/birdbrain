@@ -74,14 +74,17 @@ import {
   partitionForPersona,
   PersonaNotFoundError,
   removeOrphanedPartitions,
-  type ClearPersonaDeps
+  type ClearPersonaDeps,
+  type ImportCookiesDeps
 } from '@main/services/persona/personaSessions'
+import type { PersonaProfilesResult } from '@shared/types'
 import { openPersonaProfile, personaProfileDir } from '@main/services/launchedBrowser/profiles'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
 
 const FIXTURES = join(process.cwd(), 'tests/fixtures/cookies')
 const NOW = 1767225600
-const deps = { nowSeconds: () => NOW }
+const NO_BROWSER: PersonaProfilesResult = { state: 'not-seeded', reason: 'no-browser' }
+const deps: ImportCookiesDeps = { nowSeconds: () => NOW, seedProfiles: async () => NO_BROWSER }
 
 let userData: string
 
@@ -284,6 +287,85 @@ describe('importCookies', () => {
     expect(byName.get('view')).not.toHaveProperty('domain')
     expect(byName.get('view')?.url).toBe('http://forum.example.org/threads')
     expect(byName.get('sid')?.domain).toBe('.example.com')
+  })
+
+  // #1833: the same parsed cookies seed the launched browser's profiles, once the partition holds
+  // them and the row records the import.
+  it('seeds the browser profiles with the accepted rows after the partition, and returns what they did', async () => {
+    const p = createPersona({ label: 'seeded' })
+    const seen: Array<{ names: string[]; flushed: number; recorded: string | null | undefined }> =
+      []
+    const profiles: PersonaProfilesResult = {
+      state: 'seeded',
+      stores: [
+        { family: 'chrome', label: 'Google Chrome', state: 'seeded', accepted: 3, rejected: [] }
+      ]
+    }
+    const result = await importCookies(p.id, join(FIXTURES, 'netscape.txt'), {
+      ...deps,
+      seedProfiles: async (cookies) => {
+        seen.push({
+          names: cookies.map(({ name }) => name),
+          flushed: ctl.flushes.length,
+          recorded: getPersona(p.id)?.lastImportAt
+        })
+        return profiles
+      }
+    })
+    expect(seen).toEqual([
+      { names: ['sid', 'auth', 'view'], flushed: 1, recorded: result.importedAt }
+    ])
+    expect(result.profiles).toBe(profiles)
+    expect(result.accepted).toBe(3)
+  })
+
+  it('starts no seeding launch when the partition accepted no cookie', async () => {
+    const p = createPersona({ label: 'all expired' })
+    const file = join(userData, 'expired.txt')
+    writeFileSync(
+      file,
+      '# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t1000000000\told\tgone\n'
+    )
+    const seedProfiles = vi.fn(async () => NO_BROWSER)
+    const result = await importCookies(p.id, file, { ...deps, seedProfiles })
+    expect(result).toMatchObject({
+      accepted: 0,
+      rejected: [{ line: 2, reason: 'expired' }],
+      profiles: { state: 'not-seeded', reason: 'no-cookies' }
+    })
+    expect(seedProfiles).not.toHaveBeenCalled()
+  })
+
+  it('seeds no browser profile from a file it refuses', async () => {
+    const p = createPersona({ label: 'refused file' })
+    const seedProfiles = vi.fn(async () => NO_BROWSER)
+    await expect(importCookies(p.id, FIXTURES, { ...deps, seedProfiles })).rejects.toThrow(
+      UnsupportedCookieFileError
+    )
+    expect(seedProfiles).not.toHaveBeenCalled()
+  })
+
+  it('holds a delete of the Persona until the seeding has ended', async () => {
+    const p = createPersona({ label: 'seeding' })
+    let finish!: (result: PersonaProfilesResult) => void
+    const importing = importCookies(p.id, join(FIXTURES, 'netscape.txt'), {
+      ...deps,
+      seedProfiles: () =>
+        new Promise<PersonaProfilesResult>((resolve) => {
+          finish = resolve
+        })
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    const deleting = clearPersona(p.id, {
+      ...underUserData(),
+      removeBrowserProfiles: () => {}
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(ctl.cleared).toEqual([])
+    finish(NO_BROWSER)
+    await expect(importing).resolves.toMatchObject({ profiles: NO_BROWSER })
+    await expect(deleting).resolves.toBe(true)
+    expect(ctl.cleared).toEqual([partitionForPersona(p.id)])
   })
 
   it('flushes the cookie store after the last set and before recording the import', async () => {

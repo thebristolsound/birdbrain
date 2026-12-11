@@ -17,7 +17,7 @@ import {
   type CaptureEngineEntry,
   type ReportData
 } from '@main/services/reportHtml'
-import type { ManifestEntry } from '@shared/schemas'
+import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
 import type { Capture, ExportOptions } from '@shared/types'
 import type { SharedCaseVerifyResult } from '@shared/verify'
 import { buildSignedChain } from '../../helpers/egressPackage'
@@ -1053,6 +1053,190 @@ describe('report.html for a Capture taken in a launched browser', () => {
 
     // A source missing from the chain names no browser.
     expect(launchedFacts([duplicate]).get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
+  })
+})
+
+// Ruling 47 of #1833, and the rulings #2481 records: the Exhibit names a `launched` entry's
+// Persona, from that signed entry and only over a chain that verified, and nothing otherwise.
+describe("report.html on a launched Capture's Persona", () => {
+  const PERSONA = { personaId: 'p-harbor', personaLabel: 'Harbor Desk' }
+  const LAUNCHED = engineFields({
+    method: 'launched',
+    inventory: {
+      ...LAUNCHED_INVENTORY,
+      mhtml: { present: true, pinnedImages: 0, pinnedImagesNotLoaded: 0 }
+    }
+  })
+  const row = (label: string, value: string) =>
+    `<div class="rail-row">
+    <div class="rail-label">${label}</div>
+    <div class="rail-value">${value}</div>
+  </div>`
+  const PERSONA_ROW = row('Persona', "Harbor Desk, captured in the Persona's launched browser")
+  const PERSONA_LABEL = '<div class="rail-label">Persona</div>'
+
+  function reportOf(
+    entries: Record<string, unknown>[],
+    chainVerified = true,
+    captureRow: Partial<Capture> = {}
+  ): string {
+    const facts = resolveCaptureEngineFacts(signedEntries(entries), chainVerified)
+    return buildHtmlReport(
+      reportData([capture(captureRow)], { captureEngineByCaptureId: facts }),
+      OPTIONS
+    )
+  }
+
+  it('prints the label and the wording on the row after the Method row', () => {
+    const entries = signedEntries([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)])
+    const resolved = resolveCaptureEngineFacts(entries, true).get(ENGINE_CAPTURE_ID)
+    expect(resolved?.launchedPersonaLabel).toBe('Harbor Desk')
+
+    const html = reportOf([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)], true, {
+      method: 'launched'
+    })
+    expect(html).toContain(`${row('Method', 'launched')}${PERSONA_ROW}`)
+    expect(html.split(PERSONA_LABEL)).toHaveLength(2)
+  })
+
+  it('escapes the label', () => {
+    const html = reportOf([
+      engineCaptureEntry({ ...LAUNCHED, ...PERSONA, personaLabel: 'Desk <b>&"' }, 7)
+    ])
+    expect(html).toContain(
+      row('Persona', "Desk &lt;b&gt;&amp;&quot;, captured in the Persona's launched browser")
+    )
+  })
+
+  it('prints the label of the signed entry, never the row', () => {
+    const html = reportOf([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)], true, {
+      method: 'launched',
+      personaId: 'p-forged',
+      personaLabel: 'Forged Desk'
+    })
+    expect(html).toContain(PERSONA_ROW)
+    expect(html).not.toContain('Forged Desk')
+  })
+
+  it('prints no Persona row for a launched entry with no Persona', () => {
+    const entries = [engineCaptureEntry(LAUNCHED, 7)]
+    expect(
+      resolveCaptureEngineFacts(signedEntries(entries), true).get(ENGINE_CAPTURE_ID)
+    ).not.toHaveProperty('launchedPersonaLabel')
+    expect(reportOf(entries)).not.toContain(PERSONA_LABEL)
+  })
+
+  it('prints no Persona row from the Capture row alone', () => {
+    const html = buildHtmlReport(reportData([capture({ method: 'launched', ...PERSONA })]), OPTIONS)
+    expect(html).not.toContain(PERSONA_LABEL)
+    expect(html).not.toContain('Harbor Desk')
+  })
+
+  // A Duplicate re-anchors its source's Persona fields; `launched-passive` gains its wording
+  // with #600.
+  it('prints no Persona row for any other method carrying a Persona', () => {
+    const others: Array<[string, Record<string, unknown>[]]> = [
+      ['background', [engineCaptureEntry({ ...LAUNCHED, ...PERSONA, method: 'background' }, 7)]],
+      [
+        'launched-passive',
+        [engineCaptureEntry({ ...LAUNCHED, ...PERSONA, method: 'launched-passive' }, 7)]
+      ],
+      ['extension', [engineCaptureEntry({ ...PERSONA, method: 'extension' }, 7)]],
+      ['companion', [engineCaptureEntry({ ...PERSONA, method: 'companion' }, 8)]],
+      [
+        'duplicate',
+        [
+          engineCaptureEntry({ ...LAUNCHED, ...PERSONA, captureId: 'source-capture-id' }, 7),
+          engineCaptureEntry(
+            {
+              ...LAUNCHED,
+              ...PERSONA,
+              method: 'duplicate',
+              duplicateOfCaptureId: 'source-capture-id',
+              duplicatedAt: '2026-10-31T12:30:00.000Z'
+            },
+            7
+          )
+        ]
+      ]
+    ]
+    for (const [method, entries] of others) {
+      const signed = signedEntries(entries)
+      // Each entry parses, so the absent row is the method's doing and not a refusal.
+      expect(
+        signed.every((entry) => ManifestEntrySchema.safeParse(entry).success),
+        method
+      ).toBe(true)
+      expect(
+        resolveCaptureEngineFacts(signed, true).get(ENGINE_CAPTURE_ID)?.launchedPersonaLabel,
+        method
+      ).toBeUndefined()
+      expect(reportOf(entries), method).not.toContain(PERSONA_LABEL)
+    }
+  })
+
+  it('prints no Persona row over a chain that did not verify', () => {
+    const html = reportOf([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)], false)
+    expect(html).not.toContain(PERSONA_LABEL)
+    expect(html).not.toContain('Harbor Desk')
+    expect(html).toContain('Capture engine fields not reported')
+  })
+
+  // A launched entry always carries an inventory today; one without any capture engine field
+  // still prints its Persona, and no capture engine block or unverified note of its own.
+  it('prints the Persona of an entry with no capture engine field, and no engine block', () => {
+    const entries = [engineCaptureEntry({ method: 'launched', ...PERSONA }, 7)]
+    const resolved = resolveCaptureEngineFacts(signedEntries(entries), true)
+    expect(resolved.get(ENGINE_CAPTURE_ID)).toEqual({
+      facts: {},
+      chainVerified: true,
+      launchedPersonaLabel: 'Harbor Desk'
+    })
+
+    const verified = reportOf(entries)
+    expect(verified).toContain(PERSONA_ROW)
+    expect(verified).not.toContain('Artifact inventory')
+
+    const unverified = reportOf(entries, false)
+    expect(unverified).not.toContain(PERSONA_LABEL)
+    expect(unverified).not.toContain('Capture engine fields not reported')
+  })
+
+  describe('through the export resolver', () => {
+    let dir = ''
+
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'bb-report-persona-'))
+    })
+
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    function reportOver(lines: string[]): string {
+      writeFileSync(join(dir, 'manifest.jsonl'), lines.join('\n') + '\n', 'utf-8')
+      const engine = resolveExportCaptureEngine(readManifestSnapshot(dir), { chains: [] })
+      return buildHtmlReport(reportData([capture()], { captureEngineByCaptureId: engine }), OPTIONS)
+    }
+
+    it('prints the Persona from a chain that verifies', () => {
+      const html = reportOver(
+        buildSignedChain([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)])
+      )
+      expect(html).toContain(PERSONA_ROW)
+    })
+
+    it('prints none from a tampered entry', () => {
+      const [line] = buildSignedChain([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)])
+      const tampered = JSON.parse(line) as { personaLabel: string; signature?: string }
+      tampered.personaLabel = 'Forged Desk'
+      delete tampered.signature
+      const html = reportOver([JSON.stringify(tampered)])
+
+      expect(html).toContain('Capture engine fields not reported')
+      expect(html).not.toContain(PERSONA_LABEL)
+      expect(html).not.toContain('Forged Desk')
+    })
   })
 })
 

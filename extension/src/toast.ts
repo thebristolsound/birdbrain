@@ -37,9 +37,9 @@ const STORED_SCREENSHOT_LABEL: Record<ScreenshotKind, string> = {
 }
 
 let removeTimeout: ReturnType<typeof setTimeout> | null = null
-// The fade's host removal (#2263). Held so that updateToast, which draws into
-// the host the fade is still holding, and the capture-suppression teardown can
-// cancel it; otherwise the fade removes whatever was drawn after it started.
+// The fade's host removal (#2263). Held so that updateToast can cancel it:
+// updateToast draws into the host the fade still holds, which the fade would
+// otherwise remove along with the new result.
 let fadeTimeout: ReturnType<typeof setTimeout> | null = null
 
 function cancelPendingRemoval(): void {

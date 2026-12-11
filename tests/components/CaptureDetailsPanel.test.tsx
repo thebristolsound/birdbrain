@@ -598,6 +598,15 @@ describe('CaptureDetailsPanel Persona row', () => {
       cleanup()
     }
   })
+
+  // The method column is unconstrained text that the repository casts, so a row can name a key
+  // every object inherits.
+  it('shows no row for a method named after an inherited object key', async () => {
+    const method = 'constructor' as string as Capture['method']
+    renderPanel({ capture: { ...capture, method, personaLabel: 'Harbor Desk' } })
+    await screen.findByTestId('capture-details-actions-btn')
+    expect(screen.queryByTestId('capture-details-persona')).toBeNull()
+  })
 })
 
 describe('CaptureDetailsPanel Exhibit citation (#1510)', () => {

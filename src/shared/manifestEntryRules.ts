@@ -1,5 +1,5 @@
 import { INVENTORY_ABSENCE_REASONS, LAUNCHED_CAPTURE_METHODS } from '@shared/types'
-import type { CaptureInventory } from '@shared/schemas'
+import type { CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 
 // Which schema version a reader needs for each Manifest Entry, stated once.
 //
@@ -85,11 +85,12 @@ export function earliestSchemaVersion(type: ManifestEntryType): number {
     : MIN_READER_SCHEMA_VERSION[type]
 }
 
-// What a rule reads from an entry: any field by name, and the two fields the
-// launched browser rule reads by value.
+// What a rule reads from an entry: any field by name, and the three fields the
+// launched browser and companion rules read by value.
 export type RuleSubject = { readonly [field: string]: unknown } & {
   readonly method?: string
   readonly inventory?: CaptureInventory
+  readonly scrollToLoad?: ScrollToLoadRecord
 }
 
 // One "these need reader schema N" rule. An older reader's strict shape has
@@ -97,7 +98,8 @@ export type RuleSubject = { readonly [field: string]: unknown } & {
 // only under a stamp of `minReader`.
 export interface FieldRule<Field extends string = string> {
   readonly minReader: number
-  // An entry carrying any of these invokes the rule.
+  // An entry carrying any of these invokes the rule. A rule that adds only
+  // values names none and reads them with `carriesValue`.
   readonly fields: readonly Field[]
   // A value that invokes it on a field older readers already have.
   readonly carriesValue?: (entry: RuleSubject) => boolean
@@ -126,6 +128,19 @@ function carriesLaunchedBrowserValue({ method, inventory }: RuleSubject): boolea
   const { servedByServiceWorker, requestBodiesWithheld, httpCacheDisabled } = transactionRecord
   return [servedByServiceWorker, requestBodiesWithheld, httpCacheDisabled].some(
     (member) => member !== undefined
+  )
+}
+
+// The schema-8 companion values (the Companion design, D17), none a field of
+// its own: the `companion` Capture Method, the screenshot recorded absent, and
+// Scroll-to-load recorded as not requested. A Duplicate re-anchors its
+// source's inventory and Scroll-to-load record under its own method, so the
+// last two are read whatever the method.
+function carriesCompanionValue({ method, inventory, scrollToLoad }: RuleSubject): boolean {
+  return (
+    method === 'companion' ||
+    inventory?.screenshot.present === false ||
+    scrollToLoad?.requested === false
   )
 }
 
@@ -188,6 +203,13 @@ export const FIELD_RULES = {
       minReader: 8,
       fields: ['browserConnection'],
       refusal: 'the browser connection on a capture entry requires'
+    }),
+    // The Companion design, D17.
+    companion: rule({
+      minReader: 8,
+      fields: [],
+      carriesValue: carriesCompanionValue,
+      refusal: 'the companion values on a capture entry require'
     }),
     persona: PERSONA
   },

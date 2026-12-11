@@ -14,6 +14,7 @@ import {
   rmSync,
   statSync
 } from 'node:fs'
+import { copyFile, open } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { replaceGenerationsInFile } from '@main/services/db/caseGenerations'
 import { logger } from '@main/services/logger'
@@ -762,6 +763,43 @@ export function restoreSnapshotFile(
     // The staging file is the whole snapshot again on disk, so leaving it
     // behind doubles the database's footprint for no benefit. Non-throwing, so
     // its own failure cannot replace the error that stopped the restore.
+    clearRestorePartial(dbPath)
+    throw err
+  }
+}
+
+/**
+ * `restoreSnapshotFile`, for the startup recovery window (#2392): the same
+ * steps in the same order, each explained there, with the copy, the flush and
+ * `beforeReplace` awaited so that the window keeps answering while they run.
+ * Nothing is awaited between `beforeReplace` and the replace.
+ */
+export async function restoreSnapshotFileAsync(
+  dbPath: string,
+  fileName: string,
+  beforeReplace?: () => Promise<void>
+): Promise<void> {
+  const snapshot = resolveSnapshot(dbPath, fileName)
+  if (!snapshot) throw new Error(`Snapshot "${fileName}" was not found`)
+  clearRestorePartial(dbPath)
+  assertReadable(snapshot.path, snapshot.fromVersion)
+  const partial = `${dbPath}${RESTORE_PARTIAL_SUFFIX}`
+
+  try {
+    await copyFile(snapshot.path, partial)
+    assertNoSidecar(partial)
+    replaceGenerationsInFile(partial)
+    assertNoSidecar(partial)
+    const handle = await open(partial, 'r+')
+    try {
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await beforeReplace?.()
+    for (const suffix of DB_SIDECAR_SUFFIXES) rmSync(`${dbPath}${suffix}`, { force: true })
+    renameSync(partial, dbPath)
+  } catch (err) {
     clearRestorePartial(dbPath)
     throw err
   }

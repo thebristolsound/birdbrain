@@ -29,9 +29,13 @@ Leave out style, naming, wording and anything a formatter or type checker report
 
 ## How to report
 
-- `severity` is `BLOCKING` only for a defect a user would meet, or one that changes what a
-  capture, hash, signature, export or verification proves. Everything else is `NON-BLOCKING`.
-- `file` and `line` name the changed line the finding is about, as the diff shows it.
+- `severity` is `BLOCKING` for a defect a user or the maintainer would meet, for one that
+  changes what a capture, hash, signature, export or verification proves, and for changed
+  behaviour that breaks something the description says the change does. Everything else is
+  `NON-BLOCKING`.
+- `file` is the path of the changed file. `line` is the line's number in that file at the head
+  commit, taken from the hunk header or from the file itself. It is never a line number of the
+  diff file.
 - `plain` is one sentence a reader outside the repository can follow: no file names, no
   identifiers, no code, no tool names.
 - `detail` states the defect with the identifiers and paths that locate it.

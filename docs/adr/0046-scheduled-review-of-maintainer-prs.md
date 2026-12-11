@@ -24,9 +24,9 @@ off for its cost, and authorized this one as ADR-0029 requires.
 
 - **The pass.** One read-only Claude session reads the PR's diff, its title, description and
   commit messages, and the Code Review Rules of `CLAUDE.md` from `main`. It runs
-  `claude-opus-5-5` at `low` effort with the `Read`, `Grep` and `Glob` tools, and stops at 40
-  turns, 15 minutes or a diff over 256 KiB. It runs no tests. Its job holds the Claude token
-  and no machine token.
+  `claude-opus-5-5` at `medium` effort (first `low`; see the measurement below) with the
+  `Read`, `Grep` and `Glob` tools, and stops at 40 turns, 15 minutes or a diff over 256 KiB.
+  It runs no tests. Its job holds the Claude token and no machine token.
 - **The verdict.** Advisory, as in decision 1. A script renders the pass's structured output
   into the same comment shape, with a `Depth: light` line inside the report, and a second job
   posts it and sets the labels of decision 3. A missing input, an oversized diff, a pass that
@@ -49,6 +49,34 @@ off for its cost, and authorized this one as ADR-0029 requires.
 - **No schedule yet.** Only a manual run with `depth: light` starts a light review. The hourly
   schedule returns after supervised runs record what one pass uses, with its own dated
   amendment here.
+
+**Amended 2026-12-10, after the supervised runs:** the light pass runs at `medium` effort. The
+maintainer had three light runs started that day, on PRs #2466, #2465 and #2467. Each ended in
+about 15 seconds of model time and 6 to 8 turns with no finding.
+
+The session then ran the pass on its own machine, 12 times, against two commits where a full
+review had found defects. Eight runs read the first commit of #2476, where posting a light
+verdict removed a `review:requested` label. They reported that defect in none of 1 run at
+`low`, 3 of 4 at `medium` and 3 of 3 at `high`. Four runs read PR #2351 at the commit of its
+first verdict, one at `low`, two at `medium` and one at `high`. All four reported a launch
+that leaves the browser running after a malformed reply, and none reported that an impostor on
+the port passes the process check. Model time was about 20 to 35 seconds at `low`, 55 to 100
+at `medium` and 90 to 180 at `high`. The maintainer chose `medium` in the same session, after
+the first run at each effort.
+
+The prompt changed after the first six of those runs, in three ways. It asks for line numbers
+of the source file, because the pass had reported positions in the diff file. It rates as
+blocking a break of behaviour the description promises, and a defect the maintainer would
+meet as well as one a user would, because the pass had rated the removed request
+non-blocking. Of the six runs with the new prompt, five read the #2476 commit: three at
+`medium`, of which two reported the defect, and two at `high`, which both did. Those four
+reports rated it blocking twice, once at each effort. These are a few samples of two changes,
+so they show a direction and not a rate.
+
+A label event that the review job ignores now runs in a concurrency group of its own. In the
+shared group, a label the post step set started a skipped run that cancelled a review waiting
+its turn. That happened to a fourth manual run, the first start of the review of #2467, which
+was started again.
 
 ## Context
 

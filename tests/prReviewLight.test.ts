@@ -242,6 +242,27 @@ const transcript = (...events: object[]) =>
   writeFileSync(join(dir, 'transcript'), events.map((e) => JSON.stringify(e)).join('\n') + '\n')
 const findingsFile = () => join(work, '.dispatch', 'findings.json')
 
+describe('pr-review.yml light settings', () => {
+  const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'pr-review.yml'), 'utf8')
+
+  it('runs the light pass at medium effort', () => {
+    expect(workflow).toMatch(/^ {2}LIGHT_EFFORT: medium$/m)
+  })
+
+  // The group expression negates the review job's label clause. A label event the job would
+  // run on must stay in the shared group, and every other one must leave it.
+  it('keeps only ignored label events out of the shared concurrency group', () => {
+    const squash = (s: string) => s.replace(/\s+/g, ' ')
+    const group = squash(workflow.slice(workflow.indexOf('concurrency:'), workflow.indexOf('env:')))
+    expect(group).toContain(
+      "github.event_name == 'pull_request_target' && (github.event.label.name != 'review:requested' || github.event.sender.login != 'thebristolsound') && format('pr-review-ignored-{0}', github.run_id) || 'pr-review'"
+    )
+    expect(squash(workflow)).toContain(
+      "(github.event_name != 'pull_request_target' || (github.event.label.name == 'review:requested' && github.event.sender.login == 'thebristolsound'))"
+    )
+  })
+})
+
 describe.skipIf(!HAS_JQ)('light.sh inputs', () => {
   it('writes the diff, the description and the Code Review Rules', () => {
     const r = light('inputs')
@@ -313,7 +334,7 @@ describe.skipIf(!HAS_JQ)('light.sh review', () => {
     const args = readFileSync(join(dir, 'claude-args'), 'utf8').split('\n')
     const after = (flag: string) => args[args.indexOf(flag) + 1]
     expect(after('--model')).toBe('claude-opus-5-5')
-    expect(after('--effort')).toBe('low')
+    expect(after('--effort')).toBe('medium')
     expect(after('--max-turns')).toBe('40')
     expect(after('--setting-sources')).toBe('user')
     expect(after('--permission-mode')).toBe('dontAsk')

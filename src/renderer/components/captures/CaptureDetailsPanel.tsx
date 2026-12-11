@@ -20,7 +20,7 @@ import {
   ChevronDown,
   UserRound
 } from 'lucide-react'
-import type { Capture } from '@shared/types'
+import type { Capture, CaptureMethod } from '@shared/types'
 import {
   Menu,
   MenuContent,
@@ -74,6 +74,14 @@ interface Props {
   isDuplicating: boolean
   onDelete: () => void
   onOpenAddNote: () => void
+}
+
+// The Persona row's wording per Capture Method (ADR-0030; #1833, ruling 47). Any other method
+// shows no row, a duplicate that carries a Persona included (#1499, "Out of scope"), and
+// `launched-passive` gains its wording with #600.
+const PERSONA_WORDING: Partial<Record<CaptureMethod, string>> = {
+  background: 'persona session used',
+  launched: "captured in the Persona's launched browser"
 }
 
 export function CaptureDetailsPanel({
@@ -183,6 +191,7 @@ export function CaptureDetailsPanel({
 
   const isFavorite = favorites.has(capture.id)
   const provenance = getProvenanceColor(capture.lastVerifiedStatus)
+  const personaWording = PERSONA_WORDING[capture.method]
 
   let hostname = capture.url
   try {
@@ -407,9 +416,7 @@ export function CaptureDetailsPanel({
             </span>
           }
         />
-        {/* Only a background render used the Persona's session. Any other method shows nothing
-            here, a duplicate that carries a Persona included (#1499, "Out of scope"). */}
-        {capture.method === 'background' && capture.personaLabel && (
+        {personaWording && capture.personaLabel && (
           <MetadataRow
             icon={<UserRound className="h-3.5 w-3.5" />}
             label="Persona"
@@ -421,7 +428,7 @@ export function CaptureDetailsPanel({
                 >
                   {capture.personaLabel}
                 </span>
-                <span className="text-text-muted">· persona session used</span>
+                <span className="text-text-muted">{`· ${personaWording}`}</span>
               </span>
             }
           />

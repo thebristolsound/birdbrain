@@ -550,15 +550,48 @@ describe('CaptureDetailsPanel Persona row', () => {
     expect(name.className).toContain('truncate')
   })
 
+  // The row #1499 shipped, markup and all, so the launched wording leaves it as it was.
+  it('renders the background row as before the launched wording', async () => {
+    renderPanel({ capture: { ...capture, method: 'background', personaLabel: 'Harbor Desk' } })
+
+    expect((await screen.findByTestId('capture-details-persona')).outerHTML).toBe(
+      '<span data-testid="capture-details-persona" class="flex flex-wrap gap-x-1">' +
+        '<span class="max-w-full truncate text-text-primary" title="Harbor Desk">Harbor Desk</span>' +
+        '<span class="text-text-muted">· persona session used</span></span>'
+    )
+  })
+
   it('shows no row for a background Capture made with no Persona', async () => {
     renderPanel({ capture: { ...capture, method: 'background' } })
     await screen.findByTestId('capture-details-actions-btn')
     expect(screen.queryByTestId('capture-details-persona')).toBeNull()
   })
 
-  // A duplicate copies its source's Persona fields, but no Persona session rendered it.
+  // Frame D of #1833's drawing: the label, then the method's wording in muted text.
+  it('names the Persona of a launched Capture, in full on hover', async () => {
+    const label = 'Harbor Desk, the night-shift account for the ferry line operator'
+    renderPanel({ capture: { ...capture, method: 'launched', personaLabel: label } })
+
+    const row = await screen.findByTestId('capture-details-persona')
+    expect(row.textContent).toBe(`${label}· captured in the Persona's launched browser`)
+    const name = within(row).getByText(label)
+    expect(name.getAttribute('title')).toBe(label)
+    expect(name.className).toContain('truncate')
+    expect(within(row).getByText("· captured in the Persona's launched browser").className).toBe(
+      'text-text-muted'
+    )
+  })
+
+  it('shows no row for a launched Capture made with no Persona', async () => {
+    renderPanel({ capture: { ...capture, method: 'launched' } })
+    await screen.findByTestId('capture-details-actions-btn')
+    expect(screen.queryByTestId('capture-details-persona')).toBeNull()
+  })
+
+  // A duplicate copies its source's Persona fields, but no Persona session rendered it, and
+  // `launched-passive` gains its wording with #600.
   it('shows no row for any other method, even one that carries a Persona', async () => {
-    for (const method of ['duplicate', 'extension'] as const) {
+    for (const method of ['duplicate', 'extension', 'launched-passive', 'companion'] as const) {
       renderPanel({ capture: { ...capture, method, personaLabel: 'Harbor Desk' } })
       await screen.findByTestId('capture-details-actions-btn')
       expect(screen.queryByTestId('capture-details-persona')).toBeNull()

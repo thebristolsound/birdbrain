@@ -111,7 +111,10 @@ prove and what they do not.
   Session runs. On a screen with no case open, the launch dialog asks which case the browser
   captures into. If no operator name is saved, the dialog asks for it and saves it when you
   launch. When Birdbrain sees no VPN on a Direct Egress and a warning is due, the dialog carries
-  the warning, and its button reads **Launch without VPN**.
+  the warning, and its button reads **Launch without VPN**. The dialog also lets you choose a
+  persona, which defaults to none. A browser launched under a persona runs on that persona's own
+  browser profile and keeps that persona until it closes, and every capture taken in it carries
+  the persona.
 - In a browser you start with **Launch browser**, capture a tab with **Capture** in
   the Capture Session panel, which names the tab's title and address before you click, or with
   the shortcut Ctrl+Shift+F9 while the browser has focus. When the shortcut finds more than one
@@ -304,8 +307,9 @@ prove and what they do not.
 - First launch opens a guided tour, an extension setup guide, and a demo case. Exports from the
   demo case are marked as demo material.
 - Create personas, the research identities you browse as, and import their cookies. When you paste
-  URLs to capture, or choose **Recapture with Persona…** on a capture, you can capture under a
-  persona: the site receives that persona's cookies, and the capture's details name the persona.
+  URLs to capture, choose **Recapture with Persona…** on a capture, or launch the browser under a
+  persona, you can capture under a persona: the site receives that persona's cookies, and the
+  capture's details name the persona.
 - Problem reports stay local until you send them. The app also includes a log viewer and a
   capture pipeline self-test.
 - Database tools cover backup and restore, snapshots before upgrades, vacuum, and search index
@@ -336,8 +340,10 @@ you cannot afford to lose.
   Click **Re-verify** for a current result.
 - Export is the only backup that includes capture files. The in-app database backup copies the
   database alone.
-- Only a pasted URL's capture and a recapture can load under a persona. A report on such a capture
-  does not name the persona yet, though the capture's signed manifest entry records it.
+- Only a pasted URL's capture, a recapture, and a capture in a browser launched under a persona
+  can load under a persona. A report names the persona of a capture from the launched browser
+  when the manifest chain verifies at export. For a pasted URL's capture or a recapture, the
+  report does not name the persona yet, though the capture's signed manifest entry records it.
 - The extension runs in Chrome and Chromium only.
 - Data formats may change between beta releases.
 

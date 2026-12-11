@@ -5,11 +5,11 @@ import {
   createReadStream,
   existsSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
   readdirSync,
-  renameSync,
   rmSync,
   writeSync
 } from 'node:fs'
@@ -154,8 +154,50 @@ export class UnreadableCopyError extends Error {
 }
 
 // Each copy is written and proved under its name with this added, which `KEPT_COPY_NAME`
-// cannot match, so an app that quits during the copy leaves no unproved kept copy.
+// cannot match, so an app that quits during the copy leaves no unproved kept copy (but see
+// `publish`).
 const STAGING_SUFFIX = '.partial'
+
+// Copies `source` to `dest`, a name no file may already have, flushes the copy and compares
+// both digests. `dest` is added to `written` as soon as the copy made it, for the caller to
+// remove on a failure.
+async function copyAndProve(
+  source: string,
+  dest: string,
+  what: string,
+  written: string[]
+): Promise<void> {
+  // EXCL: a name already taken is someone else's file, never overwritten.
+  await copyFile(source, dest, constants.COPYFILE_EXCL)
+  written.push(dest)
+  const handle = await open(dest, 'r+')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  if ((await sha256OfFile(source)) !== (await sha256OfFile(dest))) {
+    throw new Error(`the copy of ${what} does not match its source`)
+  }
+}
+
+/**
+ * Give the proved copy at `staged` the name `copy`, and fail if that name is taken. A rename
+ * would replace a file put there after the copy was proved, or a link there that points
+ * nowhere; a hard link fails on either. A link that fails for another reason, as on a file
+ * system with no hard links, is replaced by an exclusive copy proved like the first, and an
+ * app that quits during that copy leaves part of it under the kept-copy name.
+ */
+async function publish(staged: string, copy: string, written: string[]): Promise<void> {
+  try {
+    linkSync(staged, copy)
+    written.push(copy)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err
+    await copyAndProve(staged, copy, basename(copy), written)
+  }
+  rmSync(staged)
+}
 
 /**
  * Remove the full-size files an app that quit during a copy left in `dir` under a staging name,
@@ -206,29 +248,10 @@ export async function keepUnreadableDatabase(
       if (suffix && !existsSync(source)) continue
       const copy = `${target}${suffix}`
       const staged = `${copy}${STAGING_SUFFIX}`
-      // EXCL: a name already taken is someone else's file, never overwritten.
-      await copyFile(source, staged, constants.COPYFILE_EXCL)
-      written.push(staged)
-      const handle = await open(staged, 'r+')
-      try {
-        await handle.sync()
-      } finally {
-        await handle.close()
-      }
-      if ((await sha256OfFile(source)) !== (await sha256OfFile(staged))) {
-        throw new Error(`the copy of ${suffix || 'the database file'} does not match its source`)
-      }
+      await copyAndProve(source, staged, suffix || 'the database file', written)
       proved.push({ staged, copy })
     }
-    // A rename replaces what is at its target, so every name is checked before the first one.
-    const taken = proved.find(({ copy }) => existsSync(copy))
-    if (taken) {
-      throw Object.assign(new Error(`${basename(taken.copy)} is already taken`), { code: 'EEXIST' })
-    }
-    for (const { staged, copy } of proved.reverse()) {
-      renameSync(staged, copy)
-      written.push(copy)
-    }
+    for (const { staged, copy } of proved.reverse()) await publish(staged, copy, written)
   } catch (err) {
     for (const copy of written) {
       try {

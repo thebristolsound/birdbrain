@@ -6,7 +6,9 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,7 +19,7 @@ import Database from 'better-sqlite3'
 // files do not produce on demand. The calls are wrapped as
 // dbSnapshotsRestore.test.ts wraps them: they pass through unless a test names
 // the file a call must fail on.
-type FailingOp = 'copyFileSync' | 'copyFile' | 'renameSync'
+type FailingOp = 'copyFileSync' | 'copyFile' | 'renameSync' | 'linkSync'
 
 const fsHooks = vi.hoisted(() => ({
   failOn: null as null | ((op: FailingOp, target: string) => string | null),
@@ -58,6 +60,11 @@ vi.mock('node:fs', async (importOriginal) => {
       fsHooks.calls?.push('renameSync')
       fail('renameSync', to)
       return actual.renameSync(from, to)
+    },
+    linkSync: (existing: string, path: string) => {
+      fsHooks.calls?.push('linkSync')
+      fail('linkSync', path)
+      return actual.linkSync(existing, path)
     },
     createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
       fsHooks.calls?.push('createReadStream')
@@ -510,11 +517,94 @@ describe('startup recovery of an unreadable database', () => {
       writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
       const now = new Date('2026-12-06T10:00:00.000Z')
       const copy = join(snapshotDir, 'unreadable-database-2026-12-06T10-00-00-000Z.db')
-      fsHooks.failOn = (op, target) => (op === 'renameSync' && target === copy ? 'EIO' : null)
+      fsHooks.failOn = (op, target) =>
+        (op === 'linkSync' || op === 'copyFile') && target === copy ? 'EIO' : null
 
       await expect(keepUnreadableDatabase(dbPath, null, now)).rejects.toThrow(UnreadableCopyError)
       // The write-ahead log had taken its name before the file failed to.
       expect(keptCopies()).toEqual([])
+    })
+
+    it('never replaces a file put at its name after the copy was proved', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
+      const now = new Date('2026-12-06T10:00:00.000Z')
+      const copy = join(snapshotDir, 'unreadable-database-2026-12-06T10-00-00-000Z.db')
+      const tried: string[] = []
+      fsHooks.failOn = (op, target) => {
+        if (target !== copy) return null
+        tried.push(op)
+        if (op === 'linkSync') writeFileSync(copy, 'written in the meantime')
+        return null
+      }
+
+      await expect(keepUnreadableDatabase(dbPath, null, now)).rejects.toThrow(UnreadableCopyError)
+      expect(readFileSync(copy, 'utf8')).toBe('written in the meantime')
+      // A taken name ends the copy: it is not tried again another way.
+      expect(tried).toEqual(['linkSync'])
+      expect(keptCopies()).toEqual([basename(copy)])
+    })
+
+    it('never replaces a link at its name that points nowhere', async () => {
+      writeFileSync(dbPath, UNREADABLE)
+      const now = new Date('2026-12-06T10:00:00.000Z')
+      const taken = join(snapshotDir, 'unreadable-database-2026-12-06T10-00-00-000Z.db')
+      const nowhere = join(dir, 'nowhere')
+      symlinkSync(nowhere, taken)
+
+      await expect(keepUnreadableDatabase(dbPath, null, now)).rejects.toThrow(UnreadableCopyError)
+      expect(readlinkSync(taken)).toBe(nowhere)
+      expect(keptCopies()).toEqual([basename(taken)])
+    })
+
+    describe('where a hard link cannot be made', () => {
+      beforeEach(() => {
+        fsHooks.failOn = (op) => (op === 'linkSync' ? 'EPERM' : null)
+      })
+
+      it('gives each proved copy its name by an exclusive copy, proved in turn', async () => {
+        writeFileSync(dbPath, UNREADABLE)
+        writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
+        const proofs: string[] = []
+        fsHooks.afterCopy = (dest) => proofs.push(basename(dest))
+
+        const copy = await keepUnreadableDatabase(
+          dbPath,
+          null,
+          new Date('2026-12-06T10:00:00.000Z')
+        )
+
+        expect(readFileSync(copy)).toEqual(UNREADABLE)
+        expect(readFileSync(`${copy}-wal`, 'utf8')).toBe('pages not yet in the file')
+        expect(keptCopies().sort()).toEqual([basename(copy), `${basename(copy)}-wal`])
+        const name = basename(copy)
+        expect(proofs).toEqual([`${name}.partial`, `${name}-wal.partial`, `${name}-wal`, name])
+      })
+
+      it('removes a copy that does not match the proved one, and throws', async () => {
+        writeFileSync(dbPath, UNREADABLE)
+        const copy = join(snapshotDir, 'unreadable-database-2026-12-06T10-00-00-000Z.db')
+        fsHooks.afterCopy = (dest) => {
+          if (dest === copy) writeFileSync(dest, 'a short write')
+        }
+
+        await expect(
+          keepUnreadableDatabase(dbPath, null, new Date('2026-12-06T10:00:00.000Z'))
+        ).rejects.toThrow(UnreadableCopyError)
+        expect(keptCopies()).toEqual([])
+      })
+
+      it('never overwrites a file already at the name', async () => {
+        writeFileSync(dbPath, UNREADABLE)
+        const taken = join(snapshotDir, 'unreadable-database-2026-12-06T10-00-00-000Z.db')
+        writeFileSync(taken, 'an earlier copy')
+
+        await expect(
+          keepUnreadableDatabase(dbPath, null, new Date('2026-12-06T10:00:00.000Z'))
+        ).rejects.toThrow(UnreadableCopyError)
+        expect(readFileSync(taken, 'utf8')).toBe('an earlier copy')
+        expect(keptCopies()).toEqual([basename(taken)])
+      })
     })
 
     it('removes a copy that does not match its source, and throws', async () => {
@@ -615,9 +705,9 @@ describe('startup recovery of an unreadable database', () => {
     it('flushes each copy, then reads it and its source back, before any copy takes its name', async () => {
       writeFileSync(dbPath, UNREADABLE)
       writeFileSync(`${dbPath}-wal`, 'pages not yet in the file')
-      const renamed: string[] = []
+      const linked: string[] = []
       fsHooks.failOn = (op, target) => {
-        if (op === 'renameSync') renamed.push(basename(target))
+        if (op === 'linkSync') linked.push(basename(target))
         return null
       }
       fsHooks.calls = []
@@ -625,13 +715,13 @@ describe('startup recovery of an unreadable database', () => {
       const copy = await keepUnreadableDatabase(dbPath, null, new Date('2026-12-06T10:00:00.000Z'))
 
       const calls = fsHooks.calls.filter((name) =>
-        ['copyFile', 'sync', 'createReadStream', 'renameSync'].includes(name)
+        ['copyFile', 'sync', 'createReadStream', 'linkSync'].includes(name)
       )
       fsHooks.calls = null
       const proved = ['copyFile', 'sync', 'createReadStream', 'createReadStream']
-      expect(calls).toEqual([...proved, ...proved, 'renameSync', 'renameSync'])
+      expect(calls).toEqual([...proved, ...proved, 'linkSync', 'linkSync'])
       // The log first, so the file takes the kept-copy name with its log already beside it.
-      expect(renamed).toEqual([`${basename(copy)}-wal`, basename(copy)])
+      expect(linked).toEqual([`${basename(copy)}-wal`, basename(copy)])
     })
 
     it.each(['', '-wal'])(

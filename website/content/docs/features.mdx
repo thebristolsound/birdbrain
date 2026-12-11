@@ -310,8 +310,11 @@ prove and what they do not.
   URLs to capture, or choose **Recapture with Persona…** on a capture, you can capture under a
   persona: the site receives that persona's cookies, and the capture's details name the persona.
   You can also launch the browser under a persona. It opens on the persona's own browser profile,
-  which importing the persona's cookies fills unless the import reports that the profile was not
-  filled, and the captures Birdbrain takes in that browser carry the persona's label.
+  and the captures Birdbrain takes in that browser carry the persona's label. An import of the
+  persona's cookies fills the persona's profile for each browser Birdbrain finds when the import
+  runs, unless the import reports that a profile was not filled. Import the cookies again after
+  you add a browser. Do the same for cookies imported in v1.0.1-beta.27 or an earlier release,
+  which did not fill browser profiles.
 - Problem reports stay local until you send them. The app also includes a log viewer and a
   capture pipeline self-test.
 - Database tools cover backup and restore, snapshots before upgrades, vacuum, and search index

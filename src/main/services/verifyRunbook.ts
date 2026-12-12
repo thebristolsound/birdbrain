@@ -56,11 +56,31 @@ export interface VerifyRunbookVersions {
   appVersion: string
 }
 
-export function buildVerifyRunbook({
-  requiredSchemaVersion,
-  readerSchemaVersion,
-  appVersion
-}: VerifyRunbookVersions): string {
+// What one package holds that the runbook explains only where it is present, so a package
+// without it renders as before.
+export interface VerifyRunbookContents {
+  // At least one enclosed Capture's signed entry has method `launched-passive` (#600).
+  holdsPassiveCapture: boolean
+}
+
+// Ruling 47's wording and ruling 48's rule (#600), and the Capture Scope the design states
+// (docs/specs/2026-10-10-capture-engine-launched-browser-design.md, "Capture Methods
+// `launched` and `launched-passive`").
+const PASSIVE_CAPTURE_PARAGRAPH = `
+**Captures taken without a click.** At least one capture entry this package
+encloses has \`method: "launched-passive"\`. A Capture Session running in a
+browser Birdbrain launched took such a capture without a click, so it is never
+operator-witnessed. Its \`passiveRule\` names the rule that took it:
+\`"every-page"\` for every page that loads, or \`"selector-match"\` for pages a
+Selector matches. The entry names no Selector. Its Capture Scope is the launched
+browser: the entry states that boundary through its method, as one the capture
+engine enforced, not as an operator declaration.
+`
+
+export function buildVerifyRunbook(
+  { requiredSchemaVersion, readerSchemaVersion, appVersion }: VerifyRunbookVersions,
+  { holdsPassiveCapture }: VerifyRunbookContents
+): string {
   return `# Verifying this evidence package by hand
 
 This package can be re-verified by a third party **without running Birdbrain**,
@@ -365,7 +385,7 @@ was replaced, and Birdbrain's verifier quotes that list. A token anywhere else
 stays in the record: in a URL, in a response body, in any other header, and in
 a request body of a \`background\` record, the record a \`background\` Capture
 made, which a Duplicate of that Capture carries byte for byte.
-
+${holdsPassiveCapture ? PASSIVE_CAPTURE_PARAGRAPH : ''}
 **Exhibits of other kinds.** A capture is one kind of exhibit; an attachment,
 image or document committed to the case is another, and each has its own signed
 \`exhibit\` entry carrying an exhibit number, the path the tool stores it at and

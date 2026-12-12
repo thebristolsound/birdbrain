@@ -1535,12 +1535,21 @@ function buildEvidenceZip(
   add(PACKAGE_ROOT_FILES.signingPublicKey, publicKeyPem)
   add(
     PACKAGE_ROOT_FILES.verifyRunbook,
-    buildVerifyRunbook({
-      requiredSchemaVersion: resolveRequiredReaderSchemaVersion(manifest, sharedCase),
-      readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
-      // The version report.html names, so the two documents cannot disagree.
-      appVersion: data.toolVersion
-    })
+    buildVerifyRunbook(
+      {
+        requiredSchemaVersion: resolveRequiredReaderSchemaVersion(manifest, sharedCase),
+        readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+        // The version report.html names, so the two documents cannot disagree.
+        appVersion: data.toolVersion
+      },
+      {
+        // Read from the signed entries the report reads, never from the rows.
+        holdsPassiveCapture: data.captures.some(
+          ({ id }) =>
+            data.captureEngineByCaptureId.get(chainIdOf(id))?.launchedMethod === 'launched-passive'
+        )
+      }
+    )
   )
   // The runbook's executable form (#584). Written through add() like every other
   // packaged document, so it lands in artifacts[] and in packageHash: a script

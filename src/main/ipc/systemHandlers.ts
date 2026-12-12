@@ -71,11 +71,12 @@ export function systemHandlers({
   vpnWarning,
   onOperatorNameSet
 }: SystemPorts): IpcHandlers<SystemChannel> {
-  // Start the always-on event-loop sampler with handler registration (idempotent)
-  // so stall history predates opening the panel.
+  // Diagnostics: start the always-on event-loop sampler with handler
+  // registration (idempotent) so stall history predates opening the panel.
   diagnosticsService.start()
 
   return {
+    // Settings
     'settings:get': () => settings.getSettings(),
     'settings:update': async (_, partial) => {
       const hadOperatorName = trimmedOperatorName() !== ''
@@ -91,15 +92,18 @@ export function systemHandlers({
       // A channel switch or auto-check toggle must reconfigure the live updater.
       updaterService.applySettingsChange(partial)
       // Await the backfill attempt before answering so refetches see its completed writes.
+      // Trusted-time retries start in the background and may finish after the answer.
       if (!hadOperatorName && trimmedOperatorName() !== '') {
         await onOperatorNameSet?.()
-        // A save that landed during the wait must not be undone by values read before it (#2264).
+        // The renderer writes each answer over its whole settings cache, so a save that landed
+        // during the wait must not be undone by values read before it (#2264).
         return settings.getSettings()
       }
       return updated
     },
     'settings:reset': () => {
       const reset = settings.resetSettings()
+      // Reset reverts the channel + auto-check policy, so reconfigure the updater.
       updaterService.applySettingsChange(reset)
       return reset
     },
@@ -121,6 +125,7 @@ export function systemHandlers({
       return result.filePaths[0]
     },
 
+    // Extension
     'extension:path': () => {
       if (!extensionPathExists()) {
         throw new IpcFailure('Extension directory not found', 'EXT_NOT_FOUND')
@@ -138,23 +143,50 @@ export function systemHandlers({
       }
     },
 
+    // App
     'app:getVersion': () => getVersion(),
 
     'diagnostics:get': () => diagnosticsService.snapshot(),
+    // On demand only — see the channel's comment in shared/ipc.ts for why this is
+    // not part of the polled snapshot (#622).
     'diagnostics:unreconciledDeletions': () => scanUnreconciledDeletions(),
     // Renderer-side failures join the same durable log as main-process ones.
-    // Re-validate every field against the allowlists here.
+    // Everything crossing this boundary is untrusted: the renderer holds page
+    // titles, case names and URLs, and a compile-time union does not survive an
+    // IPC hop. Re-validate every field against the same allowlists here, and
+    // drop anything unrecognised rather than coercing it into the log.
+    //
+    // `payload` is typed by the contract, but that type describes what a WELL-
+    // BEHAVED renderer sends — a compromised or buggy one can send anything, so
+    // every field below is still re-checked at runtime.
     'diagnostics:log': (_, payload) => {
       const level = payload?.level === 'error' || payload?.level === 'warn' ? payload.level : 'info'
       if (!isLogCode(payload?.code)) return ''
 
+      // context(), NOT a hand-rolled ident() loop. ident() is the generic
+      // identifier rule; the per-key CONTEXT_FORMATS table inside logSafe is the
+      // real gate. A renderer payload of { caseId: 'OperationBlackbird' } passes
+      // ident() but fails caseId's uuid format — and the renderer is precisely
+      // where case names live, so this is the boundary that most needs the
+      // stricter check. In a packaged build the offending value records as
+      // [invalid] and the rest of the entry survives.
       let ctx: LogContext = {}
       try {
         ctx = context((payload.context ?? {}) as Record<string, LogValue>)
       } catch {
-        // Development-mode rejection: drop the context, keep the entry.
+        // Development-mode rejection: drop the context, keep the entry. A bad
+        // renderer payload must not take down the IPC handler.
       }
 
+      // Source is not taken from the payload at all. Every entry that arrives
+      // through this channel came from the renderer by definition, and the code
+      // already says which subsystem failed.
+      //
+      // The error is passed pre-structured, NOT as a bare string. logger routes
+      // its `err` argument through sanitizeError, which maps every non-Error
+      // value to UnknownError — so handing it the validated name would erase the
+      // very classification we just validated, and every renderer query,
+      // mutation and render failure would land on disk as UnknownError.
       const name = errorName(payload.error)
       return logger[level](
         'renderer',
@@ -163,6 +195,12 @@ export function systemHandlers({
         name === undefined ? undefined : new ValidatedError({ name, code: null, stack: null })
       )
     },
+    // The Log tab needs what already happened, not just what happens next —
+    // see Task 12. Reads the tail of the current log file only; the rotated
+    // backup is for the bug-report bundle, not the live viewer.
+    //
+    // `limit` is typed `number` by the contract and still range-checked: the
+    // contract constrains the renderer's compile, not the value on the wire.
     'diagnostics:recent': (_, limit) => {
       const max = typeof limit === 'number' && limit > 0 && limit <= 500 ? Math.floor(limit) : 200
       return readRecentEntries(max)
@@ -183,6 +221,12 @@ export function systemHandlers({
       shell.showItemInFolder(filePath)
       return { path: filePath }
     },
+    // Storage root is opened on its own channel, like the log above, rather than
+    // through shell:openPath. The reveal allowlist models per-export files this
+    // process just wrote; the root is a long-lived, operator-configurable
+    // directory, and admitting it there would either widen that control or
+    // silently rot under FIFO eviction (#363). The renderer supplies no path —
+    // the live root is read here, so it follows initStorage() and never goes stale.
     'diagnostics:openStorageRoot': async () => {
       let root: string
       try {
@@ -195,6 +239,9 @@ export function systemHandlers({
       if (openError) throw new IpcFailure(openError, 'OPEN_PATH_FAILED')
     },
     'diagnostics:lastSession': () => takeUncleanSession(getLogDir()),
+    // Zero network egress: the bundle is written only to a path the operator
+    // picks via a native save dialog, then revealed in their file manager.
+    // Nothing here ever leaves the machine.
     'diagnostics:createReport': async (_, input) => {
       const { canceled, filePath } = await dialog.showSaveDialog({
         title: 'Save diagnostic report',
@@ -202,12 +249,15 @@ export function systemHandlers({
         filters: [{ name: 'Zip archive', extensions: ['zip'] }]
       })
       if (canceled || !filePath) return null
+      // Load-bearing: without this, entries describing the very failure being
+      // reported may still be sitting in the logger's write buffer.
       flushSync()
       writeFileSync(filePath, buildBugReport(input))
       shell.showItemInFolder(filePath)
       return { path: filePath }
     },
 
+    // Updates (update delivery)
     'updates:getStatus': () => updaterService.getStatus(),
     'updates:check': () => updaterService.check(),
     'updates:download': () => updaterService.download(),
@@ -219,6 +269,7 @@ export function systemHandlers({
       if (!isVpnWarningOccasion(occasion)) {
         throw new IpcFailure('Invalid VPN warning occasion', 'INVALID_VPN_WARNING')
       }
+      // `in` throws a TypeError on a primitive, so one gets the typed refusal here instead.
       if (typeof target !== 'object' || target === null) {
         throw new IpcFailure('Invalid VPN warning target', 'INVALID_VPN_WARNING')
       }

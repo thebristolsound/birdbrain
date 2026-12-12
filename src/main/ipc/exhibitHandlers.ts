@@ -32,12 +32,14 @@ export function exhibitHandlers({
 }: ExhibitPorts): IpcHandlers<ExhibitChannel> {
   return {
     // Exhibits (ADR-0023). The inventory returns anchored and pooled rows in one
-    // list; the snapshot is the only place chain state is computed.
+    // list; the snapshot is the only place chain state is computed, so the
+    // renderer never derives a verdict of its own.
     'exhibits:inventory': (_, caseId) => getCaseInventory(caseId),
     'exhibits:verify': (_, caseId, exhibitId) => verifyExhibit(caseId, exhibitId),
     'manifest:snapshot': (_, caseId) => getManifestSnapshot(caseId),
 
-    // Staging Pool (ADR-0024, #1148).
+    // Staging Pool (ADR-0024, #1148). The file dialog lives here, as the archive
+    // import's does; a cancel is an empty list, not an error.
     'staging:upload': async (_, caseId) => {
       if (!caseRepo.getCase(caseId)) throw new IpcFailure('Case not found', 'NOT_FOUND')
       const { canceled, filePaths } = await dialog.showOpenDialog({
@@ -53,7 +55,8 @@ export function exhibitHandlers({
       }),
     'staging:discard': (_, caseId, stagingIds) =>
       discardStagedFiles(caseId, validateIds(stagingIds)),
-    // Parsed here, so the renderer gets records and never the file's bytes.
+    // Parsed here, so the renderer gets records and never the file's bytes. One argument: only
+    // the built-in adapters read a pooled file.
     'staging:readToolReport': async (_, caseId, stagingId) => {
       if (typeof stagingId !== 'string') throw new IpcFailure('Invalid id', 'INVALID_STAGING_ID')
       const pooled = await readPooledReport(caseId, stagingId)

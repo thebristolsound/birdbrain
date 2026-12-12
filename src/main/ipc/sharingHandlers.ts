@@ -38,7 +38,8 @@ type SharingChannel =
   | 'sharing:setRelayUrl'
 
 // Shared Cases (#1512, #1810, #1809). A SharingError becomes the structured
-// refusal under its code; anything else is this installation's failure.
+// refusal under its code, as the batch handlers do for BatchCrossCaseError;
+// anything else is this installation's failure and surfaces as such.
 async function sharing<T>(run: () => T | Promise<T>): Promise<T> {
   try {
     return await run()

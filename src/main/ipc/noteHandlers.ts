@@ -8,8 +8,10 @@ import type { CaptureLifecycle } from '@main/services/captureLifecycle'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcHandlers } from '@main/ipc/handlers'
 
-// A cross-case anchor (#234) or Mention (#389) needs a structured IpcFailure
-// so the renderer can branch on it explicitly.
+// A cross-case anchor (#234) or Mention (#389) is the note-write failure
+// mode that needs a structured IpcFailure rather than a rejected promise,
+// so the renderer can branch on it explicitly instead of treating it as an
+// unexpected error.
 export function rethrowNoteCaseMismatch(err: unknown): never {
   if (err instanceof noteRepo.AnchorCaseMismatchError) {
     throw new IpcFailure(err.message, 'ANCHOR_CASE_MISMATCH')
@@ -46,6 +48,7 @@ type NoteChannel =
 
 export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteChannel> {
   return {
+    // Notes
     'notes:list': (_, caseId) => noteRepo.listNotes(caseId),
     'notes:get': (_, id) => noteRepo.getNote(id),
     'notes:create': (_, params) => {
@@ -65,6 +68,10 @@ export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteC
     'notes:delete': (_, id) => noteRepo.deleteNote(id),
     'notes:count': (_, caseId) => noteRepo.getNoteCount(caseId),
     'notes:references': (_, noteId) => noteReferenceRepo.referencesForNote(noteId),
+    // The one new reference channel taking a payload object rather than a bare
+    // id, so it gets the shape check the other payload channels get (#394's
+    // validateBatchPayload, recapture, wayback): a targetType off the enum would
+    // otherwise reach the query and come back as an honest-looking empty list.
     'notes:backlinks': (_, params) => {
       const p = params as Partial<NoteBacklinksParams> | null | undefined
       if (
@@ -94,6 +101,7 @@ export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteC
       }
     },
 
+    // Search
     'search:query': (_, caseId, query) => {
       try {
         return captureRepo.searchCaptures(query, caseId)
@@ -102,6 +110,7 @@ export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteC
       }
     },
 
+    // Extracted Data
     'extractedData:categories': (_, caseId) => extractedDataRepo.getExtractedCategories(caseId),
     'extractedData:subcategories': (_, caseId, category) =>
       extractedDataRepo.getExtractedSubcategories(caseId, category),

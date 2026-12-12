@@ -57,7 +57,8 @@ export function selectorHandlers({
     'selectors:get': (_, id) => selectorRepo.getSelector(id),
     'selectors:create': (_, params) => {
       // An empty pattern is a substring of every text: it would match every
-      // capture, and the extension's page scan never advances past it.
+      // capture, and the extension's page scan never advances past it. The
+      // extension's HTTP route already refuses one through its schema.
       if (typeof params?.pattern !== 'string' || params.pattern.trim() === '') {
         throw new IpcFailure('A selector needs a pattern', 'SELECTOR_PATTERN_EMPTY')
       }
@@ -114,7 +115,8 @@ export function selectorHandlers({
         ])
       )
       const safeName = safeFilename(caseRow.name, 'case')
-      // Named after the selector when the export is scoped to one (#400).
+      // Named after the selector when the export is scoped to one (#400), so the
+      // file on disk says what it holds rather than implying the whole case.
       const scoped = selectorId ? selectorRepo.getSelector(selectorId) : undefined
       const suffix = scoped
         ? `_${safeFilename(scoped.label || scoped.pattern, 'selector')}_matches`

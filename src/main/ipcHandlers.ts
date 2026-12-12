@@ -71,6 +71,7 @@ export function registerIpcHandlers(deps: {
   const vpnWarning = deps.vpnWarning ?? createVpnWarningService()
   const revealFiles = createRevealFiles(shell)
   const sessionDataPath = app.getPath('sessionData')
+  // The launched browser (#1831)
   const launchedBrowser =
     deps.launchedBrowser ??
     createLaunchedBrowserService({
@@ -96,7 +97,9 @@ export function registerIpcHandlers(deps: {
   registerHandlers(waybackHandlers())
   registerHandlers(recaptureHandlers({ recaptureService }))
   registerHandlers(exportHandlers({ dialog, captureLifecycle, remember: revealFiles.remember }))
+  // Shell — reveal/open a file the main process just wrote (export completion).
   registerHandlers(revealFiles.handlers)
+  // The startup recovery window's channels (#1739) refuse once the app has started.
   registerHandlers(closedDbRecoveryHandlers())
   registerHandlers(
     exhibitHandlers({ dialog, enqueueExhibitTimestamp: deps.enqueueExhibitTimestamp })

@@ -33,6 +33,15 @@ const SELF_TEST_TIMEOUT_MS = 2000
 
 // The self-tests report on *this process's* capture server, so they resolve the
 // port from the live listener and refuse to probe at all when there is none.
+// Probing the CAPTURE_SERVER_PORT constant instead meant any HTTP responder on
+// 19845 was read as our server. Reaching that misread takes a process that
+// registers these handlers with no server of its own — in the app there is
+// none, because startup awaits startCaptureServer before any window exists and
+// a startup failure exits; it is the unit-test process, which is where #462 was
+// observed: a Birdbrain on the WSL2 Windows host, its listener invisible to
+// `ss` inside the distro, answered the unauthenticated /api/status and took the
+// pipeline test's POST. Resolving the port removes the dependency on that
+// ordering rather than relying on it.
 const SERVER_NOT_RUNNING_MSG = 'Capture server is not running'
 
 export interface CapturePorts {
@@ -78,6 +87,7 @@ export function captureHandlers({
   captureLifecycle
 }: CapturePorts): IpcHandlers<CaptureChannel> {
   return {
+    // Captures
     'captures:list': (_, caseId) => captureRepo.listCaptures(caseId),
     'captures:get': (_, id) => captureRepo.getCapture(id),
     'captures:delete': async (_, id): Promise<CaptureDeleteResult> => {
@@ -186,6 +196,7 @@ export function captureHandlers({
       await shell.openExternal(url)
     },
 
+    // Capture pipeline test
     'captures:testPipeline': async () => {
       const port = getCaptureServerPort()
       if (port === null) {
@@ -205,6 +216,7 @@ export function captureHandlers({
       }
     },
 
+    // HTTP test (verifies Hono server is reachable)
     'captures:testHttp': async () => {
       const start = Date.now()
       const port = getCaptureServerPort()
@@ -226,6 +238,7 @@ export function captureHandlers({
       }
     },
 
+    // Captures - get content
     'captures:getContent': (_, captureId, type) => {
       const capture = captureRepo.getCapture(captureId)
       if (!capture) return null
@@ -235,6 +248,7 @@ export function captureHandlers({
       return buffer.toString('utf-8')
     },
 
+    // Captures - get thumbnail
     'captures:getThumbnail': async (_, captureId) => {
       try {
         const capture = captureRepo.getCapture(captureId)
@@ -251,9 +265,11 @@ export function captureHandlers({
       }
     },
 
+    // Captures - get matching selectors
     'captures:getMatchingSelectors': (_, captureId) =>
       selectorRepo.getCaptureMatchingSelectors(captureId),
 
+    // Captures - favorites
     'captures:toggleFavorite': (_, captureId) => captureRepo.toggleFavorite(captureId),
     'captures:isFavorite': (_, captureId) => captureRepo.isFavorite(captureId),
     'captures:listFavorites': (_, caseId) => captureRepo.listFavorites(caseId),
@@ -275,7 +291,9 @@ export function captureHandlers({
 
     // The pre-v11 `format: 'html'` artefact, as a file URL for the legacy viewer's
     // guest (#906). Resolved through artifactPaths rather than capture.htmlPath so it
-    // answers for exactly the file captures:getContent reads.
+    // answers for exactly the file captures:getContent reads: a row whose htmlPath is
+    // unset or stale still has its bytes at the store's deterministic location, and
+    // gating on the column would blank a capture that renders today.
     'captures:getHtmlUrl': (_, captureId): string | null => {
       const capture = captureRepo.getCapture(captureId)
       if (!capture) return null
@@ -292,6 +310,7 @@ export function captureHandlers({
 
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 
+    // Annotations
     'annotations:get': (_, captureId) => annotations.getAnnotations(captureId),
     'annotations:save': (_, params) => annotations.saveAnnotations(params),
     'annotations:delete': (_, captureId) => {

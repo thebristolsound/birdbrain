@@ -70,6 +70,7 @@ export function tagHandlers({
   }
 
   return {
+    // Tags
     'tags:list': () => tagRepo.listTags(),
     'tags:create': (_, params) => {
       try {
@@ -95,7 +96,9 @@ export function tagHandlers({
     'tags:captureMatrix': (_, caseId, limit) => tagRepo.getTagCaptureMatrix(caseId, limit),
     'tags:capturesWithAnyTag': (_, caseId, tagIds) => tagRepo.getCapturesWithAnyTag(caseId, tagIds),
 
-    // Note-level tags (#391).
+    // Note-level tags (#391). A payload channel, so it gets the same shape check
+    // the other payload channels get: a missing noteId would otherwise reach the
+    // repo and come back as a foreign-key error the renderer cannot interpret.
     'tags:applyToNote': (_, params) => {
       const p = params as Partial<ApplyTagToNoteParams> | null | undefined
       if (!p || typeof p.noteId !== 'string' || typeof p.name !== 'string' || !p.name.trim()) {
@@ -122,7 +125,9 @@ export function tagHandlers({
       const ids = snapshotSameCase(caseId, captureIds).map((c) => c.id)
       return { affected: tagRepo.addTagToCaptures(ids, payload.tagId) }
     },
-    // Batch untag (#665).
+    // Batch untag (#665). Same guards as its add counterpart, for the same
+    // reason: the same-case snapshot is what stops a selection reaching another
+    // case's captures.
     'tags:removeFromCaptures': (_, payload) => {
       const { caseId, captureIds } = validateBatchPayload(payload)
       if (typeof payload.tagId !== 'string') {
@@ -136,7 +141,9 @@ export function tagHandlers({
       const ids = snapshotSameCase(caseId, captureIds).map((c) => c.id)
       return tagRepo.getTagCountsForCaptures(ids)
     },
-    // Create-or-reuse by name (#665).
+    // Create-or-reuse by name (#665). The name is trimmed here rather than in
+    // the renderer so every caller of the channel gets the same identity, and a
+    // whitespace-only name is refused rather than stored.
     'tags:findOrCreate': (_, params) => {
       const p = params as Partial<CreateTagParams> | null | undefined
       if (!p || typeof p.name !== 'string' || !p.name.trim()) {
@@ -144,7 +151,10 @@ export function tagHandlers({
       }
       return tagRepo.findOrCreateTagByName(p.name.trim(), p.color)
     },
-    // Merge tags (#828).
+    // Merge tags (#828). A payload channel, so it gets the shape check; the
+    // self-merge refusal is here as well as in the repo because the two failures
+    // deserve different messages — the repo's undefined cannot say which
+    // precondition broke.
     'tags:merge': (_, params) => {
       const p = params as Partial<MergeTagsParams> | null | undefined
       if (!p || typeof p.sourceId !== 'string' || typeof p.targetId !== 'string') {
@@ -161,7 +171,8 @@ export function tagHandlers({
     },
 
     // Personas (#1497). The file dialog opens here so the renderer never names
-    // a path and the file's bytes never cross IPC.
+    // a path and the file's bytes never cross IPC; the service reads, loads
+    // into the partition and drops them. Delete clears the partition first.
     'persona:list': () => personaRepo.listPersonas(),
     'persona:create': (_, params) => {
       const label = params.label.trim()
@@ -173,6 +184,10 @@ export function tagHandlers({
       if (label === '') throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
       return personaRepo.updatePersona({ ...params, ...(label !== undefined ? { label } : {}) })
     },
+    // The slot check and the profile lock check run before anything changes, and from that turn
+    // until the delete settles no launch takes the Persona, so its browser cannot refuse the delete
+    // after a render stopped or the partition cleared (#1833). The queue then ends every render on
+    // the Persona's session and starts none until the session is cleared and the row is deleted.
     'persona:delete': async (_, id) => {
       refuseWhileLaunched(id)
       refuseHeldPersonaProfiles(sessionDataPath, id)
@@ -183,6 +198,10 @@ export function tagHandlers({
         release()
       }
     },
+    // The import seeds the partition and then each browser family's profile (#1833). It is
+    // refused before anything changes while the Persona's browser holds the slot or a browser
+    // left from an earlier run holds its profile, and from that turn no launch takes the Persona
+    // until it settles.
     'persona:import': async (_, personaId) => {
       const { canceled, filePaths } = await dialog.showOpenDialog({
         title: 'Import cookies',

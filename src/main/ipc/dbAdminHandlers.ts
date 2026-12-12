@@ -48,8 +48,12 @@ const COPY_NOT_SAVED_DETAIL: Record<
   unknown: '.'
 }
 
+// Both restores empty the WAL before they close the database, so a failure that leaves the
+// previous file in place has lost nothing from it.
 const RESTORE_FAILED_INTACT_MESSAGE = 'The current database is unchanged and still open.'
 
+// Both restores save a copy of the current database before they close it (#1740), and refuse
+// when they cannot.
 function copyNotSaved(
   failure: Extract<BeforeRestoreCopy, { status: 'not_saved' }>['failure']
 ): IpcFailure {
@@ -60,6 +64,9 @@ function copyNotSaved(
   )
 }
 
+// The file is no longer a database and nothing re-opened it, so every later call in this
+// session would fail. At the next start the recovery window (#1739) opens for a file in this
+// state, and its list holds the copy the restore saved, when it saved one.
 function restoreUnreadable(savedCopy: string | null): IpcFailure {
   return new IpcFailure(
     savedCopy
@@ -70,6 +77,11 @@ function restoreUnreadable(savedCopy: string | null): IpcFailure {
   )
 }
 
+// Database Admin is a genuine fourth write path for notes.anchor_json
+// (#234) and notes.body_doc (#389), so a cross-case anchor or Mention
+// rejected here needs the same structured IpcFailure translation as
+// notes:create/notes:update rather than a raw rejected promise. A refused
+// Shared Case row (#1512) gets one too, so the view shows its message.
 function rethrowDbAdminWrite(err: unknown): never {
   if (err instanceof dbAdmin.SharedCaseRowError) {
     throw new IpcFailure(err.message, 'SHARED_CASE_ROW')
@@ -136,6 +148,8 @@ export function dbAdminHandlers({
       }
     },
     'db:vacuum': () => dbAdmin.vacuumDb(resolveDbPath()),
+    // rebuildFts is synchronous; the field rebuild yields between Captures, so it
+    // runs after it, and the result carries both counts.
     'db:rebuildFts': async () => {
       const { rowsIndexed, textsHealed } = dbAdmin.rebuildFts()
       const { indexed, noSource, failed } = await rebuildAllFields()
@@ -168,6 +182,8 @@ export function dbAdminHandlers({
       if (canceled || filePaths.length === 0) return { restored: false }
 
       const userDataPath = getUserDataPath()
+      // Read as the restore closes the database, not before it copies the file: the queue takes
+      // jobs while the copy is prepared, and each one the restored copy lacks is owed its end.
       let jobsBefore: ReturnType<typeof recaptureService.beginRestore> = []
       const outcome = await restoreDatabase(
         { kind: 'file', path: filePaths[0] },
@@ -181,6 +197,8 @@ export function dbAdminHandlers({
 
       switch (outcome.status) {
         case 'restored':
+          // As for a snapshot restore below: the restored jobs go through the startup pass, and
+          // an older file drops newer personas.
           recaptureService.finishRestore(jobsBefore)
           await personaSessions.clearOrphanedPartitions(userDataPath)
           return { restored: true, savedCopy: outcome.savedCopy }
@@ -193,6 +211,8 @@ export function dbAdminHandlers({
         case 'copy_not_saved':
           throw copyNotSaved(outcome.failure)
         case 'replace_failed':
+          // The session's own database is open again with its queued jobs, and the close may have
+          // stopped the queue.
           if (outcome.databaseIntact) recaptureService.restartQueue()
           throw outcome.databaseIntact
             ? new IpcFailure(RESTORE_FAILED_INTACT_MESSAGE, 'DB_RESTORE_FAILED')
@@ -211,10 +231,14 @@ export function dbAdminHandlers({
       const { closeDatabase, emptyWalBeforeReplace, initDatabase } =
         await import('@main/services/db/core')
 
+      // Resolve before closing: an unknown filename is the likely failure, and
+      // it costs nothing to hit it while the database is still open.
       if (!dbSnapshots.resolveSnapshot(dbPath, params.fileName)) {
         throw new IpcFailure(`Snapshot "${params.fileName}" was not found`, 'NOT_FOUND')
       }
       if (!emptyWalBeforeReplace()) throw new IpcFailure(DB_IN_USE_MESSAGE, 'DB_IN_USE')
+      // Nothing is awaited between the check above and the close below, so the copy holds what
+      // the restore replaces.
       const copy = saveBeforeRestoreCopy(dbPath)
       if (copy.status === 'not_saved') throw copyNotSaved(copy.failure)
 
@@ -224,20 +248,39 @@ export function dbAdminHandlers({
       try {
         dbSnapshots.restoreSnapshotFile(dbPath, params.fileName)
       } catch (err) {
+        // Held, not thrown: the re-open below has to happen either way, and if
+        // that fails too its error would replace this one — leaving the operator
+        // with the consequence and none of the cause.
         restoreErr = err
         logger.error('db', 'db.snapshot_restore_failed', undefined, err)
       }
 
+      // A failed restore normally leaves the previous database in place — the
+      // replacement is staged and renamed — but "normally" is not a guarantee to
+      // migrate on. `initDatabase` on a truncated or zero-length file does not
+      // fail: SQLite opens a zero-length file as a brand new database, and the
+      // migrations then build a fresh schema in it. The operator would be told
+      // only that the snapshot could not be restored, over an empty database —
+      // the #428 outcome arriving by another route. So a restore that failed
+      // must prove the file is still a database before anything migrates it.
       if (restoreErr && !dbSnapshots.isIntactDatabase(dbPath)) {
         logger.error('db', 'db.snapshot_restore_left_no_database', undefined, restoreErr)
         throw restoreUnreadable(copy.fileName)
       }
+      // A failure with the database in place keeps the slot's earlier copy; a replacement makes
+      // the new copy the one the slot keeps.
       if (restoreErr) discardBeforeRestoreCopy(dbPath, copy.fileName)
       else pruneAfterRestore(dbPath, copy.fileName)
 
       try {
+        // Re-open either way — a half-done restore must not leave the running app
+        // without a database. A snapshot older than the current schema migrates
+        // forward here, taking a fresh pre-migration snapshot of itself first.
         await initDatabase(dbPath)
       } catch (err) {
+        // A failed re-open leaves `db` unset in core.ts, so every later IPC call
+        // in this session fails with "Database not initialized". Say that, rather
+        // than reporting it as a problem with the restore.
         logger.error('db', 'db.reopen_failed', undefined, err)
         throw new IpcFailure(
           'The database could not be re-opened after the restore. Restart Birdbrain.',
@@ -245,15 +288,27 @@ export function dbAdminHandlers({
         )
       }
 
+      // The restored copy is open in this session, so its jobs from an earlier one go through the
+      // startup pass now, before anything awaits: a `queued` row would otherwise run without the
+      // Operator resuming it. Not after a failed restore, whose database holds this session's jobs:
+      // its queue starts again instead, since the close may have stopped it.
       if (restoreErr) recaptureService.restartQueue()
       else recaptureService.finishRestore(jobsBefore)
 
+      // A snapshot older than a persona brings back a database without its row,
+      // leaving that persona's cookies where nothing else can clear them.
       await personaSessions.clearOrphanedPartitions(userDataPath)
 
+      // Reported as a fixed message rather than the underlying one: the failures
+      // here come from copyFileSync/rmSync and carry absolute paths, and
+      // `handle()` passes anything that is not an IpcFailure straight through to
+      // the renderer. The cause is in the log line above, where it is useful and
+      // stays in the main process.
       if (restoreErr) throw new IpcFailure(RESTORE_FAILED_INTACT_MESSAGE, 'DB_RESTORE_FAILED')
 
       return { restored: true, savedCopy: copy.fileName }
     },
+    // The Quit in the dialog a restore that left the database unreadable shows.
     'db:quit': () => quit(),
     'db:exportTable': async (_, params) => {
       const content = dbAdmin.exportTableData(params.table, params.format)

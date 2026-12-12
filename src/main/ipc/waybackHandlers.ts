@@ -25,7 +25,9 @@ type WaybackChannel =
 
 export function waybackHandlers(): IpcHandlers<WaybackChannel> {
   // Every listed link of a stored page (#1738), one batch at a time, so archive.org never
-  // sees two batches' requests interleaved.
+  // sees two batches' requests interleaved. Main takes the list the confirmation showed
+  // and sends it whole or not at all (`confirmedBatchRefusal`); the Egress must still be
+  // the route the Operator confirmed, and the window that asked must still be there.
   let linkBatch: { captureId: string; controller: AbortController } | null = null
 
   return {

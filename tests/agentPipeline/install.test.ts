@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
 // @ts-expect-error - local controller has no declarations
 import { timerUnits } from '../../scripts/agent-pipeline/install.mjs'
+// @ts-expect-error - local controller has no declarations
+import { CODEX_VERSION, codexBinary } from '../../scripts/agent-pipeline/model.mjs'
 
 const paths = {
   repository: '/repo/main',
@@ -33,3 +35,19 @@ it.each(['/tmp/has spaces', '/tmp/%h', '/repo\nExecStart=/bin/sh', '', 'relative
     expect(() => timerUnits({ ...paths, repository })).toThrow('scheduler paths')
   }
 )
+it('runs the Codex version the controller pins, not the one mise calls latest', () => {
+  const calls: [string, string[]][] = []
+  const codex = codexBinary((file: string, args: string[]) => {
+    calls.push([file, args])
+    return `/mise/installs/codex/${CODEX_VERSION}`
+  })
+  expect(calls).toEqual([['mise', ['where', `codex@${CODEX_VERSION}`]]])
+  expect(codex).toBe(`/mise/installs/codex/${CODEX_VERSION}/bin/codex`)
+})
+it('stops when the pinned Codex version is not installed', () => {
+  expect(() =>
+    codexBinary(() => {
+      throw new Error(`codex@${CODEX_VERSION} not installed`)
+    })
+  ).toThrow('not installed')
+})

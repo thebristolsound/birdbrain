@@ -564,7 +564,8 @@ describe.skipIf(skipReason !== null)(
       expect(request.browser).toEqual({
         product: browser.identity.product,
         version: browser.identity.version,
-        family: SUITE_BROWSER.family
+        family: SUITE_BROWSER.family,
+        connection: 'pipe'
       })
       if (!OTHER_BROWSER) expect(browser.identity.version).toBe(PINNED_VERSION)
       const records = readWarc(transactionRecord!)
@@ -607,7 +608,8 @@ describe.skipIf(skipReason !== null)(
         browserProduct: browser.identity.product,
         browserVersion: browser.identity.version,
         browserFamily: SUITE_BROWSER.family,
-        schemaVersion: 7
+        browserConnection: 'pipe',
+        schemaVersion: 8
       })
       expect(entry).not.toHaveProperty('egressKind')
       // The stored page archive is the one the browser returned, and the entry signs its hash.

@@ -22,11 +22,12 @@ import {
 
 // Passive capture in the launched browser (#600; spec, "Selector matching and passive capture").
 // While a Capture Session runs under a passive rule, each committed main-frame navigation of a
-// recorded tab gets at most one `launched-passive` Capture, once the page has loaded and its
-// network has gone quiet: every page under `every-page`, and under `selector-match` a page the
-// live Selector check found an enabled Active Case Selector in. A reload or a revisit is a new
-// navigation, so it is taken again; nothing re-checks a page as it grows. Every page it does not
-// take is reported on the capture activity feed with the reason.
+// recorded tab gets at most one `launched-passive` Capture, once the page has loaded and the
+// bounded wait for network quiet has ended, as it does for a clicked Capture: every page under
+// `every-page`, and under `selector-match` a page the live Selector check found an enabled Active
+// Case Selector in. A reload or a revisit is a new navigation, so it is taken again; nothing
+// re-checks a page as it grows. Every page it does not take is reported on the capture activity
+// feed with the reason.
 //
 // A tab holds at most one page waiting here, the last it committed: an older page cannot be
 // captured once the tab has left it. A same-document navigation to another address leaves it too,

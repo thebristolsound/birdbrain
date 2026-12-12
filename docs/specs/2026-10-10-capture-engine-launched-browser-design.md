@@ -1043,10 +1043,11 @@ exists with no Persisted Match.
 **Passive capture.** During a running Capture Session the Operator chooses "every page that loads"
 or "pages a Selector matches" (ADR-0037:33-36). Then:
 
-- one `launched-passive` Capture per committed main-frame navigation, taken after load and network
-  idle, through the Capture sequence without Scroll-to-load or PDF. Printing fires `beforeprint`
-  and starts requests in a page the Operator may be reading (stage-1 probe), and scrolling moves
-  that page; the inventory gives the reason each is absent;
+- one `launched-passive` Capture per committed main-frame navigation, taken after load and the
+  Capture sequence's bounded wait for network quiet (its step 3), through the Capture sequence
+  without Scroll-to-load or PDF. Printing fires `beforeprint` and starts requests in a page the
+  Operator may be reading (stage-1 probe), and scrolling moves that page; the inventory gives the
+  reason each is absent;
 - the Case's exclusion policy is checked with `matchCaseExclusion` on the committed URL before
   anything is collected, and `admit` checks again. For passive capture a pattern that times out
   counts as a match, so the page is skipped, which needs the timeout answer above (decision D13,

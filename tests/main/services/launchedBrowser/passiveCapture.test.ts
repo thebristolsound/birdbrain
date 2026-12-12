@@ -755,13 +755,23 @@ describe('stopping passive capture', () => {
     expect(h.capture).not.toHaveBeenCalled()
   })
 
-  it('stops with the engine, so a disposed browser takes nothing more', async () => {
+  it('drops a waiting page as closed with the browser, unless the session already dropped it', async () => {
     const h = harness({ read: () => null, timings: { loadMaxMs: 60_000 } })
     h.open(TAB)
     h.commit(TAB, 'https://a.test/loading')
     await flush()
     h.captures.dispose()
-    expect(h.skipped()).toEqual([['https://a.test/loading', PASSIVE_SKIP_REASONS.sessionEnded]])
+    expect(h.skipped()).toEqual([['https://a.test/loading', PASSIVE_SKIP_REASONS.browserClosed]])
+
+    const stopped = harness({ read: () => null, timings: { loadMaxMs: 60_000 } })
+    stopped.open(TAB)
+    stopped.commit(TAB, 'https://a.test/loading')
+    await flush()
+    await stopped.captures.stopPassive()
+    stopped.captures.dispose()
+    expect(stopped.skipped()).toEqual([
+      ['https://a.test/loading', PASSIVE_SKIP_REASONS.sessionEnded]
+    ])
   })
 })
 

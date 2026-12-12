@@ -32,6 +32,7 @@ import {
 } from '@main/services/launchedBrowser/selectorCheck'
 import {
   createPassiveScheduler,
+  PASSIVE_SKIP_REASONS,
   type PassiveScheduler,
   type PassiveSchedulerOptions,
   type PassiveTake
@@ -506,7 +507,8 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     },
     stopPassive: () => passive?.stop() ?? Promise.resolve(),
     dispose: () => {
-      void passive?.stop()
+      // A page still waiting goes with the browser, unless the Capture Session's stop dropped it.
+      void passive?.stop(PASSIVE_SKIP_REASONS.browserClosed)
       checks?.dispose()
       for (const unsubscribe of unsubscribes.splice(0)) unsubscribe()
       for (const { recording } of tabs.values()) recording?.discard()

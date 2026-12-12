@@ -53,7 +53,8 @@ export const PASSIVE_SKIP_REASONS = {
   notInFront: 'Tab not in front',
   sameDocument: 'Route change inside the page, not captured',
   left: 'Tab left the page before its turn',
-  sessionEnded: 'Capture Session ended before its turn'
+  sessionEnded: 'Capture Session ended before its turn',
+  browserClosed: 'Browser closed before its turn'
 } as const
 
 // A passive Capture's page on the Operator's own machine or network.
@@ -101,9 +102,10 @@ export interface PassiveScheduler {
   // The live Selector check of a navigation ended (`SelectorChecksOptions.onSettled`).
   settled: (tabId: string, navigationId: number, result: TabSelectorResult | undefined) => void
   closed: (tabId: string) => void
-  // Drops every page still waiting, then settles once the page being captured, if any, has been
-  // admitted or refused. Nothing more is taken afterwards.
-  stop: () => Promise<void>
+  // Drops every page still waiting, under `reason` (the Capture Session ended, by default), then
+  // settles once the page being captured, if any, has been admitted or refused. Nothing more is
+  // taken afterwards, and a later stop drops nothing.
+  stop: (reason?: string) => Promise<void>
 }
 
 interface Job {
@@ -317,12 +319,12 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
       drop(jobs.get(tabId), PASSIVE_SKIP_REASONS.left)
       jobs.delete(tabId)
     },
-    stop: () => {
+    stop: (reason = PASSIVE_SKIP_REASONS.sessionEnded) => {
       if (!stopped) {
         const waiting = [...jobs.values()]
         stopped = true
         turns.length = 0
-        for (const job of waiting) drop(job, PASSIVE_SKIP_REASONS.sessionEnded)
+        for (const job of waiting) drop(job, reason)
         for (const job of waiting) job.checked?.(undefined)
       }
       return capturing

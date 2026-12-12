@@ -271,6 +271,16 @@ describe('a result arriving while an earlier notice fades', () => {
     }
   )
 
+  it('keeps the selector progress notice drawn while the notice fades', () => {
+    updateToast({ status: 'skipped', message: refusal })
+    vi.advanceTimersByTime(2100)
+    // The UPDATE_CAPTURE_TOAST the background sends while a selector is created.
+    updateToast({ status: 'capturing', message: 'Creating selector...' })
+    vi.advanceTimersByTime(200)
+    expect(host()).not.toBeNull()
+    expect(shadow().querySelector('.message')?.textContent).toBe('Creating selector...')
+  })
+
   it('keeps one fade pending when removal is asked for twice', () => {
     updateToast({ status: 'skipped', message: refusal })
     removeToast()

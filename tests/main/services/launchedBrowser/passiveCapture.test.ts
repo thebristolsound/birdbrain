@@ -203,6 +203,8 @@ interface Options extends Partial<PageHooks> {
   capture?: (input: TabCaptureInput, url: string) => Promise<TabCaptureArtifacts>
   // Each Capture waits for the test to finish or fail it.
   hold?: boolean
+  // A held Capture reaches its cut when the test finishes it, not as it starts.
+  cutOnFinish?: boolean
   screen?: PassiveCaptureSink['screenPassive']
   admit?: (request: PassiveAdmissionRequest) => Promise<AdmissionOutcome>
   // The production classifier when absent.
@@ -226,11 +228,24 @@ function harness(options: Options = {}) {
     return session
   }
   const capture = vi.fn(async (input: TabCaptureInput): Promise<TabCaptureArtifacts> => {
-    const { href } = sessionOf(input.tabId).page
-    if (options.capture) return options.capture(input, href)
-    if (!options.hold) return artifacts(href)
+    const { page } = sessionOf(input.tabId)
+    if (options.capture) return options.capture(input, page.href)
+    // The cut, which hands the page's address there to the scheduler as the sequence does.
+    const cut = (): TabCaptureArtifacts => {
+      input.atCut?.(page.href)
+      return artifacts(page.href)
+    }
+    if (!options.hold) return cut()
+    const taken = options.cutOnFinish ? undefined : cut()
     return new Promise((resolve, reject) => {
-      pending.push({ input, finish: () => resolve(artifacts(href)), fail: reject })
+      const finish = (): void => {
+        try {
+          resolve(taken ?? cut())
+        } catch (error) {
+          reject(error)
+        }
+      }
+      pending.push({ input, finish, fail: reject })
     })
   })
   const sink = {
@@ -456,22 +471,6 @@ describe('passive capture of every page', () => {
     h.commit(TAB, 'http://127.0.0.1:8080/fixture')
     await vi.waitFor(() => expect(h.admitted()).toEqual(['http://127.0.0.1:8080/fixture']))
     expect(addressKind).toHaveBeenCalledWith('http://127.0.0.1:8080/fixture')
-  })
-
-  it('skips a page a same-document move took to a local address before the cut, under that address', async () => {
-    const h = harness({
-      addressKind: (url) => (url.includes('/intranet') ? 'private-name' : null),
-      capture: async (_input, url) => ({
-        ...artifacts('https://a.test/intranet'),
-        committedUrl: url
-      })
-    })
-    h.open(TAB)
-    h.commit(TAB, 'https://a.test/start')
-    await vi.waitFor(() =>
-      expect(h.skipped()).toEqual([['https://a.test/intranet', 'Points at a private network']])
-    )
-    expect(h.sink.admit).not.toHaveBeenCalled()
   })
 
   it("leaves a page the Case excludes to admission's screen, which reports it", async () => {
@@ -763,6 +762,87 @@ describe('one Capture at a time', () => {
     h.pending[1].finish()
     await vi.waitFor(() => expect(h.admitted()).toEqual(['https://a.test/passive']))
     expect(h.capture).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('a route change inside the page', () => {
+  it.each<PassiveCaptureRule>(['every-page', 'selector-match'])(
+    'skips a page waiting its turn that a route change moved, under %s, and reports both addresses',
+    async (rule) => {
+      const h = harness({ rule, hold: true })
+      h.open(TAB)
+      h.open(OTHER)
+      h.commit(TAB, 'https://a.test/first')
+      await vi.waitFor(() => expect(h.pending).toHaveLength(1))
+      h.commit(OTHER, 'https://a.test/app')
+      // Under `selector-match` the live check has read the page and matched it.
+      if (rule === 'selector-match') {
+        await vi.waitFor(() => expect(h.matchSelectors).toHaveBeenCalledTimes(2))
+      }
+      await flush()
+      h.move(OTHER, 'https://a.test/app/inbox')
+      expect(h.skipped()).toEqual([
+        ['https://a.test/app', PASSIVE_SKIP_REASONS.moved],
+        ['https://a.test/app/inbox', PASSIVE_SKIP_REASONS.sameDocument]
+      ])
+      h.pending[0].finish()
+      await vi.waitFor(() => expect(h.admitted()).toEqual(['https://a.test/first']))
+      await flush()
+      expect(h.capture).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('skips the page being taken when a route change moved it before its cut', async () => {
+    const h = harness({ hold: true, cutOnFinish: true })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/app')
+    await vi.waitFor(() => expect(h.pending).toHaveLength(1))
+    h.move(TAB, 'https://a.test/app?view=inbox')
+    h.pending[0].finish()
+    await vi.waitFor(() =>
+      expect(h.skipped()).toEqual([
+        ['https://a.test/app?view=inbox', PASSIVE_SKIP_REASONS.sameDocument],
+        ['https://a.test/app', PASSIVE_SKIP_REASONS.moved]
+      ])
+    )
+    expect(h.sink.admit).not.toHaveBeenCalled()
+    expect(h.sink.failedPassive).not.toHaveBeenCalled()
+    expect(h.warn).not.toHaveBeenCalled()
+  })
+
+  it('takes the page being taken when the route change came after its cut', async () => {
+    const h = harness({ hold: true })
+    h.open(TAB)
+    h.commit(TAB, 'https://a.test/app')
+    await vi.waitFor(() => expect(h.pending).toHaveLength(1))
+    h.move(TAB, 'https://a.test/app?view=inbox')
+    h.pending[0].finish()
+    await vi.waitFor(() => expect(h.admitted()).toEqual(['https://a.test/app']))
+    expect(h.skipped()).toEqual([
+      ['https://a.test/app?view=inbox', PASSIVE_SKIP_REASONS.sameDocument]
+    ])
+  })
+
+  it('reports nothing for a navigation to the address a Capture of the page names', async () => {
+    // A history update that keeps a waiting page's address leaves the page waiting.
+    const h = harness({ hold: true, cutOnFinish: true })
+    h.open(TAB)
+    h.open(OTHER)
+    h.commit(TAB, 'https://a.test/first')
+    await vi.waitFor(() => expect(h.pending).toHaveLength(1))
+    h.commit(OTHER, 'https://a.test/app')
+    await flush()
+    h.move(OTHER, 'https://a.test/app')
+    h.pending[0].finish()
+    await vi.waitFor(() => expect(h.pending).toHaveLength(2))
+    // The page being taken moves away and back before its cut, so the cut finds it in place.
+    h.move(OTHER, 'https://a.test/app#compose')
+    h.move(OTHER, 'https://a.test/app')
+    h.pending[1].finish()
+    await vi.waitFor(() =>
+      expect(h.admitted()).toEqual(['https://a.test/first', 'https://a.test/app'])
+    )
+    expect(h.skipped()).toEqual([['https://a.test/app#compose', PASSIVE_SKIP_REASONS.sameDocument]])
   })
 })
 

@@ -385,7 +385,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     targetId: string,
     { session, recording, openerId }: RecordedTab,
     captureId: string,
-    mode: Pick<TabCaptureInput, 'scrollToLoad' | 'passive'>
+    mode: Pick<TabCaptureInput, 'scrollToLoad' | 'passive' | 'atCut'>
   ): TabCaptureInput {
     return {
       session,
@@ -446,7 +446,10 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
 
   // A passive Capture of the tab, in the Capture slot the scheduler claimed, which it frees once
   // the sequence ends. The scheduler hands the admission to the passive route itself.
-  async function takePassive(targetId: string): Promise<PassiveTake> {
+  async function takePassive(
+    targetId: string,
+    atCut: TabCaptureInput['atCut']
+  ): Promise<PassiveTake> {
     try {
       const tab = tabs.get(targetId)
       if (!tab?.recording || !identity || !connection || !launchedEgress) {
@@ -455,7 +458,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
       const facts: Attached = { identity, connection, egress: launchedEgress }
       const captureId = randomUUID()
       const recorded = { ...tab, recording: tab.recording }
-      const mode = { scrollToLoad: false, passive: true }
+      const mode = { scrollToLoad: false, passive: true, atCut }
       const artifacts = await take(sequenceInput(facts, targetId, recorded, captureId, mode))
       return { artifacts, admission: admissionOf(facts, captureId, artifacts) }
     } finally {

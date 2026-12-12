@@ -29,10 +29,12 @@ import {
 // take is reported on the capture activity feed with the reason.
 //
 // A tab holds at most one page waiting here, the last it committed: an older page cannot be
-// captured once the tab has left it. Pages take their turn one at a time, in the order they are
-// ready, through the engine's one Capture slot, which clicked Captures share. Stopping drops every
-// page still waiting, and the one being captured is admitted or refused before `stop` settles.
-// Nothing here brings a tab to the front: the Capture sequence refuses a tab behind another.
+// captured once the tab has left it. A same-document navigation to another address leaves it too,
+// so a Capture is only ever of the page at the address its document committed at. Pages take
+// their turn one at a time, in the order they are ready, through the engine's one Capture slot,
+// which clicked Captures share. Stopping drops every page still waiting, and the one being
+// captured is admitted or refused before `stop` settles. Nothing here brings a tab to the front:
+// the Capture sequence refuses a tab behind another.
 
 export const PASSIVE_TIMINGS = {
   networkIdleMs: NETWORK_IDLE_MS,
@@ -52,6 +54,7 @@ export const PASSIVE_SKIP_REASONS = {
   notRecorded: "Recording lacks the page's document request",
   notInFront: 'Tab not in front',
   sameDocument: 'Route change inside the page, not captured',
+  moved: 'Route changed inside the page before its Capture',
   left: 'Tab left the page before its turn',
   sessionEnded: 'Capture Session ended before its turn',
   browserClosed: 'Browser closed before its turn'
@@ -88,8 +91,8 @@ export interface PassiveSchedulerOptions {
   // Gives the slot back unused.
   release: () => void
   // Runs the Capture sequence on the tab, passive, in the slot `claim` took, and gives the slot
-  // back once it ends.
-  take: (tabId: string) => Promise<PassiveTake>
+  // back once it ends. `atCut` is the sequence's `TabCaptureInput.atCut`.
+  take: (tabId: string, atCut: (pageUrl: string | undefined) => void) => Promise<PassiveTake>
   // The address classifier, a seam so the real-browser suites can capture their loopback
   // fixture pages. Production classifies with `localAddressKind`.
   addressKind?: (url: string) => LocalAddressKind | null
@@ -132,6 +135,14 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+// Thrown at the cut for a page that is no longer to be taken, with the skip reason as its message.
+class NotTaken extends Error {
+  constructor(reason: string) {
+    super(reason)
+    this.name = 'NotTaken'
+  }
+}
+
 export function createPassiveScheduler(options: PassiveSchedulerOptions): PassiveScheduler {
   const {
     rule,
@@ -165,12 +176,13 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
     if (jobs.get(job.tabId) === job) jobs.delete(job.tabId)
   }
 
-  function skip(job: Job, reason: string, url = job.url): void {
+  function skip(job: Job, reason: string): void {
     done(job)
-    sink.skippedPassive(url, reason)
+    sink.skippedPassive(job.url, reason)
   }
 
-  // A job its tab or the session has left, unless it is being captured: that one finishes.
+  // A job its tab or the session has left, unless it is being captured: the Capture sequence and
+  // the scheduler's word at the cut decide that one.
   function drop(job: Job | undefined, reason: string): void {
     if (job && !job.running) skip(job, reason)
   }
@@ -283,11 +295,18 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
     }
   }
 
+  // The scheduler's last word on the page, at the cut: one a same-document navigation has moved
+  // off its committed address is not taken.
+  function atCut(job: Job, pageUrl: string | undefined): void {
+    if (pageUrl !== job.url) throw new NotTaken(PASSIVE_SKIP_REASONS.moved)
+  }
+
   async function capture(job: Job): Promise<void> {
     let taken: PassiveTake
     try {
-      taken = await take(job.tabId)
+      taken = await take(job.tabId, (pageUrl) => atCut(job, pageUrl))
     } catch (error) {
+      if (error instanceof NotTaken) return skip(job, error.message)
       if (error instanceof TabNotInFront) return skip(job, PASSIVE_SKIP_REASONS.notInFront)
       if (error instanceof PageNotRecorded) return skip(job, PASSIVE_SKIP_REASONS.notRecorded)
       if (!(error instanceof CaptureAbandoned)) {
@@ -296,19 +315,16 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
       done(job)
       return sink.failedPassive(job.url, messageOf(error))
     }
+    // At the cut the page was at its committed address, which `prepare` screened.
     const { artifacts, admission } = taken
-    const { url, committedUrl } = artifacts
     // Every passive Capture carries a Transaction Record (ADR-0037).
     if (!artifacts.transactionRecord) {
       for (const error of artifacts.errors) {
         log.warn('launchedBrowser', 'launchedBrowser.capture_failed', undefined, error)
       }
       done(job)
-      return sink.failedPassive(url, 'The Transaction Record could not be written')
+      return sink.failedPassive(job.url, 'The Transaction Record could not be written')
     }
-    // The page's address at the cut, which a same-document navigation may have moved.
-    const kind = addressKind(url) ?? (committedUrl ? addressKind(committedUrl) : null)
-    if (kind) return skip(job, localAddressSkipReason(kind), url)
     const outcome = await sink.admit({
       route: 'launched-passive',
       passiveRule: rule,
@@ -324,8 +340,15 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
 
   return {
     changed,
+    // A route change takes no Capture and is reported as not captured. It drops the tab's page
+    // still waiting, and the cut refuses the page being captured if it has moved by then. A
+    // navigation to the address the tab's Capture names does not move that page: nothing to report.
     sameDocument: (tabId, url) => {
-      if (!stopped && tabOf(tabId)) sink.skippedPassive(url, PASSIVE_SKIP_REASONS.sameDocument)
+      if (stopped || !tabOf(tabId)) return
+      const job = jobs.get(tabId)
+      if (job?.url === url) return
+      drop(job, PASSIVE_SKIP_REASONS.moved)
+      sink.skippedPassive(url, PASSIVE_SKIP_REASONS.sameDocument)
     },
     settled: (tabId, navigationId, result) => {
       const job = jobs.get(tabId)

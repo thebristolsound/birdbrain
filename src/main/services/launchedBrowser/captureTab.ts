@@ -79,6 +79,9 @@ export interface TabCaptureInput {
   // A passive Capture (#600): no PDF, recorded absent as `not-taken-passive`, and `PageNotRecorded`
   // at the cut for a page the recording does not cover. The caller passes no Scroll-to-load.
   passive?: boolean
+  // Called at the cut with the page's address there, before any artifact is taken: a throw ends
+  // the Capture with that error. Passive capture's scheduler passes one; a clicked Capture none.
+  atCut?: (pageUrl: string | undefined) => void
   captureId: string
   writer: Omit<WriterInput, 'exchanges' | 'captureId' | 'date'>
   // The limits the recording held the tab's bodies under, which the inventory states.
@@ -172,9 +175,10 @@ async function recordOf(
 
 /**
  * Takes one clicked or passive Capture of the tab. Throws `TabNotInFront`, before anything is
- * taken, for a tab behind another; `PageNotRecorded`, for a passive Capture, at the cut;
- * `CaptureAbandoned` when a new document committed before every artifact was taken; any other
- * throw means an artifact the Capture cannot do without (the screenshot, MHTML, the text) failed.
+ * taken, for a tab behind another; what `atCut` throws, and `PageNotRecorded` for a passive
+ * Capture, at the cut; `CaptureAbandoned` when a new document committed before every artifact
+ * was taken; any other throw means an artifact the Capture cannot do without (the screenshot,
+ * MHTML, the text) failed.
  */
 export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArtifacts> {
   const { session, recording, tabId } = input
@@ -228,6 +232,7 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
 
   // The cut: nothing is sent between it and the first artifact command.
   const cut = recording.cut()
+  input.atCut?.(cut.pageUrl)
   if (input.passive && !cut.fromFirstRequest) throw new PageNotRecorded()
   const recordedAt = new Date().toISOString()
   const { png: screenshot, record: screenshotRecord } = await fullPageScreenshotWith(

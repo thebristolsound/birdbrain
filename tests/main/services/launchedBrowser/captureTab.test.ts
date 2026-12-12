@@ -300,6 +300,23 @@ describe('captureTab', () => {
     expect(artifacts.errors).toEqual([])
   })
 
+  it("hands atCut the page's address at the cut, and ends the Capture before any artifact when it throws", async () => {
+    const { page, input } = setUp()
+    loadDocument(page)
+    page.emit('Page.navigatedWithinDocument', { frameId: TAB, url: 'http://a.test/#moved' })
+    const declined = new Error('not this page')
+    const seen: Array<string | undefined> = []
+    const atCut = (pageUrl: string | undefined): void => {
+      seen.push(pageUrl)
+      throw declined
+    }
+    await expect(captureTab(input({ passive: true, atCut }))).rejects.toBe(declined)
+    expect(seen).toEqual(['http://a.test/#moved'])
+    expect(page.sent.filter((method) => method.startsWith('Page.'))).toEqual([
+      'Page.createIsolatedWorld'
+    ])
+  })
+
   it('refuses a passive Capture of a page its recording lacks, at the cut, before any artifact', async () => {
     const { page, input } = setUp()
     page.emit('Page.frameNavigated', {

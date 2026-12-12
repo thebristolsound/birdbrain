@@ -46,6 +46,11 @@ const PAGES: Record<string, string> = {
   '/acme': html('Acme Widgets order', '<h1>Acme Widgets</h1><p>Order ACME-4471 shipped.</p>'),
   '/weather': html('Weather report', '<p>Weather: clear skies over the bay.</p>'),
   '/app': html('Single-page app', '<p>Acme Widgets inbox</p>'),
+  // A page that moves itself to another address as it loads, before its Capture.
+  '/boot': html(
+    'Single-page app that routes as it loads',
+    `<p>Acme Widgets home</p><script>history.replaceState({}, '', '/boot/home')</script>`
+  ),
   '/intranet': html('Intranet', '<p>Acme Widgets staff page</p>'),
   '/excluded': html('Excluded', '<p>Acme Widgets, excluded</p>')
 }
@@ -290,6 +295,24 @@ function passiveSuite(rule: PassiveCaptureRule): void {
           type: 'skipped',
           skipReason: PASSIVE_SKIP_REASONS.sameDocument
         })
+      }, 60_000)
+
+      it('skips a page a route change moved before its Capture, and reports the new address', async () => {
+        const from = events.length
+        const event = await visit('/boot')
+        expect(event).toMatchObject({ type: 'skipped', skipReason: PASSIVE_SKIP_REASONS.moved })
+        expect(passiveEvents(`${origin}/boot/home`, from)).toEqual([
+          expect.objectContaining({
+            type: 'skipped',
+            skipReason: PASSIVE_SKIP_REASONS.sameDocument
+          })
+        ])
+        // Nothing more is taken or reported for it by the time the tab has moved on.
+        await visit('/weather')
+        expect(events.slice(from).filter(({ url }) => url.startsWith(`${origin}/boot`))).toEqual([
+          expect.objectContaining({ url: `${origin}/boot` }),
+          expect.objectContaining({ url: `${origin}/boot/home` })
+        ])
       }, 60_000)
 
       it('skips a page the address classifier names local, before anything is collected', async () => {

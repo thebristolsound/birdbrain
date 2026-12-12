@@ -44,6 +44,7 @@ import type {
   HashVerification,
   InventoryAbsenceReason,
   LinkProvenance,
+  PassiveCaptureRule,
   ScrollToLoadOutcome,
   TrustedTime,
   WaybackRef
@@ -141,6 +142,8 @@ export interface CaptureEngineFacts {
 
 const LAUNCHED_METHODS: ReadonlySet<string> = new Set(LAUNCHED_CAPTURE_METHODS)
 
+type LaunchedCaptureMethod = (typeof LAUNCHED_CAPTURE_METHODS)[number]
+
 /**
  * One Capture's capture engine fields as its entry records them, and whether
  * the chain holding that entry verified over the same read the entry came
@@ -150,18 +153,23 @@ const LAUNCHED_METHODS: ReadonlySet<string> = new Set(LAUNCHED_CAPTURE_METHODS)
 export interface CaptureEngineEntry {
   facts: CaptureEngineFacts
   chainVerified: boolean
-  // The Persona label a `launched` entry carries (#1833, ruling 47). Kept out of `facts`, so an
-  // entry with no capture engine field still prints no capture engine block.
+  // The entry's own method when it is a launched one (#600), which states the Capture Scope.
+  // Kept out of `facts`, as the two fields below are, so an entry with no capture engine field
+  // still prints no capture engine block.
+  launchedMethod?: LaunchedCaptureMethod
+  // The Persona label a `launched` or `launched-passive` entry carries (#1833, #600, ruling 47).
   launchedPersonaLabel?: string
+  // Which rule took a `launched-passive` entry (ruling 48).
+  passiveRule?: PassiveCaptureRule
 }
 
 /**
- * The capture engine's fields per Capture, with a `launched` entry's Persona
- * label, read from the `capture` entries of the manifest snapshot a package is
- * built from, never from the `captures` row: its mirror columns are a cache
- * that Settings -> Database can edit (the plan's D9). Keyed by the id the
- * entry names, which is the chain id. An entry the strict schema refuses
- * yields nothing. This checks no hash or
+ * The capture engine's fields per Capture, with a launched entry's method,
+ * Persona label and passive rule, read from the `capture` entries of the
+ * manifest snapshot a package is built from, never from the `captures` row:
+ * its mirror columns are a cache that Settings -> Database can edit (the
+ * plan's D9). Keyed by the id the entry names, which is the chain id. An entry
+ * the strict schema refuses yields nothing. This checks no hash or
  * signature: `chainVerified` is the caller's verdict on the chain the entries
  * were read from, and resolveExportCaptureEngine in export.ts reaches it by
  * verifying that same read. Where a Capture has more than one entry, the last
@@ -201,7 +209,10 @@ export function resolveCaptureEngineFacts(
     if (raw.type !== 'capture' || typeof raw.captureId !== 'string') continue
     const parsed = ManifestEntrySchema.safeParse(raw)
     const facts: CaptureEngineFacts = {}
-    let launchedPersonaLabel: string | undefined
+    const launched: Pick<
+      CaptureEngineEntry,
+      'launchedMethod' | 'launchedPersonaLabel' | 'passiveRule'
+    > = {}
     if (parsed.success && parsed.data.type === 'capture') {
       const { inventory, scrollToLoad, transactionRecordHash, boundTls, boundTlsAbsent, pdfHash } =
         parsed.data
@@ -211,18 +222,20 @@ export function resolveCaptureEngineFacts(
       if (boundTls !== undefined) facts.boundTls = boundTls
       if (boundTlsAbsent !== undefined) facts.boundTlsAbsent = boundTlsAbsent
       if (pdfHash !== undefined) facts.pdfHash = pdfHash
-      // The entry's own method, exactly: `launched-passive` gains its wording with #600, and a
-      // Duplicate re-anchors its source's Persona fields under its own method.
-      if (parsed.data.method === 'launched') launchedPersonaLabel = parsed.data.personaLabel
+      // The entry's own method, exactly: a Duplicate re-anchors its source's Persona fields and
+      // passive rule under its own method, and observed nothing in any browser. The schema
+      // refuses a passive rule on a `launched` entry.
+      const { method, personaLabel, passiveRule } = parsed.data
+      if (method === 'launched' || method === 'launched-passive') {
+        launched.launchedMethod = method
+        if (personaLabel !== undefined) launched.launchedPersonaLabel = personaLabel
+        if (passiveRule !== undefined) launched.passiveRule = passiveRule
+      }
     }
     const hasFacts = Object.keys(facts).length > 0
     if (hasFacts && takenInLaunchedBrowser(raw.captureId)) facts.launchedBrowser = true
-    if (hasFacts || launchedPersonaLabel !== undefined) {
-      byCaptureId.set(raw.captureId, {
-        facts,
-        chainVerified,
-        ...(launchedPersonaLabel !== undefined ? { launchedPersonaLabel } : {})
-      })
+    if (hasFacts || launched.launchedMethod !== undefined) {
+      byCaptureId.set(raw.captureId, { facts, chainVerified, ...launched })
     } else {
       byCaptureId.delete(raw.captureId)
     }
@@ -672,7 +685,7 @@ interface ExhibitView {
   waybackRefs: WaybackRef[]
   /** Derived Files computed from this Capture — its thumbnail at head (X34). */
   derivedFiles: ExportDerivedFile[]
-  /** The entry's capture engine fields and launched Persona; undefined when it has neither. */
+  /** The entry's capture engine fields and launched method; undefined when it has neither. */
   engine: CaptureEngineEntry | undefined
   /** A link Capture's source as the entry records it; undefined for any other Capture. */
   linkSource: LinkSourceEntry | undefined
@@ -1698,6 +1711,26 @@ export const REPORT_MODULES: Record<ReportModuleId, ReportModule> = {
   }
 }
 
+// Ruling 47's Persona wording per launched method (#1833, #600).
+const LAUNCHED_PERSONA_WORDING: Record<LaunchedCaptureMethod, string> = {
+  launched: "captured in the Persona's launched browser",
+  'launched-passive': "taken without a click in the Persona's launched browser"
+}
+
+// The rules in the words the Operator chooses them by
+// (docs/specs/2026-11-01-launched-browser-revision-ui-brief.md, "Copy rules").
+const PASSIVE_RULE_WORDING: Record<PassiveCaptureRule, string> = {
+  'every-page': 'every page that loads',
+  'selector-match': 'pages a Selector matches'
+}
+
+// The design's statement of both launched methods' Capture Scope
+// (docs/specs/2026-10-10-capture-engine-launched-browser-design.md, "Capture Methods
+// `launched` and `launched-passive`").
+const LAUNCHED_CAPTURE_SCOPE =
+  'the launched browser, which the entry states through its method as a boundary the ' +
+  'capture engine enforced, not as an operator declaration'
+
 /**
  * Exhibit layout is the "filed cover sheet" two-column plate: a narrow metadata
  * rail carries the record, stored artefacts and capture environment, while the
@@ -1716,9 +1749,22 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   }
   add('Format', c.format === 'mhtml' ? 'MHTML archive' : 'HTML page')
   add('Method', c.method)
-  // From the signed entry, and only over a chain that verified; nothing otherwise (#1833).
-  if (e.engine?.chainVerified && e.engine.launchedPersonaLabel !== undefined) {
-    add('Persona', `${e.engine.launchedPersonaLabel}, captured in the Persona's launched browser`)
+  // From the signed entry, and only over a chain that verified; nothing otherwise (#1833, #600).
+  const verifiedEngine = e.engine?.chainVerified ? e.engine : undefined
+  if (verifiedEngine?.launchedMethod !== undefined) {
+    const { launchedMethod, launchedPersonaLabel, passiveRule } = verifiedEngine
+    if (launchedPersonaLabel !== undefined) {
+      add('Persona', `${launchedPersonaLabel}, ${LAUNCHED_PERSONA_WORDING[launchedMethod]}`)
+    }
+    if (launchedMethod === 'launched-passive') {
+      add(
+        'Passive capture',
+        passiveRule === undefined
+          ? 'taken without a click; the entry names no rule'
+          : `taken without a click, under the rule “${PASSIVE_RULE_WORDING[passiveRule]}” (${passiveRule})`
+      )
+    }
+    add('Capture Scope', LAUNCHED_CAPTURE_SCOPE)
   }
   add('HTTP status', recordedHttpStatus(c.httpStatus))
   add('Size', c.sizeBytes !== undefined ? formatBytes(c.sizeBytes) : undefined)

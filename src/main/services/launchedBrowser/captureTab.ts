@@ -3,7 +3,7 @@ import type {
   WrittenTransactionRecord
 } from '../../../packages/transaction-record/writer'
 import { finishFields } from '../../../packages/capture-finish/inventory'
-import { printPdf } from '../../../packages/capture-finish/pdf'
+import { printPdf, type PdfOutcome } from '../../../packages/capture-finish/pdf'
 import { finishRecord } from '../../../packages/capture-finish/record'
 import type { RecordOutcome } from '../../../packages/capture-finish/record'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
@@ -61,11 +61,24 @@ export class TabNotInFront extends Error {
   }
 }
 
+// A passive Capture's page whose recording lacks its document request (E1), found at the cut. A
+// passive Capture always carries a Transaction Record, so it is refused before any artifact.
+export class PageNotRecorded extends Error {
+  readonly code = 'PAGE_NOT_RECORDED'
+  constructor() {
+    super("The recording does not cover this page's document request.")
+    this.name = 'PageNotRecorded'
+  }
+}
+
 export interface TabCaptureInput {
   session: CdpSession
   recording: TabRecording
   tabId: string
   scrollToLoad: boolean
+  // A passive Capture (#600): no PDF, recorded absent as `not-taken-passive`, and `PageNotRecorded`
+  // at the cut for a page the recording does not cover. The caller passes no Scroll-to-load.
+  passive?: boolean
   captureId: string
   writer: Omit<WriterInput, 'exchanges' | 'captureId' | 'date'>
   // The limits the recording held the tab's bodies under, which the inventory states.
@@ -158,10 +171,10 @@ async function recordOf(
 }
 
 /**
- * Takes one clicked Capture of the tab. Throws `TabNotInFront`, before anything is taken, for a
- * tab behind another; `CaptureAbandoned` when a new document committed before every artifact was
- * taken; any other throw means an artifact the Capture cannot do without (the screenshot, MHTML,
- * the text) failed.
+ * Takes one clicked or passive Capture of the tab. Throws `TabNotInFront`, before anything is
+ * taken, for a tab behind another; `PageNotRecorded`, for a passive Capture, at the cut;
+ * `CaptureAbandoned` when a new document committed before every artifact was taken; any other
+ * throw means an artifact the Capture cannot do without (the screenshot, MHTML, the text) failed.
  */
 export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArtifacts> {
   const { session, recording, tabId } = input
@@ -215,6 +228,7 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
 
   // The cut: nothing is sent between it and the first artifact command.
   const cut = recording.cut()
+  if (input.passive && !cut.fromFirstRequest) throw new PageNotRecorded()
   const recordedAt = new Date().toISOString()
   const { png: screenshot, record: screenshotRecord } = await fullPageScreenshotWith(
     (method, params) => send(method as CdpMethod, (params ?? {}) as never),
@@ -235,17 +249,20 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
 
   // `Page.printToPDF`, last, because printing fires `beforeprint` and starts requests. A print
   // that fails records the PDF absent as `failed`, as the background renderer's does, unless a
-  // new document committed during it, which abandons the whole Capture.
-  const pdf = await printPdf(screenshotRecord.contentHeight, {
-    print: async () => {
-      const { data } = await bounded(
-        send('Page.printToPDF', {}),
-        timings.printMs,
-        'Page.printToPDF'
-      )
-      return Buffer.from(data, 'base64')
-    }
-  })
+  // new document committed during it, which abandons the whole Capture. A passive Capture prints
+  // nothing in a page the Operator may be reading (spec, "Passive capture").
+  const pdf: PdfOutcome = input.passive
+    ? { present: false, reason: 'not-taken-passive' }
+    : await printPdf(screenshotRecord.contentHeight, {
+        print: async () => {
+          const { data } = await bounded(
+            send('Page.printToPDF', {}),
+            timings.printMs,
+            'Page.printToPDF'
+          )
+          return Buffer.from(data, 'base64')
+        }
+      })
   unchanged()
 
   const errors = [record, pdf]

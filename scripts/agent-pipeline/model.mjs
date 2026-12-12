@@ -9,10 +9,17 @@ import { sandbox } from './sandbox.mjs'
 import { modelGateway } from './model-gateway.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-// The only Codex CLI the gateway and sandbox were checked against; install.mjs runs this exact one.
+// The only Codex CLI the gateway and sandbox were checked against.
 export const CODEX_VERSION = '0.177.3'
+// mise's `codex` follows `latest`, which moves on every upgrade; the check and the run use this one.
+export const codexBinary = (
+  run = (file, args) => execFileSync(file, args, { encoding: 'utf8', timeout: 30_000 }).trim()
+) => join(run('mise', ['where', `codex@${CODEX_VERSION}`]), 'bin', 'codex')
 export function runtimeDigest() {
-  const version = execFileSync('codex', ['--version'], { encoding: 'utf8', timeout: 30_000 }).trim()
+  const version = execFileSync(codexBinary(), ['--version'], {
+    encoding: 'utf8',
+    timeout: 30_000
+  }).trim()
   if (version !== `codex-cli ${CODEX_VERSION}`)
     throw new Error('untested Codex protocol version; update and recheck the controller')
   const files = [
@@ -152,7 +159,7 @@ export async function runModel({
       ].join('\n'),
       { mode: 0o600 }
     )
-    const binary = execFileSync('mise', ['which', 'codex'], { encoding: 'utf8' }).trim()
+    const binary = codexBinary()
     child = spawn(binary, ['app-server', '--stdio'], {
       cwd,
       detached: true,

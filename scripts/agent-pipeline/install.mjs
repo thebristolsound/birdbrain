@@ -5,16 +5,12 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { exportSnapshot } from './snapshot.mjs'
 import { DEFAULT_STATE } from './jobs.mjs'
-import { CODEX_VERSION } from './model.mjs'
+import { codexBinary } from './model.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SOURCE = resolve(HERE, '../..')
 const command = (file, args, cwd = SOURCE) =>
   execFileSync(file, args, { cwd, encoding: 'utf8' }).trim()
-
-// mise's `codex` follows `latest`, which moves on every upgrade and stops the controller.
-export const pinnedCodex = (run = command) =>
-  join(run('mise', ['where', `codex@${CODEX_VERSION}`]), 'bin', 'codex')
 
 export function timerUnits({ repository, release, node, codexHome, path }) {
   for (const value of [repository, release, node, codexHome, path])
@@ -72,7 +68,7 @@ export async function install(repository) {
   mkdirSync(dirname(release), { recursive: true, mode: 0o700 })
   exportSnapshot(SOURCE, revision, release)
   const node = process.execPath
-  const codex = pinnedCodex()
+  const codex = codexBinary()
   const mise = command('which', ['mise'])
   const codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex')
   const path = [

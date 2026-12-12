@@ -1,9 +1,21 @@
 import type { ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import type { Capture, TlsCertChainResult, TlsCertSummary } from '@shared/types'
+import { captureMethodFactsQueryOptions } from '@renderer/lib/api/captures'
+import {
+  READING_TEXT,
+  UNREADABLE_TEXT,
+  WITHHELD_TEXT,
+  boundTlsRows,
+  connectionValue
+} from '@renderer/components/captures/captureMethodModel'
+import { FactValueText } from '@renderer/components/captures/CaptureMethodSection'
 
 // The response headers and the corroboration-only TLS chain a Capture
 // recorded (#119, #123). Both are read off the Capture row, which mirrors the
-// signed entry; the tab states what each is and is not.
+// signed entry; the tab states what each is and is not. The Bound TLS Details
+// (#1816) are read from the signed entry itself, in a block of their own: they
+// describe the connection the render used, and the chain a later one.
 
 export function parseHeaders(raw: string | undefined): Array<[string, string]> {
   if (!raw?.trim()) return []
@@ -25,7 +37,12 @@ export function parseHeaders(raw: string | undefined): Array<[string, string]> {
 }
 
 export function hasHeadersOrTls(capture: Capture): boolean {
-  return parseHeaders(capture.headers).length > 0 || capture.tlsCertChain !== undefined
+  return (
+    parseHeaders(capture.headers).length > 0 ||
+    capture.tlsCertChain !== undefined ||
+    capture.boundTls !== undefined ||
+    capture.boundTlsAbsent !== undefined
+  )
 }
 
 export type CertRole = 'leaf' | 'intermediate' | 'root'
@@ -97,15 +114,52 @@ function TlsBlock({ tls }: { tls: TlsCertChainResult }) {
   )
 }
 
+const EYEBROW =
+  'mb-2 font-display text-[10px] font-semibold uppercase tracking-label text-text-faint'
+
+function BoundTlsBody({ capture }: { capture: Capture }) {
+  const read = useQuery(captureMethodFactsQueryOptions(capture.id))
+  if (read.isPending) return <p className="text-xs text-text-faint">{READING_TEXT}</p>
+  if (!read.isSuccess || read.data === null) {
+    return <p className="text-xs text-text-faint">{UNREADABLE_TEXT}</p>
+  }
+  if (read.data.status === 'withheld') {
+    return (
+      <p className="text-xs text-danger-fg" data-testid="bound-tls-withheld">
+        {WITHHELD_TEXT}
+      </p>
+    )
+  }
+  const facts = read.data.status === 'recorded' ? read.data.facts : {}
+  if (!facts.boundTls) {
+    return (
+      <p className="text-[11px]">
+        <FactValueText value={connectionValue(facts, capture.method === 'duplicate')} />
+      </p>
+    )
+  }
+  return (
+    <dl
+      className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[11px]"
+      data-testid="bound-tls-details"
+    >
+      {boundTlsRows(facts.boundTls).map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-text-muted">{label}</dt>
+          <dd className="break-all text-text-primary">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 export function HeadersTlsTab({ capture }: { capture: Capture }) {
   const headers = parseHeaders(capture.headers)
   const tls = capture.tlsCertChain
   return (
-    <div className="space-y-5 p-4" data-testid="headers-tls-tab">
+    <div className="space-y-5 p-4 @container" data-testid="headers-tls-tab">
       <section>
-        <h3 className="mb-2 font-display text-[10px] font-semibold uppercase tracking-label text-text-faint">
-          Response headers
-        </h3>
+        <h3 className={EYEBROW}>Response headers</h3>
         {headers.length === 0 ? (
           <p className="text-xs text-text-faint">No headers were recorded for this capture.</p>
         ) : (
@@ -120,22 +174,35 @@ export function HeadersTlsTab({ capture }: { capture: Capture }) {
           </dl>
         )}
       </section>
-      <section>
-        <h3 className="mb-2 font-display text-[10px] font-semibold uppercase tracking-label text-text-faint">
-          TLS certificate chain
-        </h3>
-        {tls ? (
-          <>
-            <p className="mb-2 text-[11px] text-text-faint">
-              Corroboration only: re-fetched from {tls.url} at {tls.refetchedAt}, after the capture,
-              and not bound to the captured transaction.
-            </p>
-            <TlsBlock tls={tls} />
-          </>
-        ) : (
-          <p className="text-xs text-text-faint">No certificate chain was re-fetched.</p>
-        )}
-      </section>
+      <div className="grid gap-4 @2xl:grid-cols-2">
+        <section className="rounded border border-border bg-card p-3" data-testid="bound-tls">
+          <h3 className={EYEBROW}>Bound TLS Details</h3>
+          <p className="text-xs font-semibold text-text-primary">
+            The connection that carried the page
+          </p>
+          <p className="mb-2 text-[11px] text-text-faint">
+            The browser's summary, recorded during the Capture and signed with it.
+          </p>
+          <BoundTlsBody capture={capture} />
+        </section>
+        <section className="rounded border border-border bg-surface p-3" data-testid="tls-section">
+          <h3 className={EYEBROW}>TLS certificate chain</h3>
+          {tls ? (
+            <>
+              <p className="text-xs font-semibold text-text-secondary">
+                A later connection, for corroboration
+              </p>
+              <p className="mb-2 text-[11px] text-text-faint">
+                Corroboration only: re-fetched from {tls.url} at {tls.refetchedAt}, after the
+                capture, and not bound to the captured transaction.
+              </p>
+              <TlsBlock tls={tls} />
+            </>
+          ) : (
+            <p className="text-xs text-text-faint">No certificate chain was re-fetched.</p>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

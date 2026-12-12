@@ -74,6 +74,7 @@ import { applyTagToNote, NoteNotFoundError } from '@main/services/noteTags'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
 import { readMhtmlParts } from '@main/services/mhtmlParts'
+import { readCaptureMethodFacts } from '@main/services/captureMethodFacts'
 import { rebuildAllFields } from '@main/services/search/fieldIndex'
 import { renderCapturePdf } from '@main/services/pdfExport'
 import { getThumbnail } from '@main/services/thumbnails'
@@ -1254,6 +1255,11 @@ export function registerIpcHandlers(deps: {
   // The stored MHTML's parts for the MHTML Parts tab (#991): read on demand, writes nothing.
   handle(IPC_CHANNELS.CAPTURES_LIST_MHTML_PARTS, (_, captureId: string) =>
     readMhtmlParts(captureRepo.getCapture(captureId))
+  )
+
+  // How the Capture was taken, from its signed entry (#1816): read on demand, writes nothing.
+  handle(IPC_CHANNELS.CAPTURES_GET_METHOD_FACTS, (_, captureId: string) =>
+    readCaptureMethodFacts(captureId)
   )
 
   handle(IPC_CHANNELS.CAPTURES_VERIFY, (_, captureId: string) => captureLifecycle.verify(captureId))

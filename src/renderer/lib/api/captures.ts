@@ -48,6 +48,16 @@ export const captureLinksQueryOptions = (captureId: string) =>
     gcTime: 0
   })
 
+// How a Capture was taken, as its signed entry records it (#1816). Dropped once no screen shows
+// it, as the links are: an answer kept by Capture id could outlive the chain it was read from.
+export const captureMethodFactsQueryOptions = (captureId: string) =>
+  queryOptions({
+    queryKey: queryKeys.captureMethodFacts(captureId),
+    queryFn: () => birdbrain.captures.getMethodFacts(captureId),
+    enabled: !!captureId,
+    gcTime: 0
+  })
+
 // The parts of a stored MHTML (#991), for the Data screen's MHTML Parts tab. Not cached, for
 // the Links tab's reason, which also keeps each part's hash computed at the read it labels.
 export const captureMhtmlPartsQueryOptions = (captureId: string) =>

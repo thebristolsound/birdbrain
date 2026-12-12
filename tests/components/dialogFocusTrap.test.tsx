@@ -190,7 +190,7 @@ describe('Dialog focus trap', () => {
     expect(document.activeElement).toBe(screen.getByTestId('first'))
   })
 
-  // AnimatePresence keeps the content mounted for ~150ms after `open` goes
+  // AnimatePresence keeps the content mounted for ~600ms after `open` goes
   // false. Focus goes back when the dialog stops owning the keyboard, not when
   // the exit animation finally ends.
   it('returns focus to the opener on close, before the exit animation ends', () => {

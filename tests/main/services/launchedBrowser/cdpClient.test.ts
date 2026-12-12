@@ -89,7 +89,7 @@ const VERSION = {
 }
 
 describe('LAUNCHED_BROWSER_COMMANDS', () => {
-  it('lists exactly the commands the launcher, attaching, Egress checks and Captures send', () => {
+  it('lists exactly the commands the launcher, attaching, Egress checks, Captures and seeding send', () => {
     expect([...LAUNCHED_BROWSER_COMMANDS].sort()).toEqual([
       'Browser.close',
       'Browser.getVersion',
@@ -106,6 +106,7 @@ describe('LAUNCHED_BROWSER_COMMANDS', () => {
       'Page.printToPDF',
       'Runtime.evaluate',
       'Runtime.runIfWaitingForDebugger',
+      'Storage.setCookies',
       'SystemInfo.getProcessInfo',
       'Target.getTargets',
       'Target.setAutoAttach',

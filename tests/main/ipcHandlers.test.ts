@@ -310,7 +310,7 @@ import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import { buildSyntheticToken } from '../helpers/timestampFixtures'
 import * as personaRepo from '@main/services/db/personaRepo'
 import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
-import type { Persona, PersonaImportResult } from '@shared/types'
+import type { Persona, PersonaImportResult, PersonaProfilesResult } from '@shared/types'
 import type { StagingFile, StagingToolReportResult } from '@shared/types'
 import { uploadToStaging, type BoundedRead, type ReportFileHandle } from '@main/services/staging'
 import { getStagingFile } from '@main/services/db/stagingRepo'
@@ -676,6 +676,11 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       launch: vi.fn(async () => OPEN),
       launchedPersona: vi.fn(() => undefined),
       holdForDeletion: vi.fn(() => () => {}),
+      holdForImport: vi.fn(() => () => {}),
+      seedPersonaProfiles: vi.fn(async (): Promise<PersonaProfilesResult> => ({
+        state: 'not-seeded',
+        reason: 'no-browser'
+      })),
       endCaptureSession: vi.fn(async () => {}),
       cancelLaunch: vi.fn(),
       sessionEnded: vi.fn(),
@@ -1040,6 +1045,61 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     register(fakeService(), check)
     expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CHECK_LEFTOVERS))).toEqual(leftovers)
     expect(check).toHaveBeenCalledTimes(1)
+  })
+
+  // #1833: the import seeds one executable per listed family, the chosen one for its family,
+  // inside a hold that keeps a launch under the Persona off until the import settles.
+  it("seeds a Persona import into each listed family's profile inside the import hold", async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const order: string[] = []
+    const profiles: PersonaProfilesResult = { state: 'not-seeded', reason: 'browser-running' }
+    const service = fakeService({
+      holdForImport: vi.fn((id: string) => {
+        order.push(`hold ${id}`)
+        return () => order.push(`release ${id}`)
+      }),
+      seedPersonaProfiles: vi.fn(async () => profiles)
+    })
+    register(service)
+    const cookies = [{ name: 'sid' }]
+    importCookies.mockImplementationOnce(
+      async (_id: string, _path: string, deps: { seedProfiles: (c: unknown) => unknown }) => {
+        order.push('import')
+        return {
+          accepted: 1,
+          rejected: [],
+          importedAt: 'now',
+          profiles: await deps.seedProfiles(cookies)
+        }
+      }
+    )
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
+
+    expect(expectOk(await invoke(IPC_CHANNELS.PERSONAS_IMPORT, 'p-1'))).toMatchObject({ profiles })
+    expect(order).toEqual(['hold p-1', 'import', 'release p-1'])
+    const [[personaId, browsers, seeded]] = vi.mocked(service.seedPersonaProfiles).mock.calls
+    expect(personaId).toBe('p-1')
+    expect(seeded).toBe(cookies)
+    const families = browsers.map(({ family }) => family)
+    expect(new Set(families).size).toBe(families.length)
+    expect(browsers.find(({ family }) => family === 'chromium')?.executablePath).toBe(chosenPath)
+  })
+
+  it("refuses an import while the Persona's launched browser is open, and changes nothing", async () => {
+    const service = fakeService({
+      launchedPersona: vi.fn(() => ({ id: 'p-1', label: 'Harbor Desk' }))
+    })
+    register(service)
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
+    expect(await invoke(IPC_CHANNELS.PERSONAS_IMPORT, 'p-1')).toEqual({
+      ok: false,
+      error:
+        "Not imported. Harbor Desk's launched browser is open. Close it and import again. " +
+        'Nothing changed.',
+      code: 'PERSONA_BROWSER_OPEN'
+    })
+    expect(importCookies).not.toHaveBeenCalled()
+    expect(service.holdForImport).not.toHaveBeenCalled()
   })
 })
 
@@ -4471,6 +4531,31 @@ describe('ipcHandlers — database admin', () => {
     await expect(invoke(IPC_CHANNELS.DB_STATS)).rejects.toThrow('Database not initialized')
   })
 
+  // #2403. A zero-length file is refused before the check opens anything. One cut to its first
+  // page reaches the replica the check opens, and is refused there.
+  it('does not migrate a database cut to its first page forward when the restore failed', async () => {
+    const conn = new Database(dbPath)
+    try {
+      await createPreMigrationSnapshot(conn, dbPath, LATEST_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
+    } finally {
+      conn.close()
+    }
+    const listed = expectOk<Array<{ fileName: string }>>(await invoke(IPC_CHANNELS.DB_SNAPSHOTS))
+    truncateSync(join(userDataPath, 'db-snapshots', listed[0].fileName), 24576)
+    closeDatabase()
+    truncateSync(dbPath, 4096)
+
+    const res = await invoke<{ ok: boolean; error?: string; code?: string }>(
+      IPC_CHANNELS.DB_RESTORE_SNAPSHOT,
+      { fileName: listed[0].fileName }
+    )
+
+    expect(res.ok).toBe(false)
+    expect(res.code).toBe('DB_RESTORE_UNREADABLE')
+    expect(statSync(dbPath).size).toBe(4096)
+    await expect(invoke(IPC_CHANNELS.DB_STATS)).rejects.toThrow('Database not initialized')
+  })
+
   it('reports a re-open failure as such when the restored snapshot cannot be migrated', async () => {
     // A snapshot that restores cleanly and then cannot be brought forward: it
     // reports schema v26, so the v27 block runs against it, and it has no
@@ -5695,12 +5780,15 @@ describe('ipcHandlers — personas (#1497)', () => {
     const result: PersonaImportResult = {
       accepted: 2,
       rejected: [{ line: 3, reason: 'expired' }],
-      importedAt: '2026-09-23T12:00:00.000Z'
+      importedAt: '2026-09-23T12:00:00.000Z',
+      profiles: { state: 'not-seeded', reason: 'no-browser' }
     }
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
     importCookies.mockResolvedValueOnce(result)
     expect(expectOk(await invoke(IPC_CHANNELS.PERSONAS_IMPORT, 'p-1'))).toEqual(result)
-    expect(importCookies).toHaveBeenCalledWith('p-1', '/tmp/cookies.txt')
+    expect(importCookies).toHaveBeenCalledWith('p-1', '/tmp/cookies.txt', {
+      seedProfiles: expect.any(Function)
+    })
   })
 
   it('import maps an unsupported file and a missing persona to coded failures', async () => {
@@ -5921,6 +6009,44 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
       "A browser still holds the Persona's browser profile (chrome)"
     )
     await nothingChanged(job)
+  })
+
+  it("refuses an import while a browser left from an earlier run holds the Persona's profile", async () => {
+    register()
+    const profileDir = personaProfileDir(userDataPath, personaId, 'chrome')
+    symlinkSync(`${hostname()}-${process.pid}`, join(profileDir, 'SingletonLock'))
+    partition.settle()
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
+
+    await expect(invoke(IPC_CHANNELS.PERSONAS_IMPORT, personaId)).rejects.toThrow(
+      "A browser still holds the Persona's browser profile (chrome)"
+    )
+    expect(importCookies).not.toHaveBeenCalled()
+  })
+
+  it('refuses a launch under the Persona while its import runs, and allows one after', async () => {
+    const launchedBrowser = register()
+    partition.settle()
+    let refusal: unknown
+    importCookies.mockImplementationOnce(async () => {
+      refusal = await launchedBrowser
+        .launch(CHROME, { connection: 'pipe', personaId: personaId })
+        .catch((err: unknown) => err)
+      return null
+    })
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
+
+    expectOk(await invoke(IPC_CHANNELS.PERSONAS_IMPORT, personaId))
+    expect(refusal).toMatchObject({
+      code: 'PERSONA_IMPORTING',
+      message: 'Birdbrain is importing cookies for that Persona. Launch again once the import ends.'
+    })
+    await expect(
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
+    ).resolves.toMatchObject({
+      state: 'open'
+    })
+    await launchedBrowser.endCaptureSession()
   })
 
   it.each([

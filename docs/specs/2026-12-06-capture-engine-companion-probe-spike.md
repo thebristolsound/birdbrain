@@ -234,7 +234,8 @@ the ratio read in the isolated world; an over-wide page, where a second factor m
 not run.
 
 The script under [The probe](#the-probe) does not hold this run. It added these lines to the
-`scale` configuration in `sw.js`, after `noClip`, and ran the `scale` commands of `batch.sh`:
+`scale` configuration in `sw.js`, after the `const out = { ... }` object closes, and ran the
+`scale` commands of `batch.sh`:
 
 ```js
 const dpr = out.devicePixelRatio

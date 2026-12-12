@@ -48,8 +48,13 @@ export function LegacyHtmlViewer({ captureId, emptyLabel = 'No HTML available' }
   if (error) {
     return <div className="p-4 text-sm text-danger-fg">{String(error)}</div>
   }
-  if (!fileUrl) {
+  // captures:getHtmlUrl answers null once it has looked and found no file, so only
+  // null is a missing artefact; undefined is the lookup still in flight (#951).
+  if (fileUrl === null) {
     return <div className="p-4 text-text-muted">{emptyLabel}</div>
+  }
+  if (!fileUrl) {
+    return <div className="p-4 text-text-muted">Loading HTML...</div>
   }
 
   return (

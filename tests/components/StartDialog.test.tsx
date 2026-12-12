@@ -440,6 +440,7 @@ describe('StartDialog: the Persona picker', () => {
     ).toEqual(['None', 'Pier Clerk', 'Dock Watch'])
     expect(select.value).toBe('')
     expect(body.textContent).toContain('ProfileNew profile, deleted on close')
+    expect(within(body).queryByTestId('launch-persona-limits')).toBeNull()
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'pipe' })
@@ -453,6 +454,12 @@ describe('StartDialog: the Persona picker', () => {
     fireEvent.change(await personaSelect(body), { target: { value: DOCK.id } })
     expect(body.textContent).toContain("ProfileDock Watch's profile, kept on close")
     expect(body.textContent).not.toContain('deleted on close')
+    // #1833, accepted answer 3: the Personas screen's two limits, as one line, where signing in by
+    // hand begins.
+    expect(within(body).getByTestId('launch-persona-limits').textContent).toBe(
+      'A cookie with no expiry date may be gone once the launched browser closes. ' +
+        'Signing in by hand in a launched browser does not carry over to background Captures.'
+    )
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(CHROME.executablePath, {

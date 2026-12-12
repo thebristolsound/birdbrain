@@ -230,6 +230,7 @@ const CODE_LABELS: Record<LogCode, string> = {
   'db.startup_readable': 'The database could be read again at startup, and nothing was replaced',
   'db.startup_restore_ended_earlier': 'A database restore failed on an earlier start',
   'db.startup_started_as_is': 'Started on the database as it is after a failed restore',
+  'db.intact_check_in_place': "Checked the database in place: it couldn't be copied for the check",
   'signingKey.unprotected_key_acknowledged':
     "This installation's signing key is not protected at rest — see Settings → Diagnostics",
   'signingKey.generation_declined': 'Birdbrain quit — the signing key warning was not acknowledged',

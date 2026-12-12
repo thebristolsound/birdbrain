@@ -284,11 +284,41 @@ describe('summary and footer lines', () => {
   it('counts the total, the filtered subset and the lookup age', () => {
     const now = Date.parse('2026-06-16T12:00:00.000Z')
     expect(
-      footerLine({ totalCount: 14, inRangeCount: 4, checkedAt: '2026-06-16T11:58:00.000Z', now })
+      footerLine({
+        totalCount: 14,
+        inRangeCount: 4,
+        checkedAt: '2026-06-16T11:58:00.000Z',
+        now,
+        hasResult: true
+      })
     ).toBe('14 snapshots total · 4 in range · checked 2 min ago')
-    expect(footerLine({ totalCount: 1, inRangeCount: 1, checkedAt: null, now })).toBe(
-      '1 snapshot total · 1 in range'
-    )
+    expect(
+      footerLine({ totalCount: 1, inRangeCount: 1, checkedAt: null, now, hasResult: true })
+    ).toBe('1 snapshot total · 1 in range')
+  })
+
+  it('claims no snapshot count before a lookup (#889)', () => {
+    const line = footerLine({
+      totalCount: 0,
+      inRangeCount: 0,
+      checkedAt: null,
+      now: Date.now(),
+      hasResult: false
+    })
+    expect(line).toBe('Not looked up yet')
+    expect(line).not.toMatch(/\d/)
+  })
+
+  it('reports zero snapshots with the lookup age once a lookup found none', () => {
+    expect(
+      footerLine({
+        totalCount: 0,
+        inRangeCount: 0,
+        checkedAt: '2026-06-16T11:58:00.000Z',
+        now: Date.parse('2026-06-16T12:00:00.000Z'),
+        hasResult: true
+      })
+    ).toBe('0 snapshots total · 0 in range · checked 2 min ago')
   })
 
   it.each([

@@ -6,9 +6,12 @@ import type { KnownEgress } from '@shared/types'
 // with no `direct://` fallback and the WebRTC policy. No excluded switch and no proxy bypass
 // list; launchArgs.test.ts pins the lists. Port mode (ADR-0034, amended 2026-12-01) passes a
 // fixed `--remote-debugging-port` in place of the pipe and changes no other switch. Port 0 is
-// refused: Chrome turns on the automation flag for it, as it does for the pipe.
+// refused: Chrome turns on the automation flag for it, as it does for the pipe. A seeding launch
+// (#1833) takes the same list with `--no-startup-window` in place of the start page.
 
 export const START_URL = 'about:blank'
+
+export const NO_STARTUP_WINDOW = '--no-startup-window'
 
 // How Birdbrain will connect to the browser: the pipe, or a fixed loopback port it chose.
 export type LaunchConnection = { kind: 'pipe' } | { kind: 'port'; port: number }
@@ -20,6 +23,8 @@ export interface LaunchArgsInput {
   egress: KnownEgress
   // The pipe when absent.
   connection?: LaunchConnection
+  // A seeding launch: no window and no page.
+  windowless?: boolean
 }
 
 function codedError(message: string, code: string): Error {
@@ -38,7 +43,8 @@ function connectionSwitch(connection: LaunchConnection): string {
 export function buildLaunchArgs({
   profileDir,
   egress,
-  connection = PIPE_CONNECTION
+  connection = PIPE_CONNECTION,
+  windowless
 }: LaunchArgsInput): string[] {
   const args = [
     `--user-data-dir=${profileDir}`,
@@ -59,6 +65,6 @@ export function buildLaunchArgs({
     }
     args.push(`--proxy-server=${proxy.url}`, '--webrtc-ip-handling-policy=disable_non_proxied_udp')
   }
-  args.push(START_URL)
+  args.push(windowless ? NO_STARTUP_WINDOW : START_URL)
   return args
 }

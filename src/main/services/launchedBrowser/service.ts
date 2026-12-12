@@ -357,9 +357,9 @@ export function createLaunchedBrowserService(
     )
   }
 
-  // Passive capture stops at once. A passive Capture already being taken finishes before the
-  // browser closes, since its moment of Capture fell inside the Capture Session (#600), unless
-  // `finishPassive` is false.
+  // Passive capture stops at once. A passive Capture past its cut finishes before the browser
+  // closes, since its moment of Capture fell inside the Capture Session (#600), unless
+  // `finishPassive` is false; one that has not reached its cut is dropped there.
   function closeBrowser(attempt: Attempt, finishPassive = true): Promise<void> {
     const { browser } = attempt
     if (attempt.closing || !browser) return attempt.closing ?? Promise.resolve()

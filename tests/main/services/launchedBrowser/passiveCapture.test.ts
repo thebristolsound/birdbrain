@@ -847,7 +847,7 @@ describe('a route change inside the page', () => {
 })
 
 describe('stopping passive capture', () => {
-  it('drops every waiting page at once, and settles once the page being taken is admitted', async () => {
+  it('drops every waiting page at once, and settles once the page taken past its cut is admitted', async () => {
     const h = harness({
       hold: true,
       read: (tabId) => (tabId === THIRD ? null : TEXT),
@@ -881,6 +881,44 @@ describe('stopping passive capture', () => {
     expect(h.capture).toHaveBeenCalledTimes(1)
     expect(h.skipped()).toHaveLength(2)
     await expect(h.captures.stopPassive()).resolves.toBeUndefined()
+  })
+
+  it('drops the page being taken at its cut when the session stopped before it, under the reason it stopped for', async () => {
+    const h = harness({ hold: true, cutOnFinish: true })
+    h.open(TAB)
+    h.open(OTHER)
+    h.commit(TAB, 'https://a.test/taking')
+    await vi.waitFor(() => expect(h.pending).toHaveLength(1))
+    h.commit(OTHER, 'https://a.test/waiting')
+    await flush()
+    let stopped = false
+    const stopping = h.captures.stopPassive().then(() => {
+      stopped = true
+    })
+    expect(h.skipped()).toEqual([['https://a.test/waiting', PASSIVE_SKIP_REASONS.sessionEnded]])
+    await flush()
+    expect(stopped).toBe(false)
+    h.pending[0].finish()
+    await stopping
+    expect(h.skipped()).toEqual([
+      ['https://a.test/waiting', PASSIVE_SKIP_REASONS.sessionEnded],
+      ['https://a.test/taking', PASSIVE_SKIP_REASONS.sessionEnded]
+    ])
+    expect(h.sink.admit).not.toHaveBeenCalled()
+    expect(h.sink.failedPassive).not.toHaveBeenCalled()
+
+    const closing = harness({ hold: true, cutOnFinish: true })
+    closing.open(TAB)
+    closing.commit(TAB, 'https://a.test/taking')
+    await vi.waitFor(() => expect(closing.pending).toHaveLength(1))
+    closing.captures.dispose()
+    closing.pending[0].finish()
+    await vi.waitFor(() =>
+      expect(closing.skipped()).toEqual([
+        ['https://a.test/taking', PASSIVE_SKIP_REASONS.browserClosed]
+      ])
+    )
+    expect(closing.sink.admit).not.toHaveBeenCalled()
   })
 
   it('ends the wait for a live check that has not answered', async () => {

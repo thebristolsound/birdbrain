@@ -25,7 +25,10 @@ import type {
 import { LAUNCHED_BROWSER_COMMANDS } from '@main/services/launchedBrowser/commands'
 import { prepareEgressChecks } from '@main/services/launchedBrowser/egressChecks'
 import { launchBrowser } from '@main/services/launchedBrowser/launcher'
-import type { PassiveCaptureSink } from '@main/services/launchedBrowser/passiveCapture'
+import {
+  PASSIVE_SKIP_REASONS,
+  type PassiveCaptureSink
+} from '@main/services/launchedBrowser/passiveCapture'
 import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import {
   CAPTURE_SHORTCUT,
@@ -1022,21 +1025,23 @@ describe('passive capture', () => {
     expect(passive.caseId()).toBeNull()
   })
 
-  it('takes a loaded page by the rule, and a stopped session closes the browser once it is admitted', async () => {
+  it('takes a loaded page by the rule, and a session stopped after its cut closes the browser once it is admitted', async () => {
     let finish: () => void = () => {}
     const sink = passiveSink()
     const h = harness({
       passive: 'every-page',
       passiveSink: sink,
       browser: { respond: loaded },
-      capture: (input) =>
-        new Promise((resolve) => {
+      capture: (input) => {
+        input.atCut?.(input.recording.pageUrl())
+        return new Promise((resolve) => {
           finish = () =>
             resolve({
               ...artifacts(`https://a.test/${input.tabId}`),
               transactionRecord: Buffer.from('warc.gz')
             })
         })
+      }
     })
     await h.open()
     await loadQuietly(h)
@@ -1070,6 +1075,45 @@ describe('passive capture', () => {
       })
     )
     expect(h.admitted).toEqual([])
+  })
+
+  it('admits nothing of a page whose cut came after the session stopped, and then closes the browser', async () => {
+    let cut: () => void = () => {}
+    const sink = passiveSink()
+    const h = harness({
+      passive: 'every-page',
+      passiveSink: sink,
+      browser: { respond: loaded },
+      capture: (input) =>
+        new Promise((resolve, reject) => {
+          cut = () => {
+            try {
+              input.atCut?.(input.recording.pageUrl())
+              resolve({
+                ...artifacts('https://a.test/'),
+                transactionRecord: Buffer.from('warc.gz')
+              })
+            } catch (error) {
+              reject(error)
+            }
+          }
+        })
+    })
+    await h.open()
+    await loadQuietly(h)
+    await vi.waitFor(() => expect(h.capture).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    h.session.stop()
+    await settle()
+    expect(h.service.status().state).toBe('closing')
+    expect(h.browser().methods()).not.toContain('Browser.close')
+    cut()
+    await vi.waitFor(() => expect(h.service.status().state).toBe('none'))
+    expect(h.browser().exited).toBe(true)
+    expect(sink.admit).not.toHaveBeenCalled()
+    expect(sink.skippedPassive).toHaveBeenCalledExactlyOnceWith(
+      'https://a.test/',
+      PASSIVE_SKIP_REASONS.sessionEnded
+    )
   })
 
   it('closes the browser without waiting for a passive Capture when the Egress fails', async () => {

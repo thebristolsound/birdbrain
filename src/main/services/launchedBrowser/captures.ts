@@ -119,8 +119,7 @@ export interface LaunchedCaptures {
   capture: (targetId: string, request: CaptureRequest) => Promise<LaunchedCaptureProgress>
   // Visibility and focus of each tab that could be captured, for the shortcut.
   focusStates: () => Promise<TabFocusState[]>
-  // Passive capture's `stop`: drops every page waiting and settles once the one being captured
-  // has been admitted or refused. Settles at once without passive capture.
+  // Passive capture's `stop` (`PassiveScheduler.stop`). Settles at once without passive capture.
   stopPassive: () => Promise<void>
   dispose: () => void
 }

@@ -32,9 +32,10 @@ import {
 // captured once the tab has left it. A same-document navigation to another address leaves it too,
 // so a Capture is only ever of the page at the address its document committed at. Pages take
 // their turn one at a time, in the order they are ready, through the engine's one Capture slot,
-// which clicked Captures share. Stopping drops every page still waiting, and the one being
-// captured is admitted or refused before `stop` settles. Nothing here brings a tab to the front:
-// the Capture sequence refuses a tab behind another.
+// which clicked Captures share. Stopping drops every page still waiting and the one being
+// captured if it has not reached its cut; one past its cut is admitted or refused before `stop`
+// settles. Nothing here brings a tab to the front: the Capture sequence refuses a tab behind
+// another.
 
 export const PASSIVE_TIMINGS = {
   networkIdleMs: NETWORK_IDLE_MS,
@@ -108,9 +109,10 @@ export interface PassiveScheduler {
   // The live Selector check of a navigation ended (`SelectorChecksOptions.onSettled`).
   settled: (tabId: string, navigationId: number, result: TabSelectorResult | undefined) => void
   closed: (tabId: string) => void
-  // Drops every page still waiting, under `reason` (the Capture Session ended, by default), then
-  // settles once the page being captured, if any, has been admitted or refused. Nothing more is
-  // taken afterwards, and a later stop drops nothing.
+  // Drops every page still waiting, and the page being captured if it has not reached its cut,
+  // under `reason` (the Capture Session ended, by default), then settles once the page being
+  // captured, if any, has been dropped at its cut, admitted or refused. Nothing more is taken
+  // afterwards, and a later stop drops nothing.
   stop: (reason?: string) => Promise<void>
 }
 
@@ -160,6 +162,7 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
   const turns: Job[] = []
   let pumping = false
   let stopped = false
+  let stopReason: string = PASSIVE_SKIP_REASONS.sessionEnded
   let capturing: Promise<void> = Promise.resolve()
 
   // Whether the job is still its tab's page to capture.
@@ -295,9 +298,10 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
     }
   }
 
-  // The scheduler's last word on the page, at the cut: one a same-document navigation has moved
-  // off its committed address is not taken.
+  // The scheduler's last word on the page, at the cut: one the session stopped for before then, or
+  // one a same-document navigation has moved off its committed address, is not taken.
   function atCut(job: Job, pageUrl: string | undefined): void {
+    if (stopped) throw new NotTaken(stopReason)
     if (pageUrl !== job.url) throw new NotTaken(PASSIVE_SKIP_REASONS.moved)
   }
 
@@ -362,6 +366,7 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
       if (!stopped) {
         const waiting = [...jobs.values()]
         stopped = true
+        stopReason = reason
         turns.length = 0
         for (const job of waiting) drop(job, reason)
         for (const job of waiting) job.checked?.(undefined)

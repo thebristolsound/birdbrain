@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { exportSnapshot } from './snapshot.mjs'
 import { DEFAULT_STATE } from './jobs.mjs'
+import { codexBinary } from './model.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SOURCE = resolve(HERE, '../..')
@@ -67,7 +68,7 @@ export async function install(repository) {
   mkdirSync(dirname(release), { recursive: true, mode: 0o700 })
   exportSnapshot(SOURCE, revision, release)
   const node = process.execPath
-  const codex = command('mise', ['which', 'codex'])
+  const codex = codexBinary()
   const mise = command('which', ['mise'])
   const codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex')
   const path = [

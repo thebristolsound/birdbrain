@@ -29,7 +29,7 @@ builds, or typechecking. Use the reported scope when interpreting a result.
 Matt approved the repository-owned Codex app-server controller on 2026-12-02. Run
 `node scripts/agent-pipeline/jobs.mjs probe` to test its boundary without forwarding a model
 request, then `node scripts/agent-pipeline/jobs.mjs replay` for the bounded configuration run.
-The controller pins Codex CLI 0.173.0 and uses the existing login outside candidate mounts.
+The controller pins Codex CLI 0.177.3 and uses the existing login outside candidate mounts.
 Its gateway offers only controller tools and buffers responses, rejecting unapproved calls
 before Codex receives them. Candidate reads and commands run inside bubblewrap. A protocol
 change, missing login, failed probe or unknown allocation stops the run without a fallback.

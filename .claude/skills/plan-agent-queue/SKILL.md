@@ -14,7 +14,7 @@ Run on Node 24 from the repository root:
   starts one isolated Codex session, rechecks selected issues, and saves a local report.
 
 Matt approved the repository-owned Codex app-server controller on 2026-12-02. It uses the
-existing Codex login outside candidate mounts and pins Codex CLI 0.173.0. A loopback gateway
+existing Codex login outside candidate mounts and pins Codex CLI 0.177.3. A loopback gateway
 replaces model-visible tools and buffers each backend response, rejecting unapproved calls
 before Codex receives them. Only snapshot read tools reach the planning worker. Bubblewrap
 provides its read-only filesystem, disposable home and network boundary. An unexpected protocol,

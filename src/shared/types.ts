@@ -187,10 +187,12 @@ export interface LaunchedBrowserSummary {
 
 // What the start dialog asks of a launch: the connection, chosen at the Capture Session's first
 // launch and held for the session, and the Persona whose browser profile the browser runs on
-// (absent for a throwaway one).
+// (absent for a throwaway one). `passive` is the rule the browser takes passive Captures by
+// (#600); absent, passive capture is off.
 export interface LaunchedBrowserLaunchOptions {
   connection: BrowserConnection
   personaId?: string
+  passive?: PassiveCaptureRule
 }
 
 // What the Operator is told about how the last launched browser closed, when Birdbrain ended its
@@ -1388,8 +1390,8 @@ export const LOG_CODES = [
   'launchedBrowser.profiles_swept',
   'launchedBrowser.profile_sweep_failed',
   'launchedBrowser.leftover_running',
-  // A clicked Capture (#1832) that failed, or one whose Transaction Record or PDF failed while the
-  // Capture stored.
+  // A clicked (#1832) or passive (#600) Capture that failed, or one whose Transaction Record or
+  // PDF failed while the Capture stored.
   'launchedBrowser.capture_failed',
   'launchedBrowser.capture_part_failed',
   'launchedBrowser.shortcut_failed',

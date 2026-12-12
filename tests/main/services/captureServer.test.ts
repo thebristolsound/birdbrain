@@ -548,6 +548,19 @@ describe('captureServer', () => {
     expect(data.error).toContain('Invalid source')
   })
 
+  // #600, criterion 2: the everyday browser takes no Capture without a click, so its upload cannot
+  // name either route of the browser Birdbrain launched.
+  it.each(['launched', 'launched-passive'])(
+    'refuses an upload whose source is %s, and stores nothing',
+    async (source) => {
+      const testCase = createCase({ name: `Upload as ${source}` })
+      const res = await postCapture({ source, caseId: testCase.id, url: 'https://example.com/' })
+      expect(res.status).toBe(400)
+      expect((await readJson(res)).error).toContain('Invalid source')
+      expect(listCaptures(testCase.id)).toEqual([])
+    }
+  )
+
   it('answers 500 when the lifecycle reports a failed ingest', async () => {
     const testCase = createCase({ name: 'Failed Ingest' })
     // Rebind the server to a lifecycle whose admission fails — the injection

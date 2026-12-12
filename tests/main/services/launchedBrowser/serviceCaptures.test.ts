@@ -6,6 +6,7 @@ import type {
   BrowserConnection,
   EgressSetting,
   LaunchedBrowserStatus,
+  PassiveCaptureRule,
   Selector
 } from '@shared/types'
 import { createCdpClient } from '@main/services/launchedBrowser/cdpClient'
@@ -24,6 +25,10 @@ import type {
 import { LAUNCHED_BROWSER_COMMANDS } from '@main/services/launchedBrowser/commands'
 import { prepareEgressChecks } from '@main/services/launchedBrowser/egressChecks'
 import { launchBrowser } from '@main/services/launchedBrowser/launcher'
+import {
+  PASSIVE_SKIP_REASONS,
+  type PassiveCaptureSink
+} from '@main/services/launchedBrowser/passiveCapture'
 import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import {
   CAPTURE_SHORTCUT,
@@ -42,13 +47,14 @@ import {
 // the shortcut and the macOS gate, on the fake browser with the Capture sequence stood in for.
 
 // The real engine, counting its releases: once the browser's pipe closes, a held recording has
-// no other trace a test can read.
-const released = vi.hoisted(() => ({ count: 0 }))
+// no other trace a test can read. It keeps the passive capture each engine was built with too.
+const released = vi.hoisted(() => ({ count: 0, passive: [] as unknown[] }))
 vi.mock('@main/services/launchedBrowser/captures', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@main/services/launchedBrowser/captures')>()
   return {
     ...actual,
     createLaunchedCaptures: (...args: Parameters<typeof actual.createLaunchedCaptures>) => {
+      released.passive.push(args[0].passive)
       const captures = actual.createLaunchedCaptures(...args)
       return {
         ...captures,
@@ -118,6 +124,9 @@ interface Options {
   connection?: BrowserConnection
   selectorCheck?: Omit<SelectorCheckDeps, 'caseId'>
   readPersona?: LaunchedBrowserServiceDeps['readPersona']
+  passiveSink?: PassiveCaptureSink
+  // The passive rule every launch names, or none.
+  passive?: PassiveCaptureRule
 }
 
 function harness(options: Options = {}) {
@@ -184,7 +193,8 @@ function harness(options: Options = {}) {
       birdbrainVersion: 'test',
       citationOf: (_id, exhibitNumber) => `NK-${exhibitNumber}`,
       capture,
-      ...(options.selectorCheck ? { selectorCheck: options.selectorCheck } : {})
+      ...(options.selectorCheck ? { selectorCheck: options.selectorCheck } : {}),
+      ...(options.passiveSink ? { passiveSink: options.passiveSink } : {})
     }
   })
   ref.stop = () => service.sessionEnded()
@@ -219,7 +229,8 @@ function harness(options: Options = {}) {
     session.activateCase('case-1')
     await service.launch(CHROME, {
       connection: options.connection ?? 'pipe',
-      ...(personaId === undefined ? {} : { personaId })
+      ...(personaId === undefined ? {} : { personaId }),
+      ...(options.passive ? { passive: options.passive } : {})
     })
   }
   const tabs = () => {
@@ -938,6 +949,205 @@ describe('on macOS', () => {
     await h.service.shortcutPressed()
     expect(h.capture).not.toHaveBeenCalled()
     expect(h.admitted).toEqual([])
+  })
+})
+
+// Passive capture (#600) as the service wires it. No caller names a passive rule yet.
+describe('passive capture', () => {
+  const STORED: AdmissionOutcome = {
+    ok: true,
+    capture: { id: 'capture-1', exhibitNumber: 12 } as never,
+    contentHash: 'h',
+    screenshotStatus: 'saved'
+  }
+  // A page that has loaded, its document's body, and no peer connection for the Egress check at
+  // launch.
+  const loaded: NonNullable<FakeBrowserOptions['respond']> = ({ method, params }) => {
+    if (method === 'Page.createIsolatedWorld') return { result: { executionContextId: 5 } }
+    if (method === 'Network.getResponseBody') {
+      return { result: { body: '<p>page</p>', base64Encoded: false } }
+    }
+    if (method === 'Runtime.evaluate') {
+      return params.expression === 'document.readyState'
+        ? { result: { result: { type: 'string', value: 'complete' } } }
+        : { result: { result: { type: 'number', value: 0 } } }
+    }
+    return undefined
+  }
+  const passiveSink = () => ({
+    screenPassive: vi.fn(() => null),
+    admit: vi.fn<PassiveCaptureSink['admit']>(async () => STORED),
+    skippedPassive: vi.fn(),
+    failedPassive: vi.fn()
+  })
+  // The first tab's page loads, and its network goes quiet.
+  const loadQuietly = async (h: ReturnType<typeof harness>): Promise<void> => {
+    await h.loadFirstTab()
+    h.browser().event('Network.loadingFinished', { requestId: 'D1' }, 'session-1')
+  }
+
+  it('refuses a launch that names a rule this build cannot take, before anything starts', async () => {
+    const unwired = harness({ passive: 'every-page' })
+    await expect(unwired.open()).rejects.toMatchObject({
+      code: 'PASSIVE_CAPTURE_UNAVAILABLE',
+      message: 'Passive capture is not available in this build.'
+    })
+    // `selector-match` waits on the live Selector check, which this one does not run.
+    const unchecked = harness({ passive: 'selector-match', passiveSink: passiveSink() })
+    await expect(unchecked.open()).rejects.toMatchObject({ code: 'PASSIVE_CAPTURE_UNAVAILABLE' })
+    for (const h of [unwired, unchecked]) {
+      expect(() => h.browser()).toThrow('no browser was spawned')
+      expect(h.service.status()).toEqual({ state: 'none' })
+    }
+  })
+
+  it("is off for a launch that names no rule, and takes the running session's Case under one", async () => {
+    const sink = passiveSink()
+    const off = harness({ passiveSink: sink })
+    await off.open()
+    expect(released.passive.at(-1)).toBeUndefined()
+    await off.service.endCaptureSession()
+
+    const on = harness({
+      passive: 'selector-match',
+      passiveSink: sink,
+      selectorCheck: { client: { matchSelectors: vi.fn() } }
+    })
+    await on.open()
+    const passive = released.passive.at(-1) as {
+      rule: string
+      sink: unknown
+      caseId: () => unknown
+    }
+    expect(passive).toMatchObject({ rule: 'selector-match', sink })
+    expect(passive.caseId()).toBe('case-1')
+    on.session.stop()
+    expect(passive.caseId()).toBeNull()
+  })
+
+  it('takes a loaded page by the rule, and a session stopped after its cut closes the browser once it is admitted', async () => {
+    let finish: () => void = () => {}
+    const sink = passiveSink()
+    const h = harness({
+      passive: 'every-page',
+      passiveSink: sink,
+      browser: { respond: loaded },
+      capture: (input) => {
+        input.atCut?.(input.recording.pageUrl())
+        return new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              ...artifacts(`https://a.test/${input.tabId}`),
+              transactionRecord: Buffer.from('warc.gz')
+            })
+        })
+      }
+    })
+    await h.open()
+    await loadQuietly(h)
+    // The network has to stay quiet for the passive wait before the page is taken.
+    await vi.waitFor(() => expect(h.capture).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    expect(h.capture.mock.calls[0][0]).toMatchObject({
+      tabId: 'first-tab',
+      scrollToLoad: false,
+      passive: true
+    })
+    let closedBeforeAdmission: boolean | undefined
+    sink.admit.mockImplementationOnce(async () => {
+      closedBeforeAdmission = h.browser().methods().includes('Browser.close')
+      return STORED
+    })
+    h.session.stop()
+    await settle()
+    expect(h.service.status().state).toBe('closing')
+    expect(h.browser().methods()).not.toContain('Browser.close')
+    finish()
+    await vi.waitFor(() => expect(h.service.status().state).toBe('none'))
+    expect(closedBeforeAdmission).toBe(false)
+    expect(h.browser().exited).toBe(true)
+    expect(sink.admit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        route: 'launched-passive',
+        passiveRule: 'every-page',
+        caseId: 'case-1',
+        url: 'https://a.test/first-tab',
+        browser: expect.objectContaining({ connection: 'pipe' })
+      })
+    )
+    expect(h.admitted).toEqual([])
+  })
+
+  it('admits nothing of a page whose cut came after the session stopped, and then closes the browser', async () => {
+    let cut: () => void = () => {}
+    const sink = passiveSink()
+    const h = harness({
+      passive: 'every-page',
+      passiveSink: sink,
+      browser: { respond: loaded },
+      capture: (input) =>
+        new Promise((resolve, reject) => {
+          cut = () => {
+            try {
+              input.atCut?.(input.recording.pageUrl())
+              resolve({
+                ...artifacts('https://a.test/'),
+                transactionRecord: Buffer.from('warc.gz')
+              })
+            } catch (error) {
+              reject(error)
+            }
+          }
+        })
+    })
+    await h.open()
+    await loadQuietly(h)
+    await vi.waitFor(() => expect(h.capture).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    h.session.stop()
+    await settle()
+    expect(h.service.status().state).toBe('closing')
+    expect(h.browser().methods()).not.toContain('Browser.close')
+    cut()
+    await vi.waitFor(() => expect(h.service.status().state).toBe('none'))
+    expect(h.browser().exited).toBe(true)
+    expect(sink.admit).not.toHaveBeenCalled()
+    expect(sink.skippedPassive).toHaveBeenCalledExactlyOnceWith(
+      'https://a.test/',
+      PASSIVE_SKIP_REASONS.sessionEnded
+    )
+  })
+
+  it('closes the browser without waiting for a passive Capture when the Egress fails', async () => {
+    const sink = passiveSink()
+    const h = harness({
+      egress: { kind: 'proxy', proxyUrl: 'socks5://10.0.0.2:1080', label: 'Office' },
+      passive: 'every-page',
+      passiveSink: sink,
+      browser: { respond: loaded },
+      capture: () => new Promise(() => {})
+    })
+    await h.open()
+    await loadQuietly(h)
+    await vi.waitFor(() => expect(h.capture).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    h.browser().event(
+      'Network.responseReceived',
+      {
+        requestId: 'r1',
+        loaderId: 'l1',
+        timestamp: 1,
+        type: 'Document',
+        response: {
+          url: 'https://a.test/',
+          status: 200,
+          remoteIPAddress: '198.51.100.1',
+          remotePort: 443
+        }
+      },
+      'session-1'
+    )
+    await vi.waitFor(() => expect(h.service.status().state).toBe('none'))
+    expect(h.service.status()).toMatchObject({ notice: { code: 'EGRESS_BYPASS' } })
+    expect(h.browser().exited).toBe(true)
+    expect(sink.admit).not.toHaveBeenCalled()
   })
 })
 

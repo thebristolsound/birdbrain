@@ -9,9 +9,11 @@ import { sandbox } from './sandbox.mjs'
 import { modelGateway } from './model-gateway.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
+// The only Codex CLI the gateway and sandbox were checked against; install.mjs runs this exact one.
+export const CODEX_VERSION = '0.177.3'
 export function runtimeDigest() {
   const version = execFileSync('codex', ['--version'], { encoding: 'utf8', timeout: 30_000 }).trim()
-  if (version !== 'codex-cli 0.173.0')
+  if (version !== `codex-cli ${CODEX_VERSION}`)
     throw new Error('untested Codex protocol version; update and recheck the controller')
   const files = [
     'model.mjs',

@@ -156,6 +156,15 @@ describe('CaptureViewer provenance chrome (#827)', () => {
     expect(badge.className).not.toContain('@3xl/viewer')
   })
 
+  // #600: the viewer's badge reads the same label as Capture details.
+  it('badges a launched-passive capture as taken without a click', async () => {
+    const passive = { ...capture, method: 'launched-passive' as const }
+    fakeBridge({ captures: { list: vi.fn(async () => [passive]), getContent } })
+    renderViewer()
+
+    expect((await screen.findByTestId('method-badge')).textContent).toBe('Taken without a click')
+  })
+
   it('leaves an ordinary extension capture unbadged', async () => {
     renderViewer()
     await screen.findAllByRole('tab')

@@ -164,6 +164,9 @@ export interface LaunchedBrowserSummary {
   label: string
   // The Active Case the launch pinned.
   caseId: string
+  // How Birdbrain drives this browser, which is the Capture Session's connection: the pipe, or
+  // port mode (ADR-0034, amended 2026-12-01).
+  connection: BrowserConnection
   // The Persona the launch took (#1833), read once at launch; absent on a throwaway profile.
   persona?: Pick<Persona, 'id' | 'label'>
   // The version `Browser.getVersion` reported; null until the browser is open.
@@ -182,6 +185,14 @@ export interface LaunchedBrowserSummary {
   shortcut?: LaunchedCaptureShortcut
 }
 
+// What the start dialog asks of a launch: the connection, chosen at the Capture Session's first
+// launch and held for the session, and the Persona whose browser profile the browser runs on
+// (absent for a throwaway one).
+export interface LaunchedBrowserLaunchOptions {
+  connection: BrowserConnection
+  personaId?: string
+}
+
 // What the Operator is told about how the last launched browser closed, when Birdbrain ended its
 // Capture Session or the browser would not exit.
 export interface LaunchedBrowserNotice {
@@ -194,9 +205,16 @@ export interface LaunchedBrowserNotice {
 export type LaunchedBrowserStep = 'proxy' | 'browser' | 'first-tab'
 
 // `launchUnavailable` says why this platform offers no launch: macOS waits for a run there and
-// the known-answer validation (maintainer ruling, 2026-11-05).
+// the known-answer validation (maintainer ruling, 2026-11-05). `sessionConnection` is the running
+// Capture Session's connection once a launch in it has opened a browser, which a later launch
+// in that session must use.
 export type LaunchedBrowserStatus =
-  | { state: 'none'; notice?: LaunchedBrowserNotice; launchUnavailable?: string }
+  | {
+      state: 'none'
+      notice?: LaunchedBrowserNotice
+      launchUnavailable?: string
+      sessionConnection?: BrowserConnection
+    }
   | { state: 'starting'; browser: LaunchedBrowserSummary; step: LaunchedBrowserStep }
   | { state: 'open' | 'closing' | 'closed'; browser: LaunchedBrowserSummary }
 

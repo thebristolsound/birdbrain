@@ -17,6 +17,7 @@ import { createSessionService } from '@main/services/session'
 import * as settings from '@main/services/settings'
 import type { LaunchedBrowserLeftover, LaunchedBrowserStatus } from '@shared/types'
 
+const PIPE = { connection: 'pipe' as const }
 const caller: IpcCaller = { send: vi.fn() }
 const ELF = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01])
 const OPEN: LaunchedBrowserStatus = {
@@ -25,6 +26,7 @@ const OPEN: LaunchedBrowserStatus = {
     family: 'chromium',
     label: 'Chromium',
     caseId: 'case-1',
+    connection: 'pipe',
     version: '154.0.8037.97',
     extensionWarnings: [],
     sessionStartedAt: 1_000,
@@ -187,14 +189,16 @@ describe('launchedBrowserHandlers', () => {
     const service = fakeService()
     const { handlers } = setup(service)
 
-    await expect(handlers['launchedBrowser:launch'](caller, chosenPath)).resolves.toEqual(OPEN)
+    await expect(handlers['launchedBrowser:launch'](caller, chosenPath, PIPE)).resolves.toEqual(
+      OPEN
+    )
     expect(service.launch).toHaveBeenCalledWith(
       expect.objectContaining({
         family: 'chromium',
         label: 'Chromium',
         executablePath: chosenPath
       }),
-      undefined
+      { connection: 'pipe' }
     )
   })
 
@@ -203,11 +207,53 @@ describe('launchedBrowserHandlers', () => {
     const service = fakeService()
     const { handlers } = setup(service)
 
-    await handlers['launchedBrowser:launch'](caller, chosenPath, 'persona-a')
+    await handlers['launchedBrowser:launch'](caller, chosenPath, {
+      ...PIPE,
+      personaId: 'persona-a'
+    })
     expect(service.launch).toHaveBeenCalledWith(
       expect.objectContaining({ executablePath: chosenPath }),
-      'persona-a'
+      { connection: 'pipe', personaId: 'persona-a' }
     )
+  })
+
+  it.each([undefined, 'persona-a'])(
+    'passes port mode with Persona %s to the service',
+    async (personaId) => {
+      settings.setLaunchedBrowserExecutable(chosenPath)
+      const service = fakeService()
+      const { handlers } = setup(service)
+      const options = {
+        connection: 'port' as const,
+        ...(personaId === undefined ? {} : { personaId })
+      }
+
+      await handlers['launchedBrowser:launch'](caller, chosenPath, options)
+      expect(service.launch).toHaveBeenCalledWith(expect.anything(), options)
+    }
+  )
+
+  it('refuses a launch that names no known connection, starting nothing', async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const service = fakeService()
+    const { handlers } = setup(service)
+    for (const options of [
+      undefined,
+      null,
+      {},
+      { connection: 'Port' },
+      { connection: 0 },
+      'port'
+    ]) {
+      await expect(
+        handlers['launchedBrowser:launch'](
+          caller,
+          chosenPath,
+          options as Parameters<(typeof handlers)['launchedBrowser:launch']>[2]
+        )
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    }
+    expect(service.launch).not.toHaveBeenCalled()
   })
 
   it('starts nothing for a path that no listed browser has', async () => {
@@ -216,7 +262,7 @@ describe('launchedBrowserHandlers', () => {
 
     for (const path of [chosenPath, '/bin/sh', 7, null]) {
       const err = await Promise.resolve(
-        handlers['launchedBrowser:launch'](caller, path as string)
+        handlers['launchedBrowser:launch'](caller, path as string, PIPE)
       ).catch((e: unknown) => e)
       expect(err).toBeInstanceOf(IpcFailure)
       expect(err).toMatchObject({ code: 'BROWSER_NOT_FOUND' })
@@ -235,11 +281,15 @@ describe('launchedBrowserHandlers', () => {
       .mockRejectedValueOnce(new EgressUnavailableError())
     const { handlers } = setup(fakeService({ launch }))
 
-    await expect(handlers['launchedBrowser:launch'](caller, chosenPath)).rejects.toMatchObject({
+    await expect(
+      handlers['launchedBrowser:launch'](caller, chosenPath, PIPE)
+    ).rejects.toMatchObject({
       message: 'Chromium is still starting.',
       code: 'BROWSER_ALREADY_RUNNING'
     })
-    await expect(handlers['launchedBrowser:launch'](caller, chosenPath)).rejects.toMatchObject({
+    await expect(
+      handlers['launchedBrowser:launch'](caller, chosenPath, PIPE)
+    ).rejects.toMatchObject({
       message: new EgressUnavailableError().message,
       code: 'EGRESS_UNAVAILABLE'
     })
@@ -250,7 +300,7 @@ describe('launchedBrowserHandlers', () => {
     const defect = new TypeError('defect')
     const { handlers } = setup(fakeService({ launch: vi.fn(async () => Promise.reject(defect)) }))
 
-    await expect(handlers['launchedBrowser:launch'](caller, chosenPath)).rejects.toBe(defect)
+    await expect(handlers['launchedBrowser:launch'](caller, chosenPath, PIPE)).rejects.toBe(defect)
   })
 
   it('refuses a launch with no operator name before any browser starts', async () => {
@@ -268,9 +318,9 @@ describe('launchedBrowserHandlers', () => {
       })
     )
 
-    const err = await Promise.resolve(handlers['launchedBrowser:launch'](caller, chosenPath)).catch(
-      (e: unknown) => e
-    )
+    const err = await Promise.resolve(
+      handlers['launchedBrowser:launch'](caller, chosenPath, PIPE)
+    ).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(IpcFailure)
     expect(err).toMatchObject({ code: 'NO_OPERATOR_NAME' })
     expect((err as Error).message).toContain('Operator name required')
@@ -330,7 +380,12 @@ describe('launchedBrowserHandlers', () => {
   })
 
   it('cancels a launch that is starting and returns the status', () => {
-    const starting: LaunchedBrowserStatus = { ...OPEN, state: 'starting', step: 'browser' }
+    const starting: LaunchedBrowserStatus = {
+      state: 'starting',
+      browser: (OPEN as Extract<LaunchedBrowserStatus, { state: 'open' | 'closing' | 'closed' }>)
+        .browser,
+      step: 'browser'
+    }
     const service = fakeService({ status: vi.fn((): LaunchedBrowserStatus => starting) })
     const { handlers } = setup(service)
 

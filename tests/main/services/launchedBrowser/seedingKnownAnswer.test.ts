@@ -424,7 +424,7 @@ describe.skipIf(skipReason !== null)(
             { spawn: suiteSpawn, buildArgs: SUITE_ARGS }
           )
           launched.push(browser)
-          captures.attach(browser.client, browser.identity, browser.firstTab)
+          captures.attach(browser.client, browser.identity, browser.firstTab, browser.connection)
           try {
             const first = await open(browser, site('example.com'))
             expect(echo.requests[0]).toBe(first)

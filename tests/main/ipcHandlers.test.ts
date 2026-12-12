@@ -4664,7 +4664,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     )
     await vi.waitFor(() => expect(partition.clearing).toBe(true))
 
-    const refusal = await launchedBrowser.launch(CHROME, personaId).catch((err: unknown) => err)
+    const refusal = await launchedBrowser
+      .launch(CHROME, { connection: 'pipe', personaId: personaId })
+      .catch((err: unknown) => err)
     expect(refusal).toMatchObject({
       code: 'PERSONA_NOT_FOUND',
       message: 'That Persona is being deleted. Choose another Persona, or none.'
@@ -4681,7 +4683,7 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
   it("refuses the delete while the Persona's browser is open, before any store or job changes", async () => {
     const job = await renderingUnderPersona()
     const launchedBrowser = register(job.queue)
-    await launchedBrowser.launch(CHROME, personaId)
+    await launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
     partition.settle()
 
     expect(await invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).toEqual({
@@ -4724,7 +4726,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     partition.settle()
     let refusal: unknown
     importCookies.mockImplementationOnce(async () => {
-      refusal = await launchedBrowser.launch(CHROME, personaId).catch((err: unknown) => err)
+      refusal = await launchedBrowser
+        .launch(CHROME, { connection: 'pipe', personaId: personaId })
+        .catch((err: unknown) => err)
       return null
     })
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
@@ -4734,7 +4738,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
       code: 'PERSONA_IMPORTING',
       message: 'Birdbrain is importing cookies for that Persona. Launch again once the import ends.'
     })
-    await expect(launchedBrowser.launch(CHROME, personaId)).resolves.toMatchObject({
+    await expect(
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
+    ).resolves.toMatchObject({
       state: 'open'
     })
     await launchedBrowser.endCaptureSession()
@@ -4754,7 +4760,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     const launchedBrowser = register()
     const deleting = invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)
     await vi.waitFor(() => expect(partition.clearing).toBe(true))
-    await expect(launchedBrowser.launch(CHROME, personaId)).rejects.toMatchObject({
+    await expect(
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
+    ).rejects.toMatchObject({
       code: 'PERSONA_NOT_FOUND'
     })
 
@@ -4764,7 +4772,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     rmSync(join(personaProfileDir(userDataPath, personaId, 'chrome'), 'SingletonLock'), {
       force: true
     })
-    await expect(launchedBrowser.launch(CHROME, personaId)).resolves.toMatchObject({
+    await expect(
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
+    ).resolves.toMatchObject({
       state: 'open',
       browser: { persona: { id: personaId, label: 'Harbor Desk' } }
     })

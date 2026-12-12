@@ -8,6 +8,8 @@ import {
   rmSync,
   writeFileSync
 } from 'fs'
+import { createServer as createHttpServer } from 'http'
+import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -15,12 +17,16 @@ import {
   TRANSACTION_RECORD_TOTAL_BYTES
 } from '@shared/constants'
 import type { KnownEgress, LaunchedBrowserTab } from '@shared/types'
-import type { CdpSession } from '@main/services/launchedBrowser/cdpClient'
+import { createCdpClient, type CdpSession } from '@main/services/launchedBrowser/cdpClient'
 import type { TargetInfo } from '@main/services/launchedBrowser/commands'
 import { buildLaunchArgs } from '@main/services/launchedBrowser/launchArgs'
 import {
+  browserSocketUrl,
   COMPONENT_EXTENSION_IDS,
   LAUNCHER_TIMEOUTS,
+  JSON_VERSION_MAX_BYTES,
+  pickFreePort,
+  readJsonVersion,
   TAB_TEXT_LIMIT,
   launchBrowser,
   type LaunchHooks,
@@ -1017,6 +1023,266 @@ describe('launchBrowser: stopping', () => {
     handle.kill()
     expect(browser.signals).toEqual(['SIGKILL'])
     await handle.exited
+  })
+})
+
+describe('launchBrowser: port mode', () => {
+  const PORT = 9333
+  const SOCKET_URL = `ws://127.0.0.1:${PORT}/devtools/browser/0a1b2c`
+
+  interface PortSetup {
+    options?: FakeBrowserOptions
+    // What /json/version answers on each ask; a throw is a port nothing answers on.
+    endpoint?: (port: number) => unknown
+    timeouts?: LauncherDeps['timeouts']
+    personaId?: string
+  }
+
+  // The fake process plays the browser behind the port: the socket the launcher opens is its
+  // descriptors, so the commands it answers are the ones sent over the port.
+  function startPort({ options, endpoint, timeouts, personaId }: PortSetup = {}) {
+    const fake = fakeBrowser(options)
+    const asked: number[] = []
+    const sockets: string[] = []
+    const launching = launchBrowser(
+      {
+        browser: CHROME,
+        egress: DIRECT,
+        sessionDataPath: sessionData,
+        connection: 'port',
+        personaId
+      },
+      {
+        spawn: fake.spawn,
+        pickPort: async () => PORT,
+        readEndpoint: async (port) => {
+          asked.push(port)
+          return endpoint ? endpoint(port) : { webSocketDebuggerUrl: SOCKET_URL }
+        },
+        connectSocket: async (url) => {
+          sockets.push(url)
+          const { toBrowser, fromBrowser } = fake.browser
+          return createCdpClient({ toBrowser, fromBrowser })
+        },
+        timeouts: { tabRefreshMs: 3_600_000, portPollMs: 5, ...timeouts }
+      }
+    )
+    launching.catch(() => {})
+    return { ...fake, launching, asked, sockets }
+  }
+
+  it('spawns with the fixed port in place of the pipe, every other switch unchanged', async () => {
+    const { calls, launching } = startPort()
+    const handle = await launching
+    const [{ args, options }] = calls
+    const profileDir = profileDirOf(args)
+    expect(args).toEqual(
+      buildLaunchArgs({ profileDir, egress: DIRECT, connection: { kind: 'port', port: PORT } })
+    )
+    expect(args).toContain(`--remote-debugging-port=${PORT}`)
+    expect(args).not.toContain('--remote-debugging-pipe')
+    expect(options).toEqual({ stdio: ['ignore', 'ignore', 'pipe'], detached: false })
+    expect(handle.connection).toBe('port')
+  })
+
+  it('asks /json/version on the port, connects to the socket it names, and checks the process first', async () => {
+    const { browser, asked, sockets, launching } = startPort()
+    await launching
+    expect(asked[0]).toBe(PORT)
+    expect(sockets).toEqual([SOCKET_URL])
+    expect(browser.methods().slice(0, 3)).toEqual([
+      'SystemInfo.getProcessInfo',
+      'Browser.getVersion',
+      'Browser.setPermission'
+    ])
+  })
+
+  it('reports the pipe as the connection when none is asked for', async () => {
+    const { launched: handle } = await launched()
+    expect(handle.connection).toBe('pipe')
+  })
+
+  it('waits for the port to answer, asking again until it does', async () => {
+    let asks = 0
+    const { launching, asked } = startPort({
+      endpoint: () => {
+        asks += 1
+        if (asks < 3) throw new Error('ECONNREFUSED')
+        return { webSocketDebuggerUrl: SOCKET_URL }
+      }
+    })
+    await launching
+    expect(asked).toEqual([PORT, PORT, PORT])
+  })
+
+  it('closes the browser and fails when another program holds the port, so nothing answers', async () => {
+    const { browser, calls, sockets, launching } = startPort({
+      endpoint: () => {
+        throw new Error('ECONNREFUSED')
+      },
+      timeouts: { connectMs: 50 }
+    })
+    browser.writeStderr('bind() failed: Address already in use (98)')
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_NO_CONNECTION')
+    expect((error as Error).message).toBe(
+      `Google Chrome did not open its debugging port ${PORT} within 0 seconds, so Birdbrain ` +
+        'closed it. Another program on this computer may be using that port.'
+    )
+    expect((error as { diagnostic: string }).diagnostic).toContain('Address already in use')
+    expect(sockets).toEqual([])
+    expect(browser.signals).toEqual(['SIGKILL'])
+    expect(browser.commands).toEqual([])
+    expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+  })
+
+  it('says the browser exited when it goes before the port answers', async () => {
+    const { browser, calls, launching } = startPort({
+      endpoint: () => {
+        throw new Error('ECONNREFUSED')
+      }
+    })
+    await settle()
+    browser.exit(21)
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_NO_CONNECTION')
+    expect((error as Error).message).toBe(
+      `Google Chrome did not open its debugging port ${PORT}: it exited before answering.`
+    )
+    expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+  })
+
+  it.each([
+    ['another process', [{ type: 'browser', id: 777, cpuTime: 0 }], 'the listener is process 777'],
+    [
+      'no browser process',
+      [{ type: 'renderer', id: 4242, cpuTime: 0 }],
+      'named no browser process'
+    ],
+    ['a process list that is not a list', {}, 'named no browser process'],
+    ['an empty entry', [null], 'named no browser process']
+  ])(
+    'closes the browser when the listener names %s, sending nothing after the check',
+    async (_, processInfo, why) => {
+      const { browser, calls, launching } = startPort({
+        options: {
+          respond: ({ method }) =>
+            method === 'SystemInfo.getProcessInfo' ? { result: { processInfo } } : undefined
+        }
+      })
+      const error = await launching.catch((err: unknown) => err)
+      expect(codeOf(error)).toBe('BROWSER_PORT_NOT_OURS')
+      expect((error as Error).message).toContain(why)
+      expect(browser.methods()).toEqual(['SystemInfo.getProcessInfo'])
+      expect(browser.signals).toEqual(['SIGKILL'])
+      expect(existsSync(sessionDirOf(calls[0].args))).toBe(false)
+    }
+  )
+
+  it('closes the browser when the process check fails', async () => {
+    const { browser, launching } = startPort({
+      options: {
+        respond: ({ method }) =>
+          method === 'SystemInfo.getProcessInfo' ? { error: { message: 'not found' } } : undefined
+      }
+    })
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_PORT_NOT_OURS')
+    expect((error as Error).message).toContain('the process check failed')
+    expect(browser.methods()).toEqual(['SystemInfo.getProcessInfo'])
+  })
+
+  it("runs on a Persona's profile, and keeps it when the port never answers", async () => {
+    const personaDir = join(sessionData, 'launched-browsers', 'persona-p-a', 'chrome')
+    const failed = startPort({
+      personaId: 'p-a',
+      endpoint: () => {
+        throw new Error('ECONNREFUSED')
+      },
+      timeouts: { connectMs: 50 }
+    })
+    const error = await failed.launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_NO_CONNECTION')
+    expect(profileDirOf(failed.calls[0].args)).toBe(personaDir)
+    expect(existsSync(personaDir)).toBe(true)
+
+    const { calls, launching } = startPort({ personaId: 'p-a' })
+    const handle = await launching
+    expect(profileDirOf(calls[0].args)).toBe(personaDir)
+    expect(calls[0].args).toContain(`--remote-debugging-port=${PORT}`)
+    expect(handle.connection).toBe('port')
+    expect(handle.profile).toEqual({ personaId: 'p-a', profileDir: personaDir })
+  })
+
+  it('refuses a /json/version that names a socket off this port, without connecting', async () => {
+    const { browser, sockets, launching } = startPort({
+      endpoint: () => ({ webSocketDebuggerUrl: 'ws://127.0.0.1:9444/devtools/browser/0a1b2c' })
+    })
+    const error = await launching.catch((err: unknown) => err)
+    expect(codeOf(error)).toBe('BROWSER_PORT_NOT_OURS')
+    expect(sockets).toEqual([])
+    expect(browser.signals).toEqual(['SIGKILL'])
+  })
+})
+
+describe('browserSocketUrl', () => {
+  it.each([
+    [{ webSocketDebuggerUrl: 'ws://127.0.0.1:9333/devtools/browser/x' }, true],
+    [{ webSocketDebuggerUrl: 'ws://localhost:9333/devtools/browser/x' }, false],
+    [{ webSocketDebuggerUrl: 'ws://127.0.0.1:9334/devtools/browser/x' }, false],
+    [{ webSocketDebuggerUrl: 'wss://127.0.0.1:9333/devtools/browser/x' }, false],
+    [{ webSocketDebuggerUrl: 'ws://127.0.0.1:9333/devtools/page/x' }, false],
+    [{ webSocketDebuggerUrl: 'not a url' }, false],
+    [{}, false],
+    [null, false]
+  ])('accepts only a browser socket on 127.0.0.1 at the port: %j', (endpoint, ok) => {
+    expect(browserSocketUrl(endpoint, 9333) !== null).toBe(ok)
+  })
+})
+
+describe('pickFreePort', () => {
+  it('returns a loopback port that is free again once it resolves', async () => {
+    const port = await pickFreePort()
+    expect(port).toBeGreaterThan(0)
+    expect(port).toBeLessThan(65_536)
+  })
+})
+
+describe('readJsonVersion', () => {
+  // A loopback HTTP server that answers every request with `body`.
+  async function serving(body: string): Promise<{ port: number; close: () => Promise<void> }> {
+    const server = createHttpServer((_, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(body)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    return {
+      port,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+
+  it('reads the answer on the port', async () => {
+    const answer = { webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/x' }
+    const { port, close } = await serving(JSON.stringify(answer))
+    try {
+      await expect(readJsonVersion(port, 2_000)).resolves.toEqual(answer)
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses an answer past the size cap', async () => {
+    const padding = 'x'.repeat(JSON_VERSION_MAX_BYTES)
+    const { port, close } = await serving(JSON.stringify({ padding }))
+    try {
+      await expect(readJsonVersion(port, 2_000)).rejects.toThrow(
+        `/json/version answered more than ${JSON_VERSION_MAX_BYTES} bytes`
+      )
+    } finally {
+      await close()
+    }
   })
 })
 

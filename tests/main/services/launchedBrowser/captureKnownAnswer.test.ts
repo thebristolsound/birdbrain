@@ -520,7 +520,7 @@ describe.skipIf(skipReason !== null)(
           ])
         }
       )
-      captures.attach(browser.client, browser.identity, browser.firstTab)
+      captures.attach(browser.client, browser.identity, browser.firstTab, browser.connection)
     }, 60_000)
 
     afterAll(async () => {
@@ -921,7 +921,7 @@ describe.skipIf(skipReason !== null)(
         { spawn: suiteSpawn, buildArgs: buildSuiteLaunchArgs }
       )
       try {
-        proxied.attach(second.client, second.identity, second.firstTab)
+        proxied.attach(second.client, second.identity, second.firstTab, second.connection)
         const tab = second.firstTab.targetId
         await second.firstTab.session.send('Runtime.evaluate', {
           expression: `location.href = ${JSON.stringify(`${fixture.origin}/page2`)}`

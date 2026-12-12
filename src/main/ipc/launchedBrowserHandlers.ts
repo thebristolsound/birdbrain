@@ -1,4 +1,9 @@
-import type { LaunchedBrowserLeftover, LaunchedBrowserOption } from '@shared/types'
+import {
+  BROWSER_CONNECTIONS,
+  type BrowserConnection,
+  type LaunchedBrowserLeftover,
+  type LaunchedBrowserOption
+} from '@shared/types'
 import { EgressUnavailableError } from '@main/services/egress'
 import * as settings from '@main/services/settings'
 import {
@@ -110,7 +115,12 @@ export function launchedBrowserHandlers({
 
     'launchedBrowser:status': () => launchedBrowser.status(),
 
-    'launchedBrowser:launch': async (_, executablePath, personaId) => {
+    'launchedBrowser:launch': async (_, executablePath, options) => {
+      const connection = (options as { connection?: unknown } | null | undefined)?.connection
+      if (!BROWSER_CONNECTIONS.some((known) => known === connection)) {
+        throw new IpcFailure('The launch named no known browser connection.', 'BAD_REQUEST')
+      }
+      const { personaId } = options
       const browser = launchableBrowsers().find((found) => found.executablePath === executablePath)
       if (!browser) {
         throw new IpcFailure(
@@ -119,7 +129,10 @@ export function launchedBrowserHandlers({
         )
       }
       try {
-        return await launchedBrowser.launch(browser, personaId)
+        return await launchedBrowser.launch(browser, {
+          connection: connection as BrowserConnection,
+          ...(personaId === undefined ? {} : { personaId })
+        })
       } catch (err) {
         throw launchRefusal(err)
       }

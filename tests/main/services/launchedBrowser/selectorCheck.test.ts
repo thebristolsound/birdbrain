@@ -191,7 +191,7 @@ function harness(options: Options = {}) {
       return () => handlers.delete(event)
     }
   }
-  captures.attach(client as unknown as CdpClient, {} as never, {} as never)
+  captures.attach(client as unknown as CdpClient, {} as never, {} as never, 'pipe')
   const sessions = new Map<string, Fake>()
   const open = (tabId: string, browserContextId = 'default'): Fake => {
     const session = fakeSession(tabId, hooks)

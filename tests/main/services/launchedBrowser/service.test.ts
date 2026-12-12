@@ -181,6 +181,7 @@ describe('launching a browser', () => {
         family: 'chrome',
         label: 'Google Chrome',
         caseId: 'case-1',
+        connection: 'pipe',
         version: '149.0.7827.55',
         extensionWarnings: [],
         sessionStartedAt: h.session.snapshot().startedAt,
@@ -254,7 +255,7 @@ describe('launching under a Persona', () => {
   it('runs on the Persona profile, shows the Persona, and keeps the profile once closed', async () => {
     const h = harness({ readPersona, profileHeld: () => false })
     h.session.activateCase('case-1')
-    const launching = h.service.launch(CHROME, HARBOR.id)
+    const launching = h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
     // The slot holds the Persona from the launch's start.
     expect(h.service.launchedPersona()).toEqual(HARBOR)
     expect(h.statuses[0]).toMatchObject({ state: 'starting', browser: { persona: HARBOR } })
@@ -272,7 +273,7 @@ describe('launching under a Persona', () => {
     let label = HARBOR.label
     const h = harness({ readPersona: (id) => ({ id, label }), profileHeld: () => false })
     h.session.activateCase('case-1')
-    await h.service.launch(CHROME, HARBOR.id)
+    await h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
     label = 'Renamed'
     expect(h.service.launchedPersona()).toEqual(HARBOR)
     const status = h.service.status()
@@ -283,7 +284,7 @@ describe('launching under a Persona', () => {
   it('releases the Persona when the browser closes and its Capture Session runs on', async () => {
     const h = harness({ readPersona, profileHeld: () => false })
     h.session.activateCase('case-1')
-    await h.service.launch(CHROME, HARBOR.id)
+    await h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
     h.browser().exit(0)
     await until(() => h.service.status().state === 'closed')
     expect(h.service.launchedPersona()).toBeUndefined()
@@ -302,7 +303,9 @@ describe('launching under a Persona', () => {
   it('refuses a Persona deleted before the launch, and starts nothing', async () => {
     const h = harness({ readPersona, profileHeld: () => false })
     h.session.activateCase('case-1')
-    const error = await h.service.launch(CHROME, 'p-deleted').catch((err: unknown) => err)
+    const error = await h.service
+      .launch(CHROME, { connection: 'pipe', personaId: 'p-deleted' })
+      .catch((err: unknown) => err)
     expect(codeOf(error)).toBe('PERSONA_NOT_FOUND')
     expect((error as Error).message).toBe(
       'That Persona was deleted. Choose another Persona, or none.'
@@ -319,7 +322,9 @@ describe('launching under a Persona', () => {
     const releaseFirst = h.service.holdForDeletion(HARBOR.id)
     const releaseSecond = h.service.holdForDeletion(HARBOR.id)
     const refused = async () => {
-      const error = await h.service.launch(CHROME, HARBOR.id).catch((err: unknown) => err)
+      const error = await h.service
+        .launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+        .catch((err: unknown) => err)
       expect(codeOf(error)).toBe('PERSONA_NOT_FOUND')
       expect((error as Error).message).toBe(
         'That Persona is being deleted. Choose another Persona, or none.'
@@ -332,7 +337,9 @@ describe('launching under a Persona', () => {
     releaseFirst()
     await refused()
     releaseSecond()
-    await expect(h.service.launch(CHROME, HARBOR.id)).resolves.toMatchObject({
+    await expect(
+      h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    ).resolves.toMatchObject({
       state: 'open',
       browser: { persona: HARBOR }
     })
@@ -343,7 +350,9 @@ describe('launching under a Persona', () => {
     const h = harness({ readPersona: (id) => ({ id, label: 'Other' }), profileHeld: () => false })
     h.session.activateCase('case-1')
     h.service.holdForDeletion('p-deleting')
-    await expect(h.service.launch(CHROME, 'p-other')).resolves.toMatchObject({
+    await expect(
+      h.service.launch(CHROME, { connection: 'pipe', personaId: 'p-other' })
+    ).resolves.toMatchObject({
       state: 'open',
       browser: { persona: { id: 'p-other', label: 'Other' } }
     })
@@ -360,7 +369,9 @@ describe('launching under a Persona', () => {
       }
     })
     h.session.activateCase('case-1')
-    const error = await h.service.launch(CHROME, HARBOR.id).catch((err: unknown) => err)
+    const error = await h.service
+      .launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+      .catch((err: unknown) => err)
     expect(codeOf(error)).toBe('PERSONA_PROFILE_IN_USE')
     expect((error as Error).message).toBe(
       "A Google Chrome left running from an earlier run holds Harbor Desk's browser profile. " +
@@ -385,7 +396,9 @@ describe('launching under a Persona', () => {
     const profileDir = lockedBy(exited)
     const h = harness({ readPersona })
     h.session.activateCase('case-1')
-    await expect(h.service.launch(CHROME, HARBOR.id)).resolves.toMatchObject({
+    await expect(
+      h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    ).resolves.toMatchObject({
       state: 'open',
       browser: { persona: HARBOR }
     })
@@ -397,7 +410,9 @@ describe('launching under a Persona', () => {
     lockedBy(process.pid)
     const h = harness({ readPersona })
     h.session.activateCase('case-1')
-    const error = await h.service.launch(CHROME, HARBOR.id).catch((err: unknown) => err)
+    const error = await h.service
+      .launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+      .catch((err: unknown) => err)
     expect(codeOf(error)).toBe('PERSONA_PROFILE_IN_USE')
     expect(h.fakes).toEqual([])
     expect(h.statuses).toEqual([])
@@ -1237,7 +1252,7 @@ describe('seeding Persona profiles from an import', () => {
     })
     h.session.activateCase('case-1')
     for (const personaId of [undefined, QUAY.id]) {
-      await h.service.launch(CHROME, personaId)
+      await h.service.launch(CHROME, { connection: 'pipe', personaId })
       expect(await h.service.seedPersonaProfiles(HARBOR.id, [CHROME], COOKIES)).toEqual({
         state: 'not-seeded',
         reason: 'browser-running'
@@ -1414,7 +1429,9 @@ describe('seeding Persona profiles from an import', () => {
     const releaseFirst = h.service.holdForImport(HARBOR.id)
     const releaseSecond = h.service.holdForImport(HARBOR.id)
     const refused = async () => {
-      const error = await h.service.launch(CHROME, HARBOR.id).catch((err: unknown) => err)
+      const error = await h.service
+        .launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+        .catch((err: unknown) => err)
       expect(codeOf(error)).toBe('PERSONA_IMPORTING')
       expect((error as Error).message).toBe(
         'Birdbrain is importing cookies for that Persona. Launch again once the import ends.'
@@ -1425,7 +1442,9 @@ describe('seeding Persona profiles from an import', () => {
     releaseFirst()
     await refused()
     releaseSecond()
-    await expect(h.service.launch(CHROME, HARBOR.id)).resolves.toMatchObject({
+    await expect(
+      h.service.launch(CHROME, { connection: 'pipe', personaId: HARBOR.id })
+    ).resolves.toMatchObject({
       state: 'open',
       browser: { persona: HARBOR }
     })

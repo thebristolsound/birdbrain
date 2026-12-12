@@ -497,6 +497,37 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
       await expect(lifecycle.verify(id)).resolves.toMatchObject({ status: 'verified' })
     })
 
+    // #600: the rule that took a passive source, as the schema admits on a `duplicate`.
+    it("signs the rule that took a passive source on the copy's entry, beside its browser", async () => {
+      const passive = await ingestSource({
+        method: 'launched-passive',
+        browserVersion: BROWSER.version,
+        launchedBrowser: BROWSER,
+        passiveRule: 'selector-match'
+      })
+      expect(manifestLines().at(-1)).toMatchObject({
+        captureId: passive.id,
+        method: 'launched-passive',
+        passiveRule: 'selector-match'
+      })
+
+      const { id } = await duplicateOf(passive.id)
+
+      const entry = manifestLines().at(-1)!
+      expect(entry).toMatchObject({
+        captureId: id,
+        method: 'duplicate',
+        duplicateOfCaptureId: passive.id,
+        passiveRule: 'selector-match',
+        browserProduct: BROWSER.product,
+        browserConnection: 'port',
+        schemaVersion: 8
+      })
+      expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
+      expect(verifyManifestChain(caseDir).valid).toBe(true)
+      await expect(lifecycle.verify(id)).resolves.toMatchObject({ status: 'verified' })
+    })
+
     it('signs no Persona or browser key for a source with neither, and leaves the columns NULL', async () => {
       const [sourceEntry] = manifestLines().filter((line) => line.type === 'capture')
 

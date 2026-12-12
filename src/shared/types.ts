@@ -1875,8 +1875,10 @@ export interface ExtractedDataSearchResult {
   sourceUrls: string[]
 }
 
-// 'launched' = a clicked Capture in the browser Birdbrain launched (#1832).
-export type CaptureSource = 'auto' | 'manual' | 'selector' | 'recapture' | 'launched'
+// 'launched' = a clicked Capture in the browser Birdbrain launched (#1832); 'launched-passive' = a
+// page that browser's passive rule took or skipped (#600), apart from a click on every event.
+export type CaptureSource =
+  'auto' | 'manual' | 'selector' | 'recapture' | 'launched' | 'launched-passive'
 
 export interface CaptureEvent {
   // `queued` is a background job accepted at enqueue, before its render starts. It is not a

@@ -1,0 +1,243 @@
+import type { ApplyTagToNoteParams, CreateTagParams, MergeTagsParams } from '@shared/ipc'
+import { seedingBrowsers } from '@shared/types'
+import * as settings from '@main/services/settings'
+import * as tagRepo from '@main/services/db/tagRepo'
+import * as personaRepo from '@main/services/db/personaRepo'
+import * as personaSessions from '@main/services/persona/personaSessions'
+import { UnsupportedCookieFileError } from '@main/services/persona/cookieFiles'
+import { applyTagToNote, NoteNotFoundError } from '@main/services/noteTags'
+import type { LaunchedBrowserService } from '@main/services/launchedBrowser/service'
+import { refuseHeldPersonaProfiles } from '@main/services/launchedBrowser/profiles'
+import { listLaunchableBrowsers } from '@main/services/launchedBrowser/discovery'
+import type { RecaptureService } from '@main/services/recapture'
+import { IpcFailure } from '@main/ipcWrap'
+import { snapshotSameCase, validateBatchPayload } from '@main/ipc/batchPayload'
+import type { IpcHandlers } from '@main/ipc/handlers'
+import type { OpenDialog } from '@main/ipc/ports'
+
+export interface TagPorts {
+  dialog: OpenDialog
+  launchedBrowser: Pick<
+    LaunchedBrowserService,
+    'launchedPersona' | 'holdForDeletion' | 'holdForImport' | 'seedPersonaProfiles'
+  >
+  recaptureService: Pick<RecaptureService, 'withPersonaStopped'>
+  sessionDataPath: string
+}
+
+type TagChannel =
+  | 'tags:list'
+  | 'tags:create'
+  | 'tags:update'
+  | 'tags:delete'
+  | 'tags:addToCapture'
+  | 'tags:removeFromCapture'
+  | 'tags:getForCapture'
+  | 'tags:countForCase'
+  | 'tags:usageCountsForCase'
+  | 'tags:captureMatrix'
+  | 'tags:capturesWithAnyTag'
+  | 'tags:applyToNote'
+  | 'tags:removeFromNote'
+  | 'tags:getForNote'
+  | 'tags:addToCaptures'
+  | 'tags:removeFromCaptures'
+  | 'tags:countsForCaptures'
+  | 'tags:findOrCreate'
+  | 'tags:merge'
+  | 'persona:list'
+  | 'persona:create'
+  | 'persona:update'
+  | 'persona:delete'
+  | 'persona:import'
+  | 'persona:storageState'
+  | 'persona:describe'
+
+export function tagHandlers({
+  dialog,
+  launchedBrowser,
+  recaptureService,
+  sessionDataPath
+}: TagPorts): IpcHandlers<TagChannel> {
+  // A Persona whose launched browser holds the slot keeps its browser profile.
+  const refuseWhileLaunched = (personaId: string): void => {
+    const persona = launchedBrowser.launchedPersona()
+    if (persona?.id !== personaId) return
+    throw new IpcFailure(
+      `${persona.label}'s browser is open. End the Capture Session before deleting this Persona.`,
+      'PERSONA_BROWSER_OPEN'
+    )
+  }
+
+  return {
+    'tags:list': () => tagRepo.listTags(),
+    'tags:create': (_, params) => {
+      try {
+        return tagRepo.createTag(params)
+      } catch (err) {
+        if (err instanceof tagRepo.TagNameTakenError) {
+          throw new IpcFailure(err.message, 'TAG_NAME_TAKEN')
+        }
+        throw err
+      }
+    },
+    'tags:update': (_, params) => tagRepo.updateTag(params),
+    'tags:delete': (_, id) => tagRepo.deleteTag(id),
+    'tags:addToCapture': (_, params) => {
+      tagRepo.addTagToCapture(params)
+    },
+    'tags:removeFromCapture': (_, params) => {
+      tagRepo.removeTagFromCapture(params)
+    },
+    'tags:getForCapture': (_, captureId) => tagRepo.getTagsForCapture(captureId),
+    'tags:countForCase': (_, caseId) => tagRepo.getTagCountForCase(caseId),
+    'tags:usageCountsForCase': (_, caseId) => tagRepo.getTagUsageCountsForCase(caseId),
+    'tags:captureMatrix': (_, caseId, limit) => tagRepo.getTagCaptureMatrix(caseId, limit),
+    'tags:capturesWithAnyTag': (_, caseId, tagIds) => tagRepo.getCapturesWithAnyTag(caseId, tagIds),
+
+    // Note-level tags (#391).
+    'tags:applyToNote': (_, params) => {
+      const p = params as Partial<ApplyTagToNoteParams> | null | undefined
+      if (!p || typeof p.noteId !== 'string' || typeof p.name !== 'string' || !p.name.trim()) {
+        throw new IpcFailure('Invalid note tag payload', 'INVALID_NOTE_TAG_PAYLOAD')
+      }
+      try {
+        return applyTagToNote({ noteId: p.noteId, name: p.name })
+      } catch (err) {
+        if (err instanceof NoteNotFoundError) {
+          throw new IpcFailure(err.message, 'NOTE_NOT_FOUND')
+        }
+        throw err
+      }
+    },
+    'tags:removeFromNote': (_, params) => {
+      tagRepo.removeTagFromNote(params)
+    },
+    'tags:getForNote': (_, noteId) => tagRepo.getTagsForNote(noteId),
+    'tags:addToCaptures': (_, payload) => {
+      const { caseId, captureIds } = validateBatchPayload(payload)
+      if (typeof payload.tagId !== 'string') {
+        throw new IpcFailure('Invalid batch payload', 'INVALID_BATCH_PAYLOAD')
+      }
+      const ids = snapshotSameCase(caseId, captureIds).map((c) => c.id)
+      return { affected: tagRepo.addTagToCaptures(ids, payload.tagId) }
+    },
+    // Batch untag (#665).
+    'tags:removeFromCaptures': (_, payload) => {
+      const { caseId, captureIds } = validateBatchPayload(payload)
+      if (typeof payload.tagId !== 'string') {
+        throw new IpcFailure('Invalid batch payload', 'INVALID_BATCH_PAYLOAD')
+      }
+      const ids = snapshotSameCase(caseId, captureIds).map((c) => c.id)
+      return { affected: tagRepo.removeTagFromCaptures(ids, payload.tagId) }
+    },
+    'tags:countsForCaptures': (_, payload) => {
+      const { caseId, captureIds } = validateBatchPayload(payload)
+      const ids = snapshotSameCase(caseId, captureIds).map((c) => c.id)
+      return tagRepo.getTagCountsForCaptures(ids)
+    },
+    // Create-or-reuse by name (#665).
+    'tags:findOrCreate': (_, params) => {
+      const p = params as Partial<CreateTagParams> | null | undefined
+      if (!p || typeof p.name !== 'string' || !p.name.trim()) {
+        throw new IpcFailure('Invalid tag payload', 'INVALID_TAG_PAYLOAD')
+      }
+      return tagRepo.findOrCreateTagByName(p.name.trim(), p.color)
+    },
+    // Merge tags (#828).
+    'tags:merge': (_, params) => {
+      const p = params as Partial<MergeTagsParams> | null | undefined
+      if (!p || typeof p.sourceId !== 'string' || typeof p.targetId !== 'string') {
+        throw new IpcFailure('Invalid merge payload', 'INVALID_MERGE_PAYLOAD')
+      }
+      if (p.sourceId === p.targetId) {
+        throw new IpcFailure('Cannot merge a tag into itself', 'TAG_MERGE_SELF')
+      }
+      const result = tagRepo.mergeTags({ sourceId: p.sourceId, targetId: p.targetId })
+      if (!result) {
+        throw new IpcFailure('Source or target tag not found', 'TAG_NOT_FOUND')
+      }
+      return result
+    },
+
+    // Personas (#1497). The file dialog opens here so the renderer never names
+    // a path and the file's bytes never cross IPC.
+    'persona:list': () => personaRepo.listPersonas(),
+    'persona:create': (_, params) => {
+      const label = params.label.trim()
+      if (!label) throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
+      return personaRepo.createPersona({ label, notes: params.notes })
+    },
+    'persona:update': (_, params) => {
+      const label = params.label?.trim()
+      if (label === '') throw new IpcFailure('A persona needs a label', 'PERSONA_LABEL_REQUIRED')
+      return personaRepo.updatePersona({ ...params, ...(label !== undefined ? { label } : {}) })
+    },
+    'persona:delete': async (_, id) => {
+      refuseWhileLaunched(id)
+      refuseHeldPersonaProfiles(sessionDataPath, id)
+      const release = launchedBrowser.holdForDeletion(id)
+      try {
+        return await recaptureService.withPersonaStopped(id, () => personaSessions.clearPersona(id))
+      } finally {
+        release()
+      }
+    },
+    'persona:import': async (_, personaId) => {
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: 'Import cookies',
+        filters: [
+          { name: 'Cookie exports', extensions: ['txt', 'json'] },
+          { name: 'All files', extensions: ['*'] }
+        ],
+        properties: ['openFile']
+      })
+      if (canceled || filePaths.length === 0) return null
+      const launched = launchedBrowser.launchedPersona()
+      if (launched?.id === personaId) {
+        throw new IpcFailure(
+          `Not imported. ${launched.label}'s launched browser is open. Close it and import again. ` +
+            'Nothing changed.',
+          'PERSONA_BROWSER_OPEN'
+        )
+      }
+      refuseHeldPersonaProfiles(sessionDataPath, personaId)
+      const release = launchedBrowser.holdForImport(personaId)
+      try {
+        return await personaSessions.importCookies(personaId, filePaths[0], {
+          seedProfiles: (cookies) => {
+            const { launchedBrowserExecutable, launchedBrowserVersions } = settings.getSettings()
+            return launchedBrowser.seedPersonaProfiles(
+              personaId,
+              seedingBrowsers(
+                listLaunchableBrowsers(launchedBrowserExecutable, launchedBrowserVersions)
+              ),
+              cookies
+            )
+          }
+        })
+      } catch (err) {
+        if (err instanceof UnsupportedCookieFileError) {
+          throw new IpcFailure(err.message, 'PERSONA_COOKIE_FILE_UNSUPPORTED')
+        }
+        if (err instanceof personaSessions.PersonaNotFoundError) {
+          throw new IpcFailure(err.message, 'PERSONA_NOT_FOUND')
+        }
+        throw err
+      } finally {
+        release()
+      }
+    },
+    'persona:storageState': () => personaSessions.getPersonaStorageState(),
+    'persona:describe': async (_, personaId) => {
+      try {
+        return await personaSessions.describePersona(personaId)
+      } catch (err) {
+        if (err instanceof personaSessions.PersonaNotFoundError) {
+          throw new IpcFailure(err.message, 'PERSONA_NOT_FOUND')
+        }
+        throw err
+      }
+    }
+  }
+}

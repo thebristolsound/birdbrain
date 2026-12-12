@@ -1,0 +1,189 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IpcFailure } from '@main/ipcWrap'
+import type { IpcCaller } from '@main/ipc/handlers'
+
+const InvalidSettingsError = vi.hoisted(
+  () =>
+    class extends Error {
+      constructor(msg: string) {
+        super(msg)
+      }
+    }
+)
+const captureRepo = vi.hoisted(() => ({ getCapture: vi.fn() }))
+const settings = vi.hoisted(() => ({
+  InvalidSettingsError,
+  getSettings: vi.fn(),
+  updateSettings: vi.fn(),
+  resetSettings: vi.fn()
+}))
+const extensionPath = vi.hoisted(() => ({
+  getExtensionPath: vi.fn(() => '/ext'),
+  extensionPathExists: vi.fn(() => true)
+}))
+const getInstallationId = vi.hoisted(() => vi.fn(() => 'inst-1'))
+const getStorageRoot = vi.hoisted(() => vi.fn(() => '/storage'))
+const trimmedOperatorName = vi.hoisted(() => vi.fn(() => ''))
+const diagnosticsService = vi.hoisted(() => ({ start: vi.fn(), snapshot: vi.fn(() => ({})) }))
+const scanUnreconciledDeletions = vi.hoisted(() => vi.fn(() => []))
+const loggerMod = vi.hoisted(() => ({
+  flushSync: vi.fn(),
+  getLogDir: vi.fn(() => '/logs'),
+  getLogPath: vi.fn(() => '/logs/birdbrain.log'),
+  logger: { info: vi.fn(() => 'id-1'), warn: vi.fn(() => 'id-2'), error: vi.fn(() => 'id-3') },
+  readRecentEntries: vi.fn(() => [])
+}))
+const buildLogExport = vi.hoisted(() => vi.fn(() => Buffer.from('zip-logs')))
+const takeUncleanSession = vi.hoisted(() => vi.fn(() => null))
+const buildBugReport = vi.hoisted(() => vi.fn(() => Buffer.from('zip-report')))
+
+vi.mock('@main/services/db/captureRepo', () => captureRepo)
+vi.mock('@main/services/settings', () => settings)
+vi.mock('@main/services/extensionPath', () => extensionPath)
+vi.mock('@main/services/installationId', () => ({ getInstallationId }))
+vi.mock('@main/services/storage', () => ({ getStorageRoot }))
+vi.mock('@main/services/operatorName', () => ({ trimmedOperatorName }))
+vi.mock('@main/services/diagnostics', () => ({ diagnosticsService }))
+vi.mock('@main/services/deletionReconciliation', () => ({ scanUnreconciledDeletions }))
+vi.mock('@main/services/logger', () => loggerMod)
+vi.mock('@main/services/logExport', () => ({ buildLogExport }))
+vi.mock('@main/services/sessionLog', () => ({ takeUncleanSession }))
+vi.mock('@main/services/bugReport', () => ({
+  buildBugReport,
+  bugReportFilename: () => 'birdbrain-report.zip'
+}))
+
+const { systemHandlers } = await import('@main/ipc/systemHandlers')
+
+const caller: IpcCaller = { send: vi.fn() }
+
+describe('systemHandlers', () => {
+  let outDir = ''
+
+  function setup(onOperatorNameSet?: () => Promise<void>) {
+    const showSaveDialog = vi.fn(async () => ({
+      canceled: false,
+      filePath: join(outDir, 'export.zip')
+    }))
+    const showOpenDialog = vi.fn(async () => ({ canceled: false, filePaths: ['/picked'] }))
+    const openPath = vi.fn(async () => '')
+    const showItemInFolder = vi.fn()
+    const updaterService = {
+      applySettingsChange: vi.fn(),
+      getStatus: vi.fn(() => ({ state: 'idle' as const })),
+      check: vi.fn(async () => ({ state: 'idle' as const })),
+      download: vi.fn(async () => ({ state: 'idle' as const })),
+      install: vi.fn()
+    }
+    const vpnWarning = {
+      status: vi.fn(() => ({ state: 'unknown' as const, network: null })),
+      check: vi.fn(() => ({ show: false as const })),
+      answer: vi.fn()
+    }
+    const handlers = systemHandlers({
+      dialog: { showSaveDialog, showOpenDialog },
+      shell: { openPath, showItemInFolder },
+      getVersion: () => '1.2.3',
+      updaterService: updaterService as never,
+      vpnWarning: vpnWarning as never,
+      onOperatorNameSet
+    })
+    return {
+      showSaveDialog,
+      showOpenDialog,
+      openPath,
+      showItemInFolder,
+      updaterService,
+      vpnWarning,
+      handlers
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    outDir = mkdtempSync(join(tmpdir(), 'birdbrain-system-ipc-'))
+    extensionPath.extensionPathExists.mockReturnValue(true)
+    extensionPath.getExtensionPath.mockReturnValue('/ext')
+    getStorageRoot.mockReturnValue(outDir)
+  })
+
+  afterEach(() => {
+    rmSync(outDir, { recursive: true, force: true })
+  })
+
+  it('starts diagnosticsService on registration and serves app:getVersion', () => {
+    const { handlers } = setup()
+    expect(diagnosticsService.start).toHaveBeenCalledTimes(1)
+    expect(handlers['app:getVersion'](caller)).toBe('1.2.3')
+  })
+
+  it('updates settings, reconfigures updater, and runs onOperatorNameSet when name becomes set', async () => {
+    const onOperatorNameSet = vi.fn(async () => {})
+    const { updaterService, handlers } = setup(onOperatorNameSet)
+    trimmedOperatorName.mockReturnValueOnce('').mockReturnValueOnce('Alice')
+    settings.updateSettings.mockReturnValueOnce({ operatorName: 'Alice' })
+    settings.getSettings.mockReturnValueOnce({ operatorName: 'Alice', theme: 'dark' })
+
+    const result = await handlers['settings:update'](caller, { operatorName: 'Alice' })
+    expect(updaterService.applySettingsChange).toHaveBeenCalledWith({ operatorName: 'Alice' })
+    expect(onOperatorNameSet).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ operatorName: 'Alice', theme: 'dark' })
+  })
+
+  it('maps InvalidSettingsError on settings:update to INVALID_SETTINGS', async () => {
+    const { handlers } = setup()
+    settings.updateSettings.mockImplementationOnce(() => {
+      throw new InvalidSettingsError('bad setting')
+    })
+
+    await expect(handlers['settings:update'](caller, {})).rejects.toMatchObject({
+      code: 'INVALID_SETTINGS'
+    })
+  })
+
+  it('writes and reveals diagnostic logs and bug reports through the dialog and shell ports', async () => {
+    const { showItemInFolder, handlers } = setup()
+
+    const logs = await handlers['diagnostics:exportLogs'](caller)
+    expect(logs).toEqual({ path: join(outDir, 'export.zip') })
+    expect(loggerMod.flushSync).toHaveBeenCalledTimes(1)
+    expect(readFileSync(join(outDir, 'export.zip'), 'utf-8')).toBe('zip-logs')
+    expect(showItemInFolder).toHaveBeenCalledWith(join(outDir, 'export.zip'))
+
+    const report = await handlers['diagnostics:createReport'](caller, {
+      description: 'bug',
+      includeLogs: true
+    } as never)
+    expect(report).toEqual({ path: join(outDir, 'export.zip') })
+    expect(readFileSync(join(outDir, 'export.zip'), 'utf-8')).toBe('zip-report')
+  })
+
+  it('validates egress:checkVpnWarning and egress:answerVpnWarning payloads', () => {
+    const { vpnWarning, handlers } = setup()
+
+    expect(() =>
+      handlers['egress:checkVpnWarning'](caller, { caseId: 'c1' }, 'bad' as never)
+    ).toThrow(IpcFailure)
+
+    captureRepo.getCapture.mockReturnValueOnce(undefined)
+    try {
+      handlers['egress:checkVpnWarning'](caller, { captureId: 'missing' }, 'site')
+      expect.unreachable()
+    } catch (err) {
+      expect(err).toMatchObject({ code: 'NOT_FOUND' })
+    }
+
+    handlers['egress:checkVpnWarning'](caller, { caseId: 'c1' }, 'session')
+    expect(vpnWarning.check).toHaveBeenCalledWith('c1', 'session')
+
+    handlers['egress:answerVpnWarning'](caller, {
+      caseId: 'c1',
+      occasion: 'session',
+      choice: 'continue'
+    })
+    expect(vpnWarning.answer).toHaveBeenCalledWith('c1', 'session', 'continue', undefined)
+  })
+})

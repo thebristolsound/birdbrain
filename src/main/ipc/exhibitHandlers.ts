@@ -1,0 +1,64 @@
+import * as caseRepo from '@main/services/db/caseRepo'
+import { getCaseInventory, getManifestSnapshot, verifyExhibit } from '@main/services/exhibits'
+import {
+  commitStagedFiles,
+  discardStagedFiles,
+  readPooledReport,
+  uploadToStaging
+} from '@main/services/staging'
+import { readToolReport } from '../../packages/tool-report/index'
+import { IpcFailure } from '@main/ipcWrap'
+import { validateIds } from '@main/ipc/batchPayload'
+import type { IpcHandlers } from '@main/ipc/handlers'
+import type { OpenDialog } from '@main/ipc/ports'
+
+export interface ExhibitPorts {
+  dialog: OpenDialog
+  enqueueExhibitTimestamp?: (exhibitId: string) => void
+}
+
+type ExhibitChannel =
+  | 'exhibits:inventory'
+  | 'exhibits:verify'
+  | 'manifest:snapshot'
+  | 'staging:upload'
+  | 'staging:commit'
+  | 'staging:discard'
+  | 'staging:readToolReport'
+
+export function exhibitHandlers({
+  dialog,
+  enqueueExhibitTimestamp
+}: ExhibitPorts): IpcHandlers<ExhibitChannel> {
+  return {
+    // Exhibits (ADR-0023). The inventory returns anchored and pooled rows in one
+    // list; the snapshot is the only place chain state is computed.
+    'exhibits:inventory': (_, caseId) => getCaseInventory(caseId),
+    'exhibits:verify': (_, caseId, exhibitId) => verifyExhibit(caseId, exhibitId),
+    'manifest:snapshot': (_, caseId) => getManifestSnapshot(caseId),
+
+    // Staging Pool (ADR-0024, #1148).
+    'staging:upload': async (_, caseId) => {
+      if (!caseRepo.getCase(caseId)) throw new IpcFailure('Case not found', 'NOT_FOUND')
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: 'Add files to the Staging Pool',
+        properties: ['openFile', 'multiSelections']
+      })
+      if (canceled || filePaths.length === 0) return []
+      return uploadToStaging(caseId, filePaths)
+    },
+    'staging:commit': (_, caseId, stagingIds) =>
+      commitStagedFiles(caseId, validateIds(stagingIds), {
+        enqueueTimestamp: enqueueExhibitTimestamp
+      }),
+    'staging:discard': (_, caseId, stagingIds) =>
+      discardStagedFiles(caseId, validateIds(stagingIds)),
+    // Parsed here, so the renderer gets records and never the file's bytes.
+    'staging:readToolReport': async (_, caseId, stagingId) => {
+      if (typeof stagingId !== 'string') throw new IpcFailure('Invalid id', 'INVALID_STAGING_ID')
+      const pooled = await readPooledReport(caseId, stagingId)
+      if (pooled.status !== 'read') return pooled
+      return { status: 'report', report: readToolReport(pooled.bytes) }
+    }
+  }
+}

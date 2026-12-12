@@ -1563,7 +1563,14 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
     }
 
     const resolved = resolveAdmittedCase(caseRequest)
-    if ('refusal' in resolved) return resolved
+    if ('refusal' in resolved) {
+      // Passive capture has no caller to answer, so the activity feed names the refused Case.
+      if (source === 'launched-passive') {
+        const skipReason = backgroundRefusalReason(resolved.refusal)
+        emitCaptureEvent({ type: 'skipped', source, url, timestamp: now(), skipReason })
+      }
+      return resolved
+    }
     const { caseId } = resolved
 
     // The list blocks every capture route into this case, manual included

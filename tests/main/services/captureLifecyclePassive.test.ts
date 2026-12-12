@@ -5,7 +5,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
-import { createCase } from '@main/services/db/caseRepo'
+import { createCase, updateCase } from '@main/services/db/caseRepo'
 import { getCapture, listCaptures } from '@main/services/db/captureRepo'
 import { initManifest, readEntries, verifyManifestChain } from '@main/services/manifest'
 import { initSettings, updateSettings } from '@main/services/settings'
@@ -258,6 +258,27 @@ describe('Capture Lifecycle: the passive route', () => {
       'received:launched',
       'stored:launched'
     ])
+  })
+
+  it('reports a page whose Case is archived or gone with a skipped event, at the screen and at admission', async () => {
+    const lifecycle = buildLifecycle()
+    const url = 'https://example.com/passive'
+    updateCase({ id: caseId, archived: true })
+    expect(lifecycle.screenPassive(caseId, url)).toEqual({ kind: 'case_archived' })
+    expect(await lifecycle.admit(passiveRequest(caseId))).toEqual({
+      ok: false,
+      refusal: { kind: 'case_archived' }
+    })
+    expect(lifecycle.screenPassive('no-such-case', url)).toEqual({ kind: 'case_not_found' })
+    expect(events).toEqual(
+      ['Case is archived', 'Case is archived', 'Case not found'].map((skipReason) =>
+        expect.objectContaining({ type: 'skipped', source: 'launched-passive', url, skipReason })
+      )
+    )
+    // The clicked route answers its caller and leaves the feed alone.
+    expect(lifecycle.screenLaunched(caseId, url)).toEqual({ kind: 'case_archived' })
+    expect(events).toHaveLength(3)
+    expect(listCaptures(caseId)).toEqual([])
   })
 
   it('reports a page passive capture did not take, and one it could not store', () => {

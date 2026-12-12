@@ -1783,12 +1783,16 @@ describe('verifySharedCase — a Case forked from a replica', () => {
   })
 
   // The text these tests read is the same in every package; only the manifest
-  // schema section varies (verifyRunbook.test.ts).
-  const VERIFY_RUNBOOK = buildVerifyRunbook({
-    requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
-    readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
-    appVersion: '0.0.0'
-  })
+  // schema section and the paragraph on Captures taken without a click vary
+  // (verifyRunbook.test.ts).
+  const VERIFY_RUNBOOK = buildVerifyRunbook(
+    {
+      requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
+      readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+      appVersion: '0.0.0'
+    },
+    { holdsPassiveCapture: false }
+  )
 
   // The Shared Case blocks of the shipped VERIFY.md, run under bash over the
   // chain files `files` names, the way a reader runs them in a package. With

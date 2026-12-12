@@ -304,6 +304,26 @@ describe('CaptureItem — detailed view', () => {
     expect(screen.getByText('Duplicate of another capture')).not.toBeNull()
     expect(screen.getByTestId('duplicate-thumb-badge').getAttribute('aria-hidden')).toBeNull()
   })
+
+  // #600: nobody clicked to take a launched-passive Capture, so its row must not reach a
+  // screen reader, or the eye, as an ordinary one.
+  it('marks a launched-passive Capture in the meta row, in the accessibility tree too', () => {
+    renderItem({ capture: { ...capture, method: 'launched-passive' } })
+    const badge = screen.getByTestId('passive-thumb-badge')
+    expect(badge.getAttribute('title')).toBe('Taken without a click')
+    expect(badge.getAttribute('aria-hidden')).toBeNull()
+    expect(screen.getByText('Taken without a click').className).toBe('sr-only')
+    expect(badge.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('marks no other method as taken without a click', () => {
+    for (const method of ['extension', 'background', 'duplicate', 'launched'] as const) {
+      renderItem({ capture: { ...capture, method } })
+      expect(screen.queryByTestId('passive-thumb-badge'), method).toBeNull()
+      expect(screen.queryByText('Taken without a click'), method).toBeNull()
+      cleanup()
+    }
+  })
 })
 
 describe('CaptureItem — list view', () => {
@@ -342,6 +362,19 @@ describe('CaptureItem — list view', () => {
       'Duplicate of another capture'
     )
     expect(screen.getByText('Duplicate of another capture')).not.toBeNull()
+  })
+
+  it('still marks a launched-passive Capture in the compact row, with accessible text', () => {
+    renderItem({ view: 'list', capture: { ...capture, method: 'launched-passive' } })
+    const badge = screen.getByTestId('passive-list-badge')
+    expect(badge.getAttribute('title')).toBe('Taken without a click')
+    expect(badge.getAttribute('aria-hidden')).toBeNull()
+    expect(screen.getByText('Taken without a click').className).toBe('sr-only')
+  })
+
+  it('marks no other method as taken without a click in the compact row', () => {
+    renderItem({ view: 'list' })
+    expect(screen.queryByTestId('passive-list-badge')).toBeNull()
   })
 })
 

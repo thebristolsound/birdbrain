@@ -76,7 +76,7 @@ export interface LaunchedCapturesDeps {
   selectorCheck?: SelectorCheckDeps
   // Passive capture under the launch's rule. Without it, or under `selector-match` without the
   // live check, the engine takes no page unclicked.
-  passive?: Omit<PassiveSchedulerOptions, 'tab' | 'idle' | 'take' | 'log'>
+  passive?: Omit<PassiveSchedulerOptions, 'tab' | 'claim' | 'release' | 'take' | 'log'>
 }
 
 interface TabState {
@@ -192,7 +192,14 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
   // Under `selector-match` a page waits for the live check, so without one there is none.
   const passive: PassiveScheduler | null =
     deps.passive && (deps.passive.rule === 'every-page' || deps.selectorCheck)
-      ? createPassiveScheduler({ ...deps.passive, tab: checkable, idle, take: takePassive, log })
+      ? createPassiveScheduler({
+          ...deps.passive,
+          tab: checkable,
+          claim,
+          release: free,
+          take: takePassive,
+          log
+        })
       : null
   const checks = deps.selectorCheck
     ? createSelectorChecks({
@@ -215,8 +222,11 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     for (const resolve of freed.splice(0)) resolve()
   }
 
-  async function idle(): Promise<void> {
+  // Waits for the slot and takes it, with nothing awaited between finding it free and taking it,
+  // so a click in between cannot take it too.
+  async function claim(): Promise<void> {
     while (running) await new Promise<void>((resolve) => freed.push(resolve))
+    running = true
   }
 
   // Spec, "Tabs, windows, and browser contexts": a tab in another context is never recorded.
@@ -434,15 +444,14 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     }
   }
 
-  // A passive Capture of the tab, holding the Capture slot until the sequence ends. The scheduler
-  // calls it once the slot is free and hands the admission to the passive route itself.
+  // A passive Capture of the tab, in the Capture slot the scheduler claimed, which it frees once
+  // the sequence ends. The scheduler hands the admission to the passive route itself.
   async function takePassive(targetId: string): Promise<PassiveTake> {
-    const tab = tabs.get(targetId)
-    if (!tab?.recording || !identity || !connection || !launchedEgress) {
-      throw new Error('That tab has closed.')
-    }
-    running = true
     try {
+      const tab = tabs.get(targetId)
+      if (!tab?.recording || !identity || !connection || !launchedEgress) {
+        throw new Error('That tab has closed.')
+      }
       const facts: Attached = { identity, connection, egress: launchedEgress }
       const captureId = randomUUID()
       const recorded = { ...tab, recording: tab.recording }

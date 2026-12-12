@@ -83,9 +83,12 @@ export interface PassiveSchedulerOptions {
   caseId: () => string | null
   // A tab the engine records and does not refuse, or undefined.
   tab: (tabId: string) => CheckableTab | undefined
-  // Settles once no Capture holds the engine's one Capture slot.
-  idle: () => Promise<void>
-  // Takes the slot at once and runs the Capture sequence on the tab, passive.
+  // Settles once the scheduler holds the engine's one Capture slot, which clicked Captures share.
+  claim: () => Promise<void>
+  // Gives the slot back unused.
+  release: () => void
+  // Runs the Capture sequence on the tab, passive, in the slot `claim` took, and gives the slot
+  // back once it ends.
   take: (tabId: string) => Promise<PassiveTake>
   // The address classifier, a seam so the real-browser suites can capture their loopback
   // fixture pages. Production classifies with `localAddressKind`.
@@ -130,7 +133,16 @@ function messageOf(error: unknown): string {
 }
 
 export function createPassiveScheduler(options: PassiveSchedulerOptions): PassiveScheduler {
-  const { rule, sink, tab: tabOf, idle, take, log, addressKind = localAddressKind } = options
+  const {
+    rule,
+    sink,
+    tab: tabOf,
+    claim,
+    release,
+    take,
+    log,
+    addressKind = localAddressKind
+  } = options
   const timings = { ...PASSIVE_TIMINGS, ...options.timings }
   // Each tab's page waiting or being captured.
   const jobs = new Map<string, Job>()
@@ -252,9 +264,13 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
     pumping = true
     try {
       for (let job = turns.shift(); job; job = turns.shift()) {
-        await idle()
-        if (!holds(job)) continue
+        await claim()
+        if (!holds(job)) {
+          release()
+          continue
+        }
         if (options.caseId() !== job.caseId) {
+          release()
           skip(job, PASSIVE_SKIP_REASONS.sessionEnded)
           continue
         }

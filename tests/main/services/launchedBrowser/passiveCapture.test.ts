@@ -704,6 +704,66 @@ describe('one Capture at a time', () => {
     expect(h.sink.admit.mock.calls.map(([request]) => request.caseId)).toEqual(['case-1'])
     expect(h.capture).toHaveBeenCalledTimes(1)
   })
+
+  it('takes one of several waiting pages at a time', async () => {
+    const h = harness({ hold: true })
+    for (const tab of [TAB, OTHER, THIRD]) h.open(tab)
+    h.commit(TAB, 'https://a.test/first')
+    await vi.waitFor(() => expect(h.pending).toHaveLength(1))
+    h.commit(OTHER, 'https://a.test/second')
+    h.commit(THIRD, 'https://a.test/third')
+    await flush()
+    for (const taken of [1, 2]) {
+      h.pending[taken - 1].finish()
+      await vi.waitFor(() => expect(h.pending).toHaveLength(taken + 1))
+      await flush()
+      expect(h.pending).toHaveLength(taken + 1)
+    }
+    h.pending[2].finish()
+    await vi.waitFor(() =>
+      expect(h.admitted()).toEqual([
+        'https://a.test/first',
+        'https://a.test/second',
+        'https://a.test/third'
+      ])
+    )
+  })
+
+  it('lets no click take the slot between a Capture ending and a waiting page taking it', async () => {
+    const h = harness({
+      hold: true,
+      screen: (_caseId, url) =>
+        url.includes('/clicked') ? { kind: 'excluded', pattern: '/clicked' } : null
+    })
+    for (const tab of [TAB, OTHER, THIRD]) h.open(tab)
+    h.commit(TAB, 'https://a.test/clicked-1')
+    h.commit(THIRD, 'https://a.test/clicked-3')
+    await flush()
+    const first = h.captures.capture(TAB, { scrollToLoad: false })
+    await vi.waitFor(() => expect(h.pending).toHaveLength(1))
+    h.commit(OTHER, 'https://a.test/passive')
+    await flush()
+    // A click that lands in the same turn as the first Capture ends.
+    let second: unknown
+    void first
+      .then(() => h.captures.capture(THIRD, { scrollToLoad: false }))
+      .then((progress) => {
+        second = progress
+      })
+    h.pending[0].finish()
+    await vi.waitFor(() =>
+      expect(second).toEqual({
+        state: 'refused',
+        targetId: THIRD,
+        message: 'A Capture is already running. Wait for it to finish.'
+      })
+    )
+    await vi.waitFor(() => expect(h.pending).toHaveLength(2))
+    expect(h.pending[1].input).toMatchObject({ tabId: OTHER, passive: true })
+    h.pending[1].finish()
+    await vi.waitFor(() => expect(h.admitted()).toEqual(['https://a.test/passive']))
+    expect(h.capture).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('stopping passive capture', () => {

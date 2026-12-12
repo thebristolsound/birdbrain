@@ -473,6 +473,24 @@ describe('passive capture of every page', () => {
     expect(addressKind).toHaveBeenCalledWith('http://127.0.0.1:8080/fixture')
   })
 
+  it('waits for the network to go quiet before taking a page', async () => {
+    const h = harness({ timings: { networkIdleMaxMs: 60_000 } })
+    const session = h.open(TAB)
+    h.commit(TAB, 'https://a.test/busy')
+    session.emit('Network.requestWillBeSent', {
+      requestId: 'POLL',
+      loaderId: 'POLL',
+      frameId: TAB,
+      type: 'XHR',
+      wallTime: 1,
+      request: { url: 'https://a.test/poll', method: 'GET', headers: {} }
+    })
+    await flush()
+    expect(h.capture).not.toHaveBeenCalled()
+    session.emit('Network.loadingFinished', { requestId: 'POLL' })
+    await vi.waitFor(() => expect(h.admitted()).toEqual(['https://a.test/busy']))
+  })
+
   it("leaves a page the Case excludes to admission's screen, which reports it", async () => {
     const refusal: AdmissionRefusal = { kind: 'excluded', pattern: 'a.test/private' }
     const h = harness({ screen: (_caseId, url) => (url.includes('/private') ? refusal : null) })

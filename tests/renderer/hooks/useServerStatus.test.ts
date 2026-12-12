@@ -394,6 +394,7 @@ describe('useServerStatus', () => {
       label: 'Google Chrome',
       caseId: 'case-1',
       version: null,
+      connection: 'pipe' as const,
       extensionWarnings: [],
       sessionStartedAt: null,
       tabs: []

@@ -424,6 +424,22 @@ Windows and macOS (P7) before step 4 of the [PR split](#proposed-pr-split), the 
 step. Second, the app counts bot-challenge refusals in launched browsers. How the engine detects a
 refusal is open question Q2, and the stage-2 plan assigns the step that builds the count.
 
+**Status, 2026-12-01:** built. Google refused a passkey sign-in over the pipe, and the maintainer
+ruled that the refusal count is no longer a condition for the fallback ([ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md), amended
+2026-12-01). The Operator chooses port mode at a Capture Session's first launch, and it holds
+for the session. The launcher picks a free loopback port, waits for `/json/version` on it,
+connects to the browser's WebSocket, and checks that the browser process id
+`SystemInfo.getProcessInfo` reports is the id of the process it started. A port another program
+holds, or a listener that reports another browser process, closes the browser and fails the
+launch. The id comes from the listener's own answer, so the check catches another browser on the
+port and does not stop a program that answers with the expected id.
+
+**Status, 2026-12-09:** in the PR Sweep chat of that date the maintainer kept port mode open to
+a Persona's launch and kept the connection fixed for the whole Capture Session, whichever Persona
+each launch picks. The warning therefore names the accounts already signed in on a Persona's
+profile as well as those signed in to during the session. It shows whether or not the launch
+picks a Persona, because a later launch in the same session may pick one.
+
 Whatever the transport, the engine never sends `Emulation.setAutomationOverride` (experimental in
 `devtools-protocol` 0.0.1716261): hiding the automation flag presents a browser that did not exist,
 which ADR-0032 excludes.
@@ -1127,7 +1143,11 @@ unchanged, and each learned by the verifier in a release before any build writes
   signed entry, because a pattern can reveal what the investigation is looking for;
 - the transport, only if the port fallback of decision D1 is built, because the ruling requires
   the signed record of a port-mode Capture to state it. Step 2's release does not carry this
-  field; a later verifier release learns it before any build in port mode writes it;
+  field; a later verifier release learns it before any build in port mode writes it.
+  **Status, 2026-12-01:** the field is `browserConnection`, with the values `pipe` and `port`,
+  at schema 8, and every `launched` Capture states it, the pipe included. In the PR Sweep chat
+  of 2026-12-09 the maintainer accepted that every `launched` Capture, a Persona's included,
+  signs at schema 8 from then on;
 - the inventory values stage 2 adds, as ruled on 2026-10-31 (see
   [Decisions and rulings](#decisions-and-rulings)): the absence reasons "recording did not cover
   the page" and "restored from the back-forward cache" on the Transaction Record and "not taken
@@ -1427,7 +1447,9 @@ verifier.
   problematic ([The browser connection](#the-browser-connection) gives the fallback and what
   triggers it). S1 holds only with the pipe: with a fixed port, a second client using only the URL
   from `/json/version` was accepted. The ruling amends ADR-0034's "with a remote-debugging port" to
-  "remote-debugging connection".
+  "remote-debugging connection". **Status, 2026-12-01:** the pipe proved problematic, and the port
+  fallback is built as port mode, an opt-in for one Capture Session ([ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md), amended
+  2026-12-01).
 - **D2. CDP client.** Ruled 2026-10-10: a client in `src/main`, with no runtime dependency
   ([The CDP client](#the-cdp-client)). Using `devtools-protocol` for types is a separate
   development-dependency approval.
@@ -1633,7 +1655,9 @@ a design question; the plan or the maintainer settles each.
 - **Q2. Detecting a bot-challenge refusal.** How the engine tells that a site challenged or refused
   a launched browser. The ruling on decision D1 makes a count of those refusals one trigger for the
   port fallback ([The browser connection](#the-browser-connection)), and the count needs this
-  method. The stage-2 plan assigns the step that builds the count.
+  method. The stage-2 plan assigns the step that builds the count. **Status, 2026-12-01:** the
+  ruling of that date dropped the count as a condition for the port fallback ([ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md),
+  amended 2026-12-01), so nothing waits on this question.
 
 ## Not in this stage
 

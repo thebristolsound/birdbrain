@@ -38,6 +38,7 @@ import type {
   HashVerification,
   LaunchedBrowserLeftover,
   LaunchedBrowserOption,
+  LaunchedBrowserLaunchOptions,
   LaunchedBrowserStatus,
   LogCode,
   LogContextKey,
@@ -1395,10 +1396,12 @@ export interface IpcInvokeContract {
   // support; null otherwise.
   'launchedBrowser:chosenRefusal': { args: []; result: string | null }
   'launchedBrowser:status': { args: []; result: LaunchedBrowserStatus }
-  // With a Persona's id the browser runs on that Persona's browser profile; without, on a
+  // `options.connection` is the pipe or port mode (ADR-0034, amended 2026-12-01). A launch that
+  // joins a running Capture Session must ask for that session's connection. With
+  // `options.personaId` the browser runs on that Persona's browser profile; without, on a
   // throwaway one.
   'launchedBrowser:launch': {
-    args: [executablePath: string, personaId?: string]
+    args: [executablePath: string, options: LaunchedBrowserLaunchOptions]
     result: LaunchedBrowserStatus
   }
   // Stops a launch that is still starting; the launch then fails as BROWSER_LAUNCH_CANCELLED.
@@ -1626,6 +1629,8 @@ export const IPC_REFUSALS = {
     'BROWSER_NO_CONNECTION',
     'BROWSER_ALREADY_RUNNING',
     'BROWSER_LAUNCH_CANCELLED',
+    'BROWSER_PORT_NOT_OURS',
+    'BROWSER_CONNECTION_MISMATCH',
     'PERSONA_NOT_FOUND',
     'PERSONA_PROFILE_IN_USE',
     'EGRESS_PROXY_UNREACHABLE',

@@ -13,6 +13,7 @@ const OPEN: LaunchedBrowserStatus = {
     label: 'Chromium',
     caseId: 'case-1',
     version: '154.0.8037.97',
+    connection: 'pipe',
     extensionWarnings: [],
     sessionStartedAt: null,
     tabs: []

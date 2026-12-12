@@ -654,6 +654,7 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       family: 'chromium',
       label: 'Chromium',
       caseId: 'case-1',
+      connection: 'pipe',
       version: '154.0.8037.97',
       extensionWarnings: [],
       sessionStartedAt: 1_000,
@@ -789,18 +790,22 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     expect(listed.map(({ executablePath }) => executablePath)).not.toContain(edgePath)
   })
 
+  const PIPE = { connection: 'pipe' }
+
   it('launches a listed browser and returns the status the service reports', async () => {
     settings.setLaunchedBrowserExecutable(chosenPath)
     const service = fakeService()
     register(service)
-    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))).toEqual(OPEN)
+    expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE))).toEqual(
+      OPEN
+    )
     expect(service.launch).toHaveBeenCalledWith(
       expect.objectContaining({
         family: 'chromium',
         label: 'Chromium',
         executablePath: chosenPath
       }),
-      undefined
+      { connection: 'pipe' }
     )
   })
 
@@ -808,11 +813,58 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     settings.setLaunchedBrowserExecutable(chosenPath)
     const service = fakeService()
     register(service)
-    expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, 'persona-a'))
+    expectOk(
+      await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, {
+        connection: 'pipe',
+        personaId: 'persona-a'
+      })
+    )
     expect(service.launch).toHaveBeenCalledWith(
       expect.objectContaining({ executablePath: chosenPath }),
-      'persona-a'
+      { connection: 'pipe', personaId: 'persona-a' }
     )
+  })
+
+  it('passes port mode and a Persona on to the service together', async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const service = fakeService()
+    register(service)
+    expectOk(
+      await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, {
+        connection: 'port',
+        personaId: 'persona-a'
+      })
+    )
+    expect(service.launch).toHaveBeenCalledWith(expect.anything(), {
+      connection: 'port',
+      personaId: 'persona-a'
+    })
+  })
+
+  it('passes port mode on to the service', async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const service = fakeService()
+    register(service)
+    expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, { connection: 'port' }))
+    expect(service.launch).toHaveBeenCalledWith(expect.anything(), { connection: 'port' })
+  })
+
+  it('refuses a launch that names no known connection, starting nothing', async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const service = fakeService()
+    register(service)
+    for (const options of [
+      undefined,
+      null,
+      {},
+      { connection: 'Port' },
+      { connection: 0 },
+      'port'
+    ]) {
+      const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, options))
+      expect(res).toMatchObject({ ok: false, code: 'BAD_REQUEST' })
+    }
+    expect(service.launch).not.toHaveBeenCalled()
   })
 
   it('starts nothing for a path that no listed browser has', async () => {
@@ -820,7 +872,7 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     register(service)
     // An executable on disk that Settings never chose, and values that are not a path at all.
     for (const path of [chosenPath, '/bin/sh', 7, null]) {
-      const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, path))
+      const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, path, PIPE))
       expect(res).toMatchObject({ ok: false, code: 'BROWSER_NOT_FOUND' })
     }
     expect(service.launch).not.toHaveBeenCalled()
@@ -836,12 +888,12 @@ describe('ipcHandlers — launched browser (#1831)', () => {
       .mockRejectedValueOnce(coded)
       .mockRejectedValueOnce(new EgressUnavailableError())
     register(fakeService({ launch }))
-    expect(refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))).toEqual({
+    expect(refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE))).toEqual({
       ok: false,
       error: 'Chromium is still starting.',
       code: 'BROWSER_ALREADY_RUNNING'
     })
-    expect(refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))).toEqual({
+    expect(refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE))).toEqual({
       ok: false,
       error: new EgressUnavailableError().message,
       code: 'EGRESS_UNAVAILABLE'
@@ -852,7 +904,9 @@ describe('ipcHandlers — launched browser (#1831)', () => {
     settings.setLaunchedBrowserExecutable(chosenPath)
     const defect = new TypeError('defect')
     register(fakeService({ launch: vi.fn(async () => Promise.reject(defect)) }))
-    await expect(invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath)).rejects.toBe(defect)
+    await expect(invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE)).rejects.toBe(
+      defect
+    )
   })
 
   it('refuses a launch with no operator name before any browser starts', async () => {
@@ -868,7 +922,7 @@ describe('ipcHandlers — launched browser (#1831)', () => {
         subscribeEgressChange: () => () => {}
       })
     )
-    const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath))
+    const res = refusal(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_LAUNCH, chosenPath, PIPE))
     expect(res).toMatchObject({ ok: false, code: 'NO_OPERATOR_NAME' })
     expect(res.error).toContain('Operator name required')
     expect(launch).not.toHaveBeenCalled()
@@ -920,7 +974,12 @@ describe('ipcHandlers — launched browser (#1831)', () => {
   })
 
   it('cancels a launch that is starting and returns the status', async () => {
-    const starting: LaunchedBrowserStatus = { ...OPEN, state: 'starting', step: 'browser' }
+    const starting: LaunchedBrowserStatus = {
+      state: 'starting',
+      browser: (OPEN as Extract<LaunchedBrowserStatus, { state: 'open' | 'closing' | 'closed' }>)
+        .browser,
+      step: 'browser'
+    }
     const service = fakeService({ status: vi.fn((): LaunchedBrowserStatus => starting) })
     register(service)
     expect(expectOk(await invoke(IPC_CHANNELS.LAUNCHED_BROWSER_CANCEL_LAUNCH))).toEqual(starting)
@@ -5908,7 +5967,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     )
     await vi.waitFor(() => expect(partition.clearing).toBe(true))
 
-    const refusal = await launchedBrowser.launch(CHROME, personaId).catch((err: unknown) => err)
+    const refusal = await launchedBrowser
+      .launch(CHROME, { connection: 'pipe', personaId: personaId })
+      .catch((err: unknown) => err)
     expect(refusal).toMatchObject({
       code: 'PERSONA_NOT_FOUND',
       message: 'That Persona is being deleted. Choose another Persona, or none.'
@@ -5925,7 +5986,7 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
   it("refuses the delete while the Persona's browser is open, before any store or job changes", async () => {
     const job = await renderingUnderPersona()
     const launchedBrowser = register(job.queue)
-    await launchedBrowser.launch(CHROME, personaId)
+    await launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
     partition.settle()
 
     expect(await invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)).toEqual({
@@ -5968,7 +6029,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     partition.settle()
     let refusal: unknown
     importCookies.mockImplementationOnce(async () => {
-      refusal = await launchedBrowser.launch(CHROME, personaId).catch((err: unknown) => err)
+      refusal = await launchedBrowser
+        .launch(CHROME, { connection: 'pipe', personaId: personaId })
+        .catch((err: unknown) => err)
       return null
     })
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/tmp/cookies.txt'] })
@@ -5978,7 +6041,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
       code: 'PERSONA_IMPORTING',
       message: 'Birdbrain is importing cookies for that Persona. Launch again once the import ends.'
     })
-    await expect(launchedBrowser.launch(CHROME, personaId)).resolves.toMatchObject({
+    await expect(
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
+    ).resolves.toMatchObject({
       state: 'open'
     })
     await launchedBrowser.endCaptureSession()
@@ -5998,7 +6063,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     const launchedBrowser = register()
     const deleting = invoke(IPC_CHANNELS.PERSONAS_DELETE, personaId)
     await vi.waitFor(() => expect(partition.clearing).toBe(true))
-    await expect(launchedBrowser.launch(CHROME, personaId)).rejects.toMatchObject({
+    await expect(
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
+    ).rejects.toMatchObject({
       code: 'PERSONA_NOT_FOUND'
     })
 
@@ -6008,7 +6075,9 @@ describe('ipcHandlers — a Persona delete and a launch under that Persona', () 
     rmSync(join(personaProfileDir(userDataPath, personaId, 'chrome'), 'SingletonLock'), {
       force: true
     })
-    await expect(launchedBrowser.launch(CHROME, personaId)).resolves.toMatchObject({
+    await expect(
+      launchedBrowser.launch(CHROME, { connection: 'pipe', personaId: personaId })
+    ).resolves.toMatchObject({
       state: 'open',
       browser: { persona: { id: personaId, label: 'Harbor Desk' } }
     })

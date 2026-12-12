@@ -1,11 +1,18 @@
 import { spawn as nodeSpawn, type SpawnOptions } from 'child_process'
+import { createServer } from 'net'
 import type { Readable, Writable } from 'stream'
 import {
   TRANSACTION_RECORD_RESOURCE_BYTES,
   TRANSACTION_RECORD_TOTAL_BYTES
 } from '@shared/constants'
-import type { BrowserFamily, KnownEgress, LaunchedBrowserTab } from '@shared/types'
+import type {
+  BrowserConnection,
+  BrowserFamily,
+  KnownEgress,
+  LaunchedBrowserTab
+} from '@shared/types'
 import {
+  connectCdpSocket,
   createCdpClient,
   DEFAULT_COMMAND_TIMEOUT_MS,
   type CdpClient,
@@ -33,6 +40,14 @@ import {
 // paused. The window is on screen from the spawn: minimizing it changed nothing under Xvfb, and
 // on Wayland Chromium has no request that undoes a minimize. Every page target is recorded,
 // since a popup attaches with no URL and a new tab at `chrome://newtab/`, before either loads.
+//
+// Port mode (ADR-0034, amended 2026-12-01) replaces the spawn's pipe with a fixed loopback port
+// Birdbrain picks: the launcher waits for `/json/version` on it, connects to the WebSocket it
+// names, and before any other command checks with `SystemInfo.getProcessInfo` that the browser
+// process id the listener reports is the id of the process it spawned. The id comes from the
+// listener's own answer, so this catches another browser on the port, not an impostor. Another
+// program can hold the port, and then Chrome runs with no debugging server, so the wait times out;
+// either failure closes the browser.
 
 export const LAUNCHER_TIMEOUTS = {
   connectMs: DEFAULT_COMMAND_TIMEOUT_MS,
@@ -44,7 +59,11 @@ export const LAUNCHER_TIMEOUTS = {
   killMs: 5_000,
   // Chrome for Testing 149 and Chromium 154 send no Target.targetInfoChanged when a page sets its
   // title, so once the browser is open the tab list is read again this often.
-  tabRefreshMs: 2_000
+  tabRefreshMs: 2_000,
+  // Port mode: how often `/json/version` is asked again until it answers, and how long one ask
+  // may take.
+  portPollMs: 100,
+  portAskMs: 1_000
 }
 
 // Extensions the browser builds in, measured in a fresh profile: Chrome for Testing 149 and
@@ -120,6 +139,8 @@ export interface RecordedSession {
 export interface LaunchRequest {
   browser: Pick<FoundBrowser, 'family' | 'label' | 'executablePath'>
   egress: KnownEgress
+  // The pipe when absent.
+  connection?: BrowserConnection
   sessionDataPath: string
   // The browser runs on this Persona's profile, which stays once it exits. Without one it runs
   // on a throwaway profile.
@@ -140,6 +161,11 @@ export interface LauncherDeps {
     family: BrowserFamily
   ) => PersonaProfile
   timeouts?: Partial<typeof LAUNCHER_TIMEOUTS>
+  // Port mode. A free loopback port; what `/json/version` on it answered, or a throw while
+  // nothing answers; and the WebSocket connection to the URL it named.
+  pickPort?: () => Promise<number>
+  readEndpoint?: (port: number, timeoutMs: number) => Promise<unknown>
+  connectSocket?: (url: string, timeoutMs: number) => Promise<CdpClient>
 }
 
 export interface BrowserExit {
@@ -151,6 +177,8 @@ export interface BrowserExit {
 
 export interface LaunchedBrowser {
   pid: number | undefined
+  // The connection the engine drove the browser over, which each Capture states.
+  connection: BrowserConnection
   identity: BrowserIdentity
   profile: SessionProfile | PersonaProfile
   client: CdpClient
@@ -196,23 +224,105 @@ export function isReadable(stream: Readable | Writable | null | undefined): stre
 export const defaultSpawn: SpawnBrowser = (command, args, options) =>
   nodeSpawn(command, args, options)
 
+// A port the system has free on the loopback address now. The browser takes it a moment later,
+// and another program could take it first; the process check after connecting covers that.
+export function pickFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      server.close(() =>
+        port > 0
+          ? resolve(port)
+          : reject(codedError('No free loopback port was found.', 'BROWSER_PORT_INVALID'))
+      )
+    })
+  })
+}
+
+// What answers on the port may be another program, so its `/json/version` reply is read only up
+// to this many bytes.
+export const JSON_VERSION_MAX_BYTES = 64 * 1024
+
+export async function readJsonVersion(port: number, timeoutMs: number): Promise<unknown> {
+  const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+    signal: AbortSignal.timeout(timeoutMs)
+  })
+  if (!response.ok) throw new Error(`/json/version answered ${response.status}`)
+  const reader = response.body?.getReader()
+  if (!reader) throw new Error('/json/version answered with no body')
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > JSON_VERSION_MAX_BYTES) {
+      await reader.cancel()
+      throw new Error(`/json/version answered more than ${JSON_VERSION_MAX_BYTES} bytes`)
+    }
+    chunks.push(value)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+// The `browser` entry of a `SystemInfo.getProcessInfo` reply, read without trusting its shape: the
+// listener on the port may be another program, and a throw here would skip closing the browser.
+function browserProcessIn(processInfo: unknown): { id: unknown } | undefined {
+  if (!Array.isArray(processInfo)) return undefined
+  const found: unknown = processInfo.find(
+    (entry: unknown) => (entry as { type?: unknown } | null)?.type === 'browser'
+  )
+  return found as { id: unknown } | undefined
+}
+
+// The browser-level WebSocket `/json/version` names, if it is on this loopback port.
+export function browserSocketUrl(endpoint: unknown, port: number): string | null {
+  const url = (endpoint as { webSocketDebuggerUrl?: unknown } | null)?.webSocketDebuggerUrl
+  if (typeof url !== 'string') return null
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  const { protocol, hostname, port: urlPort, pathname } = parsed
+  const onPort = protocol === 'ws:' && hostname === '127.0.0.1' && urlPort === String(port)
+  return onPort && pathname.startsWith('/devtools/browser/') ? url : null
+}
+
 export async function launchBrowser(
   request: LaunchRequest,
   deps: LauncherDeps = {}
 ): Promise<LaunchedBrowser> {
-  const { browser, egress, sessionDataPath, personaId, signal, hooks = {} } = request
+  const {
+    browser,
+    egress,
+    sessionDataPath,
+    personaId,
+    signal,
+    hooks = {},
+    connection = 'pipe'
+  } = request
   const {
     spawn = defaultSpawn,
     buildArgs = buildLaunchArgs,
     createProfile = (path: string, family: BrowserFamily) => createSessionProfile(path, family),
     removeProfile = removeSessionProfile,
-    openPersonaProfile: openPersona = openPersonaProfile
+    openPersonaProfile: openPersona = openPersonaProfile,
+    pickPort = pickFreePort,
+    readEndpoint = readJsonVersion,
+    connectSocket = (url: string, timeoutMs: number) => connectCdpSocket(url, { timeoutMs })
   } = deps
   const timeouts = { ...LAUNCHER_TIMEOUTS, ...deps.timeouts }
   const { label } = browser
   const cancelled = (): Error => codedError('The launch was cancelled.', 'BROWSER_LAUNCH_CANCELLED')
   if (signal?.aborted) throw cancelled()
 
+  const port = connection === 'port' ? await pickPort() : null
+  if (signal?.aborted) throw cancelled()
   let profile: SessionProfile | PersonaProfile
   let discardProfile = (): void => {}
   if (personaId === undefined) {
@@ -224,9 +334,15 @@ export async function launchBrowser(
   }
   let child: BrowserChild
   try {
-    const args = buildArgs({ profileDir: profile.profileDir, egress })
+    const args = buildArgs({
+      profileDir: profile.profileDir,
+      egress,
+      connection: port === null ? { kind: 'pipe' } : { kind: 'port', port }
+    })
+    // Port mode hands the browser no pipe descriptors; stderr is read in both.
     child = spawn(browser.executablePath, args, {
-      stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+      stdio:
+        port === null ? ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'ignore', 'pipe'],
       detached: false
     })
   } catch (error) {
@@ -282,8 +398,10 @@ export async function launchBrowser(
     })
   }
 
+  let abandoned = false
   // Kills the process during the start, waits for it to go, and returns the error to throw.
   async function abandon(error: Error): Promise<Error> {
+    abandoned = true
     signal?.removeEventListener('abort', onAbort)
     child.kill('SIGKILL')
     if (await within(processExited, timeouts.killMs)) await exited
@@ -294,18 +412,126 @@ export async function launchBrowser(
     // Node reports a failed spawn with an 'error' event on a later tick.
     throw await abandon(await startFailed.catch((error: Error) => error))
   }
-  if (!isWritable(toBrowser) || !isReadable(fromBrowser)) {
+  if (port === null && (!isWritable(toBrowser) || !isReadable(fromBrowser))) {
     throw await abandon(
       codedError(`${label} could not be started: no debugging pipe.`, 'BROWSER_SPAWN_FAILED')
     )
   }
 
   const during = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, startFailed])
-  const client = createCdpClient({ toBrowser, fromBrowser })
+
+  // The error for a browser that never answered on its connection, once it is closed.
+  function noConnection(code: unknown): Error {
+    const { exit } = state
+    const exitText = exit
+      ? `exit code ${exit.code ?? 'none'}, signal ${exit.signal ?? 'none'}`
+      : 'no exit'
+    const where = port === null ? 'its debugging connection' : `its debugging port ${port}`
+    return codedError(
+      code === 'CDP_TIMEOUT'
+        ? `${label} did not open ${where} within ${seconds(timeouts.connectMs)}, so Birdbrain ` +
+            'closed it.' +
+            (port === null ? '' : ' Another program on this computer may be using that port.')
+        : `${label} did not open ${where}: it exited before answering.`,
+      'BROWSER_NO_CONNECTION',
+      { diagnostic: `${exitText}; stderr: ${(stderrTail ?? Buffer.alloc(0)).toString('utf8')}` }
+    )
+  }
+
+  // Port mode: asks `/json/version` until it answers with a browser socket on this port, then
+  // connects. Rejects with CDP_TIMEOUT once the connect timeout passes, and CDP_DISCONNECTED once
+  // the process has exited.
+  async function openPort(onPort: number): Promise<CdpClient> {
+    let late = false
+    const deadline = setTimeout(() => {
+      late = true
+    }, timeouts.connectMs)
+    try {
+      for (;;) {
+        if (abandoned) throw cancelled()
+        if (state.exit !== null) {
+          throw codedError('The browser exited before answering.', 'CDP_DISCONNECTED')
+        }
+        let endpoint: unknown = null
+        try {
+          endpoint = await readEndpoint(onPort, timeouts.portAskMs)
+        } catch {
+          // Nothing listens yet, or what listens is not an HTTP server.
+        }
+        if (endpoint !== null) {
+          const url = browserSocketUrl(endpoint, onPort)
+          if (url === null) {
+            throw codedError(
+              `${label} could not be confirmed on port ${onPort}: what answered there named no ` +
+                'browser connection on that port, so Birdbrain closed it.',
+              'BROWSER_PORT_NOT_OURS'
+            )
+          }
+          return await connectSocket(url, timeouts.connectMs)
+        }
+        if (late) throw codedError('No answer on the port.', 'CDP_TIMEOUT')
+        await within(processExited, timeouts.portPollMs)
+      }
+    } finally {
+      clearTimeout(deadline)
+    }
+  }
+
+  let client: CdpClient
+  if (port === null) {
+    client = createCdpClient({
+      toBrowser: toBrowser as Writable,
+      fromBrowser: fromBrowser as Readable
+    })
+  } else {
+    try {
+      client = await during(openPort(port))
+    } catch (error) {
+      await abandon(error as Error)
+      const code = (error as { code?: unknown }).code
+      if (code !== 'CDP_TIMEOUT' && code !== 'CDP_DISCONNECTED') throw error
+      throw noConnection(code)
+    }
+  }
 
   client.disconnected.then(async () => {
     if (!(await within(processExited, timeouts.closeMs))) child.kill('SIGKILL')
   })
+
+  if (port !== null) {
+    // Before any other command: the listener must report the pid of the browser Birdbrain spawned.
+    let processInfo: CdpResult<'SystemInfo.getProcessInfo'>['processInfo'] | undefined
+    let why = ''
+    try {
+      ;({ processInfo } = await during(
+        client.send('SystemInfo.getProcessInfo', {}, { timeoutMs: timeouts.connectMs })
+      ))
+    } catch (error) {
+      if (isStartError(error)) {
+        client.close()
+        throw await abandon(error as Error)
+      }
+      why = messageOf(error)
+    }
+    const browserProcess = browserProcessIn(processInfo)
+    if (browserProcess === undefined || browserProcess.id !== child.pid) {
+      // Closed from this side only: the browser behind the socket may be another program's.
+      client.close()
+      throw await abandon(
+        codedError(
+          `${label} could not be confirmed on port ${port}: ` +
+            (why
+              ? `the process check failed (${why})`
+              : browserProcess === undefined
+                ? 'the listener named no browser process'
+                : `the listener is process ${browserProcess.id}, not the browser Birdbrain ` +
+                  `started (process ${child.pid})`) +
+            ', so Birdbrain closed it.',
+          'BROWSER_PORT_NOT_OURS'
+        )
+      )
+    }
+  }
 
   let version: CdpResult<'Browser.getVersion'>
   try {
@@ -314,18 +540,7 @@ export async function launchBrowser(
     await abandon(error as Error)
     const code = (error as { code?: unknown }).code
     if (code !== 'CDP_TIMEOUT' && code !== 'CDP_DISCONNECTED') throw error
-    const { exit } = state
-    const exitText = exit
-      ? `exit code ${exit.code ?? 'none'}, signal ${exit.signal ?? 'none'}`
-      : 'no exit'
-    throw codedError(
-      code === 'CDP_TIMEOUT'
-        ? `${label} did not open its debugging connection within ` +
-            `${seconds(timeouts.connectMs)}, so Birdbrain closed it.`
-        : `${label} did not open its debugging connection: it exited before answering.`,
-      'BROWSER_NO_CONNECTION',
-      { diagnostic: `${exitText}; stderr: ${(stderrTail ?? Buffer.alloc(0)).toString('utf8')}` }
-    )
+    throw noConnection(code)
   }
 
   const identification = identifyBrowser(browser, version)
@@ -601,6 +816,7 @@ export async function launchBrowser(
 
   return {
     pid: child.pid,
+    connection,
     identity: identification.identity,
     profile,
     client,

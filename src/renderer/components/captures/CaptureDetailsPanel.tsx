@@ -76,13 +76,14 @@ interface Props {
   onOpenAddNote: () => void
 }
 
-// The Persona row's wording per Capture Method (ADR-0030; #1833, ruling 47). Any other method
-// shows no row, a duplicate that carries a Persona included (#1499, "Out of scope"), and
-// `launched-passive` gains its wording with #600. A Map, so a method column that holds an
-// inherited object key such as `constructor` finds no wording.
+// The Persona row's wording per Capture Method (ADR-0030; #1833 and #600, ruling 47). Any other
+// method shows no row, a duplicate that carries a Persona included (#1499, "Out of scope"). A
+// Map, so a method column that holds an inherited object key such as `constructor` finds no
+// wording.
 const PERSONA_WORDING = new Map<CaptureMethod, string>([
   ['background', 'persona session used'],
-  ['launched', "captured in the Persona's launched browser"]
+  ['launched', "captured in the Persona's launched browser"],
+  ['launched-passive', "taken without a click in the Persona's launched browser"]
 ])
 
 export function CaptureDetailsPanel({

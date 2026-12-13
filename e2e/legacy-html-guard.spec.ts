@@ -82,7 +82,11 @@ async function seedMhtmlCapture(page: Page, caseId: string) {
 
 // Turns the archive's one MHTML capture into a pre-v11 HTML capture, and adds a
 // file beside it that a relative iframe in the page would resolve to once imported.
-async function rewriteAsLegacy(archivePath: string, page: string): Promise<void> {
+async function rewriteAsLegacy(
+  archivePath: string,
+  page: string,
+  extra: { name: string; data: Buffer }[] = []
+): Promise<void> {
   const entries = readStoredZip(await readFile(archivePath))
   const data = JSON.parse(entries.get('data.json')!.toString('utf-8'))
   const [capture] = data.captures as Record<string, unknown>[]
@@ -97,6 +101,7 @@ async function rewriteAsLegacy(archivePath: string, page: string): Promise<void>
     }))
   out.push({ name: `files/${capture.id}.html`, data: page })
   out.push({ name: 'files/sibling.html', data: '<p>a local file beside the capture</p>' })
+  out.push(...extra)
   await writeFile(archivePath, createStoredZip(out))
 }
 
@@ -106,6 +111,41 @@ async function guestState(electronApp: ElectronApplication) {
     if (!guest) return null
     return { url: guest.getURL(), frames: guest.mainFrame.framesInSubtree.map((f) => f.url) }
   })
+}
+
+// One-pixel PNGs in single colours, for the local-file test below.
+const PNG = {
+  red: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+  green:
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC',
+  blue: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC'
+}
+
+// Pixels inside the viewer that are mostly green, and mostly red or blue, read from the window
+// cropped to the viewer's box: capturing the guest itself fails with `UnknownVizError`. The
+// bitmap's channel order is the platform's, and green is the middle byte in either, so red and
+// blue are counted together.
+async function viewerColours(electronApp: ElectronApplication, page: Page) {
+  const box = await page.getByTestId('legacy-html-viewer').boundingBox()
+  if (!box) return null
+  const rect = {
+    x: Math.ceil(box.x),
+    y: Math.ceil(box.y),
+    width: Math.floor(box.width),
+    height: Math.floor(box.height)
+  }
+  return electronApp.evaluate(async ({ BrowserWindow }, rect) => {
+    const image = await BrowserWindow.getAllWindows()[0].webContents.capturePage(rect)
+    const bitmap = image.toBitmap()
+    let green = 0
+    let redOrBlue = 0
+    for (let i = 0; i + 3 < bitmap.length; i += 4) {
+      const [a, b, c] = [bitmap[i], bitmap[i + 1], bitmap[i + 2]]
+      if (b > 200 && a < 60 && c < 60) green += 1
+      if (b < 60 && ((a > 200 && c < 60) || (c > 200 && a < 60))) redOrBlue += 1
+    }
+    return { green, redOrBlue }
+  }, rect)
 }
 
 test.describe('legacy HTML viewer guard', () => {
@@ -162,6 +202,62 @@ test.describe('legacy HTML viewer guard', () => {
       const after = (await guestState(electronApp))!
       expect(after.url).toBe(loaded.url)
       expect(after.frames.filter((url) => url.startsWith('file:'))).toEqual([loaded.url])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  // #896: a stored page reads no file but its own. One image is a file elsewhere on the
+  // machine, one sits beside the capture in its case folder, and a third is inline data,
+  // which proves the guest's own pixels are what was read. Each is a single colour.
+  test('a stored page shows no local file but its own', async ({ electronApp, page }) => {
+    test.setTimeout(180000)
+    const dir = await mkdtemp(join(tmpdir(), 'birdbrain-legacy-'))
+    try {
+      const elsewhere = join(dir, 'elsewhere.png')
+      await writeFile(elsewhere, Buffer.from(PNG.red, 'base64'))
+      const archivePath = join(dir, 'legacy.birdbrain')
+      const legacyPage =
+        '<html><body style="margin:0">' +
+        `<img src="${pathToFileURL(elsewhere)}" width="120" height="120">` +
+        '<img src="sibling.png" width="120" height="120">' +
+        `<img src="data:image/png;base64,${PNG.green}" width="120" height="120">` +
+        '</body></html>'
+
+      const sourceCaseId = await createCase(page, 'Legacy local files')
+      await seedMhtmlCapture(page, sourceCaseId)
+      await electronApp.evaluate(({ dialog }, path) => {
+        dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath: path })
+      }, archivePath)
+      await page.evaluate(
+        (id) => (window as unknown as Bridge).birdbrain.cases.exportArchive(id),
+        sourceCaseId
+      )
+      await rewriteAsLegacy(archivePath, legacyPage, [
+        { name: 'files/sibling.png', data: Buffer.from(PNG.blue, 'base64') }
+      ])
+      const { newCaseId } = await page.evaluate(
+        (path) => (window as unknown as Bridge).birdbrain.cases.importArchive(path, true),
+        archivePath
+      )
+
+      await page.reload()
+      await page.waitForSelector('[data-testid="app-ready"]', { timeout: 15000 })
+      await page.evaluate((id) => {
+        window.location.hash = `/cases/${id}/captures`
+      }, newCaseId)
+      const rows = page.getByTestId('capture-item')
+      await expect(rows).toHaveCount(1, { timeout: 15000 })
+      await rows.first().click()
+      await page.getByRole('tab', { name: 'Page', exact: true }).click()
+      await expect(page.getByTestId('legacy-html-viewer')).toBeVisible({ timeout: 15000 })
+
+      // The inline image has painted, so the page loaded and its images were settled.
+      await expect
+        .poll(async () => (await viewerColours(electronApp, page))?.green ?? 0, { timeout: 15000 })
+        .toBeGreaterThan(0)
+      expect((await guestState(electronApp))!.url).toMatch(/^file:\/\/\/.*\.html$/)
+      expect((await viewerColours(electronApp, page))!.redOrBlue).toBe(0)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

@@ -697,11 +697,20 @@ test.describe('stored-page viewer links', () => {
         )
       await expect.poll(opened, frame).toBe(true)
 
+      // Back mounts a new guest as well, since a guest loads one file (#896). The
+      // events of the guest it replaces are dropped first, so the load waited for is
+      // the new guest's.
+      await takeGuestEvents(electronApp)
       await back.click()
       await expect(title, frame).toHaveText('Links')
       await expect(back, frame).toHaveCount(0)
       await waitForGuestLoad(electronApp)
-      expect((await guestState(electronApp)).url, frame).toBe(stored)
+      const address = () =>
+        guestState(electronApp).then(
+          ({ url }) => url,
+          () => ''
+        )
+      await expect.poll(address, frame).toBe(stored)
     }
 
     // A link the Case does not hold. This one is on the loopback sentinel, so the

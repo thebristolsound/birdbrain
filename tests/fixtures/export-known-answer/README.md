@@ -1,6 +1,8 @@
 # Export known-answer fixtures
 
 `tests/main/services/exportKnownAnswer.test.ts` reads these files.
+`tests/main/services/exportPassiveKnownAnswer.test.ts` reads `installation-public-key.pem` and
+pins its own answers in the test file.
 
 - `answers.json` holds the pinned answer for each export the test makes: the SHA-256 and size
   of every zip member in zip order, the SHA-256 of the zip, the Package Hash, and what Package

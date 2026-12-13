@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { Star, Check, CopyPlus, RefreshCcw, Clock, FileX } from 'lucide-react'
+import { Star, Check, CopyPlus, RefreshCcw, Clock, FileX, MousePointerBan } from 'lucide-react'
 import { MemberCodeChip } from '@renderer/components/sharing/MemberCodeChip'
 import { COPY, HUE_CLASSES } from '@renderer/components/sharing/memberModel'
 import {
@@ -9,6 +9,7 @@ import {
 import type { Capture, Selector } from '@shared/types'
 import { useCaptureThumbnail } from '@renderer/hooks/useCaptureThumbnail'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
+import { LAUNCHED_PASSIVE_LABEL } from '@renderer/components/captures/captureMethodLabel'
 import type { CaptureView } from '@renderer/components/captures/useCaptureView'
 import {
   formatRelativeTime,
@@ -217,6 +218,16 @@ export function CaptureItem({
             <span className="sr-only">Duplicate of another capture</span>
           </span>
         )}
+        {capture.method === 'launched-passive' && (
+          <span
+            data-testid="passive-list-badge"
+            title={LAUNCHED_PASSIVE_LABEL}
+            className="shrink-0 leading-none"
+          >
+            <MousePointerBan aria-hidden="true" className="h-2.5 w-2.5 text-text-faint" />
+            <span className="sr-only">{LAUNCHED_PASSIVE_LABEL}</span>
+          </span>
+        )}
         <span className="w-24 shrink-0 truncate text-right text-[10px] text-text-faint">
           {hostname}
         </span>
@@ -317,6 +328,18 @@ export function CaptureItem({
             >
               <CopyPlus aria-hidden="true" className="h-[11px] w-[11px] text-text-faint" />
               <span className="sr-only">Duplicate of another capture</span>
+            </span>
+          )}
+          {capture.method === 'launched-passive' && (
+            // Reaches the accessibility tree for the duplicate badge's reason: nobody clicked to
+            // take this Capture, so it must not read as an ordinary one.
+            <span
+              data-testid="passive-thumb-badge"
+              title={LAUNCHED_PASSIVE_LABEL}
+              className="shrink-0 leading-none"
+            >
+              <MousePointerBan aria-hidden="true" className="h-[11px] w-[11px] text-text-faint" />
+              <span className="sr-only">{LAUNCHED_PASSIVE_LABEL}</span>
             </span>
           )}
           <span className="shrink-0 text-[10px] text-text-faint" title={fullTimestamp}>

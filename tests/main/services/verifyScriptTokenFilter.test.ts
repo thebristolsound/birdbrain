@@ -17,12 +17,16 @@ import { HAS_JQ } from '../../helpers/jq'
 const TOKEN_FILTER = VERIFY_RECIPES.signedTokenFilter
 
 // The text these tests read is the same in every package; only the manifest
-// schema section varies (verifyRunbook.test.ts).
-const VERIFY_RUNBOOK = buildVerifyRunbook({
-  requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
-  readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
-  appVersion: '0.0.0'
-})
+// schema section and the paragraph on Captures taken without a click vary
+// (verifyRunbook.test.ts).
+const VERIFY_RUNBOOK = buildVerifyRunbook(
+  {
+    requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
+    readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+    appVersion: '0.0.0'
+  },
+  { holdsPassiveCapture: false }
+)
 
 const HASH = 'a'.repeat(64)
 const stamp = (subject?: string, tsaToken: unknown = `token-${subject ?? 'absent'}`): string =>

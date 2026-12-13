@@ -1982,11 +1982,14 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
 // tokens from the local test authority, is in sharedCaseExport.test.ts.
 describe("the runbook's receipt block under a plain shell", () => {
   const receiptBlocks = extractRunbookBlocks(
-    buildVerifyRunbook({
-      requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
-      readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
-      appVersion: '0.0.0'
-    })
+    buildVerifyRunbook(
+      {
+        requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
+        readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+        appVersion: '0.0.0'
+      },
+      { holdsPassiveCapture: false }
+    )
   ).filter((block) => block.code.includes('receipt=$(mktemp)'))
   const [receiptBlock] = receiptBlocks
   let dir = ''
@@ -2138,12 +2141,16 @@ describe("the runbook's receipt block under a plain shell", () => {
 
 describe('runbook block extraction', () => {
   // The blocks are the same in every package; only the manifest schema section
-  // varies, and it holds none (verifyRunbook.test.ts).
-  const VERIFY_RUNBOOK = buildVerifyRunbook({
-    requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
-    readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
-    appVersion: '0.0.0'
-  })
+  // and the paragraph on Captures taken without a click vary, and neither holds
+  // one (verifyRunbook.test.ts).
+  const VERIFY_RUNBOOK = buildVerifyRunbook(
+    {
+      requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
+      readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+      appVersion: '0.0.0'
+    },
+    { holdsPassiveCapture: false }
+  )
 
   it('tags each block with the step it sits under and reports its placeholders', () => {
     const blocks = extractRunbookBlocks(VERIFY_RUNBOOK)

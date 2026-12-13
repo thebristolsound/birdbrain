@@ -1449,21 +1449,69 @@ describe('certification from a literal input', () => {
       expect(certify([withoutPersona])).not.toContain(LAUNCHED_PERSONA_SENTENCE)
     })
 
-    // Only `launched` has a sentence here: a Duplicate copies its source's Persona fields, and
-    // `launched-passive` gains its wording with #600.
+    // Only the launched methods have a sentence here: a Duplicate copies its source's Persona
+    // fields.
     it('renders any other method carrying a Persona as it renders it without one', () => {
-      for (const method of [
-        'background',
-        'duplicate',
-        'extension',
-        'launched-passive',
-        'companion'
-      ] as const) {
+      for (const method of ['background', 'duplicate', 'extension', 'companion'] as const) {
         const other = { ...launched, method }
         const html = certify([other])
         expect(html, method).not.toContain(LAUNCHED_PERSONA_SENTENCE)
         expect(html, method).toBe(certify([{ ...withoutPersona, method }]))
       }
+    })
+
+    // #600, ruling 47: a Capture nobody clicked to take is named on this document, with a
+    // Persona or without one.
+    describe('and a launched-passive Capture', () => {
+      const passive: Capture = { ...launched, id: 'cap-kat-p', method: 'launched-passive' }
+      const passiveWithoutPersona: Capture = {
+        ...withoutPersona,
+        id: 'cap-kat-q',
+        method: 'launched-passive'
+      }
+
+      it("says one with a Persona was taken without a click in the Persona's browser", () => {
+        const html = certify([passive])
+        expect(html).toContain(`${TSA_SENTENCE_END} ${LAUNCHED_PASSIVE_PERSONA_SENTENCE}</p>`)
+        expect(html).not.toContain(LAUNCHED_PERSONA_SENTENCE)
+        expect(html).not.toContain(LAUNCHED_PASSIVE_SENTENCE)
+        expect(html).not.toContain('Harbor Desk')
+      })
+
+      it('says one with no Persona was taken without a click in the launched browser', () => {
+        const html = certify([passiveWithoutPersona])
+        expect(html).toContain(`${TSA_SENTENCE_END} ${LAUNCHED_PASSIVE_SENTENCE}</p>`)
+        expect(html).not.toContain(LAUNCHED_PASSIVE_PERSONA_SENTENCE)
+      })
+
+      it('prints each sentence once, launched first and the Duplicate sentence last', () => {
+        const duplicate: Capture = {
+          ...passive,
+          id: 'cap-kat-d',
+          method: 'duplicate',
+          duplicateOfCaptureId: passive.id
+        }
+        const html = certify([
+          passiveWithoutPersona,
+          passive,
+          launched,
+          duplicate,
+          { ...passive, id: 'cap-kat-r' }
+        ])
+        expect(html).toContain(
+          `${TSA_SENTENCE_END} ${LAUNCHED_PERSONA_SENTENCE} ${LAUNCHED_PASSIVE_PERSONA_SENTENCE} ` +
+            `${LAUNCHED_PASSIVE_SENTENCE} ${DUPLICATE_SENTENCE}</p>`
+        )
+        for (const sentence of [LAUNCHED_PASSIVE_PERSONA_SENTENCE, LAUNCHED_PASSIVE_SENTENCE]) {
+          expect(html.split(sentence)).toHaveLength(2)
+        }
+      })
+
+      // #599 criterion 1.
+      it('never calls it witnessed', () => {
+        const html = certify([passive, passiveWithoutPersona])
+        expect(html).not.toMatch(/witness/i)
+      })
     })
   })
 })
@@ -1474,3 +1522,11 @@ const DUPLICATE_SENTENCE =
 
 const LAUNCHED_PERSONA_SENTENCE =
   "A capture whose method is launched and whose manifest entry names a Persona was captured in the Persona's launched browser."
+
+const LAUNCHED_PASSIVE_PERSONA_SENTENCE =
+  'A capture whose method is launched-passive and whose manifest entry names a Persona was ' +
+  "taken without a click in the Persona's launched browser."
+
+const LAUNCHED_PASSIVE_SENTENCE =
+  'A capture whose method is launched-passive and whose manifest entry names no Persona was ' +
+  'taken without a click in the launched browser.'

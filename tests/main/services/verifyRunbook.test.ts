@@ -15,8 +15,13 @@ const ROOT = join(__dirname, '..', '..', '..')
 const render = (
   requiredSchemaVersion: number,
   readerSchemaVersion = MANIFEST_SCHEMA_VERSION,
-  appVersion = '1.2.3-beta.4'
-): string => buildVerifyRunbook({ requiredSchemaVersion, readerSchemaVersion, appVersion })
+  appVersion = '1.2.3-beta.4',
+  holdsPassiveCapture = false
+): string =>
+  buildVerifyRunbook(
+    { requiredSchemaVersion, readerSchemaVersion, appVersion },
+    { holdsPassiveCapture }
+  )
 
 // The runbook wraps prose at any space, so the assertions read it collapsed.
 const prose = (text: string): string => text.replace(/\s+/g, ' ')
@@ -133,5 +138,43 @@ describe('buildVerifyRunbook', () => {
       'Entries with `schemaVersion` 2 or above additionally carry an RSA `signature` ' +
         'over that hash.'
     )
+  })
+})
+
+// #600: the paragraph on a Capture taken without a click, printed only in a package that holds
+// one, so every other package's VERIFY.md stays byte for byte as it was.
+describe('buildVerifyRunbook on a package holding a launched-passive Capture', () => {
+  const PARAGRAPH =
+    '**Captures taken without a click.** At least one capture entry this package encloses has ' +
+    '`method: "launched-passive"`. A Capture Session running in a browser Birdbrain launched ' +
+    'took such a capture without a click, so it is never operator-witnessed. Its ' +
+    '`passiveRule` names the rule that took it: `"every-page"` for every page that loads, or ' +
+    '`"selector-match"` for pages a Selector matches. The entry names no Selector. Its Capture ' +
+    'Scope is the launched browser: the entry states that boundary through its method, as one ' +
+    'the capture engine enforced, not as an operator declaration.'
+  const without = render(8, 8, '1.0.0', false)
+  const holding = render(8, 8, '1.0.0', true)
+
+  it('explains the method, its rule and its Capture Scope', () => {
+    expect(prose(holding)).toContain(PARAGRAPH)
+  })
+
+  it('prints nothing about it in a package without one', () => {
+    expect(without).not.toContain('launched-passive')
+    expect(without).not.toContain('passiveRule')
+    expect(without).not.toContain('without a click')
+  })
+
+  it('adds the paragraph and nothing else, in Step 5 after the credentials paragraph', () => {
+    const start = holding.indexOf('**Captures taken without a click.**')
+    const end = holding.indexOf('\n\n', start)
+    expect(start).toBeGreaterThan(holding.indexOf('**What the Transaction Record holds of'))
+    expect(end).toBeLessThan(holding.indexOf('**Exhibits of other kinds.**'))
+    expect(holding.slice(0, start) + holding.slice(end + 2)).toBe(without)
+  })
+
+  // #599 criterion 1, as the design's "Capture Methods" section states it.
+  it('calls the Capture witnessed only to say it never is', () => {
+    expect(prose(holding).match(/[^ ]+ [^ ]*witness[^ ]*/gi)).toEqual(['never operator-witnessed.'])
   })
 })

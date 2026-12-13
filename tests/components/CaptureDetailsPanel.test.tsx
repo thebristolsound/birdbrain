@@ -588,10 +588,29 @@ describe('CaptureDetailsPanel Persona row', () => {
     expect(screen.queryByTestId('capture-details-persona')).toBeNull()
   })
 
-  // A duplicate copies its source's Persona fields, but no Persona session rendered it, and
-  // `launched-passive` gains its wording with #600.
+  // Ruling 47's wording for a Capture a running Capture Session took (#600).
+  it('names the Persona of a launched-passive Capture as taken without a click', async () => {
+    const label = 'Harbor Desk'
+    renderPanel({ capture: { ...capture, method: 'launched-passive', personaLabel: label } })
+
+    const row = await screen.findByTestId('capture-details-persona')
+    expect(row.textContent).toBe(
+      `${label}· taken without a click in the Persona's launched browser`
+    )
+    expect(
+      within(row).getByText("· taken without a click in the Persona's launched browser").className
+    ).toBe('text-text-muted')
+  })
+
+  it('shows no row for a launched-passive Capture made with no Persona', async () => {
+    renderPanel({ capture: { ...capture, method: 'launched-passive' } })
+    await screen.findByTestId('capture-details-actions-btn')
+    expect(screen.queryByTestId('capture-details-persona')).toBeNull()
+  })
+
+  // A duplicate copies its source's Persona fields, but no Persona session rendered it.
   it('shows no row for any other method, even one that carries a Persona', async () => {
-    for (const method of ['duplicate', 'extension', 'launched-passive', 'companion'] as const) {
+    for (const method of ['duplicate', 'extension', 'companion'] as const) {
       renderPanel({ capture: { ...capture, method, personaLabel: 'Harbor Desk' } })
       await screen.findByTestId('capture-details-actions-btn')
       expect(screen.queryByTestId('capture-details-persona')).toBeNull()
@@ -645,6 +664,29 @@ describe('CaptureDetailsPanel provenance line', () => {
     )
 
     expect(await screen.findByText(/Duplicate/)).toBeTruthy()
+  })
+
+  // #600: a Capture taken without a click names that on its Captured row, with or without a
+  // Persona, so it never reads as the unlabelled, operator-witnessed `extension` baseline.
+  it('says a launched-passive Capture was taken without a click', async () => {
+    for (const personaLabel of [undefined, 'Harbor Desk']) {
+      renderPanel({ capture: { ...capture, method: 'launched-passive', personaLabel } })
+      expect(
+        (await screen.findByText(/MHTML Archive/)).textContent?.endsWith(
+          ' · MHTML Archive · Taken without a click'
+        )
+      ).toBe(true)
+      cleanup()
+    }
+  })
+
+  it('never calls a launched-passive Capture witnessed', async () => {
+    renderPanel({
+      capture: { ...capture, method: 'launched-passive', personaLabel: 'Harbor Desk' }
+    })
+    await screen.findByTestId('capture-details-persona')
+    expect(document.body.textContent).toMatch(/without a click/)
+    expect(document.body.textContent).not.toMatch(/witness/i)
   })
 })
 

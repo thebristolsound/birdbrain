@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { pathToFileURL } from 'url'
 import { readStoredZip } from '@main/services/zipRead'
 import { createStoredZip } from '@main/services/zip'
+import { LEGACY_HTML_PARTITION } from '@shared/constants'
 
 type Page = import('@playwright/test').Page
 type ElectronApplication = import('@playwright/test').ElectronApplication
@@ -111,6 +112,31 @@ async function guestState(electronApp: ElectronApplication) {
     if (!guest) return null
     return { url: guest.getURL(), frames: guest.mainFrame.framesInSubtree.map((f) => f.url) }
   })
+}
+
+// How each `file:` request on a partition ended: its error, or null when it loaded. The
+// guest runs with JavaScript off, so the test reads its image requests rather than its page.
+// The app sets no completion listener on the evidence partitions, so these two replace none.
+type FileRequest = { url: string; error: string | null }
+
+async function recordFileRequests(electronApp: ElectronApplication, partition: string) {
+  await electronApp.evaluate(({ session }, partition) => {
+    const settled: FileRequest[] = []
+    Object.assign(globalThis, { fileRequests: settled })
+    const { webRequest } = session.fromPartition(partition)
+    webRequest.onCompleted((d) => {
+      if (d.url.startsWith('file:')) settled.push({ url: d.url, error: null })
+    })
+    webRequest.onErrorOccurred((d) => {
+      if (d.url.startsWith('file:')) settled.push({ url: d.url, error: d.error })
+    })
+  }, partition)
+}
+
+async function fileRequests(electronApp: ElectronApplication): Promise<FileRequest[]> {
+  return electronApp.evaluate(
+    () => (globalThis as unknown as { fileRequests: FileRequest[] }).fileRequests
+  )
 }
 
 // One-pixel PNGs in single colours, for the local-file test below.
@@ -248,11 +274,17 @@ test.describe('legacy HTML viewer guard', () => {
       }, newCaseId)
       const rows = page.getByTestId('capture-item')
       await expect(rows).toHaveCount(1, { timeout: 15000 })
+      await recordFileRequests(electronApp, LEGACY_HTML_PARTITION)
       await rows.first().click()
       await page.getByRole('tab', { name: 'Page', exact: true }).click()
       await expect(page.getByTestId('legacy-html-viewer')).toBeVisible({ timeout: 15000 })
 
-      // The inline image has painted, so the page loaded and its images were settled.
+      // Both forbidden images have settled, refused, so neither can paint after the read below.
+      const forbidden = async () =>
+        (await fileRequests(electronApp)).filter(({ url }) => url.endsWith('.png'))
+      await expect.poll(async () => (await forbidden()).length, { timeout: 15000 }).toBe(2)
+      for (const { error } of await forbidden()) expect(error).toBe('net::ERR_BLOCKED_BY_CLIENT')
+      // The inline image has painted, so the page loaded and its pixels are on screen.
       await expect
         .poll(async () => (await viewerColours(electronApp, page))?.green ?? 0, { timeout: 15000 })
         .toBeGreaterThan(0)

@@ -1397,9 +1397,10 @@ export interface IpcInvokeContract {
   'launchedBrowser:chosenRefusal': { args: []; result: string | null }
   'launchedBrowser:status': { args: []; result: LaunchedBrowserStatus }
   // `options.connection` is the pipe or port mode (ADR-0034, amended 2026-12-01). A launch that
-  // joins a running Capture Session must ask for that session's connection. With
-  // `options.personaId` the browser runs on that Persona's browser profile; without, on a
-  // throwaway one.
+  // joins a running Capture Session must ask for that session's connection, and name its
+  // passive rule. With `options.personaId` the browser runs on that Persona's browser profile;
+  // without, on a throwaway one. With `options.passive` it takes passive Captures by that rule
+  // (#600); a value that is not a rule is refused.
   'launchedBrowser:launch': {
     args: [executablePath: string, options: LaunchedBrowserLaunchOptions]
     result: LaunchedBrowserStatus

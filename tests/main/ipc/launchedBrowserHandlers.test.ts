@@ -256,6 +256,46 @@ describe('launchedBrowserHandlers', () => {
     expect(service.launch).not.toHaveBeenCalled()
   })
 
+  // #600: the start dialog's passive rule reaches the service, which signs it onto each passive
+  // Capture's entry. The launch above, which names none, reaches it with none.
+  it.each(['every-page', 'selector-match'] as const)(
+    'passes the passive rule %s to the service',
+    async (passive) => {
+      settings.setLaunchedBrowserExecutable(chosenPath)
+      const service = fakeService()
+      const { handlers } = setup(service)
+
+      await handlers['launchedBrowser:launch'](caller, chosenPath, {
+        ...PIPE,
+        personaId: 'persona-a',
+        passive
+      })
+      expect(service.launch).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        connection: 'pipe',
+        personaId: 'persona-a',
+        passive
+      })
+    }
+  )
+
+  it('refuses a launch that names no known passive rule, starting nothing', async () => {
+    settings.setLaunchedBrowserExecutable(chosenPath)
+    const service = fakeService()
+    const { handlers } = setup(service)
+    for (const passive of ['Every-page', 'every page', '', null, 0, true, {}, ['every-page']]) {
+      await expect(
+        handlers['launchedBrowser:launch'](caller, chosenPath, {
+          ...PIPE,
+          passive
+        } as unknown as Parameters<(typeof handlers)['launchedBrowser:launch']>[2])
+      ).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+        message: 'The launch named no known passive capture rule.'
+      })
+    }
+    expect(service.launch).not.toHaveBeenCalled()
+  })
+
   it('starts nothing for a path that no listed browser has', async () => {
     const service = fakeService()
     const { handlers } = setup(service)

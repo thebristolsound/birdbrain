@@ -571,3 +571,70 @@ describe('port mode', () => {
     expect(screen.queryByText('Port mode')).toBeNull()
   })
 })
+
+// Passive capture in the panel (#600, ruling 2 of 2026-12-13): the rule in force beside the port
+// mode badge, and one line for the Capture Session's route changes, which take no Capture.
+describe('passive capture', () => {
+  const EVERY_PAGE = { ...SUMMARY, passive: 'every-page' as const }
+  const ROUTED = { url: 'https://ferry.test/routes/wed', earlier: 2 }
+  const FORMS = [
+    ['the rail', { form: 'rail' as const }],
+    ['the tabbed panel', { form: 'rail' as const, tabbed: true }],
+    ['the pop-out', { form: 'window' as const }]
+  ] as const
+
+  it.each(FORMS)('names the rule in force beside the port mode badge in %s', async (_, form) => {
+    mount({ ...form, status: { state: 'open', browser: { ...EVERY_PAGE, connection: 'port' } } })
+    const badge = await screen.findByTestId('capture-session-passive')
+    expect(badge.textContent).toBe('Capturing every page that loads')
+    expect(badge.previousElementSibling).toBe(screen.getByTestId('capture-session-port-mode'))
+  })
+
+  it('names the Selector rule in its own words', async () => {
+    mount({ status: { state: 'open', browser: { ...SUMMARY, passive: 'selector-match' } } })
+    expect((await screen.findByTestId('capture-session-passive')).textContent).toBe(
+      'Capturing pages a Selector matches'
+    )
+  })
+
+  it('names no rule for a launch that named none, and shows no route change line', async () => {
+    mount()
+    await screen.findByText('Launched Google Chrome')
+    expect(screen.queryByTestId('capture-session-passive')).toBeNull()
+    expect(screen.queryByTestId('capture-session-route-change')).toBeNull()
+  })
+
+  it('says nothing of passive capture once the browser has closed', async () => {
+    mount({
+      status: { state: 'closed', browser: { ...EVERY_PAGE, tabs: [], routeChange: ROUTED } }
+    })
+    await screen.findByRole('button', { name: 'Stop Capture Session' })
+    expect(screen.queryByTestId('capture-session-passive')).toBeNull()
+    expect(screen.queryByTestId('capture-session-route-change')).toBeNull()
+    expect(document.body.textContent).not.toContain('Capturing')
+  })
+
+  it.each(FORMS)(
+    'shows the latest route change as not captured, counting the earlier ones, in %s',
+    async (_, form) => {
+      mount({ ...form, status: { state: 'open', browser: { ...EVERY_PAGE, routeChange: ROUTED } } })
+      const line = await screen.findByTestId('capture-session-route-change')
+      expect(line.textContent).toBe(
+        'Route changed, not captured:https://ferry.test/routes/wed· 2 earlier'
+      )
+      expect(screen.getAllByTestId('capture-session-route-change')).toHaveLength(1)
+    }
+  )
+
+  it('shows the first route change with no count', async () => {
+    mount({
+      status: {
+        state: 'open',
+        browser: { ...EVERY_PAGE, routeChange: { url: 'https://ferry.test/#map', earlier: 0 } }
+      }
+    })
+    expect((await screen.findByTestId('capture-session-route-change')).textContent).toBe(
+      'Route changed, not captured:https://ferry.test/#map'
+    )
+  })
+})

@@ -29,11 +29,14 @@ import {
   matchesNow,
   noticeCard,
   panelView,
+  passiveBadge,
+  routeChangeLine,
   tabCount,
   tabStatus,
   tabTitle,
   type MatchesNow,
-  type PanelView
+  type PanelView,
+  type RouteChangeLine
 } from '@renderer/components/launchedBrowser/captureSessionPanelModel'
 
 // The rail and its overlay list the tabs; the top bar's popover and the pop-out's window count
@@ -88,7 +91,7 @@ export function CaptureSessionPanel({
 }
 
 function BrowserBody({
-  view: { kind, browser },
+  view,
   form,
   onDone,
   showOpenCase,
@@ -100,6 +103,7 @@ function BrowserBody({
   showOpenCase: boolean
   tabbed: boolean
 }) {
+  const { kind, browser } = view
   const openStartDialog = useAppStore((s) => s.openStartDialog)
   const setStopConfirmOpen = useAppStore((s) => s.setStopConfirmOpen)
   const { data: cases = [] } = useQuery(casesQueryOptions)
@@ -110,6 +114,9 @@ function BrowserBody({
   const { label, caseId, persona, version, sessionStartedAt, tabs, extensionWarnings, connection } =
     browser
   const portBadge = connection === 'port' && <PortModeBadge />
+  const passive = passiveBadge(view)
+  const passiveTag = passive && <PassiveBadge text={passive} />
+  const routeLine = routeChangeLine(view)
   const name = launchedBrowserName(label)
   // "Launched Chrome · Harbor Desk" (`1f`): the Persona the launch took, fixed for its life.
   const personaPart = persona && (
@@ -219,6 +226,7 @@ function BrowserBody({
               {personaPart}
               {version && <span className="text-text-muted">{version}</span>}
               {portBadge}
+              {passiveTag}
             </div>
             <IntoCase form={form} caseId={caseId} caseName={caseName} egress={egressText} />
             {closingLine}
@@ -228,10 +236,13 @@ function BrowserBody({
       ) : (
         <div className={cn('flex flex-col gap-[3px] border-b border-border', pad)}>
           <div className="flex items-center gap-1.5">
-            <PanelTitle />
-            {sessionStartedAt !== null && <Elapsed since={sessionStartedAt} />}
-            {portBadge}
-            <span className="flex-1" />
+            {/* The badges wrap under the title, so Pop out and Stop keep their place. */}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <PanelTitle />
+              {sessionStartedAt !== null && <Elapsed since={sessionStartedAt} />}
+              {portBadge}
+              {passiveTag}
+            </div>
             {!inPopOut && (
               <Button
                 variant="link"
@@ -266,6 +277,11 @@ function BrowserBody({
       {extensionWarnings.length > 0 && (
         <div className={pad}>
           <ExtensionWarning count={extensionWarnings.length} egress={egressText} />
+        </div>
+      )}
+      {routeLine && (
+        <div className={cn('border-b border-border', pad)}>
+          <RouteChangeNote line={routeLine} />
         </div>
       )}
       {capturesHere && kind === 'open' && <CaptureControl browser={browser} pad={pad} />}
@@ -344,6 +360,36 @@ function PortModeBadge() {
     >
       Port mode
     </Badge>
+  )
+}
+
+// The passive rule in force (#600), on the accent tokens: it states what the session takes, and
+// warns of nothing.
+function PassiveBadge({ text }: { text: string }) {
+  return (
+    <Badge
+      variant="accent"
+      data-testid="capture-session-passive"
+      className="px-1.5 font-display text-[10px] font-semibold"
+    >
+      {text}
+    </Badge>
+  )
+}
+
+function RouteChangeNote({ line: { label, url, earlier } }: { line: RouteChangeLine }) {
+  return (
+    // A narrow form wraps the address under the label rather than cut it to nothing.
+    <div
+      data-testid="capture-session-route-change"
+      className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-text-muted"
+    >
+      <span className="shrink-0">{label}</span>
+      <span title={url} className="min-w-0 max-w-full truncate font-mono text-[10px]">
+        {url}
+      </span>
+      {earlier && <span className="shrink-0">· {earlier}</span>}
+    </div>
   )
 }
 

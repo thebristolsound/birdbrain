@@ -4,7 +4,8 @@ import type {
   LaunchedBrowserSummary,
   LaunchedBrowserTab,
   LaunchedCaptureProgress,
-  LaunchedCaptureShortcut
+  LaunchedCaptureShortcut,
+  PassiveCaptureRule
 } from '@shared/types'
 import {
   LIST_PANEL,
@@ -15,7 +16,8 @@ import { WAYBACK_PANEL_WIDTH_PX } from '@renderer/components/captures/waybackPan
 
 // What the Capture Session panel (S3: `1f`, `2a`, `2c`, `2d`) shows, and where it docks, with the
 // clicked-Capture step's capture target, Capture control and per-tab "from first request" chip
-// (#1832), and each tab's "matches now" Selectors (#2423).
+// (#1832), each tab's "matches now" Selectors (#2423), and the passive rule and route changes
+// (#600).
 
 export const PANEL_WIDTH_PX = 320
 
@@ -194,6 +196,41 @@ export function matchesNow(tab: LaunchedBrowserTab): MatchesNow | null {
     label: 'matches now',
     selectors: tab.matchesNow.map(({ id, label, pattern }) => ({ id, name: label || pattern })),
     tip: MATCHES_NOW_TIP
+  }
+}
+
+// The badge beside the port mode badge, in the words of the maintainer's ruling 2 of 2026-12-13.
+const PASSIVE_BADGES: Readonly<Record<PassiveCaptureRule, string>> = {
+  'every-page': 'Capturing every page that loads',
+  'selector-match': 'Capturing pages a Selector matches'
+}
+
+// The rule the open browser takes passive Captures by (#600), or null for a launch that named
+// none. Passive capture stops when the Capture Session stops and when the browser closes, so a
+// closing or closed browser shows none.
+export function passiveBadge(view: PanelView): string | null {
+  if (view.kind !== 'open' || !view.browser.passive) return null
+  return PASSIVE_BADGES[view.browser.passive]
+}
+
+export interface RouteChangeLine {
+  label: string
+  url: string
+  // How many route changes came before the one the line names, or null for none.
+  earlier: string | null
+}
+
+// The one line for the Capture Session's route changes inside a page, which passive capture
+// reports and takes no Capture of (ruling 2 of 2026-12-13). Each new one replaces the address and
+// adds to the count, so a burst adds no line. Shown while the browser is open; main forgets them
+// when the Capture Session stops.
+export function routeChangeLine(view: PanelView): RouteChangeLine | null {
+  if (view.kind !== 'open' || !view.browser.routeChange) return null
+  const { url, earlier } = view.browser.routeChange
+  return {
+    label: 'Route changed, not captured:',
+    url,
+    earlier: earlier > 0 ? `${earlier} earlier` : null
   }
 }
 

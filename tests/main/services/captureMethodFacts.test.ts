@@ -6,7 +6,7 @@ import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { insertCapture } from '@main/services/db/captureRepo'
-import { initManifest } from '@main/services/manifest'
+import * as manifest from '@main/services/manifest'
 import { createCaptureStore, type CaptureStore } from '@main/services/captureStore'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
@@ -54,11 +54,12 @@ beforeEach(async () => {
   caseId = createCase({ name: 'Method facts' }).id
   ensureCaseDir(caseId)
   caseDir = join(tempDir, 'captures', caseId)
-  initManifest(caseDir)
+  manifest.initManifest(caseDir)
   store = createCaptureStore({ getRoot: () => join(tempDir, 'captures') })
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   closeDatabase()
   resetInstallationId()
   rmSync(tempDir, { recursive: true, force: true })
@@ -122,6 +123,18 @@ describe('readCaptureMethodFacts', () => {
   it('withholds every value when the row index names no capture entry', async () => {
     await seed()
     sql('UPDATE captures SET manifest_index = 40 WHERE id = ?', ENGINE_ID)
+    expect(readCaptureMethodFacts(ENGINE_ID, store)).toEqual({ status: 'withheld' })
+  })
+
+  it('withholds every value when the raw entry disagrees with the verified chain', async () => {
+    await seed()
+    const chains = manifest.readCaseChains(caseDir)
+    expect(chains.own.chain.valid).toBe(true)
+    expect(chains.own.chain.captureEntriesByIndex.size).toBe(1)
+    // Verification normally rejects malformed entries first. Exercise the reader's guard
+    // against a disagreement between the verified index and the raw entries it receives.
+    chains.own.entries = chains.own.entries.map((entry) => ({ ...entry, method: 'unknown' }))
+    vi.spyOn(manifest, 'readCaseChains').mockReturnValueOnce(chains)
     expect(readCaptureMethodFacts(ENGINE_ID, store)).toEqual({ status: 'withheld' })
   })
 

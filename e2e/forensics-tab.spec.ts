@@ -1,5 +1,8 @@
 import { createServer as createHttpsServer, type Server } from 'https'
 import { createHash, X509Certificate } from 'crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
 import { createCase, seedCapture, serverToken } from './fixtures/seed'
@@ -152,7 +155,7 @@ test.describe('Forensics tab', () => {
 // sent through a SOCKS5 proxy signs every fact the section shows, and an extension capture taken
 // while the Egress was Direct signs none of them. The target and the proxy both run on
 // 127.0.0.1, through the e2e loopback switch (#1726) and the test certificate allowance.
-const LONG_LABEL = 'Harbor proxy, Amsterdam exit, rotating residential pool, second floor rack'
+const LONG_LABEL = 'HarborProxyAmsterdamExitRotatingResidentialPoolSecondFloorRack'.repeat(2)
 
 interface ActivityEvent {
   type: string
@@ -207,9 +210,15 @@ test.describe('How it was taken', () => {
   let target: Server
   let targetUrl: string
   let proxy: Socks5Proxy
+  let caDir: string
+  const previousExtraCaCerts = process.env.NODE_EXTRA_CA_CERTS
 
   test.beforeAll(async () => {
-    const { key, cert } = makeTestCertificate()
+    const { key, cert, ca } = makeTestCertificate()
+    caDir = mkdtempSync(join(tmpdir(), 'birdbrain-method-ca-'))
+    const caPath = join(caDir, 'ca.pem')
+    writeFileSync(caPath, ca)
+    process.env.NODE_EXTRA_CA_CERTS = caPath
     target = createHttpsServer({ key, cert }, (_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' })
       res.end('<!doctype html><title>Method Fixture</title><p>method fixture page</p>')
@@ -228,8 +237,11 @@ test.describe('How it was taken', () => {
   test.afterAll(async () => {
     delete process.env.BIRDBRAIN_E2E_ALLOW_LOOPBACK
     delete process.env.BIRDBRAIN_E2E_TRUST_CERT_SHA256
+    if (previousExtraCaCerts === undefined) delete process.env.NODE_EXTRA_CA_CERTS
+    else process.env.NODE_EXTRA_CA_CERTS = previousExtraCaCerts
     await proxy.close()
     await new Promise<void>((resolve) => target.close(() => resolve()))
+    rmSync(caDir, { recursive: true, force: true })
   })
 
   test('shows every fact a background capture signed, and none for an extension capture', async ({
@@ -292,6 +304,18 @@ test.describe('How it was taken', () => {
     const panel = await section.boundingBox()
     const value = await egress.getByTestId('fact-recorded').boundingBox()
     expect(panel && value && value.x + value.width <= panel.x + panel.width).toBe(true)
+    expect(
+      await egress.evaluate((element) => {
+        const range = document.createRange()
+        const value = element.querySelector('[data-testid="fact-recorded"]')
+        if (!value) throw new Error('The Egress value is missing')
+        range.selectNodeContents(value)
+        const bounds = element.getBoundingClientRect()
+        return Array.from(range.getClientRects()).every(
+          (rect) => rect.right <= bounds.right + 1 && rect.left >= bounds.left - 1
+        )
+      })
+    ).toBe(true)
 
     // The extension capture records none of them.
     await page.getByTestId('capture-item').filter({ hasText: 'Extension Method' }).click()
@@ -315,6 +339,36 @@ test.describe('How it was taken', () => {
     const bound = page.getByTestId('bound-tls-details')
     await expect(bound).toContainText('127.0.0.1', { timeout: 15000 })
     await expect(bound).toContainText('Birdbrain Test CA')
-    await expect(page.getByTestId('tls-section')).not.toContainText('Birdbrain Test CA')
+    await expect(page.getByTestId('tls-section')).toContainText(
+      'No certificate chain was re-fetched.'
+    )
+  })
+
+  test('keeps bound connection values out of a real re-fetched certificate chain', async ({
+    page
+  }) => {
+    test.setTimeout(180000)
+    const caseId = await createCase(page, 'Direct TLS Method E2E')
+    const end = await recaptureThrough(page, caseId, targetUrl)
+    expect(end.type).toBe('stored')
+    await page.getByRole('button', { name: 'Data', exact: true }).click()
+    await page.waitForURL(/#\/cases\/.+\/data/)
+    await page
+      .getByRole('grid', { name: 'Artifacts' })
+      .locator('[data-testid^="artifact-row-"]')
+      .filter({ hasText: 'Method Fixture' })
+      .click()
+    await page.getByTestId('artifact-tabs').getByRole('tab', { name: 'Headers & TLS' }).click()
+    const bound = page.getByTestId('bound-tls-details')
+    await expect(bound).toContainText(/TLS 1\.[23]/)
+    await expect(bound).toContainText('Birdbrain Test CA')
+    const chain = page.getByTestId('tls-section')
+    await expect(chain.getByTestId('tls-cert-0')).toContainText('Birdbrain Test CA')
+    await expect(chain).toContainText('Corroboration only')
+    await expect(chain).not.toContainText(/TLS 1\.[23]/)
+    await expect(chain.getByText('Key exchange', { exact: true })).toHaveCount(0)
+    await expect(chain.getByText('Cipher', { exact: true })).toHaveCount(0)
+    await expect(chain.getByTestId('bound-tls-details')).toHaveCount(0)
+    await expect(page.getByTestId('bound-tls')).not.toContainText('Corroboration only')
   })
 })

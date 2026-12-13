@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 // A leaf for 127.0.0.1 from a test authority made for this run. No key material is committed.
-export function makeTestCertificate(): { key: string; cert: string } {
+export function makeTestCertificate(): { key: string; cert: string; ca: string } {
   const dir = mkdtempSync(join(tmpdir(), 'birdbrain-tr-tls-'))
   const run = (args: string[]) => execFileSync('openssl', args, { stdio: 'pipe', cwd: dir })
   const key = ['-newkey', 'rsa:2048', '-nodes']
@@ -30,7 +30,8 @@ export function makeTestCertificate(): { key: string; cert: string } {
     )
     return {
       key: readFileSync(join(dir, 'leaf.key'), 'utf8'),
-      cert: readFileSync(join(dir, 'leaf.pem'), 'utf8')
+      cert: readFileSync(join(dir, 'leaf.pem'), 'utf8'),
+      ca: readFileSync(join(dir, 'ca.pem'), 'utf8')
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })

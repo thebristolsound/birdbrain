@@ -175,11 +175,13 @@ function inventoryRows(inventory: CaptureInventory | undefined): FactRow[] {
     ]
   }
   const { screenshot, pdf, transactionRecord } = inventory
-  const flags = [
-    screenshot.scaled && 'scaled down',
-    screenshot.truncated && 'cut short',
-    screenshot.trimmed && 'trailing background trimmed'
-  ].filter((flag): flag is string => typeof flag === 'string')
+  const flags = screenshot.present
+    ? [
+        screenshot.scaled && 'scaled down',
+        screenshot.truncated && 'cut short',
+        screenshot.trimmed && 'trailing background trimmed'
+      ].filter((flag): flag is string => typeof flag === 'string')
+    : []
   const rows: FactRow[] = [
     {
       key: 'page-archive',
@@ -191,12 +193,14 @@ function inventoryRows(inventory: CaptureInventory | undefined): FactRow[] {
       key: 'screenshot',
       label: 'Screenshot',
       about: ABOUT.screenshot,
-      value: recorded(
-        ['Present', ...flags].join(', '),
-        `${count.format(screenshot.width)} × ${count.format(screenshot.height)} px of a ${count.format(
-          screenshot.contentWidth
-        )} × ${count.format(screenshot.contentHeight)} page`
-      )
+      value: screenshot.present
+        ? recorded(
+            ['Present', ...flags].join(', '),
+            `${count.format(screenshot.width)} × ${count.format(screenshot.height)} px of a ${count.format(
+              screenshot.contentWidth
+            )} × ${count.format(screenshot.contentHeight)} page`
+          )
+        : recorded('Absent')
     },
     {
       key: 'pdf',
@@ -297,10 +301,12 @@ export function factRows(facts: CaptureMethodFacts, duplicate: boolean): FactRow
 // cached responses never reach it.
 export function inventoryGaps({ screenshot, transactionRecord, pdf }: CaptureInventory): string[] {
   const gaps: string[] = []
-  const cuts = [screenshot.scaled && 'scaled down', screenshot.truncated && 'cut short'].filter(
-    (cut): cut is string => typeof cut === 'string'
-  )
+  const cuts = [
+    screenshot.present && screenshot.scaled && 'scaled down',
+    screenshot.present && screenshot.truncated && 'cut short'
+  ].filter((cut): cut is string => typeof cut === 'string')
   if (cuts.length > 0) gaps.push(`Screenshot ${cuts.join(' and ')}`)
+  if (!screenshot.present) gaps.push('no screenshot')
   if (!transactionRecord.present) gaps.push('no Transaction Record')
   if (!pdf.present) gaps.push('no PDF')
   if (transactionRecord.present) {

@@ -7,6 +7,7 @@ import {
   BOUND_TLS_ABSENCES,
   PDF_ABSENCE_REASONS,
   SCROLL_TO_LOAD_OUTCOMES,
+  SCREENSHOT_ABSENCE_REASONS,
   TRANSACTION_RECORD_ABSENCE_REASONS,
   type Capture,
   type CaptureMethodFacts,
@@ -15,10 +16,6 @@ import {
 import { CaptureInventorySchema, type CaptureInventory } from '@shared/schemas'
 import { CaptureMethodSection } from '@renderer/components/captures/CaptureMethodSection'
 import {
-  CAPTURE_METHOD_DOCS_URL,
-  NOTHING_MISSING_TEXT,
-  NOT_RECORDED_TEXT,
-  WITHHELD_TEXT,
   captureMethodView,
   factRows,
   inventoryGaps,
@@ -27,8 +24,11 @@ import {
 import { fakeBridge } from '../renderer/fakeBridge'
 import {
   BOUND_TLS_ABSENCE_WORDING,
+  NOTHING_MISSING_WORDING as NOTHING_MISSING_TEXT,
+  NOT_RECORDED_WORDING as NOT_RECORDED_TEXT,
   PDF_ABSENCE_WORDING,
-  TRANSACTION_RECORD_ABSENCE_WORDING
+  TRANSACTION_RECORD_ABSENCE_WORDING,
+  WITHHELD_WORDING as WITHHELD_TEXT
 } from '../helpers/captureMethodWording'
 
 // The "How it was taken" section of Capture details (#1816), against the accepted drawing's
@@ -229,6 +229,7 @@ describe('captureMethodView', () => {
 
   it('names a cut and scaled screenshot, an absent file, and failed or in-flight responses', () => {
     const inventory = withInventory((i) => {
+      if (!i.screenshot.present) throw new Error('Expected the fixture screenshot')
       i.screenshot.truncated = true
       i.screenshot.scaled = true
       i.pdf = { present: false, reason: 'failed' }
@@ -247,6 +248,7 @@ describe('captureMethodView', () => {
 
   it('names no gap for a screenshot that only had its trailing background trimmed', () => {
     const inventory = withInventory((i) => {
+      if (!i.screenshot.present) throw new Error('Expected the fixture screenshot')
       i.screenshot.trimmed = true
     })
     expect(inventoryGaps(inventory)).toEqual([])
@@ -264,6 +266,7 @@ describe('captureMethodView', () => {
 
   it('states the screenshot size and each flag that is true', () => {
     const inventory = withInventory((i) => {
+      if (!i.screenshot.present) throw new Error('Expected the fixture screenshot')
       i.screenshot = {
         ...i.screenshot,
         scaled: true,
@@ -278,6 +281,25 @@ describe('captureMethodView', () => {
       detail: '1,440 × 16,000 px of a 1,440 × 9,000 page'
     })
   })
+
+  it.each(SCREENSHOT_ABSENCE_REASONS)(
+    'states a screenshot absent because %s without dimensions',
+    (reason) => {
+      const inventory = withInventory((i) => {
+        i.screenshot = { present: false, reason }
+      })
+      const view = captureMethodView(capture(), recorded({ inventory }))
+      expect(view).toMatchObject({
+        summary: { tone: 'gaps', text: 'no screenshot' }
+      })
+      expect(factRows({ inventory }, false).find(({ key }) => key === 'screenshot')?.value).toEqual(
+        {
+          recorded: true,
+          text: 'Absent'
+        }
+      )
+    }
+  )
 
   it('lists the replaced credential headers by name, and a recorded None when there are none', () => {
     expect(rowValue(captureMethodView(capture(), recorded(FACTS)), 'values-replaced')).toEqual({
@@ -466,6 +488,7 @@ describe('CaptureMethodSection', () => {
     getMethodFacts.mockResolvedValue(
       recorded({
         inventory: withInventory((i) => {
+          if (!i.screenshot.present) throw new Error('Expected the fixture screenshot')
           i.screenshot.truncated = true
         })
       })
@@ -522,7 +545,7 @@ describe('CaptureMethodSection', () => {
   it('links the section head to the docs page that explains these facts', async () => {
     renderSection(capture())
     const link = await screen.findByTestId('capture-method-docs-link')
-    expect(link.getAttribute('href')).toBe(CAPTURE_METHOD_DOCS_URL)
+    expect(link.getAttribute('href')).toBe('https://docs.birdbrain.cc/docs/features#capture')
     expect(link.getAttribute('target')).toBe('_blank')
   })
 

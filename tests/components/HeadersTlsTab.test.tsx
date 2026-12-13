@@ -11,13 +11,13 @@ import {
 } from '@shared/types'
 import { BoundTlsSchema } from '@shared/schemas'
 import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
-import {
-  NOT_RECORDED_TEXT,
-  UNREADABLE_TEXT,
-  WITHHELD_TEXT
-} from '@renderer/components/captures/captureMethodModel'
+import { UNREADABLE_TEXT } from '@renderer/components/captures/captureMethodModel'
 import { fakeBridge } from '../renderer/fakeBridge'
-import { BOUND_TLS_ABSENCE_WORDING } from '../helpers/captureMethodWording'
+import {
+  BOUND_TLS_ABSENCE_WORDING,
+  NOT_RECORDED_WORDING as NOT_RECORDED_TEXT,
+  WITHHELD_WORDING as WITHHELD_TEXT
+} from '../helpers/captureMethodWording'
 
 // The Bound TLS Details block of the Headers & TLS tab (#1816): a block of its own, apart from
 // the corroboration-only certificate chain, which describes a later connection.
@@ -90,6 +90,16 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe('HeadersTlsTab: Bound TLS Details', () => {
+  it('states that it is reading the signed record while the read is pending', () => {
+    getMethodFacts.mockReturnValue(new Promise(() => {}))
+    renderTab(capture())
+    const block = screen.getByTestId('bound-tls')
+    expect(within(block).getByText('Reading the signed record…')).toBeTruthy()
+    expect(within(block).queryByTestId('bound-tls-details')).toBeNull()
+    expect(within(block).queryByTestId('fact-recorded')).toBeNull()
+    expect(within(block).queryByTestId('fact-not-recorded')).toBeNull()
+  })
+
   it('shows them in a block of their own, and no bound value inside a certificate card', async () => {
     renderTab(capture())
     const details = await screen.findByTestId('bound-tls-details')

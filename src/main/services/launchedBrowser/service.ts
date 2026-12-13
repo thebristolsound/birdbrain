@@ -8,6 +8,7 @@ import type {
   LaunchedBrowserStatus,
   LaunchedBrowserStep,
   LaunchedBrowserSummary,
+  LaunchedRouteChange,
   PassiveCaptureRule,
   Persona,
   PersonaProfileStore,
@@ -39,7 +40,10 @@ import {
   type SeedingRequest,
   type SeedingResult
 } from '@main/services/launchedBrowser/seeding'
-import type { PassiveCaptureSink } from '@main/services/launchedBrowser/passiveCapture'
+import {
+  PASSIVE_SKIP_REASONS,
+  type PassiveCaptureSink
+} from '@main/services/launchedBrowser/passiveCapture'
 import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 
@@ -49,10 +53,10 @@ import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 // its checks. Ending the Capture Session closes the browser; the browser closing leaves the
 // Capture Session running. While the browser runs, opening another Case does not move the
 // Capture Session (the session service's pin). The first launch in a Capture Session sets its
-// connection, the pipe or port mode (ADR-0034, amended 2026-12-01), until the session ends; a
-// launch that joins it must ask for the same one. A Persona's cookie import seeds its profiles
-// through windowless seeding launches (#1833), which hold the same slot and start no Capture
-// Session.
+// connection, the pipe or port mode (ADR-0034, amended 2026-12-01), and its passive rule (#600),
+// until the session ends; a launch that joins it must ask for the same. A Persona's cookie import
+// seeds its profiles through windowless seeding launches (#1833), which hold the same slot and
+// start no Capture Session.
 
 export type LaunchableBrowser = Pick<FoundBrowser, 'family' | 'label' | 'executablePath'>
 
@@ -114,7 +118,7 @@ export interface LaunchedBrowserService {
   // profile and every Capture taken in it carries the Persona as the launch read it (#1833).
   // Nothing changes it until the browser exits. With a passive rule, the browser also takes
   // passive Captures by it (#600) until the Capture Session stops or the browser exits; without
-  // one, passive capture is off.
+  // one, passive capture is off. A launch that joins a running Capture Session names its rule.
   launch: (
     browser: LaunchableBrowser,
     options?: LaunchedBrowserLaunchOptions
@@ -187,6 +191,12 @@ const CONNECTION_NAMES: Readonly<Record<BrowserConnection, string>> = {
   port: 'port mode'
 }
 
+const PASSIVE_NAMES: Readonly<Record<PassiveCaptureRule | 'none', string>> = {
+  none: 'nothing',
+  'every-page': 'every page that loads',
+  'selector-match': 'the pages a Selector matches'
+}
+
 // The launcher's code for a launch its signal cancelled.
 const CANCELLED = 'BROWSER_LAUNCH_CANCELLED'
 
@@ -245,8 +255,13 @@ export function createLaunchedBrowserService(
     ? { state: 'none', launchUnavailable: unavailable }
     : { state: 'none' }
   let active: Attempt | null = null
-  // Set by the first launch that opens a browser in a Capture Session; cleared when it ends.
+  // Set by the first launch that opens a browser in a Capture Session; cleared when it ends. The
+  // passive rule is set and cleared with the connection, and is undefined for a launch that named
+  // none.
   let sessionConnection: BrowserConnection | null = null
+  let sessionPassive: PassiveCaptureRule | undefined
+  // The latest route change passive capture reported in the Capture Session; cleared when it ends.
+  let routeChange: LaunchedRouteChange | undefined
   // The seeding run that holds the slot; an Egress change or a quit stops it.
   let seeding: { controller: AbortController; egressChanged: boolean } | null = null
   // Holds per Persona being deleted, or importing, counted because two deletions of one Persona
@@ -256,8 +271,17 @@ export function createLaunchedBrowserService(
 
   function setStatus(next: LaunchedBrowserStatus): void {
     current =
-      next.state === 'none' && sessionConnection !== null ? { ...next, sessionConnection } : next
+      next.state === 'none' && sessionConnection !== null
+        ? { ...next, sessionConnection, ...(sessionPassive ? { sessionPassive } : {}) }
+        : next
     emitStatus?.(current)
+  }
+
+  // A fresh Capture Session holds nothing of an earlier one.
+  function forgetSession(): void {
+    sessionConnection = null
+    sessionPassive = undefined
+    routeChange = undefined
   }
 
   function runningCaseId(): string | null {
@@ -272,6 +296,7 @@ export function createLaunchedBrowserService(
     return {
       ...summary,
       tabs: captures ? captures.decorate(summary.tabs) : summary.tabs,
+      ...(routeChange ? { routeChange } : {}),
       ...(progress ? { capture: progress } : {}),
       ...(unavailable ? { captureUnavailable: unavailable } : {}),
       ...(captures && !unavailable && summary.version !== null
@@ -385,7 +410,7 @@ export function createLaunchedBrowserService(
   }
 
   function sessionEnded(): void {
-    sessionConnection = null
+    forgetSession()
     if (current.state === 'closed') {
       setStatus({ state: 'none' })
       return
@@ -424,6 +449,22 @@ export function createLaunchedBrowserService(
     })
   }
 
+  // The passive sink, also holding each route change the scheduler reports as not captured for
+  // the panel's status. The status reaches the pop-out, which gets no capture activity.
+  function notingRouteChanges(sink: PassiveCaptureSink, refresh: () => void): PassiveCaptureSink {
+    return {
+      screenPassive: (caseId, url, committedUrl) => sink.screenPassive(caseId, url, committedUrl),
+      admit: (request) => sink.admit(request),
+      failedPassive: (url, error) => sink.failedPassive(url, error),
+      skippedPassive: (url, skipReason) => {
+        sink.skippedPassive(url, skipReason)
+        if (skipReason !== PASSIVE_SKIP_REASONS.sameDocument) return
+        routeChange = { url, earlier: routeChange ? routeChange.earlier + 1 : 0 }
+        refresh()
+      }
+    }
+  }
+
   async function startBrowser(
     attempt: Attempt,
     found: LaunchableBrowser,
@@ -445,7 +486,13 @@ export function createLaunchedBrowserService(
         // stopped, while the browser closes.
         ...(selectorCheck ? { selectorCheck: { ...selectorCheck, caseId: runningCaseId } } : {}),
         ...(rule && passiveSink
-          ? { passive: { rule, sink: passiveSink, caseId: runningCaseId } }
+          ? {
+              passive: {
+                rule,
+                sink: notingRouteChanges(passiveSink, refresh),
+                caseId: runningCaseId
+              }
+            }
           : {}),
         onChange: refresh,
         log
@@ -527,6 +574,7 @@ export function createLaunchedBrowserService(
 
     if (!session.snapshot().sessionActive) session.start()
     sessionConnection = launched.connection
+    sessionPassive = attempt.passive
     const { version } = launched.identity
     attempt.summary = {
       ...attempt.summary,
@@ -645,13 +693,21 @@ export function createLaunchedBrowserService(
         'BROWSER_SEEDING'
       )
     }
-    if (!session.snapshot().sessionActive) sessionConnection = null
+    if (!session.snapshot().sessionActive) forgetSession()
     if (sessionConnection !== null && connection !== sessionConnection) {
       const held = CONNECTION_NAMES[sessionConnection]
       throw codedError(
         `This Capture Session uses ${held}, so a browser that joins it must use ${held} too. ` +
           'Stop the Capture Session to change the connection.',
         'BROWSER_CONNECTION_MISMATCH'
+      )
+    }
+    if (sessionConnection !== null && passive !== sessionPassive) {
+      const held = PASSIVE_NAMES[sessionPassive ?? 'none']
+      throw codedError(
+        `This Capture Session captures ${held} without a click, so a browser that joins it must ` +
+          'do the same. Stop the Capture Session to change what it captures without a click.',
+        'PASSIVE_RULE_MISMATCH'
       )
     }
     // Read the way the Capture Lifecycle's operator gate reads it (trimmedOperatorName).
@@ -682,6 +738,7 @@ export function createLaunchedBrowserService(
         caseId,
         connection,
         ...(persona ? { persona } : {}),
+        ...(passive ? { passive } : {}),
         version: null,
         extensionWarnings: [],
         sessionStartedAt: null,

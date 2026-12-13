@@ -58,6 +58,7 @@ import type {
   ConsentSuppression,
   HashVerification,
   LinkProvenance,
+  PassiveCaptureRule,
   Persona,
   TlsRefetchSkip
 } from '@shared/types'
@@ -85,7 +86,11 @@ import {
 } from '@main/services/importIdMaps'
 import { recordedHttpStatus } from '@shared/httpStatus'
 import * as caseRepo from '@main/services/db/caseRepo'
-import { blockedSkipReason, matchCaseExclusion } from '@main/services/exclusionPolicy'
+import {
+  blockedSkipReason,
+  caseExclusionOutcome,
+  matchCaseExclusion
+} from '@main/services/exclusionPolicy'
 import { createSessionService } from '@main/services/session'
 import type { SessionService } from '@main/services/session'
 import { logger } from '@main/services/logger'
@@ -166,6 +171,9 @@ export interface IngestParams {
   // version `Browser.getVersion` reported, and the product family the engine launched. The entry
   // signs all three; the row keeps the version in `browser_version` (`browserVersion` above).
   launchedBrowser?: LaunchedBrowserIdentity
+  // The rule that took a `launched-passive` Capture (decision D12). The entry signs it and no
+  // Selector; the row does not mirror it.
+  passiveRule?: PassiveCaptureRule
 }
 
 export interface LaunchedBrowserIdentity {
@@ -234,6 +242,18 @@ export interface LaunchedAdmissionRequest {
   boundTls?: BoundTls
   boundTlsAbsent?: BoundTlsAbsence
   pdf?: Buffer
+}
+
+// A passive Capture in the browser Birdbrain launched (#600), which only that browser's passive
+// scheduler builds. It carries what a clicked one does but Scroll-to-load and the PDF, which a
+// passive Capture never takes, and the rule that took it. Admission runs the clicked route's
+// checks, except that an exclusion pattern that times out refuses the page (decision D13).
+export interface PassiveAdmissionRequest extends Omit<
+  LaunchedAdmissionRequest,
+  'route' | 'scrollToLoad' | 'pdf'
+> {
+  route: 'launched-passive'
+  passiveRule: PassiveCaptureRule
 }
 
 // The Background Job behind a request, as the activity feed names it: every event of a job
@@ -347,9 +367,14 @@ export interface CaptureLifecycle {
   // same operator gate, case resolution and exclusion check, and passes
   // `method: 'launched'` to the ingest. The background route runs the checks
   // `screenBackground` describes, passes `method: 'background'`, and leaves the
-  // operator gate to the ingest.
+  // operator gate to the ingest. The passive route (#600) runs `screenPassive`'s checks and passes
+  // `method: 'launched-passive'` and the rule that took the page.
   admit: (
-    request: AdmissionRequest | LaunchedAdmissionRequest | BackgroundAdmissionRequest
+    request:
+      | AdmissionRequest
+      | LaunchedAdmissionRequest
+      | PassiveAdmissionRequest
+      | BackgroundAdmissionRequest
   ) => Promise<AdmissionOutcome>
   // The background route's checks wherever a job can still be stopped: as it is queued, as it
   // starts, and, inside `admit`, on the address its render ended on. The Case must not be
@@ -377,6 +402,14 @@ export interface CaptureLifecycle {
   // before every artifact was taken: nothing is stored, and the activity feed
   // says so.
   abandonedLaunched: (url: string) => void
+  // The passive route's checks before the engine collects anything (#600): those of
+  // `screenLaunched`, except that an exclusion pattern that times out counts as a match
+  // (decision D13), with the `skipped` event that names it.
+  screenPassive: (caseId: string, url: string, committedUrl?: string) => AdmissionRefusal | null
+  // A page the passive scheduler did not take, as a `skipped` event with its reason.
+  skippedPassive: (url: string, skipReason: string) => void
+  // A passive Capture the engine started and could not store, as a `failed` event.
+  failedPassive: (url: string, error: string) => void
   // `reason` is recorded on the manifest deletion entry. Pass it whenever the
   // deletion is not an operator deleting evidence — a chain reader has no other
   // way to tell such a deletion from a real removal (#580). No caller passes one
@@ -455,6 +488,30 @@ function outcomeError(err: unknown): string {
 export function backgroundRefusalReason(refusal: AdmissionRefusal): string {
   if (refusal.kind === 'excluded') return blockedSkipReason(refusal.pattern)
   return refusal.kind === 'case_archived' ? 'Case is archived' : 'Case not found'
+}
+
+// What the Case's exclusion policy says of one address: the pattern that refuses it and the
+// reason its `skipped` event gives, or null to admit it.
+type ExclusionScreen = (
+  address: string,
+  caseId: string
+) => { pattern: string; skipReason: string } | null
+
+// Every route but the passive one: a pattern that times out admits the Capture.
+const clickedExclusion: ExclusionScreen = (address, caseId) => {
+  const pattern = matchCaseExclusion(address, caseId)
+  return pattern === null ? null : { pattern, skipReason: blockedSkipReason(pattern) }
+}
+
+// The passive route (decision D13, ruled 2026-10-10): a pattern that times out refuses the page
+// as one that matched does, under a reason of its own.
+const passiveExclusion: ExclusionScreen = (address, caseId) => {
+  const outcome = caseExclusionOutcome(address, caseId)
+  if (outcome.kind === 'no-match') return null
+  const { kind, pattern } = outcome
+  const skipReason =
+    kind === 'match' ? blockedSkipReason(pattern) : `Exclusion pattern timed out: ${pattern}`
+  return { pattern, skipReason }
 }
 
 // The re-fetch runs only for an https page (fetchCertChain), so only those can
@@ -609,6 +666,7 @@ export async function ingestMhtmlCapture(
         browserVersion: params.launchedBrowser?.version,
         browserFamily: params.launchedBrowser?.family,
         browserConnection: params.launchedBrowser?.connection,
+        passiveRule: params.passiveRule,
         operatorId: params.operatorId,
         operatorName: params.operatorName,
         toolVersion: params.toolVersion
@@ -1483,11 +1541,13 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   // event each refusal emits. Every route runs them in this order. The launched
   // route passes the committed URL too, so a page loaded from an excluded
   // address is refused after a same-document navigation moves it elsewhere.
+  // The passive route passes its own exclusion rule.
   function screenAdmission(
     source: CaptureSource,
     url: string,
     caseRequest: Pick<AdmissionRequest, 'route' | 'caseId'>,
-    committedUrl?: string
+    committedUrl?: string,
+    excluded: ExclusionScreen = clickedExclusion
   ): { caseId: string; operatorName: string } | { refusal: AdmissionRefusal } {
     const now = (): string => new Date().toISOString()
     const operatorName = trimmedOperatorName()
@@ -1503,7 +1563,14 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
     }
 
     const resolved = resolveAdmittedCase(caseRequest)
-    if ('refusal' in resolved) return resolved
+    if ('refusal' in resolved) {
+      // Passive capture has no caller to answer, so the activity feed names the refused Case.
+      if (source === 'launched-passive') {
+        const skipReason = backgroundRefusalReason(resolved.refusal)
+        emitCaptureEvent({ type: 'skipped', source, url, timestamp: now(), skipReason })
+      }
+      return resolved
+    }
     const { caseId } = resolved
 
     // The list blocks every capture route into this case, manual included
@@ -1512,16 +1579,11 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
     // be worse than no rule.
     const screened = committedUrl && committedUrl !== url ? [committedUrl, url] : [url]
     for (const address of screened) {
-      const blocked = matchCaseExclusion(address, caseId)
+      const blocked = excluded(address, caseId)
       if (!blocked) continue
-      emitCaptureEvent({
-        type: 'skipped',
-        source,
-        url: address,
-        timestamp: now(),
-        skipReason: blockedSkipReason(blocked)
-      })
-      return { refusal: { kind: 'excluded', pattern: blocked } }
+      const { pattern, skipReason } = blocked
+      emitCaptureEvent({ type: 'skipped', source, url: address, timestamp: now(), skipReason })
+      return { refusal: { kind: 'excluded', pattern } }
     }
     return { caseId, operatorName }
   }
@@ -1531,10 +1593,13 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   // swallows a double-click on the extension's button, while the launched
   // browser's engine takes one Capture at a time and refuses a second click
   // until the first has finished, and two Captures of one navigation are
-  // ADR-0035's overlap, each complete alone.
-  async function admitLaunched(request: LaunchedAdmissionRequest): Promise<AdmissionOutcome> {
-    const { url } = request
-    const source: CaptureSource = 'launched'
+  // ADR-0035's overlap, each complete alone. The passive route (#600) shares it: its Capture
+  // Method and its events' source are the route's name, and its exclusion rule is its own.
+  async function admitLaunched(
+    request: LaunchedAdmissionRequest | PassiveAdmissionRequest
+  ): Promise<AdmissionOutcome> {
+    const { url, route } = request
+    const source: CaptureSource = route
     const now = (): string => new Date().toISOString()
     const startTime = Date.now()
     try {
@@ -1543,7 +1608,8 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         source,
         url,
         { route: 'manual', caseId: request.caseId },
-        request.committedUrl
+        request.committedUrl,
+        route === 'launched-passive' ? passiveExclusion : clickedExclusion
       )
       if ('refusal' in screened) return { ok: false, refusal: screened.refusal }
       const { caseId, operatorName } = screened
@@ -1570,18 +1636,19 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         operatorId: getInstallationId(),
         operatorName,
         toolVersion: resolveToolVersion(),
-        method: 'launched',
+        method: route,
         screenshot: request.screenshot,
         egress: request.egress,
         persona: request.persona,
         inventory: request.inventory,
-        scrollToLoad: request.scrollToLoad,
         transactionRecord: request.transactionRecord,
         boundTls: request.boundTls,
         boundTlsAbsent: request.boundTlsAbsent,
-        pdf: request.pdf,
         captureId: request.captureId,
-        launchedBrowser: browser
+        launchedBrowser: browser,
+        ...(request.route === 'launched'
+          ? { scrollToLoad: request.scrollToLoad, pdf: request.pdf }
+          : { passiveRule: request.passiveRule })
       })
 
       emitNewCapture(capture)
@@ -1700,6 +1767,27 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       return 'refusal' in screened ? screened.refusal : null
     },
 
+    screenPassive(caseId, url, committedUrl) {
+      const screened = screenAdmission(
+        'launched-passive',
+        url,
+        { route: 'manual', caseId },
+        committedUrl,
+        passiveExclusion
+      )
+      return 'refusal' in screened ? screened.refusal : null
+    },
+
+    skippedPassive(url, skipReason) {
+      const timestamp = new Date().toISOString()
+      emitCaptureEvent({ type: 'skipped', source: 'launched-passive', url, timestamp, skipReason })
+    },
+
+    failedPassive(url, error) {
+      const timestamp = new Date().toISOString()
+      emitCaptureEvent({ type: 'failed', source: 'launched-passive', url, timestamp, error })
+    },
+
     async ingest(params) {
       // The extension and launched routes have passed the operator gate by here. The background
       // route hands over whatever name is set, so a job whose name was cleared after it was
@@ -1724,7 +1812,9 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
     },
 
     async admit(request) {
-      if (request.route === 'launched') return admitLaunched(request)
+      if (request.route === 'launched' || request.route === 'launched-passive') {
+        return admitLaunched(request)
+      }
       if (request.route === 'background') return admitBackground(request)
       const { route, url } = request
       const source: CaptureSource = route === 'attach' ? 'manual' : route
@@ -2070,6 +2160,8 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
             browserVersion: sourceEntry.browserVersion,
             browserFamily: sourceEntry.browserFamily,
             browserConnection: sourceEntry.browserConnection,
+            // The rule that took a passive source, which the schema admits on a `duplicate`.
+            passiveRule: sourceEntry.passiveRule,
             sizeBytes: mhtml.sizeBytes,
             operatorId: getInstallationId(),
             operatorName,

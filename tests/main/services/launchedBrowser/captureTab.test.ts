@@ -5,6 +5,7 @@ import type { CdpSession } from '@main/services/launchedBrowser/cdpClient'
 import {
   CaptureAbandoned,
   captureTab,
+  PageNotRecorded,
   TabNotInFront,
   type TabCaptureInput
 } from '@main/services/launchedBrowser/captureTab'
@@ -283,6 +284,48 @@ describe('captureTab', () => {
     page.replies.set('Runtime.evaluate', () => ({ result: { value: 'hidden' } }))
     await expect(captureTab(input())).rejects.toBeInstanceOf(TabNotInFront)
     expect(page.sent).not.toContain('Page.captureScreenshot')
+  })
+
+  // A passive Capture (#600; spec, "Passive capture").
+  it('prints nothing for a passive Capture, and records the PDF absent for that reason', async () => {
+    const { page, input } = setUp()
+    loadDocument(page)
+    const artifacts = await captureTab(input({ passive: true }))
+    expect(page.sent).not.toContain('Page.printToPDF')
+    expect(artifacts.pdf).toBeUndefined()
+    expect(artifacts.inventory.pdf).toEqual({ present: false, reason: 'not-taken-passive' })
+    expect(artifacts.inventory.transactionRecord).toMatchObject({ present: true, exchanges: 1 })
+    expect(artifacts.transactionRecord).toBeDefined()
+    expect(artifacts).not.toHaveProperty('scrollToLoad')
+    expect(artifacts.errors).toEqual([])
+  })
+
+  it("hands atCut the page's address at the cut, and ends the Capture before any artifact when it throws", async () => {
+    const { page, input } = setUp()
+    loadDocument(page)
+    page.emit('Page.navigatedWithinDocument', { frameId: TAB, url: 'http://a.test/#moved' })
+    const declined = new Error('not this page')
+    const seen: Array<string | undefined> = []
+    const atCut = (pageUrl: string | undefined): void => {
+      seen.push(pageUrl)
+      throw declined
+    }
+    await expect(captureTab(input({ passive: true, atCut }))).rejects.toBe(declined)
+    expect(seen).toEqual(['http://a.test/#moved'])
+    expect(page.sent.filter((method) => method.startsWith('Page.'))).toEqual([
+      'Page.createIsolatedWorld'
+    ])
+  })
+
+  it('refuses a passive Capture of a page its recording lacks, at the cut, before any artifact', async () => {
+    const { page, input } = setUp()
+    page.emit('Page.frameNavigated', {
+      frame: { id: TAB, loaderId: 'UNSEEN', url: 'http://a.test/' }
+    })
+    await expect(captureTab(input({ passive: true }))).rejects.toBeInstanceOf(PageNotRecorded)
+    expect(page.sent.filter((method) => method.startsWith('Page.'))).toEqual([
+      'Page.createIsolatedWorld'
+    ])
   })
 
   it('abandons the Capture when a new document commits while an artifact command waits', async () => {

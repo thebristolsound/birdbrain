@@ -8,6 +8,7 @@ import type {
   LaunchedBrowserStatus,
   LaunchedBrowserStep,
   LaunchedBrowserSummary,
+  PassiveCaptureRule,
   Persona,
   PersonaProfileStore,
   PersonaProfilesResult
@@ -38,6 +39,7 @@ import {
   type SeedingRequest,
   type SeedingResult
 } from '@main/services/launchedBrowser/seeding'
+import type { PassiveCaptureSink } from '@main/services/launchedBrowser/passiveCapture'
 import type { SelectorCheckDeps } from '@main/services/launchedBrowser/selectorCheck'
 import { pickShortcutTab } from '@main/services/launchedBrowser/tabPicking'
 
@@ -79,10 +81,12 @@ export interface LaunchedBrowserServiceDeps {
   seed?: (request: SeedingRequest) => Promise<SeedingResult>
   log?: Pick<Logger, 'info' | 'warn' | 'error'>
   // Clicked Captures (#1832). Without it the browser launches and records nothing. Without
-  // `selectorCheck` no page is checked against the Active Case's Selectors (#2423).
+  // `selectorCheck` no page is checked against the Active Case's Selectors (#2423). Without
+  // `passiveSink`, a launch that names a passive rule (#600) is refused.
   captures?: Pick<LaunchedCapturesDeps, 'sink' | 'birdbrainVersion' | 'citationOf' | 'timings'> &
     Partial<Pick<LaunchedCapturesDeps, 'capture'>> & {
       selectorCheck?: Omit<SelectorCheckDeps, 'caseId'>
+      passiveSink?: PassiveCaptureSink
     }
   platform?: NodeJS.Platform
   // Electron's globalShortcut, injected so the service stays testable. `register` answers
@@ -108,7 +112,9 @@ export interface LaunchedBrowserService {
   status: () => LaunchedBrowserStatus
   // The pipe when no connection is named. With a Persona's id, the browser runs on that Persona's
   // profile and every Capture taken in it carries the Persona as the launch read it (#1833).
-  // Nothing changes it until the browser exits.
+  // Nothing changes it until the browser exits. With a passive rule, the browser also takes
+  // passive Captures by it (#600) until the Capture Session stops or the browser exits; without
+  // one, passive capture is off.
   launch: (
     browser: LaunchableBrowser,
     options?: LaunchedBrowserLaunchOptions
@@ -166,6 +172,8 @@ interface Attempt {
   settled: Promise<void>
   captures: LaunchedCaptures | null
   shortcutRegistered: boolean
+  // The rule the launch takes passive Captures by, or undefined when passive capture is off.
+  passive: PassiveCaptureRule | undefined
 }
 
 const BUSY: Readonly<Record<'starting' | 'open' | 'closing', string>> = {
@@ -349,23 +357,31 @@ export function createLaunchedBrowserService(
     )
   }
 
-  function closeBrowser(attempt: Attempt): Promise<void> {
+  // Passive capture stops at once. A passive Capture past its cut finishes before the browser
+  // closes, since its moment of Capture fell inside the Capture Session (#600), unless
+  // `finishPassive` is false; one that has not reached its cut is dropped there.
+  function closeBrowser(attempt: Attempt, finishPassive = true): Promise<void> {
     const { browser } = attempt
     if (attempt.closing || !browser) return attempt.closing ?? Promise.resolve()
     show(attempt, 'closing')
-    attempt.closing = stopBrowser(browser).then((error) => {
-      if (error !== undefined) attempt.notice = noticeOf(error)
-      const { notice } = attempt
-      release(attempt, notice ? { state: 'none', notice } : { state: 'none' })
-    })
+    const passiveStopped = attempt.captures?.stopPassive() ?? Promise.resolve()
+    const closing = finishPassive ? passiveStopped : Promise.resolve()
+    attempt.closing = closing
+      .then(() => stopBrowser(browser))
+      .then((error) => {
+        if (error !== undefined) attempt.notice = noticeOf(error)
+        const { notice } = attempt
+        release(attempt, notice ? { state: 'none', notice } : { state: 'none' })
+      })
     return attempt.closing
   }
 
-  // Birdbrain ends the Capture Session, so the Operator is told why.
+  // Birdbrain ends the Capture Session, so the Operator is told why. The browser closes without
+  // waiting for a passive Capture, whose traffic the Egress may no longer hold.
   function endSession(attempt: Attempt, notice: LaunchedBrowserNotice): void {
     attempt.notice ??= notice
+    void closeBrowser(attempt, false)
     session.stop()
-    void closeBrowser(attempt)
   }
 
   function sessionEnded(): void {
@@ -419,13 +435,18 @@ export function createLaunchedBrowserService(
       if (current.state === 'starting' || current.state === 'open') show(attempt, current.state)
     }
     if (deps.captures) {
-      const { selectorCheck, ...captures } = deps.captures
+      const { selectorCheck, passiveSink, ...captures } = deps.captures
+      const { passive: rule } = attempt
       attempt.captures = createLaunchedCaptures({
         ...captures,
         ...(persona ? { persona } : {}),
         activeCaseId: () => session.snapshot().activeCaseId,
-        // The check reads no page once the Capture Session has stopped, while the browser closes.
+        // The check reads no page, and passive capture takes none, once the Capture Session has
+        // stopped, while the browser closes.
         ...(selectorCheck ? { selectorCheck: { ...selectorCheck, caseId: runningCaseId } } : {}),
+        ...(rule && passiveSink
+          ? { passive: { rule, sink: passiveSink, caseId: runningCaseId } }
+          : {}),
         onChange: refresh,
         log
       })
@@ -598,9 +619,18 @@ export function createLaunchedBrowserService(
 
   async function launchOne(
     found: LaunchableBrowser,
-    { connection, personaId }: LaunchedBrowserLaunchOptions = { connection: 'pipe' }
+    { connection, personaId, passive }: LaunchedBrowserLaunchOptions = { connection: 'pipe' }
   ): Promise<LaunchedBrowserStatus> {
     if (unavailable) throw codedError(unavailable, 'LAUNCHED_BROWSER_UNAVAILABLE')
+    // A passive rule with nothing to take it by is refused, never run as off: `selector-match`
+    // waits on the live Selector check.
+    const { passiveSink, selectorCheck } = deps.captures ?? {}
+    if (passive && (!passiveSink || (passive === 'selector-match' && !selectorCheck))) {
+      throw codedError(
+        'Passive capture is not available in this build.',
+        'PASSIVE_CAPTURE_UNAVAILABLE'
+      )
+    }
     if (current.state === 'starting' || current.state === 'open' || current.state === 'closing') {
       throw codedError(
         `Birdbrain runs one launched browser at a time, and ${current.browser.label} is ` +
@@ -663,6 +693,7 @@ export function createLaunchedBrowserService(
       notice: undefined,
       captures: null,
       shortcutRegistered: false,
+      passive,
       settled: new Promise<void>((resolve) => {
         settle = resolve
       })

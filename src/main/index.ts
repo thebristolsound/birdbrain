@@ -934,7 +934,10 @@ if (!gotSingleInstanceLock) {
             getCapture(captureId)?.exhibitCitation ??
             (exhibitNumber !== undefined ? String(exhibitNumber) : ''),
           // The live Selector check (#2423) evaluates its patterns in the extraction process.
-          selectorCheck: { client: extractionProcess }
+          selectorCheck: { client: extractionProcess },
+          // Passive Captures (#600) go through the lifecycle's passive route. No launch names a
+          // passive rule yet, so none is taken.
+          passiveSink: captureLifecycle
         },
         shortcut: {
           register: (accelerator, onPress) => globalShortcut.register(accelerator, onPress),

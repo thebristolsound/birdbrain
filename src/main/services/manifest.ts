@@ -1198,6 +1198,9 @@ export interface CaptureEntryContext {
   // How the engine connected to that browser (ADR-0034, amended 2026-12-01), schema 8; omitted
   // when absent, so every entry written without it keeps its canonical body.
   browserConnection?: BrowserConnection
+  // The rule that took a `launched-passive` Capture (decision D12), schema 7, and no Selector;
+  // omitted when absent, so every other entry keeps its canonical body.
+  passiveRule?: PassiveCaptureRule
   sizeBytes: number
   operatorId: string
   operatorName: string
@@ -1266,6 +1269,7 @@ export async function withCaptureEntry<T>(
       ...(ctx.browserVersion !== undefined ? { browserVersion: ctx.browserVersion } : {}),
       ...(ctx.browserFamily !== undefined ? { browserFamily: ctx.browserFamily } : {}),
       ...(ctx.browserConnection !== undefined ? { browserConnection: ctx.browserConnection } : {}),
+      ...(ctx.passiveRule !== undefined ? { passiveRule: ctx.passiveRule } : {}),
       sizeBytes: ctx.sizeBytes,
       operatorId: ctx.operatorId,
       operatorName: ctx.operatorName,

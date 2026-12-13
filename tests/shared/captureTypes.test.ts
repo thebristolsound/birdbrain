@@ -2,9 +2,9 @@ import { describe, it, expectTypeOf } from 'vitest'
 import type { CaptureEvent, CaptureSource } from '@shared/types'
 
 describe('capture types', () => {
-  it('CaptureSource is a union of auto, manual, selector, recapture, launched', () => {
+  it('CaptureSource is a union of the six capture sources', () => {
     expectTypeOf<CaptureSource>().toEqualTypeOf<
-      'auto' | 'manual' | 'selector' | 'recapture' | 'launched'
+      'auto' | 'manual' | 'selector' | 'recapture' | 'launched' | 'launched-passive'
     >()
   })
 

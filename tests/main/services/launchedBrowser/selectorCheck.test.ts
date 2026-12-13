@@ -18,7 +18,8 @@ import type { CdpClient, CdpSession } from '@main/services/launchedBrowser/cdpCl
 import { createLaunchedCaptures } from '@main/services/launchedBrowser/captures'
 import {
   createSelectorChecks,
-  type SelectorCheckDeps
+  type SelectorCheckDeps,
+  type SelectorChecksOptions
 } from '@main/services/launchedBrowser/selectorCheck'
 import { createTabRecording } from '@main/services/launchedBrowser/tabRecording'
 
@@ -770,6 +771,89 @@ describe('a check that fails', () => {
     await flush()
     expect(h.warn).not.toHaveBeenCalled()
     expect(h.row(TAB).matchesNow).toHaveLength(2)
+  })
+})
+
+// Passive capture (#600) waits on the end of each navigation's check.
+describe('the end of each check', () => {
+  function direct(
+    read: () => string | null,
+    extra: Partial<SelectorChecksOptions> & { caseId?: () => string | null } = {}
+  ) {
+    const session = fakeSession(TAB, { read })
+    const recording = createTabRecording({ tabId: TAB, onChange: () => checks.changed(TAB) })
+    recording.addSession(session, 'page', Promise.resolve())
+    const onSettled = vi.fn<NonNullable<SelectorChecksOptions['onSettled']>>()
+    const checks = createSelectorChecks({
+      caseId: () => 'case-1',
+      client: {
+        matchSelectors: async (_text, selectors) => ({
+          ok: true,
+          outcomes: selectors.map(() => 'match'),
+          durationMs: 1
+        })
+      },
+      readSelectors: () => [BRAND],
+      exclusion: () => ({ kind: 'no-match' }),
+      timings: NO_WAIT,
+      tab: () => ({ session, recording }),
+      onChange: () => {},
+      log: { warn: (_source, code) => code },
+      onSettled,
+      ...extra
+    })
+    return { session, recording, checks, onSettled }
+  }
+
+  it('is told once per navigation, with the result the check stored', async () => {
+    const { session, recording, checks, onSettled } = direct(() => TEXT)
+    commitOn(session, TAB, 'https://a.test/')
+    await flush()
+    const result = checks.result(TAB)
+    expect(result?.outcomes.map(({ outcome }) => outcome)).toEqual(['match'])
+    expect(onSettled).toHaveBeenCalledExactlyOnceWith(TAB, recording.navigationId(), result)
+  })
+
+  it('is told only once a page that was loading has been read', async () => {
+    let loaded = false
+    const { session, checks, onSettled } = direct(() => (loaded ? TEXT : null), {
+      timings: { ...NO_WAIT, loadMaxMs: 60_000 }
+    })
+    commitOn(session, TAB, 'https://a.test/')
+    await flush()
+    expect(onSettled).not.toHaveBeenCalled()
+    loaded = true
+    await vi.waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1))
+    expect(onSettled.mock.calls[0][2]).toBe(checks.result(TAB))
+  })
+
+  it('is told with no result when the page never loaded, failed, or had no Active Case', async () => {
+    const never = direct(() => null)
+    commitOn(never.session, TAB, 'https://a.test/')
+    const failed = direct(() => TEXT, {
+      client: {
+        matchSelectors: async () => ({ ok: false, error: new Error('gone'), durationMs: 1 })
+      }
+    })
+    commitOn(failed.session, TAB, 'https://a.test/')
+    const noCase = direct(() => TEXT, { caseId: () => null })
+    commitOn(noCase.session, TAB, 'https://a.test/')
+    await flush()
+    for (const { recording, onSettled } of [never, failed, noCase]) {
+      expect(onSettled).toHaveBeenCalledExactlyOnceWith(TAB, recording.navigationId(), undefined)
+    }
+  })
+
+  it('is told with no result for a navigation the tab left before its read', async () => {
+    const { session, recording, checks, onSettled } = direct(() => TEXT)
+    commitOn(session, TAB, 'https://a.test/one')
+    const left = recording.navigationId()
+    commitOn(session, TAB, 'https://a.test/two')
+    await flush()
+    expect(onSettled.mock.calls).toEqual([
+      [TAB, left, undefined],
+      [TAB, recording.navigationId(), checks.result(TAB)]
+    ])
   })
 })
 

@@ -536,9 +536,14 @@ describe('StartDialog (S2)', () => {
     expect(within(body).getByRole('option', { name: 'Brave' })).toBeDefined()
     await waitFor(() => expect(body.textContent).toContain('Proxy · Harbor relay'))
     expect(body.textContent).toContain('A. Marsh')
-    // The Egress is shown, never edited, from the dialog.
+    // The Egress is shown, never edited, from the dialog. Its only radios choose what the
+    // Capture Session captures without a click (#600).
     expect(within(body).queryByRole('textbox')).toBeNull()
-    expect(within(body).queryByRole('radio')).toBeNull()
+    expect(
+      within(body)
+        .getAllByRole('radio')
+        .map((choice) => (choice as HTMLInputElement).name)
+    ).toEqual(['launch-passive', 'launch-passive', 'launch-passive'])
     expect(launchButton('Launch').disabled).toBe(false)
   })
 
@@ -581,6 +586,9 @@ describe('StartDialog (S2)', () => {
         // State 17's opt-in, off (ADR-0034, amended 2026-12-01).
         'Use a loopback port for this Capture Session' +
         'Use when a site refuses to sign you in over the default connection.' +
+        // What the Capture Session captures without a click, nothing by default (#600).
+        'Capture without a click' +
+        'NothingEvery page that loadsPages a Selector matches' +
         'Cancel' +
         button
     )
@@ -1736,6 +1744,134 @@ describe('StartDialog (S2)', () => {
       expect(box.checked).toBe(false)
       expect(box.disabled).toBe(true)
       expect(within(body).queryByTestId('launch-port-mode-warning')).toBeNull()
+    })
+  })
+
+  // What the Capture Session captures without a click (#600, ruling 1 of 2026-12-13). The rule
+  // the dialog sends is signed onto each passive Capture's entry as `passiveRule`, so these pin
+  // which choice sends which rule.
+  describe('passive capture', () => {
+    const radio = (body: HTMLElement, name: string): HTMLInputElement =>
+      within(body).getByRole('radio', { name }) as HTMLInputElement
+
+    async function choices(body: HTMLElement): Promise<HTMLInputElement[]> {
+      const group = await within(body).findByRole('radiogroup', {
+        name: 'Capture without a click'
+      })
+      return within(group).getAllByRole('radio') as HTMLInputElement[]
+    }
+
+    const labelOf = (choice: HTMLInputElement): string | null | undefined =>
+      choice.labels?.[0]?.textContent
+
+    it('offers nothing, every page and the Selector matches, with nothing chosen, and sends no rule', async () => {
+      const { launch } = mount({ browsers: [CHROME], egress: DIRECT })
+      open()
+      const body = await dialog()
+      const offered = await choices(body)
+      expect(offered.map(labelOf)).toEqual([
+        'Nothing',
+        'Every page that loads',
+        'Pages a Selector matches'
+      ])
+      expect(offered.map(({ checked }) => checked)).toEqual([true, false, false])
+      expect(offered.some(({ disabled }) => disabled)).toBe(false)
+      await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
+      fireEvent.click(launchButton('Launch'))
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'pipe' })
+      )
+    })
+
+    it.each([
+      ['Every page that loads', 'every-page'],
+      ['Pages a Selector matches', 'selector-match']
+    ] as const)('sends the rule of "%s"', async (name, rule) => {
+      const { launch } = mount({ browsers: [CHROME], egress: DIRECT })
+      open()
+      const body = await dialog()
+      await choices(body)
+      fireEvent.click(radio(body, name))
+      expect(radio(body, name).checked).toBe(true)
+      await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
+      fireEvent.click(launchButton('Launch'))
+      await waitFor(() =>
+        expect(launch).toHaveBeenCalledWith(CHROME.executablePath, {
+          connection: 'pipe',
+          passive: rule
+        })
+      )
+    })
+
+    it('forgets the choice when it closes', async () => {
+      mount({ browsers: [CHROME], egress: DIRECT })
+      open()
+      const body = await dialog()
+      await choices(body)
+      fireEvent.click(radio(body, 'Every page that loads'))
+      fireEvent.click(within(body).getByRole('button', { name: 'Cancel' }))
+      expect(useAppStore.getState().startDialogCaseId).toBeNull()
+      open()
+      const offered = await choices(await dialog())
+      expect(offered.map(({ checked }) => checked)).toEqual([true, false, false])
+    })
+
+    // Ruling 4 of 2026-12-13: a launch that joins takes the rule the session's earlier launch
+    // named, as it takes the connection.
+    it.each([
+      [
+        'a browser that closed',
+        { state: 'closed', browser: { ...SUMMARY, passive: 'selector-match' } },
+        'Pages a Selector matches',
+        { passive: 'selector-match' }
+      ],
+      [
+        'a launch that failed',
+        { state: 'none', sessionConnection: 'pipe', sessionPassive: 'every-page' },
+        'Every page that loads',
+        { passive: 'every-page' }
+      ],
+      ['a launch that named none', { state: 'none', sessionConnection: 'pipe' }, 'Nothing', {}]
+    ] as const)(
+      'shows the rule of a session joined after %s, offers no choice, and sends it',
+      async (_, status, shown, sent) => {
+        const { launch } = mount({
+          browsers: [CHROME],
+          egress: DIRECT,
+          status: status as LaunchedBrowserStatus
+        })
+        useAppStore.setState({ sessionActive: true })
+        open()
+        const body = await dialog()
+        const offered = await choices(body)
+        expect(offered.filter(({ checked }) => checked).map(labelOf)).toEqual([shown])
+        expect(offered.every(({ disabled }) => disabled)).toBe(true)
+        await waitFor(() => expect(launchButton('Launch and join').disabled).toBe(false))
+        fireEvent.click(launchButton('Launch and join'))
+        await waitFor(() =>
+          expect(launch).toHaveBeenCalledWith(CHROME.executablePath, {
+            connection: 'pipe',
+            ...sent
+          })
+        )
+      }
+    )
+
+    it('gives the reason main refused a rule this build cannot take', async () => {
+      const message = 'Passive capture is not available in this build.'
+      mount({
+        browsers: [CHROME],
+        egress: DIRECT,
+        launch: async () => Promise.reject({ message, code: 'PASSIVE_CAPTURE_UNAVAILABLE' })
+      })
+      open()
+      const body = await dialog()
+      await choices(body)
+      fireEvent.click(radio(body, 'Every page that loads'))
+      await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
+      fireEvent.click(launchButton('Launch'))
+      const card = await within(body).findByRole('status')
+      expect(card.textContent).toBe(`The launch failed${message}`)
     })
   })
 })

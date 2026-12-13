@@ -29,6 +29,8 @@ import {
   NO_BROWSER_REFUSAL,
   CASES_UNREAD_REFUSAL,
   NO_CASE_REFUSAL,
+  PASSIVE_CHOICES,
+  PASSIVE_LABEL,
   PORT_MODE_HINT,
   PORT_MODE_LABEL,
   PORT_MODE_TIP,
@@ -37,10 +39,13 @@ import {
   busyRefusal,
   egressKindName,
   launchSteps,
+  passiveControl,
+  passiveRuleOf,
   portModeControl,
   refusalFor,
   unavailableRefusal,
   type LaunchRefusal,
+  type PassiveChoice,
   type StepProgress
 } from '@renderer/components/launchedBrowser/startDialogModel'
 
@@ -140,6 +145,8 @@ export function StartDialog() {
   const [warning, setWarning] = useState<SessionWarning | null>(null)
   // The Operator's choice of port mode, for a launch that starts a Capture Session.
   const [portChosen, setPortChosen] = useState(false)
+  // The Operator's choice of what the Capture Session captures without a click (#600).
+  const [passiveChosen, setPassiveChosen] = useState<PassiveChoice>('none')
   // Counts the questions put to main, so an answer that arrives after a later question is dropped.
   const lastAsk = useRef(0)
 
@@ -155,6 +162,7 @@ export function StartDialog() {
     setNameError('')
     setWarning(null)
     setPortChosen(false)
+    setPassiveChosen('none')
     lastAsk.current += 1
     cancelled.current = false
     close()
@@ -162,6 +170,7 @@ export function StartDialog() {
 
   const caseName = cases.find(({ id }) => id === caseId)?.name ?? ''
   const portMode = portModeControl(status, sessionActive, portChosen)
+  const passiveMode = passiveControl(status, sessionActive, passiveChosen)
   const browser =
     browsers?.find(({ executablePath }) => executablePath === selectedPath) ?? browsers?.[0]
   const egress = settings?.egress
@@ -279,8 +288,12 @@ export function StartDialog() {
     // Built before the try: the React Compiler skips a component with optional chaining or a
     // conditional inside one.
     const personaId = persona?.id
-    const options: LaunchedBrowserLaunchOptions =
-      personaId === undefined ? { connection } : { connection, personaId }
+    const passive = passiveRuleOf(passiveMode.choice)
+    const options: LaunchedBrowserLaunchOptions = {
+      connection,
+      ...(personaId === undefined ? {} : { personaId }),
+      ...(passive === undefined ? {} : { passive })
+    }
     let launchSent = false
     try {
       // A launch starts or joins a Capture Session, so it passes the VPN warning first
@@ -582,6 +595,11 @@ export function StartDialog() {
                 disabled={portMode.joined}
                 onChange={setPortChosen}
               />
+              <PassiveOption
+                choice={passiveMode.choice}
+                disabled={passiveMode.joined}
+                onChange={setPassiveChosen}
+              />
               {shownRefusal && (
                 <RefusalCard
                   refusal={shownRefusal}
@@ -673,6 +691,50 @@ function PortModeOption({
           <div className="text-text-muted">{PORT_MODE_WARNING}</div>
         </div>
       )}
+    </div>
+  )
+}
+
+// What the Capture Session captures without a click (#600), built like the port mode option. A
+// launch that joins a running Capture Session shows the session's rule, disabled.
+function PassiveOption({
+  choice,
+  disabled,
+  onChange
+}: {
+  choice: PassiveChoice
+  disabled: boolean
+  onChange: (choice: PassiveChoice) => void
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-labelledby="launch-passive-label"
+      data-testid="launch-passive"
+      className={cn(
+        'mt-1.5 rounded border border-border bg-card px-2.5 py-[7px] text-[11px] leading-[1.5]',
+        disabled && 'opacity-70'
+      )}
+    >
+      <span id="launch-passive-label" className="font-semibold text-text-primary">
+        {PASSIVE_LABEL}
+      </span>
+      <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+        {PASSIVE_CHOICES.map(({ value, label }) => (
+          <label key={value} className="flex items-center gap-1.5 text-text-secondary">
+            <input
+              type="radio"
+              name="launch-passive"
+              data-testid={`launch-passive-${value}`}
+              value={value}
+              checked={choice === value}
+              disabled={disabled}
+              onChange={() => onChange(value)}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
     </div>
   )
 }

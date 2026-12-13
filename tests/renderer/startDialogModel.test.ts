@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { KnownEgress } from '@shared/types'
 import {
   NO_BROWSER_REFUSAL,
+  PASSIVE_CHOICES,
+  PASSIVE_LABEL,
   PORT_MODE_TIP,
   busyRefusal,
   egressName,
   launchSteps,
+  passiveControl,
+  passiveRuleOf,
   portModeControl,
   refusalFor,
   sessionConnectionOf
@@ -297,5 +301,97 @@ describe('refusalFor, port mode', () => {
     expect(
       refusalFor(coded(message, 'BROWSER_CONNECTION_MISMATCH'), 'Google Chrome', DIRECT)
     ).toEqual({ title: 'The Capture Session uses another connection', detail: message })
+  })
+})
+
+// What the Capture Session captures without a click (#600). The rule a launch sends is signed onto
+// each passive Capture's entry as `passiveRule`.
+describe('passiveControl', () => {
+  it('chooses nothing by default, and what the Operator picks for a launch that starts a session', () => {
+    expect(passiveControl({ state: 'none' }, false, 'none')).toEqual({
+      choice: 'none',
+      joined: false
+    })
+    expect(passiveControl(undefined, false, 'every-page')).toEqual({
+      choice: 'every-page',
+      joined: false
+    })
+    // A session the extension started has no launch yet: the first launch sets the rule.
+    expect(passiveControl({ state: 'none' }, true, 'selector-match')).toEqual({
+      choice: 'selector-match',
+      joined: false
+    })
+  })
+
+  it("shows a joined session's rule, whatever the Operator chose", () => {
+    const closed = {
+      state: 'closed' as const,
+      browser: { ...BROWSER, passive: 'selector-match' as const }
+    }
+    expect(passiveControl(closed, true, 'none')).toEqual({
+      choice: 'selector-match',
+      joined: true
+    })
+    expect(
+      passiveControl(
+        { state: 'none', sessionConnection: 'port', sessionPassive: 'every-page' },
+        true,
+        'none'
+      )
+    ).toEqual({ choice: 'every-page', joined: true })
+    // The session's first launch named none.
+    expect(passiveControl({ state: 'closed', browser: BROWSER }, true, 'every-page')).toEqual({
+      choice: 'none',
+      joined: true
+    })
+    expect(
+      passiveControl({ state: 'none', sessionConnection: 'pipe' }, true, 'selector-match')
+    ).toEqual({ choice: 'none', joined: true })
+  })
+
+  it('ignores a rule left in the status once no session runs', () => {
+    expect(
+      passiveControl(
+        { state: 'none', sessionConnection: 'pipe', sessionPassive: 'every-page' },
+        false,
+        'none'
+      )
+    ).toEqual({ choice: 'none', joined: false })
+  })
+})
+
+describe('passiveRuleOf', () => {
+  it('sends each rule by its own name, and none for nothing', () => {
+    expect(passiveRuleOf('every-page')).toBe('every-page')
+    expect(passiveRuleOf('selector-match')).toBe('selector-match')
+    expect(passiveRuleOf('none')).toBeUndefined()
+  })
+})
+
+describe('the passive capture choices', () => {
+  // Ruling 1 of 2026-12-13, in the design's order.
+  it('are labelled and ordered as ruled, nothing first', () => {
+    expect(PASSIVE_LABEL).toBe('Capture without a click')
+    expect(PASSIVE_CHOICES).toEqual([
+      { value: 'none', label: 'Nothing' },
+      { value: 'every-page', label: 'Every page that loads' },
+      { value: 'selector-match', label: 'Pages a Selector matches' }
+    ])
+  })
+})
+
+describe('refusalFor, passive capture', () => {
+  it.each([
+    ['PASSIVE_CAPTURE_UNAVAILABLE', 'Passive capture is not available in this build.'],
+    [
+      'PASSIVE_RULE_MISMATCH',
+      'This Capture Session captures nothing without a click, so a browser that joins it must ' +
+        'do the same. Stop the Capture Session to change what it captures without a click.'
+    ]
+  ])("keeps main's message for %s", (code, message) => {
+    expect(refusalFor(coded(message, code), 'Google Chrome', DIRECT)).toEqual({
+      title: 'The launch failed',
+      detail: message
+    })
   })
 })

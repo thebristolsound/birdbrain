@@ -2,7 +2,8 @@ import type {
   BrowserConnection,
   KnownEgress,
   LaunchedBrowserStatus,
-  LaunchedBrowserStep
+  LaunchedBrowserStep,
+  PassiveCaptureRule
 } from '@shared/types'
 import { refusalCode } from '@shared/ipc'
 
@@ -113,6 +114,49 @@ export function portModeControl(
   const held = sessionActive ? sessionConnectionOf(status) : undefined
   if (held !== undefined) return { checked: held === 'port', joined: true }
   return { checked: chosen, joined: false }
+}
+
+// What the Capture Session captures without a click (#600), in the design's order and the
+// revision brief's words for the two rules (the maintainer's ruling 1 of 2026-12-13). The rule a
+// launch sends is signed onto each `launched-passive` Capture's entry as `passiveRule`.
+export type PassiveChoice = PassiveCaptureRule | 'none'
+
+export const PASSIVE_LABEL = 'Capture without a click'
+export const PASSIVE_CHOICES: ReadonlyArray<{ value: PassiveChoice; label: string }> = [
+  { value: 'none', label: 'Nothing' },
+  { value: 'every-page', label: 'Every page that loads' },
+  { value: 'selector-match', label: 'Pages a Selector matches' }
+]
+
+export interface PassiveControl {
+  choice: PassiveChoice
+  // The launch joins a Capture Session whose rule is already set.
+  joined: boolean
+}
+
+// The running Capture Session's passive rule, read where its connection is: none when that launch
+// named none.
+function sessionPassiveOf(status: LaunchedBrowserStatus): PassiveCaptureRule | undefined {
+  return status.state === 'none' ? status.sessionPassive : status.browser.passive
+}
+
+// Nothing by default, as in main. A launch that joins a running Capture Session shows the
+// session's rule and offers no choice (ruling 4 of 2026-12-13); main refuses a launch that names
+// another.
+export function passiveControl(
+  status: LaunchedBrowserStatus | undefined,
+  sessionActive: boolean,
+  chosen: PassiveChoice
+): PassiveControl {
+  if (status && sessionActive && sessionConnectionOf(status) !== undefined) {
+    return { choice: sessionPassiveOf(status) ?? 'none', joined: true }
+  }
+  return { choice: chosen, joined: false }
+}
+
+// The rule a launch sends: none for Nothing, so such a launch sends what every launch did before.
+export function passiveRuleOf(choice: PassiveChoice): PassiveCaptureRule | undefined {
+  return choice === 'none' ? undefined : choice
 }
 
 export const UNREADABLE_EGRESS_REFUSAL: LaunchRefusal = {

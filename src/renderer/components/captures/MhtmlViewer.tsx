@@ -218,8 +218,11 @@ export function MhtmlViewer({
       >
         {/* Intentionally omit `nodeintegration` and `allowpopups` — both default to
             disabled in Electron, and passing them as string "false" historically
-            *enabled* the features because HTML attribute presence = true. */}
+            *enabled* the features because HTML attribute presence = true.
+            Keyed by its file, so another Capture mounts a new guest rather than
+            loading into this one: the main process admits one file per guest (#896). */}
         <webview
+          key={fileUrl}
           data-testid="mhtml-viewer"
           ref={ref as unknown as React.RefObject<HTMLElement>}
           src={fileUrl}

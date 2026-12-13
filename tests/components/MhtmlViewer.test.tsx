@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { MHTML_PARTITION } from '@shared/constants'
 import { MhtmlViewer } from '@renderer/components/captures/MhtmlViewer'
+import { captureMhtmlUrlQueryOptions } from '@renderer/lib/api/captures'
 import { notify } from '@renderer/lib/notify'
 import { useAppStore } from '@renderer/stores/appStore'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
@@ -110,6 +111,30 @@ afterEach(() => {
 })
 
 describe('MhtmlViewer', () => {
+  // #896. The main process lets a guest read only the file it attached with, so another
+  // Capture needs a guest of its own, even when its URL is already cached and nothing
+  // passes through the loading state in between.
+  it('mounts a new guest for another Capture rather than loading it into this one', async () => {
+    const urlOf = (id: string) => `file:///store/case1/${id}.mhtml`
+    fakeBridge({ captures: { getMhtmlUrl: vi.fn((id: string) => Promise.resolve(urlOf(id))) } })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    await client.prefetchQuery(captureMhtmlUrlQueryOptions('cap2'))
+    const view = (captureId: string) => (
+      <QueryClientProvider client={client}>
+        <MhtmlViewer captureId={captureId} caseId="case1" linkClicks />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view('cap1'))
+    const first = await screen.findByTestId('mhtml-viewer')
+
+    rerender(view('cap2'))
+
+    const second = screen.getByTestId('mhtml-viewer')
+    expect(second.getAttribute('src')).toBe(urlOf('cap2'))
+    expect(second).not.toBe(first)
+    expect(first.isConnected).toBe(false)
+  })
+
   it('mounts the archive as a guest on the MHTML partition', async () => {
     renderViewer()
 

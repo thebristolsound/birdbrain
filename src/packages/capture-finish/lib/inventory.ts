@@ -3,9 +3,12 @@ import type { BoundTlsAbsence } from '@shared/types'
 import type { PdfOutcome } from './pdf'
 import type { RecordOutcome } from './record'
 
-// What a Capture Method knows about the screenshot it took: the inventory's screenshot part
-// without `present` (D6 of docs/plans/2026-10-10-capture-engine-first-slice.md).
-export type ScreenshotRecord = Omit<CaptureInventory['screenshot'], 'present'>
+// What a Capture Method knows about the screenshot it took: the inventory's present screenshot
+// part without `present` (D6 of docs/plans/2026-10-10-capture-engine-first-slice.md).
+export type ScreenshotRecord = Omit<
+  Extract<CaptureInventory['screenshot'], { present: true }>,
+  'present'
+>
 
 // The inventory's MHTML part, with the Image Source Pinning counts (ADR-0055).
 export type ImageSourcePinning = CaptureInventory['mhtml']

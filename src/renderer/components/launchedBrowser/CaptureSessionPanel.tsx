@@ -6,7 +6,7 @@ import type {
   LaunchedBrowserSummary,
   LaunchedBrowserTab
 } from '@shared/types'
-import { Button } from '@renderer/components/ui'
+import { Badge, Button } from '@renderer/components/ui'
 import { casesQueryOptions } from '@renderer/lib/api/cases'
 import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import {
@@ -107,7 +107,9 @@ function BrowserBody({
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState('')
 
-  const { label, caseId, persona, version, sessionStartedAt, tabs, extensionWarnings } = browser
+  const { label, caseId, persona, version, sessionStartedAt, tabs, extensionWarnings, connection } =
+    browser
+  const portBadge = connection === 'port' && <PortModeBadge />
   const name = launchedBrowserName(label)
   // "Launched Chrome · Harbor Desk" (`1f`): the Persona the launch took, fixed for its life.
   const personaPart = persona && (
@@ -148,10 +150,13 @@ function BrowserBody({
     }
     return (
       <div className={cn('flex flex-col gap-1.5 text-[11px] leading-[1.45]', pad)}>
-        {!tabbed && (
+        {tabbed ? (
+          portBadge && <div className="flex">{portBadge}</div>
+        ) : (
           <div className="flex items-center gap-1.5">
             <PanelTitle />
             {sessionStartedAt !== null && <Elapsed since={sessionStartedAt} />}
+            {portBadge}
           </div>
         )}
         <div className="flex items-center gap-1.5">
@@ -213,6 +218,7 @@ function BrowserBody({
               <span className="font-semibold text-text-primary">{name}</span>
               {personaPart}
               {version && <span className="text-text-muted">{version}</span>}
+              {portBadge}
             </div>
             <IntoCase form={form} caseId={caseId} caseName={caseName} egress={egressText} />
             {closingLine}
@@ -224,6 +230,7 @@ function BrowserBody({
           <div className="flex items-center gap-1.5">
             <PanelTitle />
             {sessionStartedAt !== null && <Elapsed since={sessionStartedAt} />}
+            {portBadge}
             <span className="flex-1" />
             {!inPopOut && (
               <Button
@@ -323,6 +330,20 @@ function OpenCaseLink({
 function PanelTitle() {
   return (
     <span className="font-display text-xs font-semibold text-text-primary">Capture Session</span>
+  )
+}
+
+// The whole Capture Session runs in port mode (`1t`, HANDOFF.md's edge cases), on the danger
+// tokens: other programs on the computer can drive this browser.
+function PortModeBadge() {
+  return (
+    <Badge
+      variant="danger"
+      data-testid="capture-session-port-mode"
+      className="px-1.5 font-display text-[10px] font-semibold"
+    >
+      Port mode
+    </Badge>
   )
 }
 

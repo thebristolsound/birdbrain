@@ -284,7 +284,7 @@ describe.skipIf(skipReason !== null)(
         },
         { spawn: suiteSpawn, buildArgs: buildSuiteLaunchArgs }
       )
-      captures.attach(browser.client, browser.identity, browser.firstTab)
+      captures.attach(browser.client, browser.identity, browser.firstTab, browser.connection)
     }, 60_000)
 
     afterAll(async () => {

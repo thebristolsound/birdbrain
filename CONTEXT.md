@@ -370,7 +370,7 @@ _Avoid_: risky change, core change, forensic change.
 - A **Tag** is installation-wide and classifies **Exhibits** and **Notes** in any **Case**; no **Case** owns it
 - A **Capture Lifecycle** operation on an MHTML **Capture** writes a **Manifest** entry attributed to an **Operator**
 - A **Persona** is installation-wide like a **Tag**; an **Exhibit** records at most one, with the label it had at acquisition, and never in place of the **Operator**
-- A background **Recapture** or a pasted URL's **Capture** may render through a **Persona**'s browser session and records that it did; an extension **Capture** can only declare which **Persona** the operator says was signed in
+- A background **Recapture** or a pasted URL's **Capture** may render through a **Persona**'s browser session and records that it did; a `launched` **Capture** records the **Persona** its browser was launched under, whose browser profile that browser ran on; an extension **Capture** can only declare which **Persona** the operator says was signed in
 - The **Capture Server** receives raw captures from the Chrome extension and hands them to the **Capture Lifecycle**
 - A **Background Job** enters its **Case** through **Capture Lifecycle** admission, which refuses an archived **Case** and an excluded address; the queue schedules and renders the job and keeps its own refusals (a missing operator name, an address that is not a URL, a link source that no longer holds, an address the local address policy refuses)
 - A **Capture Session** runs against exactly one **Active Case**; the extension attaches a **Tag** or **Note** only to the **Active Case**, capturing the page first when it has no **Capture** yet

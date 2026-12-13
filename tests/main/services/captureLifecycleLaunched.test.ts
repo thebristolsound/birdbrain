@@ -39,7 +39,8 @@ vi.mock('@main/services/safeRegex', async (importOriginal) => {
 const BROWSER = {
   product: 'Chrome',
   version: '149.0.7827.55',
-  family: 'chrome-for-testing' as const
+  family: 'chrome-for-testing' as const,
+  connection: 'pipe' as const
 }
 
 function launchedRequest(
@@ -120,7 +121,7 @@ describe('Capture Lifecycle: the launched route', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
-  it('signs method launched and the browser product, version and family, and the row keeps the version', async () => {
+  it('signs method launched and the browser product, version, family and connection, and the row keeps the version', async () => {
     const outcome = await buildLifecycle().admit(launchedRequest(caseId))
     expect(outcome.ok).toBe(true)
     if (!outcome.ok) return
@@ -133,7 +134,8 @@ describe('Capture Lifecycle: the launched route', () => {
       browserProduct: 'Chrome',
       browserVersion: '149.0.7827.55',
       browserFamily: 'chrome-for-testing',
-      schemaVersion: 7
+      browserConnection: 'pipe',
+      schemaVersion: 8
     })
     expect(entry).not.toHaveProperty('egressKind')
     expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
@@ -143,8 +145,43 @@ describe('Capture Lifecycle: the launched route', () => {
     ])
   })
 
-  // Known answer for the Persona stamp on the launched route (#1833): the schema 7 verifier
-  // accepts the signed pair, and a Capture from a browser launched with no Persona carries none.
+  // ADR-0034, amended 2026-12-01: every launched entry states its connection, the pipe
+  // included, so each is stamped 8, and a reader that stops at schema 7 refuses it.
+  it.each(['pipe', 'port'] as const)(
+    'signs browserConnection %s right after the browser family, at schema 8',
+    async (connection) => {
+      const request = launchedRequest(caseId, { browser: { ...BROWSER, connection } })
+      const outcome = await buildLifecycle().admit(request)
+      expect(outcome.ok).toBe(true)
+      if (!outcome.ok) return
+      const entry = entries().find((e) => e.type === 'capture')!
+      const keys = Object.keys(entry)
+      expect(keys.slice(keys.indexOf('browserProduct'), keys.indexOf('sizeBytes'))).toEqual([
+        'browserProduct',
+        'browserVersion',
+        'browserFamily',
+        'browserConnection'
+      ])
+      expect(entry).toMatchObject({
+        method: 'launched',
+        browserFamily: 'chrome-for-testing',
+        browserConnection: connection,
+        schemaVersion: 8
+      })
+      expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
+      expect(ManifestEntrySchema.safeParse({ ...entry, schemaVersion: 7 }).success).toBe(false)
+      expect(ManifestEntrySchema.safeParse({ ...entry, browserConnection: 'socket' }).success).toBe(
+        false
+      )
+      await expect(buildLifecycle().verify(outcome.capture.id)).resolves.toMatchObject({
+        status: 'verified'
+      })
+    }
+  )
+
+  // Known answer for the Persona stamp on the launched route (#1833): the verifier accepts the
+  // signed pair, and a Capture from a browser launched with no Persona carries none. Every launched
+  // entry also states its connection, so both are stamped 8.
   it('signs the Persona the browser was launched under, and the row mirrors it', async () => {
     const lifecycle = buildLifecycle()
     const persona = { id: 'persona-harbor', label: 'Harbor Desk' }
@@ -165,12 +202,41 @@ describe('Capture Lifecycle: the launched route', () => {
       method: 'launched',
       personaId: 'persona-harbor',
       personaLabel: 'Harbor Desk',
-      schemaVersion: 7
+      browserConnection: 'pipe',
+      schemaVersion: 8
     })
     expect(ManifestEntrySchema.safeParse(stampedEntry).success).toBe(true)
-    expect(plainEntry).toMatchObject({ captureId: plain.capture.id, schemaVersion: 7 })
+    expect(plainEntry).toMatchObject({
+      captureId: plain.capture.id,
+      browserConnection: 'pipe',
+      schemaVersion: 8
+    })
     expect(plainEntry).not.toHaveProperty('personaId')
     expect(plainEntry).not.toHaveProperty('personaLabel')
+    expect(verifyManifestChain(caseDir()).valid).toBe(true)
+  })
+
+  it('signs the Persona and port mode together on one entry, and the row keeps the Persona', async () => {
+    const persona = { id: 'persona-harbor', label: 'Harbor Desk' }
+    const request = launchedRequest(caseId, {
+      persona,
+      browser: { ...BROWSER, connection: 'port' }
+    })
+    const outcome = await buildLifecycle().admit(request)
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    expect(getCapture(outcome.capture.id)).toMatchObject({
+      personaId: 'persona-harbor',
+      personaLabel: 'Harbor Desk'
+    })
+    const entry = entries().find((e) => e.type === 'capture')!
+    expect(entry).toMatchObject({
+      personaId: 'persona-harbor',
+      personaLabel: 'Harbor Desk',
+      browserConnection: 'port',
+      schemaVersion: 8
+    })
+    expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
     expect(verifyManifestChain(caseDir()).valid).toBe(true)
   })
 

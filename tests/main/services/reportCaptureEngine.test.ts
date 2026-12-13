@@ -17,7 +17,7 @@ import {
   type CaptureEngineEntry,
   type ReportData
 } from '@main/services/reportHtml'
-import type { ManifestEntry } from '@shared/schemas'
+import { ManifestEntrySchema, type ManifestEntry } from '@shared/schemas'
 import type { Capture, ExportOptions } from '@shared/types'
 import type { SharedCaseVerifyResult } from '@shared/verify'
 import { buildSignedChain } from '../../helpers/egressPackage'
@@ -31,7 +31,17 @@ import {
   engineCaptureEntry,
   engineFields
 } from '../../helpers/captureEnginePackage'
-import { LAUNCHED_INVENTORY, LAUNCHED_TRANSACTION_RECORD } from '../../helpers/launchedBrowser'
+import {
+  LAUNCHED_INVENTORY,
+  LAUNCHED_TRANSACTION_RECORD,
+  PASSIVE_INVENTORY
+} from '../../helpers/launchedBrowser'
+import {
+  SCREENSHOT_FAILED,
+  SCREENSHOT_TURNED_OFF,
+  companionFields,
+  companionFieldsWithout
+} from '../../helpers/companion'
 
 const OPTIONS: ExportOptions = {
   format: 'zip',
@@ -1047,5 +1057,410 @@ describe('report.html for a Capture taken in a launched browser', () => {
 
     // A source missing from the chain names no browser.
     expect(launchedFacts([duplicate]).get(ENGINE_CAPTURE_ID)?.facts.launchedBrowser).toBeUndefined()
+  })
+})
+
+// Ruling 47 of #1833, and the rulings #2481 records: the Exhibit names a `launched` entry's
+// Persona, from that signed entry and only over a chain that verified, and nothing otherwise.
+describe("report.html on a launched Capture's Persona", () => {
+  const PERSONA = { personaId: 'p-harbor', personaLabel: 'Harbor Desk' }
+  const LAUNCHED = engineFields({
+    method: 'launched',
+    inventory: {
+      ...LAUNCHED_INVENTORY,
+      mhtml: { present: true, pinnedImages: 0, pinnedImagesNotLoaded: 0 }
+    }
+  })
+  const row = (label: string, value: string) =>
+    `<div class="rail-row">
+    <div class="rail-label">${label}</div>
+    <div class="rail-value">${value}</div>
+  </div>`
+  const PERSONA_ROW = row('Persona', "Harbor Desk, captured in the Persona's launched browser")
+  const PERSONA_LABEL = '<div class="rail-label">Persona</div>'
+
+  function reportOf(
+    entries: Record<string, unknown>[],
+    chainVerified = true,
+    captureRow: Partial<Capture> = {}
+  ): string {
+    const facts = resolveCaptureEngineFacts(signedEntries(entries), chainVerified)
+    return buildHtmlReport(
+      reportData([capture(captureRow)], { captureEngineByCaptureId: facts }),
+      OPTIONS
+    )
+  }
+
+  it('prints the label and the wording on the row after the Method row', () => {
+    const entries = signedEntries([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)])
+    const resolved = resolveCaptureEngineFacts(entries, true).get(ENGINE_CAPTURE_ID)
+    expect(resolved?.launchedPersonaLabel).toBe('Harbor Desk')
+
+    const html = reportOf([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)], true, {
+      method: 'launched'
+    })
+    expect(html).toContain(`${row('Method', 'launched')}${PERSONA_ROW}`)
+    expect(html.split(PERSONA_LABEL)).toHaveLength(2)
+  })
+
+  it('escapes the label', () => {
+    const html = reportOf([
+      engineCaptureEntry({ ...LAUNCHED, ...PERSONA, personaLabel: 'Desk <b>&"' }, 7)
+    ])
+    expect(html).toContain(
+      row('Persona', "Desk &lt;b&gt;&amp;&quot;, captured in the Persona's launched browser")
+    )
+  })
+
+  it('prints the label of the signed entry, never the row', () => {
+    const html = reportOf([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)], true, {
+      method: 'launched',
+      personaId: 'p-forged',
+      personaLabel: 'Forged Desk'
+    })
+    expect(html).toContain(PERSONA_ROW)
+    expect(html).not.toContain('Forged Desk')
+  })
+
+  it('prints no Persona row for a launched entry with no Persona', () => {
+    const entries = [engineCaptureEntry(LAUNCHED, 7)]
+    expect(
+      resolveCaptureEngineFacts(signedEntries(entries), true).get(ENGINE_CAPTURE_ID)
+    ).not.toHaveProperty('launchedPersonaLabel')
+    expect(reportOf(entries)).not.toContain(PERSONA_LABEL)
+  })
+
+  it('prints no Persona row from the Capture row alone', () => {
+    const html = buildHtmlReport(reportData([capture({ method: 'launched', ...PERSONA })]), OPTIONS)
+    expect(html).not.toContain(PERSONA_LABEL)
+    expect(html).not.toContain('Harbor Desk')
+  })
+
+  // #600: ruling 47's wording for a Capture taken without a click, beside the `launched` one.
+  it('prints the launched-passive wording for a launched-passive entry with a Persona', () => {
+    const entries = [engineCaptureEntry({ ...LAUNCHED, ...PERSONA, method: 'launched-passive' }, 7)]
+    expect(
+      resolveCaptureEngineFacts(signedEntries(entries), true).get(ENGINE_CAPTURE_ID)
+        ?.launchedPersonaLabel
+    ).toBe('Harbor Desk')
+    const html = reportOf(entries)
+    expect(html).toContain(
+      row('Persona', "Harbor Desk, taken without a click in the Persona's launched browser")
+    )
+    expect(html).not.toContain("captured in the Persona's launched browser")
+  })
+
+  // A Duplicate re-anchors its source's Persona fields.
+  it('prints no Persona row for any other method carrying a Persona', () => {
+    const others: Array<[string, Record<string, unknown>[]]> = [
+      ['background', [engineCaptureEntry({ ...LAUNCHED, ...PERSONA, method: 'background' }, 7)]],
+      ['extension', [engineCaptureEntry({ ...PERSONA, method: 'extension' }, 7)]],
+      ['companion', [engineCaptureEntry({ ...PERSONA, method: 'companion' }, 8)]],
+      [
+        'duplicate',
+        [
+          engineCaptureEntry({ ...LAUNCHED, ...PERSONA, captureId: 'source-capture-id' }, 7),
+          engineCaptureEntry(
+            {
+              ...LAUNCHED,
+              ...PERSONA,
+              method: 'duplicate',
+              duplicateOfCaptureId: 'source-capture-id',
+              duplicatedAt: '2026-10-31T12:30:00.000Z'
+            },
+            7
+          )
+        ]
+      ]
+    ]
+    for (const [method, entries] of others) {
+      const signed = signedEntries(entries)
+      // Each entry parses, so the absent row is the method's doing and not a refusal.
+      expect(
+        signed.every((entry) => ManifestEntrySchema.safeParse(entry).success),
+        method
+      ).toBe(true)
+      expect(
+        resolveCaptureEngineFacts(signed, true).get(ENGINE_CAPTURE_ID)?.launchedPersonaLabel,
+        method
+      ).toBeUndefined()
+      expect(reportOf(entries), method).not.toContain(PERSONA_LABEL)
+    }
+  })
+
+  it('prints no Persona row over a chain that did not verify', () => {
+    const html = reportOf([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)], false)
+    expect(html).not.toContain(PERSONA_LABEL)
+    expect(html).not.toContain('Harbor Desk')
+    expect(html).toContain('Capture engine fields not reported')
+  })
+
+  // A launched entry always carries an inventory today; one without any capture engine field
+  // still prints its Persona, and no capture engine block or unverified note of its own.
+  it('prints the Persona of an entry with no capture engine field, and no engine block', () => {
+    const entries = [engineCaptureEntry({ method: 'launched', ...PERSONA }, 7)]
+    const resolved = resolveCaptureEngineFacts(signedEntries(entries), true)
+    expect(resolved.get(ENGINE_CAPTURE_ID)).toEqual({
+      facts: {},
+      chainVerified: true,
+      launchedMethod: 'launched',
+      launchedPersonaLabel: 'Harbor Desk'
+    })
+
+    const verified = reportOf(entries)
+    expect(verified).toContain(PERSONA_ROW)
+    expect(verified).not.toContain('Artifact inventory')
+
+    const unverified = reportOf(entries, false)
+    expect(unverified).not.toContain(PERSONA_LABEL)
+    expect(unverified).not.toContain('Capture engine fields not reported')
+  })
+
+  describe('through the export resolver', () => {
+    let dir = ''
+
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'bb-report-persona-'))
+    })
+
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    function reportOver(lines: string[]): string {
+      writeFileSync(join(dir, 'manifest.jsonl'), lines.join('\n') + '\n', 'utf-8')
+      const engine = resolveExportCaptureEngine(readManifestSnapshot(dir), { chains: [] })
+      return buildHtmlReport(reportData([capture()], { captureEngineByCaptureId: engine }), OPTIONS)
+    }
+
+    it('prints the Persona from a chain that verifies', () => {
+      const html = reportOver(
+        buildSignedChain([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)])
+      )
+      expect(html).toContain(PERSONA_ROW)
+    })
+
+    it('prints none from a tampered entry', () => {
+      const [line] = buildSignedChain([engineCaptureEntry({ ...LAUNCHED, ...PERSONA }, 7)])
+      const tampered = JSON.parse(line) as { personaLabel: string; signature?: string }
+      tampered.personaLabel = 'Forged Desk'
+      delete tampered.signature
+      const html = reportOver([JSON.stringify(tampered)])
+
+      expect(html).toContain('Capture engine fields not reported')
+      expect(html).not.toContain(PERSONA_LABEL)
+      expect(html).not.toContain('Forged Desk')
+    })
+  })
+})
+
+// #600: the Exhibit says a `launched-passive` entry was taken without a click, under which rule
+// (ruling 48), and that both launched methods' Capture Scope is the launched browser, from the
+// signed entry and only over a chain that verified.
+describe('report.html on a launched-passive Capture', () => {
+  const PERSONA = { personaId: 'p-harbor', personaLabel: 'Harbor Desk' }
+  // The entry shape of PASSIVE_CAPTURE_BODY: no Scroll-to-load and no PDF.
+  const passive = (passiveRule: string | undefined, extra: Record<string, unknown> = {}) =>
+    engineCaptureEntry(
+      {
+        method: 'launched-passive',
+        inventory: PASSIVE_INVENTORY,
+        transactionRecordHash: ENGINE_HASHES.transactionRecord,
+        boundTls: ENGINE_BOUND_TLS,
+        ...(passiveRule === undefined ? {} : { passiveRule }),
+        ...extra
+      },
+      7
+    )
+  const row = (label: string, value: string) =>
+    `<div class="rail-row">
+    <div class="rail-label">${label}</div>
+    <div class="rail-value">${value}</div>
+  </div>`
+  const SCOPE_ROW = row(
+    'Capture Scope',
+    'the launched browser, which the entry states through its method as a boundary the ' +
+      'capture engine enforced, not as an operator declaration'
+  )
+  const LABELS = ['Persona', 'Passive capture', 'Capture Scope'].map(
+    (label) => `<div class="rail-label">${label}</div>`
+  )
+
+  function reportOf(
+    entries: Record<string, unknown>[],
+    chainVerified = true,
+    captureRow: Partial<Capture> = {}
+  ): string {
+    const facts = resolveCaptureEngineFacts(signedEntries(entries), chainVerified)
+    return buildHtmlReport(
+      reportData([capture({ method: 'launched-passive', ...captureRow })], {
+        captureEngineByCaptureId: facts
+      }),
+      OPTIONS
+    )
+  }
+
+  it('prints the Persona, the rule and the Capture Scope, in that order after the Method', () => {
+    const html = reportOf([passive('selector-match', PERSONA)])
+    expect(html).toContain(
+      row('Method', 'launched-passive') +
+        row('Persona', "Harbor Desk, taken without a click in the Persona's launched browser") +
+        row(
+          'Passive capture',
+          'taken without a click, under the rule “pages a Selector matches” (selector-match)'
+        ) +
+        SCOPE_ROW
+    )
+  })
+
+  it('names the every-page rule in the words the Operator chooses it by', () => {
+    expect(reportOf([passive('every-page')])).toContain(
+      row(
+        'Passive capture',
+        'taken without a click, under the rule “every page that loads” (every-page)'
+      )
+    )
+  })
+
+  it('still says it was taken without a click when the entry names no Persona', () => {
+    const html = reportOf([passive('every-page')])
+    expect(html).not.toContain(LABELS[0])
+    expect(html).toContain(LABELS[1])
+    expect(html).toContain(SCOPE_ROW)
+  })
+
+  it('says the entry names no rule when it carries none', () => {
+    const entries = [passive(undefined)]
+    expect(signedEntries(entries).every((e) => ManifestEntrySchema.safeParse(e).success)).toBe(true)
+    expect(reportOf(entries)).toContain(
+      row('Passive capture', 'taken without a click; the entry names no rule')
+    )
+  })
+
+  it('reads the rule from the signed entry, never the row', () => {
+    const resolved = resolveCaptureEngineFacts(
+      signedEntries([passive('selector-match')]),
+      true
+    ).get(ENGINE_CAPTURE_ID)
+    expect(resolved).toMatchObject({
+      launchedMethod: 'launched-passive',
+      passiveRule: 'selector-match'
+    })
+    // A row edited to another method still reports the entry's.
+    expect(reportOf([passive('selector-match')], true, { method: 'extension' })).toContain(
+      '(selector-match)'
+    )
+  })
+
+  it('prints none of the three rows over a chain that did not verify', () => {
+    const html = reportOf([passive('selector-match', PERSONA)], false)
+    for (const label of LABELS) expect(html).not.toContain(label)
+    expect(html).not.toContain('Harbor Desk')
+    expect(html).not.toContain('without a click')
+    expect(html).toContain('Capture engine fields not reported')
+  })
+
+  it('prints none of them from the Capture row alone', () => {
+    const html = buildHtmlReport(
+      reportData([capture({ method: 'launched-passive', ...PERSONA })]),
+      OPTIONS
+    )
+    for (const label of LABELS) expect(html).not.toContain(label)
+  })
+
+  it("prints none of them for a Duplicate carrying its source's rule", () => {
+    const entries = [
+      passive('selector-match', { ...PERSONA, captureId: 'source-capture-id' }),
+      passive('selector-match', {
+        ...PERSONA,
+        method: 'duplicate',
+        duplicateOfCaptureId: 'source-capture-id',
+        duplicatedAt: '2026-10-31T12:30:00.000Z'
+      })
+    ]
+    expect(signedEntries(entries).every((e) => ManifestEntrySchema.safeParse(e).success)).toBe(true)
+    const html = reportOf(entries, true, { method: 'duplicate' })
+    for (const label of LABELS) expect(html).not.toContain(label)
+  })
+
+  // #600 criterion 4: a clicked Capture's Capture Scope is the launched browser too.
+  it('states the Capture Scope of a launched Capture, and no passive row', () => {
+    const entries = [engineCaptureEntry(engineFields({ method: 'launched' }), 7)]
+    const html = reportOf(entries, true, { method: 'launched' })
+    expect(html).toContain(SCOPE_ROW)
+    expect(html).not.toContain(LABELS[1])
+    expect(reportOf(entries, false, { method: 'launched' })).not.toContain(LABELS[2])
+  })
+
+  it('states the Capture Scope of a launched entry with no capture engine field', () => {
+    const entries = [engineCaptureEntry({ method: 'launched' }, 7)]
+    expect(resolveCaptureEngineFacts(signedEntries(entries), true).get(ENGINE_CAPTURE_ID)).toEqual({
+      facts: {},
+      chainVerified: true,
+      launchedMethod: 'launched'
+    })
+    expect(reportOf(entries, true, { method: 'launched' })).toContain(SCOPE_ROW)
+  })
+
+  it('states no Capture Scope for any other method', () => {
+    for (const method of ['background', 'extension']) {
+      const entries = [engineCaptureEntry(engineFields({ method }), 7)]
+      expect(signedEntries(entries).every((e) => ManifestEntrySchema.safeParse(e).success)).toBe(
+        true
+      )
+      const html = reportOf(entries, true, { method: method as Capture['method'] })
+      expect(html, method).toContain('Artifact inventory')
+      expect(html, method).not.toContain(LABELS[2])
+    }
+  })
+
+  // #599 criterion 1: never described as operator-witnessed.
+  it('never calls a launched-passive Capture witnessed', () => {
+    const html = reportOf([passive('selector-match', PERSONA)])
+    expect(html).toContain('without a click')
+    expect(html).not.toMatch(/witness/i)
+  })
+})
+
+// Companion step 3 (#2378) gives the screenshot an absent form, and the report
+// takes one guard for it: no screenshot line. Its wording for the absence is
+// Companion step 5's.
+describe('report.html for a Capture whose screenshot is absent', () => {
+  it.each([SCREENSHOT_FAILED, SCREENSHOT_TURNED_OFF])(
+    'renders no screenshot line for a screenshot absent as $reason, and does not throw',
+    (screenshot) => {
+      const entry = engineCaptureEntry(companionFieldsWithout(screenshot), 8)
+      const facts = resolveCaptureEngineFacts(signedEntries([entry]), true)
+      expect(facts.get(ENGINE_CAPTURE_ID)?.facts.inventory?.screenshot).toEqual(screenshot)
+
+      let html = ''
+      expect(() => {
+        html = buildHtmlReport(
+          reportData([capture({ screenshotHash: undefined })], {
+            captureEngineByCaptureId: facts
+          }),
+          OPTIONS
+        )
+      }).not.toThrow()
+
+      expect(html).toContain('Artifact inventory')
+      expect(html).not.toContain('<strong>Screenshot:</strong>')
+      expect(html).toContain(
+        'Transaction Record:</strong> not taken: the network recording did not cover this page.'
+      )
+      expect(html).toContain('PDF:</strong> taken, printed after network collection stopped')
+    }
+  )
+
+  it('still renders the screenshot line for the same Capture with its screenshot', () => {
+    const entry = engineCaptureEntry(companionFields(), 8)
+    const facts = resolveCaptureEngineFacts(signedEntries([entry]), true)
+    const html = buildHtmlReport(
+      reportData([capture()], { captureEngineByCaptureId: facts }),
+      OPTIONS
+    )
+    expect(html).toMatch(
+      /<strong>Screenshot:<\/strong> taken, 1280 × 24800 pixels, of a\s+content area of 1280 × 40000 CSS/
+    )
   })
 })

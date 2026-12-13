@@ -5,10 +5,12 @@ import { MAX_PDF_CONTENT_HEIGHT_PX, MAX_PDF_SIZE } from '@shared/constants'
 export type PresentPdf = Extract<CaptureInventory['pdf'], { present: true }>
 
 // The PDF a Capture printed, with its inventory part, or why it has none (step 10 of
-// docs/plans/2026-10-10-capture-engine-first-slice.md).
+// docs/plans/2026-10-10-capture-engine-first-slice.md). A passive Capture in the launched browser
+// prints nothing, so its PDF is absent as `not-taken-passive` (schema 7), and no error caused it.
 export type PdfOutcome =
   | { present: true; bytes: Buffer; inventory: PresentPdf }
   | { present: false; reason: 'failed'; error: unknown }
+  | { present: false; reason: 'not-taken-passive'; error?: never }
 
 /** A Capture Method's way to print the page its browser holds. */
 export interface PrintChannel {

@@ -1,7 +1,12 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
-import type { CreatePersonaParams, UpdatePersonaParams } from '@shared/ipc'
+import type { PersonaImportResult } from '@shared/types'
+import { refusalCode, type CreatePersonaParams, type UpdatePersonaParams } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
+
+export interface ImportRefused {
+  refused: string
+}
 
 export const personasQueryOptions = queryOptions({
   queryKey: queryKeys.personas,
@@ -55,9 +60,15 @@ export function usePersonasMutations() {
 
   // The result carries the counts the row summary shows; the list is
   // refetched because the import time and count live on the row. A refusal
-  // rejects with an Error that keeps main's code, which the row reads.
+  // rejects with an Error that keeps main's code, which the row reads, except
+  // main's refusal while the Persona's launched browser is open (#1833): that
+  // resolves with its message, which the row shows in place of the toast.
   const importCookies = useMutation({
-    mutationFn: (personaId: string) => birdbrain.persona.import(personaId),
+    mutationFn: (personaId: string): Promise<PersonaImportResult | ImportRefused | null> =>
+      birdbrain.persona.import(personaId).catch((err: unknown) => {
+        if (refusalCode(err, 'persona:import') !== 'PERSONA_BROWSER_OPEN') throw err
+        return { refused: String((err as { message?: unknown }).message) }
+      }),
     onSuccess: invalidate,
     meta: { action: 'import cookies' }
   })

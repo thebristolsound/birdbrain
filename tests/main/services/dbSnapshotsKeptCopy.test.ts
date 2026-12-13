@@ -10,6 +10,7 @@ import {
   pruneSnapshots,
   resolveSnapshot,
   restoreSnapshotFile,
+  restoreSnapshotFileAsync,
   snapshotDirFor
 } from '@main/services/db/dbSnapshots'
 
@@ -70,10 +71,12 @@ describe('a kept copy of an unreadable database in the snapshot folder', () => {
     expect(resolveSnapshot(dbPath, KEPT_COPY)).toBeNull()
   })
 
-  it('is refused by the restore, which leaves the database file as it was', () => {
+  it('is refused by the restore, which leaves the database file as it was', async () => {
     writeFileSync(dbPath, '')
 
     expect(() => restoreSnapshotFile(dbPath, KEPT_COPY)).toThrow(/was not found/)
+    // The startup window's restore (#2392) takes the same listing as its allowlist.
+    await expect(restoreSnapshotFileAsync(dbPath, KEPT_COPY)).rejects.toThrow(/was not found/)
     expect(readFileSync(dbPath)).toHaveLength(0)
   })
 

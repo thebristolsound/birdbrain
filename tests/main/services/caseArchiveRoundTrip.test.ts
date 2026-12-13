@@ -732,7 +732,7 @@ describe('case archive round-trip of the Transaction Record and PDF', () => {
     expect(zip.get(`files/${CAPTURE_ID}.warc.gz`)).toEqual(ENGINE_FILES.transactionRecord)
     expect(zip.get(`files/${CAPTURE_ID}.pdf`)).toEqual(ENGINE_FILES.pdf)
     const header = JSON.parse(zip.get('package.json')!.toString('utf-8'))
-    expect(header.schemaVersion).toBe(16)
+    expect(header.schemaVersion).toBe(17)
   })
 
   it('restores both files under the id the Capture keeps', async () => {

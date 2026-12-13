@@ -307,6 +307,8 @@ Three facts shaped the design:
    passed through the credential redactor.
 8. **The hourly PR review stops.** `pr-review.yml` keeps its `review:requested` label path and
    loses its schedule. The local `cross-model-review` job of ADR-0056 is removed.
+   [ADR-0046](0046-scheduled-review-of-maintainer-prs.md), amended 2026-12-10, brings an hourly
+   schedule back at a light depth, behind a repository variable.
 
 9. **The spend guard names more actors here.** The #1310 ruling admits a secret-reading job only
    when the maintainer starts its attempt, or on a schedule's first attempt. The fleet starts on

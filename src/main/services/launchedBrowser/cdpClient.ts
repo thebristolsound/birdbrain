@@ -9,11 +9,14 @@ import {
   type CdpResult
 } from '@main/services/launchedBrowser/commands'
 
-// The launched browser's debugging connection over `--remote-debugging-pipe` (rulings 37 and
-// 38b). The browser reads commands on descriptor 3 and writes replies and events on
-// descriptor 4, each a JSON message ended by a NUL byte. Every target's flattened session
-// shares the pipe, and its messages carry its `sessionId`. Any end of the pipe, or a message
-// the client cannot read, fails every command still waiting and closes both streams.
+// The launched browser's debugging connection. The routing below is shared by two transports:
+// `--remote-debugging-pipe` (rulings 37 and 38b), where the browser reads commands on
+// descriptor 3 and writes replies and events on descriptor 4, each a JSON message ended by a NUL
+// byte; and, in port mode (ADR-0034, amended 2026-12-01), a WebSocket to the browser's endpoint
+// on a loopback port, one message per text frame. Both send only the listed commands and refuse
+// the same parameters. Every target's flattened session shares the connection, and its messages
+// carry its `sessionId`. Any end of the connection, or a message the client cannot read, fails
+// every command still waiting and closes the connection.
 
 // The stage-2 probe's client waited this long for a reply.
 export const DEFAULT_COMMAND_TIMEOUT_MS = 20_000
@@ -45,11 +48,11 @@ export interface CdpClient {
   send: CdpSend
   on: CdpSubscribe
   session: (sessionId: string) => CdpSession
-  // Every method written to the pipe, in order.
+  // Every method sent to the browser, in order.
   commandLog: () => CdpMethod[]
   // Resolves once, with the reason, when the connection ends for any cause.
   disconnected: Promise<Error>
-  // Closes the pipe from Birdbrain's side.
+  // Closes the connection from Birdbrain's side.
   close: () => void
 }
 
@@ -57,6 +60,19 @@ export interface CdpClientOptions {
   toBrowser: Writable
   fromBrowser: Readable
   timeoutMs?: number
+}
+
+// What the routing hands a transport: each message's text as it arrived, and the reason the
+// connection ended or became unreadable.
+interface TransportSink {
+  message: (text: string) => void
+  ended: (reason: string) => void
+}
+
+// A transport's two calls. `close` may be called more than once.
+interface Transport {
+  write: (text: string) => void
+  close: () => void
 }
 
 interface Pending {
@@ -94,24 +110,182 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+// The pipe's framing: NUL-terminated UTF-8 frames on descriptor 4, and the same on descriptor 3.
 export function createCdpClient(options: CdpClientOptions): CdpClient {
-  const {
-    toBrowser,
-    fromBrowser,
-    timeoutMs: defaultTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS
-  } = options
+  const { toBrowser, fromBrowser, timeoutMs } = options
+  return createRoutedClient(timeoutMs, (sink) => {
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    // The bytes of a frame whose NUL has not arrived yet.
+    let partial: Buffer[] = []
+    let closed = false
+
+    function onFrame(bytes: Buffer): void {
+      let text: string
+      try {
+        text = decoder.decode(bytes)
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err)
+        sink.ended(`the browser sent a debugging message Birdbrain could not read: ${why}`)
+        return
+      }
+      sink.message(text)
+    }
+
+    function onData(chunk: Buffer): void {
+      let start = 0
+      let end = chunk.indexOf(NUL)
+      while (end !== -1) {
+        partial.push(chunk.subarray(start, end))
+        const bytes = partial.length === 1 ? partial[0] : Buffer.concat(partial)
+        partial = []
+        onFrame(bytes)
+        if (closed) return
+        start = end + 1
+        end = chunk.indexOf(NUL, start)
+      }
+      if (start < chunk.length) partial.push(chunk.subarray(start))
+    }
+
+    const closedByBrowser = (): void => sink.ended('the browser closed its debugging connection')
+    const failed = (err: Error): void =>
+      sink.ended(`the debugging connection failed: ${err.message}`)
+    fromBrowser.on('data', onData)
+    fromBrowser.on('end', closedByBrowser)
+    fromBrowser.on('close', closedByBrowser)
+    fromBrowser.on('error', failed)
+    toBrowser.on('close', closedByBrowser)
+    toBrowser.on('error', failed)
+
+    return {
+      write: (text) => {
+        toBrowser.write(Buffer.concat([Buffer.from(text, 'utf8'), NUL_BYTE]))
+      },
+      close: () => {
+        closed = true
+        partial = []
+        toBrowser.destroy()
+        fromBrowser.destroy()
+      }
+    }
+  })
+}
+
+// The part of a WebSocket the port connection uses: Electron's main-process global `WebSocket`
+// (spec, "The CDP client", option B), or a test's stand-in. `data` is a string for a text frame.
+export interface CdpSocket {
+  readonly readyState: number
+  send: (data: string) => void
+  close: () => void
+  addEventListener: (
+    type: 'open' | 'message' | 'close' | 'error',
+    listener: (event: { data?: unknown; message?: unknown }) => void
+  ) => void
+}
+
+const SOCKET_OPEN = 1
+
+// Port mode's connection to a socket that is already open: one CDP message per text frame.
+export function createCdpSocketClient(socket: CdpSocket, timeoutMs?: number): CdpClient {
+  return createRoutedClient(timeoutMs, (sink) => {
+    let closed = false
+    socket.addEventListener('message', ({ data }) => {
+      if (closed) return
+      if (typeof data !== 'string') {
+        sink.ended('the browser sent a debugging message Birdbrain could not read: not text')
+        return
+      }
+      sink.message(data)
+    })
+    socket.addEventListener('close', () =>
+      sink.ended('the browser closed its debugging connection')
+    )
+    socket.addEventListener('error', ({ message }) =>
+      sink.ended(
+        `the debugging connection failed${typeof message === 'string' ? `: ${message}` : ''}`
+      )
+    )
+    if (socket.readyState !== SOCKET_OPEN) {
+      queueMicrotask(() => sink.ended('the debugging connection is not open'))
+    }
+    return {
+      write: (text) => socket.send(text),
+      close: () => {
+        if (closed) return
+        closed = true
+        socket.close()
+      }
+    }
+  })
+}
+
+export interface CdpSocketOptions {
+  timeoutMs?: number
+  // Electron's global `WebSocket` by default.
+  createSocket?: (url: string) => CdpSocket
+}
+
+const defaultCreateSocket = (url: string): CdpSocket => new WebSocket(url) as unknown as CdpSocket
+
+// Opens the WebSocket at `url`, and resolves with a client once it is open. Rejects with
+// CDP_DISCONNECTED when it closes or fails first, and CDP_TIMEOUT when it has not opened in time.
+export function connectCdpSocket(url: string, options: CdpSocketOptions = {}): Promise<CdpClient> {
+  const { timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS, createSocket = defaultCreateSocket } = options
+  return new Promise<CdpClient>((resolve, reject) => {
+    let socket: CdpSocket
+    try {
+      socket = createSocket(url)
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      reject(codedError(`The debugging connection could not open: ${why}`, 'CDP_DISCONNECTED'))
+      return
+    }
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      socket.close()
+      reject(
+        codedError(`The debugging connection did not open within ${timeoutMs} ms`, 'CDP_TIMEOUT')
+      )
+    }, timeoutMs)
+    const fail = (why: string): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      socket.close()
+      reject(codedError(`The debugging connection could not open: ${why}`, 'CDP_DISCONNECTED'))
+    }
+    socket.addEventListener('open', () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(createCdpSocketClient(socket, options.timeoutMs))
+    })
+    socket.addEventListener('close', () => fail('the browser closed it'))
+    socket.addEventListener('error', ({ message }) =>
+      fail(typeof message === 'string' ? message : 'it failed')
+    )
+  })
+}
+
+// The routing both transports share: request ids, replies, events by session, timeouts, and the
+// command list.
+function createRoutedClient(
+  timeoutMs: number | undefined,
+  open: (sink: TransportSink) => Transport
+): CdpClient {
+  const defaultTimeoutMs = timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS
   const pending = new Map<number, Pending>()
   const handlers = new Map<string, Map<string, Set<Handler>>>()
   const log: CdpMethod[] = []
-  const decoder = new TextDecoder('utf-8', { fatal: true })
   let nextId = 1
-  // The bytes of a frame whose NUL has not arrived yet.
-  let partial: Buffer[] = []
   let endedBecause: string | null = null
   let settleDisconnected: (reason: Error) => void = () => {}
   const disconnected = new Promise<Error>((resolve) => {
     settleDisconnected = resolve
   })
+  // Assigned below; a transport that ends while it opens finds it unset.
+  let transport: Transport | null = null
 
   function disconnect(reason: string): void {
     if (endedBecause !== null) return
@@ -122,9 +296,7 @@ export function createCdpClient(options: CdpClientOptions): CdpClient {
     }
     pending.clear()
     handlers.clear()
-    partial = []
-    toBrowser.destroy()
-    fromBrowser.destroy()
+    transport?.close()
     settleDisconnected(codedError(capitalized(reason), 'CDP_DISCONNECTED'))
   }
 
@@ -145,10 +317,11 @@ export function createCdpClient(options: CdpClientOptions): CdpClient {
     for (const handler of [...subscribed]) handler(params)
   }
 
-  function onFrame(bytes: Buffer): void {
+  function onMessage(text: string): void {
+    if (endedBecause !== null) return
     let message: unknown
     try {
-      message = JSON.parse(decoder.decode(bytes))
+      message = JSON.parse(text)
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       disconnect(`the browser sent a debugging message Birdbrain could not read: ${why}`)
@@ -181,21 +354,6 @@ export function createCdpClient(options: CdpClientOptions): CdpClient {
     }
   }
 
-  function onData(chunk: Buffer): void {
-    let start = 0
-    let end = chunk.indexOf(NUL)
-    while (end !== -1) {
-      partial.push(chunk.subarray(start, end))
-      const bytes = partial.length === 1 ? partial[0] : Buffer.concat(partial)
-      partial = []
-      onFrame(bytes)
-      if (endedBecause !== null) return
-      start = end + 1
-      end = chunk.indexOf(NUL, start)
-    }
-    if (start < chunk.length) partial.push(chunk.subarray(start))
-  }
-
   function send<M extends CdpMethod>(
     sessionId: string | undefined,
     method: M,
@@ -207,14 +365,15 @@ export function createCdpClient(options: CdpClientOptions): CdpClient {
     }
     const refused = REFUSED_PARAMS[method]?.find((key) => key in params)
     if (refused) throw codedError(`${method} may not pass ${refused}`, 'CDP_PARAM_REFUSED')
-    if (endedBecause !== null) {
+    if (endedBecause !== null || transport === null) {
       return Promise.reject(
-        codedError(`${method} was not sent: ${endedBecause}`, 'CDP_DISCONNECTED')
+        codedError(`${method} was not sent: ${endedBecause ?? 'not connected'}`, 'CDP_DISCONNECTED')
       )
     }
     const id = nextId++
     const message =
       sessionId === undefined ? { id, method, params } : { id, method, params, sessionId }
+    const connection = transport
     return new Promise<CdpResult<M>>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id)
@@ -228,7 +387,7 @@ export function createCdpClient(options: CdpClientOptions): CdpClient {
         timer
       })
       log.push(method)
-      toBrowser.write(Buffer.concat([Buffer.from(JSON.stringify(message), 'utf8'), NUL_BYTE]))
+      connection.write(JSON.stringify(message))
     })
   }
 
@@ -243,14 +402,9 @@ export function createCdpClient(options: CdpClientOptions): CdpClient {
     }
   }
 
-  const closedByBrowser = (): void => disconnect('the browser closed its debugging connection')
-  const failed = (err: Error): void => disconnect(`the debugging connection failed: ${err.message}`)
-  fromBrowser.on('data', onData)
-  fromBrowser.on('end', closedByBrowser)
-  fromBrowser.on('close', closedByBrowser)
-  fromBrowser.on('error', failed)
-  toBrowser.on('close', closedByBrowser)
-  toBrowser.on('error', failed)
+  const opened = open({ message: onMessage, ended: disconnect })
+  if (endedBecause !== null) opened.close()
+  else transport = opened
 
   return {
     send: (method, params, sendOptions) => send(undefined, method, params, sendOptions),

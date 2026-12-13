@@ -279,8 +279,10 @@ describe('caseArchive export', () => {
   // 14 since link Capture provenance (ADR-0040): a pre-14 build drops the three columns.
   // 15 since the Persona columns (#1498): a pre-15 build drops persona_id and persona_label.
   // 16 since selector match provenance (#1069): a pre-16 build drops matched_at and match_origin.
-  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 16 since selector match provenance travels', () => {
-    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(16)
+  // 17 since manifest schema 8 (#2378): a pre-17 build reports a schema-8 entry in an imported
+  // part of the chain as tampering (#1199, shape 1).
+  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 17 since manifest schema 8 travels', () => {
+    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(17)
   })
 
   it('exports a .birdbrain archive with header, data, manifest, and files', async () => {
@@ -847,6 +849,22 @@ describe('caseArchive import', () => {
 
     // FTS works for imported content (from the staged .txt sidecar)
     expect(searchCaptures(distinctiveText).length).toBeGreaterThan(0)
+  })
+
+  // Version 17 changed no archive content, so the version before it imports unchanged.
+  it('imports a version-16 archive as it did before the bump to 17', async () => {
+    rewritePackageJson(archivePath, (header) => ({ ...header, schemaVersion: 16 }))
+
+    const { newCaseId, report } = await importCaseArchive(archivePath)
+
+    expect(report.schemaVersion).toBe(16)
+    expect(report.verification.overallValid).toBe(true)
+    expect(
+      listCaptures(newCaseId)
+        .map((c) => c.hash)
+        .sort()
+    ).toEqual([...originalHashes].sort())
+    expect(verifyManifestChain(join(getStorageRoot(), newCaseId)).valid).toBe(true)
   })
 
   // #1069. Back-dated, so a match the import stamped with its own time would show.

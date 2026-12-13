@@ -76,6 +76,10 @@ export interface SelectorChecksOptions extends SelectorCheckDeps {
   tab: (tabId: string) => CheckableTab | undefined
   onChange: () => void
   log: Pick<Logger, 'warn'>
+  // Once per navigation a commit queued a check for, when that check has ended: with the result it
+  // stored, or undefined when it stored none (the page never loaded within `loadMaxMs`, left the
+  // addresses the screen passed, or the check failed or stopped). Passive capture waits on it.
+  onSettled?: (tabId: string, navigationId: number, result: TabSelectorResult | undefined) => void
 }
 
 export interface SelectorChecks {
@@ -125,7 +129,8 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     onChange,
     log,
     readSelectors = activeSelectorsOf,
-    exclusion = caseExclusionOutcome
+    exclusion = caseExclusionOutcome,
+    onSettled
   } = options
   const timings = { ...SELECTOR_CHECK_TIMINGS, ...options.timings }
   const results = new Map<string, TabSelectorResult>()
@@ -149,11 +154,17 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     void settle({ tabId, navigationId, deadline: Date.now() + timings.loadMaxMs })
   }
 
+  // The job's check has ended, with or without a result for its navigation.
+  function ended({ tabId, navigationId }: Job): void {
+    const found = results.get(tabId)
+    onSettled?.(tabId, navigationId, found?.navigationId === navigationId ? found : undefined)
+  }
+
   async function settle(job: Job): Promise<void> {
     const tab = current(job)
-    if (!tab) return
+    if (!tab) return ended(job)
     await waitForQuiet(tab.recording, timings.networkIdleMs, timings.networkIdleMaxMs)
-    if (!current(job)) return
+    if (!current(job)) return ended(job)
     turns.push(job)
     void next()
   }
@@ -163,8 +174,9 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     const job = turns.shift()
     if (!job) return
     running = true
+    let retrying = false
     try {
-      await check(job)
+      retrying = await check(job)
     } catch (error) {
       // A page that went away fails the commands sent to it, which is no news.
       if (current(job)) {
@@ -172,6 +184,7 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
       }
     } finally {
       running = false
+      if (!retrying) ended(job)
       void next()
     }
   }
@@ -187,14 +200,18 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     return addresses
   }
 
-  async function check(job: Job): Promise<void> {
+  // True when the page had not loaded and is read again later, so the check has not ended.
+  async function check(job: Job): Promise<boolean> {
     const tab = current(job)
     const caseId = activeCaseId()
-    if (!tab || !caseId || !screened(tab.recording, caseId)) return
+    if (!tab || !caseId || !screened(tab.recording, caseId)) return false
     const holds = (): boolean => current(job) !== undefined && activeCaseId() === caseId
     const { session, recording } = tab
     const selectors = readSelectors(caseId)
-    if (selectors.length === 0) return store(job, caseId, [])
+    if (selectors.length === 0) {
+      store(job, caseId, [])
+      return false
+    }
     const { executionContextId } = await session.send('Page.createIsolatedWorld', {
       frameId: job.tabId,
       worldName: WORLD_NAME
@@ -203,18 +220,19 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
     // out only for the same page and Case at addresses that pass the screen again, and a page
     // that left them before the read runs is not read, nor checked again before its next document.
     const addresses = holds() ? screened(recording, caseId) : undefined
-    if (!addresses) return
+    if (!addresses) return false
     const text = await readText(session, executionContextId, addresses)
-    if (!holds() || text === false) return
+    if (!holds() || text === false) return false
     if (text === null) {
-      if (Date.now() < job.deadline) setTimeout(() => void settle(job), timings.retryMs)
-      return
+      if (Date.now() >= job.deadline) return false
+      setTimeout(() => void settle(job), timings.retryMs)
+      return true
     }
     const answer = await client.matchSelectors(text, selectors)
-    if (!holds()) return
+    if (!holds()) return false
     if (!answer.ok) {
       log.warn('launchedBrowser', 'launchedBrowser.selector_check_failed', undefined, answer.error)
-      return
+      return false
     }
     const { outcomes } = answer
     store(
@@ -222,6 +240,7 @@ export function createSelectorChecks(options: SelectorChecksOptions): SelectorCh
       caseId,
       selectors.map((selector, index) => ({ selector, outcome: outcomes[index] }))
     )
+    return false
   }
 
   function store(job: Job, caseId: string, outcomes: SelectorOutcome[]): void {

@@ -1,7 +1,15 @@
 import { useId, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle } from 'lucide-react'
-import type { Persona, PersonaImportResult } from '@shared/types'
+import { AlertTriangle, LoaderCircle } from 'lucide-react'
+import {
+  seedingBrowsers,
+  type CookieRejection,
+  type CookieRejectionReason,
+  type Persona,
+  type PersonaImportResult,
+  type PersonaProfileStore,
+  type PersonaProfilesResult
+} from '@shared/types'
 import { refusalCode, type PersonaCookieSummary } from '@shared/ipc'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
@@ -12,7 +20,10 @@ import {
   personaStorageStateQueryOptions,
   usePersonasMutations
 } from '@renderer/lib/api/personas'
-import { launchedBrowserStatusQueryOptions } from '@renderer/lib/api/launchedBrowser'
+import {
+  launchedBrowsersQueryOptions,
+  launchedBrowserStatusQueryOptions
+} from '@renderer/lib/api/launchedBrowser'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -25,8 +36,18 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  Label
+  Label,
+  Popover,
+  PopoverContent,
+  PopoverTrigger
 } from '@renderer/components/ui'
+
+// The two limits of a Persona's launched browser (#1833, accepted answer 3 of the design input):
+// on this screen under the warning, and in the launch dialog's Persona step.
+export const PERSONA_LAUNCHED_LIMITS = [
+  'A cookie with no expiry date may be gone once the launched browser closes.',
+  'Signing in by hand in a launched browser does not carry over to background Captures.'
+] as const
 
 // Settings → Personas (#1497, ADR-0030). A persona is a signed-in browser
 // identity, yours or a pseudonym; the copy says so in those words (decision
@@ -38,6 +59,8 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
   const tick = useTimeTick(60_000)
   const { data: personas } = useQuery(personasQueryOptions)
   const { data: storage } = useQuery(personaStorageStateQueryOptions)
+  const { data: launchable } = useQuery(launchedBrowsersQueryOptions)
+  const { data: launchStatus } = useQuery(launchedBrowserStatusQueryOptions)
   const { create, importCookies } = usePersonasMutations()
   const [adding, setAdding] = useState(false)
   const [newLabel, setNewLabel] = useState('')
@@ -51,15 +74,23 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
     personaId: string
     result: PersonaImportResult
   } | null>(null)
-  const [importError, setImportError] = useState<{ personaId: string; message: string } | null>(
-    null
-  )
+  const [importError, setImportError] = useState<ImportError | null>(null)
 
   // Unknown (still loading, or the read failed) blocks import like a missing
   // key does, so no cookie is written before the answer.
   const storageKnown = storage !== undefined
   const encryptionAvailable = storage?.encryptionAvailable ?? false
   const importBlocked = !storageKnown || (!encryptionAvailable && !unprotectedAcknowledged)
+  // Probe P16 found safeStorage reporting a key exactly when the launched browser wrote encrypted
+  // cookies, so the ruling of 2026-12-09 on #1833 shows the fixed-key warning on that answer alone,
+  // and nothing reads a profile's cookie store for it.
+  const fixedKey = storageKnown && !encryptionAvailable
+  // The profiles an import fills, by the executable it starts for each family: none where this
+  // platform offers no launched browser.
+  const profileLabels =
+    launchStatus?.state === 'none' && launchStatus.launchUnavailable
+      ? []
+      : seedingBrowsers(launchable ?? []).map(({ label }) => label)
 
   async function submitCreate(e: FormEvent) {
     e.preventDefault()
@@ -70,15 +101,25 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
     setAdding(false)
   }
 
-  // A refused file carries a message naming the supported exports, shown on
-  // the row; every other failure is left to the mutation toast.
+  // A refused file carries a message naming the supported exports, and an import refused while
+  // the Persona's browser is open says so; both show on the row. Every other failure is left to
+  // the mutation toast.
   async function runImport(personaId: string) {
     setImportError(null)
+    let result: Awaited<ReturnType<typeof importCookies.mutateAsync>>
     try {
-      const result = await importCookies.mutateAsync(personaId)
-      if (result) setLastImport({ personaId, result })
+      result = await importCookies.mutateAsync(personaId)
     } catch (err) {
-      if (isUnsupportedFileError(err)) setImportError({ personaId, message: err.message })
+      if (isUnsupportedFileError(err)) {
+        setImportError({ personaId, message: err.message, browserOpen: false })
+      }
+      return
+    }
+    if (!result) return
+    if ('refused' in result) {
+      setImportError({ personaId, message: result.refused, browserOpen: true })
+    } else {
+      setLastImport({ personaId, result })
     }
   }
 
@@ -124,6 +165,23 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
         </div>
       </div>
 
+      <div
+        data-testid="persona-launched-limits"
+        className="space-y-1.5 rounded-md border border-border bg-card p-3 text-[11px] text-text-secondary"
+      >
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-text-faint">
+          In a launched browser
+        </p>
+        <ul className="space-y-1.5">
+          {PERSONA_LAUNCHED_LIMITS.map((limit) => (
+            <li key={limit} className="flex items-start gap-2">
+              <span aria-hidden className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-control" />
+              {limit}
+            </li>
+          ))}
+        </ul>
+      </div>
+
       {personas.length === 0 && !adding ? (
         <div
           data-testid="personas-empty"
@@ -143,9 +201,11 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
               nowMs={nowMs ?? tick}
               importBlocked={importBlocked}
               storageKnown={storageKnown}
+              fixedKey={fixedKey}
+              profileLabels={profileLabels}
               importing={importCookies.isPending && importCookies.variables === persona.id}
               lastImport={lastImport?.personaId === persona.id ? lastImport.result : null}
-              importError={importError?.personaId === persona.id ? importError.message : null}
+              importError={importError?.personaId === persona.id ? importError : null}
               onImport={() => void runImport(persona.id)}
               onDelete={() => setPendingDelete(persona)}
             />
@@ -205,14 +265,23 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
   )
 }
 
+interface ImportError {
+  personaId: string
+  message: string
+  // Main refused the import while the Persona's launched browser was open.
+  browserOpen: boolean
+}
+
 interface PersonaRowProps {
   persona: Persona
   nowMs: number
   importBlocked: boolean
   storageKnown: boolean
+  fixedKey: boolean
+  profileLabels: readonly string[]
   importing: boolean
   lastImport: PersonaImportResult | null
-  importError: string | null
+  importError: ImportError | null
   onImport: () => void
   onDelete: () => void
 }
@@ -222,6 +291,8 @@ function PersonaRow({
   nowMs,
   importBlocked,
   storageKnown,
+  fixedKey,
+  profileLabels,
   importing,
   lastImport,
   importError,
@@ -231,11 +302,12 @@ function PersonaRow({
   const { update } = usePersonasMutations()
   const [label, setLabel] = useState(persona.label)
   const cookies = useQuery(personaCookiesQueryOptions(persona.id))
+  const recorded = recordedImport(persona, nowMs)
   // A failed read shows as unreadable even while an earlier answer is cached.
   const status =
     cookies.isError || !cookies.data
       ? null
-      : describeCookies(cookies.data, persona.lastImportAt, nowMs)
+      : describeCookies(cookies.data, recorded !== null, nowMs)
   const statusId = useId()
 
   async function commitRename() {
@@ -280,9 +352,21 @@ function PersonaRow({
           }
           onClick={onImport}
         >
-          {importing ? 'Importing…' : 'Import cookies'}
+          {importing ? (
+            <>
+              <LoaderCircle size={12} className="animate-spin" aria-hidden />
+              Importing
+            </>
+          ) : (
+            'Import cookies'
+          )}
         </Button>
-        <Button variant="ghost" data-testid="persona-delete" onClick={onDelete}>
+        <Button
+          variant="ghost"
+          data-testid="persona-delete"
+          disabled={importing}
+          onClick={onDelete}
+        >
           Delete
         </Button>
       </div>
@@ -330,21 +414,272 @@ function PersonaRow({
           <span aria-hidden className="h-2 w-[90px] rounded-sm bg-hover" />
         </p>
       )}
-      {lastImport && (
-        <p className="mt-1 text-[11px] text-text-muted" data-testid="persona-import-summary">
-          {describeImport(lastImport)}
+      {fixedKey && (
+        <p
+          data-testid="persona-fixed-key"
+          className="mt-1 flex items-start gap-2 text-[11px] text-text-secondary"
+        >
+          <span aria-hidden className={cn('mt-[3px]', RING)} />
+          {fixedKeyWarning(persona.label, profileLabels)}
         </p>
+      )}
+      {importing ? (
+        <p
+          data-testid="persona-import-progress"
+          className="mt-1 flex items-start gap-2 text-[11px] text-text-muted"
+        >
+          <span aria-hidden className={cn('mt-[5px]', DOT)} />
+          {importingLine(profileLabels)}
+        </p>
+      ) : lastImport ? (
+        <ImportSummaryLine result={lastImport} />
+      ) : (
+        recorded && (
+          <p
+            data-testid="persona-last-import"
+            className="mt-1 flex items-start gap-2 text-[11px] text-text-muted"
+          >
+            <span aria-hidden className={cn('mt-[5px]', DOT)} />
+            {recorded}
+          </p>
+        )
       )}
       {importError && (
         <p
           role="alert"
-          className="mt-1 text-[11px] text-danger-fg"
+          className="mt-1 flex items-start gap-2 text-[11px] text-danger-fg"
           data-testid="persona-import-error"
         >
-          {importError}
+          {importError.browserOpen && (
+            <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
+          )}
+          {importError.message}
         </p>
       )}
     </li>
+  )
+}
+
+// The row's marks: a filled dot for a plain line, a ring for one that asks for attention.
+// Forced colours drop a shadow and keep a border, so the ring has one there.
+const DOT = 'h-1.5 w-1.5 shrink-0 rounded-full bg-control'
+const RING =
+  'h-2 w-2 shrink-0 rounded-full shadow-[inset_0_0_0_1.5px_var(--color-warning-mark)] forced-colors:border-2'
+
+// "A", "A and B", "A, B and C".
+function andList(items: readonly string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
+}
+
+function fixedKeyWarning(personaLabel: string, profileLabels: readonly string[]): string {
+  const profiles =
+    profileLabels.length === 0
+      ? 'launched browser profile stores'
+      : profileLabels.length === 1
+        ? `${profileLabels[0]} profile stores`
+        : `${andList(profileLabels)} profiles store`
+  return (
+    `The keyring on this computer was locked, so ${personaLabel}'s ${profiles} cookies under a ` +
+    'key every copy of Chrome knows.'
+  )
+}
+
+function importingLine(profileLabels: readonly string[]): string {
+  if (profileLabels.length === 0) return 'Filling the in-app session.'
+  const profiles =
+    profileLabels.length === 1
+      ? `the ${profileLabels[0]} profile. The browser starts`
+      : `the ${andList(profileLabels)} profiles. Each browser starts`
+  return `Filling the in-app session, then ${profiles} with no window.`
+}
+
+interface StoreCounts {
+  name: string
+  accepted: number
+  refused: number
+}
+
+interface ImportSummary {
+  text: string
+  tone: 'plain' | 'attention' | 'failed'
+  // Every store that holds the cookies, the partition first, for the Details panel.
+  stores: StoreCounts[]
+  failures: string[]
+  // The file's own rejections, which reached no store.
+  skipped: string | null
+  details: boolean
+}
+
+function notSeededLine(
+  profiles: Exclude<PersonaProfilesResult, { state: 'seeded' } | { reason: 'no-cookies' }>
+): string {
+  switch (profiles.reason) {
+    case 'no-browser':
+      return (
+        'Imported just now into the in-app session. No browser profile was filled, because no ' +
+        'supported browser is set up. A later import fills it.'
+      )
+    case 'browser-running':
+      return (
+        'Imported just now into the in-app session only. Browser profiles were not filled while ' +
+        'another launched browser is open. Import again after it closes.'
+      )
+    case 'not-started':
+      return (
+        'Imported just now into the in-app session only. Browser profiles were not filled. ' +
+        profiles.message
+      )
+  }
+}
+
+// The line after an import in this visit (#1833, frame A): one sentence for how many stores were
+// filled, and one for each store that differs. The per-store counts wait behind Details.
+function summariseImport({ accepted, rejected, profiles }: PersonaImportResult): ImportSummary {
+  // An import that loaded nothing fills no browser profile, and says so with what it skipped.
+  if (profiles.state === 'not-seeded' && profiles.reason === 'no-cookies') {
+    const skippedAll = rejected.length
+      ? `, ${rejected.length} skipped (${summariseRejections(rejected)})`
+      : ''
+    return {
+      text: `Imported 0 cookies just now${skippedAll}. No browser profile was filled.`,
+      tone: 'attention',
+      stores: [],
+      failures: [],
+      skipped: null,
+      details: false
+    }
+  }
+  const refusedByPartition = rejected.filter(({ reason }) => reason === 'rejected-by-session')
+  const fileRejections = rejected.filter(({ reason }) => reason !== 'rejected-by-session')
+  const partition = { name: 'In-app session', accepted, refused: refusedByPartition.length }
+  const seeded = profiles.state === 'seeded' ? profiles.stores : []
+  const filled = seeded.filter(
+    (store): store is Extract<PersonaProfileStore, { state: 'seeded' }> => store.state === 'seeded'
+  )
+  const failed = seeded.filter(
+    (store): store is Extract<PersonaProfileStore, { state: 'failed' }> => store.state === 'failed'
+  )
+  const stores = [
+    partition,
+    ...filled.map(({ label, accepted: taken, rejected: refused }) => ({
+      name: `${label} profile`,
+      accepted: taken,
+      refused: refused.length
+    }))
+  ]
+
+  let lead: string
+  if (profiles.state === 'not-seeded') {
+    lead = notSeededLine(profiles)
+  } else if (failed.length > 0) {
+    const done = ['in-app session', ...filled.map(({ label }) => label)]
+    lead =
+      `The ${andList(failed.map(({ label }) => label))} ` +
+      `${failed.length === 1 ? 'profile' : 'profiles'} could not be filled. ` +
+      `The ${andList(done)} ${done.length === 1 ? 'was' : 'were'}.`
+  } else {
+    lead =
+      filled.length === 1
+        ? `Imported just now into the in-app session and the ${filled[0].label} profile.`
+        : `Imported just now into the in-app session and ${filled.length} browser profiles.`
+  }
+  const refusing = stores.filter(({ refused }) => refused > 0)
+  const differences = refusing.map(
+    ({ name, accepted: taken, refused }) =>
+      `The ${name === partition.name ? 'in-app session' : name} refused ${refused} of ${taken + refused}.`
+  )
+  const skipped = fileRejections.length
+    ? `${fileRejections.length} line${fileRejections.length === 1 ? '' : 's'} of the file ` +
+      `skipped: ${summariseRejections(fileRejections)}.`
+    : null
+  const attention =
+    refusing.length > 0 || (profiles.state === 'not-seeded' && profiles.reason !== 'no-browser')
+  return {
+    text: [lead, ...differences].join(' '),
+    tone: failed.length > 0 ? 'failed' : attention ? 'attention' : 'plain',
+    stores,
+    failures: failed.map(({ label, message }) => `${label} profile: ${message}`),
+    skipped,
+    details: stores.length > 2 || refusing.length > 0 || failed.length > 0 || skipped !== null
+  }
+}
+
+function ImportSummaryLine({ result }: { result: PersonaImportResult }) {
+  const { text, tone, stores, failures, skipped, details } = summariseImport(result)
+  return (
+    <p
+      data-testid="persona-import-summary"
+      data-tone={tone}
+      className={cn(
+        'mt-1 flex items-start gap-2 text-[11px]',
+        tone === 'failed'
+          ? 'text-danger-fg'
+          : tone === 'attention'
+            ? 'text-text-secondary'
+            : 'text-text-muted'
+      )}
+    >
+      {tone === 'failed' ? (
+        <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden />
+      ) : (
+        <span
+          aria-hidden
+          className={tone === 'attention' ? cn('mt-[3px]', RING) : cn('mt-[5px]', DOT)}
+        />
+      )}
+      <span>
+        {text}
+        {details && (
+          <>
+            {' '}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="link"
+                  data-testid="persona-import-details"
+                  className="h-auto px-0 text-[11px] underline"
+                >
+                  Details
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                data-testid="persona-import-details-panel"
+                className="w-[330px] space-y-1.5 px-3 py-2.5 text-[11px]"
+              >
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-text-faint">
+                  Last import · just now
+                </p>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-[11px] text-text-faint">
+                      <th className="text-left font-normal">Store</th>
+                      <th className="pl-4 text-right font-normal">Accepted</th>
+                      <th className="pl-4 text-right font-normal">Refused</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stores.map(({ name, accepted, refused }) => (
+                      <tr key={name}>
+                        <td className="text-text-primary">{name}</td>
+                        <td className="pl-4 text-right font-mono">{accepted}</td>
+                        <td className="pl-4 text-right font-mono">{refused}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {failures.map((failure) => (
+                  <p key={failure} className="text-danger-fg">
+                    {failure}
+                  </p>
+                ))}
+                {skipped && <p className="text-text-muted">{skipped}</p>}
+              </PopoverContent>
+            </Popover>
+          </>
+        )}
+      </span>
+    </p>
   )
 }
 
@@ -376,30 +711,28 @@ interface CookieStatus {
   hint: 'empty' | 'expiring' | null
 }
 
-// The row's one line: what the session holds now, when the earliest cookie
-// expires, and when the last import ran.
+// The row's first line: what the session holds now and when the earliest
+// cookie expires. The last import has a line of its own (#1833, frames A and B).
 function describeCookies(
   { count, earliestExpiry }: PersonaCookieSummary,
-  lastImportAt: string | null,
+  imported: boolean,
   nowMs: number
 ): CookieStatus {
-  const importedMs = lastImportAt === null ? NaN : new Date(lastImportAt).getTime()
-  const imported = Number.isNaN(importedMs) ? '' : ` · imported ${importedWhen(importedMs, nowMs)}`
   if (count === 0) {
     // A Persona with an import on record can hold none, so empty is not "never imported".
     return imported
-      ? { text: `No cookies now${imported}. Import cookies again.`, hint: 'empty' }
+      ? { text: 'No cookies now. Import cookies again.', hint: 'empty' }
       : { text: 'No cookies yet. Import cookies to sign this Persona in.', hint: 'empty' }
   }
   const held = `${count} cookie${count === 1 ? '' : 's'}`
   if (earliestExpiry === null) {
     const none = count === 1 ? 'with no expiry date' : 'none with an expiry date'
-    return { text: `${held}, ${none}${imported}`, hint: null }
+    return { text: `${held}, ${none}`, hint: null }
   }
   const date = DATE_FMT.format(earliestExpiry * 1000)
   const secondsLeft = earliestExpiry - nowMs / 1000
   if (secondsLeft > HINT_WINDOW_SECONDS) {
-    return { text: `${held} · earliest expiry ${date}${imported}`, hint: null }
+    return { text: `${held} · earliest expiry ${date}`, hint: null }
   }
   if (secondsLeft <= 0) {
     return {
@@ -415,32 +748,29 @@ function describeCookies(
   }
 }
 
-function importedWhen(importedMs: number, nowMs: number): string {
-  return nowMs - importedMs < RELATIVE_WINDOW_MS
-    ? formatRelativeTime(new Date(importedMs).toISOString(), nowMs)
-    : DATE_FMT.format(importedMs)
+// The last import as the row records it, all that a restart leaves (#1833, frame B): its count
+// and time, with no per-store counts.
+function recordedImport({ lastImportAt, lastImportCount }: Persona, nowMs: number): string | null {
+  const importedMs = lastImportAt === null ? NaN : new Date(lastImportAt).getTime()
+  if (Number.isNaN(importedMs) || lastImportCount === null) return null
+  const when =
+    nowMs - importedMs < RELATIVE_WINDOW_MS
+      ? formatRelativeTime(new Date(importedMs).toISOString(), nowMs)
+      : `on ${DATE_FMT.format(importedMs)}`
+  return `Imported ${lastImportCount} cookie${lastImportCount === 1 ? '' : 's'} ${when}.`
 }
 
-// Shown after an import in this visit, so the Operator sees exactly how many
-// rows did not load.
-function describeImport(lastImport: PersonaImportResult): string {
-  const { accepted, rejected } = lastImport
-  const skipped = rejected.length
-    ? `, ${rejected.length} skipped (${summariseRejections(lastImport)})`
-    : ''
-  return `Imported ${accepted} cookie${accepted === 1 ? '' : 's'} just now${skipped}.`
+const REJECTION_LABELS: Readonly<Record<CookieRejectionReason, string>> = {
+  malformed: 'malformed',
+  expired: 'expired',
+  'unknown-same-site': 'unknown SameSite',
+  'rejected-by-session': 'refused'
 }
 
-function summariseRejections(result: PersonaImportResult): string {
-  const counts = new Map<string, number>()
-  for (const r of result.rejected) counts.set(r.reason, (counts.get(r.reason) ?? 0) + 1)
-  const labels: Record<string, string> = {
-    malformed: 'malformed',
-    expired: 'expired',
-    'unknown-same-site': 'unknown SameSite',
-    'rejected-by-session': 'refused by the browser'
-  }
-  return [...counts.entries()].map(([reason, n]) => `${n} ${labels[reason] ?? reason}`).join(', ')
+function summariseRejections(rejected: readonly CookieRejection[]): string {
+  const counts = new Map<CookieRejectionReason, number>()
+  for (const r of rejected) counts.set(r.reason, (counts.get(r.reason) ?? 0) + 1)
+  return [...counts.entries()].map(([reason, n]) => `${n} ${REJECTION_LABELS[reason]}`).join(', ')
 }
 
 interface DeletePersonaDialogProps {

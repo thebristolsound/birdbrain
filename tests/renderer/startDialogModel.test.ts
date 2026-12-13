@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { KnownEgress } from '@shared/types'
 import {
   NO_BROWSER_REFUSAL,
+  PORT_MODE_TIP,
   busyRefusal,
   egressName,
   launchSteps,
-  refusalFor
+  portModeControl,
+  refusalFor,
+  sessionConnectionOf
 } from '@renderer/components/launchedBrowser/startDialogModel'
 
 const PROXY: KnownEgress = {
@@ -19,6 +22,7 @@ const BROWSER = {
   label: 'Google Chrome',
   caseId: 'case-1',
   version: null,
+  connection: 'pipe' as const,
   extensionWarnings: [],
   sessionStartedAt: null,
   tabs: []
@@ -210,5 +214,88 @@ describe('launchSteps', () => {
     expect(launchSteps(DIRECT, 'browser')).toEqual([
       { step: 'browser', progress: 'current', text: 'Starting the browser' }
     ])
+  })
+})
+
+// State 17 (ADR-0034, amended 2026-12-01).
+describe('portModeControl', () => {
+  it('is off by default for a launch that starts a Capture Session', () => {
+    expect(portModeControl({ state: 'none' }, false, false)).toEqual({
+      checked: false,
+      joined: false
+    })
+  })
+
+  it('is on once the Operator turns it on, while the launch starts the session', () => {
+    expect(portModeControl({ state: 'none' }, false, true)).toEqual({
+      checked: true,
+      joined: false
+    })
+    // A session the extension started has no connection yet: the first launch sets it.
+    expect(portModeControl({ state: 'none' }, true, true)).toEqual({
+      checked: true,
+      joined: false
+    })
+  })
+
+  it("shows a joined session's mode, whatever the Operator chose", () => {
+    const closedPort = {
+      state: 'closed' as const,
+      browser: { ...BROWSER, connection: 'port' as const }
+    }
+    expect(portModeControl(closedPort, true, false)).toEqual({ checked: true, joined: true })
+    const closedPipe = { state: 'closed' as const, browser: BROWSER }
+    expect(portModeControl(closedPipe, true, true)).toEqual({ checked: false, joined: true })
+    expect(portModeControl({ state: 'none', sessionConnection: 'port' }, true, false)).toEqual({
+      checked: true,
+      joined: true
+    })
+  })
+
+  it('ignores a connection left in the status once no session runs', () => {
+    expect(portModeControl({ state: 'none', sessionConnection: 'port' }, false, false)).toEqual({
+      checked: false,
+      joined: false
+    })
+  })
+})
+
+describe('sessionConnectionOf', () => {
+  it("reads the browser's connection, or the session's once no browser is open", () => {
+    expect(sessionConnectionOf(undefined)).toBeUndefined()
+    expect(sessionConnectionOf({ state: 'none' })).toBeUndefined()
+    expect(sessionConnectionOf({ state: 'none', sessionConnection: 'pipe' })).toBe('pipe')
+    expect(
+      sessionConnectionOf({ state: 'open', browser: { ...BROWSER, connection: 'port' } })
+    ).toBe('port')
+  })
+})
+
+describe('the port mode tooltip', () => {
+  // The feasibility assessment cut the drawn clause: no source says another signal replaces it.
+  it('keeps the drawn text without a claim that pages still see automation', () => {
+    expect(PORT_MODE_TIP).not.toContain('which signal')
+    expect(PORT_MODE_TIP).not.toContain('driven by software')
+    expect(PORT_MODE_TIP).toBe(
+      'Another process on this machine could connect to the port and take over the browser. ' +
+        'The panel header shows ‘Port mode’ for the whole Capture Session.'
+    )
+  })
+})
+
+describe('refusalFor, port mode', () => {
+  it("names the browser it closed when the port's listener was not that browser", () => {
+    const message = 'Google Chrome could not be confirmed on port 9333: the listener is process 7.'
+    expect(refusalFor(coded(message, 'BROWSER_PORT_NOT_OURS'), 'Google Chrome', DIRECT)).toEqual({
+      title: 'Birdbrain closed Google Chrome',
+      detail: message
+    })
+  })
+
+  it("keeps main's message when the session holds the other connection", () => {
+    const message = 'This Capture Session uses port mode.'
+    expect(
+      refusalFor(coded(message, 'BROWSER_CONNECTION_MISMATCH'), 'Google Chrome', DIRECT)
+    ).toEqual({ title: 'The Capture Session uses another connection', detail: message })
   })
 })

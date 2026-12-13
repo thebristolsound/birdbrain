@@ -27,7 +27,11 @@ import { closeDatabase, getDb, initDatabase, LATEST_SCHEMA_VERSION } from '@main
 import { createCase, getCase } from '@main/services/db/caseRepo'
 import { createNote } from '@main/services/db/noteRepo'
 import { restoreDatabase, scratchPathFor } from '@main/services/db/dbRestore'
-import { restoreSnapshotFile, snapshotDirFor } from '@main/services/db/dbSnapshots'
+import {
+  restoreSnapshotFile,
+  restoreSnapshotFileAsync,
+  snapshotDirFor
+} from '@main/services/db/dbSnapshots'
 import { readCaseRevision, type CaseRevision } from '@main/services/caseRevision'
 
 // Both restores replace the database instead of editing it, so each gives every
@@ -143,7 +147,15 @@ describe('Restore from File, with a sidecar left by the generation write', () =>
   })
 })
 
-describe('snapshot restore', () => {
+// `restoreSnapshotFileAsync` repeats `restoreSnapshotFile`'s steps for the startup window
+// (#2392), so each case runs against both.
+describe.each([
+  {
+    variant: 'restoreSnapshotFile',
+    restoreFile: async (path: string, name: string) => restoreSnapshotFile(path, name)
+  },
+  { variant: 'restoreSnapshotFileAsync', restoreFile: restoreSnapshotFileAsync }
+])('snapshot restore by $variant', ({ restoreFile }) => {
   function snapshotName(fromVersion: number): string {
     return `pre-migration-v${fromVersion}-to-v${fromVersion + 1}-2026-10-16T00-00-00-000Z.db`
   }
@@ -155,7 +167,7 @@ describe('snapshot restore', () => {
   // Close, restore and re-open, as the db:restoreSnapshot handler does.
   async function restore(name: string): Promise<void> {
     closeDatabase()
-    restoreSnapshotFile(dbPath, name)
+    await restoreFile(dbPath, name)
     for (const path of [dbPath, partialOf(dbPath)]) {
       for (const suffix of ['-wal', '-shm']) expect(existsSync(`${path}${suffix}`)).toBe(false)
     }
@@ -208,7 +220,7 @@ describe('snapshot restore', () => {
       path === `${partialOf(dbPath)}-wal` && ++looks === 2 ? true : undefined
     closeDatabase()
 
-    expect(() => restoreSnapshotFile(dbPath, name)).toThrow(/sidecar/)
+    await expect(restoreFile(dbPath, name)).rejects.toThrow(/sidecar/)
 
     expect(looks).toBe(2)
     expect(existsSync(partialOf(dbPath))).toBe(false)
@@ -226,7 +238,7 @@ describe('snapshot restore', () => {
     fsHooks.rmFails = (path) => path === stale
     closeDatabase()
 
-    expect(() => restoreSnapshotFile(dbPath, name)).toThrow(/sidecar/)
+    await expect(restoreFile(dbPath, name)).rejects.toThrow(/sidecar/)
 
     expect(readFileSync(stale, 'utf-8')).toBe('left by an earlier restore')
     fsHooks.rmFails = null

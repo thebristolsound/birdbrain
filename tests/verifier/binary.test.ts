@@ -32,7 +32,17 @@ import { seedEngineCapture } from '../helpers/captureEngineCapture'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { LINK_FIELDS } from '../helpers/linkProvenance'
 import { launchedFields, passiveFields } from '../helpers/launchedBrowser'
-import { pdfPath, transactionRecordPath } from '../../src/packages/evidence-package-layout/index'
+import {
+  COMPANION_FORMS,
+  COMPANION_SCROLL_TO_LOAD,
+  SCROLL_NOT_REQUESTED,
+  companionFields
+} from '../helpers/companion'
+import {
+  pdfPath,
+  screenshotPath,
+  transactionRecordPath
+} from '../../src/packages/evidence-package-layout/index'
 import type { ExportOptions } from '@shared/types'
 
 // Integration test for the BUILT SEA binary (#122 §11). It is GATED on the
@@ -499,6 +509,40 @@ describe.skipIf(!haveBinary)('built verifier binary', () => {
     expect(proc.stdout).toContain('[FAIL] manifest chain')
     rmSync(launchedDir, { recursive: true, force: true })
   })
+
+  // #2378 through the BUILT binary: a schema-8 `companion` capture entry in each
+  // form a verifier must pass. The same fields run in-process in
+  // tests/shared/verify/manifestSchema8Companion.test.ts.
+  it.each(COMPANION_FORMS)('exits 0 with a PASS report on a companion entry with %s', (_l, f) => {
+    const companionDir = mkdtempSync(join(tmpdir(), 'bb-bincompanion-'))
+    writeEnginePackage(companionDir, f, 8)
+    // An absent screenshot leaves no file to package.
+    if ('screenshotHash' in f && f.screenshotHash === undefined) {
+      rmSync(join(companionDir, screenshotPath(ENGINE_HASHES.screenshot)))
+    }
+    const proc = spawnSync(binaryPath, [companionDir], { encoding: 'utf-8' })
+    expect(proc.status, proc.stdout + proc.stderr).toBe(0)
+    expect(proc.stdout).toContain('[PASS] manifest chain')
+    expect(proc.stdout).toContain('RESULT: PASS')
+    rmSync(companionDir, { recursive: true, force: true })
+  })
+
+  // D9 of the Companion design, as the maintainer ruled on 2026-12-09.
+  it.each([
+    ['requested', { ...COMPANION_SCROLL_TO_LOAD, scrollLockLifted: true }],
+    ['not requested', { ...SCROLL_NOT_REQUESTED, scrollLockLifted: true }]
+  ])(
+    'exits 1 with a FAIL report on a companion entry that lifted the scroll lock, %s',
+    (_label, scrollToLoad) => {
+      const companionDir = mkdtempSync(join(tmpdir(), 'bb-bincompanion-'))
+      writeEnginePackage(companionDir, companionFields({ scrollToLoad }), 8)
+      const proc = spawnSync(binaryPath, [companionDir], { encoding: 'utf-8' })
+      expect(proc.status, proc.stdout + proc.stderr).toBe(1)
+      expect(proc.stdout).toContain('[FAIL] manifest chain')
+      expect(proc.stdout).toContain('RESULT: FAIL')
+      rmSync(companionDir, { recursive: true, force: true })
+    }
+  )
 
   it('exits 1 with a FAIL report when the Transaction Record is missing', () => {
     const engineDir = mkdtempSync(join(tmpdir(), 'bb-binengine-'))

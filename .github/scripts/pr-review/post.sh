@@ -6,9 +6,11 @@
 #
 # A verdict is usable when its first line is a verdict line, its Full report block
 # opens with the reviewed commit the pre-gate picked, and the comment linter passes.
-# Every outcome answers a `review:requested`, so the label comes off on each path.
+# Every outcome of a full review answers a `review:requested`, so the label comes off on each
+# path. A light review answers none: the request stays for the full review it is owed.
 #
-# Env: GH_TOKEN (machine token), PR, SHA, RUN_OUTCOME (the review step's outcome).
+# Env: GH_TOKEN (machine token), PR, SHA, RUN_OUTCOME (the review step's outcome),
+# VERDICT_DEPTH (light when the light jobs ran the review; anything else is full).
 set -euo pipefail
 
 here="$(dirname "${BASH_SOURCE[0]}")"
@@ -26,6 +28,7 @@ lint="$here/../../../.claude/skills/post-comment/scripts/check.sh"
 note() { echo "Post: $*" | tee -a "$summary"; }
 
 clear_request() {
+  [ "${VERDICT_DEPTH:-full}" != light ] || return 0
   if jq -e --arg l "$REVIEW_REQUESTED" 'index($l)' <<<"$labels" >/dev/null; then
     gh api -X DELETE "repos/$R/issues/$PR/labels/${REVIEW_REQUESTED//:/%3A}" >/dev/null
     note "#$PR: removed $REVIEW_REQUESTED"

@@ -45,7 +45,9 @@ This skill is for a session the maintainer started and handed one change to. A j
    gets one more reviewer round, a delta pass only when it changed no executable line. Done when the reviewer has a verdict
    at head, every required check, `merge-gate` included, is green at head, and each finding
    has its row in the description's Review findings section and, when it came on a thread, its
-   reply there. The
+   reply there. While the hourly light review is on, the machine account may also post a
+   `Depth: light` verdict on the pull request (ADR-0046): it is advisory, and its findings go
+   through the same table. The
    `evidence-affecting` label gates nothing (ADR-0064), so no label holds `merge-gate` here.
 6. **Hand over.** Ask the maintainer with `AskUserQuestion`: the link, the head sha, what you
    proved, and what is still theirs. On a pull request that changes a release-credential file

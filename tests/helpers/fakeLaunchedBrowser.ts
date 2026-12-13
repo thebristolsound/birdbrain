@@ -151,6 +151,10 @@ export class FakeBrowserProcess extends EventEmitter {
 
   private defaultReply({ method, sessionId }: SentCommand): FakeReply {
     if (method === 'Browser.getVersion') return { result: FAKE_VERSION }
+    // Port mode's process check: the browser process is the one spawned.
+    if (method === 'SystemInfo.getProcessInfo') {
+      return { result: { processInfo: [{ type: 'browser', id: this.pid, cpuTime: 0 }] } }
+    }
     if (method === 'Target.setAutoAttach' && !sessionId) {
       for (const info of this.options.initialTargets ?? [targetInfo('first-tab')]) {
         this.attach(info, { waiting: false })

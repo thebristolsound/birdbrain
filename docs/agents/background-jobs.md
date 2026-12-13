@@ -130,13 +130,24 @@ The relay comment that asks Codex is posted with the maintainer's token, `CODEX_
 the `codex-relay` environment, because Codex answers only an account connected to it. It carries
 a `review-fleet:relay` marker, and dispatch does not count it, or the state comment, as activity.
 
-## The on-request PR review
+## The PR review
 
-`.github/workflows/pr-review.yml` reviews a PR the maintainer opened when he applies
-`review:requested` (ADR-0046); since ADR-0057 it has no schedule. The machine account posts the
-verdict as a comment and sets one `review:` state label: `passed`, `changes`, `stale` after a
-later push, `failed`, or `skipped`. It never pushes, merges, or writes a status the merge gate
-reads. The post step removes the request label.
+`.github/workflows/pr-review.yml` reviews a PR the maintainer opened (ADR-0046). The machine
+account posts the verdict as a comment and sets one `review:` state label: `passed`, `changes`,
+`stale` after a later push, `failed`, or `skipped`. It never pushes, merges, or writes a status
+the merge gate reads.
+
+- **On request.** The maintainer applies `review:requested`, and the reviewer agent runs the
+  full review. The post step removes the request label. The cap is 4 full reviews in 24 hours.
+- **On the schedule.** At minute 13 of every hour, one fire picks one PR that is owed a review
+  and reads its diff in one read-only pass that runs no tests. Its verdict carries a
+  `Depth: light` line. The cap is 8 light reviews in 24 hours, and at each depth 1 per PR in
+  6 hours. A fire takes a requested review first, at full depth.
+- **The switch.** The schedule runs only while the repository variable
+  `PR_REVIEW_SCHEDULE_ENABLED` is exactly `true`. Turn it on with
+  `gh variable set PR_REVIEW_SCHEDULE_ENABLED --body true`, and off by setting any other value
+  or deleting it. Off, every job of a scheduled run is skipped, and the run queues apart from
+  requests and manual runs, so it cannot cancel one that is waiting.
 
 ## Jev shadow lenses
 

@@ -75,20 +75,23 @@ export type CaptureFormat = 'html' | 'mhtml'
 // D5 and D12). 'launched' = taken by the Operator's click in that browser;
 // 'launched-passive' = taken there without a click, by the Capture Session's
 // passive rule (ADR-0037). The verifier learns both before anything writes
-// them; `companion` waits for stage 3, and `persona-window` stays withdrawn
-// (ADR-0034).
+// them, and `persona-window` stays withdrawn (ADR-0034).
 export const LAUNCHED_CAPTURE_METHODS = ['launched', 'launched-passive'] as const
 
 // How the capture was produced (#recapture). 'extension' = operator-witnessed
 // via the Chrome extension; 'background' = silent hidden-window recapture;
 // 'duplicate' = a byte copy of another capture in the same case (#827), which
 // observed nothing itself and must never be read as a second sighting of the
-// page; the launched values above.
+// page; the launched values above; 'companion' = taken through the Companion
+// in the Operator's own browser, schema 8
+// (docs/specs/2026-10-17-capture-engine-companion-design.md, D17). The
+// verifier learns it before anything writes it.
 export const CAPTURE_METHODS = [
   'extension',
   'background',
   'duplicate',
-  ...LAUNCHED_CAPTURE_METHODS
+  ...LAUNCHED_CAPTURE_METHODS,
+  'companion'
 ] as const
 export type CaptureMethod = (typeof CAPTURE_METHODS)[number]
 
@@ -161,6 +164,9 @@ export interface LaunchedBrowserSummary {
   label: string
   // The Active Case the launch pinned.
   caseId: string
+  // How Birdbrain drives this browser, which is the Capture Session's connection: the pipe, or
+  // port mode (ADR-0034, amended 2026-12-01).
+  connection: BrowserConnection
   // The Persona the launch took (#1833), read once at launch; absent on a throwaway profile.
   persona?: Pick<Persona, 'id' | 'label'>
   // The version `Browser.getVersion` reported; null until the browser is open.
@@ -179,6 +185,16 @@ export interface LaunchedBrowserSummary {
   shortcut?: LaunchedCaptureShortcut
 }
 
+// What the start dialog asks of a launch: the connection, chosen at the Capture Session's first
+// launch and held for the session, and the Persona whose browser profile the browser runs on
+// (absent for a throwaway one). `passive` is the rule the browser takes passive Captures by
+// (#600); absent, passive capture is off.
+export interface LaunchedBrowserLaunchOptions {
+  connection: BrowserConnection
+  personaId?: string
+  passive?: PassiveCaptureRule
+}
+
 // What the Operator is told about how the last launched browser closed, when Birdbrain ended its
 // Capture Session or the browser would not exit.
 export interface LaunchedBrowserNotice {
@@ -191,9 +207,16 @@ export interface LaunchedBrowserNotice {
 export type LaunchedBrowserStep = 'proxy' | 'browser' | 'first-tab'
 
 // `launchUnavailable` says why this platform offers no launch: macOS waits for a run there and
-// the known-answer validation (maintainer ruling, 2026-11-05).
+// the known-answer validation (maintainer ruling, 2026-11-05). `sessionConnection` is the running
+// Capture Session's connection once a launch in it has opened a browser, which a later launch
+// in that session must use.
 export type LaunchedBrowserStatus =
-  | { state: 'none'; notice?: LaunchedBrowserNotice; launchUnavailable?: string }
+  | {
+      state: 'none'
+      notice?: LaunchedBrowserNotice
+      launchUnavailable?: string
+      sessionConnection?: BrowserConnection
+    }
   | { state: 'starting'; browser: LaunchedBrowserSummary; step: LaunchedBrowserStep }
   | { state: 'open' | 'closing' | 'closed'; browser: LaunchedBrowserSummary }
 
@@ -206,6 +229,20 @@ export interface LaunchedBrowserOption {
   executablePath: string
   chosen: boolean
   lastVersion: string | null
+}
+
+// The browsers a Persona's cookie import seeds (#1833): one per family, since a family's
+// executables share its profile. The Operator's chosen executable stands for its family, and
+// otherwise the first one listed: discovery lists Brave before Brave Origin.
+export function seedingBrowsers<B extends Pick<LaunchedBrowserOption, 'family' | 'chosen'>>(
+  options: readonly B[]
+): B[] {
+  const byFamily = new Map<BrowserFamily, B>()
+  for (const option of options) {
+    const held = byFamily.get(option.family)
+    if (!held || (option.chosen && !held.chosen)) byFamily.set(option.family, option)
+  }
+  return [...byFamily.values()]
 }
 
 // A launched browser still running from before Birdbrain last quit (state 13), which Birdbrain
@@ -264,6 +301,12 @@ export const TRANSACTION_RECORD_ABSENCE_REASONS = [
   'back-forward-cache'
 ] as const
 export const PDF_ABSENCE_REASONS = [...INVENTORY_ABSENCE_REASONS, 'not-taken-passive'] as const
+
+// Why the inventory records the screenshot as absent, schema 8 (the Companion
+// design, D8 and D17): `failed`, the engine tried and failed; `turned-off`, the
+// `captureScreenshots` setting was off. D8 leaves out `not-taken`, which says
+// the build does not take the file.
+export const SCREENSHOT_ABSENCE_REASONS = ['failed', 'turned-off'] as const
 export type InventoryAbsenceReason =
   (typeof TRANSACTION_RECORD_ABSENCE_REASONS)[number] | (typeof PDF_ABSENCE_REASONS)[number]
 
@@ -716,11 +759,37 @@ export interface CookieRejection {
   reason: CookieRejectionReason
 }
 
+// `accepted` and `rejected` are the partition's: every row it did not load, the file's own
+// rejections included. `profiles` is what the import did to the launched browser's profiles
+// (#1833), and the `personas` row keeps none of it.
 export interface PersonaImportResult {
   accepted: number
   rejected: CookieRejection[]
   importedAt: string
+  profiles: PersonaProfilesResult
 }
+
+// One browser family's Persona profile in an import (#1833), named by the browser the seeding
+// launch started. `rejected` holds only the lines that browser refused (`rejected-by-session`).
+export type PersonaProfileStore =
+  | {
+      family: BrowserFamily
+      label: string
+      state: 'seeded'
+      accepted: number
+      rejected: CookieRejection[]
+    }
+  | { family: BrowserFamily; label: string; state: 'failed'; message: string }
+
+// No seeding launch started because no supported browser was found, because a launched browser
+// held the one-browser slot, because the in-app session accepted no cookie, or for the reason
+// `message` gives: the platform offers no launched browser, another Persona's import held the
+// slot, or the Egress checks refused.
+export type PersonaProfilesResult =
+  | { state: 'seeded'; stores: PersonaProfileStore[] }
+  | { state: 'not-seeded'; reason: 'no-browser' | 'browser-running' }
+  | { state: 'not-seeded'; reason: 'no-cookies' }
+  | { state: 'not-seeded'; reason: 'not-started'; message: string }
 
 // Whether `safeStorage.isEncryptionAvailable()` reports an OS key (#414). It
 // does not protect the partition's cookie store, which the build writes
@@ -1201,6 +1270,9 @@ export const LOG_CODES = [
   // on the file as it is.
   'db.startup_restore_ended_earlier',
   'db.startup_started_as_is',
+  // `isIntactDatabase` (#2403) could not build the replica it reads, or the files changed
+  // while it did, and opened the database in place. The entry carries the error.
+  'db.intact_check_in_place',
   // Fallback for notify.error() with no explicit code. Its presence in a log
   // is a signal to give that call site a real code.
   'app.unclassified_error',
@@ -1339,8 +1411,8 @@ export const LOG_CODES = [
   'launchedBrowser.profiles_swept',
   'launchedBrowser.profile_sweep_failed',
   'launchedBrowser.leftover_running',
-  // A clicked Capture (#1832) that failed, or one whose Transaction Record or PDF failed while the
-  // Capture stored.
+  // A clicked (#1832) or passive (#600) Capture that failed, or one whose Transaction Record or
+  // PDF failed while the Capture stored.
   'launchedBrowser.capture_failed',
   'launchedBrowser.capture_part_failed',
   'launchedBrowser.shortcut_failed',
@@ -1826,8 +1898,10 @@ export interface ExtractedDataSearchResult {
   sourceUrls: string[]
 }
 
-// 'launched' = a clicked Capture in the browser Birdbrain launched (#1832).
-export type CaptureSource = 'auto' | 'manual' | 'selector' | 'recapture' | 'launched'
+// 'launched' = a clicked Capture in the browser Birdbrain launched (#1832); 'launched-passive' = a
+// page that browser's passive rule took or skipped (#600), apart from a click on every event.
+export type CaptureSource =
+  'auto' | 'manual' | 'selector' | 'recapture' | 'launched' | 'launched-passive'
 
 export interface CaptureEvent {
   // `queued` is a background job accepted at enqueue, before its render starts. It is not a

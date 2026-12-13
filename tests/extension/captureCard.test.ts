@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { updateToast } from '@extension/toast'
+import { removeToast, showToast, updateToast } from '@extension/toast'
 import { suppressCaptureUi, releaseCaptureUiSuppression } from '@extension/captureSuppression'
 import type { CaptureCardDetails, ScreenshotKind } from '@shared/schemas'
 
@@ -224,5 +224,99 @@ describe('post-capture card', () => {
     releaseCaptureUiSuppression()
     updateToast({ status: 'success', card })
     expect(shadow().querySelector('.card')).not.toBeNull()
+  })
+})
+
+// #2263: the refusal notice ('skipped') dismisses at 2000 ms and its host is removed 200 ms later.
+// A result drawn into that host during the fade must outlive the fade's removal deadline, and one
+// drawn during the 2000 ms hold must outlive the notice's own dismissal.
+describe('a result arriving while an earlier notice fades', () => {
+  const host = () => document.getElementById('birdbrain-capture-toast')
+  const refusal = 'Not captured — a capture of this page is already running'
+  const results = [
+    {
+      name: 'success card',
+      show: () => updateToast({ status: 'success', card }),
+      visible: () => shadow().querySelector('.card') !== null
+    },
+    {
+      name: 'error message',
+      show: () => updateToast({ status: 'error', message: 'Capture failed: upload refused' }),
+      visible: () =>
+        shadow().querySelector('.message')?.textContent === 'Capture failed: upload refused'
+    }
+  ]
+
+  const cases = [
+    ...results.flatMap((result) => [2100, 2300].map((at) => ({ ...result, at }))),
+    { ...results[1], at: 1000 }
+  ]
+
+  it.each(cases)(
+    'keeps a $name drawn $at ms after the notice, then dismisses it on its own schedule',
+    ({ show, visible, at }) => {
+      updateToast({ status: 'skipped', message: refusal })
+      vi.advanceTimersByTime(at)
+      show()
+      vi.advanceTimersByTime(200)
+      expect(host()).not.toBeNull()
+      expect(visible()).toBe(true)
+      // Both results hold for 5000 ms from when they were drawn, then fade for 200 ms.
+      vi.advanceTimersByTime(4799)
+      expect(visible()).toBe(true)
+      vi.advanceTimersByTime(200)
+      expect(host()).not.toBeNull()
+      vi.advanceTimersByTime(1)
+      expect(host()).toBeNull()
+    }
+  )
+
+  it('keeps the selector progress notice drawn while the notice fades', () => {
+    updateToast({ status: 'skipped', message: refusal })
+    vi.advanceTimersByTime(2100)
+    // The UPDATE_CAPTURE_TOAST the background sends while a selector is created.
+    updateToast({ status: 'capturing', message: 'Creating selector...' })
+    vi.advanceTimersByTime(200)
+    expect(host()).not.toBeNull()
+    expect(shadow().querySelector('.message')?.textContent).toBe('Creating selector...')
+  })
+
+  it('keeps one fade pending when removal is asked for twice', () => {
+    updateToast({ status: 'skipped', message: refusal })
+    removeToast()
+    vi.advanceTimersByTime(100)
+    removeToast()
+    updateToast({ status: 'success', card })
+    vi.advanceTimersByTime(300)
+    expect(shadow().querySelector('.card')).not.toBeNull()
+  })
+
+  it('strips the fading notice synchronously on suppression and leaves no pending removal', () => {
+    const expected = document.documentElement.outerHTML
+    updateToast({ status: 'skipped', message: refusal })
+    vi.advanceTimersByTime(2100)
+    expect(host()).not.toBeNull()
+    expect(suppressCaptureUi()).toEqual([])
+    expect(document.documentElement.outerHTML).toBe(expected)
+    expect(vi.getTimerCount()).toBe(0)
+    vi.runAllTimers()
+    expect(document.documentElement.outerHTML).toBe(expected)
+    releaseCaptureUiSuppression()
+    updateToast({ status: 'success', card })
+    vi.advanceTimersByTime(200)
+    expect(shadow().querySelector('.card')).not.toBeNull()
+  })
+
+  it('cancels the notice dismissal on suppression during its hold', () => {
+    updateToast({ status: 'skipped', message: refusal })
+    vi.advanceTimersByTime(1000)
+    suppressCaptureUi()
+    expect(host()).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+    releaseCaptureUiSuppression()
+    // showToast cancels no timer, so a dismissal left armed would fade this notice out at 2000 ms.
+    showToast({ status: 'capturing' })
+    vi.advanceTimersByTime(1500)
+    expect(shadow().querySelector('.message')?.textContent).toBe('Capturing page...')
   })
 })

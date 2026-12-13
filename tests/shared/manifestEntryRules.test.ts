@@ -46,6 +46,7 @@ const REFUSALS: Record<string, string> = {
   'capture.launchedBrowser':
     'the launched browser values on a capture entry require schemaVersion 7',
   'capture.browserConnection': 'the browser connection on a capture entry requires schemaVersion 8',
+  'capture.companion': 'the companion values on a capture entry require schemaVersion 8',
   'capture.persona': 'the Persona fields require schemaVersion 7',
   'timestamp.subject': '`subject` requires schemaVersion 4',
   'exhibit.memberCode': '`memberCode` requires schemaVersion 4',
@@ -96,6 +97,13 @@ const CARRYING: Record<string, Record<string, unknown>> = {
     passiveRule: 'every-page'
   },
   'capture.browserConnection': { browserConnection: 'port' },
+  // The rule names no field: each of its three values, on one entry.
+  'capture.companion': {
+    method: 'companion',
+    inventory: inventory({ screenshot: { present: false, reason: 'turned-off' } }),
+    screenshotHash: undefined,
+    scrollToLoad: { requested: false, ran: false, scrollLockLifted: false }
+  },
   'capture.persona': PERSONA_FIELDS,
   'timestamp.subject': { subject: 'entry' },
   'exhibit.memberCode': { memberCode: 'AB' },
@@ -176,7 +184,9 @@ describe('Manifest Entry rules: the field rules', () => {
 
     it('names only fields the entry schema has', () => {
       // A misspelt field is one no entry carries, so its rule would never fire.
-      expect(rule.fields.length).toBeGreaterThan(0)
+      // A rule that adds only values, such as the companion rule, names no
+      // field and fires on what it reads.
+      expect(rule.fields.length > 0 || rule.carriesValue !== undefined).toBe(true)
       for (const field of rule.fields) expect(shapeKeys(type), field).toContain(field)
     })
 
@@ -310,6 +320,61 @@ describe('Manifest Entry rules: the launched browser values', () => {
   ]
 
   it.each(earlier)('leaves %s below 7', (_name, fields, stamp) => {
+    const entry = { type: 'capture' as const, ...fields }
+    expect(minReaderSchemaVersion(entry)).toBe(stamp)
+    expect(check({ ...entry, schemaVersion: stamp })).toBe(true)
+  })
+})
+
+describe('Manifest Entry rules: the companion values', () => {
+  const { companion } = FIELD_RULES.capture
+  const [check] = readerGate(companion)
+  const NOT_REQUESTED = { requested: false, ran: false, scrollLockLifted: false }
+
+  // Values on fields a schema-7 reader already has: the rule reads each one.
+  const schema8: Array<[string, Record<string, unknown>]> = [
+    ['method companion', { method: 'companion' }],
+    [
+      'a screenshot absent because it failed',
+      { inventory: inventory({ screenshot: { present: false, reason: 'failed' } }) }
+    ],
+    [
+      'a screenshot absent because the setting is off',
+      { inventory: inventory({ screenshot: { present: false, reason: 'turned-off' } }) }
+    ],
+    ['Scroll-to-load not requested', { scrollToLoad: NOT_REQUESTED }],
+    // A Duplicate re-anchors its source's inventory and Scroll-to-load record.
+    [
+      'a Duplicate of a Capture without a screenshot',
+      {
+        method: 'duplicate',
+        inventory: inventory({ screenshot: { present: false, reason: 'failed' } })
+      }
+    ],
+    [
+      'a Duplicate of a Capture without Scroll-to-load',
+      { method: 'duplicate', scrollToLoad: NOT_REQUESTED }
+    ]
+  ]
+
+  it.each(schema8)('stamps and gates %s at 8', (_name, fields) => {
+    const entry = { type: 'capture' as const, ...fields }
+    expect(minReaderSchemaVersion(entry)).toBe(8)
+    expect(check({ ...entry, schemaVersion: 7 })).toBe(false)
+    expect(check({ ...entry, schemaVersion: 8 })).toBe(true)
+  })
+
+  const earlier: Array<[string, Record<string, unknown>, number]> = [
+    ['method launched', { method: 'launched' }, 7],
+    ['a schema-6 inventory with the screenshot present', { inventory: inventory() }, 6],
+    [
+      'a Scroll-to-load record that was requested and did not run',
+      { scrollToLoad: { requested: true, ran: false, scrollLockLifted: false } },
+      6
+    ]
+  ]
+
+  it.each(earlier)('leaves %s below 8', (_name, fields, stamp) => {
     const entry = { type: 'capture' as const, ...fields }
     expect(minReaderSchemaVersion(entry)).toBe(stamp)
     expect(check({ ...entry, schemaVersion: stamp })).toBe(true)

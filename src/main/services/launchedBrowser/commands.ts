@@ -10,7 +10,9 @@
 // The client throws on any method not listed here. Clicked Captures (#1832) add the recording
 // setup (`Network.setCacheDisabled`, decision D6; `Page.enable`, the maintainer's P3 ruling of
 // 2026-11-05), the body fetch, and the artifact commands. No command that reads a request body
-// (`Network.getRequestPostData`) is listed: a launched record holds none (ADR-0051).
+// (`Network.getRequestPostData`) is listed: a launched record holds none (ADR-0051). Port mode
+// adds `SystemInfo.getProcessInfo`, which names the process behind the port. The seeding launch
+// (#1833) adds `Storage.setCookies`, which writes cookies and returns none.
 
 export interface TargetInfo {
   targetId: string
@@ -70,6 +72,21 @@ export interface Viewport {
   scale: number
 }
 
+// One cookie for `Storage.setCookies`. A `domain` with a leading period makes a cookie for every
+// subdomain; a `url` with no `domain` makes a host-only one (spec, "Cookie seeding from the
+// Persona import"). `expires` is seconds since the epoch.
+export interface CookieParam {
+  name: string
+  value: string
+  url?: string
+  domain?: string
+  path?: string
+  secure?: boolean
+  httpOnly?: boolean
+  sameSite?: 'Strict' | 'Lax' | 'None'
+  expires?: number
+}
+
 type NoParams = Record<string, never>
 type NoResult = Record<string, never>
 
@@ -85,6 +102,12 @@ export interface CdpCommandMap {
     }
   }
   'Browser.close': { params: NoParams; result: NoResult }
+  // Port mode's check that the listener reports the pid of the browser Birdbrain started: the
+  // `browser` entry's `id` is that process's pid (ADR-0034, amended 2026-12-01).
+  'SystemInfo.getProcessInfo': {
+    params: NoParams
+    result: { processInfo: Array<{ type: string; id: number; cpuTime?: number }> }
+  }
   'Browser.setPermission': {
     params: {
       permission: { name: string }
@@ -170,6 +193,7 @@ export interface CdpCommandMap {
     params: { printBackground?: boolean; transferMode?: 'ReturnAsBase64' }
     result: { data: string }
   }
+  'Storage.setCookies': { params: { cookies: CookieParam[] }; result: NoResult }
 }
 
 export type CdpMethod = keyof CdpCommandMap
@@ -179,6 +203,7 @@ export type CdpResult<M extends CdpMethod> = CdpCommandMap[M]['result']
 export const LAUNCHED_BROWSER_COMMANDS = [
   'Browser.getVersion',
   'Browser.close',
+  'SystemInfo.getProcessInfo',
   'Browser.setPermission',
   'Target.setDiscoverTargets',
   'Target.getTargets',
@@ -194,7 +219,8 @@ export const LAUNCHED_BROWSER_COMMANDS = [
   'Page.getLayoutMetrics',
   'Page.captureScreenshot',
   'Page.captureSnapshot',
-  'Page.printToPDF'
+  'Page.printToPDF',
+  'Storage.setCookies'
 ] as const satisfies readonly CdpMethod[]
 
 // Parameters the client refuses on a listed command, for a caller that gets past the types.

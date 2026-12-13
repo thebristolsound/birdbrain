@@ -256,6 +256,22 @@ const DUPLICATE_SENTENCE =
   'Duplicates copy an earlier capture and observed nothing themselves, so they are left out ' +
   'of the trusted-time counts below and listed separately.'
 
+// Printed only for a package holding a `launched` Capture with a Persona (#1833, ruling 47). It
+// reads the Capture rows, as DUPLICATE_SENTENCE does: they are the only record of a Capture's
+// method and Persona this document receives, and the sentence quotes no label from them.
+const LAUNCHED_PERSONA_SENTENCE =
+  'A capture whose method is launched and whose manifest entry names a Persona was captured ' +
+  "in the Persona's launched browser."
+
+// The same for a `launched-passive` Capture (#600, ruling 47), with a Persona and without one,
+// so a Capture nobody clicked to take is told apart on this document whether or not it has one.
+const LAUNCHED_PASSIVE_PERSONA_SENTENCE =
+  'A capture whose method is launched-passive and whose manifest entry names a Persona was ' +
+  "taken without a click in the Persona's launched browser."
+const LAUNCHED_PASSIVE_SENTENCE =
+  'A capture whose method is launched-passive and whose manifest entry names no Persona was ' +
+  'taken without a click in the launched browser.'
+
 export function buildCertificationFields(
   data: CertificationInput,
   toolVersion: string
@@ -314,6 +330,12 @@ export function buildCertificationFields(
   // token twice. Its manifest entry is its own, so the signature counts keep it.
   const observed = exhibits.filter(({ method }) => method !== 'duplicate')
   const hasDuplicates = observed.length < exhibits.length
+  const hasLaunchedPersona = data.captures.some(
+    ({ capture }) => capture.method === 'launched' && capture.personaLabel
+  )
+  const passive = data.captures.filter(({ capture }) => capture.method === 'launched-passive')
+  const hasPassivePersona = passive.some(({ capture }) => capture.personaLabel)
+  const hasPassiveWithoutPersona = passive.some(({ capture }) => !capture.personaLabel)
   const counts: Record<TrustedTime, number> = { rfc3161: 0, pending: 0, none: 0 }
   for (const row of observed) counts[row.trustedTime]++
 
@@ -334,6 +356,9 @@ export function buildCertificationFields(
       'any later alteration of a capture or of the manifest is detectable. Where enabled, the ' +
       'capture content hash was submitted to an RFC 3161 Time-Stamping Authority and the ' +
       'returned timestamp token was retained alongside the capture.' +
+      (hasLaunchedPersona ? ` ${LAUNCHED_PERSONA_SENTENCE}` : '') +
+      (hasPassivePersona ? ` ${LAUNCHED_PASSIVE_PERSONA_SENTENCE}` : '') +
+      (hasPassiveWithoutPersona ? ` ${LAUNCHED_PASSIVE_SENTENCE}` : '') +
       (hasDuplicates ? ` ${DUPLICATE_SENTENCE}` : ''),
     // A declined installation still names its configured endpoint and says it was
     // not contacted (#1169 round-2 review). The process paragraph above hedges

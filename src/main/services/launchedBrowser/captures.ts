@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import type {
+  BrowserConnection,
   KnownEgress,
   LaunchedBrowserTab,
   LaunchedCaptureProgress,
@@ -30,6 +31,13 @@ import {
   type SelectorCheckDeps
 } from '@main/services/launchedBrowser/selectorCheck'
 import {
+  createPassiveScheduler,
+  PASSIVE_SKIP_REASONS,
+  type PassiveScheduler,
+  type PassiveSchedulerOptions,
+  type PassiveTake
+} from '@main/services/launchedBrowser/passiveCapture'
+import {
   createTabRecording,
   TAB_RECORDING_BUDGET,
   type TabRecording
@@ -39,7 +47,8 @@ import type { TabFocusState } from '@main/services/launchedBrowser/tabPicking'
 // Clicked Captures in one launched browser (#1832): a recording per tab from the moment it
 // attaches, the flags the panel shows for each tab, and the Capture itself, which goes through
 // the Capture Lifecycle's launched route. One Capture runs at a time. Each recorded tab's page is
-// also checked against the Active Case's Selectors once it loads (#2423), for the panel only.
+// also checked against the Active Case's Selectors once it loads (#2423), for the panel and for
+// passive capture, which takes pages under the launch's passive rule (#600, passiveCapture.ts).
 
 // What the engine needs of the Capture Lifecycle.
 export interface LaunchedCaptureSink {
@@ -65,6 +74,9 @@ export interface LaunchedCapturesDeps {
   timings?: TabCaptureInput['timings']
   // The live Selector check. Without it no page is read for one.
   selectorCheck?: SelectorCheckDeps
+  // Passive capture under the launch's rule. Without it, or under `selector-match` without the
+  // live check, the engine takes no page unclicked.
+  passive?: Omit<PassiveSchedulerOptions, 'tab' | 'claim' | 'release' | 'take' | 'log'>
 }
 
 interface TabState {
@@ -74,6 +86,15 @@ interface TabState {
   session: CdpSession
   browserContextId: string | undefined
   openerId: string | undefined
+}
+
+type RecordedTab = TabState & { recording: TabRecording }
+
+// The browser every Capture in it is taken from, once it has attached and its Egress is known.
+interface Attached {
+  identity: BrowserIdentity
+  connection: BrowserConnection
+  egress: KnownEgress
 }
 
 export interface CaptureRequest {
@@ -86,19 +107,34 @@ export interface LaunchedCaptures {
   // The launcher's hook for each recorded session, composed with the Egress guard's.
   onRecordedSession: (session: CdpSession, target: TargetInfo, recorded: RecordedSession) => void
   // Once the launch has resolved: the browser's identity, its connection and its first tab.
-  attach: (client: CdpClient, identity: BrowserIdentity, firstTab: FirstTab) => void
+  attach: (
+    client: CdpClient,
+    identity: BrowserIdentity,
+    firstTab: FirstTab,
+    connection: BrowserConnection
+  ) => void
   // The panel's tab list, with each tab's flags.
   decorate: (tabs: readonly LaunchedBrowserTab[]) => LaunchedBrowserTab[]
   progress: () => LaunchedCaptureProgress | undefined
   capture: (targetId: string, request: CaptureRequest) => Promise<LaunchedCaptureProgress>
   // Visibility and focus of each tab that could be captured, for the shortcut.
   focusStates: () => Promise<TabFocusState[]>
+  // Passive capture's `stop` (`PassiveScheduler.stop`). Settles at once without passive capture.
+  stopPassive: () => Promise<void>
   dispose: () => void
 }
 
-const TRANSPORT =
-  'Birdbrain launched this browser and recorded it over the Chrome DevTools Protocol on ' +
-  '--remote-debugging-pipe.'
+// The `warcinfo` statement of the connection actually used. The pipe's is unchanged since the
+// first launched Capture, so existing known answers hold.
+const TRANSPORTS: Readonly<Record<BrowserConnection, string>> = {
+  pipe:
+    'Birdbrain launched this browser and recorded it over the Chrome DevTools Protocol on ' +
+    '--remote-debugging-pipe.',
+  port:
+    'Birdbrain launched this browser and recorded it over the Chrome DevTools Protocol on ' +
+    '--remote-debugging-port, a port on the loopback address that other programs on this ' +
+    'computer could also connect to.'
+}
 const HTTP_CACHE =
   "The browser's HTTP cache was disabled with Network.setCacheDisabled on every recorded target " +
   'for the whole Capture Session, so no response came from an earlier visit.'
@@ -139,6 +175,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
   const tabs = new Map<string, TabState>()
   let client: CdpClient | null = null
   let identity: BrowserIdentity | null = null
+  let connection: BrowserConnection | null = null
   let launchedEgress: KnownEgress | null = null
   let defaultContextId: string | undefined
   let firstTabSeen = false
@@ -147,16 +184,48 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
   const unclassified: Array<{ session: CdpSession; target: TargetInfo; setup: Promise<unknown> }> =
     []
   let progress: LaunchedCaptureProgress | undefined
+  // The engine's one Capture slot, which clicked and passive Captures share.
   let running = false
+  const freed: Array<() => void> = []
   const unsubscribes: Array<() => void> = []
+  // Under `selector-match` a page waits for the live check, so without one there is none.
+  const passive: PassiveScheduler | null =
+    deps.passive && (deps.passive.rule === 'every-page' || deps.selectorCheck)
+      ? createPassiveScheduler({
+          ...deps.passive,
+          tab: checkable,
+          claim,
+          release: free,
+          take: takePassive,
+          log
+        })
+      : null
   const checks = deps.selectorCheck
-    ? createSelectorChecks({ ...deps.selectorCheck, tab: checkable, onChange, log })
+    ? createSelectorChecks({
+        ...deps.selectorCheck,
+        tab: checkable,
+        onChange,
+        log,
+        ...(passive ? { onSettled: passive.settled } : {})
+      })
     : null
 
   function setProgress(next: LaunchedCaptureProgress): LaunchedCaptureProgress {
     progress = next
     onChange()
     return next
+  }
+
+  function free(): void {
+    running = false
+    for (const resolve of freed.splice(0)) resolve()
+  }
+
+  // Waits for the slot and takes it, with nothing awaited between finding it free and taking it,
+  // so a click in between cannot take it too.
+  async function claim(): Promise<void> {
+    while (running) await new Promise<void>((resolve) => freed.push(resolve))
+    running = true
   }
 
   // Spec, "Tabs, windows, and browser contexts": a tab in another context is never recorded.
@@ -169,8 +238,11 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
           tabId: targetId,
           onChange: () => {
             onChange()
+            // Before the check, so a page is waiting when the check its commit queues ends.
+            passive?.changed(targetId)
             checks?.changed(targetId)
-          }
+          },
+          onSameDocument: (url) => passive?.sameDocument(targetId, url)
         })
       : null
     tabs.set(targetId, { recording, session, browserContextId, openerId })
@@ -233,7 +305,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     { scrollToLoad }: CaptureRequest
   ): Promise<LaunchedCaptureProgress> {
     const tab = tabs.get(targetId)
-    if (!tab || !client || !identity || !launchedEgress) {
+    if (!tab || !client || !identity || !connection || !launchedEgress) {
       return setProgress({ state: 'refused', targetId, message: 'That tab has closed.' })
     }
     if (running) {
@@ -261,56 +333,19 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     }
 
     running = true
-    const { recording, session } = tab
-    const { product, version, family, userAgent } = identity
+    const facts: Attached = { identity, connection, egress: launchedEgress }
+    const recorded = { ...tab, recording: tab.recording }
     const captureId = randomUUID()
     try {
       setProgress({ state: 'capturing', targetId, title: url })
-      const artifacts = await take({
-        session,
-        recording,
-        tabId: targetId,
-        scrollToLoad,
-        captureId,
-        recordingBudget: TAB_RECORDING_BUDGET,
-        timings: deps.timings,
-        writer: {
-          birdbrainVersion: deps.birdbrainVersion,
-          browserVersion: `${product}/${version}`,
-          userAgent,
-          egress: launchedEgress.kind,
-          warcinfo: {
-            transport: TRANSPORT,
-            'http-cache': HTTP_CACHE,
-            'request-bodies': REQUEST_BODIES,
-            'browser-family': family,
-            'tab-target-id': targetId,
-            ...(tab.openerId ? { 'tab-opener-target-id': tab.openerId } : {})
-          }
-        }
-      })
-      const egress = captureEgressOf(launchedEgress)
+      const artifacts = await take(
+        sequenceInput(facts, targetId, recorded, captureId, { scrollToLoad })
+      )
       const outcome = await sink.admit({
         route: 'launched',
         caseId,
-        url: artifacts.url,
-        ...(artifacts.committedUrl ? { committedUrl: artifacts.committedUrl } : {}),
-        title: artifacts.title,
-        timestamp: artifacts.capturedAt,
-        captureId,
-        mhtml: artifacts.mhtml,
-        screenshot: artifacts.screenshot,
-        textContent: artifacts.text,
-        httpStatus: artifacts.httpStatus,
-        userAgent,
-        browser: { product, version, family },
-        ...(deps.persona ? { persona: deps.persona } : {}),
-        ...(egress ? { egress } : {}),
-        inventory: artifacts.inventory,
+        ...admissionOf(facts, captureId, artifacts),
         ...(artifacts.scrollToLoad ? { scrollToLoad: artifacts.scrollToLoad } : {}),
-        ...(artifacts.transactionRecord ? { transactionRecord: artifacts.transactionRecord } : {}),
-        ...(artifacts.boundTls ? { boundTls: artifacts.boundTls } : {}),
-        ...(artifacts.boundTlsAbsent ? { boundTlsAbsent: artifacts.boundTlsAbsent } : {}),
         ...(artifacts.pdf ? { pdf: artifacts.pdf } : {})
       })
       if (!outcome.ok) {
@@ -339,7 +374,94 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
       const message = error instanceof Error ? error.message : String(error)
       return setProgress({ state: 'failed', targetId, message })
     } finally {
-      running = false
+      free()
+    }
+  }
+
+  // What the Capture sequence takes a clicked or a passive Capture of the tab with.
+  function sequenceInput(
+    { identity: { product, version, family, userAgent }, connection: via, egress }: Attached,
+    targetId: string,
+    { session, recording, openerId }: RecordedTab,
+    captureId: string,
+    mode: Pick<TabCaptureInput, 'scrollToLoad' | 'passive' | 'atCut'>
+  ): TabCaptureInput {
+    return {
+      session,
+      recording,
+      tabId: targetId,
+      ...mode,
+      captureId,
+      recordingBudget: TAB_RECORDING_BUDGET,
+      timings: deps.timings,
+      writer: {
+        birdbrainVersion: deps.birdbrainVersion,
+        browserVersion: `${product}/${version}`,
+        userAgent,
+        egress: egress.kind,
+        warcinfo: {
+          transport: TRANSPORTS[via],
+          'http-cache': HTTP_CACHE,
+          'request-bodies': REQUEST_BODIES,
+          'browser-family': family,
+          'tab-target-id': targetId,
+          ...(openerId ? { 'tab-opener-target-id': openerId } : {})
+        }
+      }
+    }
+  }
+
+  // What admission takes from a clicked or a passive Capture's artifacts alike.
+  function admissionOf(
+    {
+      identity: { product, version, family, userAgent },
+      connection: via,
+      egress: launched
+    }: Attached,
+    captureId: string,
+    artifacts: TabCaptureArtifacts
+  ): PassiveTake['admission'] {
+    const egress = captureEgressOf(launched)
+    return {
+      url: artifacts.url,
+      ...(artifacts.committedUrl ? { committedUrl: artifacts.committedUrl } : {}),
+      title: artifacts.title,
+      timestamp: artifacts.capturedAt,
+      captureId,
+      mhtml: artifacts.mhtml,
+      screenshot: artifacts.screenshot,
+      textContent: artifacts.text,
+      httpStatus: artifacts.httpStatus,
+      userAgent,
+      browser: { product, version, family, connection: via },
+      ...(deps.persona ? { persona: deps.persona } : {}),
+      ...(egress ? { egress } : {}),
+      inventory: artifacts.inventory,
+      ...(artifacts.transactionRecord ? { transactionRecord: artifacts.transactionRecord } : {}),
+      ...(artifacts.boundTls ? { boundTls: artifacts.boundTls } : {}),
+      ...(artifacts.boundTlsAbsent ? { boundTlsAbsent: artifacts.boundTlsAbsent } : {})
+    }
+  }
+
+  // A passive Capture of the tab, in the Capture slot the scheduler claimed, which it frees once
+  // the sequence ends. The scheduler hands the admission to the passive route itself.
+  async function takePassive(
+    targetId: string,
+    atCut: TabCaptureInput['atCut']
+  ): Promise<PassiveTake> {
+    try {
+      const tab = tabs.get(targetId)
+      if (!tab?.recording || !identity || !connection || !launchedEgress) {
+        throw new Error('That tab has closed.')
+      }
+      const facts: Attached = { identity, connection, egress: launchedEgress }
+      const captureId = randomUUID()
+      const recorded = { ...tab, recording: tab.recording }
+      const mode = { scrollToLoad: false, passive: true, atCut }
+      const artifacts = await take(sequenceInput(facts, targetId, recorded, captureId, mode))
+      return { artifacts, admission: admissionOf(facts, captureId, artifacts) }
+    } finally {
+      free()
     }
   }
 
@@ -368,9 +490,10 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
     },
     onRecordedSession,
     // The default context comes from the first tab's session, before the launch resolves.
-    attach: (connected, browserIdentity) => {
+    attach: (connected, browserIdentity, _firstTab, browserConnection) => {
       client = connected
       identity = browserIdentity
+      connection = browserConnection
       unsubscribes.push(
         connected.on('Target.targetCrashed', ({ targetId }) =>
           tabs.get(targetId)?.recording?.crashed()
@@ -381,6 +504,7 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
           tab.recording?.discard()
           tabs.delete(targetId)
           checks?.closed(targetId)
+          passive?.closed(targetId)
         })
       )
       onChange()
@@ -392,7 +516,10 @@ export function createLaunchedCaptures(deps: LaunchedCapturesDeps): LaunchedCapt
       const candidates = [...tabs.entries()].filter(([targetId]) => !refusalOf(targetId))
       return Promise.all(candidates.map(([targetId, tab]) => focusOf(targetId, tab)))
     },
+    stopPassive: () => passive?.stop() ?? Promise.resolve(),
     dispose: () => {
+      // A page still waiting goes with the browser, unless the Capture Session's stop dropped it.
+      void passive?.stop(PASSIVE_SKIP_REASONS.browserClosed)
       checks?.dispose()
       for (const unsubscribe of unsubscribes.splice(0)) unsubscribe()
       for (const { recording } of tabs.values()) recording?.discard()

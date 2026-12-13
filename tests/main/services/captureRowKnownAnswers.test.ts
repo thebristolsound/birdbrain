@@ -235,7 +235,8 @@ describe('the Capture row and signed entry each writer produces', () => {
         launchedBrowser: {
           product: 'Chrome',
           version: '149.0.7827.55',
-          family: 'chrome-for-testing'
+          family: 'chrome-for-testing',
+          connection: 'pipe'
         }
       })
     )

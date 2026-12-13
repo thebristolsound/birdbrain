@@ -16,6 +16,7 @@ function browserAt(sessionStartedAt: number | null): LaunchedBrowserSummary {
     label: 'Google Chrome',
     caseId: 'case1',
     version: '149.0.7827.55',
+    connection: 'pipe',
     extensionWarnings: [],
     sessionStartedAt,
     tabs: []

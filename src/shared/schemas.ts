@@ -12,6 +12,7 @@ import {
   EGRESS_KINDS,
   PASSIVE_CAPTURE_RULES,
   PDF_ABSENCE_REASONS,
+  SCREENSHOT_ABSENCE_REASONS,
   SCROLL_TO_LOAD_OUTCOMES,
   TLS_REFETCH_SKIPS,
   TRANSACTION_RECORD_ABSENCE_REASONS,
@@ -510,13 +511,18 @@ const sha256HexField = z.string().regex(/^[0-9a-f]{64}$/)
 const isoTimeField = z.iso.datetime()
 
 // Each absent part admits the schema-6 reasons and the schema-7 reasons a
-// launched browser can write for that part (types.ts).
+// launched browser can write for that part (types.ts). The screenshot's absent
+// form is schema 8, with its own reasons (types.ts).
 const TransactionRecordAbsentSchema = z
   .object({ present: z.literal(false), reason: z.enum(TRANSACTION_RECORD_ABSENCE_REASONS) })
   .strict()
 
 const PdfAbsentSchema = z
   .object({ present: z.literal(false), reason: z.enum(PDF_ABSENCE_REASONS) })
+  .strict()
+
+const ScreenshotAbsentSchema = z
+  .object({ present: z.literal(false), reason: z.enum(SCREENSHOT_ABSENCE_REASONS) })
   .strict()
 
 // The present Transaction Record part. Its last three members are schema 7 and
@@ -569,23 +575,28 @@ const MhtmlInventorySchema = z
     path: ['pinnedImagesNotLoaded']
   })
 
-// MHTML and the screenshot have no absent form (D4 gives the reason).
+// MHTML has no absent form (D4 gives the reason). The screenshot gained one at
+// schema 8, because a `companion` Capture keeps its MHTML when the screenshot
+// fails or the setting turns it off (the Companion design, D8).
 export const CaptureInventorySchema = z
   .object({
     mhtml: MhtmlInventorySchema,
     transactionRecord: TransactionRecordInventorySchema,
-    screenshot: z
-      .object({
-        present: z.literal(true),
-        scaled: z.boolean(),
-        truncated: z.boolean(),
-        trimmed: z.boolean(),
-        contentWidth: nonNegativeIntField,
-        contentHeight: nonNegativeIntField,
-        width: nonNegativeIntField,
-        height: nonNegativeIntField
-      })
-      .strict(),
+    screenshot: z.discriminatedUnion('present', [
+      ScreenshotAbsentSchema,
+      z
+        .object({
+          present: z.literal(true),
+          scaled: z.boolean(),
+          truncated: z.boolean(),
+          trimmed: z.boolean(),
+          contentWidth: nonNegativeIntField,
+          contentHeight: nonNegativeIntField,
+          width: nonNegativeIntField,
+          height: nonNegativeIntField
+        })
+        .strict()
+    ]),
     pdf: z.discriminatedUnion('present', [
       PdfAbsentSchema,
       z.object({ present: z.literal(true), afterCollection: z.literal(true) }).strict()
@@ -595,9 +606,12 @@ export const CaptureInventorySchema = z
 
 export type CaptureInventory = z.infer<typeof CaptureInventorySchema>
 
+// `requested: false` is schema 8: a `companion` Capture taken without the
+// scrolling menu item records the phase as not requested (the Companion
+// design, D9).
 export const ScrollToLoadRecordSchema = z
   .object({
-    requested: z.literal(true),
+    requested: z.boolean(),
     ran: z.boolean(),
     outcome: z.enum(SCROLL_TO_LOAD_OUTCOMES).optional(),
     endHeight: nonNegativeIntField.optional(),
@@ -612,6 +626,11 @@ export const ScrollToLoadRecordSchema = z
       path: ['ran']
     }
   )
+  // A phase nobody asked for did not run (D9).
+  .refine((record) => record.requested || !record.ran, {
+    message: '`ran` requires `requested` to be true',
+    path: ['ran']
+  })
 
 export type ScrollToLoadRecord = z.infer<typeof ScrollToLoadRecordSchema>
 
@@ -808,12 +827,13 @@ const ManifestCaptureEntrySchema = z
   // The same rule for the capture engine's fields: a schema-5 reader's strict
   // capture shape has none of them.
   .refine(...readerGate(CAPTURE_RULES.captureEngine))
-  // The four shapes across the capture engine's fields that contradict
-  // themselves; the MHTML counts and the Scroll-to-load record each carry one
-  // more refine of their own. A released verifier cannot be recalled, so no
-  // other rule is added: none ties a capture engine field to a Capture Method.
-  // The recapture and duplicate links are tied to theirs, at the end of this
-  // schema, which says why that is safe.
+  // The shapes across the capture engine's fields that contradict themselves;
+  // the MHTML counts and the Scroll-to-load record carry refines of their own.
+  // A released verifier cannot be recalled, so no other rule is added: none
+  // ties a capture engine field to a Capture Method, except the scroll lock of
+  // a `companion` Capture, which a maintainer ruling adds below. The recapture
+  // and duplicate links are tied to theirs, at the end of this schema, which
+  // says why that is safe.
   .refine(
     (entry) =>
       (entry.transactionRecordHash !== undefined) ===
@@ -830,10 +850,21 @@ const ManifestCaptureEntrySchema = z
       '`pdfHash` requires `inventory`, and is present exactly when `inventory.pdf.present` is true',
     path: ['pdfHash']
   })
-  .refine((entry) => entry.inventory === undefined || entry.screenshotHash !== undefined, {
-    message: '`inventory` requires `screenshotHash`',
-    path: ['screenshotHash']
-  })
+  // `screenshotHash` is present exactly when `inventory.screenshot.present` is
+  // true (the Companion design, D17). One refine for each direction, so a
+  // present screenshot without its hash keeps the message it had before the
+  // screenshot could be absent.
+  .refine(
+    (entry) => entry.inventory?.screenshot.present !== true || entry.screenshotHash !== undefined,
+    { message: '`inventory` requires `screenshotHash`', path: ['screenshotHash'] }
+  )
+  .refine(
+    (entry) => entry.inventory?.screenshot.present !== false || entry.screenshotHash === undefined,
+    {
+      message: '`screenshotHash` requires `inventory.screenshot.present` to be true',
+      path: ['screenshotHash']
+    }
+  )
   .refine((entry) => entry.boundTls === undefined || entry.boundTlsAbsent === undefined, {
     message: '`boundTls` and `boundTlsAbsent` cannot both be present',
     path: ['boundTlsAbsent']
@@ -877,6 +908,19 @@ const ManifestCaptureEntrySchema = z
   // strict capture shape has no `browserConnection`. No refine ties it to a
   // Capture Method, for the reason the launched browser's values give.
   .refine(...readerGate(CAPTURE_RULES.browserConnection))
+  // The same version rule for the companion values: a schema-7 reader's strict
+  // capture shape has neither the method nor the two absent forms.
+  .refine(...readerGate(CAPTURE_RULES.companion))
+  // A `companion` Capture never lifts the scroll lock (the Companion design,
+  // D9), so a record saying it did is refused, whether or not the phase was
+  // requested (maintainer ruling on #2378, 2026-12-09).
+  .refine(
+    (entry) => entry.method !== 'companion' || entry.scrollToLoad?.scrollLockLifted !== true,
+    {
+      message: 'method `companion` requires `scrollToLoad.scrollLockLifted` to be false',
+      path: ['scrollToLoad', 'scrollLockLifted']
+    }
+  )
   .refine(...readerGate(CAPTURE_RULES.persona))
   .refine(personaLabelNeedsId.check, personaLabelNeedsId.issue)
   // The recapture and duplicate links name the method that makes them (#1000),

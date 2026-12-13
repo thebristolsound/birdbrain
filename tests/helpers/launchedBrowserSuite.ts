@@ -12,8 +12,8 @@ import {
 } from '../../scripts/fetch-chrome-for-testing.mjs'
 
 // Switches no shipped launch passes: the spec's excluded list ("Browser discovery and
-// launch"), the port of the fallback ruling 37 left unbuilt, and the bypass list that only the
-// suite's own launches carry.
+// launch"), the debugging port that only port mode passes in place of the pipe, and the bypass
+// list that only the suite's own launches carry.
 export const EXCLUDED_SWITCHES = [
   '--enable-automation',
   '--remote-allow-origins',

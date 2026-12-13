@@ -174,13 +174,17 @@ export interface TabRecordingOptions {
   now?: () => number
   // After each main-frame commit and crash, so the panel's flags follow.
   onChange?: () => void
+  // After each same-document navigation of a committed page, with the page's new address, which
+  // passive capture reports as not captured (#600).
+  onSameDocument?: (url: string) => void
 }
 
 export function createTabRecording({
   tabId,
   budget = TAB_RECORDING_BUDGET,
   now = Date.now,
-  onChange
+  onChange,
+  onSameDocument
 }: TabRecordingOptions): TabRecording {
   let current = emptyNavigation(0, now())
   let crashedNow = false
@@ -327,6 +331,7 @@ export function createTabRecording({
         session.on('Page.navigatedWithinDocument', ({ frameId, url }) => {
           if (!discarded && frameId === tabId && current.committedUrl !== undefined) {
             current.pageUrl = url
+            onSameDocument?.(url)
           }
         })
       )

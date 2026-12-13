@@ -398,7 +398,12 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
   // browser's three fields beside it.
   describe('a source taken under a Persona or in a launched browser', () => {
     const PERSONA = { id: 'persona-row-id', label: 'Pseudonym A' }
-    const BROWSER = { product: 'Chrome', version: '154.0.8037.97', family: 'chromium' as const }
+    const BROWSER = {
+      product: 'Chrome',
+      version: '154.0.8037.97',
+      family: 'chromium' as const,
+      connection: 'port' as const
+    }
 
     async function ingestSource(extra: Partial<IngestParams>): Promise<Capture> {
       const { capture } = await lifecycle.ingest({
@@ -466,7 +471,7 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
       expect(personaColumns(id)).toEqual({ persona_id: PERSONA.id, persona_label: PERSONA.label })
     })
 
-    it("signs the launched browser's product, version and family on the copy's entry", async () => {
+    it("signs the launched browser's product, version, family and connection on the copy's entry", async () => {
       const launched = await ingestSource({
         method: 'launched',
         browserVersion: BROWSER.version,
@@ -481,13 +486,45 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
         browserProduct: BROWSER.product,
         browserVersion: BROWSER.version,
         browserFamily: BROWSER.family,
-        schemaVersion: 7
+        browserConnection: 'port',
+        schemaVersion: 8
       })
       expect('personaId' in entry).toBe(false)
       expect('personaLabel' in entry).toBe(false)
       expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
       expect(getCapture(id)?.browserVersion).toBe(BROWSER.version)
       expect(personaColumns(id)).toEqual({ persona_id: null, persona_label: null })
+      await expect(lifecycle.verify(id)).resolves.toMatchObject({ status: 'verified' })
+    })
+
+    // #600: the rule that took a passive source, as the schema admits on a `duplicate`.
+    it("signs the rule that took a passive source on the copy's entry, beside its browser", async () => {
+      const passive = await ingestSource({
+        method: 'launched-passive',
+        browserVersion: BROWSER.version,
+        launchedBrowser: BROWSER,
+        passiveRule: 'selector-match'
+      })
+      expect(manifestLines().at(-1)).toMatchObject({
+        captureId: passive.id,
+        method: 'launched-passive',
+        passiveRule: 'selector-match'
+      })
+
+      const { id } = await duplicateOf(passive.id)
+
+      const entry = manifestLines().at(-1)!
+      expect(entry).toMatchObject({
+        captureId: id,
+        method: 'duplicate',
+        duplicateOfCaptureId: passive.id,
+        passiveRule: 'selector-match',
+        browserProduct: BROWSER.product,
+        browserConnection: 'port',
+        schemaVersion: 8
+      })
+      expect(ManifestEntrySchema.safeParse(entry).success).toBe(true)
+      expect(verifyManifestChain(caseDir).valid).toBe(true)
       await expect(lifecycle.verify(id)).resolves.toMatchObject({ status: 'verified' })
     })
 
@@ -502,7 +539,8 @@ describe('createCaptureLifecycle.duplicate (#827)', () => {
         'personaLabel',
         'browserProduct',
         'browserVersion',
-        'browserFamily'
+        'browserFamily',
+        'browserConnection'
       ]) {
         expect(key in entry, key).toBe(false)
       }

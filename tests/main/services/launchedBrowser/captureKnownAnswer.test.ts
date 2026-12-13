@@ -520,7 +520,7 @@ describe.skipIf(skipReason !== null)(
           ])
         }
       )
-      captures.attach(browser.client, browser.identity, browser.firstTab)
+      captures.attach(browser.client, browser.identity, browser.firstTab, browser.connection)
     }, 60_000)
 
     afterAll(async () => {
@@ -564,7 +564,8 @@ describe.skipIf(skipReason !== null)(
       expect(request.browser).toEqual({
         product: browser.identity.product,
         version: browser.identity.version,
-        family: SUITE_BROWSER.family
+        family: SUITE_BROWSER.family,
+        connection: 'pipe'
       })
       if (!OTHER_BROWSER) expect(browser.identity.version).toBe(PINNED_VERSION)
       const records = readWarc(transactionRecord!)
@@ -607,7 +608,8 @@ describe.skipIf(skipReason !== null)(
         browserProduct: browser.identity.product,
         browserVersion: browser.identity.version,
         browserFamily: SUITE_BROWSER.family,
-        schemaVersion: 7
+        browserConnection: 'pipe',
+        schemaVersion: 8
       })
       expect(entry).not.toHaveProperty('egressKind')
       // The stored page archive is the one the browser returned, and the entry signs its hash.
@@ -921,7 +923,7 @@ describe.skipIf(skipReason !== null)(
         { spawn: suiteSpawn, buildArgs: buildSuiteLaunchArgs }
       )
       try {
-        proxied.attach(second.client, second.identity, second.firstTab)
+        proxied.attach(second.client, second.identity, second.firstTab, second.connection)
         const tab = second.firstTab.targetId
         await second.firstTab.session.send('Runtime.evaluate', {
           expression: `location.href = ${JSON.stringify(`${fixture.origin}/page2`)}`

@@ -84,7 +84,7 @@ export function useCaptureSelection(displayedIds: string[]) {
         // and both are read from the store rather than from the DOM. A
         // `[role="dialog"]` query cannot answer this: the role survives the
         // close for the length of the dialog's exit animation, which left this
-        // guard armed for ~150ms after the dialog had gone (#686). Reading the
+        // guard armed for ~600ms after the dialog had gone (#686). Reading the
         // store also makes the precedence independent of listener registration
         // order; see the note on the listener below.
         const { openDialogCount, commandPaletteOpen } = useAppStore.getState()

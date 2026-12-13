@@ -380,7 +380,7 @@ describe.skipIf(skipReason !== null)(
           preferencesAtSpawn = preferences()
           return buildSuiteLaunchArgs(input)
         })
-        await h.service.launch(BROWSER, persona.id)
+        await h.service.launch(BROWSER, { connection: 'pipe', personaId: persona.id })
       }, LAUNCH_MS)
 
       it("spawns the browser on the Persona's profile with sync and password saving off", () => {

@@ -186,13 +186,16 @@ describe('manifest schema 7 — frozen entry hashes', () => {
 })
 
 describe('manifest schema 7 — the schema', () => {
-  it('admits exactly the five Capture Methods', () => {
+  it('admits exactly the five Capture Methods, and companion after them', () => {
+    // `companion` joined at schema 8 (manifestSchema8Companion.test.ts); the
+    // five schema-7 methods are unchanged.
     expect(CAPTURE_METHODS).toEqual([
       'extension',
       'background',
       'duplicate',
       'launched',
-      'launched-passive'
+      'launched-passive',
+      'companion'
     ])
   })
 
@@ -204,8 +207,10 @@ describe('manifest schema 7 — the schema', () => {
     }
   })
 
-  it('refuses a method outside the list at 7, persona-window and companion included', () => {
-    for (const method of ['persona-window', 'companion', 'Launched', 'launched-clicked', '']) {
+  // `companion` is in the list from schema 8, and under a stamp of 7 its reader
+  // gate refuses it at `schemaVersion` (manifestSchema8Companion.test.ts).
+  it('refuses a method outside the list at 7, persona-window included', () => {
+    for (const method of ['persona-window', 'Launched', 'launched-clicked', '']) {
       const result = parse({ ...LAUNCHED_CAPTURE_BODY, method })
       expect(result.success, method).toBe(false)
       expect(result.error?.issues.map((issue) => issue.path)).toContainEqual(['method'])

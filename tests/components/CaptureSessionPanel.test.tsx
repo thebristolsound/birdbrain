@@ -45,6 +45,7 @@ const SUMMARY: LaunchedBrowserSummary = {
   label: 'Google Chrome',
   caseId: 'case-1',
   version: '149.0.7827.55',
+  connection: 'pipe',
   extensionWarnings: [],
   sessionStartedAt: NOW - 42_000,
   tabs: [
@@ -539,5 +540,34 @@ describe('state 11 and the other notices', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
     expect(client.getQueryState(['launchedBrowser', 'status'])?.status).toBe('success')
     expect(document.body.textContent).toBe('')
+  })
+})
+
+// The header badge for a Capture Session in port mode (ADR-0034, amended 2026-12-01).
+describe('port mode', () => {
+  const PORT = { ...SUMMARY, connection: 'port' as const }
+
+  it.each([
+    ['the rail', { form: 'rail' as const }],
+    ['the tabbed panel', { form: 'rail' as const, tabbed: true }],
+    ['the pop-out', { form: 'window' as const }]
+  ])('shows "Port mode" on the danger tokens in %s', async (_, form) => {
+    mount({ ...form, status: { state: 'open', browser: PORT } })
+    const badge = await screen.findByTestId('capture-session-port-mode')
+    expect(badge.textContent).toBe('Port mode')
+    expect(badge.className).toContain('bg-danger-surface')
+    expect(badge.className).toContain('text-danger-fg')
+  })
+
+  it('keeps the badge once the browser closes, while the Capture Session runs', async () => {
+    mount({ status: { state: 'closed', browser: { ...PORT, tabs: [] } } })
+    expect((await screen.findByTestId('capture-session-port-mode')).textContent).toBe('Port mode')
+  })
+
+  it('shows no badge over the default connection', async () => {
+    mount()
+    await screen.findByText('Launched Google Chrome')
+    expect(screen.queryByTestId('capture-session-port-mode')).toBeNull()
+    expect(screen.queryByText('Port mode')).toBeNull()
   })
 })

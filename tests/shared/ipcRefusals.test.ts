@@ -19,7 +19,9 @@ describe('refusalCode', () => {
   it('reports a code the channel names, typed as that channel names it', () => {
     const code = refusalCode(coded('PERSONA_COOKIE_FILE_UNSUPPORTED'), 'persona:import')
     expect(code).toBe('PERSONA_COOKIE_FILE_UNSUPPORTED')
-    expectTypeOf(code).toEqualTypeOf<'PERSONA_COOKIE_FILE_UNSUPPORTED' | undefined>()
+    expectTypeOf(code).toEqualTypeOf<
+      'PERSONA_COOKIE_FILE_UNSUPPORTED' | 'PERSONA_BROWSER_OPEN' | undefined
+    >()
     expect(refusalCode(coded('BROWSER_LAUNCH_CANCELLED'), 'launchedBrowser:launch')).toBe(
       'BROWSER_LAUNCH_CANCELLED'
     )

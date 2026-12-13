@@ -1375,8 +1375,158 @@ describe('certification from a literal input', () => {
       expect(certify([recapture], [[source.id, '3']])).toBe(certify([source], [[source.id, '3']]))
     })
   })
+
+  // Ruling 47 of #1833: one sentence in the process paragraph, printed only for a package
+  // holding a `launched` Capture with a Persona, as the Duplicate sentence is for a Duplicate.
+  describe('a package holding a launched Capture with a Persona', () => {
+    const withoutPersona: Capture = {
+      ...capture('cap-kat-l', 'Ferry schedule', 'https://ferrylog.example/schedule'),
+      method: 'launched'
+    }
+    const launched: Capture = {
+      ...withoutPersona,
+      personaId: 'p-harbor',
+      personaLabel: 'Harbor Desk'
+    }
+    const token: TrustedTimeResult = { trustedTime: 'none' }
+    const certify = (captures: Capture[]): string =>
+      buildCertification(
+        {
+          caseName: 'KAT Case',
+          isDemo: false,
+          manifestHead: { index: 1, entryHash: 'e'.repeat(64) },
+          signingKeyFingerprint: 'f'.repeat(64),
+          contents: {
+            captureCount: captures.filter(({ method }) => method !== 'duplicate').length,
+            duplicateCount: captures.filter(({ method }) => method === 'duplicate').length,
+            screenshotCount: 0,
+            noteCount: 0
+          },
+          exportTimestamp: '2026-04-05T13:00:00.000Z',
+          installationId: 'install-kat',
+          operatorName: 'Det. Smith',
+          operatorRole: 'Detective',
+          operatorOrganization: 'Metro PD',
+          tsaUrl: 'https://tsa.example/timestamp',
+          tsaEnabled: true,
+          captures: captures.map((c) => ({ capture: c, trustedTime: token })),
+          entrySignatureByCaptureId: new Map<string, EntrySignatureStatus>(
+            captures.map(({ id }) => [id, 'signed'])
+          ),
+          exhibitCitationByCaptureId: new Map()
+        },
+        '1.0.0'
+      )
+    const TSA_SENTENCE_END = 'returned timestamp token was retained alongside the capture.'
+
+    it('renders the known-answer text with the sentence after the timestamp sentence', () => {
+      const html = certify([launched])
+
+      expect(html).toContain(`${TSA_SENTENCE_END} ${LAUNCHED_PERSONA_SENTENCE}</p>`)
+      expect(html.split(LAUNCHED_PERSONA_SENTENCE)).toHaveLength(2)
+      // The sentence quotes no label.
+      expect(html).not.toContain('Harbor Desk')
+      expect(createHash('sha256').update(html, 'utf-8').digest('hex')).toBe(
+        '66cb28d615de36b2926bbf3ea29bd18eee0ef9f0834afbe6b3f306e3e88f508c'
+      )
+    })
+
+    it('puts the Duplicate sentence after it, so a package with both reads in that order', () => {
+      const duplicate: Capture = {
+        ...capture('cap-kat-m', 'Ferry schedule', 'https://ferrylog.example/schedule'),
+        method: 'duplicate',
+        duplicateOfCaptureId: launched.id,
+        personaId: 'p-harbor',
+        personaLabel: 'Harbor Desk'
+      }
+
+      expect(certify([launched, duplicate])).toContain(
+        `${TSA_SENTENCE_END} ${LAUNCHED_PERSONA_SENTENCE} ${DUPLICATE_SENTENCE}</p>`
+      )
+    })
+
+    it('omits the sentence for a launched Capture with no Persona', () => {
+      expect(certify([withoutPersona])).not.toContain(LAUNCHED_PERSONA_SENTENCE)
+    })
+
+    // Only the launched methods have a sentence here: a Duplicate copies its source's Persona
+    // fields.
+    it('renders any other method carrying a Persona as it renders it without one', () => {
+      for (const method of ['background', 'duplicate', 'extension', 'companion'] as const) {
+        const other = { ...launched, method }
+        const html = certify([other])
+        expect(html, method).not.toContain(LAUNCHED_PERSONA_SENTENCE)
+        expect(html, method).toBe(certify([{ ...withoutPersona, method }]))
+      }
+    })
+
+    // #600, ruling 47: a Capture nobody clicked to take is named on this document, with a
+    // Persona or without one.
+    describe('and a launched-passive Capture', () => {
+      const passive: Capture = { ...launched, id: 'cap-kat-p', method: 'launched-passive' }
+      const passiveWithoutPersona: Capture = {
+        ...withoutPersona,
+        id: 'cap-kat-q',
+        method: 'launched-passive'
+      }
+
+      it("says one with a Persona was taken without a click in the Persona's browser", () => {
+        const html = certify([passive])
+        expect(html).toContain(`${TSA_SENTENCE_END} ${LAUNCHED_PASSIVE_PERSONA_SENTENCE}</p>`)
+        expect(html).not.toContain(LAUNCHED_PERSONA_SENTENCE)
+        expect(html).not.toContain(LAUNCHED_PASSIVE_SENTENCE)
+        expect(html).not.toContain('Harbor Desk')
+      })
+
+      it('says one with no Persona was taken without a click in the launched browser', () => {
+        const html = certify([passiveWithoutPersona])
+        expect(html).toContain(`${TSA_SENTENCE_END} ${LAUNCHED_PASSIVE_SENTENCE}</p>`)
+        expect(html).not.toContain(LAUNCHED_PASSIVE_PERSONA_SENTENCE)
+      })
+
+      it('prints each sentence once, launched first and the Duplicate sentence last', () => {
+        const duplicate: Capture = {
+          ...passive,
+          id: 'cap-kat-d',
+          method: 'duplicate',
+          duplicateOfCaptureId: passive.id
+        }
+        const html = certify([
+          passiveWithoutPersona,
+          passive,
+          launched,
+          duplicate,
+          { ...passive, id: 'cap-kat-r' }
+        ])
+        expect(html).toContain(
+          `${TSA_SENTENCE_END} ${LAUNCHED_PERSONA_SENTENCE} ${LAUNCHED_PASSIVE_PERSONA_SENTENCE} ` +
+            `${LAUNCHED_PASSIVE_SENTENCE} ${DUPLICATE_SENTENCE}</p>`
+        )
+        for (const sentence of [LAUNCHED_PASSIVE_PERSONA_SENTENCE, LAUNCHED_PASSIVE_SENTENCE]) {
+          expect(html.split(sentence)).toHaveLength(2)
+        }
+      })
+
+      // #599 criterion 1.
+      it('never calls it witnessed', () => {
+        const html = certify([passive, passiveWithoutPersona])
+        expect(html).not.toMatch(/witness/i)
+      })
+    })
+  })
 })
 
 const DUPLICATE_SENTENCE =
   'Duplicates copy an earlier capture and observed nothing themselves, so they are left out ' +
   'of the trusted-time counts below and listed separately.'
+
+const LAUNCHED_PERSONA_SENTENCE =
+  "A capture whose method is launched and whose manifest entry names a Persona was captured in the Persona's launched browser."
+
+const LAUNCHED_PASSIVE_PERSONA_SENTENCE =
+  'A capture whose method is launched-passive and whose manifest entry names a Persona was ' +
+  "taken without a click in the Persona's launched browser."
+
+const LAUNCHED_PASSIVE_SENTENCE =
+  'A capture whose method is launched-passive and whose manifest entry names no Persona was ' +
+  'taken without a click in the launched browser.'

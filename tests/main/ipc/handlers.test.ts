@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { IpcHandlers } from '@main/ipc/handlers'
@@ -77,5 +78,44 @@ describe('registerHandlers', () => {
     expect(sent).toEqual([
       ['event:exportProgress', { caseId: 'case-1', step: 'Hashing', percent: 40 }]
     ])
+  })
+
+  it('drops sends to a destroyed window and fires onLeave on close, crash or main-frame navigation', async () => {
+    let destroyed = false
+    const emitter = new EventEmitter()
+    const send = vi.fn()
+    const senderEvent = {
+      sender: Object.assign(emitter, { send, isDestroyed: () => destroyed })
+    } as unknown as IpcMainInvokeEvent
+
+    const left = vi.fn()
+    let unwatch: (() => void) | undefined
+    registerHandlers({
+      'app:getVersion': (caller) => {
+        unwatch = caller.onLeave?.(left)
+        caller.send('event:exportProgress', { caseId: 'c1', step: 'before', percent: 10 })
+        destroyed = true
+        caller.send('event:exportProgress', { caseId: 'c1', step: 'after', percent: 20 })
+        return '1.0.0'
+      }
+    })
+
+    await registered.get('app:getVersion')?.(senderEvent)
+    expect(send).toHaveBeenCalledTimes(1)
+
+    // Same-document and subframe navigations must not fire onLeave.
+    emitter.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+    emitter.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+    expect(left).not.toHaveBeenCalled()
+
+    emitter.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    emitter.emit('render-process-gone', {}, { reason: 'crashed' })
+    emitter.emit('destroyed')
+    expect(left).toHaveBeenCalledTimes(3)
+
+    unwatch?.()
+    for (const name of ['destroyed', 'render-process-gone', 'did-start-navigation']) {
+      expect(emitter.listenerCount(name)).toBe(0)
+    }
   })
 })

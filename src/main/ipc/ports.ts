@@ -14,3 +14,15 @@ export interface SaveDialog {
 export interface OpenDialog {
   showOpenDialog(options: OpenDialogOptions): Promise<OpenDialogReturnValue>
 }
+
+export interface OpenExternal {
+  openExternal(url: string): Promise<void>
+}
+
+export interface OpenPath {
+  openPath(path: string): Promise<string>
+}
+
+export interface ShowItemInFolder {
+  showItemInFolder(fullPath: string): void
+}

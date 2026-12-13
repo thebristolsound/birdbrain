@@ -5,12 +5,12 @@ import { getStorageRoot } from '@main/services/storage'
 // out of index.ts so it is reachable by tests, for the reason windowSize.ts gives.
 //
 // Null if storage is not initialised, so a throw cannot escape the attach handler before it
-// refuses; attach then admits only the partition's own prefix. `windows` reads the root as a
-// Windows path, and defaults to the host's convention, as `pathToFileURL` does when it is not
-// given; a test passes true to read a network-share root on any host.
-export function storageRootUrl(windows = process.platform === 'win32'): string | null {
+// refuses; attach then admits only the partition's own prefix. The root is read as a Windows
+// path only on `win32`, so a network-share root becomes `file://host/share/...`; `platform`
+// defaults to the host's, and a test passes one to pin both readings on any host.
+export function storageRootUrl(platform: NodeJS.Platform = process.platform): string | null {
   try {
-    return pathToFileURL(getStorageRoot(), { windows }).href
+    return pathToFileURL(getStorageRoot(), { windows: platform === 'win32' }).href
   } catch {
     return null
   }

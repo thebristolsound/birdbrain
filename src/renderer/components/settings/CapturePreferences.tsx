@@ -166,7 +166,7 @@ export function CapturePreferences({ settings, onUpdate }: CapturePreferencesPro
               </button>
             </div>
             <p className="text-xs text-text-muted" data-testid="auto-capture-suspended">
-              Passive capture is off in this build.
+              Passive capture is chosen when you launch a browser.
             </p>
             {modeIsAuto && (
               <p className="mt-1 text-xs text-text-muted" data-testid="auto-capture-locked">

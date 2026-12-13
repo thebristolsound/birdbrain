@@ -128,10 +128,10 @@ describe('CapturePreferences Auto-capture switch', () => {
     }
   })
 
-  it('says passive capture is off in this build', () => {
+  it('says passive capture is chosen at launch', () => {
     renderPanel({ autoCaptureMode: 'notify' })
     expect(screen.getByTestId('auto-capture-suspended').textContent).toBe(
-      'Passive capture is off in this build.'
+      'Passive capture is chosen when you launch a browser.'
     )
   })
 })

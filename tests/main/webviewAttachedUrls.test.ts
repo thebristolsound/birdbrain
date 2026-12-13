@@ -93,6 +93,13 @@ describe('the attached-URL wiring in index.ts', () => {
     expect(attach).toContain('storageRootUrl: storageRootUrl()')
   })
 
+  // The helper's answers are pinned in tests/main/storageRootUrl.test.ts; a local copy here
+  // would bypass them.
+  it('takes the storage root URL from its tested module', () => {
+    expect(boot).toContain("import { storageRootUrl } from '@main/storageRootUrl'")
+    expect(boot).not.toMatch(/function storageRootUrl\b|const storageRootUrl\b/)
+  })
+
   it('binds every webview guest as it is created', () => {
     const created = block("app.on('web-contents-created'", '\n})')
     const guard = "if (contents.getType() !== 'webview') return"

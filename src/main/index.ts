@@ -15,7 +15,6 @@ import {
 } from 'electron'
 import { availableParallelism } from 'os'
 import { join, resolve } from 'path'
-import { pathToFileURL } from 'url'
 import { is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
 import { removeOrphanedPartitions } from '@main/services/persona/personaSessions'
@@ -27,7 +26,7 @@ import {
 } from '@main/services/db/dbStartupRecovery'
 import { dbRecoveryHandlers } from '@main/ipc/dbRecoveryHandlers'
 import { registerHandlers } from '@main/ipc/handlers'
-import { getStorageRoot, initStorage } from '@main/services/storage'
+import { initStorage } from '@main/services/storage'
 import { seedDemoCaseIfNeeded } from '@main/services/demoCase'
 import { sweepPipelineSelfTestResidue } from '@main/services/pipelineSelfTest'
 import { syncPackagedExtension } from '@main/services/extensionPath'
@@ -62,6 +61,7 @@ import {
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
+import { storageRootUrl } from '@main/storageRootUrl'
 import { initSettings, getSettings, onEgressChange, onThemeChange } from '@main/services/settings'
 import {
   createRoutedSession,
@@ -319,17 +319,6 @@ function hardenWebviewSessions(): void {
       callback({ cancel: unrouted || refused })
       if (refused) blockedRequests.record(partition, details)
     })
-  }
-}
-
-// The storage root as a file URL, for attach. Null if storage is not initialised, so a
-// throw cannot escape the attach handler before it refuses; attach then admits only the
-// partition's own prefix.
-function storageRootUrl(): string | null {
-  try {
-    return pathToFileURL(getStorageRoot()).href
-  } catch {
-    return null
   }
 }
 

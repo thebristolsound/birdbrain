@@ -1614,30 +1614,33 @@ describe.skipIf(!HAS_JQ || process.platform !== 'linux')(
       })
 
       it("hands no login of the server's own to what runs in the sandbox", async () => {
+        // Git forbids '^' in a ref name, so a CI branch name in the inherited environment
+        // (GITHUB_HEAD_REF) cannot carry the mark.
+        const mark = 'own^'
         const own = {
-          GH_TOKEN: 'own-gh',
-          GITHUB_TOKEN: 'own-github',
-          CLAUDE_CODE_OAUTH_TOKEN: 'own-claude',
-          ANTHROPIC_API_KEY: 'own-key',
-          ANTHROPIC_AUTH_TOKEN: 'own-auth',
-          ANTHROPIC_BASE_URL: 'https://own-gateway.example'
+          GH_TOKEN: `${mark}gh`,
+          GITHUB_TOKEN: `${mark}github`,
+          CLAUDE_CODE_OAUTH_TOKEN: `${mark}claude`,
+          ANTHROPIC_API_KEY: `${mark}key`,
+          ANTHROPIC_AUTH_TOKEN: `${mark}auth`,
+          ANTHROPIC_BASE_URL: `https://${mark}gateway.example`
         }
         // mise sets what a maintainer put in its configuration.
         writeFileSync(
           join(gh!.dir, 'mise'),
-          '#!/usr/bin/env bash\n[ "$1" = env ] && echo "export GH_TOKEN=own-mise"\nexit 0\n'
+          `#!/usr/bin/env bash\n[ "$1" = env ] && echo "export GH_TOKEN=${mark}mise"\nexit 0\n`
         )
         counted()
         pass(['toolchain'], RUN, own)
-        expect(Object.values(stepEnv('sandbox')).join()).not.toContain('own-')
+        expect(Object.values(stepEnv('sandbox')).join()).not.toContain(mark)
         pass(['credential'], RUN, own)
-        expect(Object.values(stepEnv('claude-token')).join()).not.toContain('own-')
+        expect(Object.values(stepEnv('claude-token')).join()).not.toContain(mark)
         pass(['cycle-start'], RUN, own)
         await until(() => existsSync(join(runDir(), 'cycle.exit')))
-        expect(Object.values(stepEnv('run')).join()).not.toContain('own-')
+        expect(Object.values(stepEnv('run')).join()).not.toContain(mark)
         pass(['finish'], RUN, { ...own, JOB_STATUS: 'success' })
 
-        expect(Object.values(stepEnv('scrub')).join()).not.toContain('own-')
+        expect(Object.values(stepEnv('scrub')).join()).not.toContain(mark)
         expect(stepEnv('scrub').GH_TOKEN).toBeUndefined()
       })
 

@@ -391,7 +391,7 @@ describe('the request filter in index.ts', () => {
     // While the Wayback route is not ready the request is cancelled and the allow-list is not
     // asked; otherwise the allow-list's answer is the answer.
     expect(filter).toContain(
-      "const refused = !unrouted && decideWebviewRequest({ partition, url: details.url }) === 'block'"
+      "!unrouted && decideWebviewRequest({ partition, url: details.url, attachedUrl }) === 'block'"
     )
     expect(filter).toContain('callback({ cancel: unrouted || refused })')
     expect(filter.match(/callback\(/g)).toHaveLength(1)

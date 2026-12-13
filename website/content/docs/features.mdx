@@ -139,6 +139,24 @@ prove and what they do not.
   inside the page keeps the list until the next page loads. Birdbrain reads a page's text only
   while the page is at an address the case does not exclude, and the list saves nothing: a
   capture's selector matches come from the text the capture stores.
+- The launch dialog asks what the Capture Session captures without a click, which this page
+  calls passive capture: **Nothing**, the default, **Every page that loads**, or **Pages a
+  Selector matches**, which takes a page only when its text matches one of the case's selectors.
+  A launch that joins a running Capture Session keeps the choice that session started with.
+  While the browser is open, the Capture Session panel names the choice. Birdbrain takes each
+  page once, after it loads, and takes it again only when it loads again, for example after a
+  reload.
+- A capture taken without a click saves the MHTML, the screenshot, the page text, and a
+  Transaction Record, with no PDF, and never scrolls the page. Birdbrain takes one page at a
+  time, and refuses a click on **Capture** while it is taking one. The capture list and the
+  capture details label such a capture "Taken without a click", and Birdbrain never describes it
+  as witnessed by the operator.
+- Each page passive capture does not take goes to Capture Health with the reason: for example an
+  address the case excludes, an address on this computer or a private network, a tab that was not
+  in front, a page not recorded from its first request, a page no selector matched, or a route
+  change inside the page. The panel also shows the latest route change as not captured, with a
+  count of the earlier ones. Stopping the Capture Session stops passive capture, and so does
+  closing the browser. Your everyday browser never captures without a click.
 - The launched browser's Transaction Record holds no request body, so a password a sign-in form
   sends in its body is not in it; the signed entry counts the bodies it left out. The values of
   the `Cookie`, `Set-Cookie`, `Authorization`, and `Proxy-Authorization` headers are replaced

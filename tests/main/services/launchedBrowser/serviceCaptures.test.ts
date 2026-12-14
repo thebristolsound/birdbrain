@@ -1174,6 +1174,30 @@ describe('passive capture', () => {
     await h.service.endCaptureSession()
   })
 
+  // Ruling 2 of 2026-12-13 clears the line when the Capture Session stops, not when the browser
+  // closes.
+  it("keeps the route change in a closed browser's status until the Capture Session stops", async () => {
+    const h = harness({
+      passive: 'every-page',
+      passiveSink: passiveSink(),
+      browser: { respond: loaded }
+    })
+    await h.open()
+    await h.loadFirstTab()
+    for (const url of ['https://a.test/#one', 'https://a.test/#two']) {
+      h.browser().event('Page.navigatedWithinDocument', { frameId: 'first-tab', url }, 'session-1')
+    }
+    await settle()
+    h.browser().exit(0)
+    await settle()
+    expect(h.statuses.at(-1)).toMatchObject({
+      state: 'closed',
+      browser: { routeChange: { url: 'https://a.test/#two', earlier: 1 } }
+    })
+    h.session.stop()
+    expect(h.statuses.at(-1)).toEqual({ state: 'none' })
+  })
+
   it('takes a loaded page by the rule, and a session stopped after its cut closes the browser once it is admitted', async () => {
     let finish: () => void = () => {}
     const sink = passiveSink()

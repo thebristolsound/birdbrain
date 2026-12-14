@@ -604,15 +604,23 @@ describe('passive capture', () => {
     expect(screen.queryByTestId('capture-session-route-change')).toBeNull()
   })
 
-  it('says nothing of passive capture once the browser has closed', async () => {
-    mount({
-      status: { state: 'closed', browser: { ...EVERY_PAGE, tabs: [], routeChange: ROUTED } }
-    })
-    await screen.findByRole('button', { name: 'Stop Capture Session' })
-    expect(screen.queryByTestId('capture-session-passive')).toBeNull()
-    expect(screen.queryByTestId('capture-session-route-change')).toBeNull()
-    expect(document.body.textContent).not.toContain('Capturing')
-  })
+  // Passive capture stops with the browser, but the route change line clears only when the
+  // Capture Session stops (ruling 2 of 2026-12-13).
+  it.each(FORMS)(
+    'names no rule once the browser has closed, and keeps the route change line, in %s',
+    async (_, form) => {
+      mount({
+        ...form,
+        status: { state: 'closed', browser: { ...EVERY_PAGE, tabs: [], routeChange: ROUTED } }
+      })
+      await screen.findByRole('button', { name: 'Stop Capture Session' })
+      expect(screen.queryByTestId('capture-session-passive')).toBeNull()
+      expect(document.body.textContent).not.toContain('Capturing')
+      expect(screen.getByTestId('capture-session-route-change').textContent).toBe(
+        'Route changed, not captured:https://ferry.test/routes/wed· 2 earlier'
+      )
+    }
+  )
 
   it.each(FORMS)(
     'shows the latest route change as not captured, counting the earlier ones, in %s',

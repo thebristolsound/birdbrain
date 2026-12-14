@@ -282,11 +282,22 @@ describe('routeChangeLine', () => {
     })
   })
 
-  it('shows none before a route change, and none once the browser is not open', () => {
+  it('keeps the line once the browser has closed, with its count', () => {
+    expect(routeChangeLine({ kind: 'closed', browser: routed(2) })).toEqual({
+      label: 'Route changed, not captured:',
+      url: 'https://ferry.test/#b',
+      earlier: '2 earlier'
+    })
+  })
+
+  // Closing is the Capture Session stopping, which clears the line.
+  it('shows none before a route change, none while the browser closes, and none with no browser', () => {
     expect(routeChangeLine({ kind: 'open', browser: SUMMARY })).toBeNull()
-    for (const kind of ['closing', 'closed'] as const) {
-      expect(routeChangeLine({ kind, browser: routed(1) })).toBeNull()
-    }
+    expect(routeChangeLine({ kind: 'closed', browser: SUMMARY })).toBeNull()
+    expect(routeChangeLine({ kind: 'closing', browser: routed(1) })).toBeNull()
     expect(routeChangeLine({ kind: 'none' })).toBeNull()
+    expect(
+      routeChangeLine({ kind: 'notice', notice: { code: 'EGRESS_CHANGED', message: 'Changed.' } })
+    ).toBeNull()
   })
 })

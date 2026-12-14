@@ -222,10 +222,12 @@ export interface RouteChangeLine {
 
 // The one line for the Capture Session's route changes inside a page, which passive capture
 // reports and takes no Capture of (ruling 2 of 2026-12-13). Each new one replaces the address and
-// adds to the count, so a burst adds no line. Shown while the browser is open; main forgets them
-// when the Capture Session stops.
+// adds to the count, so a burst adds no line. Shown while the browser is open, and once it has
+// closed while the Capture Session runs on; main forgets them when the session stops, and closing
+// is the session stopping.
 export function routeChangeLine(view: PanelView): RouteChangeLine | null {
-  if (view.kind !== 'open' || !view.browser.routeChange) return null
+  if (view.kind === 'none' || view.kind === 'notice' || view.kind === 'closing') return null
+  if (!view.browser.routeChange) return null
   const { url, earlier } = view.browser.routeChange
   return {
     label: 'Route changed, not captured:',

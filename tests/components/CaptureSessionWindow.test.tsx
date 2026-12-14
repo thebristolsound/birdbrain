@@ -122,6 +122,25 @@ describe('the Capture Session pop-out window', () => {
       )
     )
     expect(screen.getAllByTestId('capture-session-route-change')).toHaveLength(1)
+
+    // The browser closes and the Capture Session runs on: the rule goes, the line stays until the
+    // session stops (ruling 2 of 2026-12-13).
+    push({
+      state: 'closed',
+      browser: {
+        ...SUMMARY,
+        passive: 'every-page',
+        routeChange: { url: 'https://ferry.test/#c', earlier: 2 },
+        tabs: []
+      }
+    })
+    await screen.findByRole('button', { name: 'Stop Capture Session' })
+    expect(screen.queryByTestId('capture-session-passive')).toBeNull()
+    expect(screen.getByTestId('capture-session-route-change').textContent).toBe(
+      'Route changed, not captured:https://ferry.test/#c· 2 earlier'
+    )
+    push({ state: 'none' })
+    await waitFor(() => expect(screen.queryByTestId('capture-session-route-change')).toBeNull())
   })
 
   it('asks before stopping, in its own window', async () => {

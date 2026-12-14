@@ -365,9 +365,11 @@ export function createLaunchedBrowserService(
       log.warn('launchedBrowser', 'launchedBrowser.profile_remove_failed', undefined, profileError)
     }
     attempt.browser = null
-    // Closed by the Operator, or gone on its own: its Capture Session runs on.
+    // Closed by the Operator, or gone on its own: its Capture Session runs on, and so does its
+    // route change line (ruling 2 of 2026-12-13).
     if (!attempt.closing) {
-      release(attempt, { state: 'closed', browser: { ...attempt.summary, tabs: [] } })
+      const browser = { ...attempt.summary, tabs: [], ...(routeChange ? { routeChange } : {}) }
+      release(attempt, { state: 'closed', browser })
     }
   }
 

@@ -175,6 +175,7 @@ function BrowserBody({
           </span>
           <InfoTip text="Launching again joins this Capture Session." />
         </div>
+        {routeLine && <RouteChangeNote line={routeLine} />}
         <div className="flex flex-wrap gap-1.5">
           {/* The start dialog is the main window's. */}
           {!inPopOut && (

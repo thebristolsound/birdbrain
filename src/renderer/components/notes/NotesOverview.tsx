@@ -11,7 +11,7 @@ import {
   notesQueryOptions,
   notesSearchQueryOptions,
   useNotesMutations
-} from '@renderer/lib/queries'
+} from '@renderer/lib/api/notes'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'

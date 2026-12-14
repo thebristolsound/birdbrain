@@ -4,7 +4,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 
 const updateMutateSpy = vi.fn()
 
-vi.mock('@renderer/lib/queries', () => ({
+vi.mock('@renderer/lib/api/cases', () => ({
   useCasesMutations: () => ({ update: { mutateAsync: updateMutateSpy } })
 }))
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { AnnotationShape } from '@shared/types'
-import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/queries'
+import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
 import { PinCommentPopover } from '@renderer/components/captures/annotation/PinCommentPopover'
 import { PinLegend, type PinLegendRow } from '@renderer/components/captures/annotation/PinLegend'

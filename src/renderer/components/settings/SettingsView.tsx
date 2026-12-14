@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/queries'
+import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import type { BirdbrainSettings } from '@shared/types'
 import { CapturePreferences } from '@renderer/components/settings/CapturePreferences'
 import { StorageConfig } from '@renderer/components/settings/StorageConfig'

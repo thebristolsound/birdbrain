@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/queries'
+import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import {
   Button,
   Card,

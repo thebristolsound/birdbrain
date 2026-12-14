@@ -2,11 +2,8 @@ import { useRef, useCallback } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useAppStore } from '@renderer/stores/appStore'
-import {
-  casesQueryOptions,
-  captureCountsQueryOptions,
-  useCasesMutations
-} from '@renderer/lib/queries'
+import { casesQueryOptions, useCasesMutations } from '@renderer/lib/api/cases'
+import { captureCountsQueryOptions } from '@renderer/lib/api/captures'
 import { useCaseArchiveImport } from '@renderer/components/dashboard/cases/useCaseArchiveImport'
 import { ImportCaseDialog } from '@renderer/components/dashboard/cases/ImportCaseDialog'
 import { HeroSection } from '@renderer/components/dashboard/HeroSection'

@@ -4,7 +4,7 @@ import { motion } from 'motion/react'
 import { ShieldCheck, ShieldAlert, ShieldQuestion } from 'lucide-react'
 import type { ArchiveInspectReport, ArchiveVerificationResult } from '@shared/types'
 import { presets } from '@renderer/lib/motion'
-import { useCasesMutations } from '@renderer/lib/queries'
+import { useCasesMutations } from '@renderer/lib/api/cases'
 import { Button, trapTab, useModalEscape, useModalFocus } from '@renderer/components/ui'
 import { ExportProgress } from '@renderer/components/export/ExportProgress'
 

@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useAppStore, type CaptureViewerTab } from '@renderer/stores/appStore'
-import { capturesQueryOptions, captureContentQueryOptions } from '@renderer/lib/queries'
+import { capturesQueryOptions, captureContentQueryOptions } from '@renderer/lib/api/captures'
 import {
   Archive,
   ChevronLeft,

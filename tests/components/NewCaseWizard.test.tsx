@@ -21,7 +21,10 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: () => search.current
 }))
 
-vi.mock('@renderer/lib/api/cases', () => ({ inspectCaseArchive }))
+vi.mock('@renderer/lib/api/cases', () => ({
+  inspectCaseArchive,
+  useCasesMutations: () => ({ create: { mutateAsync: createCase } })
+}))
 vi.mock('@renderer/components/dashboard/cases/ImportCaseDialog', () => ({
   ImportCaseDialog: ({
     report,
@@ -40,8 +43,7 @@ vi.mock('@renderer/lib/notify', () => ({
   notify: { success: notifySuccess }
 }))
 
-vi.mock('@renderer/lib/queries', () => ({
-  useCasesMutations: () => ({ create: { mutateAsync: createCase } }),
+vi.mock('@renderer/lib/api/settings', () => ({
   useSettingsMutations: () => ({ update: { mutateAsync: vi.fn() } })
 }))
 

@@ -97,6 +97,12 @@ updates:
       # react/react#36956.
       - dependency-name: '@babel/core'
         versions: ['>=8']
+      # pdfjs-dist 6 depends on @napi-rs/canvas, which konva (a production dependency) links as
+      # its optional peer, so the bump adds a 30-35 MB native package to the shipped app and
+      # breaks build:notices (review of #2500). 5.6.205 stays the exact-pinned test reader under
+      # its audit exception. Drop this entry when a pdf.js release no longer brings the canvas in.
+      - dependency-name: 'pdfjs-dist'
+        versions: ['>=5.7']
       # vitest 5 (#1341) turned main red until #1387 migrated it; majors need a hand migration.
       - dependency-name: 'vitest'
         update-types: ['version-update:semver-major']

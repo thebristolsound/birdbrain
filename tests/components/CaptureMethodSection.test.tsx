@@ -27,6 +27,7 @@ import {
   NOTHING_MISSING_WORDING as NOTHING_MISSING_TEXT,
   NOT_RECORDED_WORDING as NOT_RECORDED_TEXT,
   PDF_ABSENCE_WORDING,
+  SCROLL_TO_LOAD_WORDING,
   TRANSACTION_RECORD_ABSENCE_WORDING,
   WITHHELD_WORDING as WITHHELD_TEXT
 } from '../helpers/captureMethodWording'
@@ -164,10 +165,7 @@ describe('captureMethodModel wording', () => {
       endHeight: 8420,
       scrollLockLifted: false
     })
-    expect(text).toMatch(/^Ran · /)
-    expect(text).toMatch(/ · no scroll lock lifted$/)
-    // The last height is stated wherever the ending has one to state.
-    if (outcome !== 'nothing-to-scroll') expect(text).toContain('8,420 px')
+    expect(text).toBe(SCROLL_TO_LOAD_WORDING[outcome])
   })
 
   it("states each ending in the drawing's words", () => {
@@ -219,6 +217,27 @@ describe('captureMethodModel wording', () => {
 })
 
 describe('captureMethodView', () => {
+  it.each([1, 318])('states the number of recorded responses for %i exchanges', (exchanges) => {
+    const inventory = withInventory((i) => {
+      if (!i.transactionRecord.present) throw new Error('Expected the fixture Transaction Record')
+      i.transactionRecord.exchanges = exchanges
+    })
+    expect(
+      rowValue(captureMethodView(capture(), recorded({ inventory })), 'transaction-record')
+    ).toEqual({
+      recorded: true,
+      text: 'Present',
+      detail: exchanges === 1 ? '1 response' : '318 responses'
+    })
+  })
+
+  it('states the distinct total and per-body Transaction Record limits', () => {
+    expect(rowValue(captureMethodView(capture(), recorded(FACTS)), 'kept-under')).toEqual({
+      recorded: true,
+      text: '64 MB in all, 8.0 MB per body'
+    })
+  })
+
   it('shows the nothing-missing line when the only non-zero counts are cancelled and cached', () => {
     const view = captureMethodView(capture(), recorded(FACTS))
     expect(view).toMatchObject({
@@ -262,6 +281,14 @@ describe('captureMethodView', () => {
       i.transactionRecord = { present: false, reason: 'failed' }
     })
     expect(inventoryGaps(inventory)).toEqual(['no Transaction Record'])
+  })
+
+  it('names one missing response in the singular', () => {
+    const inventory = withInventory((i) => {
+      if (!i.transactionRecord.present) throw new Error('Expected the fixture Transaction Record')
+      i.transactionRecord.failed = 1
+    })
+    expect(inventoryGaps(inventory)).toEqual(['1 response not recorded in full'])
   })
 
   it('states the screenshot size and each flag that is true', () => {
@@ -454,6 +481,16 @@ describe('CaptureMethodSection', () => {
   })
 
   it('opens the other counts behind their disclosure', async () => {
+    getMethodFacts.mockResolvedValue(
+      recorded({
+        ...FACTS,
+        inventory: withInventory((i) => {
+          if (!i.transactionRecord.present)
+            throw new Error('Expected the fixture Transaction Record')
+          i.transactionRecord.httpCacheDisabled = true
+        })
+      })
+    )
     renderSection(capture())
     fireEvent.click(await screen.findByTestId('capture-method-toggle'))
     expect(screen.getByTestId('capture-method-counts-in-view').textContent).toBe(
@@ -466,6 +503,10 @@ describe('CaptureMethodSection', () => {
     expect(screen.getByTestId('capture-method-more-counts').textContent).toContain(
       'Served from the cache 14'
     )
+    expect(screen.getByTestId('capture-method-more-counts').textContent).toContain(
+      'HTTP cache disabled on the recorded targets'
+    )
+    expect(screen.getByTestId('capture-method-section').textContent).not.toMatch(/\bcomplete\b/i)
     expect(more.textContent).toBe('Fewer counts')
   })
 

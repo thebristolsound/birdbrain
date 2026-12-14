@@ -2,18 +2,28 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import { createHash, createSign, generateKeyPairSync } from 'crypto'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { insertCapture } from '@main/services/db/captureRepo'
+import { getExhibit } from '@main/services/db/exhibitRepo'
 import * as manifest from '@main/services/manifest'
 import { createCaptureStore, type CaptureStore } from '@main/services/captureStore'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
-import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+import {
+  getInstallationId,
+  initInstallationId,
+  resetInstallationId
+} from '@main/services/installationId'
+import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { readCaptureMethodFacts } from '@main/services/captureMethodFacts'
 import { MANIFEST_FILENAME } from '@shared/constants'
+import { BOUND_TLS_ABSENCES } from '@shared/types'
+import { canonicalStringify } from '@shared/verify'
+import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import {
   ENGINE_ENTRY_FIELDS,
   seedEngineCapture,
@@ -91,6 +101,96 @@ describe('readCaptureMethodFacts', () => {
     expect(read?.status).toBe('recorded')
     if (read?.status !== 'recorded') return
     expect(Object.keys(read.facts).sort()).toEqual(['boundTls', 'inventory', 'scrollToLoad'])
+  })
+
+  it.each(BOUND_TLS_ABSENCES)(
+    'reads the signed absence of Bound TLS Details for %s',
+    async (absence) => {
+      await seedEngineCapture({
+        caseDir,
+        caseId,
+        captureId: ENGINE_ID,
+        store,
+        egress: EGRESS,
+        fields: { ...ENGINE_ENTRY_FIELDS, boundTls: undefined, boundTlsAbsent: absence }
+      })
+      const { inventory, scrollToLoad } = ENGINE_ENTRY_FIELDS
+      expect(readCaptureMethodFacts(ENGINE_ID, store)).toEqual({
+        status: 'recorded',
+        facts: { inventory, scrollToLoad, boundTlsAbsent: absence, ...EGRESS }
+      })
+    }
+  )
+
+  it("reads a teammate's signed method facts from their verified member chain", async () => {
+    const capture = await seed()
+    const peerId = 'installation-peer-0001'
+    const peerKey = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+    })
+    const entry = manifest.readManifestSnapshot(caseDir).entries[0]
+    delete entry.entryHash
+    delete entry.signature
+    entry.operatorId = peerId
+    const entryHash = createHash('sha256').update(canonicalStringify(entry)).digest('hex')
+    const signature = createSign('sha256').update(entryHash).sign(peerKey.privateKey, 'base64')
+    writeFileSync(
+      join(caseDir, memberChainPath(peerId)),
+      JSON.stringify({ ...entry, entryHash, signature }) + '\n'
+    )
+
+    const ownerId = getInstallationId()
+    const owner = {
+      caseId,
+      timestamp: capture.timestamp,
+      operatorId: ownerId,
+      operatorName: 'Owner',
+      toolVersion: '0.1.0',
+      schemaVersion: 4
+    }
+    const lines: string[] = []
+    let prevHash = ''
+    const append = (body: Record<string, unknown>) => {
+      const full = { ...owner, ...body, index: lines.length, prevHash }
+      const hash = createHash('sha256').update(canonicalStringify(full)).digest('hex')
+      lines.push(JSON.stringify({ ...full, entryHash: hash, signature: signEntryHash(hash) }))
+      prevHash = hash
+    }
+    for (const member of [
+      { id: ownerId, pem: getPublicKeyPem(), code: 'CO', role: 'owner' },
+      { id: peerId, pem: peerKey.publicKey, code: 'RP', role: 'member' }
+    ]) {
+      append({
+        type: 'member-add',
+        memberInstallationId: member.id,
+        memberPublicKeyPem: member.pem,
+        memberCode: member.code,
+        memberOperatorName: member.id,
+        nodeId: `node-${member.id}`,
+        role: member.role
+      })
+    }
+    append({
+      type: 'merge',
+      heads: [{ installationId: peerId, index: 0, entryHash, entriesReceived: 1 }]
+    })
+    writeFileSync(join(caseDir, MANIFEST_FILENAME), lines.join('\n') + '\n')
+    sql(
+      'UPDATE exhibits SET author_installation_id = ?, member_code = ? WHERE id = ?',
+      peerId,
+      'RP',
+      capture.id
+    )
+    expect(getExhibit(capture.id)?.authorInstallationId).toBe(peerId)
+    const chains = manifest.readCaseChains(caseDir)
+    expect(chains.shared().verification?.valid).toBe(true)
+    const { inventory, scrollToLoad, boundTls } = ENGINE_ENTRY_FIELDS
+    expect(readCaptureMethodFacts(ENGINE_ID, store)).toEqual({
+      status: 'recorded',
+      facts: { inventory, scrollToLoad, boundTls, ...EGRESS }
+    })
   })
 
   it('reads the entry, not the row mirror that Settings -> Database can edit', async () => {

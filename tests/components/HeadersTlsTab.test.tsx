@@ -11,7 +11,6 @@ import {
 } from '@shared/types'
 import { BoundTlsSchema } from '@shared/schemas'
 import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
-import { UNREADABLE_TEXT } from '@renderer/components/captures/captureMethodModel'
 import { fakeBridge } from '../renderer/fakeBridge'
 import {
   BOUND_TLS_ABSENCE_WORDING,
@@ -28,7 +27,7 @@ const BOUND_TLS = BoundTlsSchema.parse({
   keyExchangeGroup: 'X25519',
   cipher: 'AES_128_GCM',
   subjectName: 'bound-subject.example',
-  sanList: ['bound-subject.example'],
+  sanList: ['bound-alt.example', 'other-alt.example'],
   issuer: 'Bound Issuing CA',
   validFrom: '2026-10-02T00:00:00.000Z',
   validTo: '2026-12-31T00:00:00.000Z',
@@ -109,6 +108,21 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     expect(details.textContent).toContain('TLS 1.3')
     expect(details.textContent).toContain('Bound Issuing CA')
     expect(details.textContent).toContain('2026-10-02 00:00 to 2026-12-31 00:00 UTC')
+    expect(
+      Array.from(details.querySelectorAll('dt')).map((label) => [
+        label.textContent,
+        label.nextElementSibling?.textContent
+      ])
+    ).toEqual([
+      ['Protocol', 'TLS 1.3'],
+      ['Key exchange', 'not applicable, as the browser reported it, group X25519'],
+      ['Cipher', 'AES_128_GCM'],
+      ['Subject', 'bound-subject.example'],
+      ['Alternative names', 'bound-alt.example, other-alt.example'],
+      ['Issuer', 'Bound Issuing CA'],
+      ['Valid', '2026-10-02 00:00 to 2026-12-31 00:00 UTC']
+    ])
+    expect(screen.getByTestId('headers-tls-tab').textContent).not.toMatch(/\bcomplete\b/i)
 
     const chain = screen.getByTestId('tls-section')
     expect(block.contains(chain)).toBe(false)
@@ -125,6 +139,28 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     await screen.findByTestId('bound-tls-details')
     expect(within(screen.getByTestId('tls-section')).getByText(/^Corroboration only/)).toBeTruthy()
     expect(within(screen.getByTestId('bound-tls')).queryByText(/Corroboration only/)).toBeNull()
+  })
+
+  it('states a reported key exchange and MAC, without an absent group or alternative names', async () => {
+    getMethodFacts.mockResolvedValue({
+      status: 'recorded',
+      facts: {
+        boundTls: {
+          ...BOUND_TLS,
+          keyExchange: 'ECDHE_RSA',
+          keyExchangeGroup: undefined,
+          mac: 'HMAC-SHA256',
+          sanList: []
+        }
+      }
+    })
+    renderTab(capture())
+    const details = await screen.findByTestId('bound-tls-details')
+    const value = (label: string) =>
+      within(details).getByText(label, { exact: true }).nextElementSibling?.textContent
+    expect(value('Key exchange')).toBe('ECDHE_RSA')
+    expect(value('Cipher')).toBe('AES_128_GCM, MAC HMAC-SHA256')
+    expect(value('Alternative names')).toBe('None')
   })
 
   it.each(BOUND_TLS_ABSENCES)('words an absence for %s as a recorded None', async (absence) => {
@@ -152,11 +188,15 @@ describe('HeadersTlsTab: Bound TLS Details', () => {
     getMethodFacts.mockRejectedValue(new Error('no'))
     renderTab(capture())
     const block = screen.getByTestId('bound-tls')
-    expect(await within(block).findByText(UNREADABLE_TEXT)).toBeTruthy()
+    expect(await within(block).findByText('The signed record could not be read.')).toBeTruthy()
     cleanup()
     getMethodFacts.mockResolvedValue(null)
     renderTab(capture())
-    expect(await within(screen.getByTestId('bound-tls')).findByText(UNREADABLE_TEXT)).toBeTruthy()
+    expect(
+      await within(screen.getByTestId('bound-tls')).findByText(
+        'The signed record could not be read.'
+      )
+    ).toBeTruthy()
   })
 
   it('withholds them when the chain did not verify', async () => {

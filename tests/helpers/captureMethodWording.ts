@@ -1,6 +1,7 @@
 import type {
   BoundTlsAbsence,
   PDF_ABSENCE_REASONS,
+  ScrollToLoadOutcome,
   TRANSACTION_RECORD_ABSENCE_REASONS
 } from '@shared/types'
 
@@ -39,4 +40,11 @@ export const BOUND_TLS_ABSENCE_WORDING: Record<BoundTlsAbsence, string> = {
   'not-https': 'the page was not loaded over HTTPS',
   'from-cache': 'the browser served the page from its cache, over no connection',
   'not-reported': "the browser did not report the connection's details"
+}
+
+export const SCROLL_TO_LOAD_WORDING: Record<ScrollToLoadOutcome, string> = {
+  'nothing-to-scroll': 'Ran · the page did not scroll · no scroll lock lifted',
+  'height-cap': 'Ran · stopped at the height limit, 8,420 px · no scroll lock lifted',
+  'stopped-growing': 'Ran · the page stopped growing at 8,420 px · no scroll lock lifted',
+  'time-budget': 'Ran · stopped when time ran out, at 8,420 px · no scroll lock lifted'
 }

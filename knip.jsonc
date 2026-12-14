@@ -3,7 +3,8 @@
   // Electron, Vite, Vitest and Playwright plugins discover their configured entries.
   "entry": [
     "src/verifier/cli.ts!",
-    // The extension config selects one build at a time; audit both.
+    // The extension config selects one build at a time; the Vite plugin finds the background
+    // build, so only the content script is listed.
     "extension/src/content.ts!",
     "extension/src/{popup,options}/*.html!",
     // Copied or served as files rather than imported by a module.

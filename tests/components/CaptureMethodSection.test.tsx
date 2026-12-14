@@ -482,6 +482,23 @@ describe('captureMethodView', () => {
       notes: ['HTTP cache disabled on the recorded targets']
     })
   })
+
+  it('omits optional counts and the cache note when the signed entry records neither', () => {
+    const record = factRows(FACTS, false).find((row) => row.key === 'transaction-record')
+    expect(record?.counts).toEqual({
+      inView: 'Failed 0 · still in flight 0 · body left out 0',
+      more: [
+        ['Served from the cache', 14],
+        ['Cancelled', 6],
+        ['Finished with no response', 1],
+        ['Request body not handed over in full', 2],
+        ['WebSockets, messages not recorded', 1],
+        ['Targets recorded', 4],
+        ['Targets not recorded', 0]
+      ],
+      notes: []
+    })
+  })
 })
 
 let client: QueryClient

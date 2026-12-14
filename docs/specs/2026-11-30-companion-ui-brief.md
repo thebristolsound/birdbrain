@@ -123,4 +123,4 @@ an image from the page, and how the pipe works.
 
 Frames for each state, in two sets: those that stand whatever question 1's answer is, and the
 pairing set. Exact wording for states 2, 3, 7, 8 and 14. The wording follows the
-[copy cut plan](../plans/2026-11-16-ui-copy-cut.md), and new text uses no em dash.
+[copy cut plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-16-ui-copy-cut.md), and new text uses no em dash.

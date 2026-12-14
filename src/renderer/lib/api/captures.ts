@@ -223,6 +223,8 @@ export function useVerifyCapture(captureId: string, caseId: string) {
     mutationKey,
     mutationFn: () => birdbrain.captures.verify(captureId),
     onSuccess: () => {
+      // A chain verdict can affect other Captures too. Drop the old facts while re-reading.
+      queryClient.resetQueries({ queryKey: queryKeys.captureMethodFactsAll })
       queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
     }
   })

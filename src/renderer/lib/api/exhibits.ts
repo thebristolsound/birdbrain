@@ -33,6 +33,7 @@ export function useExhibitsMutations(caseId: string) {
   const verify = useMutation<ExhibitVerification, unknown, string>({
     mutationFn: (exhibitId) => birdbrain.exhibits.verify(caseId, exhibitId),
     onSuccess: (result, exhibitId) => {
+      queryClient.resetQueries({ queryKey: queryKeys.captureMethodFactsAll })
       queryClient.setQueryData(queryKeys.exhibitVerification(caseId, exhibitId), result)
       queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.exhibitInventory(caseId) })

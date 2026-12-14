@@ -6,7 +6,7 @@ import { createHash, createSign, generateKeyPairSync } from 'crypto'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
-import { insertCapture } from '@main/services/db/captureRepo'
+import { getCapture, insertCapture } from '@main/services/db/captureRepo'
 import { getExhibit } from '@main/services/db/exhibitRepo'
 import * as manifest from '@main/services/manifest'
 import { createCaptureStore, type CaptureStore } from '@main/services/captureStore'
@@ -22,6 +22,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { readCaptureMethodFacts } from '@main/services/captureMethodFacts'
 import { MANIFEST_FILENAME } from '@shared/constants'
 import { BOUND_TLS_ABSENCES } from '@shared/types'
+import { BoundTlsSchema, CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
 import { canonicalStringify } from '@shared/verify'
 import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import {
@@ -202,6 +203,51 @@ describe('readCaptureMethodFacts', () => {
     const read = readCaptureMethodFacts(ENGINE_ID, store)
     expect(read).toMatchObject({ status: 'recorded', facts: { ...EGRESS } })
     expect(read).toMatchObject({ facts: { inventory: ENGINE_ENTRY_FIELDS.inventory } })
+  })
+
+  it('ignores conflicting non-null row mirrors and facts absent from the signed entry', async () => {
+    await seed({})
+    const inventory = CaptureInventorySchema.parse({
+      ...ENGINE_ENTRY_FIELDS.inventory,
+      pdf: { present: false, reason: 'failed' }
+    })
+    const scrollToLoad = ScrollToLoadRecordSchema.parse({
+      requested: true,
+      ran: true,
+      outcome: 'time-budget',
+      endHeight: 12345,
+      scrollLockLifted: false
+    })
+    const boundTls = BoundTlsSchema.parse({
+      ...ENGINE_ENTRY_FIELDS.boundTls,
+      protocol: 'TLS 1.3',
+      subjectName: 'edited-row.example'
+    })
+    sql(
+      `UPDATE captures SET inventory = ?, scroll_to_load = ?, bound_tls = ?,
+        bound_tls_absent = ?, user_agent = ? WHERE id = ?`,
+      JSON.stringify(inventory),
+      JSON.stringify(scrollToLoad),
+      JSON.stringify(boundTls),
+      'not-https',
+      'invented row user agent',
+      ENGINE_ID
+    )
+    expect(getCapture(ENGINE_ID)).toMatchObject({
+      inventory,
+      scrollToLoad,
+      boundTls,
+      boundTlsAbsent: 'not-https',
+      userAgent: 'invented row user agent'
+    })
+    expect(readCaptureMethodFacts(ENGINE_ID, store)).toEqual({
+      status: 'recorded',
+      facts: {
+        inventory: ENGINE_ENTRY_FIELDS.inventory,
+        scrollToLoad: ENGINE_ENTRY_FIELDS.scrollToLoad,
+        boundTls: ENGINE_ENTRY_FIELDS.boundTls
+      }
+    })
   })
 
   it('withholds every value when an entry line was edited after signing', async () => {

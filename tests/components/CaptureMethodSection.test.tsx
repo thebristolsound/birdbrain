@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import {
   BOUND_TLS_ABSENCES,
+  CREDENTIAL_HEADER_NAMES,
   PDF_ABSENCE_REASONS,
   SCROLL_TO_LOAD_OUTCOMES,
   SCREENSHOT_ABSENCE_REASONS,
@@ -66,6 +67,22 @@ const INVENTORY = CaptureInventorySchema.parse({
   },
   pdf: { present: true, afterCollection: true }
 })
+
+const DETAILED_COUNTS = {
+  failed: 2,
+  inFlight: 3,
+  bodiesOmitted: 5,
+  cached: 7,
+  cancelled: 11,
+  finishedWithoutResponse: 13,
+  incompleteRequestBodies: 17,
+  webSockets: 19,
+  recordedTargets: 23,
+  unrecordedTargets: 29,
+  servedByServiceWorker: 31,
+  requestBodiesWithheld: 37,
+  httpCacheDisabled: true
+} as const
 
 function withInventory(patch: (inventory: CaptureInventory) => void): CaptureInventory {
   const copy = structuredClone(INVENTORY)
@@ -291,23 +308,40 @@ describe('captureMethodView', () => {
     expect(inventoryGaps(inventory)).toEqual(['1 response not recorded in full'])
   })
 
-  it('states the screenshot size and each flag that is true', () => {
-    const inventory = withInventory((i) => {
-      if (!i.screenshot.present) throw new Error('Expected the fixture screenshot')
-      i.screenshot = {
-        ...i.screenshot,
-        scaled: true,
-        truncated: true,
-        trimmed: true,
-        height: 16000
-      }
-    })
-    expect(rowValue(captureMethodView(capture(), recorded({ inventory })), 'screenshot')).toEqual({
-      recorded: true,
-      text: 'Present, scaled down, cut short, trailing background trimmed',
-      detail: '1,440 × 16,000 px of a 1,440 × 9,000 page'
-    })
-  })
+  it.each([
+    [false, false, false, 'Present'],
+    [true, false, false, 'Present, scaled down'],
+    [false, true, false, 'Present, cut short'],
+    [false, false, true, 'Present, trailing background trimmed'],
+    [true, true, false, 'Present, scaled down, cut short'],
+    [true, false, true, 'Present, scaled down, trailing background trimmed'],
+    [false, true, true, 'Present, cut short, trailing background trimmed'],
+    [true, true, true, 'Present, scaled down, cut short, trailing background trimmed']
+  ] as const)(
+    'states screenshot dimensions and only recorded flags for scaled=%s, cut=%s, trimmed=%s',
+    (scaled, truncated, trimmed, text) => {
+      const inventory = withInventory((i) => {
+        if (!i.screenshot.present) throw new Error('Expected the fixture screenshot')
+        i.screenshot = {
+          ...i.screenshot,
+          scaled,
+          truncated,
+          trimmed,
+          width: 720,
+          height: 4000,
+          contentWidth: 1440,
+          contentHeight: 9000
+        }
+      })
+      expect(rowValue(captureMethodView(capture(), recorded({ inventory })), 'screenshot')).toEqual(
+        {
+          recorded: true,
+          text,
+          detail: '720 × 4,000 px of a 1,440 × 9,000 page'
+        }
+      )
+    }
+  )
 
   it.each(SCREENSHOT_ABSENCE_REASONS)(
     'states a screenshot absent because %s without dimensions',
@@ -329,9 +363,15 @@ describe('captureMethodView', () => {
   )
 
   it('lists the replaced credential headers by name, and a recorded None when there are none', () => {
-    expect(rowValue(captureMethodView(capture(), recorded(FACTS)), 'values-replaced')).toEqual({
+    const inventory = withInventory((i) => {
+      if (!i.transactionRecord.present) throw new Error('Expected the fixture Transaction Record')
+      i.transactionRecord.replacedHeaders = [...CREDENTIAL_HEADER_NAMES]
+    })
+    expect(
+      rowValue(captureMethodView(capture(), recorded({ inventory })), 'values-replaced')
+    ).toEqual({
       recorded: true,
-      text: 'Authorization, Cookie',
+      text: 'Authorization, Cookie, Proxy-Authorization, Set-Cookie',
       detail: undefined
     })
     const none = withInventory((i) => {
@@ -420,18 +460,27 @@ describe('captureMethodView', () => {
   })
 
   it('keeps failed, in flight and body left out in view, and the other counts behind a disclosure', () => {
-    const rows = factRows(FACTS, false)
+    const inventory = withInventory((i) => {
+      if (!i.transactionRecord.present) throw new Error('Expected the fixture Transaction Record')
+      Object.assign(i.transactionRecord, DETAILED_COUNTS)
+    })
+    const rows = factRows({ inventory }, false)
     const record = rows.find((row) => row.key === 'transaction-record')
-    expect(record?.counts?.inView).toBe('Failed 0 · still in flight 0 · body left out 0')
-    expect(record?.counts?.more.map(([label]) => label)).toEqual([
-      'Served from the cache',
-      'Cancelled',
-      'Finished with no response',
-      'Request body not handed over in full',
-      'WebSockets, messages not recorded',
-      'Targets recorded',
-      'Targets not recorded'
-    ])
+    expect(record?.counts).toEqual({
+      inView: 'Failed 2 · still in flight 3 · body left out 5',
+      more: [
+        ['Served from the cache', 7],
+        ['Served by a service worker', 31],
+        ['Cancelled', 11],
+        ['Finished with no response', 13],
+        ['Request body not handed over in full', 17],
+        ['Request body withheld', 37],
+        ['WebSockets, messages not recorded', 19],
+        ['Targets recorded', 23],
+        ['Targets not recorded', 29]
+      ],
+      notes: ['HTTP cache disabled on the recorded targets']
+    })
   })
 })
 
@@ -487,25 +536,35 @@ describe('CaptureMethodSection', () => {
         inventory: withInventory((i) => {
           if (!i.transactionRecord.present)
             throw new Error('Expected the fixture Transaction Record')
-          i.transactionRecord.httpCacheDisabled = true
+          Object.assign(i.transactionRecord, DETAILED_COUNTS)
         })
       })
     )
     renderSection(capture())
     fireEvent.click(await screen.findByTestId('capture-method-toggle'))
     expect(screen.getByTestId('capture-method-counts-in-view').textContent).toBe(
-      'Failed 0 · still in flight 0 · body left out 0'
+      'Failed 2 · still in flight 3 · body left out 5'
     )
     expect(screen.queryByTestId('capture-method-more-counts')).toBeNull()
     const more = screen.getByTestId('capture-method-more-toggle')
-    expect(more.textContent).toBe('7 more counts')
+    expect(more.textContent).toBe('9 more counts')
     fireEvent.click(more)
-    expect(screen.getByTestId('capture-method-more-counts').textContent).toContain(
-      'Served from the cache 14'
-    )
-    expect(screen.getByTestId('capture-method-more-counts').textContent).toContain(
+    expect(
+      within(screen.getByTestId('capture-method-more-counts'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual([
+      'Served from the cache 7',
+      'Served by a service worker 31',
+      'Cancelled 11',
+      'Finished with no response 13',
+      'Request body not handed over in full 17',
+      'Request body withheld 37',
+      'WebSockets, messages not recorded 19',
+      'Targets recorded 23',
+      'Targets not recorded 29',
       'HTTP cache disabled on the recorded targets'
-    )
+    ])
     expect(screen.getByTestId('capture-method-section').textContent).not.toMatch(/\bcomplete\b/i)
     expect(more.textContent).toBe('Fewer counts')
   })

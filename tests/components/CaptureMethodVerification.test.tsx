@@ -54,8 +54,17 @@ function VerificationScreen({ from }: { from: 'capture' | 'exhibit' }) {
         Re-verify
       </button>
       <ForensicsTab capture={capture} caseId={capture.caseId} />
-      <CaptureMethodSection capture={capture} caseId={capture.caseId} onShowCustody={vi.fn()} />
-      <HeadersTlsTab capture={capture} />
+      <div data-testid="selected-capture-facts">
+        <CaptureMethodSection capture={capture} caseId={capture.caseId} onShowCustody={vi.fn()} />
+        <HeadersTlsTab capture={capture} />
+      </div>
+      <div data-testid="other-capture-facts">
+        <CaptureMethodSection
+          capture={{ ...CAPTURE, id: 'cap-2' }}
+          caseId={capture.caseId}
+          onShowCustody={vi.fn()}
+        />
+      </div>
     </>
   )
 }
@@ -73,10 +82,7 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
         resolveRead = resolve
         rejectRead = reject
       })
-      const getMethodFacts = vi
-        .fn()
-        .mockResolvedValueOnce(RECORDED)
-        .mockImplementation(() => freshRead)
+      const getMethodFacts = vi.fn(async () => (status === 'verified' ? RECORDED : freshRead))
       const verify = vi.fn(async () => {
         status = 'chain-broken'
         return { status, computedHash: 'hash', verifiedAt: '2026-12-01T11:00:00.000Z' }
@@ -105,14 +111,20 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
           <VerificationScreen from={from} />
         </QueryClientProvider>
       )
-      const section = screen.getByTestId('capture-method-section')
-      const boundTls = screen.getByTestId('bound-tls')
+      const selected = screen.getByTestId('selected-capture-facts')
+      const section = within(selected).getByTestId('capture-method-section')
+      const boundTls = within(selected).getByTestId('bound-tls')
+      const other = screen.getByTestId('other-capture-facts')
       await within(boundTls).findByText('Signed Issuing CA')
-      fireEvent.click(screen.getByTestId('capture-method-toggle'))
+      fireEvent.click(within(section).getByTestId('capture-method-toggle'))
+      fireEvent.click(within(other).getByTestId('capture-method-toggle'))
       expect(within(section).getByTestId('capture-method-row-connection').textContent).toContain(
         'TLS 1.3'
       )
-      expect(getMethodFacts).toHaveBeenCalledTimes(1)
+      expect(within(other).getByTestId('capture-method-row-connection').textContent).toContain(
+        'TLS 1.3'
+      )
+      expect(getMethodFacts).toHaveBeenCalledTimes(2)
 
       fireEvent.click(screen.getByRole('button', { name: 'Re-verify' }))
       await waitFor(() =>
@@ -124,7 +136,8 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
       )
       expect(within(section).queryByTestId('capture-method-body')).toBeNull()
       expect(within(boundTls).queryByTestId('bound-tls-details')).toBeNull()
-      expect(getMethodFacts).toHaveBeenCalledTimes(2)
+      expect(within(other).queryByTestId('capture-method-body')).toBeNull()
+      expect(getMethodFacts).toHaveBeenCalledTimes(4)
 
       if (outcome === 'withheld') resolveRead({ status: 'withheld' })
       else rejectRead(new Error('signed record unavailable'))
@@ -132,6 +145,7 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
         outcome === 'withheld' ? WITHHELD_WORDING : 'The signed record could not be read.'
       await within(section).findByText(message)
       await within(boundTls).findByText(message)
+      await within(other).findByText(message)
       expect(within(section).queryByTestId('capture-method-body')).toBeNull()
       expect(within(boundTls).queryByTestId('bound-tls-details')).toBeNull()
       client.clear()

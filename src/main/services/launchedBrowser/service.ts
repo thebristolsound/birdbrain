@@ -149,6 +149,8 @@ export interface LaunchedBrowserService {
   cancelLaunch: () => void
   // The session service's onSessionEnded.
   sessionEnded: () => void
+  // Called on each change the session service notifies, after its own.
+  sessionChanged: () => void
   // SIGKILL with nothing to await, for quitting: Electron does not await before-quit.
   killForQuit: () => void
   // A clicked Capture of one tab (#1832). Resolves with the status that holds the progress the
@@ -260,8 +262,10 @@ export function createLaunchedBrowserService(
   // none.
   let sessionConnection: BrowserConnection | null = null
   let sessionPassive: PassiveCaptureRule | undefined
-  // The latest route change passive capture reported in the Capture Session; cleared when it ends.
+  // The latest route change passive capture reported in the Capture Session, and the Case it was
+  // reported in; cleared when the session ends or moves to another Case.
   let routeChange: LaunchedRouteChange | undefined
+  let routeChangeCaseId: string | null = null
   // The seeding run that holds the slot; an Egress change or a quit stops it.
   let seeding: { controller: AbortController; egressChanged: boolean } | null = null
   // Holds per Persona being deleted, or importing, counted because two deletions of one Persona
@@ -282,6 +286,7 @@ export function createLaunchedBrowserService(
     sessionConnection = null
     sessionPassive = undefined
     routeChange = undefined
+    routeChangeCaseId = null
   }
 
   function runningCaseId(): string | null {
@@ -452,8 +457,13 @@ export function createLaunchedBrowserService(
   }
 
   // The passive sink, also holding each route change the scheduler reports as not captured for
-  // the panel's status. The status reaches the pop-out, which gets no capture activity.
-  function notingRouteChanges(sink: PassiveCaptureSink, refresh: () => void): PassiveCaptureSink {
+  // the panel's status, with the Case the browser launched into. The status reaches the pop-out,
+  // which gets no capture activity.
+  function notingRouteChanges(
+    sink: PassiveCaptureSink,
+    launchedCaseId: string,
+    refresh: () => void
+  ): PassiveCaptureSink {
     return {
       screenPassive: (caseId, url, committedUrl) => sink.screenPassive(caseId, url, committedUrl),
       admit: (request) => sink.admit(request),
@@ -462,9 +472,23 @@ export function createLaunchedBrowserService(
         sink.skippedPassive(url, skipReason)
         if (skipReason !== PASSIVE_SKIP_REASONS.sameDocument) return
         routeChange = { url, earlier: routeChange ? routeChange.earlier + 1 : 0 }
+        routeChangeCaseId = launchedCaseId
         refresh()
       }
     }
+  }
+
+  // Once no browser pins the Active Case, opening another Case moves the running Capture Session
+  // there, so a route change from the earlier Case goes, from a closed browser's panel too.
+  function sessionChanged(): void {
+    const caseId = runningCaseId()
+    if (!routeChange || caseId === null || caseId === routeChangeCaseId) return
+    routeChange = undefined
+    routeChangeCaseId = null
+    if (current.state !== 'closed') return
+    const browser = { ...current.browser }
+    delete browser.routeChange
+    setStatus({ state: 'closed', browser })
   }
 
   async function startBrowser(
@@ -491,7 +515,7 @@ export function createLaunchedBrowserService(
           ? {
               passive: {
                 rule,
-                sink: notingRouteChanges(passiveSink, refresh),
+                sink: notingRouteChanges(passiveSink, caseId, refresh),
                 caseId: runningCaseId
               }
             }
@@ -894,6 +918,7 @@ export function createLaunchedBrowserService(
       if (attempt && !attempt.browser) abort(attempt, 'cancel')
     },
     sessionEnded,
+    sessionChanged,
     capture: captureTabOf,
     shortcutPressed,
     killForQuit: () => {

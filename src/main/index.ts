@@ -877,6 +877,7 @@ if (!gotSingleInstanceLock) {
       const sessionService = createSessionService({
         emitSessionChange: (payload) => {
           sendToAppWindows(IPC_CHANNELS.SESSION_STATE_CHANGED, payload)
+          launchedBrowserService?.sessionChanged()
         },
         emitExtensionConnection: (connected, version) => {
           sendToAppWindows(IPC_CHANNELS.EXTENSION_CONNECTION, {

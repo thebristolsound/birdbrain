@@ -141,8 +141,12 @@ function harness(options: Options = {}) {
     options.capture ?? (async (input) => artifacts(`https://a.test/${input.tabId}`))
   )
   const fakes: ReturnType<typeof fakeBrowser>[] = []
-  const ref: { stop?: () => void } = {}
-  const session = createSessionService({ onSessionEnded: () => ref.stop?.() })
+  const ref: { stop?: () => void; changed?: () => void } = {}
+  // Wired as main wires them.
+  const session = createSessionService({
+    emitSessionChange: () => ref.changed?.(),
+    onSessionEnded: () => ref.stop?.()
+  })
   const service = createLaunchedBrowserService({
     session,
     sessionDataPath: sessionData,
@@ -198,6 +202,7 @@ function harness(options: Options = {}) {
     }
   })
   ref.stop = () => service.sessionEnded()
+  ref.changed = () => service.sessionChanged()
   const browser = () => {
     const fake = fakes.at(-1)
     if (!fake) throw new Error('no browser was spawned')
@@ -1196,6 +1201,40 @@ describe('passive capture', () => {
     })
     h.session.stop()
     expect(h.statuses.at(-1)).toEqual({ state: 'none' })
+  })
+
+  // Closing the browser lifts the pin, so opening another Case moves the running Capture Session
+  // there; no surface then shows an address from the earlier Case.
+  it('drops the route change once the Capture Session moves to another Case', async () => {
+    const h = harness({
+      passive: 'every-page',
+      passiveSink: passiveSink(),
+      browser: { respond: loaded }
+    })
+    await h.open()
+    await h.loadFirstTab()
+    h.browser().event(
+      'Page.navigatedWithinDocument',
+      { frameId: 'first-tab', url: 'https://a.test/#one' },
+      'session-1'
+    )
+    await settle()
+    h.browser().exit(0)
+    await settle()
+    h.session.activateCase('case-1')
+    expect(h.statuses.at(-1)).toMatchObject({
+      state: 'closed',
+      browser: { routeChange: { url: 'https://a.test/#one', earlier: 0 } }
+    })
+
+    h.session.activateCase('case-2')
+    expect(h.session.snapshot()).toMatchObject({ sessionActive: true, activeCaseId: 'case-2' })
+    expect(h.statuses.at(-1)).toMatchObject({ state: 'closed' })
+    expect(h.statuses.at(-1)).not.toHaveProperty('browser.routeChange')
+    const joined = await h.service.launch(CHROME, { connection: 'pipe', passive: 'every-page' })
+    expect(joined).toMatchObject({ state: 'open', browser: { caseId: 'case-2' } })
+    expect(joined).not.toHaveProperty('browser.routeChange')
+    await h.service.endCaptureSession()
   })
 
   it('takes a loaded page by the rule, and a session stopped after its cut closes the browser once it is admitted', async () => {

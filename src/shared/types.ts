@@ -172,7 +172,8 @@ export interface LaunchedBrowserSummary {
   // The passive rule the launch named (#600); absent when it named none. Passive capture stops
   // when the browser closes, so a closed browser's rule is only the one a joining launch names.
   passive?: PassiveCaptureRule
-  // The latest route change passive capture reported as not captured in this Capture Session.
+  // The latest route change passive capture reported as not captured in this Capture Session, in
+  // its current Case.
   routeChange?: LaunchedRouteChange
   // The version `Browser.getVersion` reported; null until the browser is open.
   version: string | null
@@ -191,7 +192,7 @@ export interface LaunchedBrowserSummary {
 }
 
 // A same-document navigation passive capture took no Capture of (#600): the address the latest
-// one moved its tab to, and how many the Capture Session saw before it.
+// one moved its tab to, and how many came before it in the Capture Session's current Case.
 export interface LaunchedRouteChange {
   url: string
   earlier: number

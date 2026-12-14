@@ -48,6 +48,7 @@ function fakeService(overrides: Partial<LaunchedBrowserService> = {}): LaunchedB
     endCaptureSession: vi.fn(async () => {}),
     cancelLaunch: vi.fn(),
     sessionEnded: vi.fn(),
+    sessionChanged: vi.fn(),
     killForQuit: vi.fn(),
     capture: vi.fn(async () => OPEN),
     shortcutPressed: vi.fn(async () => {}),

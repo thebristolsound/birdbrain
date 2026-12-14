@@ -3,10 +3,9 @@
 Date: 2026-12-13
 Audience: the designer working in the "Birdbrain UI" design project. Engineering contact: the
 maintainer.
-Status: not approved. The maintainer asked in chat on 2026-12-13 for a design request covering a
-full overhaul of the annotation feature and its tools. No scope has been set beyond that ask. The
-questions under "For the maintainer" come first, and frames drawn before they are answered can
-change.
+Status: scope approved. The maintainer asked in chat on 2026-12-13 for a design request covering
+a full overhaul of the annotation feature and its tools, and confirmed the five scope decisions
+below in chat on 2026-12-14. The frames themselves are not yet approved.
 Source: the [capture annotation design][annotation], the [zoom and pan design][zoom], and the code
 read at `38bebed6c`.
 
@@ -69,30 +68,33 @@ assessment.
 7. Every editor and export file the design touches is on the evidence path, so the build will
    ship with known-answer tests for anything that changes burned pixels.
 
-## For the maintainer
+## Decided by the maintainer
 
-Answer these before frames are final. Each changes what the designer draws.
+Confirmed in chat on 2026-12-14.
 
-1. **Which new tools are in scope?** The original design deferred free-draw, text labels, crop,
-   blur redaction and pin search. Blur was cut because a weak blur can leak what it claims to
-   hide. Name the tools the overhaul adds, and whether blur stays out.
-2. **Should a Pin's note become a Note?** Today it lives only in the pin popover and the legend.
-   Making it a Note with a region anchor would put it in the Notes list and in Mentions.
-3. **How do members' drawings show in a Shared Case?** Options include one drawing at a time with
-   a picker, all drawings with author colors, or this installation's drawing with the others
-   dimmed.
-4. **Do marks extend past the screenshot?** Candidates are image Exhibits and the HTML view. The
-   HTML view is a sandboxed page and costs far more to build.
-5. **Should export choose per Capture or per kind?** Today one checkbox burns every mark into
-   every image, Redactions included.
+1. **New tools.** The overhaul adds text labels, free-draw and pin search. Crop stays out, because
+   it changes how pin positions and burned images line up. Blur redaction stays out, because a
+   weak blur can leak what it claims to hide.
+2. **Pin notes.** A Pin's note becomes a Note, anchored to the pin's region on the screenshot. It
+   shows in the Notes list and in Mentions. The Note schema's region anchor already uses the same
+   pixel space as annotations.
+3. **Shared Cases.** This installation's marks show at full strength. Other members' marks show
+   dimmed, with the author's name, and the Operator can turn each member's marks on or off.
+4. **Beyond screenshots.** Image Exhibits take marks with the same editor. The HTML view does not.
+5. **Export.** The export dialog chooses per kind of mark, with Redactions on a switch of their
+   own. It does not choose per Capture.
 
 ## Surfaces and states
 
 **Entering and leaving.** Viewing a Capture with no marks, with this installation's marks, with
-only another member's marks, and with several members' marks. Starting to draw and stopping.
+only another member's marks, and with several members' marks. Starting to draw and stopping. The
+same editor on an image Exhibit, and the HTML view with no editor.
 
 **The tools.** Each tool's idle, hover, active and disabled states. The style controls for each
 tool, including which tools take color and stroke and which do not. Keyboard hints.
+
+**New tools.** A text label being typed, edited, resized and wrapped; a long label; a label
+over a dark and a light background. A free-draw stroke being drawn, selected and moved.
 
 **Drawing and editing.** A shape being drawn, selected, moved, resized and deleted. Several shapes
 selected. A shape partly off screen at high zoom. A very tall full-page screenshot at fit width.
@@ -100,15 +102,23 @@ selected. A shape partly off screen at high zoom. A very tall full-page screensh
 **Pins.** Dropping a pin; writing its note; a pin with no note; a long note; a pin from another
 member; the legend with 1, 12 and 40 pins; a pin whose number has gaps before it.
 
+**Pin notes as Notes.** A pin's note in the Notes list, and the way back from it to the pin on the
+screenshot; a Mention of a pin's note; a pin whose Capture was deleted in a Shared Case.
+
+**Pin search.** Searching pin notes across a Case; results grouped by Capture; no results; opening
+a result at its pin.
+
 **Redaction.** Drawing one; how the editor shows that it hides the region only in the report;
 a Redaction over a pin; a Redaction on another member's drawing that this Operator cannot remove.
 
 **Saving.** Saving, saved, and a save that failed with the reason.
 
-**Shared Cases.** Whose drawing is shown, switching between drawings, and a drawing whose author
-left the Case.
+**Shared Cases.** This installation's marks at full strength beside other members' dimmed marks,
+each with its author's name; turning one member's marks off and on; a member with no marks; a
+member who left the Case.
 
-**Export.** The annotation choices in the export dialog, and the report page for a Capture with
+**Export.** The per-kind annotation choices in the export dialog, with Redactions on their own
+switch, and the report page for a Capture with
 burned marks, its legend, and the note that the image differs from the original.
 
 ## Questions for the designer
@@ -116,15 +126,17 @@ burned marks, its legend, and the note that the image differs from the original.
 1. How does a Redaction read as "hidden in the report" and not "deleted from the evidence"?
 2. How does the toolbar stay out of the way on a tall screenshot without hiding the bottom of the
    page?
-3. How does the Operator tell their own marks from another member's at a glance?
-4. Where do pin notes live so that reading 30 of them is practical: a side panel, the legend, or
-   the Notes list?
+3. How do dimmed marks from other members stay readable without competing with the Operator's
+   own?
+4. Now that a pin's note is a Note, what does the pin legend show, and does it still need to
+   exist beside the Notes list?
 5. How does the editor show that it saves on its own, and what does a failed save look like?
 
 ## Out of scope
 
-Real-time presence in a Shared Case, revision history for a drawing, changing what the Evidence
-Package stores, and any change to the stored screenshot.
+Crop, blur redaction, annotating the HTML view, a per-Capture export choice, real-time presence in
+a Shared Case, revision history for a drawing, changing what the Evidence Package stores, and any
+change to the stored screenshot.
 
 ## Deliverable
 

@@ -100,6 +100,49 @@ describe('the Capture Session pop-out window', () => {
     expect(await screen.findByText('1 tab')).toBeTruthy()
   })
 
+  // The pop-out gets no capture activity, so a route change reaches it in the status (#600).
+  it('follows the route changes main pushes in the status, on one line', async () => {
+    const { push } = mount({ ...OPEN, browser: { ...SUMMARY, passive: 'every-page' } })
+    expect((await screen.findByTestId('capture-session-passive')).textContent).toBe(
+      'Capturing every page that loads'
+    )
+    expect(screen.queryByTestId('capture-session-route-change')).toBeNull()
+    const routed = (url: string, earlier: number): LaunchedBrowserStatus => ({
+      ...OPEN,
+      browser: { ...SUMMARY, passive: 'every-page', routeChange: { url, earlier } }
+    })
+    push(routed('https://ferry.test/#a', 0))
+    expect((await screen.findByTestId('capture-session-route-change')).textContent).toBe(
+      'Route changed, not captured:https://ferry.test/#a'
+    )
+    push(routed('https://ferry.test/#c', 2))
+    await waitFor(() =>
+      expect(screen.getByTestId('capture-session-route-change').textContent).toBe(
+        'Route changed, not captured:https://ferry.test/#c· 2 earlier'
+      )
+    )
+    expect(screen.getAllByTestId('capture-session-route-change')).toHaveLength(1)
+
+    // The browser closes and the Capture Session runs on: the rule goes, the line stays until the
+    // session stops (ruling 2 of 2026-12-13).
+    push({
+      state: 'closed',
+      browser: {
+        ...SUMMARY,
+        passive: 'every-page',
+        routeChange: { url: 'https://ferry.test/#c', earlier: 2 },
+        tabs: []
+      }
+    })
+    await screen.findByRole('button', { name: 'Stop Capture Session' })
+    expect(screen.queryByTestId('capture-session-passive')).toBeNull()
+    expect(screen.getByTestId('capture-session-route-change').textContent).toBe(
+      'Route changed, not captured:https://ferry.test/#c· 2 earlier'
+    )
+    push({ state: 'none' })
+    await waitFor(() => expect(screen.queryByTestId('capture-session-route-change')).toBeNull())
+  })
+
   it('asks before stopping, in its own window', async () => {
     const { endSession } = mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Stop…' }))

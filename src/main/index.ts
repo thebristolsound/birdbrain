@@ -877,6 +877,7 @@ if (!gotSingleInstanceLock) {
       const sessionService = createSessionService({
         emitSessionChange: (payload) => {
           sendToAppWindows(IPC_CHANNELS.SESSION_STATE_CHANGED, payload)
+          launchedBrowserService?.sessionChanged()
         },
         emitExtensionConnection: (connected, version) => {
           sendToAppWindows(IPC_CHANNELS.EXTENSION_CONNECTION, {
@@ -935,8 +936,8 @@ if (!gotSingleInstanceLock) {
             (exhibitNumber !== undefined ? String(exhibitNumber) : ''),
           // The live Selector check (#2423) evaluates its patterns in the extraction process.
           selectorCheck: { client: extractionProcess },
-          // Passive Captures (#600) go through the lifecycle's passive route. No launch names a
-          // passive rule yet, so none is taken.
+          // Passive Captures (#600) go through the lifecycle's passive route, for a launch whose
+          // start dialog chose a passive rule.
           passiveSink: captureLifecycle
         },
         shortcut: {

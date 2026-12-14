@@ -13,8 +13,10 @@ import {
   matchesNow,
   noticeCard,
   panelView,
+  passiveBadge,
   popOutTitle,
   railFits,
+  routeChangeLine,
   tabCount,
   tabTitle
 } from '@renderer/components/launchedBrowser/captureSessionPanelModel'
@@ -237,5 +239,65 @@ describe('acceleratorLabel', () => {
   it('writes the primary modifier the platform names', () => {
     expect(acceleratorLabel('CommandOrControl+Shift+F9', 'Ctrl')).toBe('Ctrl+Shift+F9')
     expect(acceleratorLabel('CommandOrControl+Shift+F9', '⌘')).toBe('⌘+Shift+F9')
+  })
+})
+
+// Passive capture (#600, ruling 2 of 2026-12-13).
+describe('passiveBadge', () => {
+  it('names the rule the open browser takes passive Captures by', () => {
+    expect(passiveBadge({ kind: 'open', browser: { ...SUMMARY, passive: 'every-page' } })).toBe(
+      'Capturing every page that loads'
+    )
+    expect(passiveBadge({ kind: 'open', browser: { ...SUMMARY, passive: 'selector-match' } })).toBe(
+      'Capturing pages a Selector matches'
+    )
+  })
+
+  it('names none for a launch that named none, or once passive capture has stopped', () => {
+    expect(passiveBadge({ kind: 'open', browser: SUMMARY })).toBeNull()
+    for (const kind of ['closing', 'closed'] as const) {
+      expect(passiveBadge({ kind, browser: { ...SUMMARY, passive: 'every-page' } })).toBeNull()
+    }
+    expect(passiveBadge({ kind: 'none' })).toBeNull()
+  })
+})
+
+describe('routeChangeLine', () => {
+  const routed = (earlier: number) => ({
+    ...SUMMARY,
+    passive: 'every-page' as const,
+    routeChange: { url: 'https://ferry.test/#b', earlier }
+  })
+
+  it('names the latest route change, and counts the earlier ones', () => {
+    expect(routeChangeLine({ kind: 'open', browser: routed(0) })).toEqual({
+      label: 'Route changed, not captured:',
+      url: 'https://ferry.test/#b',
+      earlier: null
+    })
+    expect(routeChangeLine({ kind: 'open', browser: routed(3) })).toEqual({
+      label: 'Route changed, not captured:',
+      url: 'https://ferry.test/#b',
+      earlier: '3 earlier'
+    })
+  })
+
+  it('keeps the line once the browser has closed, with its count', () => {
+    expect(routeChangeLine({ kind: 'closed', browser: routed(2) })).toEqual({
+      label: 'Route changed, not captured:',
+      url: 'https://ferry.test/#b',
+      earlier: '2 earlier'
+    })
+  })
+
+  // Closing is the Capture Session stopping, which clears the line.
+  it('shows none before a route change, none while the browser closes, and none with no browser', () => {
+    expect(routeChangeLine({ kind: 'open', browser: SUMMARY })).toBeNull()
+    expect(routeChangeLine({ kind: 'closed', browser: SUMMARY })).toBeNull()
+    expect(routeChangeLine({ kind: 'closing', browser: routed(1) })).toBeNull()
+    expect(routeChangeLine({ kind: 'none' })).toBeNull()
+    expect(
+      routeChangeLine({ kind: 'notice', notice: { code: 'EGRESS_CHANGED', message: 'Changed.' } })
+    ).toBeNull()
   })
 })

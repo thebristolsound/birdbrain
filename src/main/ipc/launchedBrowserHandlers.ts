@@ -1,8 +1,10 @@
 import {
   BROWSER_CONNECTIONS,
+  PASSIVE_CAPTURE_RULES,
   type BrowserConnection,
   type LaunchedBrowserLeftover,
-  type LaunchedBrowserOption
+  type LaunchedBrowserOption,
+  type PassiveCaptureRule
 } from '@shared/types'
 import { EgressUnavailableError } from '@main/services/egress'
 import * as settings from '@main/services/settings'
@@ -120,7 +122,11 @@ export function launchedBrowserHandlers({
       if (!BROWSER_CONNECTIONS.some((known) => known === connection)) {
         throw new IpcFailure('The launch named no known browser connection.', 'BAD_REQUEST')
       }
-      const { personaId } = options
+      // An unknown rule is refused, never run as off.
+      const { personaId, passive } = options as { personaId?: string; passive?: unknown }
+      if (passive !== undefined && !PASSIVE_CAPTURE_RULES.some((known) => known === passive)) {
+        throw new IpcFailure('The launch named no known passive capture rule.', 'BAD_REQUEST')
+      }
       const browser = launchableBrowsers().find((found) => found.executablePath === executablePath)
       if (!browser) {
         throw new IpcFailure(
@@ -131,7 +137,8 @@ export function launchedBrowserHandlers({
       try {
         return await launchedBrowser.launch(browser, {
           connection: connection as BrowserConnection,
-          ...(personaId === undefined ? {} : { personaId })
+          ...(personaId === undefined ? {} : { personaId }),
+          ...(passive === undefined ? {} : { passive: passive as PassiveCaptureRule })
         })
       } catch (err) {
         throw launchRefusal(err)

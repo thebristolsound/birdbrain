@@ -169,6 +169,12 @@ export interface LaunchedBrowserSummary {
   connection: BrowserConnection
   // The Persona the launch took (#1833), read once at launch; absent on a throwaway profile.
   persona?: Pick<Persona, 'id' | 'label'>
+  // The passive rule the launch named (#600); absent when it named none. Passive capture stops
+  // when the browser closes, so a closed browser's rule is only the one a joining launch names.
+  passive?: PassiveCaptureRule
+  // The latest route change passive capture reported as not captured in this Capture Session, in
+  // its current Case.
+  routeChange?: LaunchedRouteChange
   // The version `Browser.getVersion` reported; null until the browser is open.
   version: string | null
   // Extensions that appeared while the Egress is not Direct (D14), by ID: the engine has no name.
@@ -183,6 +189,13 @@ export interface LaunchedBrowserSummary {
   capture?: LaunchedCaptureProgress
   captureUnavailable?: string
   shortcut?: LaunchedCaptureShortcut
+}
+
+// A same-document navigation passive capture took no Capture of (#600): the address the latest
+// one moved its tab to, and how many came before it in the Capture Session's current Case.
+export interface LaunchedRouteChange {
+  url: string
+  earlier: number
 }
 
 // What the start dialog asks of a launch: the connection, chosen at the Capture Session's first
@@ -209,13 +222,15 @@ export type LaunchedBrowserStep = 'proxy' | 'browser' | 'first-tab'
 // `launchUnavailable` says why this platform offers no launch: macOS waits for a run there and
 // the known-answer validation (maintainer ruling, 2026-11-05). `sessionConnection` is the running
 // Capture Session's connection once a launch in it has opened a browser, which a later launch
-// in that session must use.
+// in that session must use. `sessionPassive` is that launch's passive rule, which a later launch
+// must name too; absent with a connection, it named none.
 export type LaunchedBrowserStatus =
   | {
       state: 'none'
       notice?: LaunchedBrowserNotice
       launchUnavailable?: string
       sessionConnection?: BrowserConnection
+      sessionPassive?: PassiveCaptureRule
     }
   | { state: 'starting'; browser: LaunchedBrowserSummary; step: LaunchedBrowserStep }
   | { state: 'open' | 'closing' | 'closed'; browser: LaunchedBrowserSummary }

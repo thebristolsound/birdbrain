@@ -141,8 +141,12 @@ function harness(options: Options = {}) {
     options.capture ?? (async (input) => artifacts(`https://a.test/${input.tabId}`))
   )
   const fakes: ReturnType<typeof fakeBrowser>[] = []
-  const ref: { stop?: () => void } = {}
-  const session = createSessionService({ onSessionEnded: () => ref.stop?.() })
+  const ref: { stop?: () => void; changed?: () => void } = {}
+  // Wired as main wires them.
+  const session = createSessionService({
+    emitSessionChange: () => ref.changed?.(),
+    onSessionEnded: () => ref.stop?.()
+  })
   const service = createLaunchedBrowserService({
     session,
     sessionDataPath: sessionData,
@@ -198,6 +202,7 @@ function harness(options: Options = {}) {
     }
   })
   ref.stop = () => service.sessionEnded()
+  ref.changed = () => service.sessionChanged()
   const browser = () => {
     const fake = fakes.at(-1)
     if (!fake) throw new Error('no browser was spawned')
@@ -1016,13 +1021,220 @@ describe('passive capture', () => {
     await on.open()
     const passive = released.passive.at(-1) as {
       rule: string
-      sink: unknown
+      sink: PassiveCaptureSink
       caseId: () => unknown
     }
-    expect(passive).toMatchObject({ rule: 'selector-match', sink })
+    expect(passive.rule).toBe('selector-match')
+    // The scheduler's sink hands every report on to the lifecycle's (#2497 holds route changes
+    // for the panel on the way, so it is not the lifecycle's own object).
+    expect(passive.sink.screenPassive('case-1', 'https://a.test/x', 'https://a.test/')).toBeNull()
+    expect(sink.screenPassive).toHaveBeenCalledWith('case-1', 'https://a.test/x', 'https://a.test/')
+    const request = { route: 'launched-passive' } as Parameters<PassiveCaptureSink['admit']>[0]
+    await expect(passive.sink.admit(request)).resolves.toBe(STORED)
+    expect(sink.admit).toHaveBeenCalledWith(request)
+    passive.sink.failedPassive('https://a.test/', 'gone')
+    expect(sink.failedPassive).toHaveBeenCalledWith('https://a.test/', 'gone')
+    passive.sink.skippedPassive('https://a.test/', PASSIVE_SKIP_REASONS.noMatch)
+    expect(sink.skippedPassive).toHaveBeenCalledWith(
+      'https://a.test/',
+      PASSIVE_SKIP_REASONS.noMatch
+    )
+    // A skip that is not a route change is no route change.
+    expect(on.service.status()).not.toHaveProperty('browser.routeChange')
     expect(passive.caseId()).toBe('case-1')
     on.session.stop()
     expect(passive.caseId()).toBeNull()
+  })
+
+  it('names the rule the launch named in the status, and none for a launch that named none', async () => {
+    const off = harness({ passiveSink: passiveSink() })
+    await off.open()
+    expect(off.service.status()).not.toHaveProperty('browser.passive')
+    await off.service.endCaptureSession()
+
+    const on = harness({ passive: 'every-page', passiveSink: passiveSink() })
+    await on.open()
+    expect(on.service.status()).toMatchObject({ state: 'open', browser: { passive: 'every-page' } })
+    // The Capture Session runs on once the browser closes, and a launch that joins it reads the
+    // rule here.
+    on.browser().exit(0)
+    await settle()
+    expect(on.service.status()).toMatchObject({
+      state: 'closed',
+      browser: { passive: 'every-page' }
+    })
+    await on.service.endCaptureSession()
+  })
+
+  // Ruling 4 of 2026-12-13: a launch that joins takes the rule the session's earlier launch named,
+  // as it takes the connection.
+  it('refuses a launch that joins with another rule, either way, and starts nothing', async () => {
+    const selectorCheck = { client: { matchSelectors: vi.fn() } }
+    const ruled = harness({ passive: 'every-page', passiveSink: passiveSink(), selectorCheck })
+    await ruled.open()
+    ruled.browser().exit(0)
+    await settle()
+    const emitted = ruled.statuses.length
+    await expect(ruled.service.launch(CHROME, { connection: 'pipe' })).rejects.toMatchObject({
+      code: 'PASSIVE_RULE_MISMATCH',
+      message:
+        'This Capture Session captures every page that loads without a click, so a browser ' +
+        'that joins it must do the same. Stop the Capture Session to change what it captures ' +
+        'without a click.'
+    })
+    await expect(
+      ruled.service.launch(CHROME, { connection: 'pipe', passive: 'selector-match' })
+    ).rejects.toMatchObject({ code: 'PASSIVE_RULE_MISMATCH' })
+    expect(ruled.statuses).toHaveLength(emitted)
+    expect(ruled.service.status().state).toBe('closed')
+    const joined = await ruled.service.launch(CHROME, { connection: 'pipe', passive: 'every-page' })
+    expect(joined).toMatchObject({ state: 'open', browser: { passive: 'every-page' } })
+    await ruled.service.endCaptureSession()
+
+    const none = harness({ passiveSink: passiveSink(), selectorCheck })
+    await none.open()
+    none.browser().exit(0)
+    await settle()
+    await expect(
+      none.service.launch(CHROME, { connection: 'pipe', passive: 'selector-match' })
+    ).rejects.toMatchObject({
+      code: 'PASSIVE_RULE_MISMATCH',
+      message:
+        'This Capture Session captures nothing without a click, so a browser that joins it ' +
+        'must do the same. Stop the Capture Session to change what it captures without a click.'
+    })
+    expect(none.service.status().state).toBe('closed')
+    await none.service.endCaptureSession()
+  })
+
+  it('keeps the rule in the status after a failed launch, and clears it when the session ends', async () => {
+    const options: Options = { passive: 'every-page', passiveSink: passiveSink() }
+    const h = harness(options)
+    await h.open()
+    h.browser().exit(0)
+    await settle()
+    options.browser = { spawnError: Object.assign(new Error('gone'), { code: 'ENOENT' }) }
+    await expect(
+      h.service.launch(CHROME, { connection: 'pipe', passive: 'every-page' })
+    ).rejects.toMatchObject({ code: 'BROWSER_SPAWN_FAILED' })
+    expect(h.service.status()).toEqual({
+      state: 'none',
+      sessionConnection: 'pipe',
+      sessionPassive: 'every-page'
+    })
+
+    h.session.stop()
+    expect(h.service.status()).toEqual({ state: 'none' })
+
+    // A new Capture Session takes whichever rule its first launch names, none included.
+    options.browser = undefined
+    h.session.activateCase('case-1')
+    const off = await h.service.launch(CHROME, { connection: 'pipe' })
+    expect(off).toMatchObject({ state: 'open' })
+    expect(off).not.toHaveProperty('browser.passive')
+    await h.service.endCaptureSession()
+  })
+
+  // Ruling 2 of 2026-12-13: one line for the Capture Session, which a burst updates and the
+  // session's end clears. The pop-out reads it from the status, as it gets no capture activity.
+  it('holds the route changes it reports for the panel until the Capture Session stops', async () => {
+    const sink = passiveSink()
+    const h = harness({ passive: 'every-page', passiveSink: sink, browser: { respond: loaded } })
+    await h.open()
+    await h.loadFirstTab()
+    const routeChange = (url: string): void =>
+      h.browser().event('Page.navigatedWithinDocument', { frameId: 'first-tab', url }, 'session-1')
+    routeChange('https://a.test/#one')
+    await settle()
+    expect(h.service.status()).toMatchObject({
+      state: 'open',
+      browser: { routeChange: { url: 'https://a.test/#one', earlier: 0 } }
+    })
+    routeChange('https://a.test/#two')
+    routeChange('https://a.test/#three')
+    await settle()
+    expect(h.statuses.at(-1)).toMatchObject({
+      state: 'open',
+      browser: { routeChange: { url: 'https://a.test/#three', earlier: 2 } }
+    })
+    // The capture activity feed still gets each one.
+    for (const url of ['https://a.test/#one', 'https://a.test/#two', 'https://a.test/#three']) {
+      expect(sink.skippedPassive).toHaveBeenCalledWith(url, PASSIVE_SKIP_REASONS.sameDocument)
+    }
+
+    // A browser that joins the same Capture Session shows the same line.
+    h.browser().exit(0)
+    await settle()
+    const joined = await h.service.launch(CHROME, { connection: 'pipe', passive: 'every-page' })
+    expect(joined).toMatchObject({
+      browser: { routeChange: { url: 'https://a.test/#three', earlier: 2 } }
+    })
+
+    await h.service.endCaptureSession()
+    expect(h.service.status()).toEqual({ state: 'none' })
+    h.session.activateCase('case-1')
+    const fresh = await h.service.launch(CHROME, { connection: 'pipe', passive: 'every-page' })
+    expect(fresh).toMatchObject({ state: 'open' })
+    expect(fresh).not.toHaveProperty('browser.routeChange')
+    await h.service.endCaptureSession()
+  })
+
+  // Ruling 2 of 2026-12-13 clears the line when the Capture Session stops, not when the browser
+  // closes.
+  it("keeps the route change in a closed browser's status until the Capture Session stops", async () => {
+    const h = harness({
+      passive: 'every-page',
+      passiveSink: passiveSink(),
+      browser: { respond: loaded }
+    })
+    await h.open()
+    await h.loadFirstTab()
+    for (const url of ['https://a.test/#one', 'https://a.test/#two']) {
+      h.browser().event('Page.navigatedWithinDocument', { frameId: 'first-tab', url }, 'session-1')
+    }
+    await settle()
+    h.browser().exit(0)
+    await settle()
+    expect(h.statuses.at(-1)).toMatchObject({
+      state: 'closed',
+      browser: { routeChange: { url: 'https://a.test/#two', earlier: 1 } }
+    })
+    h.session.stop()
+    expect(h.statuses.at(-1)).toEqual({ state: 'none' })
+  })
+
+  // Closing the browser lifts the pin, so opening another Case moves the running Capture Session
+  // there; no surface then shows an address from the earlier Case.
+  it('drops the route change once the Capture Session moves to another Case', async () => {
+    const h = harness({
+      passive: 'every-page',
+      passiveSink: passiveSink(),
+      browser: { respond: loaded }
+    })
+    await h.open()
+    await h.loadFirstTab()
+    h.browser().event(
+      'Page.navigatedWithinDocument',
+      { frameId: 'first-tab', url: 'https://a.test/#one' },
+      'session-1'
+    )
+    await settle()
+    h.browser().exit(0)
+    await settle()
+    h.session.activateCase('case-1')
+    expect(h.statuses.at(-1)).toMatchObject({
+      state: 'closed',
+      browser: { routeChange: { url: 'https://a.test/#one', earlier: 0 } }
+    })
+
+    h.session.activateCase('case-2')
+    expect(h.session.snapshot()).toMatchObject({ sessionActive: true, activeCaseId: 'case-2' })
+    expect(h.statuses.at(-1)).toMatchObject({ state: 'closed' })
+    expect(h.statuses.at(-1)).not.toHaveProperty('browser.routeChange')
+    const joined = await h.service.launch(CHROME, { connection: 'pipe', passive: 'every-page' })
+    expect(joined).toMatchObject({ state: 'open', browser: { caseId: 'case-2' } })
+    expect(joined).not.toHaveProperty('browser.routeChange')
+    await h.service.endCaptureSession()
   })
 
   it('takes a loaded page by the rule, and a session stopped after its cut closes the browser once it is admitted', async () => {

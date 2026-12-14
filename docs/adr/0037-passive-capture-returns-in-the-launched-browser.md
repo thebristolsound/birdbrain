@@ -13,10 +13,22 @@ pattern counts as no match and the Capture is admitted
 (`src/main/services/exclusionPolicy.ts:37-38`).
 [#600](https://github.com/thebristolsound/birdbrain/issues/600) carries the same change.
 
+**Amended 2026-12-13:** open question 22 of the wave plan on
+[#2357](https://github.com/thebristolsound/birdbrain/issues/2357) keeps the wording of the
+Capture Scope entry in [`CONTEXT.md`](../../CONTEXT.md), so the Decision below now says the
+engine owns every tab and window in the launched browser's default browser context, the
+boundary the engine enforces, in place of every window and tab of that browser. This record is
+now implemented: the reporting surfaces name a `launched-passive` Capture
+([#2490](https://github.com/thebristolsound/birdbrain/issues/2490)), the engine takes passive
+Captures under the rule a launch names
+([#2491](https://github.com/thebristolsound/birdbrain/issues/2491)), and the Operator chooses
+that rule when launching the browser
+([#2497](https://github.com/thebristolsound/birdbrain/issues/2497)).
+
 Amends [ADR-0013](0013-passive-capture-scoped-to-a-declared-window.md) (the Capture Scope and the
 Capture Method split) and adds `launched-passive` to the Capture Methods of
 [ADR-0034](0034-the-app-acquires-and-the-extension-is-a-companion.md). Confirmed by the
-maintainer on 2026-10-02. Nothing in this record is implemented.
+maintainer on 2026-10-02.
 
 ## Context
 
@@ -35,9 +47,9 @@ Persona. The engine drives that whole browser and records every Capture taken th
 ## Decision
 
 **The Capture Scope is the launched browser.** Passive capture runs only during a Capture Session
-in a browser Birdbrain launched. The engine owns every window and tab of that browser, so the
-boundary is one the engine enforces and can state as fact, not an Operator declaration. The
-Operator's everyday browser never captures without a click.
+in a browser Birdbrain launched. The engine owns every tab and window in its default browser
+context, so the boundary is one the engine enforces and can state as fact, not an Operator
+declaration. The Operator's everyday browser never captures without a click.
 
 **Both passive paths return there.** A running session can capture every page that loads, or only
 the pages an Active Case Selector matches. Each passive Capture carries a Transaction Record,

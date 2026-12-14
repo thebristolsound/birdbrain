@@ -159,6 +159,15 @@ form. No Case holds those stored bytes yet. The second pull request of the
 `derivation` entry, and that design and ADR-0061 put the package on the list in the change that
 adds it. The folder's five fixture files had matched no entry until this row.
 
+On 2026-12-13 the start dialog's two files,
+`src/renderer/components/launchedBrowser/StartDialog.tsx` and `startDialogModel.ts`, were added
+to Acquisition at blocking tier with #2497, the slice of #600 that makes passive capture
+reachable, by the precedent of the three renderer files the clicked-Capture step added on
+2026-11-05. The dialog chooses the passive rule a launch names, and
+the launched browser signs that rule onto each `launched-passive` Capture's entry as
+`passiveRule`, so a wrong choice is a wrong signed statement of why a page was taken. Neither file
+matched an entry before these rows.
+
 On 2026-11-09 the rows that stale-closed issues had left unwritten were added. The selection
 bar (`extension/src/selectionBar.ts`, ruling W25 on #967) and the two files of the capture
 interface suppression protocol (`captureSuppression.ts`, `captureHygiene.ts`) joined Acquisition
@@ -332,6 +341,8 @@ that caused it was to record the carved-out file as an exclusion (#515), which i
 | `src/renderer/components/launchedBrowser/CaptureControl.tsx` | blocking | Names the tab a clicked Capture in the launched browser takes and sends it, with the Operator's Scroll-to-load choice (#1832). Added 2026-11-05 |
 | `src/renderer/components/launchedBrowser/TabPicker.tsx` | blocking | Picks the tab a Capture takes when the shortcut cannot tell which tab is meant (#1832). Added 2026-11-05 |
 | `src/renderer/components/launchedBrowser/captureSessionPanelModel.ts` | blocking | `captureTarget` decides which tab the Capture control names and takes, and the tab flags say whether a Capture of it carries a Transaction Record (#1832). Added 2026-11-05 |
+| `src/renderer/components/launchedBrowser/StartDialog.tsx` | blocking | Sends the passive rule the Operator chose, or the one a joined Capture Session holds, with the launch; each `launched-passive` Capture's entry signs that rule as `passiveRule` (#600). Added 2026-12-13 |
+| `src/renderer/components/launchedBrowser/startDialogModel.ts` | blocking | Decides which passive rule each choice in the start dialog names, and which rule a launch that joins a running Capture Session takes; each `launched-passive` Capture's entry signs that rule as `passiveRule` (#600). Added 2026-12-13 |
 
 ### Integrity core (hash, manifest, signing, trusted time, verification)
 

@@ -3,9 +3,8 @@
   // Electron, Vite, Vitest and Playwright plugins discover their configured entries.
   "entry": [
     "src/verifier/cli.ts!",
-    // The extension config selects one build at a time; audit both.
+    // The extension config selects one build at a time; audit the content script and HTML entries.
     "extension/src/content.ts!",
-    "extension/src/background.ts!",
     "extension/src/{popup,options}/*.html!",
     // Copied or served as files rather than imported by a module.
     "extension/theme-preinit.js!",
@@ -24,7 +23,11 @@
     // The benchmark runner chooses these modules through a template-string import.
     "scripts/spikes/jev-bench/bench/*.mjs",
     // Copied into ~/.t3/workflows/ and loaded by T3 Code; its test imports it by a computed path.
-    "scripts/dispatch-workflow/birdbrain-dispatch.ts"
+    "scripts/dispatch-workflow/birdbrain-dispatch.ts",
+    // Copied into the sandbox and executed directly as worker/provisioning entry scripts.
+    "scripts/agent-pipeline/{capture-worker,docs-worker,extension-worker,model-worker,provision-docs}.mjs",
+    // Compile-time `@ts-expect-error` check compiled by tsconfig.test.node.json, never imported at runtime.
+    "src/packages/tool-report/tests/encodeRefusal.typecheck.ts"
   ],
   "project": [
     "*.{js,mjs,cjs,ts}",
@@ -48,5 +51,16 @@
   // Invoked by hooks, a computed executable path, and manual scaffolding respectively.
   "ignoreDependencies": ["@commitlint/cli", "postject", "shadcn"],
   // Host tools, not npm packages.
-  "ignoreBinaries": ["jq", "openssl", "pkg-config", "sha256sum", "signtool"]
+  "ignoreBinaries": [
+    "bwrap",
+    "flock",
+    "jq",
+    "ldd",
+    "openssl",
+    "pkg-config",
+    "readelf",
+    "sha256sum",
+    "signtool",
+    "socat"
+  ]
 }

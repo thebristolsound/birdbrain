@@ -6,7 +6,7 @@ maintainer.
 Status: draft for the designer. Both behaviors are ruled yes; open choices are marked below.
 Source: [#1739](https://github.com/thebristolsound/birdbrain/issues/1739),
 [#1740](https://github.com/thebristolsound/birdbrain/issues/1740), and the rulings and slices 4 and
-5 of the [restore plan](../plans/2026-10-02-database-restore-path.md). Code was read at `4fb2a2ef1`.
+5 of the [restore plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-02-database-restore-path.md). Code was read at `4fb2a2ef1`.
 
 ## The problem
 
@@ -28,7 +28,7 @@ Two moments can cost an Operator every Case:
   (`DbUtilities.tsx`). Each snapshot row shows its schema versions, age, size, and file name.
 - Both restores ask first. The snapshot confirmation is 134 words, and it says Birdbrain keeps no
   copy of the current database. The
-  [copy cut plan](../plans/2026-11-16-ui-copy-cut.md) lists it as the longest string in the app.
+  [copy cut plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-16-ui-copy-cut.md) lists it as the longest string in the app.
 - A file restore refused for the file itself names the reason and ends "Nothing was changed." A
   restore refused because another program has the database open ends "then try the restore again"
   (`ipcHandlers.ts`).

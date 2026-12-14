@@ -95,7 +95,7 @@ Draw each in dark and light, with the details panel at its narrowest.
    [launched Persona brief](2026-11-30-launched-persona-ui-brief.md) and the
    [Companion brief](2026-11-30-companion-ui-brief.md) add words to the same row.
 6. Where do the report's long explanations go? The [copy cut
-   plan](../plans/2026-11-16-ui-copy-cut.md) keeps a statement of what a thing shows once, and moves
+   plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-16-ui-copy-cut.md) keeps a statement of what a thing shows once, and moves
    how it works to the docs.
 
 ## Out of scope

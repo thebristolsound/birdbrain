@@ -114,4 +114,4 @@ Running a tool, other tools' formats, creating Selectors or Subjects from record
 
 Frames for each state in dark and light with invented handles and `example` domains, including one
 at the narrowest supported window, and wording for each refusal. Follow the
-[copy cut plan](../plans/2026-11-16-ui-copy-cut.md).
+[copy cut plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-16-ui-copy-cut.md).

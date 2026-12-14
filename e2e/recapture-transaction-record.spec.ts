@@ -727,14 +727,15 @@ test.describe('Transaction Record of a background capture', () => {
     const pdf = readFileSync(join(storagePath, caseId, `${captureId}.pdf`))
     expect(createHash('sha256').update(pdf).digest('hex')).toBe(entry.pdfHash)
     const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-    const document = await getDocument({ data: new Uint8Array(pdf) }).promise
+    const loadingTask = getDocument({ data: new Uint8Array(pdf) })
+    const document = await loadingTask.promise
     expect(document.numPages).toBe(1)
     const printed = await document.getPage(1)
     const { items } = await printed.getTextContent()
     expect(items.map((item) => ('str' in item ? item.str : '')).join(' ')).toContain(PRINT_TEXT)
     // A Letter page, 612 by 792 points.
     expect(printed.view).toEqual([0, 0, 612, 792])
-    await document.destroy()
+    await loadingTask.destroy()
     expect(await verified(page, captureId)).toBe('verified')
 
     // A package exported from the Capture verifies, and a changed PDF byte fails.

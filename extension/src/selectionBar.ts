@@ -48,6 +48,7 @@ export const SELECTION_BAR_SELECTOR = `div[${SELECTION_BAR_MARKER}="${SELECTION_
 const SUCCESS_HIDE_MS = 2500
 const ERROR_HIDE_MS = 6000
 const BAR_HEIGHT = 28
+const BAR_BORDER = 1
 const BAR_GAP = 8
 
 type BarState =
@@ -58,6 +59,7 @@ type BarState =
       rawText: string
       x: number
       y: number
+      belowY: number
       enabled: boolean
       reason: string
     }
@@ -67,9 +69,10 @@ type BarState =
       rawText: string
       x: number
       y: number
+      belowY: number
       action: SelectionActionKind
     }
-  | { phase: 'done'; x: number; y: number; ok: boolean; message: string }
+  | { phase: 'done'; x: number; y: number; belowY: number; ok: boolean; message: string }
 
 let state: BarState = { phase: 'hidden' }
 let hideTimeout: ReturnType<typeof setTimeout> | null = null
@@ -90,7 +93,7 @@ const BAR_STYLES = `
     overflow: hidden;
     white-space: nowrap;
     border-radius: 6px;
-    border: 1px solid #3f3f46;
+    border: ${BAR_BORDER}px solid #3f3f46;
     background: #131316;
     box-shadow: 0 10px 30px rgba(0,0,0,0.4);
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -139,6 +142,18 @@ const BAR_STYLES = `
   }
   .status.error {
     color: #f87171;
+  }
+  .bar.result {
+    height: auto;
+    min-height: ${BAR_HEIGHT}px;
+    white-space: normal;
+  }
+  .result .status {
+    padding: 6px 12px;
+    line-height: 16px;
+  }
+  .result .message {
+    overflow-wrap: anywhere;
   }
   .spinner {
     width: 12px;
@@ -205,7 +220,7 @@ function barMarkup(current: BarState): string {
       ? '<span class="icon ok">&#10003;</span>'
       : '<span class="icon">&#10007;</span>'
     return `
-      <div class="bar">
+      <div class="bar result">
         <div class="status ${statusClass}">${icon}<span class="message"></span></div>
       </div>
     `
@@ -222,6 +237,33 @@ function statusMessage(current: BarState): string {
         : 'Saving quote...'
   }
   return current.phase === 'done' ? current.message : ''
+}
+
+/**
+ * Keeps a result inside the window. barPosition leaves room for the buttons, and a result can be
+ * far wider (#2508), so it is moved left, and wrapped only where the window is narrower than its
+ * text. A wrapped one grows away from the selection, and goes below it where there is no room
+ * above. Measured in the window rather than computed from x and y, because a positioned body
+ * offsets the host.
+ */
+function placeResult(host: HTMLElement, x: number, y: number, belowY: number): void {
+  // innerWidth alone counts the scrollbar, which would hide the end of the text.
+  const windowWidth = Math.min(window.innerWidth, document.documentElement.clientWidth)
+  host.style.width = 'max-content'
+  host.style.maxWidth = `${windowWidth - 2 * BAR_GAP}px`
+  const box = host.getBoundingClientRect()
+  const left = Math.max(0, Math.min(box.left, windowWidth - BAR_GAP - box.width))
+  host.style.left = `${x + left - box.left}px`
+
+  const grown = box.height - BAR_HEIGHT - 2 * BAR_BORDER
+  if (grown <= 0) return
+  let top = box.top - grown
+  if (y === belowY || top < 0) {
+    // With no room on either side, a result that can be read wins over a clear selection.
+    const lowest = window.innerHeight - BAR_GAP - box.height
+    top = Math.max(0, Math.min(box.top + belowY - y, lowest))
+  }
+  host.style.top = `${y + top - box.top}px`
 }
 
 /**
@@ -254,6 +296,7 @@ function render(): void {
   // the background verbatim and may quote server or page-derived text.
   const messageEl = shadow.querySelector('.message')
   if (messageEl) messageEl.textContent = statusMessage(state)
+  if (state.phase === 'done') placeResult(host, state.x, state.y, state.belowY)
 
   if (state.phase === 'ready') {
     shadow.querySelectorAll('button').forEach((button) => {
@@ -283,14 +326,15 @@ async function queryBarState(): Promise<SelectionBarState | null> {
   }
 }
 
-function barPosition(rect: DOMRect): { x: number; y: number } {
+function barPosition(rect: DOMRect): { x: number; y: number; belowY: number } {
   const above = rect.top + window.scrollY - BAR_HEIGHT - BAR_GAP
-  const y = above >= window.scrollY ? above : rect.bottom + window.scrollY + BAR_GAP
+  const belowY = rect.bottom + window.scrollY + BAR_GAP
+  const y = above >= window.scrollY ? above : belowY
   const x = Math.max(
     window.scrollX,
     Math.min(rect.left + window.scrollX, window.scrollX + window.innerWidth - 220)
   )
-  return { x, y }
+  return { x, y, belowY }
 }
 
 // A function rather than an inline comparison: `state` is reassigned by a
@@ -342,7 +386,7 @@ async function showFromSelection(): Promise<void> {
   const rawText = selectionQuoteText(settledRaw)
 
   const enabled = barState.connected && barState.activeCaseId !== null
-  const { x, y } = barPosition(settled.getRangeAt(0).getBoundingClientRect())
+  const { x, y, belowY } = barPosition(settled.getRangeAt(0).getBoundingClientRect())
   clearHideTimeout()
   state = {
     phase: 'ready',
@@ -350,6 +394,7 @@ async function showFromSelection(): Promise<void> {
     rawText,
     x,
     y,
+    belowY,
     enabled,
     reason: barState.connected
       ? enabled
@@ -362,8 +407,8 @@ async function showFromSelection(): Promise<void> {
 
 async function runAction(action: SelectionActionKind): Promise<void> {
   if (state.phase !== 'ready' || !state.enabled) return
-  const { text, rawText, x, y } = state
-  state = { phase: 'busy', text, rawText, x, y, action }
+  const { text, rawText, x, y, belowY } = state
+  state = { phase: 'busy', text, rawText, x, y, belowY, action }
   render()
 
   let response: SelectionActionResponse
@@ -385,6 +430,7 @@ async function runAction(action: SelectionActionKind): Promise<void> {
     phase: 'done',
     x,
     y,
+    belowY,
     ok: response.ok,
     message: response.ok ? response.detail : response.error
   }

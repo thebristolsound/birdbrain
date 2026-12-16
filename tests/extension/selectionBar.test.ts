@@ -304,6 +304,151 @@ describe('running an action', () => {
   })
 })
 
+// jsdom has no layout, so the sizes Chromium gave the built bar stand in for it: the buttons are
+// 226 px wide, the notice after a Quote cut at the size limit 621 px on one line, and a line of a
+// wrapped notice is 16 px high.
+describe('a result wider than the buttons stays in the window (#2508)', () => {
+  const BUTTONS_WIDTH = 226
+  const NOTICE_WIDTH = 621
+  const CUT_NOTICE =
+    'Quote saved to case notes — partial screenshot: cut at the size limit, ' +
+    '20,000 pixels down a 30,020-pixel page'
+  let windowWidth = 1280
+  let scrollbarWidth = 0
+  // How far a positioned body moves the host from the place its left names.
+  let bodyOffset = 0
+  // Restored one by one: restoring every mock would also drop the attachShadow recorder above.
+  const spies: Array<{ mockRestore: () => void }> = []
+
+  function layOutHost(this: HTMLElement): DOMRect {
+    const notice = barRoot()?.querySelector('.icon') != null
+    const maxWidth = parseFloat(this.style.maxWidth) || Infinity
+    const textWidth = notice ? NOTICE_WIDTH : BUTTONS_WIDTH
+    const lines = Math.max(1, Math.ceil(textWidth / maxWidth))
+    const left = parseFloat(this.style.left) + bodyOffset
+    const top = parseFloat(this.style.top)
+    return new DOMRect(left, top, Math.min(textWidth, maxWidth), 14 + 16 * lines)
+  }
+
+  function noticeBox(): DOMRect {
+    return layOutHost.call(bar()!)
+  }
+
+  async function raiseAt(rect: { left: number; top: number; bottom?: number }): Promise<void> {
+    const { left, top, bottom = top + 20 } = rect
+    spies.push(
+      vi
+        .spyOn(Range.prototype, 'getBoundingClientRect')
+        .mockReturnValue(new DOMRect(left, top, 77, bottom - top))
+    )
+    selectParagraph()
+    await mouseUp()
+    vi.spyOn(bar()!, 'getBoundingClientRect').mockImplementation(layOutHost)
+  }
+
+  async function quote(): Promise<void> {
+    actionResponse = { ok: true, detail: CUT_NOTICE, captured: true }
+    await clickAction('quote')
+    expect(barMessage()).toBe(CUT_NOTICE)
+  }
+
+  beforeEach(() => {
+    windowWidth = 1280
+    scrollbarWidth = 0
+    bodyOffset = 0
+    spies.push(
+      vi.spyOn(window, 'innerWidth', 'get').mockImplementation(() => windowWidth),
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800),
+      vi
+        .spyOn(document.documentElement, 'clientWidth', 'get')
+        .mockImplementation(() => windowWidth - scrollbarWidth)
+    )
+  })
+
+  afterEach(() => {
+    spies.splice(0).forEach((spy) => spy.mockRestore())
+  })
+
+  it('moves the notice left near the right edge, level with the buttons', async () => {
+    await raiseAt({ left: 1150, top: 100 })
+    expect([bar()!.style.left, bar()!.style.top]).toEqual(['1060px', '64px'])
+
+    await quote()
+
+    expect(noticeBox()).toMatchObject({ right: 1280 - 8, top: 64, height: 30 })
+  })
+
+  it('leaves the notice where the buttons were when it fits there', async () => {
+    await raiseAt({ left: 100, top: 100 })
+    await quote()
+
+    expect(noticeBox()).toMatchObject({ left: 100, top: 64, height: 30 })
+  })
+
+  it('keeps the notice clear of a scrollbar', async () => {
+    scrollbarWidth = 17
+    await raiseAt({ left: 1150, top: 100 })
+    await quote()
+
+    expect(noticeBox().right).toBe(1263 - 8)
+  })
+
+  it('keeps the notice in the window when the page offsets the body', async () => {
+    bodyOffset = 290
+    await raiseAt({ left: 700, top: 100 })
+    await quote()
+
+    expect(noticeBox().right).toBe(1280 - 8)
+  })
+
+  it('wraps the notice in a narrow window, away from the selection below it', async () => {
+    windowWidth = 320
+    await raiseAt({ left: 190, top: 300 })
+    await quote()
+
+    // Three lines, ending where the one-line bar ends.
+    expect(noticeBox()).toMatchObject({ left: 8, right: 320 - 8, height: 62, bottom: 264 + 30 })
+  })
+
+  it('puts a wrapped notice below the selection when it does not fit above', async () => {
+    windowWidth = 320
+    await raiseAt({ left: 190, top: 40 })
+    expect(bar()!.style.top).toBe('4px')
+
+    await quote()
+
+    expect(noticeBox()).toMatchObject({ height: 62, top: 60 + 8 })
+  })
+
+  it('wraps a notice already below the selection downwards', async () => {
+    windowWidth = 320
+    await raiseAt({ left: 190, top: 10 })
+    expect(bar()!.style.top).toBe('38px')
+
+    await quote()
+
+    expect(noticeBox()).toMatchObject({ height: 62, top: 30 + 8 })
+  })
+
+  it('keeps a wrapped notice in the window when the selection leaves no room on either side', async () => {
+    windowWidth = 320
+    await raiseAt({ left: 20, top: 10, bottom: 760 })
+    await quote()
+
+    expect(noticeBox()).toMatchObject({ height: 62, bottom: 800 - 8 })
+  })
+
+  it('places the notice the same way when a capture stripped the bar meanwhile', async () => {
+    await raiseAt({ left: 1150, top: 100 })
+    dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+    releaseCaptureUiSuppression()
+    vi.spyOn(bar()!, 'getBoundingClientRect').mockImplementation(layOutHost)
+    await quote()
+
+    expect(noticeBox()).toMatchObject({ right: 1280 - 8, top: 64 })
+  })
+})
+
 // The page can select text and dispatch events, and the click tests grant it a button the closed
 // root hides; none of that may stand in for the operator.
 describe('page script cannot act for the operator (#992)', () => {

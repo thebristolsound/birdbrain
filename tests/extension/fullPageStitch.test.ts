@@ -27,6 +27,8 @@ let scrollY = 0
 const HEADER_H = 60
 let header: HTMLElement | null = null
 let pageHeight = PAGE_H
+// How far short of the place asked for a scroll past the top ends, as smooth scrolling can.
+let scrollShortBy = 0
 // Called before each frame with its number from 0; answering false fails the frame.
 let onFrame: (frame: number) => boolean = () => true
 let frames = 0
@@ -82,7 +84,7 @@ beforeAll(async () => {
   window.scrollTo = ((_x: number, y: number) => {
     scrollRequests.push(y)
     const end = document.documentElement.scrollHeight - VIEWPORT_H
-    scrollY = Math.max(0, Math.min(y, end))
+    scrollY = Math.max(0, Math.min(y - scrollShortBy, end))
   }) as typeof window.scrollTo
   window.scrollBy = () => {}
   await import('../../extension/src/content')
@@ -94,6 +96,7 @@ beforeEach(() => {
   canvasDims = null
   scrollY = 0
   pageHeight = PAGE_H
+  scrollShortBy = 0
   header?.remove()
   header = null
   onFrame = () => true
@@ -162,13 +165,15 @@ describe.each([
 
   it('measures the height from the last slice kept when frames failed before it', async () => {
     pageHeight = 7000
-    // Frames 1 to 3 fail and cost no budget, so the second slice kept is the one at 2800.
+    // Frames 1 to 3 fail and cost no budget, so the second slice kept is the fifth one asked
+    // for. Its scroll lands at 2700, 100 short of the place its number gives.
+    scrollShortBy = 100
     onFrame = (frame) => frame === 0 || frame > 3
     expect(await captureWithRoomFor(2)).toEqual({
       screenshot: SCREENSHOT,
-      cut: { reachedHeight: 3500, pageHeight: 7000 }
+      cut: { reachedHeight: 3400, pageHeight: 7000 }
     })
-    expect(canvasDims?.h).toBe(Math.round(3500 * DPR))
+    expect(canvasDims?.h).toBe(Math.round(3400 * DPR))
   })
 
   it('reports no cut when the page got shorter and the last slice kept reached its end', async () => {

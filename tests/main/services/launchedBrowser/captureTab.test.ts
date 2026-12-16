@@ -449,6 +449,19 @@ describe('captureTab', () => {
     ])
   })
 
+  it('refuses one for that when the tab went behind another during the wait too', async () => {
+    const { page, input } = setUp()
+    page.emit('Page.frameNavigated', {
+      frame: { id: TAB, loaderId: 'UNSEEN', url: 'http://a.test/' }
+    })
+    const evaluate = page.replies.get('Runtime.evaluate')!
+    page.replies.set('Runtime.evaluate', (params) => {
+      page.replies.set('Runtime.evaluate', () => ({ result: { value: 'hidden' } }))
+      return evaluate(params)
+    })
+    await expect(captureTab(input({ passive: true }))).rejects.toBeInstanceOf(PageNotRecorded)
+  })
+
   it('abandons the Capture when a new document commits while an artifact command waits', async () => {
     const { page, input } = setUp()
     loadDocument(page)

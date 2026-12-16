@@ -63,7 +63,7 @@ export class TabNotInFront extends Error {
   }
 }
 
-// A passive Capture's page whose recording lacks its document request (E1), found at the cut. A
+// A passive Capture's page whose recording lacks its document request (E1), found by the cut. A
 // passive Capture always carries a Transaction Record, so it is refused before any artifact.
 export class PageNotRecorded extends Error {
   readonly code = 'PAGE_NOT_RECORDED'
@@ -81,8 +81,9 @@ export interface TabCaptureInput {
   // A passive Capture (#600): no PDF, recorded absent as `not-taken-passive`, and `PageNotRecorded`
   // at the cut for a page the recording does not cover. The caller passes no Scroll-to-load.
   passive?: boolean
-  // Called at the cut with the page's address there, before any artifact is taken: a throw ends
-  // the Capture with that error. Passive capture's scheduler passes one; a clicked Capture none.
+  // Asked with the page's address, before any artifact is taken: a throw ends the Capture with that
+  // error. It is asked again from the end of the wait for quiet to the cut, so it changes nothing.
+  // Passive capture's scheduler passes one; a clicked Capture none.
   atCut?: (pageUrl: string | undefined) => void
   captureId: string
   writer: Omit<WriterInput, 'exchanges' | 'captureId' | 'date'>
@@ -178,7 +179,7 @@ async function recordOf(
 /**
  * Takes one clicked or passive Capture of the tab. Throws `TabNotInFront`, before anything is
  * taken, for a tab behind another; what `atCut` throws, and `PageNotRecorded` for a passive
- * Capture, at the cut; `CaptureAbandoned` when a new document committed before every artifact
+ * Capture, by the cut; `CaptureAbandoned` when a new document committed before every artifact
  * was taken; any other throw means an artifact the Capture cannot do without (the screenshot,
  * MHTML, the text) failed.
  */
@@ -192,11 +193,16 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   // A command the browser cannot answer for a page that has gone, such as a snapshot during a
   // navigation, abandons the Capture at once instead of running out its bound, and a command that
   // fails because the page changed is an abandoned Capture, not a failed one.
-  const send = <M extends CdpMethod>(method: M, params: CdpParams<M>) => {
+  // `check` is asked while the command is unanswered, and its throw ends the wait.
+  const send = <M extends CdpMethod>(method: M, params: CdpParams<M>, check = unchanged) => {
     let poll: ReturnType<typeof setInterval> | undefined
     const left = new Promise<never>((_, reject) => {
       poll = setInterval(() => {
-        if (recording.navigationId() !== startedOn) reject(new CaptureAbandoned())
+        try {
+          check()
+        } catch (error) {
+          reject(error)
+        }
       }, NAVIGATION_POLL_MS)
     })
     return Promise.race([bounded(session.send(method, params), timings.artifactMs, method), left])
@@ -211,20 +217,20 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     frameId: tabId,
     worldName: WORLD_NAME
   })
-  const evaluate = async (expression: string): Promise<unknown> => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', {
-      expression,
-      contextId: executionContextId,
-      returnByValue: true
-    })
+  const evaluate = async (expression: string, check = unchanged): Promise<unknown> => {
+    const { result, exceptionDetails } = await send(
+      'Runtime.evaluate',
+      { expression, contextId: executionContextId, returnByValue: true },
+      check
+    )
     if (exceptionDetails) {
       throw new Error(`A script in the isolated world failed: ${exceptionDetails.text}`)
     }
     return result.value
   }
 
-  const isBehind = async (): Promise<boolean> =>
-    (await evaluate('document.visibilityState')) === 'hidden'
+  const isBehind = async (check = unchanged): Promise<boolean> =>
+    (await evaluate('document.visibilityState', check)) === 'hidden'
   if (await isBehind()) throw new TabNotInFront()
 
   const scrollToLoad = input.scrollToLoad
@@ -232,17 +238,26 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     : undefined
   unchanged()
   await waitForQuiet(recording, timings.networkIdleMs, timings.networkIdleMaxMs)
-  unchanged()
-  // Again, because the Operator can open a tab in front while the page scrolls or goes quiet. A
-  // page that left during the read abandons the Capture, whatever the read answered.
-  const behind = await isBehind()
-  unchanged()
+  // What the cut settles without asking the browser, so a page that is not to be taken ends under
+  // its own reason.
+  const takeable = (): void => {
+    unchanged()
+    input.atCut?.(recording.pageUrl())
+    if (input.passive && !recording.fromFirstRequest()) throw new PageNotRecorded()
+  }
+  takeable()
+  // Again, because the Operator can open a tab in front while the page scrolls or goes quiet. What
+  // `takeable` throws goes before the read's answer or error, and ends a read that has neither.
+  let behind: boolean
+  try {
+    behind = await isBehind(takeable)
+  } finally {
+    takeable()
+  }
   if (behind) throw new TabNotInFront()
 
   // The cut: nothing is sent between it and the first artifact command.
   const cut = recording.cut()
-  input.atCut?.(cut.pageUrl)
-  if (input.passive && !cut.fromFirstRequest) throw new PageNotRecorded()
   const recordedAt = new Date().toISOString()
   const { png: screenshot, record: screenshotRecord } = await fullPageScreenshotWith(
     (method, params) => send(method as CdpMethod, (params ?? {}) as never),

@@ -138,7 +138,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-// Thrown at the cut for a page that is no longer to be taken, with the skip reason as its message.
+// Thrown by the cut for a page that is no longer to be taken, with the skip reason as its message.
 class NotTaken extends Error {
   constructor(reason: string) {
     super(reason)
@@ -299,8 +299,9 @@ export function createPassiveScheduler(options: PassiveSchedulerOptions): Passiv
     }
   }
 
-  // The scheduler's last word on the page, at the cut: one the session stopped for before then, or
-  // one a same-document navigation has moved off its committed address, is not taken.
+  // The scheduler's word on the page, which the Capture sequence asks for until the cut: one the
+  // session stopped for before then, or one a same-document navigation has moved off its committed
+  // address, is not taken.
   function atCut(job: Job, pageUrl: string | undefined): void {
     if (stopped) throw new NotTaken(stopReason)
     if (pageUrl !== job.url) throw new NotTaken(PASSIVE_SKIP_REASONS.moved)

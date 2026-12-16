@@ -666,10 +666,22 @@ image`, absent when N is 0. Step 5's sentence in the report's artifact inventory
 
 - `endHeight` is the height of the root the step scrolled. On a page that scrolls an inner
   container, that is the container's height, not the document's.
-- In standards mode the step never scrolls `body`: the document is `html`, and its inner roots
-  are the descendants of `body`. A page with a doctype and `height: 100%; overflow: hidden` on
-  `html` and `body` scrolls its content there, so the phase lifts no lock and stops at the
-  document's 8 px overflow; the scroll-lock runs above give the numbers.
+- Until #2005 the step never scrolled `body` in standards mode: the document is `html`, and its
+  inner roots were the descendants of `body`. A page with a doctype and
+  `height: 100%; overflow: hidden` on `html` and `body` scrolls its content there, so the phase
+  stopped at the document's 8 px overflow; the scroll-lock runs above give the numbers.
+  Since #2005, in standards mode only, `body` is a candidate beside its descendants, tested by
+  the same movement probes: on that page the step scrolls the document's overflow, then `body`
+  to its end, and the phase still lifts no lock, since it changes no style. In an Electron
+  45.6.1 run of the unlock, step and reset scripts from the source, in a 500 px window, the
+  phase on that page ended at 5050 where the build before #2005 ended at 508, at its top or at
+  the fragment. The reset then returns a standards-mode `body` to its top, so the artifacts
+  start at the top of the page: in a second run, in an 800 by 500 window, `body` was at 0 after
+  the reset whether the page loaded at its top or at the fragment. On the page loaded at the
+  fragment, the build before #2005 left `body` there. The run's other
+  pages, a doctype with no styles and with `overflow: hidden` on `html` and `body`, no doctype
+  with `height: 100%; overflow: hidden` on both, and an app shell scrolling an inner panel,
+  ended as in the build before #2005, with the lock lifted only on the quirks-mode page.
 - When the browser reports no CSS content size, the screenshot is taken of the 1280 by 900
   viewport, and `contentWidth` and `contentHeight` record that box, which D6 defines as the box
   the screenshot was asked for.

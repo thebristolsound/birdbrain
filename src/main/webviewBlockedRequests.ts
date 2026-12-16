@@ -28,6 +28,16 @@ export interface CountedGuest {
   readonly id: number
   readonly hostWebContents: CountHost | null
   on(event: 'did-navigate', listener: () => void): unknown
+  on(
+    event: 'did-fail-provisional-load',
+    listener: (
+      event: unknown,
+      errorCode: number,
+      errorDescription: string,
+      validatedURL: string,
+      isMainFrame: boolean
+    ) => void
+  ): unknown
   once(event: 'destroyed', listener: () => void): unknown
 }
 
@@ -85,15 +95,23 @@ export function createBlockedRequestCounter(): BlockedRequestCounter {
     watchGuest(guest) {
       const watched: WatchedGuest = { guest, count: 0, push: null }
       guests.set(guest.id, watched)
-      // A link followed inside a replay loads another document in the same guest. `did-navigate`
-      // fires when a new main-frame document commits; not for a same-document or subframe
-      // navigation, nor when the guard or the request filter stops one and the earlier document
-      // stays on screen, nor for a network error page, which keeps the earlier page's count.
-      // Its arguments, the address among them, are not read.
-      guest.on('did-navigate', () => {
+      const startAgain = (): void => {
         if (watched.push) clearTimeout(watched.push)
         watched.count = 0
         sendCount(watched)
+      }
+      // A link followed inside a replay loads another document in the same guest. `did-navigate`
+      // fires when a new main-frame document commits; not for a same-document or subframe
+      // navigation, nor when the guard or the request filter stops one and the earlier document
+      // stays on screen. Its arguments, the address among them, are not read.
+      guest.on('did-navigate', startAgain)
+      // A link that ends on a network error commits an error page, which Electron reports here
+      // and not as `did-navigate` (#2454). Electron 45 raises it for nothing else, though its
+      // typings say a cancelled load does: a stopped or refused navigation commits nothing.
+      // `did-fail-load` cannot stand in for it, as that also reports a document's own load cut
+      // short, on screen or already left. Only `isMainFrame` is read.
+      guest.on('did-fail-provisional-load', (_event, _code, _text, _url, isMainFrame) => {
+        if (isMainFrame) startAgain()
       })
       guest.once('destroyed', () => {
         if (watched.push) clearTimeout(watched.push)

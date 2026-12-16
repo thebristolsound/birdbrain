@@ -2,7 +2,7 @@
 // Extracts page data when asked by the background script
 // Handles selector matching and inline highlighting
 
-import { showToast, updateToast } from './toast'
+import { showToast, updateToast, type ScreenshotCut } from './toast'
 import {
   CaptureUiSuppressionError,
   registerCaptureUiTeardown,
@@ -315,7 +315,15 @@ const SCROLL_TIMEOUT_MS = 120 * 1000 // 120 seconds for scroll phase
 const SCROLL_PAUSE_MS = 500 // pause between scrolls for lazy-load
 const SCROLL_STALL_THRESHOLD = 3 // stop if scrollHeight unchanged this many times
 
-async function captureFullPage(maxBytes: number = MAX_SCREENSHOT_BITMAP_BYTES): Promise<string> {
+interface PageScreenshot {
+  screenshot: string
+  /** Present only when the size limit ended the screenshot before the end of the page. */
+  cut?: ScreenshotCut
+}
+
+async function captureFullPage(
+  maxBytes: number = MAX_SCREENSHOT_BITMAP_BYTES
+): Promise<PageScreenshot> {
   if (captureInProgress) {
     throw new Error('Capture already in progress')
   }
@@ -345,11 +353,18 @@ async function captureFullPage(maxBytes: number = MAX_SCREENSHOT_BITMAP_BYTES): 
 
   const slices: Array<{ dataUrl: string; yOffset: number }> = []
   let accumulatedBytes = 0
+  let cut: ScreenshotCut | undefined
 
   try {
     for (let i = 0; i < maxSlices; i++) {
       // Check byte budget before capturing this slice
       if (accumulatedBytes + bytesPerSlice > maxBytes && slices.length > 0) {
+        // Measured from the last slice kept, since a slice whose frame failed
+        // is skipped. A page that got shorter meanwhile can already have ended
+        // there; growth is left out, as the loop plans for the height at the start.
+        const reachedHeight = Math.round(slices[slices.length - 1].yOffset + viewportHeight)
+        const pageHeight = Math.min(totalHeight, document.documentElement.scrollHeight)
+        if (reachedHeight < pageHeight) cut = { reachedHeight, pageHeight }
         break
       }
 
@@ -422,7 +437,8 @@ async function captureFullPage(maxBytes: number = MAX_SCREENSHOT_BITMAP_BYTES): 
     }
 
     const blob = await canvas.convertToBlob({ type: 'image/png' })
-    return await blobToDataUrl(blob)
+    const screenshot = await blobToDataUrl(blob)
+    return cut ? { screenshot, cut } : { screenshot }
   } finally {
     captureInProgress = false
     restoreStickyElements(stickyElements)
@@ -448,7 +464,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 async function captureFullPageScrolling(
   maxBytes: number = MAX_SCREENSHOT_BITMAP_BYTES,
   scrollTimeoutMs: number = SCROLL_TIMEOUT_MS
-): Promise<string> {
+): Promise<PageScreenshot> {
   if (captureInProgress) {
     throw new Error('Capture already in progress')
   }
@@ -519,7 +535,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === 'CAPTURE_FULL_PAGE') {
     const maxBytes: number = message.maxBytes || MAX_SCREENSHOT_BITMAP_BYTES
     captureFullPage(maxBytes).then(
-      (dataUrl) => sendResponse({ screenshot: dataUrl }),
+      (result) => sendResponse(result),
       (err) => sendResponse(captureFailureResponse(err))
     )
     return true // keep channel open for async response
@@ -529,7 +545,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const maxBytes: number = message.maxBytes || MAX_SCREENSHOT_BITMAP_BYTES
     const scrollTimeoutMs: number = message.scrollTimeoutMs || SCROLL_TIMEOUT_MS
     captureFullPageScrolling(maxBytes, scrollTimeoutMs).then(
-      (dataUrl) => sendResponse({ screenshot: dataUrl }),
+      (result) => sendResponse(result),
       (err) => sendResponse(captureFailureResponse(err))
     )
     return true // keep channel open for async response

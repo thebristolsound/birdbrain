@@ -676,6 +676,37 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
     expect(vi.mocked(createNoteOnUrl).mock.calls[0][0].payload.screenshot).toBeInstanceOf(Blob)
   })
 
+  it('says so inline when the full-page screenshot was cut short (#2508)', async () => {
+    const quote = {
+      type: 'SELECTION_ACTION',
+      action: 'quote',
+      text: 'evil@example.com',
+      rawText: 'evil@example.com'
+    }
+    const sentPayload = (): Record<string, unknown> => ({
+      ...vi.mocked(createNoteOnUrl).mock.calls.at(-1)?.[0].payload,
+      timestamp: undefined
+    })
+    await dispatchWithResponse(quote)
+    const completeUpload = sentPayload()
+    fullPageResponse = {
+      screenshot: 'data:image/png;base64,AAAA',
+      cut: { reachedHeight: 20_000, pageHeight: 30_000 }
+    }
+
+    const response = (await dispatchWithResponse(quote)) as SelectionActionResponse
+
+    expect(response).toEqual({
+      ok: true,
+      detail:
+        'Quote saved to case notes — partial screenshot: cut at the size limit, 20,000 pixels down a 30,000-pixel page',
+      captured: true
+    })
+    expect(vi.mocked(createNoteOnUrl)).toHaveBeenCalledTimes(2)
+    expect(sentPayload()).toEqual(completeUpload)
+    expect(sentPayload().screenshot).toBeInstanceOf(Blob)
+  })
+
   it('keeps the dropped-screenshot detail when a fallback also happened (#1667)', async () => {
     fullPageResponse = { error: 'OffscreenCanvas is not available in this context' }
     vi.mocked(applyTagToUrl).mockResolvedValueOnce({ ...TAG_RESULT, screenshotStatus: 'dropped' })

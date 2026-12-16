@@ -354,25 +354,31 @@ async function captureFullPage(
   const slices: Array<{ dataUrl: string; yOffset: number }> = []
   let accumulatedBytes = 0
   let cut: ScreenshotCut | undefined
+  // A fixed element takes up no height until the loop puts it in the flow, and
+  // that height is the capture's doing, not the page's.
+  let addedHeight = 0
 
   try {
     for (let i = 0; i < maxSlices; i++) {
       // Check byte budget before capturing this slice
       if (accumulatedBytes + bytesPerSlice > maxBytes && slices.length > 0) {
         // Measured from the last slice kept, since a slice whose frame failed
-        // is skipped. A page that got shorter meanwhile can already have ended
-        // there; growth is left out, as the loop plans for the height at the start.
+        // is skipped. The page height is read now rather than at the start: a
+        // page can grow during the capture, or get shorter and already have
+        // ended at that slice.
         const reachedHeight = Math.round(slices[slices.length - 1].yOffset + viewportHeight)
-        const pageHeight = Math.min(totalHeight, document.documentElement.scrollHeight)
+        const pageHeight = document.documentElement.scrollHeight - addedHeight
         if (reachedHeight < pageHeight) cut = { reachedHeight, pageHeight }
         break
       }
 
       // Hide sticky elements after first slice (so headers appear at top)
       if (i === 1) {
+        const heightBefore = document.documentElement.scrollHeight
         for (const entry of stickyElements) {
           entry.el.style.setProperty('position', 'relative', 'important')
         }
+        addedHeight = document.documentElement.scrollHeight - heightBefore
       }
 
       window.scrollTo(0, i * viewportHeight)

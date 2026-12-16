@@ -24,6 +24,8 @@ const scrollRequests: number[] = []
 const drawCalls: number[][] = []
 let canvasDims: { w: number; h: number } | null = null
 let scrollY = 0
+const HEADER_H = 60
+let header: HTMLElement | null = null
 let pageHeight = PAGE_H
 // Called before each frame with its number from 0; answering false fails the frame.
 let onFrame: (frame: number) => boolean = () => true
@@ -73,12 +75,14 @@ beforeAll(async () => {
   Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY })
   Object.defineProperty(document.documentElement, 'scrollHeight', {
     configurable: true,
-    get: () => pageHeight
+    // As in Chromium, a fixed element the capture puts in the flow makes the page taller.
+    get: () => pageHeight + (header?.style.position === 'relative' ? HEADER_H : 0)
   })
   // Browser semantics: scroll requests past the end clamp to the last viewport
   window.scrollTo = ((_x: number, y: number) => {
     scrollRequests.push(y)
-    scrollY = Math.max(0, Math.min(y, pageHeight - VIEWPORT_H))
+    const end = document.documentElement.scrollHeight - VIEWPORT_H
+    scrollY = Math.max(0, Math.min(y, end))
   }) as typeof window.scrollTo
   window.scrollBy = () => {}
   await import('../../extension/src/content')
@@ -90,6 +94,8 @@ beforeEach(() => {
   canvasDims = null
   scrollY = 0
   pageHeight = PAGE_H
+  header?.remove()
+  header = null
   onFrame = () => true
   frames = 0
 })
@@ -172,6 +178,52 @@ describe.each([
       return true
     }
     expect(await captureWithRoomFor(2)).toEqual({ screenshot: SCREENSHOT })
+  })
+
+  it('reports the height the page had when the screenshot stopped, when it grew', async () => {
+    onFrame = (frame) => {
+      if (frame === 0) pageHeight = 3000
+      return true
+    }
+    expect(await captureWithRoomFor(2)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 1400, pageHeight: 3000 }
+    })
+  })
+
+  it('reports that height when the page got shorter but goes on below the last slice', async () => {
+    onFrame = (frame) => {
+      if (frame === 0) pageHeight = 1800
+      return true
+    }
+    expect(await captureWithRoomFor(2)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 1400, pageHeight: 1800 }
+    })
+  })
+
+  describe('with a fixed header, which the capture puts in the flow after the first slice', () => {
+    beforeEach(() => {
+      header = document.createElement('header')
+      header.style.position = 'fixed'
+      document.body.append(header)
+    })
+
+    it('leaves the height the header adds out of the page height', async () => {
+      expect(await captureWithRoomFor(2)).toEqual({
+        screenshot: SCREENSHOT,
+        cut: { reachedHeight: 1400, pageHeight: PAGE_H }
+      })
+      expect(header?.style.position).toBe('fixed')
+    })
+
+    it('reports no cut when only the height the header adds lies below the last slice', async () => {
+      onFrame = (frame) => {
+        if (frame === 0) pageHeight = 1400
+        return true
+      }
+      expect(await captureWithRoomFor(2)).toEqual({ screenshot: SCREENSHOT })
+    })
   })
 })
 

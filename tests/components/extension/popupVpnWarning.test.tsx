@@ -199,7 +199,10 @@ describe('the VPN warning in the popup', () => {
     expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledExactlyOnceWith('case-a')
     expect(within(warning).getByText(WARNING_TEXT)).toBeTruthy()
     expect(within(warning).queryByText(NO_MUTE_TEXT)).toBeNull()
-    expect(document.activeElement).toBe(within(warning).getByRole('button', { name: 'Continue' }))
+    // An effect moves the focus, so it can land after the warning is found.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(warning).getByRole('button', { name: 'Continue' }))
+    )
     expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
     expect(screen.queryByText(/Right-click the page to capture/)).toBeNull()

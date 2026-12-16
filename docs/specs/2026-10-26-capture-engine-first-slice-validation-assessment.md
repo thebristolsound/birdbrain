@@ -675,7 +675,10 @@ image`, absent when N is 0. Step 5's sentence in the report's artifact inventory
   to its end, and the phase still lifts no lock, since it changes no style. In an Electron
   45.6.1 run of the unlock, step and reset scripts from the source, in a 500 px window, the
   phase on that page ended at 5050 where the build before #2005 ended at 508, at its top or at
-  the fragment. The reset leaves `body` at its end, as it leaves an inner panel. The run's other
+  the fragment. The reset then returns a standards-mode `body` to its top, so the artifacts
+  start at the top of the page: in a second run, in an 800 by 500 window, `body` was at 0 after
+  the reset whether the page loaded at its top or at the fragment. On the page loaded at the
+  fragment, the build before #2005 left `body` there. The run's other
   pages, a doctype with no styles and with `overflow: hidden` on `html` and `body`, no doctype
   with `height: 100%; overflow: hidden` on both, and an app shell scrolling an inner panel,
   ended as in the build before #2005, with the lock lifted only on the quirks-mode page.

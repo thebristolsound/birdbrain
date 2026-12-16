@@ -286,6 +286,127 @@ describe('captureTab', () => {
     expect(page.sent).not.toContain('Page.captureScreenshot')
   })
 
+  // The tab's second visibility read, after the quiet wait. `duringWait` runs 10 ms from
+  // now, and a request the page never finishes keeps the wait going to `networkIdleMaxMs`.
+  describe('the visibility read before the cut', () => {
+    function holdQuietWait(page: FakePage, duringWait: () => void): void {
+      page.emit('Network.requestWillBeSent', {
+        requestId: 'HELD',
+        loaderId: 'D1',
+        frameId: TAB,
+        type: 'Fetch',
+        wallTime: 1_700_000_001,
+        request: { url: 'http://a.test/hold', method: 'GET', headers: {} }
+      })
+      setTimeout(duringWait, 10)
+    }
+
+    function visibilityReads(page: FakePage): number {
+      return page.params.filter(({ params }) => params.expression === 'document.visibilityState')
+        .length
+    }
+
+    // Answers the first visibility read `visible`, and the second with `second`.
+    function answerSecondRead(page: FakePage, second: () => unknown): void {
+      const evaluate = page.replies.get('Runtime.evaluate')!
+      page.replies.set('Runtime.evaluate', (params) =>
+        visibilityReads(page) === 2 && params.expression === 'document.visibilityState'
+          ? second()
+          : evaluate(params)
+      )
+    }
+
+    it.each([false, true])(
+      'refuses a tab that goes behind another before the cut (Scroll-to-load %s)',
+      async (scrollToLoad) => {
+        const { page, input } = setUp()
+        loadDocument(page)
+        let hidden = false
+        holdQuietWait(page, () => {
+          hidden = true
+        })
+        const evaluate = page.replies.get('Runtime.evaluate')!
+        page.replies.set('Runtime.evaluate', (params) =>
+          hidden && params.expression === 'document.visibilityState'
+            ? { result: { value: 'hidden' } }
+            : evaluate(params)
+        )
+        // The artifact bound outlasts the test, so a Capture that waited for it would fail here.
+        page.replies.set('Page.captureScreenshot', () => new Promise(() => {}))
+        const capture = captureTab(
+          input({ scrollToLoad, timings: { ...TIMINGS, artifactMs: 60_000 } })
+        )
+        await expect(capture).rejects.toBeInstanceOf(TabNotInFront)
+        expect(page.sent.filter((method) => method.startsWith('Page.'))).toEqual([
+          'Page.createIsolatedWorld'
+        ])
+      }
+    )
+
+    it('reads the visibility last before the cut, and sends nothing between it and the screenshot', async () => {
+      const { page, recording, input } = setUp()
+      loadDocument(page)
+      const cut = (): ReturnType<typeof recording.cut> => {
+        page.params.push({ method: 'cut', params: {} })
+        return recording.cut()
+      }
+      await captureTab(input({ recording: { ...recording, cut }, scrollToLoad: true }))
+      const steps = page.params.map(({ method, params }) => params.expression ?? method)
+      const at = steps.indexOf('cut')
+      expect(steps.slice(at - 1, at + 2)).toEqual([
+        'document.visibilityState',
+        'cut',
+        'Page.getLayoutMetrics'
+      ])
+    })
+
+    it.each<[string, () => unknown]>([
+      ['answers hidden', () => ({ result: { value: 'hidden' } })],
+      [
+        'fails for a context that has gone',
+        () => {
+          throw new Error('Runtime.evaluate failed: Cannot find context with specified id')
+        }
+      ],
+      ['never answers', () => new Promise(() => {})]
+    ])('abandons the Capture when the page leaves and the read %s', async (_name, answer) => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      answerSecondRead(page, () => {
+        page.emit('Page.frameNavigated', {
+          frame: { id: TAB, loaderId: 'D2', url: 'http://a.test/b' }
+        })
+        return answer()
+      })
+      await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
+      expect(visibilityReads(page)).toBe(2)
+      expect(page.sent).not.toContain('Page.getLayoutMetrics')
+    })
+
+    it('abandons the Capture when the page leaves during the quiet wait, and reads nothing more', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      holdQuietWait(page, () =>
+        page.emit('Page.frameNavigated', {
+          frame: { id: TAB, loaderId: 'D2', url: 'http://a.test/b' }
+        })
+      )
+      await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
+      expect(visibilityReads(page)).toBe(1)
+    })
+
+    it("fails with the closed tab's own error when the tab has closed by the read", async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      const closed = new Error('Runtime.evaluate was not answered: its target detached')
+      answerSecondRead(page, () => {
+        throw closed
+      })
+      await expect(captureTab(input())).rejects.toBe(closed)
+      expect(page.sent).not.toContain('Page.getLayoutMetrics')
+    })
+  })
+
   // A passive Capture (#600; spec, "Passive capture").
   it('prints nothing for a passive Capture, and records the PDF absent for that reason', async () => {
     const { page, input } = setUp()

@@ -51,8 +51,10 @@ export class CaptureAbandoned extends Error {
 
 // A tab behind another in its window (`document.visibilityState` is `hidden`). The full-page
 // screenshot of such a tab did not answer on Chromium 154 in the probe (P2), nor on Chrome for
-// Testing 149 in this step's suite, so the Capture is refused before anything is taken. Whether
-// the engine should bring the tab to the front instead is a question for the maintainer.
+// Testing 149 in this step's suite, so the Capture is refused before anything is taken. The tab can
+// still go behind another after `captureTab`'s second read of it, and then a screenshot that does
+// not answer runs to its time limit. Whether the engine should bring the tab to the front instead is
+// a question for the maintainer.
 export class TabNotInFront extends Error {
   readonly code = 'TAB_NOT_IN_FRONT'
   constructor() {
@@ -221,7 +223,9 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
     return result.value
   }
 
-  if ((await evaluate('document.visibilityState')) === 'hidden') throw new TabNotInFront()
+  const isBehind = async (): Promise<boolean> =>
+    (await evaluate('document.visibilityState')) === 'hidden'
+  if (await isBehind()) throw new TabNotInFront()
 
   const scrollToLoad = input.scrollToLoad
     ? await scrollToLoadWith(evaluate, timings.scrollMaxMs, { unlock: false })
@@ -229,6 +233,11 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   unchanged()
   await waitForQuiet(recording, timings.networkIdleMs, timings.networkIdleMaxMs)
   unchanged()
+  // Again, because the Operator can open a tab in front while the page scrolls or goes quiet. A
+  // page that left during the read abandons the Capture, whatever the read answered.
+  const behind = await isBehind()
+  unchanged()
+  if (behind) throw new TabNotInFront()
 
   // The cut: nothing is sent between it and the first artifact command.
   const cut = recording.cut()

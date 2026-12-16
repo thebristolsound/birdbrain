@@ -851,6 +851,43 @@ describe.skipIf(skipReason !== null)(
       expect(events.at(-1)).toMatchObject({ type: 'failed', source: 'launched' })
     }, 60_000)
 
+    it('refuses a tab that goes behind another while its Capture waits for quiet, and takes nothing', async () => {
+      // The page holds a request open, so the quiet wait runs to its limit.
+      await navigate('/holding', '/hold')
+      const { session } = browser.firstTab
+      const evaluate = async (expression: string): Promise<unknown> =>
+        (
+          await session.send('Runtime.evaluate', {
+            expression,
+            returnByValue: true,
+            userGesture: true
+          } as never)
+        ).result.value
+      const visibility = (): Promise<unknown> => evaluate('document.visibilityState')
+      const known = new Set(sessions.keys())
+      const stored = admitted.length
+      const sent = browser.client.commandLog().length
+      expect(await visibility()).toBe('visible')
+      const running = capture()
+      // Past the sequence's first read of the tab, and well inside the wait.
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+      await evaluate("void window.open('about:blank', '_blank', 'noopener')")
+      const front = await waitFor(
+        () => [...sessions.keys()].find((id) => !known.has(id)),
+        'the tab in front to attach'
+      )
+      await waitFor(async () => (await visibility()) === 'hidden', 'the first tab to be hidden')
+      expect(await running).toEqual({
+        state: 'refused',
+        targetId: tabId(),
+        message: 'This tab is behind another in its window. Bring it to the front, then capture.'
+      })
+      expect(admitted).toHaveLength(stored)
+      expect(browser.client.commandLog().slice(sent)).not.toContain('Page.captureScreenshot')
+      await sessions.get(front)?.send('Runtime.evaluate', { expression: 'window.close()' })
+      await waitFor(async () => (await visibility()) === 'visible', 'the first tab in front')
+    }, 60_000)
+
     it('exports a launched Capture whose package verifies, and fails on a changed record byte', async () => {
       const outputPath = join(root, 'launched.zip')
       const options: ExportOptions = {

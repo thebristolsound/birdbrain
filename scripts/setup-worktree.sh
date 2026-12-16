@@ -45,6 +45,28 @@ if [ ! -x node_modules/.bin/commitlint ]; then
   exit 1
 fi
 
+# `pnpm install` only warns when it cannot build the test-only sharp, and then every test file
+# that uses sharp fails at setup. A tree whose shell asks for that build is not ready without it,
+# and an addon built before the libvips it links was removed counts as missing.
+if [ "$(uname -s)" = "Linux" ] && [ "${BIRDBRAIN_TEST_SYSTEM_SHARP:-}" = "1" ]; then
+  if ! node --input-type=module -e "
+    import { systemSharpAddon } from './scripts/check.mjs'
+    import { addonLoadError } from './scripts/test-sharp-load.mjs'
+    const addon = systemSharpAddon(process.cwd(), process.arch)
+    const problem = addon ? addonLoadError(addon) : 'node_modules/sharp is missing'
+    if (problem) {
+      console.error(problem)
+      process.exit(1)
+    }
+  "; then
+    log "ERROR: BIRDBRAIN_TEST_SYSTEM_SHARP=1 is set, but the test-only sharp does not load (reason above)."
+    log "       Run 'pnpm build:test-sharp' to see why it did not build; docs/agents/testing.md,"
+    log "       \"sharp under Electron on Linux\", says which libvips it needs. Or unset the variable."
+    exit 1
+  fi
+  log "test-only sharp loads"
+fi
+
 # These come from the system package manager, which needs root, so they are reported, not
 # installed. Preflight's coverage step requires jq and OpenSSL; the posting skills use gh.
 for tool in git jq openssl gh; do

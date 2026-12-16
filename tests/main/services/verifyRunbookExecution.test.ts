@@ -2139,6 +2139,106 @@ describe("the runbook's receipt block under a plain shell", () => {
   }
 })
 
+// #2253: the merge-head block once piped its chain scan into the loop that compares heads, so
+// a chain jq could not read sent no heads and the block exited 0 on the heads of the others.
+describe("the runbook's merge-head block under a plain shell", () => {
+  const headBlocks = extractRunbookBlocks(
+    buildVerifyRunbook(
+      {
+        requiredSchemaVersion: MANIFEST_SCHEMA_VERSION,
+        readerSchemaVersion: MANIFEST_SCHEMA_VERSION,
+        appVersion: '0.0.0'
+      },
+      { holdsPassiveCapture: false }
+    )
+  ).filter((block) => block.code.includes('echo "head OK'))
+  const [headBlock] = headBlocks
+  const memberChain = memberChainPath(RECEIPT_MEMBER_ID)
+  const lineageChain = lineageChainPath('source-case', RECEIPT_MEMBER_ID)
+  let dir = ''
+
+  /** `head OK` for each head the `merge` entries of `chain` name, read before any damage. */
+  const headsOf = (chain: string): string[] =>
+    readFileSync(join(dir, chain), 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { type: string; heads?: Array<Record<string, unknown>> })
+      .filter((entry) => entry.type === 'merge')
+      .flatMap(({ heads }) => heads!.map((h) => `head OK: ${h.installationId} #${h.index}`))
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'bb-runbook-heads-'))
+    // Each chain holds a `merge` naming the other's head, so each damaged case below
+    // still has a matching head in the chain it left readable.
+    writeReceiptPackage(dir, { memberReceipt: true })
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('finds the one merge-head block', () => {
+    expect(headBlocks).toHaveLength(1)
+    expect(headBlock.section).toMatch(/^Shared Case packages/)
+    expect(headBlock.placeholders).toEqual([])
+  })
+
+  const UNREAD_CHAIN = [
+    {
+      name: "a member's chain holds a line that is not JSON",
+      damage: () => appendFileSync(join(dir, memberChain), 'not json\n'),
+      unread: memberChain,
+      readable: 'manifest.jsonl'
+    },
+    {
+      name: 'the package manifest holds a line that is not JSON',
+      damage: () => appendFileSync(join(dir, 'manifest.jsonl'), 'not json\n'),
+      unread: 'manifest.jsonl',
+      readable: memberChain
+    },
+    {
+      name: "a member's chain holds a line jq cannot index",
+      damage: () => appendFileSync(join(dir, memberChain), '5\n'),
+      unread: memberChain,
+      readable: 'manifest.jsonl'
+    },
+    {
+      name: 'a lineage chain holds a line that is not JSON',
+      damage: () => {
+        mkdirSync(dirname(join(dir, lineageChain)), { recursive: true })
+        writeFileSync(join(dir, lineageChain), 'not json\n')
+      },
+      unread: lineageChain,
+      readable: null
+    }
+  ]
+
+  for (const shell of ['sh', 'bash'] as const) {
+    it.skipIf(!RUNS)(`exits 0 under ${shell} when every head matches`, () => {
+      const heads = [...headsOf(memberChain), ...headsOf('manifest.jsonl')]
+      expect(heads).toHaveLength(2)
+      const plain = runPlain([headBlock], dir, shell)
+      expect(plain.stdout.trim().split('\n')).toEqual(heads)
+      expect(plain.status).toBe(0)
+    })
+
+    for (const { name, damage, unread, readable } of UNREAD_CHAIN) {
+      it.skipIf(!RUNS)(`exits non-zero under ${shell} when ${name}`, () => {
+        const heads =
+          readable === null
+            ? [...headsOf(memberChain), ...headsOf('manifest.jsonl')]
+            : headsOf(readable)
+        expect(heads.length).toBeGreaterThan(0)
+        damage()
+        const plain = runPlain([headBlock], dir, shell)
+        expect(plain.stdout.trim().split('\n')).toEqual([`CHAIN UNREADABLE: ${unread}`, ...heads])
+        expect(plain.status).not.toBe(0)
+        expect(runRunbookBlocks([headBlock], { cwd: dir }).ok).toBe(false)
+      })
+    }
+  }
+})
+
 describe('runbook block extraction', () => {
   // The blocks are the same in every package; only the manifest schema section
   // and the paragraph on Captures taken without a click vary, and neither holds

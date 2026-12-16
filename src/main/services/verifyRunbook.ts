@@ -666,6 +666,8 @@ installation can hold a chain in both Cases, so the Case decides which file to
 read:
 
 \`\`\`sh
+heads=$(mktemp)
+failed=0
 for f in manifest*.jsonl ${LINEAGE_DIRECTORY}/*/manifest.*.jsonl; do
   [ -e "$f" ] || continue
   case "$f" in
@@ -673,37 +675,41 @@ for f in manifest*.jsonl ${LINEAGE_DIRECTORY}/*/manifest.*.jsonl; do
     *) chain_case= ;;
   esac
   # "-" stands for this Case.
-  jq -rs --arg chain_case "$chain_case" '. as $chain | .[] | select(.type == "merge") | . as $merge
+  if ! jq -rs --arg chain_case "$chain_case" '. as $chain | .[] | select(.type == "merge") | . as $merge
     | (if $chain_case != "" then $chain_case
        else (first($chain[] | select(.type == "import" and .index > $merge.index)) | .sourceCaseId) // "-"
        end) as $merge_case
-    | .heads[] | "\\($merge_case) \\(.installationId) \\(.index) \\(.entryHash)"' "$f"
-done | {
-  failed=0
-  while read -r merge_case id index hash; do
-    if [ "$merge_case" = "-" ]; then
-      chain="manifest.$id.jsonl"
-      [ -e "$chain" ] || chain=${ROOT.manifest}
-    else
-      chain="${LINEAGE_DIRECTORY}/$merge_case/manifest.$id.jsonl"
-      if [ ! -e "$chain" ]; then
-        chain=${ROOT.manifest}
-        for c in manifest*.jsonl; do
-          if jq -e --arg merge_case "$merge_case" 'select(.type == "import" and .sourceCaseId == $merge_case)' "$c" > /dev/null; then
-            chain=$c
-            break
-          fi
-        done
-      fi
+    | .heads[] | "\\($merge_case) \\(.installationId) \\(.index) \\(.entryHash)"' "$f" >>"$heads"; then
+    echo "CHAIN UNREADABLE: $f"; failed=1
+  fi
+done
+# Read from a file, not a pipe: a pipeline's status is its last command's, which drops
+# jq's, and sh and bash run a piped loop in a subshell, which drops the loop's flag.
+while read -r merge_case id index hash; do
+  if [ "$merge_case" = "-" ]; then
+    chain="manifest.$id.jsonl"
+    [ -e "$chain" ] || chain=${ROOT.manifest}
+  else
+    chain="${LINEAGE_DIRECTORY}/$merge_case/manifest.$id.jsonl"
+    if [ ! -e "$chain" ]; then
+      chain=${ROOT.manifest}
+      for c in manifest*.jsonl; do
+        if jq -e --arg merge_case "$merge_case" 'select(.type == "import" and .sourceCaseId == $merge_case)' "$c" > /dev/null; then
+          chain=$c
+          break
+        fi
+      done
     fi
-    actual=$(sed -n "$((index + 1))p" "$chain" | jq -r '.entryHash')
-    if [ "$actual" = "$hash" ]; then echo "head OK: $id #$index"; else echo "head MISMATCH: $id #$index"; failed=1; fi
-  done
-  [ "$failed" = 0 ]
-}
+  fi
+  actual=$(sed -n "$((index + 1))p" "$chain" | jq -r '.entryHash')
+  if [ "$actual" = "$hash" ]; then echo "head OK: $id #$index"; else echo "head MISMATCH: $id #$index"; failed=1; fi
+done <"$heads"
+rm -f "$heads"
+[ "$failed" = 0 ]
 \`\`\`
 
-The block exits non-zero on any \`head MISMATCH\`, as the ${stepRef(5)} blocks do.
+The block exits non-zero on any \`head MISMATCH\`, and on \`CHAIN UNREADABLE\`, for a
+chain \`jq\` fails on, even when every head it could read matches.
 
 An \`exclude\` in the Owner's chain records that the Owner excluded an Exhibit.
 The Exhibit stays in the package, its entry stays in its author's chain, and

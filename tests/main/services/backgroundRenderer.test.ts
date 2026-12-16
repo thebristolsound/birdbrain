@@ -1302,6 +1302,24 @@ describe('the Scroll-to-load step script', () => {
     expect(moved.at(-1)!.state).toEqual({ y: 5100, height: 6000, viewportHeight: 900 })
   })
 
+  it('scrolls a body with more overflow before an inner panel, and ends on body', () => {
+    const doc = new FakeScroller('document', 900, 900)
+    const body = new FakeScroller('body', 6000, 900)
+    const main = new FakeScroller('main', 3000, 900)
+    const step = stepRunner(doc, [main], body)
+
+    const moved = Array.from({ length: 12 }, step)
+
+    expect(moved.map((s) => s.moved.join())).toEqual([
+      ...Array(6).fill('body'),
+      ...Array(3).fill('main'),
+      '',
+      '',
+      ''
+    ])
+    expect(moved.at(-1)!.state).toEqual({ y: 5100, height: 6000, viewportHeight: 900 })
+  })
+
   it('finds nothing to scroll, rather than throwing, in a document with no body', () => {
     // An SVG document has no body.
     const doc = new FakeScroller('document', 900, 900)
@@ -1766,14 +1784,17 @@ describe('the Scroll-to-load scroll lock', () => {
 
   // With no doctype and html, body { height: 100%; overflow: hidden }, Chromium
   // moves body from script, as in standards mode, but the phase keeps lifting
-  // the lock there rather than scrolling body.
+  // the lock there rather than scrolling body. Body starts where a fragment
+  // left it, and the reset, which returns only a standards-mode body to its
+  // top, leaves it there too.
   it('lifts and restores the lock of a quirks-mode page whose body could move', async () => {
     const html = new FakeScroller('html', 5042, 900)
     html.style.overflow = 'hidden'
     const body = new FakeScroller('body', 5042, 900)
+    body.scrollTop = 2000
     let bodyMoved = false
     const afterScript = () => {
-      bodyMoved ||= body.scrollTop !== 0
+      bodyMoved ||= body.scrollTop !== 2000
     }
 
     const wc = pageContents(html, body, { quirks: true, afterScript })
@@ -1805,7 +1826,11 @@ describe('the Scroll-to-load scroll lock', () => {
       const body = new FakeScroller('body', 5042, 900)
       body.scrollTop = bodyTop
       const overflow: string[][] = []
-      const afterScript = () => overflow.push([doc.style.overflow, body.style.overflow])
+      const bodyTops: number[] = []
+      const afterScript = () => {
+        overflow.push([doc.style.overflow, body.style.overflow])
+        bodyTops.push(body.scrollTop)
+      }
 
       const record = await scrollUnderFakeTime(pageContents(doc, body, { afterScript }), 60_000)
 
@@ -1818,9 +1843,10 @@ describe('the Scroll-to-load scroll lock', () => {
       })
       expect(overflow.length).toBeGreaterThan(3)
       expect(overflow.every(([h, b]) => h === '' && b === '')).toBe(true)
-      // The reset picks only a root that can still move down, so body, like an
-      // inner panel, stays at its end for the artifacts.
-      expect(body.scrollTop).toBe(4142)
+      // The steps leave body at its end, and the reset returns it to its top
+      // for the artifacts.
+      expect(bodyTops.at(-2)).toBe(4142)
+      expect(body.scrollTop).toBe(0)
     }
   )
 })

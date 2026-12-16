@@ -279,6 +279,9 @@ function scrollResetScript(priorOverflow: string[] | null): string {
     ${SCROLL_HELPERS}
     const root = pickRoot()
     if (root) setScrollTop(root, 0)
+    // pickRoot returns no root at its end, so a body the steps scrolled to its
+    // end is reset here, and the artifacts start at the top of the page (#2005).
+    if (document.compatMode === 'CSS1Compat' && document.body) setScrollTop(document.body, 0)
     window.scrollTo(0, 0)
     const prior = ${JSON.stringify(priorOverflow)}
     if (prior) {

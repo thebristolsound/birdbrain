@@ -91,7 +91,7 @@ describe('the tool report import rule', () => {
   })
 
   afterAll(() => {
-    for (const root of [clean, probed]) rmSync(root, { recursive: true, force: true })
+    for (const root of [clean, probed]) if (root) rmSync(root, { recursive: true, force: true })
   })
 
   it('passes a package whose production files import only each other', () => {

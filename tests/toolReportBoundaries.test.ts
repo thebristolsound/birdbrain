@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -52,6 +60,14 @@ function tree(files: Record<string, string>): string {
   return root
 }
 
+// On Windows, the recursive delete in the Electron that runs the tests follows a junction and
+// empties what it points at, which here is the repository's own node_modules. So the link goes
+// first, and a link that cannot be removed throws before the delete runs.
+function removeTree(root: string) {
+  unlinkSync(join(root, 'node_modules'))
+  rmSync(root, { recursive: true, force: true })
+}
+
 // `depcruise src` as `pnpm lint:boundaries` runs it, with the repository's rule set.
 function cruise(root: string, ...options: string[]) {
   const result = spawnSync(
@@ -83,7 +99,8 @@ describe('the tool report import rule', () => {
   })
 
   afterAll(() => {
-    for (const root of [clean, probed]) rmSync(root, { recursive: true, force: true })
+    // A tree whose setup failed has no path here, and '' would name the working directory.
+    for (const root of [clean, probed]) if (root) removeTree(root)
   })
 
   it('passes a package whose production files import only each other', () => {

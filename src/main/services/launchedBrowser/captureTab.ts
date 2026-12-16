@@ -50,11 +50,12 @@ export class CaptureAbandoned extends Error {
 }
 
 // A tab behind another in its window (`document.visibilityState` is `hidden`). The full-page
-// screenshot of such a tab did not answer on Chromium 154 in the probe (P2), nor on Chrome for
-// Testing 149 in this step's suite, so the Capture is refused before anything is taken. The tab can
-// still go behind another after `captureTab`'s second read of it, and then a screenshot that does
-// not answer runs to its time limit. Whether the engine should bring the tab to the front instead is
-// a question for the maintainer.
+// screenshot of some such tabs did not answer, on Chromium 154 in the probe (P2) and on Chrome for
+// Testing 149 in this step's suite. Others do answer, such as one hidden by Ctrl+T on that same
+// Chrome for Testing. The refusal covers both, before anything is taken. The tab can still go
+// behind another after `captureTab`'s second read of it, and then a screenshot that does not answer
+// runs to its time limit. Whether the engine should bring the tab to the front instead is a question
+// for the maintainer.
 export class TabNotInFront extends Error {
   readonly code = 'TAB_NOT_IN_FRONT'
   constructor() {

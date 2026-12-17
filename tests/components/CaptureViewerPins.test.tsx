@@ -335,6 +335,26 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     expect(shapes.map((s) => s.id)).toEqual(['shape-held'])
   })
 
+  it('holds when the pin is undone while the autosave is being written', async () => {
+    await openViewer()
+    await dropPin('Note')
+    let finish = () => {}
+    save.mockImplementationOnce(
+      (params: SaveAnnotationsParams) =>
+        new Promise((resolve) => {
+          finish = () => resolve(storeLayer(params))
+        })
+    )
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+
+    undo()
+    await waitFor(() => expect(pins).toEqual([]))
+    finish()
+    await waitFor(() => expect(saves).toBe(2), { timeout: 3000 })
+    expect(shapes).toEqual([])
+    expect(markers()).toEqual([])
+  })
+
   it('is saved when the Operator leaves the Capture before the autosave', async () => {
     const view = await openViewer()
     await dropPin('Note')

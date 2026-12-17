@@ -116,7 +116,13 @@ export function AnnotationEditor(props: Props) {
     debounceRef.current = setTimeout(() => {
       mutations.save.mutate(
         { captureId, shapes: editor.shapes, imageWidth, imageHeight },
-        { onSuccess: () => editor.clearDirty() }
+        {
+          onSuccess: () => {
+            // A change made during the save still has to be saved. Clean here, the
+            // editor would read the older layer back, with a pin undone meanwhile.
+            if (editorRef.current.shapes === editor.shapes) editor.clearDirty()
+          }
+        }
       )
     }, 800)
     return () => {

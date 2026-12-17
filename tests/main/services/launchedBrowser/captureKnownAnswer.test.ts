@@ -987,9 +987,9 @@ describe.skipIf(skipReason !== null)(
 
     // Two page changes with the first page's screenshot open, and then Back. The browser answers that
     // screenshot once it draws the restored page. Drawing is paused around the commands, so that
-    // answer always comes while the last Capture's own screenshot is open.
+    // answer always comes after the last Capture has sent its own.
     it('stores nothing when a screenshot from two pages ago is answered during a Capture', async () => {
-      const gpu = gpuProcessOf(browser.pid)
+      const gpu = gpuProcessOf(browser.pid as number)
       const shotsSent = (): number =>
         browser.client.commandLog().filter((method) => method === 'Page.captureScreenshot').length
       // A Capture started with drawing paused. `once` runs when its screenshot has been sent.

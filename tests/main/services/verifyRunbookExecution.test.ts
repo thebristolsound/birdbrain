@@ -2173,10 +2173,10 @@ describe("the runbook's receipt block under a plain shell", () => {
     caseId: RECEIPT_CASE_ID,
     memberInstallationId: id
   })
-  const merge = (id: string) => ({
+  const merge = (id: string, index = 0) => ({
     type: 'merge',
     caseId: RECEIPT_CASE_ID,
-    heads: [{ installationId: id, index: 0, entryHash: 'e'.repeat(64) }]
+    heads: [{ installationId: id, index, entryHash: 'e'.repeat(64) }]
   })
   const memberPem = (): string => {
     const add = entriesOf('manifest.jsonl').find(
@@ -2184,12 +2184,22 @@ describe("the runbook's receipt block under a plain shell", () => {
     )
     return add!.memberPublicKeyPem as string
   }
-  // The package as the member exports it: its own chain is manifest.jsonl, signed by `key`.
-  const exportedByMember = (key: string): void => {
-    cpSync(join(dir, 'manifest.jsonl'), join(dir, memberChainPath(RECEIPT_OWNER_ID)))
+  const ownerChain = memberChainPath(RECEIPT_OWNER_ID)
+  // The package as the member exports it: its own chain is manifest.jsonl, signed by `key`,
+  // and ends in a merge of the Owner's chain, which anchors the Owner's key as verify.sh's
+  // step 4a requires. A null `anchor` leaves that merge out.
+  const exportedByMember = (key: string, anchor: number | null = 0): void => {
+    cpSync(join(dir, 'manifest.jsonl'), join(dir, ownerChain))
     cpSync(join(dir, memberChain), join(dir, 'manifest.jsonl'))
     rmSync(join(dir, memberChain))
     writeFileSync(join(dir, 'signing-public-key.pem'), key)
+    if (anchor !== null) append('manifest.jsonl', merge(RECEIPT_OWNER_ID, anchor))
+  }
+  // Rewrites the first entry of the Owner's chain, its own member-add, after a member export.
+  const ownerClaim = (change: Record<string, unknown>): void => {
+    const [first, ...rest] = entriesOf(ownerChain)
+    const lines = [{ ...first, ...change }, ...rest].map((e) => JSON.stringify(e))
+    writeFileSync(join(dir, ownerChain), `${lines.join('\n')}\n`)
   }
   // A fork of the Case: the Owner's chain continues past an import of it, and the member's
   // chain is a lineage chain of the source Case.
@@ -2200,6 +2210,29 @@ describe("the runbook's receipt block under a plain shell", () => {
     rmSync(join(dir, memberChain))
   }
   const forkChain = lineageChainPath(RECEIPT_CASE_ID, RECEIPT_MEMBER_ID)
+  const ownerAdd = () => ({ ...memberAdd(RECEIPT_OWNER_ID, 'CO'), role: 'owner' })
+  // The fork shared after its import with the source Case's member, who exports it: the
+  // Owner's member-add for the fork sits at index 5, and the member's fork chain merges the
+  // Owner's chain at `anchor`.
+  const forkExportedByMember = (anchor: number): void => {
+    const key = memberPem()
+    forked()
+    append('manifest.jsonl', ownerAdd(), {
+      ...memberAdd(RECEIPT_MEMBER_ID, 'RM'),
+      memberPublicKeyPem: key
+    })
+    cpSync(join(dir, 'manifest.jsonl'), join(dir, ownerChain))
+    const own = { ...merge(RECEIPT_OWNER_ID, anchor), caseId: 'fork-2254', index: 0 }
+    writeFileSync(join(dir, 'manifest.jsonl'), `${JSON.stringify(own)}\n`)
+    writeFileSync(join(dir, 'signing-public-key.pem'), key)
+  }
+  // A chain an attacker adds, unsigned, whose only entry claims the Owner.
+  const FORGED_ID = 'installation-forged-2254'
+  const forgedOwner = (): void =>
+    writeFileSync(
+      join(dir, memberChainPath(FORGED_ID)),
+      `${JSON.stringify({ ...memberAdd(FORGED_ID, 'FO'), role: 'owner', index: 0 })}\n`
+    )
 
   const ROSTER = [
     {
@@ -2247,6 +2280,91 @@ describe("the runbook's receipt block under a plain shell", () => {
       name: "a member exported the package under the Owner's key",
       damage: () => exportedByMember(getPublicKeyPem()),
       says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    // verify.sh's pem() trims only the ends, so a blank inside a line makes another key.
+    {
+      name: 'a member exported the package under a key with a blank inside a line',
+      damage: () => exportedByMember(memberPem().replace('\n', ' \n')),
+      says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    // #2254 review: an unsigned chain claiming the Owner once replaced the roster.
+    {
+      name: 'an unsigned chain claims the Owner of a fork missing its source chain',
+      damage: () => {
+        forked()
+        rmSync(join(dir, forkChain))
+        forgedOwner()
+      },
+      says: [
+        `OWNER CHAIN NOT ANCHORED: ${memberChainPath(FORGED_ID)}`,
+        `MEMBER CHAIN MISSING: ${forkChain} (member RM)`
+      ].join('\n')
+    },
+    {
+      name: "no merge in the member's chain names the Owner's chain",
+      damage: () => exportedByMember(memberPem(), null),
+      says: `OWNER CHAIN NOT ANCHORED: ${ownerChain}`
+    },
+    {
+      name: "the merge of the Owner's chain stops before the Owner's member-add",
+      damage: () => forkExportedByMember(4),
+      says: `OWNER CHAIN NOT ANCHORED: ${ownerChain}`
+    },
+    {
+      name: 'a chain claims the Owner at an index that is not a number',
+      damage: () => {
+        exportedByMember(memberPem())
+        rmSync(join(dir, ownerChain))
+        writeFileSync(
+          join(dir, memberChainPath(FORGED_ID)),
+          `${JSON.stringify({ ...memberAdd(FORGED_ID, 'FO'), role: 'owner', index: '-1' })}\n`
+        )
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
+      name: 'two chains claim the Owner',
+      damage: () => {
+        exportedByMember(memberPem())
+        forgedOwner()
+      },
+      says: [
+        `OWNER CHAIN NOT ANCHORED: ${memberChainPath(FORGED_ID)}`,
+        'OWNER CLAIMED BY 2 CHAINS'
+      ].join('\n')
+    },
+    {
+      name: "the Owner's chain is missing from a package a member exported",
+      damage: () => {
+        exportedByMember(memberPem())
+        rmSync(join(dir, ownerChain))
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
+      name: "the Owner's chain sits under another member's name",
+      damage: () => {
+        exportedByMember(memberPem())
+        cpSync(join(dir, ownerChain), join(dir, memberChainPath(OTHER_ID)))
+        rmSync(join(dir, ownerChain))
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
+      name: "the first member-add of the Owner's chain names a member",
+      damage: () => {
+        exportedByMember(memberPem())
+        ownerClaim({ role: 'member' })
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
+      name: "the Owner's member-add carries no key",
+      damage: () => {
+        exportedByMember(memberPem())
+        ownerClaim({ memberPublicKeyPem: null })
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
     }
   ]
 
@@ -2264,6 +2382,14 @@ describe("the runbook's receipt block under a plain shell", () => {
     {
       name: 'a member exported the package under its own key with CRLF line ends',
       change: () => exportedByMember(memberPem().split('\n').join('\r\n'))
+    },
+    {
+      name: 'a member exported the package under its own key with blank ends',
+      change: () => exportedByMember(`\n ${memberPem()}\t\n`)
+    },
+    {
+      name: "a member exported the fork, merging the Owner's chain at its member-add",
+      change: () => forkExportedByMember(5)
     }
   ]
 

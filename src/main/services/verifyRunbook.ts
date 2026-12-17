@@ -41,6 +41,9 @@ const ROOT = PACKAGE_ROOT_FILES
 
 // The entry types only a Shared Case writes, as code spans.
 const SHARED_CASE_TYPES = [...SHARED_CASE_ENTRY_TYPES].map((type) => `\`${type}\``).join(', ')
+const SHARED_CASE_TYPE_TEST = [...SHARED_CASE_ENTRY_TYPES]
+  .map((type) => `.type == "${type}"`)
+  .join(' or ')
 
 function runbookHeading(number: VerifyStepNumber): string {
   return `## Step ${number} — ${verifyStep(number).runbookTitle}`
@@ -560,26 +563,55 @@ for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*
     fi
   done <"$list"
 done
-# The chains that hold a roster: ${ROOT.manifest}, unless its entries since its last import
-# hold no member-add and a member chain's first such entry names its own member the Owner.
-if [ "$(jq -s 'map(objects) | (map(select(.type == "import") | .index) | max // 0) as $cut
-  | any(.[]; .index >= $cut and .type == "member-add")' ${ROOT.manifest} 2>/dev/null)" = false ]; then
+# The chain that holds the roster: ${ROOT.manifest}, unless its entries since its last import
+# hold no member-add. Then it is the member chain whose first such entry names its own member
+# the Owner, once a merge in ${ROOT.manifest} names that chain at or past that entry.
+segment=$(jq -rs 'map(objects) | (map(select(.type == "import") | .index) | max // 0) as $cut
+  | [.[] | select(.index >= $cut)]
+  | if any(.[]; .type == "member-add") then "roster"
+    elif any(.[]; ${SHARED_CASE_TYPE_TEST}
+      or (.type == "exhibit" and .memberCode != null)) then "member" else "none" end' \\
+  ${ROOT.manifest} 2>/dev/null)
+claims=0
+unread=0
+if [ "$segment" = member ] || [ "$segment" = none ]; then
   for chain in ${memberChainPath('*')}; do
     [ -e "$chain" ] || continue
-    jq -se --arg chain "$chain" 'map(objects)
+    claim=$(jq -rs --arg chain "$chain" 'map(objects)
       | (map(select(.type == "import") | .index) | max // 0) as $cut
       | first(.[] | select(.index >= $cut and .type == "member-add"))
-      | .role == "owner" and (.memberPublicKeyPem | type) == "string"
-        and "${memberChainPath('\\(.memberInstallationId)')}" == $chain' "$chain" >/dev/null 2>&1 &&
+      | select(.role == "owner" and (.memberPublicKeyPem | type) == "string"
+        and (.index | type) == "number"
+        and "${memberChainPath('\\(.memberInstallationId)')}" == $chain)
+      | "\\(.index) \\(.memberInstallationId)"' "$chain" 2>/dev/null) || { unread=1; continue; }
+    [ -n "$claim" ] || continue
+    claims=$((claims + 1))
+    if [ "$(jq -s --arg id "\${claim#* }" --argjson at "\${claim%% *}" '[.[] | objects
+      | select(.type == "merge") | .heads[]? | objects | select(.installationId == $id)
+      | .index | numbers] | (max // -1) >= $at' ${ROOT.manifest})" = true ]; then
       echo "$chain" >>"$owners"
+    else
+      echo "OWNER CHAIN NOT ANCHORED: $chain"; failed=1
+    fi
   done
+  [ "$claims" -le 1 ] || { echo "OWNER CLAIMED BY $claims CHAINS"; failed=1; }
+  # A member's chain names no roster, so one it can read must claim the Owner.
+  if [ "$segment" = member ] && [ "$claims" = 0 ] && [ "$unread" = 0 ]; then
+    echo "OWNER CHAIN MISSING: ${ROOT.manifest} is a member's chain"; failed=1
+  fi
 fi
 [ -s "$owners" ] || echo ${ROOT.manifest} >"$owners"
 while IFS= read -r owner; do
   # In a package a member exported, ${ROOT.manifest} is the chain of the member whose key
   # ${ROOT.signingPublicKey} is.
   if [ "$owner" = ${ROOT.manifest} ]; then exporter=; else exporter=$(cat ${ROOT.signingPublicKey}); fi
-  if jq -rs --arg exporter "$exporter" 'def key: explode | map(select(. > 32)) | implode;
+  # A key compares as ${ROOT.verifyScript} compares it: CRLF read as LF, blank ends trimmed.
+  if jq -rs --arg exporter "$exporter" 'def blank: . == 32 or (. >= 9 and . <= 13) or . == 160
+      or . == 5760 or (. >= 8192 and . <= 8202) or . == 8232 or . == 8233 or . == 8239
+      or . == 8287 or . == 12288 or . == 65279;
+    def key: split("\\r\\n") | join("\\n") | explode as $c
+      | [range(0; $c | length) | select($c[.] | blank | not)] as $k
+      | if ($k | length) == 0 then "" else $c[$k[0]:$k[-1] + 1] | implode end;
     map(objects) as $chain
     | ([$chain[] | select(.type == "import")] | sort_by(.index)) as $imports
     | [range(0; ($imports | length) + 1) as $k
@@ -615,6 +647,16 @@ holds no JSON object.
 
 It also exits non-zero on \`MEMBER CHAIN MISSING\`, naming a member chain the roster
 requires and the package does not hold, whether or not any chain holds a receipt.
+The roster is the one in \`${ROOT.manifest}\` unless its entries since its last
+\`import\` hold no \`member-add\`. Then it is the member chain whose own first
+\`member-add\` since its last \`import\` names that chain's member with role
+\`owner\`, and only once a \`merge\` in \`${ROOT.manifest}\` names that chain at or
+past that \`member-add\`. The block prints \`OWNER CHAIN NOT ANCHORED\` for a chain
+that claims the Owner with no such \`merge\`, and \`OWNER CLAIMED BY\` when more
+than one chain claims the Owner. When those entries of \`${ROOT.manifest}\` hold no
+\`member-add\` but do hold another entry only a Shared Case writes, it is a
+member's chain, and the block prints \`OWNER CHAIN MISSING\` when every member
+chain reads and none claims the Owner. Each of these exits non-zero.
 The roster requires a chain for every member a \`member-add\` names except the
 Owner, and except a member revoked before any \`merge\` named its chain, since the
 Owner never received that chain. In a fork, the roster in the entries before each

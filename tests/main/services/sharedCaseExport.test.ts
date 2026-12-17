@@ -2684,6 +2684,54 @@ describe('Shared Case export, import and fork (#1511)', () => {
           missing(localId, 'RP', `lineage Case ${caseId}: `)
         )
       })
+
+      it('fails a fork beside an unsigned chain claiming the Owner, as verify.sh does', async () => {
+        memberReplica()
+        const out = join(tempDir, 'fork.birdbrain')
+        await exportCaseArchive(caseId, out)
+        deleteCase(caseId)
+        const { newCaseId } = await importCaseArchive(out)
+        const { dir, zip } = await exportPackage(newCaseId)
+        const lineage = lineageChainPath(caseId, localId)
+        const forged = 'installation-forged-2254'
+        rmSync(join(dir, lineage))
+        writeFileSync(
+          join(dir, memberChainPath(forged)),
+          `${JSON.stringify({
+            type: 'member-add',
+            role: 'owner',
+            memberInstallationId: forged,
+            memberPublicKeyPem: 'k',
+            index: 0
+          })}\n`
+        )
+
+        expect(receiptBlock(dir, zip)).toEqual({
+          stdout: [
+            `OWNER CHAIN NOT ANCHORED: ${memberChainPath(forged)}`,
+            `MEMBER CHAIN MISSING: ${lineage} (member RP)`
+          ].join('\n'),
+          status: 1
+        })
+        const run = runVerifyScript(dir)
+        expect(run.status).toBe(1)
+        expect(findings(run.output, 'FAIL')).toContain(
+          `FAIL [step 4a] no merge in manifest.jsonl names the Owner's chain (${forged}), ` +
+            'so its key cannot be anchored'
+        )
+      })
+
+      it("fails a member's package missing the Owner's chain, as verify.sh does", async () => {
+        memberReplica()
+        const { dir, zip } = await exportPackage()
+        rmSync(join(dir, memberChainPath(PEER_ID)))
+
+        expect(receiptBlock(dir, zip)).toEqual({
+          stdout: "OWNER CHAIN MISSING: manifest.jsonl is a member's chain",
+          status: 1
+        })
+        expect(runVerifyScript(dir).status).toBe(1)
+      })
     })
   })
 })

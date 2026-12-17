@@ -208,7 +208,7 @@ describe('popup case select', () => {
     // The deep link was replaced, not supplemented: app settings are reached
     // from the options page's own footnote now (#406).
     expect(createdTabs).toEqual([])
-    expect(screen.getByRole('button', { name: 'Stop session' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /session/i })).toBeNull()
   })
 
   it('stops an active session', async () => {
@@ -217,8 +217,11 @@ describe('popup case select', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Stop session' }))
 
-    await waitFor(() => expect(vi.mocked(stopSession)).toHaveBeenCalled())
-    expect(sentMessages.some((m) => m.type === 'SESSION_STOPPED')).toBe(true)
+    await waitFor(() => expect(sentMessages.some((m) => m.type === 'SESSION_STOPPED')).toBe(true))
+    expect(vi.mocked(stopSession)).toHaveBeenCalledTimes(1)
+    expect(sentMessages.some((m) => m.type === 'STOP_CAPTURE')).toBe(false)
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe('Connected')
+    expect(screen.queryByRole('button', { name: /^Stop/ })).toBeNull()
   })
 
   it('offers a retry when the desktop app is not running', async () => {
@@ -492,6 +495,7 @@ describe('popup page status', () => {
   })
 
   it('hides Capture now in the just-captured state', async () => {
+    vi.mocked(getStatus).mockResolvedValue(status({ sessionActive: true }))
     backgroundReplies = {
       GET_PAGE_STATUS: pageStatus({ lastCapture: { at: Date.now(), manifestIndex: 42 } })
     }
@@ -507,13 +511,6 @@ describe('popup page status', () => {
     expect(await screen.findByText('Capture status unavailable')).toBeTruthy()
   })
 
-  it('shows stop failures to the operator', async () => {
-    vi.mocked(stopSession).mockRejectedValueOnce(new Error('offline'))
-    await renderPopup()
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop session' }))
-    expect(await screen.findByRole('alert')).toBeTruthy()
-  })
-
   it('hides Capture now and says why when the page is ignored by an operator rule', async () => {
     backgroundReplies = {
       GET_PAGE_STATUS: pageStatus({ blocked: { reason: 'user', pattern: 'secret.example.*' } })
@@ -525,7 +522,7 @@ describe('popup page status', () => {
     expect(screen.getByText("Selectors don't run on ignored pages.")).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
     expect(screen.getByText(/Right-click the page to capture/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Stop session' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Stop/ })).toBeNull()
   })
 
   it('names the built-in scheme list rather than a pattern for a chrome:// page', async () => {
@@ -667,9 +664,255 @@ describe('popup page status', () => {
     expect(screen.getByText('Serializing page and assets')).toBeTruthy()
     // A second click must not queue a second capture of the same page.
     expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Stop capture' }))
-    await waitFor(() =>
-      expect(sentMessages.some((m) => m.type === 'STOP_CAPTURE' && m.tabId === 7)).toBe(true)
-    )
+    expect(screen.getByRole('button', { name: 'Stop capture' })).toBeTruthy()
+  })
+})
+
+// Stop capture used to end the Capture Session too, which closes the browser it launched (#2335).
+describe('Stop capture and Stop session', () => {
+  const STOPPING = 'Stopping capture before saving.'
+  const CAPTURE_NOT_STOPPED = 'Could not stop the capture. Try again.'
+  const SESSION_NOT_STOPPED = 'Could not stop the session. Try again.'
+
+  const button = (name: string) => screen.queryByRole('button', { name })
+  const stops = () => screen.queryAllByRole('button', { name: /^Stop/ }).map((b) => b.textContent)
+  const sent = (type: string) => sentMessages.filter((m) => m.type === type)
+  const alerts = () => screen.queryAllByRole('alert').map((a) => a.textContent)
+  const dot = () => screen.getByRole('status').getAttribute('aria-label')
+  const click = (name: string) =>
+    act(async () => void fireEvent.click(screen.getByRole('button', { name })))
+
+  async function openPopup(on: { session: boolean; capture: boolean }): Promise<void> {
+    vi.mocked(getStatus).mockResolvedValue(status({ sessionActive: on.session }))
+    backgroundReplies = {
+      GET_PAGE_STATUS: pageStatus({ capturing: on.capture }),
+      STOP_CAPTURE: { message: STOPPING }
+    }
+    await renderPopup()
+    await screen.findByText(on.capture ? 'Capturing…' : 'Not captured yet')
+  }
+
+  it.each([
+    { session: true, capture: true, offered: ['Stop capture', 'Stop session'] },
+    { session: true, capture: false, offered: ['Stop session'] },
+    { session: false, capture: true, offered: ['Stop capture'] },
+    { session: false, capture: false, offered: [] }
+  ])(
+    'offers $offered with session: $session and Capture: $capture',
+    async ({ offered, ...running }) => {
+      await openPopup(running)
+      expect(stops()).toEqual(offered)
+    }
+  )
+
+  it('stops the Capture alone and leaves the session running', async () => {
+    await openPopup({ session: true, capture: true })
+    await click('Stop capture')
+
+    expect(sent('STOP_CAPTURE')).toEqual([{ type: 'STOP_CAPTURE', tabId: 7 }])
+    expect(alerts()).toEqual([STOPPING])
+    expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
+    expect(sent('SESSION_STOPPED')).toEqual([])
+    expect(dot()).toBe('Recording')
+    expect(button('Stop session')).toBeTruthy()
+  })
+
+  it('stops the session alone and leaves the Capture running', async () => {
+    await openPopup({ session: true, capture: true })
+    await click('Stop session')
+
+    expect(vi.mocked(stopSession)).toHaveBeenCalledTimes(1)
+    expect(sent('SESSION_STOPPED')).toHaveLength(1)
+    expect(sent('STOP_CAPTURE')).toEqual([])
+    expect(dot()).toBe('Connected')
+    expect(stops()).toEqual(['Stop capture'])
+  })
+
+  // jsdom lays nothing out, so this pins what the places follow from: Stop capture has its own
+  // container, and Stop session keeps its element and its column whatever else is on screen.
+  it('does not move Stop session to where Stop capture was when the Capture ends', async () => {
+    await openPopup({ session: true, capture: false })
+    const stopSessionButton = button('Stop session')!
+    const { className } = stopSessionButton
+    const row = stopSessionButton.parentElement!
+    expect(row.className).toContain('grid-cols-2')
+    expect(button('Capture now')!.className).toContain('col-start-2')
+    const unmoved = () => {
+      expect(button('Stop session')).toBe(stopSessionButton)
+      expect(row.firstElementChild).toBe(stopSessionButton)
+      expect(stopSessionButton.className).toBe(className)
+    }
+
+    vi.useFakeTimers()
+    try {
+      backgroundReplies.MANUAL_CAPTURE = { started: true, blocked: null, notReady: false }
+      backgroundReplies.GET_PAGE_STATUS = pageStatus({ capturing: true })
+      await click('Capture now')
+      const stopCapture = button('Stop capture')!
+      const place = stopCapture.parentElement!
+      expect(place.contains(row) || row.contains(place)).toBe(false)
+      expect(row.childElementCount).toBe(1)
+      unmoved()
+
+      await click('Stop capture')
+      backgroundReplies.GET_PAGE_STATUS = pageStatus()
+      await act(() => vi.advanceTimersByTimeAsync(800))
+      expect(button('Stop capture')).toBeNull()
+      expect(place.isConnected).toBe(true)
+      expect(place.querySelector('button')).toBeNull()
+      unmoved()
+
+      // The second click of a double press, on what is left of the button it was meant for.
+      await act(async () => {
+        fireEvent.click(stopCapture)
+        fireEvent.click(place)
+      })
+      expect(sent('STOP_CAPTURE')).toHaveLength(1)
+      expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks again, and only for the Capture, when Stop capture is pressed twice', async () => {
+    await openPopup({ session: true, capture: true })
+    await click('Stop capture')
+    await click('Stop capture')
+
+    expect(sent('STOP_CAPTURE')).toHaveLength(2)
+    expect(alerts()).toEqual([STOPPING])
+    expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
+    expect(dot()).toBe('Recording')
+  })
+
+  it.each([
+    ['the background does not answer', () => delete backgroundReplies.STOP_CAPTURE],
+    [
+      'the tab cannot be read',
+      () => void (chrome.tabs.query = ((_q: unknown, cb: (t: []) => void) => cb([])) as never)
+    ]
+  ])('says the Capture could not be stopped when %s', async (_why, breakStop) => {
+    await openPopup({ session: true, capture: true })
+    breakStop()
+    await click('Stop capture')
+
+    expect(alerts()).toEqual([CAPTURE_NOT_STOPPED])
+    expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
+    expect(dot()).toBe('Recording')
+  })
+
+  it('shows the session running after a failed Stop session, until one succeeds', async () => {
+    vi.mocked(stopSession).mockRejectedValueOnce(new Error('offline'))
+    await openPopup({ session: true, capture: true })
+    await click('Stop session')
+    expect(alerts()).toEqual([SESSION_NOT_STOPPED])
+    expect(sent('SESSION_STOPPED')).toEqual([])
+    expect(dot()).toBe('Recording')
+    expect((button('Stop session') as HTMLButtonElement).disabled).toBe(false)
+
+    // Each action keeps its own message.
+    await click('Stop capture')
+    expect(alerts()).toEqual([STOPPING, SESSION_NOT_STOPPED])
+
+    await click('Stop session')
+    expect(alerts()).toEqual([STOPPING])
+    expect(dot()).toBe('Connected')
+  })
+
+  describe('around a Case switch', () => {
+    const NIGHTJAR = { id: 'case-a', name: 'Operation Nightjar' }
+    const REFUSED =
+      'Not switched to Kestrel. Birdbrain stays in Operation Nightjar while a browser it launched is open.'
+    const NOT_SWITCHED = 'Birdbrain did not switch to Kestrel.'
+
+    function held<T>(): { promise: Promise<T>; answer: (value: T) => void } {
+      let answer!: (value: T) => void
+      const promise = new Promise<T>((resolve) => (answer = resolve))
+      return { promise, answer }
+    }
+
+    const pickKestrel = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: /Kestrel/ }))
+      })
+
+    beforeEach(() => {
+      vi.mocked(activateCase).mockResolvedValue({ status: 'refused', case: NIGHTJAR })
+    })
+
+    it('drops the launched-browser refusal once Stop session has closed that browser', async () => {
+      await openPopup({ session: true, capture: false })
+      await pickKestrel()
+      expect(alerts()).toEqual([REFUSED])
+
+      vi.mocked(stopSession).mockRejectedValueOnce(new Error('offline'))
+      await click('Stop session')
+      expect(alerts()).toEqual([REFUSED, SESSION_NOT_STOPPED])
+
+      await click('Stop session')
+      expect(alerts()).toEqual([])
+    })
+
+    it('keeps the session stopped when the status the switch waits for arrives after it', async () => {
+      await openPopup({ session: true, capture: false })
+      const late = held<CaptureServerStatus>()
+      vi.mocked(getStatus).mockReturnValue(late.promise)
+      await pickKestrel()
+
+      await click('Stop session')
+      expect(dot()).toBe('Connected')
+      // Written before the app stopped the session.
+      await act(async () => late.answer(status({ sessionActive: true })))
+
+      expect(dot()).toBe('Connected')
+      expect(stops()).toEqual([])
+      // The browser that held the Case has closed, so the refusal no longer names it.
+      expect(alerts()).toEqual([NOT_SWITCHED])
+    })
+
+    it('stops the session while the switch is unanswered, then follows the switch', async () => {
+      const reply = held<Awaited<ReturnType<typeof activateCase>>>()
+      vi.mocked(activateCase).mockReturnValue(reply.promise)
+      await openPopup({ session: true, capture: false })
+      await pickKestrel()
+
+      await click('Stop session')
+      expect(vi.mocked(stopSession)).toHaveBeenCalledTimes(1)
+      expect(dot()).toBe('Connected')
+
+      const KESTREL = { id: 'case-b', name: 'Kestrel' }
+      vi.mocked(getStatus).mockResolvedValue(status({ activeCase: KESTREL }))
+      await act(async () => reply.answer({ status: 'ok', case: KESTREL }))
+      expect(screen.getByRole('button', { name: /Kestrel/ })).toBeTruthy()
+      expect(alerts()).toEqual([])
+      expect(stops()).toEqual([])
+    })
+
+    it('keeps the session stopped when the answer to Retry arrives after it', async () => {
+      await openPopup({ session: true, capture: false })
+      const stop = held<Awaited<ReturnType<typeof stopSession>>>()
+      vi.mocked(stopSession).mockReturnValue(stop.promise)
+      await click('Stop session')
+      vi.mocked(getStatus).mockRejectedValue(new Error('offline'))
+      await pickKestrel()
+
+      const late = held<CaptureServerStatus>()
+      vi.mocked(getStatus).mockReturnValue(late.promise)
+      await click('Retry connection')
+      await act(async () => stop.answer({ status: 'ok', sessionActive: false }))
+      await act(async () => late.answer(status({ sessionActive: true })))
+
+      expect(dot()).toBe('Connected')
+      expect(stops()).toEqual([])
+    })
+
+    it('offers Stop session for a session the switch finds was started in the app', async () => {
+      await openPopup({ session: false, capture: false })
+      vi.mocked(getStatus).mockResolvedValue(status({ sessionActive: true }))
+      await pickKestrel()
+
+      expect(stops()).toEqual(['Stop session'])
+    })
   })
 })

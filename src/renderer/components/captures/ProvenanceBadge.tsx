@@ -9,7 +9,8 @@ import {
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import type { Capture, HashVerification } from '@shared/types'
-import { settingsQueryOptions, useVerifyCapture } from '@renderer/lib/queries'
+import { settingsQueryOptions } from '@renderer/lib/api/settings'
+import { useVerifyCapture } from '@renderer/lib/api/captures'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
 
 interface Props {

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { ConfirmDialog } from '@renderer/components/settings/db/ConfirmDialog'
 import {
   DatabaseCopiesCard,
@@ -48,7 +49,44 @@ const CONFIRM_LABELS: Record<string, string> = {
   'restore-snapshot': 'Restore'
 }
 
+function UtilCard({
+  title,
+  description,
+  result,
+  notice,
+  showResult,
+  children
+}: {
+  title: string
+  description: string
+  result?: UtilityResult
+  // Shown in place of the plain result line, unless `showResult` keeps that line below it.
+  notice?: ReactNode
+  showResult?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div className="rounded-lg border border-border p-4">
+      <div className="mb-1 text-sm font-semibold text-text-primary">{title}</div>
+      <p className="mb-3 text-xs text-text-muted">{description}</p>
+      <div className="flex items-center gap-3">{children}</div>
+      {notice && <div className="mt-3">{notice}</div>}
+      {(!notice || showResult) && result && (
+        <div
+          className={`mt-2 text-xs ${
+            result.type === 'success' ? 'text-success-fg' : 'text-danger-fg'
+          }`}
+        >
+          {result.message}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function DbUtilities() {
+  // A ticking clock keeps the copies' ages current while the panel stays open.
+  const now = useTimeTick(60_000)
   const {
     vacuum,
     rebuildFts,
@@ -312,54 +350,18 @@ export function DbUtilities() {
     }
   }
 
-  function UtilCard({
-    id,
-    title,
-    description,
-    notice,
-    showResult,
-    children
-  }: {
-    id: string
-    title: string
-    description: string
-    // Shown in place of the plain result line, unless `showResult` keeps that line below it.
-    notice?: ReactNode
-    showResult?: boolean
-    children: React.ReactNode
-  }) {
-    const result = results[id]
-    return (
-      <div className="rounded-lg border border-border p-4">
-        <div className="mb-1 text-sm font-semibold text-text-primary">{title}</div>
-        <p className="mb-3 text-xs text-text-muted">{description}</p>
-        <div className="flex items-center gap-3">{children}</div>
-        {notice && <div className="mt-3">{notice}</div>}
-        {(!notice || showResult) && result && (
-          <div
-            className={`mt-2 text-xs ${
-              result.type === 'success' ? 'text-success-fg' : 'text-danger-fg'
-            }`}
-          >
-            {result.message}
-          </div>
-        )}
-      </div>
-    )
-  }
-
   return (
     <div className="space-y-3">
-      <UtilCard id="vacuum" title="Vacuum" description="Reclaim unused space.">
+      <UtilCard title="Vacuum" description="Reclaim unused space." result={results.vacuum}>
         <Button variant="outline" size="sm" onClick={handleVacuum} disabled={loading !== null}>
           {loading === 'vacuum' ? 'Running...' : 'Run Vacuum'}
         </Button>
       </UtilCard>
 
       <UtilCard
-        id="fts"
         title="Rebuild FTS Indexes"
         description="Drop and rebuild full-text search indexes for captures and notes."
+        result={results.fts}
       >
         <Button variant="outline" size="sm" onClick={handleRebuildFts} disabled={loading !== null}>
           {loading === 'fts' ? 'Rebuilding...' : 'Rebuild'}
@@ -367,9 +369,9 @@ export function DbUtilities() {
       </UtilCard>
 
       <UtilCard
-        id="purge"
         title="Purge Archived Cases"
         description="Permanently delete all archived cases and their captures from the database."
+        result={results.purge}
       >
         <button
           onClick={() =>
@@ -390,9 +392,9 @@ export function DbUtilities() {
       </UtilCard>
 
       <UtilCard
-        id="orphans"
         title="Find & Clean Orphans"
         description="Scan for DB records with missing files and files with no DB record."
+        result={results.orphans}
       >
         <Button variant="outline" size="sm" onClick={handleScanOrphans} disabled={loading !== null}>
           {loading === 'orphans' ? 'Scanning...' : 'Scan'}
@@ -418,9 +420,9 @@ export function DbUtilities() {
       </UtilCard>
 
       <UtilCard
-        id="backup"
         title="Backup Database"
         description="Copy the database file to a location of your choice."
+        result={results.backup}
       >
         <Button variant="outline" size="sm" onClick={handleBackup} disabled={loading !== null}>
           {loading === 'backup' ? 'Saving...' : 'Create Backup'}
@@ -428,9 +430,9 @@ export function DbUtilities() {
       </UtilCard>
 
       <UtilCard
-        id="restore"
         title="Restore Database"
         description="Replace the current database with a backup file. Requires app restart."
+        result={results.restore}
         notice={restoreResultFor('restore')}
         showResult={restoreNotice?.cancelled}
       >
@@ -456,7 +458,7 @@ export function DbUtilities() {
 
       <DatabaseCopiesCard
         snapshots={snapshots}
-        now={Date.now()}
+        now={now}
         restoring={loading?.startsWith('copy:') ? loading.slice('copy:'.length) : null}
         disabled={loading !== null}
         onRestore={({ fileName, createdAt }) =>
@@ -476,9 +478,9 @@ export function DbUtilities() {
       </DatabaseCopiesCard>
 
       <UtilCard
-        id="export"
         title="Export Table"
         description="Export a table's contents to CSV or JSON."
+        result={results.export}
       >
         <select
           aria-label="Table to export"

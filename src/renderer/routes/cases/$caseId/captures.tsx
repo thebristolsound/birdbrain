@@ -3,12 +3,8 @@ import { useParams } from '@tanstack/react-router'
 import { Camera } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels'
-import {
-  capturesQueryOptions,
-  settingsQueryOptions,
-  useCapturesMutations,
-  useSettingsMutations
-} from '@renderer/lib/queries'
+import { capturesQueryOptions, useCapturesMutations } from '@renderer/lib/api/captures'
+import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import { CaptureList } from '@renderer/components/captures/CaptureList'
 import { CaptureViewer } from '@renderer/components/captures/CaptureViewer'
 import { CaptureDetailsPanel } from '@renderer/components/captures/CaptureDetailsPanel'

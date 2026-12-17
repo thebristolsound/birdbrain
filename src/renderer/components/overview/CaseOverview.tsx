@@ -12,17 +12,15 @@ import {
   Tags
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { caseQueryOptions } from '@renderer/lib/api/cases'
+import { capturesQueryOptions } from '@renderer/lib/api/captures'
+import { selectorMatchCountsQueryOptions, selectorsQueryOptions } from '@renderer/lib/api/selectors'
 import {
-  caseQueryOptions,
-  capturesQueryOptions,
-  notesQueryOptions,
-  selectorMatchCountsQueryOptions,
-  selectorsQueryOptions,
   tagCountForCaseQueryOptions,
   tagsQueryOptions,
   tagUsageCountsForCaseQueryOptions
-} from '@renderer/lib/queries'
-import { noteReferenceEdgesQueryOptions } from '@renderer/lib/api/notes'
+} from '@renderer/lib/api/tags'
+import { noteReferenceEdgesQueryOptions, notesQueryOptions } from '@renderer/lib/api/notes'
 import { useLastVisit } from '@renderer/hooks/useLastVisit'
 import { useAppStore } from '@renderer/stores/appStore'
 import { Skeleton } from '@renderer/components/ui'

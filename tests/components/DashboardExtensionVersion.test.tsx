@@ -10,10 +10,12 @@ import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
-vi.mock('@renderer/lib/queries', () => ({
+vi.mock('@renderer/lib/api/cases', () => ({
   casesQueryOptions: { queryKey: ['cases'], queryFn: async () => [] },
-  captureCountsQueryOptions: { queryKey: ['captureCounts'], queryFn: async () => ({}) },
   useCasesMutations: () => ({ update: { mutateAsync: vi.fn() }, remove: { mutateAsync: vi.fn() } })
+}))
+vi.mock('@renderer/lib/api/captures', () => ({
+  captureCountsQueryOptions: { queryKey: ['captureCounts'], queryFn: async () => ({}) }
 }))
 // The other sections read their own data; this test is about the card only.
 vi.mock('@renderer/components/dashboard/cases/useCaseArchiveImport', () => ({

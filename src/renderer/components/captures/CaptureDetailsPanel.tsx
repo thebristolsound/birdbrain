@@ -35,12 +35,9 @@ import {
   useCaptureSharing
 } from '@renderer/components/sharing/useCaptureSharing'
 import { CaptureSharingDetails } from '@renderer/components/sharing/CaptureSharingDetails'
-import {
-  notesQueryOptions,
-  useNotesMutations,
-  useRecaptureMutations,
-  useVerifyCapture
-} from '@renderer/lib/queries'
+import { notesQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
+import { useRecaptureMutations } from '@renderer/lib/api/recapture'
+import { useVerifyCapture } from '@renderer/lib/api/captures'
 import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import { personasQueryOptions } from '@renderer/lib/api/personas'
 import { useAppStore } from '@renderer/stores/appStore'

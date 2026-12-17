@@ -19,7 +19,7 @@ compound each other:
 2. **No crash is captured.** The app has no `uncaughtException`, `unhandledRejection`,
    `render-process-gone`, `child-process-gone`, or React error boundary anywhere in the
    codebase. A renderer crash is a white screen with zero forensic trace.
-3. **No failure is visible.** [`queries.ts`](../../src/renderer/lib/queries.ts) defines 29
+3. **No failure is visible.** `queries.ts` defines 29
    mutations with zero `onError` handlers, and `queryClient` registers no `MutationCache`.
    Every mutation failure in the app today is completely silent — a tester whose note fails
    to save sees nothing at all.

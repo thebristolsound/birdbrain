@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { useNotesMutations } from '@renderer/lib/queries'
+import { useNotesMutations } from '@renderer/lib/api/notes'
 import { NoteEditor } from '@renderer/components/notes/NoteEditor'
 import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
 import { useDraftNoteId } from '@renderer/components/notes/useDraftNoteId'

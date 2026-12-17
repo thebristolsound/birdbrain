@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import type { Capture } from '@shared/types'
-import { useVerifyCapture } from '@renderer/lib/queries'
+import { useVerifyCapture } from '@renderer/lib/api/captures'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
 

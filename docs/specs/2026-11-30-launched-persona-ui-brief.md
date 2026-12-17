@@ -7,7 +7,7 @@ Status: draft for the designer. A supplement to the 2026-11-01 launched browser 
 of the Persona step it does not draw.
 Source: [#1833](https://github.com/thebristolsound/birdbrain/issues/1833), the
 [launched browser design](2026-10-10-capture-engine-launched-browser-design.md), and rulings 6 and 7
-of 2026-11-05 in the [stage 2 plan](../plans/2026-10-31-capture-engine-stage-2.md). Code was read at
+of 2026-11-05 in the [stage 2 plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md). Code was read at
 `4fb2a2ef1`.
 
 ## The problem
@@ -81,7 +81,7 @@ Draw each in dark and light.
    No source says how many browsers that is, and Settings holds one chosen browser today. Is one
    line with detail on demand enough?
 2. What wording does the fixed-key store warning take? The
-   [stage 2 plan](../plans/2026-10-31-capture-engine-stage-2.md) gives the measured fact. Propose one sentence that names this machine and this profile,
+   [stage 2 plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-10-31-capture-engine-stage-2.md) gives the measured fact. Propose one sentence that names this machine and this profile,
    and keeps it apart from the screen's existing warning.
 3. Where do the two limits go so that an Operator meets them before signing in by hand?
 4. Background Captures report "persona session used" and launched ones "captured in the Persona's

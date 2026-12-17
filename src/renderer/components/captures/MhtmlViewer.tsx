@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
-import { captureMhtmlUrlQueryOptions } from '@renderer/lib/queries'
-import { capturesQueryOptions } from '@renderer/lib/api/captures'
+import { capturesQueryOptions, captureMhtmlUrlQueryOptions } from '@renderer/lib/api/captures'
 import { useAppStore } from '@renderer/stores/appStore'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import {

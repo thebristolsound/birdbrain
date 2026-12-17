@@ -7,7 +7,7 @@ Status: not approved. First the maintainer answers question 1 of the plan: do lo
 export dialog, or stay as quick controls beside the thing they export? This "Files" choice exists
 only under the first answer. The plan's recommendation keeps the viewer's **Download** menu and
 routes the rest through the dialog.
-Source: slice L3 of the [loose-file export plan](../plans/2026-11-15-loose-file-export.md) and
+Source: slice L3 of the [loose-file export plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-15-loose-file-export.md) and
 [#830](https://github.com/thebristolsound/birdbrain/issues/830). Code was read at `4fb2a2ef1`.
 
 ## The problem
@@ -31,7 +31,7 @@ and no loose control offers either.
 ## Already drawn: do not redraw
 
 Frame G of [`docs/design-handoff/2026-11-17-one-row-chrome/`](https://github.com/thebristolsound/birdbrain/tree/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/design-handoff/2026-11-17-one-row-chrome) is the export dialog. The
-[plan it was drawn from](../plans/2026-11-15-consolidation-phase-0-design-bundle.md) asks for a scope
+[plan it was drawn from](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-15-consolidation-phase-0-design-bundle.md) asks for a scope
 line, three choices and a footer, and keeps loose files out.
 
 ## Fixed decisions
@@ -39,7 +39,7 @@ line, three choices and a footer, and keeps loose files out.
 1. The dialog's three choices and their words stay as they are.
 2. The maintainer ruled that loose files do not join the export dialog now. The quick controls stay
    where they are, and #830 decides the rest
-   ([decision 6](../plans/2026-11-15-chrome-capture-export-consolidation.md)).
+   ([decision 6](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-15-chrome-capture-export-consolidation.md)).
 3. Per-item export of a Note, Selector or Tag makes an Evidence Package from the Captures it points
    to. A Capture needs none of its own, because selecting one already exports it
    ([ruling](https://github.com/thebristolsound/birdbrain/issues/830#issuecomment-5430493504)).

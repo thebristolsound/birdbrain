@@ -4,7 +4,7 @@ import {
   identityQueryOptions,
   settingsQueryOptions,
   useSettingsMutations
-} from '@renderer/lib/queries'
+} from '@renderer/lib/api/settings'
 import { Card, CardContent, Input, Label } from '@renderer/components/ui'
 import { cn } from '@renderer/lib/utils'
 import { DEFAULT_TSA_URL } from '@shared/constants'

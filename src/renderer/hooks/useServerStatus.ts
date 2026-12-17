@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useAppStore } from '@renderer/stores/appStore'
 import { queryClient } from '@renderer/lib/queryClient'
-import { queryKeys } from '@renderer/lib/queries'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { invalidateAfterTagApply } from '@renderer/lib/api/tags'
 import { invalidateNoteQueries } from '@renderer/lib/api/notes'
 import { sessionQueryOptions } from '@renderer/lib/api/session'

@@ -83,5 +83,5 @@ Wayback snapshot, and the Recapture action in Capture Health.
 
 Frames for every state in the table, plus proposed wording for questions 1, 3, and 6. The maintainer
 accepts the wording at review. Follow the test each string takes in the
-[copy cut plan](../plans/2026-11-16-ui-copy-cut.md) and the tiers in the
+[copy cut plan](https://github.com/thebristolsound/birdbrain/blob/3732deda582651e2e6f6a7b4ddeb757d9ce83d86/docs/plans/2026-11-16-ui-copy-cut.md) and the tiers in the
 [palette spec](2026-11-17-palette-contrast-overhaul-design.md).

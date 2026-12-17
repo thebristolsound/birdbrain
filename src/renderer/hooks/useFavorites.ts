@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { captureFavoritesQueryOptions, useCapturesMutations } from '@renderer/lib/queries'
+import { captureFavoritesQueryOptions, useCapturesMutations } from '@renderer/lib/api/captures'
 
 // Shared empty default so the `data = []` fallback does not mint a new array
 // (and therefore a new Set) on every render while the query has no data yet.

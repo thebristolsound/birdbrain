@@ -1,7 +1,6 @@
 import { useState, useCallback, useEffect } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
-import { useSettingsMutations } from '@renderer/lib/queries'
-import { settingsQueryOptions } from '@renderer/lib/api/settings'
+import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 

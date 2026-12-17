@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FolderOpen, ShieldAlert, Users, Pencil } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Case } from '@shared/types'
-import { useCasesMutations } from '@renderer/lib/queries'
+import { useCasesMutations } from '@renderer/lib/api/cases'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 

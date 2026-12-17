@@ -11,7 +11,7 @@ import {
   extractedDataCountQueryOptions,
   extractedDataSearchQueryOptions,
   useExtractedDataMutations
-} from '@renderer/lib/queries'
+} from '@renderer/lib/api/extractedData'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
 

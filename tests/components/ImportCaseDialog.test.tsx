@@ -12,7 +12,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateSpy
 }))
 
-vi.mock('@renderer/lib/queries', () => ({
+vi.mock('@renderer/lib/api/cases', () => ({
   useCasesMutations: () => ({
     importArchive: {
       mutateAsync: importMutateSpy,

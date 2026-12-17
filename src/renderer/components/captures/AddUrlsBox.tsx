@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Info, TriangleAlert } from 'lucide-react'
 import { Button, Textarea } from '@renderer/components/ui'
-import { useRecaptureMutations } from '@renderer/lib/queries'
+import { useRecaptureMutations } from '@renderer/lib/api/recapture'
 import { personasQueryOptions } from '@renderer/lib/api/personas'
 
 interface AddUrlsBoxProps {

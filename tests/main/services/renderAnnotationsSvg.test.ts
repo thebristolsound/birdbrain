@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { renderAnnotationsSvg } from '@main/services/renderAnnotationsSvg'
 import type { AnnotationShape } from '@shared/types'
+import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
 
 describe('renderAnnotationsSvg', () => {
   it('returns empty SVG for empty shapes', () => {
@@ -70,5 +71,59 @@ describe('renderAnnotationsSvg', () => {
     expect(svg).toContain('cx="25"')
     expect(svg).toContain('cy="35"')
     expect(svg).toContain('>7</text>')
+  })
+
+  // Known answer (ADR-0004): the report image is composited from these exact bytes. Written
+  // against the renderer as it was before #2529 and not to be regenerated from a later one.
+  describe('known answer', () => {
+    const svg = (body: string) =>
+      '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="36" viewBox="0 0 48 36">' +
+      '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">' +
+      '<path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" /></marker></defs>' +
+      body +
+      '</svg>'
+
+    it('draws a stored layer holding all five kinds to the same bytes', () => {
+      expect(renderAnnotationsSvg(JSON.parse(STORED_LAYER_JSON), 48, 36)).toBe(
+        svg(
+          '<rect x="4.25" y="6.5" width="20.75" height="10" stroke="#ef4444" stroke-width="3" fill="none" />' +
+            '<line x1="40" y1="30.5" x2="12.125" y2="8" stroke="#22c55e" stroke-width="5" marker-end="url(#arrow)" />' +
+            '<rect x="0" y="0" width="16" height="4.5" fill="#facc15" fill-opacity="0.4" stroke="none" />' +
+            '<rect x="8" y="8" width="12" height="12" fill="#000000" stroke="none" />' +
+            '<circle cx="33.5" cy="21" r="14" fill="#ef4444" stroke="#ffffff" stroke-width="2" />' +
+            '<text x="33.5" y="26" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">7</text>'
+        )
+      )
+    })
+
+    it('draws the less usual stored values to the same bytes', () => {
+      const shapes: AnnotationShape[] = [
+        // Escaped colours, a filled rectangle, and the sizes a click without a drag leaves.
+        {
+          kind: 'rect',
+          id: 'a',
+          x: -3,
+          y: 0,
+          w: 0,
+          h: 0,
+          stroke: 'a&"<b',
+          strokeWidth: 0.5,
+          fill: '"&<'
+        },
+        { kind: 'rect', id: 'b', x: 1, y: 2, w: 3, h: 4, stroke: 'red', strokeWidth: 1, fill: '' },
+        // A drag up and to the left, stored negative by builds before v1.0.1-beta.7.
+        { kind: 'redact', id: 'c', x: 20, y: 20, w: -8, h: -6, mode: 'solid' },
+        { kind: 'pin', id: 'd', x: 0, y: -5, number: 0, pinId: '' }
+      ]
+      expect(renderAnnotationsSvg(shapes, 48, 36)).toBe(
+        svg(
+          '<rect x="-3" y="0" width="0" height="0" stroke="a&amp;&quot;&lt;b" stroke-width="0.5" fill="&quot;&amp;&lt;" />' +
+            '<rect x="1" y="2" width="3" height="4" stroke="red" stroke-width="1" fill="none" />' +
+            '<rect x="20" y="20" width="-8" height="-6" fill="#000000" stroke="none" />' +
+            '<circle cx="0" cy="-5" r="14" fill="#ef4444" stroke="#ffffff" stroke-width="2" />' +
+            '<text x="0" y="0" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">0</text>'
+        )
+      )
+    })
   })
 })

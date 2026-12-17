@@ -11,6 +11,7 @@ import {
 } from '@main/services/annotations'
 import { addTagToCapture, createTag } from '@main/services/db/tagRepo'
 import type { AnnotationShape } from '@shared/types'
+import { STORED_LAYER_JSON, STORED_SHAPES_JSON } from '../../helpers/storedAnnotationShapes'
 
 describe('annotations service', () => {
   beforeEach(async () => {
@@ -30,6 +31,31 @@ describe('annotations service', () => {
       timestamp: new Date().toISOString()
     })
   }
+
+  // Writes this installation's row as text, as an earlier or a later version would have left it.
+  function storeLayer(captureId: string, shapesJson: string) {
+    getDb()
+      .prepare(
+        `INSERT INTO annotations (capture_id, schema_version, shapes_json, image_width, image_height, updated_at)
+         VALUES (?, 1, ?, 48, 36, '2026-05-01T00:00:00.000Z')`
+      )
+      .run(captureId, shapesJson)
+  }
+
+  const storedText = () =>
+    getDb().prepare('SELECT shapes_json FROM annotations').pluck().all() as string[]
+
+  it.each([...Object.entries(STORED_SHAPES_JSON), ['all five', STORED_LAYER_JSON.slice(1, -1)]])(
+    'loads and saves a stored layer of kind %s without changing its text',
+    (_kind, shapeJson) => {
+      const cap = makeCapture()
+      storeLayer(cap.id, `[${shapeJson}]`)
+      const { shapes } = getAnnotations(cap.id).annotations!
+      expect(shapes).toEqual(JSON.parse(`[${shapeJson}]`))
+      saveAnnotations({ captureId: cap.id, shapes, imageWidth: 48, imageHeight: 36 })
+      expect(storedText()).toEqual([`[${shapeJson}]`])
+    }
+  )
 
   it('returns empty bundle for capture with no annotations', () => {
     const cap = makeCapture()

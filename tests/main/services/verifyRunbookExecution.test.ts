@@ -2173,7 +2173,7 @@ describe("the runbook's receipt block under a plain shell", () => {
     caseId: RECEIPT_CASE_ID,
     memberInstallationId: id
   })
-  const merge = (id: string, index = 0) => ({
+  const merge = (id: string, index: number | null = 0) => ({
     type: 'merge',
     caseId: RECEIPT_CASE_ID,
     heads: [{ installationId: id, index, entryHash: 'e'.repeat(64) }]
@@ -2211,6 +2211,12 @@ describe("the runbook's receipt block under a plain shell", () => {
   }
   const forkChain = lineageChainPath(RECEIPT_CASE_ID, RECEIPT_MEMBER_ID)
   const ownerAdd = () => ({ ...memberAdd(RECEIPT_OWNER_ID, 'CO'), role: 'owner' })
+  // The fork shared after its import with OT, whose chain sits at the package's root.
+  const forkedThenShared = (): void => {
+    forked()
+    append('manifest.jsonl', ownerAdd(), memberAdd(OTHER_ID, 'OT'))
+    writeFileSync(join(dir, memberChainPath(OTHER_ID)), '')
+  }
   // The fork shared after its import with the source Case's member, who exports it: the
   // Owner's member-add for the fork sits at index 5, and the member's fork chain merges the
   // Owner's chain at `anchor`.
@@ -2286,6 +2292,27 @@ describe("the runbook's receipt block under a plain shell", () => {
       name: 'a member exported the package under a key with a blank inside a line',
       damage: () => exportedByMember(memberPem().replace('\n', ' \n')),
       says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    {
+      name: 'a member added twice is missing',
+      damage: () => append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), memberAdd(OTHER_ID, 'OT')),
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: "a fork's member added after its import is missing",
+      damage: () => {
+        forkedThenShared()
+        rmSync(join(dir, memberChainPath(OTHER_ID)))
+      },
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: "a member exported the fork and its source Case's chain is missing",
+      damage: () => {
+        forkExportedByMember(6)
+        rmSync(join(dir, forkChain))
+      },
+      says: `MEMBER CHAIN MISSING: ${forkChain} (member RM)`
     },
     // #2254 review: an unsigned chain claiming the Owner once replaced the roster.
     {
@@ -2387,6 +2414,12 @@ describe("the runbook's receipt block under a plain shell", () => {
       name: 'a member exported the package under its own key with blank ends',
       change: () => exportedByMember(`\n ${memberPem()}\t\n`)
     },
+    {
+      name: 'a revoked member is absent and the merge naming it names no index',
+      change: () =>
+        append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), merge(OTHER_ID, null), revoke(OTHER_ID))
+    },
+    { name: "a fork's member added after its import holds a chain", change: forkedThenShared },
     {
       name: "a member exported the fork, merging the Owner's chain at its member-add",
       change: () => forkExportedByMember(5)

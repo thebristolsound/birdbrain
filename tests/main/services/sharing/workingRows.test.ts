@@ -467,6 +467,34 @@ describe('working-layer rows (#1512)', () => {
     expect(getAnnotations(cap).pins.map((p) => p.body)).toEqual(['my pin'])
   })
 
+  it('stores a received annotation layer holding a kind it does not know as signed (#2529)', () => {
+    share()
+    const cap = capture()
+    const shapes = '[{"kind":"text","id":"t", "text":"Aa"}]'
+    const layer = remoteRow(
+      'annotations',
+      {
+        capture_id: cap,
+        schema_version: 1,
+        shapes_json: shapes,
+        image_width: 5,
+        image_height: 5,
+        updated_at: '2026-10-01T00:00:00.000Z',
+        updated_by: null
+      },
+      1
+    )
+    expect(applyRemoteRows([layer], roster(), new Set([REMOTE_ID]), caseId)).toEqual({
+      applied: 1,
+      skipped: 0,
+      refused: []
+    })
+    expect(raw('annotations', 'capture_id = ?', cap)).toMatchObject({
+      shapes_json: shapes,
+      row_signature: layer.signature
+    })
+  })
+
   it('merges this installation applications only, leaving another member application alone', () => {
     share()
     const cap = capture()

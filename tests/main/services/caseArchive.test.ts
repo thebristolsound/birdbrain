@@ -980,6 +980,17 @@ describe('caseArchive import', () => {
     expect(getTagsForCapture(mhtmlCaptureId)).toHaveLength(1)
   })
 
+  it('imports an annotation layer holding a kind it does not know as it is (#2529)', async () => {
+    const stored = '[{"kind":"text","id":"t", "text":"Aa"}]'
+    getDb().prepare('UPDATE annotations SET shapes_json = ?').run(stored)
+    const path = join(tempDir, 'unknown-kind.birdbrain')
+    await exportCaseArchive(caseId, path)
+    closeDatabase()
+    await initDatabase(':memory:')
+    await importCaseArchive(path)
+    expect(getDb().prepare('SELECT shapes_json FROM annotations').pluck().all()).toEqual([stored])
+  })
+
   // Rows on a deleted Capture (#1877). Marks the source Case shared, gives the
   // MHTML Capture another member's annotation layer, and deletes the Capture
   // there, which keeps that layer as signed and records the deletion.

@@ -3,7 +3,8 @@
   // Electron, Vite, Vitest and Playwright plugins discover their configured entries.
   "entry": [
     "src/verifier/cli.ts!",
-    // The extension config selects one build at a time; audit the content script and HTML entries.
+    // The extension config selects one build at a time; the Vite plugin finds the background
+    // build, so only the content script is listed.
     "extension/src/content.ts!",
     "extension/src/{popup,options}/*.html!",
     // Copied or served as files rather than imported by a module.
@@ -24,10 +25,12 @@
     "scripts/spikes/jev-bench/bench/*.mjs",
     // Copied into ~/.t3/workflows/ and loaded by T3 Code; its test imports it by a computed path.
     "scripts/dispatch-workflow/birdbrain-dispatch.ts",
-    // Copied into the sandbox and executed directly as worker/provisioning entry scripts.
-    "scripts/agent-pipeline/{capture-worker,docs-worker,extension-worker,model-worker,provision-docs}.mjs",
-    // Compile-time `@ts-expect-error` check compiled by tsconfig.test.node.json, never imported at runtime.
-    "src/packages/tool-report/tests/encodeRefusal.typecheck.ts"
+    // Copied into the agent pipeline's sandbox and run there as their own processes.
+    "scripts/agent-pipeline/{capture,docs,extension,model}-worker.mjs",
+    // Run by hand from the post-pr-body skill's screenshot steps.
+    "scripts/agent-pipeline/provision-docs.mjs",
+    // Never run: `pnpm typecheck` compiles it, and its `@ts-expect-error` lines are the test.
+    "src/packages/*/tests/*.typecheck.ts"
   ],
   "project": [
     "*.{js,mjs,cjs,ts}",

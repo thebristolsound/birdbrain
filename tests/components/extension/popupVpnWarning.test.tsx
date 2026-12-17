@@ -125,6 +125,12 @@ function stubChrome(): void {
 
 const manualCaptures = () => sentMessages.filter((m) => m.type === 'MANUAL_CAPTURE')
 
+// Stop session shows only while a Capture Session runs, so a test that reads it opens the popup
+// with one.
+function openInSession(): void {
+  vi.mocked(getStatus).mockResolvedValue(status({ sessionActive: true }))
+}
+
 async function pressCaptureNow(): Promise<void> {
   render(<Popup />)
   fireEvent.click(await screen.findByRole('button', { name: 'Capture now' }))
@@ -193,6 +199,7 @@ afterEach(() => {
 
 describe('the VPN warning in the popup', () => {
   it('warns before anything is sent, in place of the action row, with Continue focused', async () => {
+    openInSession()
     await pressCaptureNow()
 
     const warning = await screen.findByRole('alertdialog', { name: 'Birdbrain did not see a VPN' })
@@ -290,7 +297,7 @@ describe('the VPN warning in the popup', () => {
   // The popup read the session when it opened. The app reads it at the press, so a session
   // stopped in the app since then is warned for, and one started since is not.
   it('asks the app at the press rather than trusting the session state it opened with', async () => {
-    vi.mocked(getStatus).mockResolvedValue(status({ sessionActive: true }))
+    openInSession()
     await pressCaptureNow()
 
     expect(await screen.findByRole('alertdialog')).toBeTruthy()
@@ -299,6 +306,7 @@ describe('the VPN warning in the popup', () => {
   })
 
   it('shows the check in flight on the action row and sends nothing meanwhile', async () => {
+    openInSession()
     let answer!: (check: VpnWarningCheck) => void
     vi.mocked(checkVpnWarning).mockReturnValue(new Promise((resolve) => (answer = resolve)))
     await pressCaptureNow()
@@ -340,6 +348,7 @@ describe('the VPN warning in the popup', () => {
   })
 
   it('offers Capture now again after the app did not answer the check', async () => {
+    openInSession()
     vi.mocked(checkVpnWarning).mockRejectedValue(new Error('offline'))
     await pressCaptureNow()
     await screen.findByText(UNANSWERED)
@@ -348,6 +357,7 @@ describe('the VPN warning in the popup', () => {
   })
 
   it('offers Capture now again after a Capture sent with no warning', async () => {
+    openInSession()
     vi.mocked(checkVpnWarning).mockResolvedValue(QUIET)
     await pressCaptureNow()
     await waitFor(() => expect(manualCaptures()).toHaveLength(1))

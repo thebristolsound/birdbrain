@@ -5,7 +5,8 @@ import {
   activateCase,
   stopSession,
   checkVpnWarning,
-  answerVpnWarning
+  answerVpnWarning,
+  type StatusOptions
 } from '@extension/utils/api'
 import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
@@ -390,6 +391,9 @@ function VpnWarningPanel({
 
 // ---------- Popup ----------
 
+const STOP_BUTTON =
+  'h-7 cursor-pointer rounded border border-red-500/35 bg-transparent font-body text-xs font-semibold text-red-400 hover:bg-red-500/10'
+
 export function Popup(): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [connected, setConnected] = useState(false)
@@ -409,6 +413,10 @@ export function Popup(): React.JSX.Element {
   const switchingRef = useRef(false)
   const [switching, setSwitching] = useState(false)
   const [switchNotice, setSwitchNotice] = useState<string | null>(null)
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null)
+  // How many times Stop session has been confirmed. An answer asked for before the latest of them
+  // may describe the session, or the launched browser, that it closed.
+  const sessionStopsRef = useRef(0)
   const [now, setNow] = useState(() => Date.now())
   const menuRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -425,9 +433,16 @@ export function Popup(): React.JSX.Element {
     setPageStatus(await askBackground<PopupPageStatus>({ type: 'GET_PAGE_STATUS', tabId: tab.id }))
   }, [])
 
+  // A status asked for before Stop session was confirmed cannot bring the session back.
+  const readStatus = useCallback(async (options?: StatusOptions): Promise<CaptureServerStatus> => {
+    const stops = sessionStopsRef.current
+    const status = await getStatus(options)
+    return stops === sessionStopsRef.current ? status : { ...status, sessionActive: false }
+  }, [])
+
   const checkStatus = useCallback(async (): Promise<void> => {
     try {
-      const status = await getStatus()
+      const status = await readStatus()
       setConnected(status.running)
       if (status.theme) applyExtensionTheme(status.theme)
       setSessionActive(status.sessionActive)
@@ -441,7 +456,7 @@ export function Popup(): React.JSX.Element {
     } finally {
       setLoading(false)
     }
-  }, [refreshPageStatus])
+  }, [readStatus, refreshPageStatus])
 
   useEffect(() => {
     checkStatus()
@@ -509,6 +524,7 @@ export function Popup(): React.JSX.Element {
     // A Capture now not yet sent was pressed for the case shown then, so picking a case ends it
     // with nothing sent, whether it is being checked, warned for or answered.
     if (pressRef.current && pressRef.current.step !== 'sending') endPress(NOT_SENT)
+    const stops = sessionStopsRef.current
     let refused = false
     const request = new AbortController()
     try {
@@ -519,7 +535,7 @@ export function Popup(): React.JSX.Element {
     }
     let status: CaptureServerStatus | null = null
     try {
-      status = await withinAnswerTime(getStatus({ includeCases: false }), SWITCH_ANSWER_MS)
+      status = await withinAnswerTime(readStatus({ includeCases: false }), SWITCH_ANSWER_MS)
     } catch {
       //
     }
@@ -536,7 +552,7 @@ export function Popup(): React.JSX.Element {
     if (held?.id !== id) {
       const picked = cases.find((entry) => entry.id === id)?.name
       setSwitchNotice(
-        refused && held
+        refused && held && stops === sessionStopsRef.current
           ? `Not switched to ${picked}. Birdbrain stays in ${held.name} while a browser it launched is open.`
           : `Birdbrain did not switch to ${picked}.`
       )
@@ -549,22 +565,29 @@ export function Popup(): React.JSX.Element {
     await refreshPageStatus()
   }
 
+  // Stops this tab's Capture and leaves the Capture Session, and the browser it launched, open.
+  async function handleStopCapture(): Promise<void> {
+    const tab = await currentTab()
+    const reply =
+      tab?.id === undefined
+        ? null
+        : await askBackground<{ message: string }>({ type: 'STOP_CAPTURE', tabId: tab.id })
+    setBlockedNotice(reply?.message ?? 'Could not stop the capture. Try again.')
+  }
+
   async function handleStopSession(): Promise<void> {
+    setSessionNotice(null)
     try {
-      if (capturing) {
-        const tab = await currentTab()
-        const reply = await askBackground<{ message: string }>({
-          type: 'STOP_CAPTURE',
-          tabId: tab?.id
-        })
-        if (reply) setBlockedNotice(reply.message)
-      }
       await stopSession()
-      setSessionActive(false)
-      chrome.runtime.sendMessage({ type: 'SESSION_STOPPED' })
     } catch {
-      setBlockedNotice('Could not stop the session. Try again.')
+      setSessionNotice('Could not stop the session. Try again.')
+      return
     }
+    sessionStopsRef.current += 1
+    setSessionActive(false)
+    // Stopping the session closes the launched browser a refused switch was put down to.
+    setSwitchNotice(null)
+    chrome.runtime.sendMessage({ type: 'SESSION_STOPPED' })
   }
 
   // Ends the press in progress: the action row comes back, with the notice when there is one.
@@ -581,6 +604,7 @@ export function Popup(): React.JSX.Element {
     pressRef.current = press
     const caseId = activeCase.id
     setBlockedNotice(null)
+    setSessionNotice(null)
     setSwitchNotice(null)
     const tab = await currentTab()
     if (pressRef.current !== press) return
@@ -770,6 +794,7 @@ export function Popup(): React.JSX.Element {
   const StatusIcon =
     status.tone === 'captured' ? CheckCircle : status.tone === 'blocked' ? Ban : Clock
   const checking = vpnPrompt?.step === 'checking'
+  const offersCapture = capturable && !capturing && !justCaptured
 
   return (
     <Shell state={sessionActive ? 'recording' : 'connected'}>
@@ -816,7 +841,20 @@ export function Popup(): React.JSX.Element {
       <div className="min-h-0 flex-1 px-[13px] py-[11px]">
         <div className="flex items-center gap-[7px]">
           <StatusIcon className="shrink-0 text-text-faint" />
-          <span className="text-xs font-semibold text-text-primary">{status.text}</span>
+          <span className="min-w-0 flex-1 text-xs font-semibold text-text-primary">
+            {status.text}
+          </span>
+          {/* Here and not in the action row: the Capture can end just before a second click, and
+              Stop session must not be what that click lands on. */}
+          {capturing && (
+            <button
+              type="button"
+              onClick={handleStopCapture}
+              className={`${STOP_BUTTON} shrink-0 px-3`}
+            >
+              Stop capture
+            </button>
+          )}
         </div>
         <div className="mt-[3px] break-words pl-5 text-[11px] text-text-muted">{status.sub}</div>
         {matchSummary && (
@@ -832,34 +870,40 @@ export function Popup(): React.JSX.Element {
         )}
         {switchNotice && <Notice>{switchNotice}</Notice>}
         {blockedNotice && <Notice>{blockedNotice}</Notice>}
+        {sessionActive && sessionNotice && <Notice>{sessionNotice}</Notice>}
       </div>
 
       {vpnPrompt?.step === 'warning' ? (
         <VpnWarningPanel canMute={vpnPrompt.canMute} onChoose={handleWarningChoice} />
       ) : (
-        <div className="flex shrink-0 gap-[7px] border-t border-border px-[13px] py-[10px]">
-          <button
-            type="button"
-            onClick={handleStopSession}
-            disabled={checking}
-            className="h-7 flex-1 cursor-pointer rounded border border-red-500/35 bg-transparent font-body text-xs font-semibold text-red-400 hover:bg-red-500/10 disabled:cursor-default disabled:opacity-45"
-          >
-            {capturing ? 'Stop capture' : 'Stop session'}
-          </button>
-          {capturable && !capturing && !justCaptured && (
-            <button
-              type="button"
-              onClick={handleCaptureNow}
-              disabled={checking || switching}
-              className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded border border-border-strong bg-transparent px-3 font-body text-xs font-medium text-text-primary hover:bg-surface disabled:cursor-default disabled:opacity-45"
-            >
-              {(checking || switching) && (
-                <Spinner className="animate-spin motion-reduce:animate-none" />
-              )}
-              {checking ? 'Checking' : switching ? 'Switching' : 'Capture now'}
-            </button>
-          )}
-        </div>
+        (sessionActive || offersCapture) && (
+          // Two fixed columns, so Stop session does not widen over Capture now when that goes.
+          <div className="grid shrink-0 grid-cols-2 gap-[7px] border-t border-border px-[13px] py-[10px]">
+            {sessionActive && (
+              <button
+                type="button"
+                onClick={handleStopSession}
+                disabled={checking}
+                className={`${STOP_BUTTON} disabled:cursor-default disabled:opacity-45`}
+              >
+                Stop session
+              </button>
+            )}
+            {offersCapture && (
+              <button
+                type="button"
+                onClick={handleCaptureNow}
+                disabled={checking || switching}
+                className="col-start-2 flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded border border-border-strong bg-transparent px-3 font-body text-xs font-medium text-text-primary hover:bg-surface disabled:cursor-default disabled:opacity-45"
+              >
+                {(checking || switching) && (
+                  <Spinner className="animate-spin motion-reduce:animate-none" />
+                )}
+                {checking ? 'Checking' : switching ? 'Switching' : 'Capture now'}
+              </button>
+            )}
+          </div>
+        )
       )}
 
       <Footer version={version} />

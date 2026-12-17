@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { ConfirmDialog } from '@renderer/components/settings/db/ConfirmDialog'
 import {
   DatabaseCopiesCard,
@@ -84,7 +85,8 @@ function UtilCard({
 }
 
 export function DbUtilities() {
-  const [renderedAt] = useState(() => Date.now())
+  // A ticking clock keeps the copies' ages current while the panel stays open.
+  const now = useTimeTick(60_000)
   const {
     vacuum,
     rebuildFts,
@@ -456,7 +458,7 @@ export function DbUtilities() {
 
       <DatabaseCopiesCard
         snapshots={snapshots}
-        now={renderedAt}
+        now={now}
         restoring={loading?.startsWith('copy:') ? loading.slice('copy:'.length) : null}
         disabled={loading !== null}
         onRestore={({ fileName, createdAt }) =>

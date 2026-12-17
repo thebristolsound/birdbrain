@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { DbUtilities } from '@renderer/components/settings/db/DbUtilities'
+import { dbSnapshotsQueryOptions } from '@renderer/lib/api/db'
 import { copyDate } from '@renderer/lib/databaseCopies'
 import type { DbRestoreResult, DbSnapshot } from '@shared/ipc'
 import { fakeBridge } from '../renderer/fakeBridge'
@@ -527,5 +528,45 @@ describe('DbUtilities — Vacuum card', () => {
 
     expect(screen.getByText('Reclaim unused space.')).toBeDefined()
     expect(screen.queryByText(/optimi/i)).toBeNull()
+  })
+})
+
+describe('DbUtilities — ages of database copies', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('ages a listed copy as the minutes pass while the panel stays open', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(new Date('2026-08-03T09:00:00.000Z'))
+    const copy = { ...restoreCopy, createdAt: '2026-08-03T08:30:00.000Z' }
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([copy]) } })
+
+    renderUtilities()
+    expect(await screen.findByText(/ · 30 minutes ago · /)).toBeDefined()
+
+    act(() => {
+      vi.advanceTimersByTime(60 * 60_000)
+    })
+    expect(screen.getByText(/ · 1 hour ago · /)).toBeDefined()
+  })
+
+  it('dates a copy that appears after the panel opened from the time it is listed', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(new Date('2026-08-03T09:00:00.000Z'))
+    const later = { ...restoreCopy, createdAt: '2026-08-03T10:00:00.000Z' }
+    const snapshots = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([later])
+    fakeBridge({ db: { snapshots } })
+
+    const { client } = renderUtilities()
+    await screen.findByText(
+      'No copies yet. Birdbrain makes one before each update and before each restore.'
+    )
+    act(() => {
+      vi.advanceTimersByTime(3 * 60 * 60_000)
+    })
+    await act(() => client.invalidateQueries({ queryKey: dbSnapshotsQueryOptions.queryKey }))
+
+    expect(within(rowFor(later.fileName)).getByText(/ · 2 hours ago · /)).toBeDefined()
   })
 })

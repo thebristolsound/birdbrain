@@ -4,7 +4,9 @@
 // scroll-clamped by the browser, so it must be placed at the *actual* scrollY
 // and blitted 1:1 (never rescaled), and geometry must follow the returned
 // bitmap size rather than devicePixelRatio (fractional-DPR Windows displays).
-import { describe, it, expect, beforeAll, vi } from 'vitest'
+// The size-limit tests below pin when a screenshot is reported as cut short, the
+// height it reached, and that the image itself is stitched from the slices kept.
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 
 type SendResponse = (response?: unknown) => void
 type Listener = (message: unknown, sender: unknown, sendResponse: SendResponse) => unknown
@@ -14,6 +16,7 @@ const VIEWPORT_W = 1000
 const VIEWPORT_H = 700
 const DPR = 1.25
 const PAGE_H = 2000
+const BYTES_PER_SLICE = VIEWPORT_W * VIEWPORT_H * 4 * DPR * DPR
 const BITMAP_W = Math.round(VIEWPORT_W * DPR)
 const BITMAP_H = Math.round(VIEWPORT_H * DPR)
 
@@ -21,6 +24,14 @@ const scrollRequests: number[] = []
 const drawCalls: number[][] = []
 let canvasDims: { w: number; h: number } | null = null
 let scrollY = 0
+const HEADER_H = 60
+let header: HTMLElement | null = null
+let pageHeight = PAGE_H
+// How far short of the place asked for a scroll past the top ends, as smooth scrolling can.
+let scrollShortBy = 0
+// Called before each frame with its number from 0; answering false fails the frame.
+let onFrame: (frame: number) => boolean = () => true
+let frames = 0
 
 function dispatchAsync(message: unknown): Promise<unknown> {
   return new Promise((resolve) => {
@@ -32,11 +43,12 @@ beforeAll(async () => {
   vi.stubGlobal('chrome', {
     runtime: {
       onMessage: { addListener: (fn: Listener) => listeners.push(fn) },
-      sendMessage: vi.fn(async (message: { type: string }) =>
-        message.type === 'REQUEST_VIEWPORT_CAPTURE'
+      sendMessage: vi.fn(async (message: { type: string }) => {
+        if (message.type !== 'REQUEST_VIEWPORT_CAPTURE') return {}
+        return onFrame(frames++)
           ? { dataUrl: `data:image/png;base64,${scrollY}` }
-          : {}
-      )
+          : { error: 'Frame failed' }
+      })
     }
   })
   vi.stubGlobal(
@@ -65,15 +77,30 @@ beforeAll(async () => {
   Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY })
   Object.defineProperty(document.documentElement, 'scrollHeight', {
     configurable: true,
-    get: () => PAGE_H
+    // As in Chromium, a fixed element the capture puts in the flow makes the page taller.
+    get: () => pageHeight + (header?.style.position === 'relative' ? HEADER_H : 0)
   })
   // Browser semantics: scroll requests past the end clamp to the last viewport
   window.scrollTo = ((_x: number, y: number) => {
     scrollRequests.push(y)
-    scrollY = Math.max(0, Math.min(y, PAGE_H - VIEWPORT_H))
+    const end = document.documentElement.scrollHeight - VIEWPORT_H
+    scrollY = Math.max(0, Math.min(y - scrollShortBy, end))
   }) as typeof window.scrollTo
   window.scrollBy = () => {}
   await import('../../extension/src/content')
+})
+
+beforeEach(() => {
+  scrollRequests.length = 0
+  drawCalls.length = 0
+  canvasDims = null
+  scrollY = 0
+  pageHeight = PAGE_H
+  scrollShortBy = 0
+  header?.remove()
+  header = null
+  onFrame = () => true
+  frames = 0
 })
 
 describe('full-page stitching geometry', () => {
@@ -103,4 +130,109 @@ describe('full-page stitching geometry', () => {
     expect(last[3]).toBe(BITMAP_H)
     expect(last[5] + last[7]).toBe(Math.round(PAGE_H * DPR))
   })
+})
+
+const FULL_PAGE = { type: 'CAPTURE_FULL_PAGE' }
+// A scroll timeout of 1 ms ends the scroll-to-load phase after its first step.
+const SCROLLING = { type: 'CAPTURE_FULL_PAGE_SCROLLING', scrollTimeoutMs: 1 }
+// convertToBlob above always answers the bytes 'png'.
+const SCREENSHOT = `data:image/png;base64,${btoa('png')}`
+
+describe.each([
+  { route: 'full-page', request: FULL_PAGE },
+  { route: 'scrolling', request: SCROLLING }
+])('the size limit on the $route route (#2508)', ({ request }) => {
+  const captureWithRoomFor = (slices: number): Promise<unknown> =>
+    dispatchAsync({ ...request, maxBytes: BYTES_PER_SLICE * slices })
+
+  it('reports a page above the limit as cut short at the last slice kept', async () => {
+    expect(await captureWithRoomFor(2)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 1400, pageHeight: PAGE_H }
+    })
+    // The two slices taken are kept and stitched where a complete page has them.
+    expect(canvasDims).toEqual({ w: BITMAP_W, h: Math.round(1400 * DPR) })
+    expect(drawCalls.map((c) => [c[5], c[7]])).toEqual([
+      [0, BITMAP_H],
+      [BITMAP_H, BITMAP_H]
+    ])
+  })
+
+  it('reports no cut for a page whose last slice just fits', async () => {
+    expect(await captureWithRoomFor(3)).toEqual({ screenshot: SCREENSHOT })
+    expect(canvasDims).toEqual({ w: BITMAP_W, h: Math.round(PAGE_H * DPR) })
+  })
+
+  it('measures the height from the last slice kept when frames failed before it', async () => {
+    pageHeight = 7000
+    // Frames 1 to 3 fail and cost no budget, so the second slice kept is the fifth one asked
+    // for. Its scroll lands at 2700, 100 short of the place its number gives.
+    scrollShortBy = 100
+    onFrame = (frame) => frame === 0 || frame > 3
+    expect(await captureWithRoomFor(2)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 3400, pageHeight: 7000 }
+    })
+    expect(canvasDims?.h).toBe(Math.round(3400 * DPR))
+  })
+
+  it('reports no cut when the page got shorter and the last slice kept reached its end', async () => {
+    // At the second frame the page is 1200 tall, so that slice is clamped to 500.
+    onFrame = (frame) => {
+      if (frame === 0) pageHeight = 1200
+      return true
+    }
+    expect(await captureWithRoomFor(2)).toEqual({ screenshot: SCREENSHOT })
+  })
+
+  it('reports the height the page had when the screenshot stopped, when it grew', async () => {
+    onFrame = (frame) => {
+      if (frame === 0) pageHeight = 3000
+      return true
+    }
+    expect(await captureWithRoomFor(2)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 1400, pageHeight: 3000 }
+    })
+  })
+
+  it('reports that height when the page got shorter but goes on below the last slice', async () => {
+    onFrame = (frame) => {
+      if (frame === 0) pageHeight = 1800
+      return true
+    }
+    expect(await captureWithRoomFor(2)).toEqual({
+      screenshot: SCREENSHOT,
+      cut: { reachedHeight: 1400, pageHeight: 1800 }
+    })
+  })
+
+  describe('with a fixed header, which the capture puts in the flow after the first slice', () => {
+    beforeEach(() => {
+      header = document.createElement('header')
+      header.style.position = 'fixed'
+      document.body.append(header)
+    })
+
+    it('leaves the height the header adds out of the page height', async () => {
+      expect(await captureWithRoomFor(2)).toEqual({
+        screenshot: SCREENSHOT,
+        cut: { reachedHeight: 1400, pageHeight: PAGE_H }
+      })
+      expect(header?.style.position).toBe('fixed')
+    })
+
+    it('reports no cut when only the height the header adds lies below the last slice', async () => {
+      onFrame = (frame) => {
+        if (frame === 0) pageHeight = 1400
+        return true
+      }
+      expect(await captureWithRoomFor(2)).toEqual({ screenshot: SCREENSHOT })
+    })
+  })
+})
+
+// The limit the page script applies when the background's message names none.
+it('keeps a page below the default limit complete', async () => {
+  expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
 })

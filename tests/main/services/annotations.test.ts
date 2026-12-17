@@ -11,6 +11,7 @@ import {
 } from '@main/services/annotations'
 import { addTagToCapture, createTag } from '@main/services/db/tagRepo'
 import type { AnnotationShape } from '@shared/types'
+import { STORED_LAYER_JSON, STORED_SHAPES_JSON } from '../../helpers/storedAnnotationShapes'
 
 describe('annotations service', () => {
   beforeEach(async () => {
@@ -30,6 +31,110 @@ describe('annotations service', () => {
       timestamp: new Date().toISOString()
     })
   }
+
+  // Writes this installation's row as text, as an earlier or a later version would have left it.
+  function storeLayer(captureId: string, shapesJson: string) {
+    getDb()
+      .prepare(
+        `INSERT INTO annotations (capture_id, schema_version, shapes_json, image_width, image_height, updated_at)
+         VALUES (?, 1, ?, 48, 36, '2026-05-01T00:00:00.000Z')`
+      )
+      .run(captureId, shapesJson)
+  }
+
+  const storedText = () =>
+    getDb().prepare('SELECT shapes_json FROM annotations').pluck().all() as string[]
+
+  it.each([...Object.entries(STORED_SHAPES_JSON), ['all five', STORED_LAYER_JSON.slice(1, -1)]])(
+    'loads and saves a stored layer of kind %s without changing its text',
+    (_kind, shapeJson) => {
+      const cap = makeCapture()
+      storeLayer(cap.id, `[${shapeJson}]`)
+      const { shapes } = getAnnotations(cap.id).annotations!
+      expect(shapes).toEqual(JSON.parse(`[${shapeJson}]`))
+      saveAnnotations({ captureId: cap.id, shapes, imageWidth: 48, imageHeight: 36 })
+      expect(storedText()).toEqual([`[${shapeJson}]`])
+    }
+  )
+
+  const UNKNOWN_KIND_LAYER =
+    '[{"kind":"redact","id":"r","x":1,"y":1,"w":9,"h":9,"mode":"solid"}, {"kind":"text","id":"t","text":"Aa"}]'
+  const RECT = JSON.parse(STORED_SHAPES_JSON.rect) as AnnotationShape
+  const save = (captureId: string, shapes: unknown[]) =>
+    saveAnnotations({
+      captureId,
+      shapes: shapes as AnnotationShape[],
+      imageWidth: 48,
+      imageHeight: 36
+    })
+
+  it.each([
+    ['a kind this version does not know', { kind: 'nonsense', id: 'n' }, /kind "nonsense"/],
+    [
+      'a known kind missing a field',
+      { ...RECT, w: undefined },
+      /"w" of an annotation of kind "rect"/
+    ],
+    [
+      'a number JSON would store as null',
+      { ...RECT, x: NaN },
+      /"x" of an annotation of kind "rect"/
+    ],
+    ['an infinite number', { ...RECT, h: Infinity }, /"h" of an annotation of kind "rect"/]
+  ])('refuses to save a layer holding %s, and stores nothing', (_case, shape, message) => {
+    const cap = makeCapture()
+    expect(() => save(cap.id, [RECT, shape])).toThrow(message)
+    expect(storedText()).toEqual([])
+  })
+
+  it('saves a key it does not know on a known kind as it came', () => {
+    const cap = makeCapture()
+    save(cap.id, [{ ...RECT, later: true }])
+    expect(storedText()).toEqual([JSON.stringify([{ ...RECT, later: true }])])
+  })
+
+  it('opens a stored layer holding an unknown kind, and changes nothing by it', () => {
+    const cap = makeCapture()
+    storeLayer(cap.id, UNKNOWN_KIND_LAYER)
+    expect(getAnnotations(cap.id).annotations?.shapes).toEqual(JSON.parse(UNKNOWN_KIND_LAYER))
+    expect(storedText()).toEqual([UNKNOWN_KIND_LAYER])
+  })
+
+  it.each([
+    ['a kind this version does not know', UNKNOWN_KIND_LAYER, /kind "text"/],
+    [
+      'a known kind it cannot read',
+      '[{"kind":"redact","id":"r"}]',
+      /"x" of an annotation of kind "redact"/
+    ],
+    ['text that does not parse', '[{"kind":"redact"', /cannot read/],
+    ['no list of annotations', 'null', /cannot read/],
+    ['an empty string for a list', '""', /cannot read/]
+  ])('never overwrites its own stored layer holding %s', (_case, stored, message) => {
+    const cap = makeCapture()
+    storeLayer(cap.id, stored)
+    const before = getDb().prepare('SELECT * FROM annotations').all()
+    expect(() => save(cap.id, [RECT])).toThrow(message)
+    expect(() => save(cap.id, [])).toThrow(message)
+    expect(getDb().prepare('SELECT * FROM annotations').all()).toEqual(before)
+  })
+
+  it('saves over a layer the Operator deleted, whatever kinds it held', () => {
+    const cap = makeCapture()
+    storeLayer(cap.id, UNKNOWN_KIND_LAYER)
+    // As deleteAnnotations leaves the row in a Shared Case.
+    getDb().prepare("UPDATE annotations SET deleted_at = '2026-05-02T00:00:00.000Z'").run()
+    save(cap.id, [RECT])
+    expect(getAnnotations(cap.id).annotations?.shapes).toEqual([RECT])
+  })
+
+  it("saves its own layer beside another member's that holds an unknown kind", () => {
+    const cap = makeCapture()
+    storeLayer(cap.id, UNKNOWN_KIND_LAYER)
+    getDb().prepare("UPDATE annotations SET author_installation_id = 'remote'").run()
+    save(cap.id, [RECT])
+    expect(storedText().sort()).toEqual([UNKNOWN_KIND_LAYER, JSON.stringify([RECT])].sort())
+  })
 
   it('returns empty bundle for capture with no annotations', () => {
     const cap = makeCapture()

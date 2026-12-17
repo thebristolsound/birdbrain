@@ -14,6 +14,7 @@ import * as noteRepo from '@main/services/db/noteRepo'
 import * as waybackRefRepo from '@main/services/db/waybackRefRepo'
 import { getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
+import { IpcFailure } from '@main/ipcWrap'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
 import { getAnnotations } from '@main/services/annotations'
 import { burnAnnotations } from '@main/services/burnAnnotations'
@@ -754,15 +755,25 @@ export async function generateReport(
 
       let finalBuffer: Buffer = screenshotBuffer
       if (options.include.annotations === 'burned') {
-        const bundle = getAnnotations(cap.id)
-        if (bundle.annotations) {
-          finalBuffer = await burnAnnotations(screenshotBuffer, bundle.annotations)
-          // Shapes are what burnAnnotations actually draws; pins are numbered
-          // notes that may exist without any. Only shapes change the pixels, so
-          // only shapes make the reproduced image differ from the packaged copy.
-          if (bundle.annotations.shapes.length > 0) annotatedCaptureIds.add(cap.id)
+        try {
+          const bundle = getAnnotations(cap.id)
+          if (bundle.annotations) {
+            finalBuffer = await burnAnnotations(screenshotBuffer, bundle.annotations)
+            // Shapes are what burnAnnotations actually draws; pins are numbered
+            // notes that may exist without any. Only shapes change the pixels, so
+            // only shapes make the reproduced image differ from the packaged copy.
+            if (bundle.annotations.shapes.length > 0) annotatedCaptureIds.add(cap.id)
+          }
+          data.pins.set(cap.id, bundle.pins)
+        } catch (err) {
+          // Nothing is written before every image is ready, so stopping here leaves
+          // no file and no export entry.
+          const citation = data.exhibitCitationByCaptureId.get(cap.id) ?? 'number not recorded'
+          throw new IpcFailure(
+            `The export stopped at the Capture "${cap.title || cap.url}" (Exhibit ${citation}), ` +
+              `and no file was written. ${err instanceof Error ? err.message : String(err)}`
+          )
         }
-        data.pins.set(cap.id, bundle.pins)
       }
       // Digest the raw bytes, not the possibly-annotated copy: the package
       // content-addresses the unannotated original.

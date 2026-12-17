@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  readFileSync,
+  existsSync,
+  writeFileSync
+} from 'fs'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -46,11 +54,14 @@ import {
   noteTravelsWithSelection,
   resolveRequiredReaderSchemaVersion
 } from '@main/services/export'
+import { IpcFailure } from '@main/ipcWrap'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { createNote } from '@main/services/db/noteRepo'
 import { saveAnnotations, upsertPin, deletePin } from '@main/services/annotations'
+import { burnAnnotations } from '@main/services/burnAnnotations'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
+import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
 import {
   seedMixedKindCase,
   seedUnanchoredDerivedFile,
@@ -5486,6 +5497,142 @@ describe('export', () => {
       })
       expect(marker.contents.derivedFileCount).toBe(1)
       expect(marker.exhibits.map((e) => e.kind).sort()).toEqual(['attachment', 'document', 'image'])
+    })
+  })
+
+  describe('annotation layers as stored (#2529)', () => {
+    let fixture: MixedKindCase
+    let outDir: string
+
+    beforeEach(async () => {
+      fixture = await seedMixedKindCase({ tempDir })
+      outDir = join(tempDir, 'out')
+      mkdirSync(outDir)
+    })
+
+    // Writes a row as text, as another version of the app or another member would have left it.
+    const storeLayer = (shapesJson: string, author: string | null = null) =>
+      getDb()
+        .prepare(
+          `INSERT INTO annotations (capture_id, schema_version, shapes_json, image_width,
+             image_height, updated_at, author_installation_id, version, row_signature)
+           VALUES (?, 1, ?, 24, 24, '2026-05-01T00:00:00.000Z', ?, 1, 'signed')`
+        )
+        .run(fixture.captureId, shapesJson, author)
+
+    const exportLayer = async (
+      options: Partial<Omit<ExportOptions, 'include'>> = {},
+      include: Partial<ExportOptions['include']> = {}
+    ): Promise<string> => {
+      const format = options.format ?? 'html'
+      const outputPath = join(outDir, `out.${format}`)
+      await generateReport(
+        fixture.caseId,
+        {
+          format,
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: false,
+            notes: false,
+            annotations: 'burned',
+            ...include
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...options
+        },
+        captureLifecycle
+      )
+      return outputPath
+    }
+
+    it('burns a stored layer holding all five kinds into the report image', async () => {
+      storeLayer(STORED_LAYER_JSON)
+      const html = readFileSync(await exportLayer(), 'utf-8')
+      const image = Buffer.from(
+        html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)![1],
+        'base64'
+      )
+
+      const screenshot = readFileSync(
+        defaultCaptureStore.artifactPaths(fixture.caseId, fixture.captureId, 'png').abs
+      )
+      const burned = await burnAnnotations(screenshot, {
+        captureId: fixture.captureId,
+        schemaVersion: 1,
+        shapes: JSON.parse(STORED_LAYER_JSON),
+        imageWidth: 24,
+        imageHeight: 24,
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        updatedBy: null
+      })
+      expect(image).toEqual(burned)
+      const { data, info } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+      const redacted = (18 * info.width + 10) * info.channels
+      expect([...data.subarray(redacted, redacted + 3)]).toEqual([0, 0, 0])
+    })
+
+    const UNKNOWN_KIND_LAYER =
+      '[{"kind":"pin","id":"p","pinId":"p1","x":1,"y":1,"number":1}, {"kind":"text","id":"t","text":"Aa"}]'
+
+    // Every file below the test's folder with its bytes' hash, so a report, a package, a
+    // temporary file or a manifest entry the export left shows as a difference.
+    const filesOnDisk = () =>
+      readdirSync(tempDir, { recursive: true, withFileTypes: true })
+        .filter((file) => file.isFile())
+        .map((file) => join(file.parentPath, file.name))
+        .map((path) => `${path} ${sha256Hex(readFileSync(path))}`)
+        .sort()
+    const rows = () => getDb().prepare('SELECT * FROM annotations').all()
+
+    it.each<[string, Partial<ExportOptions>]>([
+      ['an HTML report', { format: 'html' }],
+      ['a PDF report', { format: 'pdf' }],
+      ['an Evidence Package', { format: 'zip' }],
+      ['a Working Copy', { format: 'zip', exportClass: 'working-copy' }]
+    ])('stops %s on a kind it cannot draw, and leaves no file', async (_form, options) => {
+      const stopped =
+        'The export stopped at the Capture "Page" (Exhibit 1), and no file was written. ' +
+        'This version of Birdbrain cannot draw an annotation of kind "text".'
+      for (const author of [null, 'remote-installation']) {
+        getDb().prepare('DELETE FROM annotations').run()
+        storeLayer(UNKNOWN_KIND_LAYER, author)
+        const [files, layers] = [filesOnDisk(), rows()]
+        await expect(exportLayer(options)).rejects.toThrow(stopped)
+        expect(filesOnDisk()).toEqual(files)
+        expect(rows()).toEqual(layers)
+      }
+    })
+
+    it('sends the stop as a refusal, so the notice shows its words alone', async () => {
+      storeLayer(UNKNOWN_KIND_LAYER)
+      await expect(exportLayer()).rejects.toBeInstanceOf(IpcFailure)
+    })
+
+    it('names a Capture without a title by its address', async () => {
+      getDb().prepare("UPDATE captures SET title = ''").run()
+      storeLayer(UNKNOWN_KIND_LAYER)
+      await expect(exportLayer()).rejects.toThrow('the Capture "https://example.com/page" (Exhibit')
+    })
+
+    it.each([
+      ['a Redaction it cannot read', '[{"kind":"redact","id":"r"}]'],
+      ['text that does not parse', '[{"kind":'],
+      ['no list of annotations', 'null'],
+      ['an empty string for a list', '""']
+    ])('stops on a layer holding %s', async (_case, stored) => {
+      storeLayer(stored)
+      const files = filesOnDisk()
+      await expect(exportLayer()).rejects.toThrow('stopped at the Capture "Page" (Exhibit 1)')
+      expect(filesOnDisk()).toEqual(files)
+    })
+
+    it('exports without annotations, or without screenshots, whatever kinds a layer holds', async () => {
+      storeLayer(UNKNOWN_KIND_LAYER)
+      const html = readFileSync(await exportLayer({}, { annotations: 'none' }), 'utf-8')
+      expect(html).toMatch(/data:image\/png;base64,/)
+      expect(existsSync(await exportLayer({ format: 'zip' }, { screenshots: false }))).toBe(true)
     })
   })
 })

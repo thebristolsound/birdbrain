@@ -19,8 +19,8 @@ describe('AnnotationShapeSchema', () => {
     (_kind, stored) => {
       const shape = JSON.parse(stored) as Record<string, unknown>
       for (const field of Object.keys(shape)) {
-        const { [field]: _removed, ...rest } = shape
-        expect(AnnotationShapeSchema.safeParse(rest).success, field).toBe(false)
+        const without = { ...shape, [field]: undefined }
+        expect(AnnotationShapeSchema.safeParse(without).success, field).toBe(false)
       }
     }
   )

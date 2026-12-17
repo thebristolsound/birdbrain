@@ -91,6 +91,9 @@ export function AnnotationCanvas(props: Props) {
   )
 
   const panStateRef = useRef<{ x: number; y: number } | null>(null)
+  // Where the current draft was pressed, in image pixels. A box draft cannot
+  // give it back: its x and y are the top left corner, which moves with the drag.
+  const pressPointRef = useRef<{ x: number; y: number } | null>(null)
 
   const handleMouseDown = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
@@ -114,8 +117,12 @@ export function AnnotationCanvas(props: Props) {
         onPinDrop?.(x, y)
         return
       }
+      const beginDraft = (shape: AnnotationShape) => {
+        pressPointRef.current = { x, y }
+        onDraftBegin?.(shape)
+      }
       if (tool === 'rect') {
-        onDraftBegin?.({
+        beginDraft({
           kind: 'rect',
           id: uid(),
           x,
@@ -126,11 +133,11 @@ export function AnnotationCanvas(props: Props) {
           strokeWidth
         })
       } else if (tool === 'highlight') {
-        onDraftBegin?.({ kind: 'highlight', id: uid(), x, y, w: 0, h: 0, color })
+        beginDraft({ kind: 'highlight', id: uid(), x, y, w: 0, h: 0, color })
       } else if (tool === 'redact') {
-        onDraftBegin?.({ kind: 'redact', id: uid(), x, y, w: 0, h: 0, mode: 'solid' })
+        beginDraft({ kind: 'redact', id: uid(), x, y, w: 0, h: 0, mode: 'solid' })
       } else if (tool === 'arrow') {
-        onDraftBegin?.({
+        beginDraft({
           kind: 'arrow',
           id: uid(),
           x1: x,
@@ -164,13 +171,13 @@ export function AnnotationCanvas(props: Props) {
       if (draft.kind === 'arrow') {
         onDraftExtend?.({ x2: x, y2: y })
       } else if (draft.kind === 'rect' || draft.kind === 'highlight' || draft.kind === 'redact') {
-        const nextX = Math.min(draft.x, x)
-        const nextY = Math.min(draft.y, y)
+        const start = pressPointRef.current
+        if (!start) return
         onDraftExtend?.({
-          x: nextX,
-          y: nextY,
-          w: Math.abs(x - draft.x),
-          h: Math.abs(y - draft.y)
+          x: Math.min(start.x, x),
+          y: Math.min(start.y, y),
+          w: Math.abs(x - start.x),
+          h: Math.abs(y - start.y)
         })
       }
     },

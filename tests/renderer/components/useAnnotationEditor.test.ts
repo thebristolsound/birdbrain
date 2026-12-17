@@ -2,6 +2,7 @@
 import { StrictMode } from 'react'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
+import type { AnnotationShape } from '@shared/types'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 
 describe('useAnnotationEditor', () => {
@@ -228,6 +229,49 @@ describe('useAnnotationEditor', () => {
     act(() => result.current.undo())
     expect(result.current.shapes).toEqual([])
     expect(result.current.canUndo).toBe(false)
+  })
+
+  it('undo and redo walk drawn shapes and a moved pin back and forward exactly', () => {
+    const pin = { kind: 'pin' as const, id: 'p', pinId: 'pin-1', number: 1, x: 1, y: 2 }
+    const redact = {
+      kind: 'redact' as const,
+      id: 'x',
+      x: 5,
+      y: 6,
+      w: 7,
+      h: 8,
+      mode: 'solid' as const
+    }
+    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 2, h: 2, color: '#ff0' }
+    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [pin] }))
+    const draw = (shape: AnnotationShape) =>
+      act(() => {
+        result.current.beginDraft(shape)
+        result.current.commitDraft()
+      })
+    draw(redact)
+    act(() => result.current.updateShape({ ...pin, x: 40 }))
+    draw(box)
+    act(() => result.current.removeShape('x'))
+
+    const steps = [
+      [pin],
+      [pin, redact],
+      [{ ...pin, x: 40 }, redact],
+      [{ ...pin, x: 40 }, redact, box],
+      [{ ...pin, x: 40 }, box]
+    ]
+    expect(result.current.shapes).toEqual(steps[4])
+    for (const i of [3, 2, 1, 0]) {
+      act(() => result.current.undo())
+      expect(result.current.shapes).toEqual(steps[i])
+    }
+    expect(result.current.canUndo).toBe(false)
+    for (const i of [1, 2, 3, 4]) {
+      act(() => result.current.redo())
+      expect(result.current.shapes).toEqual(steps[i])
+    }
+    expect(result.current.canRedo).toBe(false)
   })
 
   it('accepts the hand tool', () => {

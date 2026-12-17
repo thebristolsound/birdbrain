@@ -19,19 +19,32 @@ export const TOAST_MARKER = 'data-birdbrain-ui'
 export const TOAST_MARKER_VALUE = 'capture-toast'
 export const TOAST_SELECTOR = `div[${TOAST_MARKER}="${TOAST_MARKER_VALUE}"]`
 
+/**
+ * A full-page or scrolling screenshot that stopped at the bitmap size limit before the end of
+ * the page, in CSS pixels: how far down the page it reached, and how tall the page was.
+ */
+export interface ScreenshotCut {
+  reachedHeight: number
+  pageHeight: number
+}
+
+/** What the card names as stored: 'partial' is a screenshot of either full-page kind with a cut. */
+export type StoredScreenshot = ScreenshotKind | 'partial'
+
 interface ToastOptions {
   status: 'capturing' | 'success' | 'degraded' | 'error' | 'skipped'
   message?: string
   card?: CaptureCardDetails
   scrolling?: boolean
   /** What the capture actually stored; absent when no screenshot path ran. */
-  storedScreenshot?: ScreenshotKind
+  storedScreenshot?: StoredScreenshot
 }
 
 /** The screenshot a degraded outcome stored, as the card's facts line names it. */
-const STORED_SCREENSHOT_LABEL: Record<ScreenshotKind, string> = {
+const STORED_SCREENSHOT_LABEL: Record<StoredScreenshot, string> = {
   scrolling: 'Scrolling screenshot',
   'full-page': 'Full page screenshot',
+  partial: 'Partial screenshot',
   viewport: 'Visible-area screenshot only',
   none: 'No screenshot stored'
 }
@@ -240,7 +253,7 @@ function showCaptureCard(
     scrolling: boolean
     status: ToastOptions['status']
     warning?: string
-    storedScreenshot?: ScreenshotKind
+    storedScreenshot?: StoredScreenshot
   }
 ): void {
   if (isCaptureUiSuppressed()) return
@@ -293,10 +306,10 @@ function showCaptureCard(
   title.textContent = card.title
   title.title = card.title
   const facts = shadow.querySelector<HTMLElement>('.facts')!
-  // A degraded outcome names the screenshot actually stored: a fallback
-  // stored less than was asked for, a drop stored none (#1769). Every other
-  // outcome keeps the requested-mode line: a success stored what was asked
-  // for, and with screenshots off no stored kind is sent.
+  // A degraded outcome names the screenshot actually stored: a fallback or a
+  // cut at the size limit stored less than was asked for, a drop stored none
+  // (#1769). Every other outcome keeps the requested-mode line: a success
+  // stored what was asked for, and with screenshots off no stored kind is sent.
   const stored = outcome.status === 'degraded' ? outcome.storedScreenshot : undefined
   const captureLabel = stored
     ? STORED_SCREENSHOT_LABEL[stored]

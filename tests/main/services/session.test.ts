@@ -477,7 +477,7 @@ describe('sessionService — a pinned Active Case (#1831)', () => {
     service.start()
     service.pinActiveCase()
     const before = sessionChanges.length
-    service.activateCase('case-2')
+    expect(service.activateCase('case-2')).toBe(false)
     expect(service.snapshot()).toMatchObject({ activeCaseId: 'case-1', sessionActive: true })
     expect(sessionChanges.length).toBe(before)
   })
@@ -486,7 +486,7 @@ describe('sessionService — a pinned Active Case (#1831)', () => {
     const { service, sessionChanges } = setup()
     service.activateCase('case-1')
     service.pinActiveCase()
-    service.activateCase('case-1')
+    expect(service.activateCase('case-1')).toBe(true)
     expect(sessionChanges).toHaveLength(2)
     expect(service.snapshot().activeCaseId).toBe('case-1')
   })
@@ -496,7 +496,7 @@ describe('sessionService — a pinned Active Case (#1831)', () => {
     service.activateCase('case-1')
     service.pinActiveCase()
     service.unpinActiveCase()
-    service.activateCase('case-2')
+    expect(service.activateCase('case-2')).toBe(true)
     expect(service.snapshot().activeCaseId).toBe('case-2')
   })
 

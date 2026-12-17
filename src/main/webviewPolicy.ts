@@ -9,6 +9,8 @@
 // every decision below is taken *per partition*. The partition is the discriminator,
 // and a wrong one would silently loosen an evidence viewer, which is why this module
 // refuses anything it does not recognise rather than falling through to a default.
+// The request decision also takes one per-guest input, the URL the guest was attached
+// with, because that one file is all an evidence viewer may read (#896).
 
 // The partition names and the replay prefix live in @shared/constants so the
 // renderer's <webview> attributes and this policy read the same strings. Replay
@@ -26,11 +28,19 @@ export { LEGACY_HTML_PARTITION, MHTML_PARTITION, WAYBACK_PARTITION, WAYBACK_REPL
 export interface WebviewPartitionPolicy {
   partition: string
   /**
-   * URL prefixes a guest on this partition may load or navigate to. A `file:///`
+   * URL prefixes a guest on this partition may attach on or navigate to. A `file:///`
    * entry names the *local* file scheme only: the remote-authority form is refused
-   * by `matchesPrefix` before the list is consulted (#904).
+   * by `matchesPrefix` before the list is consulted (#904). Requests do not read it:
+   * `decideWebviewRequest` admits the guest's own attached URL instead (#896).
    */
   allowedPrefixes: readonly string[]
+  /**
+   * Whether attach also admits a `src` inside the app's storage root whose `file:` URL
+   * carries a host. That is the form every artefact takes when the storage root is a
+   * Windows network share (#953). True for the two evidence viewers, whose artefacts
+   * live there.
+   */
+  admitsStorageRootSrc: boolean
   /**
    * Whether the guest may navigate after its first load. False keeps the evidence
    * viewer on exactly the file it was handed.
@@ -61,6 +71,7 @@ const MHTML_POLICY: WebviewPartitionPolicy = {
   // viewers. `file://localhost/`, which `isRemoteFileUrl` reads as local, fails this
   // prefix; `pathToFileURL` never emits it, so no artefact load is lost.
   allowedPrefixes: ['file:///'],
+  admitsStorageRootSrc: true,
   allowSubsequentNavigation: false,
   javascript: false,
   allowedPermissions: [],
@@ -83,23 +94,15 @@ const LEGACY_HTML_POLICY: WebviewPartitionPolicy = {
   // captured from the web, its references never rewritten) that is not a theoretical
   // shape — #941 observed the fetch on Windows.
   //
-  // What this costs is recorded rather than assumed away. `captures:getHtmlUrl`
-  // builds the src with `pathToFileURL`, and that emits the empty-authority form for
-  // a local storage root but an *authority* form for a Windows UNC one:
-  // `pathToFileURL('\\\\nas\\share\\cap.html', { windows: true })` is
-  // `file://nas/share/cap.html` on the repo's pinned Node, which this prefix denies.
-  // `storagePath` is an unvalidated string set from a directory picker, so that root
-  // is reachable. Denying it is the ruled-correct answer today (#923): with no way
-  // to tell the operator's own file server from a host written into a captured page,
-  // both are refused. #953 records that UNC roots stop working, #923 is the future
-  // work deriving the one allowed authority from `storagePath`, and #929 covers
-  // telling the operator instead of showing a blank pane.
-  //
-  // Narrowed here rather than in `matchesPrefix` because the general remote-`file:`
-  // refusal belongs to #904/#926, which fixes it for every partition at once: the
-  // four-slash form `file:////evil.test/share/x.png` still satisfies this prefix and
-  // is closed by that change, not by this one.
+  // `captures:getHtmlUrl` builds the src with `pathToFileURL`, and that emits the
+  // empty-authority form for a local storage root but an *authority* form for a
+  // Windows UNC one: `pathToFileURL('\\\\nas\\share\\cap.html', { windows: true })` is
+  // `file://nas/share/cap.html`, which this prefix denies. `admitsStorageRootSrc`
+  // admits that src on attach when it lies inside the storage root, and the request
+  // filter admits it as the guest's own attached URL (#896, #953). Every other `file:`
+  // URL with a host is refused.
   allowedPrefixes: ['file:///'],
+  admitsStorageRootSrc: true,
   allowSubsequentNavigation: false,
   javascript: false,
   allowedPermissions: [],
@@ -120,6 +123,7 @@ const WAYBACK_POLICY: WebviewPartitionPolicy = {
   // page rather than reproduce it. Every other item on the hardening list is
   // mandatory precisely because this one is relaxed.
   allowedPrefixes: [WAYBACK_REPLAY_PREFIX],
+  admitsStorageRootSrc: false,
   allowSubsequentNavigation: true,
   javascript: true,
   allowedPermissions: [],
@@ -187,16 +191,51 @@ export type WebviewAttachDecision =
 /**
  * Whether a webview may attach at all, and under which policy. A guest whose
  * partition is unknown, or whose `src` is outside that partition's allow-list, is
- * refused before it exists.
+ * refused before it exists. `storageRootUrl` is the app's storage root as a file URL
+ * (`pathToFileURL(root).href`); on a partition with `admitsStorageRootSrc` a `src`
+ * inside it is admitted even when it carries a host.
  */
 export function decideWebviewAttach(input: {
   partition: string | null | undefined
   src: string | null | undefined
+  storageRootUrl?: string | null
 }): WebviewAttachDecision {
-  const policy = webviewPolicyFor(input.partition)
+  const { partition, src, storageRootUrl } = input
+  const policy = webviewPolicyFor(partition)
   if (!policy) return { allowed: false, reason: 'unknown-partition' }
-  if (!matchesPrefix(policy, input.src)) return { allowed: false, reason: 'src-not-allowed' }
+  const admitted =
+    matchesPrefix(policy, src) ||
+    (policy.admitsStorageRootSrc && isInsideStorageRoot(src, storageRootUrl))
+  if (!admitted) return { allowed: false, reason: 'src-not-allowed' }
   return { allowed: true, policy }
+}
+
+/**
+ * Whether `src` is a `file:` URL under the storage root's own URL. Only a src already in
+ * canonical form qualifies: `URL` resolves `..` and its encoded forms, and lower-cases
+ * a host, so a src that parsing would rewrite could name a file outside the root while
+ * its text starts with the root's. `pathToFileURL` emits canonical form, so an artefact
+ * src is unaffected. The root is held to the same rule, and is matched up to a path
+ * separator, so a sibling folder whose name extends the root's (`root-other/`) is
+ * outside it.
+ */
+function isInsideStorageRoot(
+  src: string | null | undefined,
+  storageRootUrl: string | null | undefined
+): boolean {
+  if (!isCanonicalFileUrl(src) || !isCanonicalFileUrl(storageRootUrl)) return false
+  const root = storageRootUrl.endsWith('/') ? storageRootUrl : `${storageRootUrl}/`
+  return src.startsWith(root)
+}
+
+function isCanonicalFileUrl(url: string | null | undefined): url is string {
+  if (typeof url !== 'string') return false
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'file:' && parsed.href === url
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -304,24 +343,29 @@ export type WebviewRequestDecision = 'allow' | 'block'
  * `will-navigate`, is not a permission request, and so went out unfiltered.
  *
  * Denies by default. A request passes only when it addresses a host the partition
- * allows, or sits inside the partition's own URL allow-list, which is what carries
- * the evidence viewer's local `file:///` artefact. `allowedPrefixes` is consulted rather
- * than duplicated so a partition's URL surface stays declared in one place; on the
- * Wayback side it is subsumed by the host match, since the replay prefix is on the
- * allowed host — but a replay also loads its own toolbar from paths outside that
- * prefix, which is why the host is the operative test and the prefix alone would
- * not do.
+ * allows, or is exactly `attachedUrl`, the `src` this guest was admitted on at attach.
+ * That one URL is all an evidence viewer reads from disk (#896): a stored page's
+ * `<img src="file:///etc/hosts">`, a stylesheet beside the artefact in the storage
+ * folder, and a `file://host/` share are each a different URL and are refused. The
+ * comparison is on the exact string. On Electron 45 under Linux the guest's load
+ * reached the filter as the string `pathToFileURL` built, a path with spaces,
+ * non-ASCII and reserved characters included; a form Chromium rewrote would be
+ * refused, which blanks the pane rather than widening it. `allowedPrefixes` is not
+ * consulted, because it admits every local file; on the Wayback side the host match
+ * already covers the replay prefix, which sits on the allowed host, and the replay's
+ * own toolbar, which loads from paths outside it.
  */
 export function decideWebviewRequest(input: {
   partition: string | null | undefined
   url: string | null | undefined
+  attachedUrl?: string | null
 }): WebviewRequestDecision {
-  const policy = webviewPolicyFor(input.partition)
+  const { partition, url, attachedUrl } = input
+  const policy = webviewPolicyFor(partition)
   if (!policy) return 'block'
-  const { url } = input
   if (typeof url !== 'string' || url.length === 0) return 'block'
   if (NON_NETWORK_SCHEMES.some((scheme) => url.startsWith(scheme))) return 'allow'
-  if (matchesPrefix(policy, url)) return 'allow'
+  if (typeof attachedUrl === 'string' && url === attachedUrl) return 'allow'
   const host = requestHost(url)
   if (host === null) return 'block'
   return policy.allowedRequestHosts.includes(host) ? 'allow' : 'block'
@@ -354,22 +398,19 @@ export function decideWebviewDownload(): WebviewDownloadDecision {
 }
 
 /**
- * Whether a URL sits inside the partition's declared surface — the gate every
- * `allow` in this module passes through for anything that is not `https`.
+ * Whether a URL sits inside the partition's declared surface — the gate attach and
+ * both navigation guards pass a URL through.
  *
- * The remote-`file:` refusal lives here rather than at the three call sites (#904).
- * `matchesPrefix` is the only gate through which a `file:` URL can reach an `allow`
- * anywhere in this module: the other two allow paths in `decideWebviewRequest` are
- * locked to `data:`/`blob:`/`about:` and to `https:` respectively. So one refusal
- * covers attach, navigation and request at once, and a decision function added later
- * that consults the allow-list inherits it rather than having to remember it. It is
- * not a policy smuggled into a match, either: the `file:///` entry on each evidence
- * viewer's list means the local file scheme, and `startsWith` cannot say so, because
- * `file:///` is a prefix of the four-slash remote form `file:////host/` too.
+ * The remote-`file:` refusal lives here rather than at the call sites (#904), so attach
+ * and both navigation guards inherit it, as does a decision function added later that
+ * consults the allow-list. It is not a policy smuggled into a match, either: the
+ * `file:///` entry on each evidence viewer's list means the local file scheme, and
+ * `startsWith` cannot say so, because `file:///` is a prefix of the four-slash remote
+ * form `file:////host/` too.
  *
- * Reordering the host test in front of the prefix test in `decideWebviewRequest`
- * would not do instead: `requestHost` returns null for every non-`https` scheme, so
- * it would deny the legitimate `file:///` artefact along with the remote one.
+ * Two other gates in this module can admit a `file:` URL, and neither reads the list:
+ * `isInsideStorageRoot` on attach, for a src inside the storage root (#953), and the
+ * exact match against the guest's attached URL in `decideWebviewRequest` (#896).
  */
 function matchesPrefix(policy: WebviewPartitionPolicy, url: string | null | undefined): boolean {
   if (typeof url !== 'string' || url.length === 0) return false
@@ -413,11 +454,9 @@ function isRemoteFileUrl(url: string): boolean {
  * The hostname an `https` request addresses, or null for anything else. Parsing
  * rather than string-matching is the point: `URL` settles where the authority ends,
  * so a name embedded in a path, a userinfo segment or a query cannot pass itself off
- * as the host. Any other scheme yields null and is denied — a `file:` subresource has
- * already been settled above, either matched as the local form or refused as a remote
- * authority (#904; the prefix test alone could not tell those apart, which is the bug
- * this sentence used to describe as safe), and `http`/`ws`/`wss` to an allowed name is
- * still a request no partition here needs.
+ * as the host. Any other scheme yields null and is denied: a `file:` request other than
+ * the guest's own attached URL is refused here (#896), and `http`/`ws`/`wss` to an
+ * allowed name is still a request no partition here needs.
  */
 function requestHost(url: string): string | null {
   let parsed: URL

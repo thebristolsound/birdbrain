@@ -157,7 +157,8 @@ Inside the suppression boundary (below), a manual capture collects in parallel:
 - **A screenshot**, when the `captureScreenshots` setting allows: the full-page path stitches
   viewport slices on an `OffscreenCanvas` in the content script; the scrolling variant first
   scrolls to trigger lazy-loaded content (with a 120-second budget); each falls back to the next
-  simpler path, ending at a single viewport shot. A hard byte budget bounds the bitmap.
+  simpler path, ending at a single viewport shot. A hard byte budget bounds the bitmap. A page that
+  runs past it keeps the slices already taken, and the outcome card calls the screenshot partial.
 
 **Response headers** are cached per tab from `chrome.webRequest.onHeadersReceived` (main frame
 only) and attached only when the cached URL still matches the captured URL — no headers rather
@@ -208,6 +209,7 @@ state before or after the capture window.
 | `capturing` | "Capturing page..." | Shown once frames are collected; held while any capture on the tab is still collecting |
 | `success` | "Page captured" | |
 | `degraded` | "Captured (screenshot too large)" | The capture stored; the oversized screenshot was dropped |
+| `degraded` | "Captured (partial screenshot: cut at the size limit, N pixels down an M-pixel page)" | The capture stored; its screenshot stopped at the byte budget before the end of the page. The upload does not record the cut |
 | `error` | Mapped from the failure | 400 -> "Capture rejected: (detail)", 403 -> "URL is blacklisted", 404 -> "Case not found", 500 -> "Server error - check Birdbrain app", network -> "Can't reach Birdbrain - is it running?", suppression failure -> "Capture aborted: Birdbrain UI could not be removed from the page" |
 
 Outcome toasts are held, not dropped, while another capture on the tab is collecting frames — how

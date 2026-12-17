@@ -40,6 +40,7 @@ const getStorageRoot = vi.hoisted(() => vi.fn(() => '/storage'))
 const resolveTrustedTime = vi.hoisted(() => vi.fn())
 const readCaptureLinks = vi.hoisted(() => vi.fn())
 const readMhtmlParts = vi.hoisted(() => vi.fn())
+const readCaptureMethodFacts = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/exhibitRepo', () => exhibitRepo)
@@ -54,6 +55,7 @@ vi.mock('@main/services/storage', () => ({ getStorageRoot }))
 vi.mock('@main/services/trustedTime', () => ({ resolveTrustedTime }))
 vi.mock('@main/services/captureLinks', () => ({ readCaptureLinks }))
 vi.mock('@main/services/mhtmlParts', () => ({ readMhtmlParts }))
+vi.mock('@main/services/captureMethodFacts', () => ({ readCaptureMethodFacts }))
 
 const { captureHandlers } = await import('@main/ipc/captureHandlers')
 
@@ -105,6 +107,13 @@ describe('captureHandlers', () => {
 
   afterEach(() => {
     rmSync(outDir, { recursive: true, force: true })
+  })
+
+  it('reads signed method facts through the capture handler', () => {
+    const { handlers } = setup()
+    readCaptureMethodFacts.mockReturnValue({ status: 'withheld' })
+    expect(handlers['captures:getMethodFacts'](caller, 'cap-1')).toEqual({ status: 'withheld' })
+    expect(readCaptureMethodFacts).toHaveBeenCalledWith('cap-1')
   })
 
   it('maps OperatorNameRequiredError on captures:delete without rejecting', async () => {

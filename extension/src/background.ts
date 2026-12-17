@@ -26,6 +26,7 @@ import type {
   ScreenshotStatus,
   SelectorMatchInfo
 } from '@shared/schemas'
+import type { ScreenshotCut, StoredScreenshot } from '@extension/toast'
 import type {
   ManualCaptureResponse,
   PopupBlock,
@@ -109,10 +110,12 @@ async function captureScreenshot(tabId: number): Promise<Blob | undefined> {
 
 // The two full-page helpers fall back down ScreenshotKind's list rather than
 // fail, so they report what they produced and the caller tells the operator
-// when it is less than what was asked for (#1667).
+// when it is less than what was asked for (#1667). `cut` is set when either
+// full-page kind stopped at the size limit before the end of the page (#2336).
 interface ScreenshotResult {
   blob: Blob | undefined
   kind: ScreenshotKind
+  cut?: ScreenshotCut
 }
 
 const SCREENSHOT_KIND_RANK: Record<ScreenshotKind, number> = {
@@ -129,13 +132,25 @@ const PRODUCED_SCREENSHOT_NOTE: Record<ScreenshotKind, string> = {
   none: 'no screenshot taken'
 }
 
-/** What was asked for and what was taken, or undefined when nothing fell back. */
-function screenshotFallbackNote(
+function cutNote({ reachedHeight, pageHeight }: ScreenshotCut): string {
+  const reached = reachedHeight.toLocaleString('en-US')
+  const full = pageHeight.toLocaleString('en-US')
+  return `partial screenshot: cut at the size limit, ${reached} pixels down a ${full}-pixel page`
+}
+
+/**
+ * How the screenshot taken falls short of the one asked for: a fallback, a cut
+ * at the size limit, or both. Undefined when it does not.
+ */
+function screenshotShortfallNote(
   requested: 'scrolling' | 'full-page',
-  { kind }: ScreenshotResult
+  { kind, cut }: ScreenshotResult
 ): string | undefined {
-  if (SCREENSHOT_KIND_RANK[kind] >= SCREENSHOT_KIND_RANK[requested]) return undefined
-  return `${requested} screenshot failed; ${PRODUCED_SCREENSHOT_NOTE[kind]}`
+  const taken = cut ? cutNote(cut) : PRODUCED_SCREENSHOT_NOTE[kind]
+  if (SCREENSHOT_KIND_RANK[kind] < SCREENSHOT_KIND_RANK[requested]) {
+    return `${requested} screenshot failed; ${taken}`
+  }
+  return cut ? taken : undefined
 }
 
 async function viewportFallback(tabId: number): Promise<ScreenshotResult> {
@@ -151,7 +166,7 @@ async function captureFullPageScreenshot(tabId: number): Promise<ScreenshotResul
     })
     if (response?.screenshot) {
       const res = await fetch(response.screenshot)
-      return { blob: await res.blob(), kind: 'full-page' }
+      return { blob: await res.blob(), kind: 'full-page', cut: response.cut }
     }
     if (response?.suppressionFailed) throw pageNotCleanError(response.error)
     if (response?.error) {
@@ -177,7 +192,7 @@ async function captureScrollingPageScreenshot(tabId: number): Promise<Screenshot
     })
     if (response?.screenshot) {
       const res = await fetch(response.screenshot)
-      return { blob: await res.blob(), kind: 'scrolling' }
+      return { blob: await res.blob(), kind: 'scrolling', cut: response.cut }
     }
     if (response?.suppressionFailed) throw pageNotCleanError(response.error)
     if (response?.error) {
@@ -780,8 +795,8 @@ async function manualCaptureTab(
         ])
       )
       const [mhtmlBlob, tab, textContent, shot] = frames
-      const fallbackNote =
-        shot && screenshotFallbackNote(scrolling ? 'scrolling' : 'full-page', shot)
+      const shortfallNote =
+        shot && screenshotShortfallNote(scrolling ? 'scrolling' : 'full-page', shot)
 
       // The last capture to finish collecting frames owns the upload toast.
       if (lastOnTab) sendToastWhenCaptureIdle(tabId, { type: 'SHOW_CAPTURE_TOAST' })
@@ -828,17 +843,17 @@ async function manualCaptureTab(
         manifestIndex: result.manifestIndex ?? null
       })
 
-      // A dropped screenshot outranks a fallback: no screenshot of any kind was stored.
+      // A dropped screenshot outranks a fallback or a cut: no screenshot of any kind was stored.
       const toastMessage =
         result.screenshotStatus === 'dropped'
           ? 'Captured (screenshot too large)'
-          : fallbackNote && `Captured (${fallbackNote})`
+          : shortfallNote && `Captured (${shortfallNote})`
       const toastStatus = toastMessage ? 'degraded' : 'success'
       // What the capture actually stored, so the card names it instead of the
-      // mode that was asked for: a fallback stored less, a drop stored none.
+      // mode that was asked for: a fallback or a cut stored less, a drop stored none.
       // Absent when no screenshot path ran (screenshots turned off).
-      const storedScreenshot: ScreenshotKind | undefined =
-        result.screenshotStatus === 'dropped' ? 'none' : shot?.kind
+      const storedScreenshot: StoredScreenshot | undefined =
+        result.screenshotStatus === 'dropped' ? 'none' : shot?.cut ? 'partial' : shot?.kind
       if (lastOnTab) {
         card = {
           caseId,
@@ -950,23 +965,23 @@ function quoteNoteTitle(pageTitle: string, url: string): string {
   return `Quote - ${pageTitle.trim() || url}`.slice(0, 160)
 }
 
-// The manual path reports a dropped screenshot or a screenshot fallback as a
+// The manual path reports a dropped, fallen-back or cut-short screenshot as a
 // 'degraded' toast. The bar has no toast, so the same fact rides its inline
 // result — without it a capture lands short of a frame and reads as an
 // unqualified success. A dropped screenshot wins, as it does on the toast.
 // When the route bound to a capture the case already held, this action
 // acquired nothing and stored no screenshot, so no note rides the result: the
-// fallback the frames took en route describes bytes the route discarded.
+// shortfall of the frames taken en route describes bytes the route discarded.
 function attachDetail(
   base: string,
   result: { captured: boolean; screenshotStatus: ScreenshotStatus; screenshotWarning?: string },
-  fallbackNote?: string
+  shortfallNote?: string
 ): string {
   if (!result.captured) return base
   if (result.screenshotStatus === 'dropped') {
     return `${base} — ${result.screenshotWarning || 'screenshot too large'}`
   }
-  return fallbackNote ? `${base} — ${fallbackNote}` : base
+  return shortfallNote ? `${base} — ${shortfallNote}` : base
 }
 
 /**
@@ -1066,7 +1081,7 @@ async function attachSelection(
   const attach = async (
     payload: AttachCapturePayload,
     pageTitle: string,
-    fallbackNote?: string
+    shortfallNote?: string
   ): Promise<SelectionActionResponse> => {
     if (action === 'tag') {
       const result = await applyTagToUrl({
@@ -1078,7 +1093,7 @@ async function attachSelection(
       recordSelectionCapture(tabId, url, result.captured)
       return {
         ok: true,
-        detail: attachDetail(`Tagged "${result.tag.name}"`, result, fallbackNote),
+        detail: attachDetail(`Tagged "${result.tag.name}"`, result, shortfallNote),
         captured: result.captured
       }
     }
@@ -1092,7 +1107,7 @@ async function attachSelection(
     recordSelectionCapture(tabId, url, result.captured)
     return {
       ok: true,
-      detail: attachDetail('Quote saved to case notes', result, fallbackNote),
+      detail: attachDetail('Quote saved to case notes', result, shortfallNote),
       captured: result.captured
     }
   }
@@ -1187,7 +1202,7 @@ async function attachSelection(
             ...getResponseFactsForCapture(tabId, url)
           },
           tab.title || '',
-          shot && screenshotFallbackNote('full-page', shot)
+          shot && screenshotShortfallNote('full-page', shot)
         )
       })
     } finally {

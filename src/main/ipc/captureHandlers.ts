@@ -10,6 +10,7 @@ import * as annotations from '@main/services/annotations'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
 import { readMhtmlParts } from '@main/services/mhtmlParts'
+import { readCaptureMethodFacts } from '@main/services/captureMethodFacts'
 import { renderCapturePdf } from '@main/services/pdfExport'
 import { getThumbnail } from '@main/services/thumbnails'
 import { getCaptureServerPort } from '@main/services/captureServer'
@@ -74,6 +75,7 @@ type CaptureChannel =
   | 'captures:getHtmlUrl'
   | 'captures:getLinks'
   | 'captures:listMhtmlParts'
+  | 'captures:getMethodFacts'
   | 'captures:verify'
   | 'annotations:get'
   | 'annotations:save'
@@ -307,6 +309,8 @@ export function captureHandlers({
 
     // The stored MHTML's parts for the MHTML Parts tab (#991): read on demand, writes nothing.
     'captures:listMhtmlParts': (_, captureId) => readMhtmlParts(captureRepo.getCapture(captureId)),
+
+    'captures:getMethodFacts': (_, captureId) => readCaptureMethodFacts(captureId),
 
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 

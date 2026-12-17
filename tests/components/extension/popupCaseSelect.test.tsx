@@ -6,7 +6,7 @@
 // vitest project runs — a tests/extension/*.test.tsx would be collected by no
 // project at all.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
 import type { CaptureServerCase, CaptureServerStatus } from '@shared/schemas'
 import type { ManualCaptureResponse, PopupPageStatus } from '@extension/messages'
 
@@ -15,7 +15,8 @@ vi.mock('@extension/utils/api', () => ({
   getCases: vi.fn(),
   activateCase: vi.fn(),
   stopSession: vi.fn(),
-  checkVpnWarning: vi.fn()
+  checkVpnWarning: vi.fn(),
+  answerVpnWarning: vi.fn()
 }))
 
 import {
@@ -23,7 +24,8 @@ import {
   getCases,
   activateCase,
   stopSession,
-  checkVpnWarning
+  checkVpnWarning,
+  answerVpnWarning
 } from '@extension/utils/api'
 import { Popup } from '@extension/popup/PopupApp'
 
@@ -101,10 +103,12 @@ beforeEach(() => {
   stubChrome()
   vi.mocked(getStatus).mockResolvedValue(status())
   vi.mocked(getCases).mockResolvedValue(CASES)
-  vi.mocked(activateCase).mockImplementation(async (id: string) => ({
-    status: 'ok',
-    case: { id, name: CASES.find((entry) => entry.id === id)!.name }
-  }))
+  // The app holds the Case it made active, so the status check after a switch names that one.
+  vi.mocked(activateCase).mockImplementation(async (id: string) => {
+    const activeCase = { id, name: CASES.find((entry) => entry.id === id)!.name }
+    vi.mocked(getStatus).mockResolvedValue(status({ activeCase }))
+    return { status: 'ok', case: activeCase }
+  })
   vi.mocked(stopSession).mockResolvedValue({ status: 'ok', sessionActive: false })
   // Capture now asks the app first (#2060); popupVpnWarning.test.tsx covers a warning that is due.
   vi.mocked(checkVpnWarning).mockResolvedValue({ caseId: 'case-a', warn: false, canMute: false })
@@ -145,7 +149,9 @@ describe('popup case select', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Operation Nightjar/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
 
-    await waitFor(() => expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b'))
+    await waitFor(() =>
+      expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b', expect.any(AbortSignal))
+    )
     expect(await screen.findByRole('button', { name: /Kestrel/ })).toBeTruthy()
     expect(screen.queryByRole('menu')).toBeNull()
     // Selectors and the background's cached match summary follow the active
@@ -178,7 +184,9 @@ describe('popup case select', () => {
     expect(within(list).getByRole('option', { name: /Operation Nightjar/ })).toBeTruthy()
 
     fireEvent.click(within(list).getByRole('option', { name: /Kestrel/ }))
-    await waitFor(() => expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b'))
+    await waitFor(() =>
+      expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b', expect.any(AbortSignal))
+    )
     expect(await screen.findByText('Logging to')).toBeTruthy()
   })
 
@@ -222,6 +230,254 @@ describe('popup case select', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
 
     expect(await screen.findByText('Logging to')).toBeTruthy()
+  })
+})
+
+// One rule (#2337, #2427): a Capture goes to the Case the popup names at the press, and the popup
+// names the Case the app holds, however the switch before it ended.
+describe('a Case switch and the Capture after it', () => {
+  type Reply = Awaited<ReturnType<typeof activateCase>>
+  const NIGHTJAR = { id: 'case-a', name: 'Operation Nightjar' }
+  const KESTREL = { id: 'case-b', name: 'Kestrel' }
+  const REFUSED =
+    'Not switched to Kestrel. Birdbrain stays in Operation Nightjar while a browser it launched is open.'
+  const NOT_SWITCHED = 'Birdbrain did not switch to Kestrel.'
+
+  const appHolds = (activeCase: CaptureServerStatus['activeCase']) =>
+    vi.mocked(getStatus).mockResolvedValue(status({ activeCase }))
+  const capturedInto = () =>
+    sentMessages.filter((m) => m.type === 'MANUAL_CAPTURE').map((m) => m.caseId)
+  const captureNow = () => screen.findByRole('button', { name: 'Capture now' })
+  const trigger = (name: RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+
+  // Holds the app's reply to the switch until the test sends one.
+  function holdReply(): { reply: (value: Reply) => void } {
+    const held = {} as { reply: (value: Reply) => void }
+    vi.mocked(activateCase).mockReturnValue(new Promise((resolve) => (held.reply = resolve)))
+    return held
+  }
+
+  async function pickKestrel(): Promise<void> {
+    fireEvent.click(await screen.findByRole('button', { name: /Operation Nightjar/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+  }
+
+  beforeEach(() => {
+    backgroundReplies.MANUAL_CAPTURE = {
+      started: true,
+      blocked: null,
+      notReady: false
+    } satisfies ManualCaptureResponse
+    vi.mocked(checkVpnWarning).mockImplementation(async (caseId) => ({
+      caseId,
+      warn: false,
+      canMute: false
+    }))
+    vi.mocked(answerVpnWarning).mockResolvedValue({ ok: true })
+  })
+
+  it.each([
+    {
+      outcome: 'is accepted',
+      reply: { status: 'ok', case: KESTREL },
+      holds: KESTREL,
+      notice: null
+    },
+    {
+      outcome: 'is refused for a launched browser',
+      reply: { status: 'refused', case: NIGHTJAR },
+      holds: NIGHTJAR,
+      notice: REFUSED
+    },
+    {
+      outcome: 'is refused by an app that only ever answers ok',
+      reply: { status: 'ok', case: KESTREL },
+      holds: NIGHTJAR,
+      notice: NOT_SWITCHED
+    },
+    {
+      outcome: 'fails',
+      reply: new Error('Case not found'),
+      holds: NIGHTJAR,
+      notice: NOT_SWITCHED
+    },
+    {
+      outcome: 'happens but its answer is lost',
+      reply: new Error('connection reset'),
+      holds: KESTREL,
+      notice: null
+    }
+  ] as const)(
+    'names the Case the app holds and captures into it when the switch $outcome',
+    async ({ reply, holds, notice }) => {
+      vi.mocked(activateCase).mockImplementation(async () => {
+        appHolds(holds)
+        if (reply instanceof Error) throw reply
+        return reply
+      })
+      await renderPopup()
+      await pickKestrel()
+
+      // The background reads its Selectors and ignore rules again whichever Case the app holds.
+      await waitFor(() => expect(sentMessages.some((m) => m.type === 'CASE_ACTIVATED')).toBe(true))
+      expect(trigger(new RegExp(holds.name)).disabled).toBe(false)
+      expect(screen.queryByRole('alert')?.textContent ?? null).toBe(notice)
+
+      fireEvent.click(await captureNow())
+      await waitFor(() => expect(capturedInto()).toEqual([holds.id]))
+      expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledExactlyOnceWith(holds.id)
+      expect(screen.queryByRole('alert')).toBeNull()
+    }
+  )
+
+  // The reviewer's sequence on #2427.
+  it('starts nothing for a Capture now pressed before the switch is answered', async () => {
+    vi.mocked(checkVpnWarning).mockImplementation(async (caseId) => ({
+      caseId,
+      warn: true,
+      canMute: false
+    }))
+    const held = holdReply()
+    await renderPopup()
+    const press = await captureNow()
+    await pickKestrel()
+
+    await act(async () => void fireEvent.click(press))
+    expect(vi.mocked(checkVpnWarning)).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: 'Switching' }) as HTMLButtonElement).disabled).toBe(
+      true
+    )
+    // The app has not said it switched, so the popup does not name Kestrel yet.
+    expect(trigger(/Operation Nightjar/).disabled).toBe(true)
+
+    appHolds(KESTREL)
+    await act(async () => held.reply({ status: 'ok', case: KESTREL }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+
+    fireEvent.click(await captureNow())
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(capturedInto()).toEqual(['case-b']))
+    expect(trigger(/Kestrel/)).toBeTruthy()
+    expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledExactlyOnceWith('case-b')
+    expect(vi.mocked(answerVpnWarning)).toHaveBeenCalledExactlyOnceWith({
+      caseId: 'case-b',
+      choice: 'continue'
+    })
+  })
+
+  // Each click lands before the popup draws again, so no button is disabled yet.
+  it('starts one switch and no Capture for clicks made before the popup draws the first', async () => {
+    const held = holdReply()
+    await renderPopup()
+    const press = await captureNow()
+    fireEvent.click(trigger(/Operation Nightjar/))
+    const [nightjar, kestrel] = screen.getAllByRole('menuitem')
+    act(() => {
+      kestrel.click()
+      nightjar.click()
+      press.click()
+    })
+
+    appHolds(KESTREL)
+    await act(async () => held.reply({ status: 'ok', case: KESTREL }))
+    expect(vi.mocked(activateCase)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(checkVpnWarning)).not.toHaveBeenCalled()
+    expect(await captureNow()).toBeTruthy()
+    expect(trigger(/Kestrel/).disabled).toBe(false)
+  })
+
+  it('lets a Case be picked again after a refused switch', async () => {
+    vi.mocked(activateCase).mockResolvedValueOnce({ status: 'refused', case: NIGHTJAR })
+    await renderPopup()
+    await pickKestrel()
+    expect(await screen.findByText(REFUSED)).toBeTruthy()
+
+    // The launched browser has closed, so the app accepts the next one.
+    await pickKestrel()
+    expect(await screen.findByRole('button', { name: /Kestrel/ })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  describe('with no Active Case yet', () => {
+    beforeEach(() => appHolds(null))
+
+    async function pickFromList(): Promise<void> {
+      fireEvent.click(await screen.findByRole('button', { name: /Select a case/ }))
+      fireEvent.click(screen.getByRole('option', { name: /Kestrel/ }))
+    }
+
+    it('holds the select until the app answers, then names the Case', async () => {
+      const held = holdReply()
+      await renderPopup()
+      await pickFromList()
+      expect(trigger(/Switching/).disabled).toBe(true)
+      expect(screen.queryByText('Logging to')).toBeNull()
+
+      appHolds(KESTREL)
+      await act(async () => held.reply({ status: 'ok', case: KESTREL }))
+      expect(await screen.findByText('Logging to')).toBeTruthy()
+      expect(trigger(/Kestrel/)).toBeTruthy()
+    })
+
+    it('still names no Case when the switch fails, says so and offers the select again', async () => {
+      vi.mocked(activateCase).mockRejectedValue(new Error('Case not found'))
+      await renderPopup()
+      await pickFromList()
+
+      expect((await screen.findByRole('alert')).textContent).toBe(NOT_SWITCHED)
+      expect(screen.getByText('No case selected')).toBeTruthy()
+      expect(trigger(/Select a case/).disabled).toBe(false)
+    })
+  })
+
+  describe('with no answer at all', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('names no Case after 10 s for each answer, and Retry reads the one the app holds', async () => {
+      const held = holdReply()
+      await renderPopup()
+      fireEvent.click(await screen.findByRole('button', { name: /Operation Nightjar/ }))
+      vi.mocked(getStatus).mockReturnValue(new Promise(() => undefined))
+      vi.useFakeTimers()
+      fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+      const [, signal] = vi.mocked(activateCase).mock.calls[0]
+
+      await act(() => vi.advanceTimersByTimeAsync(9_999))
+      expect(signal.aborted).toBe(false)
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      // A request still waiting for its token cannot go out after the popup gives up on it.
+      expect(signal.aborted).toBe(true)
+      expect(screen.getByRole('button', { name: 'Switching' })).toBeTruthy()
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(screen.getByText("Birdbrain isn't running")).toBeTruthy()
+      expect(screen.queryByText('Operation Nightjar')).toBeNull()
+
+      // A reply this late names nothing.
+      await act(async () => held.reply({ status: 'ok', case: KESTREL }))
+      expect(screen.queryByText('Kestrel')).toBeNull()
+
+      vi.useRealTimers()
+      appHolds(KESTREL)
+      fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
+      fireEvent.click(await captureNow())
+      await waitFor(() => expect(capturedInto()).toEqual(['case-b']))
+      expect(trigger(/Kestrel/).disabled).toBe(false)
+    })
+
+    it('keeps the Case the app still holds when only the switch went unanswered', async () => {
+      holdReply()
+      await renderPopup()
+      fireEvent.click(await screen.findByRole('button', { name: /Operation Nightjar/ }))
+      vi.useFakeTimers()
+      fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+
+      expect(screen.getByRole('alert').textContent).toBe(NOT_SWITCHED)
+      expect(trigger(/Operation Nightjar/).disabled).toBe(false)
+      expect(screen.getByRole('button', { name: 'Capture now' })).toBeTruthy()
+    })
   })
 })
 

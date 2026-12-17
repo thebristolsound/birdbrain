@@ -43,6 +43,20 @@ describe('sessionHandlers', () => {
     })
   })
 
+  // Opening another Case in the app while a launched browser pins the Active Case still works, and
+  // says nothing: only the popup is told of the refusal (#2337).
+  it('answers the pinned Case, with no failure, when a launched browser refuses the switch', () => {
+    const { sessionService, handlers } = setup()
+    handlers['session:activateCase'](caller, 'case-1')
+    sessionService.pinActiveCase()
+
+    expect(handlers['session:activateCase'](caller, 'case-2')).toEqual({
+      sessionActive: false,
+      activeCaseId: 'case-1',
+      captureCount: 0
+    })
+  })
+
   it('rejects activating a Case that does not exist', () => {
     const { handlers } = setup()
     getCase.mockReturnValueOnce(undefined)

@@ -59,9 +59,9 @@ let executeScriptFails = false
 const UNSTAMPED_MANIFEST = { version: '0.0.0-test' }
 let manifest: { version: string; version_name?: string } = UNSTAMPED_MANIFEST
 
-function dispatch(message: unknown): void {
+function dispatch(message: unknown, sender: Record<string, unknown> = {}): void {
   for (const listener of runtimeListeners) {
-    listener(message, { id: EXTENSION_ID }, () => {})
+    listener(message, { id: EXTENSION_ID, ...sender }, () => {})
   }
 }
 
@@ -501,6 +501,106 @@ describe('a screenshot fallback is reported to the operator (#1667)', () => {
       status: 'success',
       storedScreenshot: 'full-page'
     })
+  })
+})
+
+describe('a screenshot cut short at the size limit is reported as partial (#2508)', () => {
+  const CUT = { reachedHeight: 20_000, pageHeight: 30_000 }
+  const CUT_NOTE =
+    'partial screenshot: cut at the size limit, 20,000 pixels down a 30,000-pixel page'
+
+  function uploadedWithoutTimestamp(): Record<string, unknown> {
+    const payload = vi.mocked(sendMhtmlCapture).mock.calls.at(-1)?.[0]
+    return { ...payload, timestamp: undefined }
+  }
+
+  it.each([
+    { route: 'full-page', run: captureFullPage, frame: FULL_PAGE_FRAME },
+    { route: 'scrolling', run: captureScrolling, frame: SCROLLING_FRAME }
+  ])('says so on the $route route and uploads what it always has', async ({ run, frame }) => {
+    await run()
+    const completeUpload = uploadedWithoutTimestamp()
+    fullPageResponse = { screenshot: FULL_PAGE_FRAME, cut: CUT }
+    scrollingResponse = { screenshot: SCROLLING_FRAME, cut: CUT }
+
+    await run()
+
+    expect(outcomeMessages.at(-1)).toMatchObject({
+      status: 'degraded',
+      message: `Captured (${CUT_NOTE})`,
+      storedScreenshot: 'partial'
+    })
+    expect(outcomeMessages.at(-1)?.card).toBeDefined()
+    expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledTimes(2)
+    expect(uploadedFields()).toEqual(UPLOAD_FIELDS)
+    expect(uploadedWithoutTimestamp()).toEqual(completeUpload)
+    expect(await uploadedScreenshot()?.text()).toBe(frame)
+  })
+
+  it('names both shortfalls when a scrolling capture fell back to a cut full-page one', async () => {
+    scrollingResponse = { error: 'scroll phase timed out' }
+    fullPageResponse = { screenshot: FULL_PAGE_FRAME, cut: CUT }
+
+    await captureScrolling()
+
+    expect(outcomeMessages.at(-1)).toMatchObject({
+      status: 'degraded',
+      message: `Captured (scrolling screenshot failed; ${CUT_NOTE})`,
+      storedScreenshot: 'partial'
+    })
+    expect(uploadedFields()).toEqual(UPLOAD_FIELDS)
+  })
+
+  it('reports a cut screenshot the server dropped as none stored', async () => {
+    fullPageResponse = { screenshot: FULL_PAGE_FRAME, cut: CUT }
+    vi.mocked(sendMhtmlCapture).mockResolvedValueOnce({
+      ...UPLOAD_RESULT,
+      screenshotStatus: 'dropped'
+    })
+
+    await captureFullPage()
+
+    expect(outcomeMessages.at(-1)).toMatchObject({
+      status: 'degraded',
+      message: 'Captured (screenshot too large)',
+      storedScreenshot: 'none'
+    })
+  })
+
+  it("reports the cut again after the card's Recapture", async () => {
+    scrollingResponse = { screenshot: SCROLLING_FRAME, cut: CUT }
+    await captureScrolling()
+    outcomeMessages.length = 0
+
+    dispatch(
+      {
+        type: 'CAPTURE_CARD_ACTION',
+        captureId: UPLOAD_RESULT.captureId,
+        action: 'recapture',
+        scrolling: true
+      },
+      { tab: TAB }
+    )
+    await flush()
+
+    expect(outcomeMessages).toHaveLength(1)
+    expect(outcomeMessages[0]).toMatchObject({
+      status: 'degraded',
+      message: `Captured (${CUT_NOTE})`,
+      storedScreenshot: 'partial'
+    })
+  })
+
+  it('puts the card on the page only after every frame and the saved page are taken', async () => {
+    fullPageResponse = { screenshot: FULL_PAGE_FRAME, cut: CUT }
+
+    await captureFullPage()
+
+    const outcome = events.indexOf('UPDATE_CAPTURE_TOAST')
+    expect(events.filter((e) => e === 'UPDATE_CAPTURE_TOAST')).toHaveLength(1)
+    expect(outcome).toBeGreaterThan(events.lastIndexOf('CAPTURE_FULL_PAGE'))
+    expect(outcome).toBeGreaterThan(events.lastIndexOf('saveAsMHTML'))
+    expect(outcome).toBeGreaterThan(events.lastIndexOf('RELEASE_CAPTURE_UI'))
   })
 })
 

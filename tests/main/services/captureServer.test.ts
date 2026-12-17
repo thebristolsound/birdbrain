@@ -308,6 +308,53 @@ describe('captureServer', () => {
     expect(state.activeCaseId).toBe(testCase.id)
   })
 
+  // The known answer for #2337: the Case the answer names, the app's Active Case and the Case a
+  // Capture is stored in are one Case, whether or not a launched browser pins it.
+  it.each([
+    { pinned: true, status: 'refused', holds: 'Nightjar' },
+    { pinned: false, status: 'ok', holds: 'Kestrel' }
+  ])(
+    'answers a switch to another Case with $status and the Case held when pinned is $pinned',
+    async ({ pinned, status, holds }) => {
+      const ids: Record<string, string> = {
+        Nightjar: createCase({ name: 'Nightjar' }).id,
+        Kestrel: createCase({ name: 'Kestrel' }).id
+      }
+      const other = holds === 'Nightjar' ? 'Kestrel' : 'Nightjar'
+      await serverPost(`/api/cases/${ids.Nightjar}/activate`)
+      sessionService.start()
+      if (pinned) sessionService.pinActiveCase()
+
+      const res = await serverPost(`/api/cases/${ids.Kestrel}/activate`)
+      const answer = await readJson(res)
+
+      // A popup from before the refusal throws on any other status, and reads `case` on this one.
+      expect(res.status).toBe(200)
+      expect(answer).toEqual({ status, case: { id: ids[holds], name: holds } })
+      const read = await readJson(await fetch(`${baseUrl}/api/status`))
+      expect(read.activeCase).toEqual(answer.case)
+
+      const sent = await postCapture({
+        source: 'manual',
+        caseId: answer.case.id,
+        url: 'https://example.com/crew'
+      })
+      expect(sent.status).toBe(200)
+      expect(listCaptures(ids[holds])).toHaveLength(1)
+      expect(listCaptures(ids[other])).toHaveLength(0)
+    }
+  )
+
+  it('answers a refused switch with no Case when the pinned one is gone', async () => {
+    const { id } = createCase({ name: 'Kestrel' })
+    sessionService.activateCase('gone')
+    sessionService.pinActiveCase()
+
+    const answer = await readJson(await serverPost(`/api/cases/${id}/activate`))
+
+    expect(answer).toEqual({ status: 'refused', case: null })
+  })
+
   it('POST /api/cases/:id/activate returns 404 for unknown case', async () => {
     const res = await serverPost('/api/cases/nonexistent/activate')
     expect(res.status).toBe(404)

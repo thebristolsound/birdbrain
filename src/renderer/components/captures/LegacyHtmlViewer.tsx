@@ -57,8 +57,11 @@ export function LegacyHtmlViewer({ captureId, emptyLabel = 'No HTML available' }
     return <div className="p-4 text-text-muted">Loading HTML...</div>
   }
 
+  // Keyed by its file, so another Capture mounts a new guest rather than loading into
+  // this one: the main process admits one file per guest (#896).
   return (
     <webview
+      key={fileUrl}
       data-testid="legacy-html-viewer"
       ref={ref as unknown as React.RefObject<HTMLElement>}
       src={fileUrl}

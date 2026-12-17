@@ -62,14 +62,21 @@ export function engineEntryFieldsWithOnly(kept: 'transactionRecord' | 'pdf'): En
 export const ENGINE_URL = 'https://example.com/engine'
 export const ENGINE_TIMESTAMP = '2026-10-18T12:00:00.000Z'
 
+// The Egress fields (schema 5) an entry may carry beside the capture engine's.
+export type EgressEntryFields = Pick<
+  CaptureEntryContext,
+  'egressKind' | 'egressLabel' | 'userAgent' | 'tlsSkipped'
+>
+
 export async function seedEngineCapture(params: {
   caseDir: string
   caseId: string
   captureId: string
   store: CaptureStore
   fields?: EngineEntryFields
+  egress?: EgressEntryFields
 }): Promise<Capture> {
-  const { caseDir, caseId, captureId, store, fields = ENGINE_ENTRY_FIELDS } = params
+  const { caseDir, caseId, captureId, store, fields = ENGINE_ENTRY_FIELDS, egress = {} } = params
   const mhtml = store.artifactPaths(caseId, captureId, 'mhtml')
   writeFileSync(mhtml.abs, ENGINE_FILES.page)
   const screenshot = store.writeScreenshot(caseId, captureId, ENGINE_FILES.screenshot)
@@ -89,6 +96,7 @@ export async function seedEngineCapture(params: {
       screenshotHash: ENGINE_HASHES.screenshot,
       method: 'background',
       ...fields,
+      ...egress,
       sizeBytes,
       operatorId: 'op-engine',
       operatorName: 'Engine Operator',

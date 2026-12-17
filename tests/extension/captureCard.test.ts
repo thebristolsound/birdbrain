@@ -2,7 +2,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { removeToast, showToast, updateToast } from '@extension/toast'
 import { suppressCaptureUi, releaseCaptureUiSuppression } from '@extension/captureSuppression'
-import type { CaptureCardDetails, ScreenshotKind } from '@shared/schemas'
+import type { StoredScreenshot } from '@extension/toast'
+import type { CaptureCardDetails } from '@shared/schemas'
 
 const card: CaptureCardDetails = {
   caseId: 'case-1',
@@ -121,6 +122,45 @@ describe('post-capture card', () => {
     expect(shadow().querySelector('.facts')!.getAttribute('title')).toBe(`SHA-256: ${card.hash}`)
   })
 
+  it.each([
+    { request: 'full-page', scrolling: false, lead: '' },
+    { request: 'scrolling', scrolling: true, lead: '' },
+    {
+      request: 'scrolling, fallen back to full-page',
+      scrolling: true,
+      lead: 'scrolling screenshot failed; '
+    }
+  ])('calls a cut-short screenshot partial ($request)', ({ scrolling, lead }) => {
+    const note = `Captured (${lead}partial screenshot: cut at the size limit, 20,000 pixels down a 30,000-pixel page)`
+    updateToast({
+      status: 'degraded',
+      card,
+      scrolling,
+      message: note,
+      storedScreenshot: 'partial'
+    })
+    expect(shadow().querySelector('.check')).toBeNull()
+    expect(shadow().querySelector('.warn')).not.toBeNull()
+    expect(shadow().querySelector('.facts')!.textContent).toBe(
+      'Partial screenshot · MHTML · sha256 recorded · #42'
+    )
+    expect(shadow().querySelector('.warning')!.textContent).toBe(note)
+    const text = shadow().querySelector('.card')!.textContent!
+    expect(text).not.toMatch(/Full page|Scrolling screenshot/)
+  })
+
+  it('names a complete, a cut-short and a visible-area screenshot differently', () => {
+    const facts = (options: Parameters<typeof updateToast>[0]): string => {
+      updateToast(options)
+      return shadow().querySelector('.facts')!.textContent!.split(' · MHTML')[0]
+    }
+    expect([
+      facts({ status: 'success', card, storedScreenshot: 'full-page' }),
+      facts({ status: 'degraded', card, storedScreenshot: 'partial' }),
+      facts({ status: 'degraded', card, storedScreenshot: 'viewport' })
+    ]).toEqual(['Full page', 'Partial screenshot', 'Visible-area screenshot only'])
+  })
+
   it('marks a capture stored without its screenshot as degraded, naming no screenshot', () => {
     updateToast({
       status: 'degraded',
@@ -136,7 +176,7 @@ describe('post-capture card', () => {
     )
   })
 
-  it.each<ScreenshotKind>(['scrolling', 'full-page', 'viewport', 'none'])(
+  it.each<StoredScreenshot>(['scrolling', 'full-page', 'partial', 'viewport', 'none'])(
     'names the stored %s kind as a screenshot on a degraded card',
     (storedScreenshot) => {
       updateToast({ status: 'degraded', card, scrolling: true, storedScreenshot })
@@ -224,6 +264,23 @@ describe('post-capture card', () => {
     releaseCaptureUiSuppression()
     updateToast({ status: 'success', card })
     expect(shadow().querySelector('.card')).not.toBeNull()
+  })
+
+  it('leaves nothing of a cut-short card in the page once frames may be taken', () => {
+    const expected = document.documentElement.outerHTML
+    const partial = {
+      status: 'degraded',
+      card,
+      message: 'Captured (partial screenshot)',
+      storedScreenshot: 'partial'
+    } as const
+    updateToast(partial)
+    expect(document.documentElement.outerHTML).not.toBe(expected)
+    expect(suppressCaptureUi()).toEqual([])
+    expect(document.documentElement.outerHTML).toBe(expected)
+    updateToast(partial)
+    vi.runAllTimers()
+    expect(document.documentElement.outerHTML).toBe(expected)
   })
 })
 

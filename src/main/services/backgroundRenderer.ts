@@ -189,7 +189,10 @@ async function waitForDocumentComplete(wc: WebContents, timeoutMs: number): Prom
 // rather than styles: in Chromium a document with overflow: hidden still moves
 // from script in standards mode, and a full-height one does not in quirks mode.
 // pickRoot prefers the document, falling back to the largest scrollable
-// descendant (app-shell layouts scroll an inner container).
+// candidate among the descendants of body (app-shell layouts scroll an inner
+// container) and, in standards mode, body itself: a page with html and body at
+// full height and overflow: hidden scrolls its content there (#2005). Quirks
+// mode keeps body out, so its full-height locked pages still have the lock lifted.
 const SCROLL_HELPERS = `
   // scrollTo with behavior 'instant' so CSS scroll-behavior: smooth can't turn
   // programmatic scrolls into animations the probes would misread.
@@ -209,7 +212,7 @@ const SCROLL_HELPERS = `
   const canScroll = (el) => moves(el, 1)
   const atEnd = (el) => !canScroll(el) && moves(el, -1)
   const doc = document.scrollingElement || document.documentElement || document.body
-  // A root that can still move down wins: the document, else the inner one
+  // A root that can still move down wins: the document, else the candidate
   // with the most overflow. With allowAtEnd, and only when no root can move
   // down, it returns the root at its end with the most overflow, so the step
   // loop ends on its stall detector at a real bottom rather than on "nothing
@@ -221,7 +224,11 @@ const SCROLL_HELPERS = `
     let end = allowAtEnd && atEnd(doc) ? doc : null
     let endGain = end ? doc.scrollHeight - doc.clientHeight : 0
     const minHeight = Math.max((window.innerHeight || 0) / 2, 150)
-    for (const el of document.querySelectorAll('body *')) {
+    const inner = document.querySelectorAll('body *')
+    const candidates = document.compatMode === 'CSS1Compat' ? [document.body, ...inner] : inner
+    for (const el of candidates) {
+      // An SVG document has no body.
+      if (!el) continue
       const gain = el.scrollHeight - el.clientHeight
       if (el.clientHeight < minHeight) continue
       if (gain > bestGain && canScroll(el)) {
@@ -272,6 +279,9 @@ function scrollResetScript(priorOverflow: string[] | null): string {
     ${SCROLL_HELPERS}
     const root = pickRoot()
     if (root) setScrollTop(root, 0)
+    // pickRoot returns no root at its end, so a body the steps scrolled to its
+    // end is reset here, and the artifacts start at the top of the page (#2005).
+    if (document.compatMode === 'CSS1Compat' && document.body) setScrollTop(document.body, 0)
     window.scrollTo(0, 0)
     const prior = ${JSON.stringify(priorOverflow)}
     if (prior) {

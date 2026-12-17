@@ -9,6 +9,7 @@ import type {
   ActiveSelectorsResult,
   CaptureCardDetails,
   CaptureServerCase,
+  CaptureServerCaseRef,
   CaptureServerStatus,
   CaptureUploadResult,
   CaptureUploadSource,
@@ -214,10 +215,17 @@ export async function getCases(): Promise<CaptureServerCase[]> {
   return request('/api/cases')
 }
 
+/**
+ * Asks the app to make a Case active. `refused` means a launched browser holds the app in the Case
+ * the answer names (#2337). An app from before that answer says `ok` then too, so read the Active
+ * Case from the status check. Aborting `signal` keeps a request that is still waiting for a token
+ * from going out later.
+ */
 export async function activateCase(
-  id: string
-): Promise<{ status: string; case: { id: string; name: string } }> {
-  return request(`/api/cases/${id}/activate`, { method: 'POST' })
+  id: string,
+  signal: AbortSignal
+): Promise<{ status: 'ok' | 'refused'; case: CaptureServerCaseRef | null }> {
+  return request(`/api/cases/${id}/activate`, { method: 'POST', signal })
 }
 
 function isVpnWarningCheck(body: unknown, caseId: string): body is VpnWarningCheck {

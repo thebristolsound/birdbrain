@@ -60,6 +60,8 @@ import {
 } from '@main/webviewPolicy'
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
+import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
+import { storageRootUrl } from '@main/storageRootUrl'
 import { initSettings, getSettings, onEgressChange, onThemeChange } from '@main/services/settings'
 import {
   createRoutedSession,
@@ -272,6 +274,8 @@ app.on('child-process-gone', (_event, details) => {
 let webviewSessionsHardened = false
 // What the request filter below refused, per partition and per guest (#898).
 const blockedRequests = createBlockedRequestCounter()
+// The src each guest was admitted on, which its request filter admits (#896).
+const attachedUrls = createAttachedUrlRegistry()
 
 // Gates the Wayback partition on the Egress; set at startup, before any window.
 let waybackRoute: RoutedSession | null = null
@@ -309,7 +313,9 @@ function hardenWebviewSessions(): void {
     // while the Wayback route is not ready is not the allow-list's, and is not counted.
     guestSession.webRequest.onBeforeRequest((details, callback) => {
       const unrouted = partition === WAYBACK_PARTITION && waybackRoute?.allowsRequests() === false
-      const refused = !unrouted && decideWebviewRequest({ partition, url: details.url }) === 'block'
+      const attachedUrl = attachedUrls.urlOf(details.webContentsId)
+      const refused =
+        !unrouted && decideWebviewRequest({ partition, url: details.url, attachedUrl }) === 'block'
       callback({ cancel: unrouted || refused })
       if (refused) blockedRequests.record(partition, details)
     })
@@ -385,15 +391,23 @@ function createWindow(): BrowserWindow {
   })
 
   // Nothing attaches as a guest without a partition this app recognises and a `src`
-  // inside that partition's allow-list, and every guest gets its webPreferences
-  // rewritten on the way in — the renderer's attributes are a request, not the
-  // setting. Electron reads the object it handed us, so the sanitizer mutates.
+  // inside that partition's allow-list (or, for an evidence viewer, inside the storage
+  // root), and every guest gets its webPreferences rewritten on the way in — the
+  // renderer's attributes are a request, not the setting. Electron reads the object it
+  // handed us, so the sanitizer mutates. The admitted src is recorded for the guest
+  // Electron creates next: its request filter admits that URL and no other `file:` URL
+  // (#896).
   win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
     const partition = resolveAttachPartition(
       params as unknown as Record<string, unknown>,
       webPreferences as unknown as Record<string, unknown>
     )
-    const decision = decideWebviewAttach({ partition, src: params.src })
+    const decision = decideWebviewAttach({
+      partition,
+      src: params.src,
+      storageRootUrl: storageRootUrl()
+    })
+    attachedUrls.attaching(decision.allowed ? params.src : null)
     if (!decision.allowed) {
       // Code only, no context: the refusal reason is one of two closed values and
       // neither is worth a new entry in the log context-key allowlist.
@@ -631,6 +645,7 @@ function registerProtocolClient(): void {
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview') return
   const partition = webviewPartitionOf(contents)
+  attachedUrls.bind(contents)
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   blockedRequests.watchGuest(contents)
   if (partition === WAYBACK_PARTITION) {

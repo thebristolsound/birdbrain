@@ -1167,23 +1167,26 @@ class FakeScroller {
   }
 }
 
-// Runs the step script against a document root and the inner boxes
-// `querySelectorAll('body *')` returns, in a 900px-tall window, and names the
-// box each step moved.
-function stepRunner(doc: FakeScroller, inner: FakeScroller[]) {
+// Runs the step script against a standards-mode document root and the inner
+// boxes `querySelectorAll('body *')` returns, in a 900px-tall window, and names
+// the box each step moved. `body` is a box with no size unless one is given, and
+// null for a document with no body.
+function stepRunner(doc: FakeScroller, inner: FakeScroller[], body?: FakeScroller | null) {
   const context = {
     document: {
+      compatMode: 'CSS1Compat',
       scrollingElement: doc,
       documentElement: doc,
-      body: {},
+      body: body === undefined ? {} : body,
       querySelectorAll: () => inner
     },
     window: { innerHeight: 900 }
   }
+  const boxes = body ? [doc, body, ...inner] : [doc, ...inner]
   return () => {
-    const before = [doc, ...inner].map((box) => box.scrollTop)
+    const before = boxes.map((box) => box.scrollTop)
     const state = runInNewContext(SCROLL_STEP_SCRIPT, context) as StepState
-    const moved = [doc, ...inner].filter((box, i) => box.scrollTop !== before[i])
+    const moved = boxes.filter((box, i) => box.scrollTop !== before[i])
     return { state, moved: moved.map((box) => box.name) }
   }
 }
@@ -1258,6 +1261,70 @@ describe('the Scroll-to-load step script', () => {
     const short = new FakeScroller('short', 900, 900)
 
     expect(stepRunner(doc, [short])().state).toBeNull()
+  })
+
+  // #2005: a doctype and html, body { height: 100%; overflow: hidden }. The
+  // document overflows by body's 8px margin and the content scrolls in body,
+  // which a script can still move.
+  it('scrolls body once the document, overflowing by its margin, is at its end', () => {
+    const doc = new FakeScroller('document', 908, 900)
+    const body = new FakeScroller('body', 5042, 900)
+    const step = stepRunner(doc, [], body)
+
+    const moved = Array.from({ length: 9 }, step)
+
+    expect(moved.map((s) => s.moved.join())).toEqual([
+      'document',
+      ...Array(5).fill('body'),
+      '',
+      '',
+      ''
+    ])
+    expect(body.scrollTop).toBe(4142)
+    expect(moved.at(-1)!.state).toEqual({ y: 4142, height: 5042, viewportHeight: 900 })
+  })
+
+  it('scrolls a larger inner panel before a body that can move, and ends on the panel', () => {
+    const doc = new FakeScroller('document', 900, 900)
+    const body = new FakeScroller('body', 3000, 900)
+    const main = new FakeScroller('main', 6000, 900)
+    const step = stepRunner(doc, [main], body)
+
+    const moved = Array.from({ length: 12 }, step)
+
+    expect(moved.map((s) => s.moved.join())).toEqual([
+      ...Array(6).fill('main'),
+      ...Array(3).fill('body'),
+      '',
+      '',
+      ''
+    ])
+    expect(moved.at(-1)!.state).toEqual({ y: 5100, height: 6000, viewportHeight: 900 })
+  })
+
+  it('scrolls a body with more overflow before an inner panel, and ends on body', () => {
+    const doc = new FakeScroller('document', 900, 900)
+    const body = new FakeScroller('body', 6000, 900)
+    const main = new FakeScroller('main', 3000, 900)
+    const step = stepRunner(doc, [main], body)
+
+    const moved = Array.from({ length: 12 }, step)
+
+    expect(moved.map((s) => s.moved.join())).toEqual([
+      ...Array(6).fill('body'),
+      ...Array(3).fill('main'),
+      '',
+      '',
+      ''
+    ])
+    expect(moved.at(-1)!.state).toEqual({ y: 5100, height: 6000, viewportHeight: 900 })
+  })
+
+  it('finds nothing to scroll, rather than throwing, in a document with no body', () => {
+    // An SVG document has no body.
+    const doc = new FakeScroller('document', 900, 900)
+
+    expect(stepRunner(doc, [], null)().state).toBeNull()
   })
 })
 
@@ -1636,15 +1703,30 @@ describe('settleImageSets, pinImageSources and countPinnedImages', () => {
 })
 
 // A WebContents that runs every script of the phase, the unlock, the steps and
-// the reset, against a document root with no inner boxes, in a 900px-tall window.
-function pageContents(doc: FakeScroller, body: { style: { overflow: string } }): WebContents {
+// the reset, against a standards-mode document root with no inner boxes, in a
+// 900px-tall window. `quirks` models Chromium's quirks mode with a body that is
+// itself scrollable: no scrolling element, so the document root is `html`.
+// `afterScript` runs after each script.
+function pageContents(
+  doc: FakeScroller,
+  body: { style: { overflow: string } },
+  { quirks = false, afterScript = () => {} }: { quirks?: boolean; afterScript?: () => void } = {}
+): WebContents {
   const context = {
-    document: { scrollingElement: doc, documentElement: doc, body, querySelectorAll: () => [] },
+    document: {
+      compatMode: quirks ? 'BackCompat' : 'CSS1Compat',
+      scrollingElement: quirks ? null : doc,
+      documentElement: doc,
+      body,
+      querySelectorAll: () => []
+    },
     window: { innerHeight: 900, scrollTo: () => {} }
   }
   const wc = {
     async executeJavaScript(script: string) {
-      return runInNewContext(script, context)
+      const result: unknown = runInNewContext(script, context)
+      afterScript()
+      return result
     }
   }
   return wc as unknown as WebContents
@@ -1699,6 +1781,74 @@ describe('the Scroll-to-load scroll lock', () => {
     })
     expect([doc.style.overflow, body.style.overflow]).toEqual(['hidden', 'hidden'])
   })
+
+  // With no doctype and html, body { height: 100%; overflow: hidden }, Chromium
+  // moves body from script, as in standards mode, but the phase keeps lifting
+  // the lock there rather than scrolling body. Body starts where a fragment
+  // left it, and the reset, which returns only a standards-mode body to its
+  // top, leaves it there too.
+  it('lifts and restores the lock of a quirks-mode page whose body could move', async () => {
+    const html = new FakeScroller('html', 5042, 900)
+    html.style.overflow = 'hidden'
+    const body = new FakeScroller('body', 5042, 900)
+    body.scrollTop = 2000
+    let bodyMoved = false
+    const afterScript = () => {
+      bodyMoved ||= body.scrollTop !== 2000
+    }
+
+    const wc = pageContents(html, body, { quirks: true, afterScript })
+    const record = await scrollUnderFakeTime(wc, 60_000)
+
+    expect(record).toEqual({
+      requested: true,
+      ran: true,
+      outcome: 'stopped-growing',
+      endHeight: 5042,
+      scrollLockLifted: true
+    })
+    expect(bodyMoved).toBe(false)
+    expect([html.style.overflow, body.style.overflow]).toEqual(['hidden', ''])
+  })
+
+  // #2005: a doctype and html, body { height: 100%; overflow: hidden } set in a
+  // style sheet, with the content in body. The document overflows by body's
+  // margin, or not at all with the margin set to 0.
+  it.each([
+    ['loaded at its top', 908, 0, 0],
+    ['loaded at its top, with no margin on body', 900, 0, 0],
+    ['loaded at a fragment near its end', 908, 8, 4142]
+  ])(
+    'scrolls body to its end and lifts no lock on a full-height locked page %s',
+    async (_name, docHeight, docTop, bodyTop) => {
+      const doc = new FakeScroller('document', docHeight, 900)
+      doc.scrollTop = docTop
+      const body = new FakeScroller('body', 5042, 900)
+      body.scrollTop = bodyTop
+      const overflow: string[][] = []
+      const bodyTops: number[] = []
+      const afterScript = () => {
+        overflow.push([doc.style.overflow, body.style.overflow])
+        bodyTops.push(body.scrollTop)
+      }
+
+      const record = await scrollUnderFakeTime(pageContents(doc, body, { afterScript }), 60_000)
+
+      expect(record).toEqual({
+        requested: true,
+        ran: true,
+        outcome: 'stopped-growing',
+        endHeight: 5042,
+        scrollLockLifted: false
+      })
+      expect(overflow.length).toBeGreaterThan(3)
+      expect(overflow.every(([h, b]) => h === '' && b === '')).toBe(true)
+      // The steps leave body at its end, and the reset returns it to its top
+      // for the artifacts.
+      expect(bodyTops.at(-2)).toBe(4142)
+      expect(body.scrollTop).toBe(0)
+    }
+  )
 })
 
 // A WebContents whose debugger reports `content` as the CSS content size and

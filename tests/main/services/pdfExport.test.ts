@@ -10,13 +10,34 @@ const electronFake = vi.hoisted(() => {
   const sendCommand = vi.fn()
   const printToPDF = vi.fn()
   const detach = vi.fn()
+  type RequestHandler = (
+    details: { url: string },
+    callback: (response: { cancel: boolean }) => void
+  ) => void
+  type HeadersHandler = (
+    details: { responseHeaders: Record<string, string[]> },
+    callback: (response: { responseHeaders: Record<string, string[]> }) => void
+  ) => void
+  const exportSession = {
+    setPermissionRequestHandler: vi.fn(),
+    setSpellCheckerLanguages: vi.fn(),
+    webRequest: {
+      onBeforeRequest: vi.fn<(handler: RequestHandler) => void>(),
+      onHeadersReceived: vi.fn<(handler: HeadersHandler) => void>()
+    }
+  }
+  const fromPartition = vi.fn<(partition: string) => typeof exportSession>(() => exportSession)
+  const windows: FakeBrowserWindow[] = []
 
   class FakeBrowserWindow {
     static getAllWindows(): FakeBrowserWindow[] {
       return []
     }
+    destroyed = false
+    constructor(readonly options: { webPreferences: Record<string, unknown> }) {
+      windows.push(this)
+    }
     webContents = {
-      session: { setPermissionRequestHandler: vi.fn() },
       setWindowOpenHandler: vi.fn(),
       setAudioMuted: vi.fn(),
       loadURL,
@@ -26,7 +47,7 @@ const electronFake = vi.hoisted(() => {
     }
     on = vi.fn()
     isDestroyed(): boolean {
-      return false
+      return this.destroyed
     }
     destroy = vi.fn()
   }
@@ -37,16 +58,24 @@ const electronFake = vi.hoisted(() => {
     loadURL,
     sendCommand,
     printToPDF,
-    detach
+    detach,
+    exportSession,
+    fromPartition,
+    windows
   }
 })
 
 vi.mock('electron', () => ({
   app: electronFake.app,
-  BrowserWindow: electronFake.BrowserWindow
+  BrowserWindow: electronFake.BrowserWindow,
+  session: { fromPartition: electronFake.fromPartition }
 }))
 
-import { buildPdfMetadataRows, renderCapturePdf } from '@main/services/pdfExport'
+import {
+  buildPdfMetadataRows,
+  isExportRequestAllowed,
+  renderCapturePdf
+} from '@main/services/pdfExport'
 import type { Capture, TrustedTime } from '@shared/types'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import { TRUSTED_TIME_LABELS, TRUSTED_TIME_UNNAMED_TSA } from '@shared/trustedTimeDisclosure'
@@ -274,5 +303,165 @@ describe('renderCapturePdf — cover injection (#509)', () => {
     const script = injectedCoverScript()
     expect(script).toContain('RFC 3161 token retained')
     expect(script).toContain('tsa.example.net')
+  })
+})
+
+describe('isExportRequestAllowed (#2340)', () => {
+  const ARTIFACT = 'file:///home/op/cases/case-1/cap%20%231.html'
+
+  it('allows the stored file and data: URLs', () => {
+    expect(isExportRequestAllowed(ARTIFACT, ARTIFACT)).toBe(true)
+    expect(isExportRequestAllowed('data:text/html,%3Cp%3Eframe%3C/p%3E', ARTIFACT)).toBe(true)
+    expect(isExportRequestAllowed('DATA:text/html,x', ARTIFACT)).toBe(true)
+  })
+
+  it('compares decoded paths, so a different percent-encoding is the same file', () => {
+    expect(isExportRequestAllowed('file:///c/%5Ba%5D%7E.html', 'file:///c/[a]~.html')).toBe(true)
+  })
+
+  it('reads a Windows drive letter in either case as the same drive', () => {
+    const lower = 'file:///c:/Cases/cap.html'
+    expect(isExportRequestAllowed('file:///C:/Cases/cap.html', lower)).toBe(true)
+    expect(isExportRequestAllowed('file:///D:/Cases/cap.html', lower)).toBe(false)
+  })
+
+  it.each([
+    'http://example.com/a.png',
+    'https://example.com/a.png',
+    'ws://example.com/',
+    'wss://example.com/',
+    'ftp://example.com/a.png',
+    'blob:null/0a1b',
+    'about:blank',
+    'cid:frame-1@mhtml.blink',
+    'chrome://version',
+    'filesystem:file:///temporary/a.html',
+    'javascript:void(0)',
+    '',
+    'not a url'
+  ])('refuses %s', (url) => {
+    expect(isExportRequestAllowed(url, ARTIFACT)).toBe(false)
+  })
+
+  it.each([
+    'file:///home/op/cases/case-1/other.html',
+    'file:///home/op/cases/case-1/',
+    'file:///home/op/cases/case-1/cap%20%231.html/../other.html',
+    'file:///etc/hostname',
+    'file:///home/op/%E0%A4%A'
+  ])('refuses another local file: %s', (url) => {
+    expect(isExportRequestAllowed(url, ARTIFACT)).toBe(false)
+  })
+
+  it.each([
+    'file://evil.test/share/cap.html',
+    'file:////evil.test/share/cap.html',
+    'file:///\\evil.test/share/cap.html',
+    'file://user:pw@evil.test/share/cap.html',
+    'file://localhost/share/cap.html'
+  ])('refuses a file URL that names a host, even as the stored file: %s', (url) => {
+    expect(isExportRequestAllowed(url, ARTIFACT)).toBe(false)
+    expect(isExportRequestAllowed(url, url)).toBe(false)
+    expect(isExportRequestAllowed(url, 'file:///share/cap.html')).toBe(false)
+  })
+
+  it('refuses every file URL when no Capture is being rendered', () => {
+    expect(isExportRequestAllowed(ARTIFACT, null)).toBe(false)
+  })
+})
+
+describe('renderCapturePdf — network isolation (#2340)', () => {
+  const { exportSession, loadURL, windows } = electronFake
+
+  beforeEach(() => {
+    // The module keeps its window between jobs. Destroying the last one makes the next job
+    // create another, as it would after the app's last window closed.
+    for (const win of windows) win.destroyed = true
+    vi.clearAllMocks()
+    electronFake.sendCommand.mockImplementation((method: string) =>
+      method === 'Page.getLayoutMetrics' ? { cssContentSize: { width: 1920, height: 4000 } } : {}
+    )
+    electronFake.printToPDF.mockResolvedValue(Buffer.from('%PDF-1.4'))
+    loadURL.mockResolvedValue(undefined)
+  })
+
+  const render = (path: string) => renderCapturePdf(CAPTURE, path, { trustedTime: 'none' })
+
+  /** Asks the installed filter about one request, as Chromium would. */
+  function isCancelled(url: string): boolean {
+    const [handler] = exportSession.webRequest.onBeforeRequest.mock.lastCall!
+    let cancel: boolean | undefined
+    handler({ url }, (response) => (cancel = response.cancel))
+    expect(cancel).toBeDefined()
+    return cancel!
+  }
+
+  it('installs the filter on the window’s own session before anything loads', async () => {
+    const created = windows.length
+    await render('/cases/a.html')
+
+    expect(electronFake.fromPartition).toHaveBeenCalledWith('pdf-export')
+    expect(windows[created].options.webPreferences.partition).toBe('pdf-export')
+    expect(exportSession.webRequest.onBeforeRequest).toHaveBeenCalledTimes(1)
+    const [filtered] = exportSession.webRequest.onBeforeRequest.mock.invocationCallOrder
+    const [loaded] = loadURL.mock.invocationCallOrder
+    expect(filtered).toBeLessThan(loaded)
+  })
+
+  it('installs it again for a window created after the first one closed', async () => {
+    const created = windows.length
+    await render('/cases/a.html')
+    await render('/cases/b.html')
+    expect(windows).toHaveLength(created + 1)
+
+    windows[created].destroyed = true
+    vi.clearAllMocks()
+    await render('/cases/c.html')
+
+    expect(windows).toHaveLength(created + 2)
+    expect(exportSession.webRequest.onBeforeRequest).toHaveBeenCalledTimes(1)
+    const [filtered] = exportSession.webRequest.onBeforeRequest.mock.invocationCallOrder
+    expect(filtered).toBeLessThan(loadURL.mock.invocationCallOrder[0])
+  })
+
+  it('lets each job load its own file only, and nothing once it has finished', async () => {
+    const answers: Record<string, boolean> = {}
+    loadURL.mockImplementation(async (url: string) => {
+      if (url === 'about:blank') return
+      answers[url] = isCancelled(url)
+      answers.other = isCancelled('file:///cases/other.html')
+      answers.remote = isCancelled('https://example.com/a.png')
+    })
+    await render('/cases/a.html')
+    await render('/cases/b.html')
+
+    expect(Object.entries(answers).map(([url, cancel]) => [url.slice(-6), cancel])).toEqual([
+      ['a.html', false],
+      ['other', true],
+      ['remote', true],
+      ['b.html', false]
+    ])
+    expect(isCancelled('file:///cases/b.html')).toBe(true)
+  })
+
+  // Each of these closes a path to the network that the request filter cannot see. What they do
+  // in a real window is e2e/pdf-export-network.spec.ts's to show.
+  it('turns off scripts, DNS prefetch and the dictionary download, and sandboxes the page', async () => {
+    const created = windows.length
+    await render('/cases/a.html')
+
+    const { webPreferences } = windows[created].options
+    expect(webPreferences.javascript).toBe(false)
+    expect(webPreferences.additionalArguments).toEqual([
+      '--blink-settings=dnsPrefetchingEnabled=false'
+    ])
+    expect(exportSession.setSpellCheckerLanguages).toHaveBeenCalledWith([])
+
+    const [handler] = exportSession.webRequest.onHeadersReceived.mock.lastCall!
+    const answer = vi.fn()
+    handler({ responseHeaders: { 'Content-Type': ['text/html'] } }, answer)
+    expect(answer).toHaveBeenCalledWith({
+      responseHeaders: { 'Content-Type': ['text/html'], 'Content-Security-Policy': ['sandbox'] }
+    })
   })
 })

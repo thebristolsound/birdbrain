@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, session } from 'electron'
 import type { WebContents } from 'electron'
 import { pathToFileURL } from 'url'
 import type { Capture } from '@shared/types'
@@ -10,9 +10,8 @@ import {
   trustedTimeLabel
 } from '@shared/trustedTimeDisclosure'
 
-// Total budget for load + inject + print. MHTML resources are all local so the
-// load itself is fast; the margin covers legacy .html captures that still fetch
-// remote subresources.
+// Total budget for load + inject + print. The load reads one local file and
+// waits for no site: isExportRequestAllowed refuses every other request.
 const RENDER_TIMEOUT_MS = 45_000
 // Brief settle after the cover injection so layout is final before printing.
 const POST_INJECT_SETTLE_MS = 300
@@ -208,6 +207,63 @@ function coverInjectionScript(rows: [string, string][]): string {
   })()`
 }
 
+const EXPORT_PARTITION = 'pdf-export'
+
+// The file URL of the Capture being rendered, null between jobs. The request
+// filter reads it, so no job can load a file another job was given.
+let artifactUrl: string | null = null
+
+// The decoded path of a file URL on this machine, or null for any other URL. A
+// file URL that names a host (`file://host/share`, or `file:////host/share`) is
+// an SMB request on Windows, so it has no local path here. The drive letter is
+// upper-cased because Chromium reports it that way however the path wrote it.
+function localFilePath(url: string): string | null {
+  if (!/^file:\/\/\//i.test(url)) return null
+  try {
+    const path = decodeURIComponent(new URL(url).pathname)
+    if (path.startsWith('//')) return null
+    return path.replace(/^\/[a-z]:/, (drive) => drive.toUpperCase())
+  } catch {
+    return null
+  }
+}
+
+// Whether the export window may load `url` while it renders `artifact`. It may
+// load the stored Capture's own file, and `data:` URLs, whose bytes are part of
+// that file. Everything else is refused, whatever its scheme: a remote resource
+// was never in the Capture, and neither was another file on this computer that
+// a stored page happens to name. An MHTML part is read from the archive without
+// a request, so it needs no entry.
+export function isExportRequestAllowed(url: string, artifact: string | null): boolean {
+  if (/^data:/i.test(url)) return true
+  if (artifact === null) return false
+  const path = localFilePath(url)
+  return path !== null && path === localFilePath(artifact)
+}
+
+// Sets up the export session before a window can load anything on it. Safe to
+// repeat: each call replaces the handlers the last one installed.
+function prepareExportSession(): void {
+  const exportSession = session.fromPartition(EXPORT_PARTITION)
+  exportSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  exportSession.webRequest.onBeforeRequest(({ url }, callback) =>
+    callback({ cancel: !isExportRequestAllowed(url, artifactUrl) })
+  )
+  // Renders the stored page as if it sat in a sandboxed frame, for two reasons. A
+  // `<meta http-equiv="refresh">` then does nothing, where a refused navigation
+  // would replace the page with an empty error document. And the page's own
+  // sandboxed frames stay in the page's process: Chromium otherwise gives them
+  // another one, which does not receive the window's additionalArguments.
+  exportSession.webRequest.onHeadersReceived(({ responseHeaders }, callback) =>
+    callback({
+      responseHeaders: { ...responseHeaders, 'Content-Security-Policy': ['sandbox'] }
+    })
+  )
+  // A new session downloads its spelling dictionary when this computer has none,
+  // and that download does not pass the filter above. No languages, no download.
+  exportSession.setSpellCheckerLanguages([])
+}
+
 // The export window is created once and REUSED for every PDF job, never
 // destroyed between jobs. This is deliberate: destroying a window that hosted
 // an MHTML document poisons the next MHTML load in a fresh window (ERR_FAILED,
@@ -245,6 +301,7 @@ function hookWindowClosed(win: BrowserWindow): void {
 function getExportWindow(): BrowserWindow {
   if (sharedWin && !sharedWin.isDestroyed()) return sharedWin
 
+  prepareExportSession()
   const win = new BrowserWindow({
     show: false,
     width: RENDER_WIDTH_PX,
@@ -255,12 +312,20 @@ function getExportWindow(): BrowserWindow {
       nodeIntegration: false,
       // In-memory session (no persist: prefix); shared across jobs because the
       // session is fixed at webContents creation and the window is reused.
-      partition: 'pdf-export',
-      backgroundThrottling: false
+      partition: EXPORT_PARTITION,
+      backgroundThrottling: false,
+      // WebRTC and WebTransport reach the network without passing the request
+      // filter, and only a script can start them. The viewer runs no scripts in
+      // a stored page either. The cover injection goes through CDP, which works
+      // with this off.
+      javascript: false,
+      // `<link rel="dns-prefetch">` sends a DNS query that the filter never sees
+      // and a proxy does not stop. This Blink setting turns it off, for the
+      // process that renders the stored page and all its frames.
+      additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false']
     }
   })
   const wc = win.webContents
-  wc.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.setAudioMuted(true)
   sharedWin = win
@@ -291,7 +356,8 @@ async function runPdfJob(
   })
 
   async function render(): Promise<Buffer> {
-    await wc.loadURL(pathToFileURL(artifactAbsPath).toString())
+    artifactUrl = pathToFileURL(artifactAbsPath).toString()
+    await wc.loadURL(artifactUrl)
 
     // Chromium loads MHTML documents with page scripting disabled, which also
     // blocks webContents.executeJavaScript. DevTools-protocol evaluation is
@@ -351,6 +417,7 @@ async function runPdfJob(
     throw err
   } finally {
     clearTimeout(deadlineTimer)
+    artifactUrl = null
     try {
       if (wc.debugger.isAttached()) wc.debugger.detach()
     } catch {
@@ -365,7 +432,9 @@ async function runPdfJob(
 // Renders a capture artifact to a PDF buffer with a metadata cover page
 // prepended. The artifact loads in a locked-down hidden window with the same
 // hostile-page posture as the background renderer: sandboxed, isolated, no
-// node, in-memory session, every permission and popup denied.
+// node, in-memory session, every permission and popup denied. Unlike that
+// renderer it reaches no network: prepareExportSession and the window's
+// webPreferences say how each way out is closed.
 //
 // `trustedTime` is required rather than defaulted: this module renders a Capture
 // and imports nothing from @main/services, so the caller owns the manifest read

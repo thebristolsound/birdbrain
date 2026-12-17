@@ -111,4 +111,72 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
       expect(tabNames()).toEqual(['Properties'])
     }
   })
+
+  it('leads the strip of an image Exhibit, and of a pooled image, with its picture', async () => {
+    const readImage = vi.fn(async () => ({
+      status: 'read' as const,
+      dataUrl: 'data:image/png;base64,AAAA'
+    }))
+    window.birdbrain.exhibits.readImage = readImage
+    renderExplorer()
+    await selectRow('img-a')
+    expect(tabNames()).toEqual(['Image', 'Properties'])
+    expect(await screen.findByAltText('dock.png')).toBeTruthy()
+    expect(readImage).toHaveBeenLastCalledWith('case1', 'img-a')
+
+    fireEvent.click(
+      screen.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
+    )
+    await selectRow('staged-img')
+    expect(tabNames()).toEqual(['Image', 'Properties'])
+    expect(await screen.findByAltText('pooled.png')).toBeTruthy()
+    expect(readImage).toHaveBeenLastCalledWith('case1', 'staged-img')
+
+    await selectRow('staged-1')
+    expect(tabNames()).toEqual(['Properties'])
+  })
+
+  it('says why no picture shows, with the details a tab away', async () => {
+    window.birdbrain.exhibits.readImage = vi.fn(async () => ({
+      status: 'refused' as const,
+      refusal: { reason: 'missing' as const, path: 'case1/images/img-a.png' }
+    }))
+    renderExplorer()
+    await selectRow('img-a')
+    expect((await screen.findByRole('alert')).textContent).toContain('is not on disk')
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    expect(screen.getByTestId('properties-tab').textContent).toContain(HASH_IMAGE)
+  })
+
+  it('states a failed read and reads again on Retry', async () => {
+    const readImage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('EACCES: permission denied'))
+      .mockResolvedValue({ status: 'read', dataUrl: 'data:image/png;base64,AAAA' })
+    window.birdbrain.exhibits.readImage = readImage
+    renderExplorer()
+    await selectRow('img-a')
+    expect(
+      await screen.findByText('Failed to load the image: EACCES: permission denied')
+    ).toBeTruthy()
+    expect(tabNames()).toEqual(['Image', 'Properties'])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByAltText('dock.png')).toBeTruthy()
+  })
+
+  it('reads the stored file again each time the tab opens', async () => {
+    const readImage = vi.fn(async () => ({
+      status: 'read' as const,
+      dataUrl: 'data:image/png;base64,AAAA'
+    }))
+    window.birdbrain.exhibits.readImage = readImage
+    renderExplorer()
+    await selectRow('img-a')
+    await screen.findByAltText('dock.png')
+    fireEvent.click(screen.getByRole('tab', { name: 'Properties' }))
+    expect(screen.queryByAltText('dock.png')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Image' }))
+    await screen.findByAltText('dock.png')
+    expect(readImage).toHaveBeenCalledTimes(2)
+  })
 })

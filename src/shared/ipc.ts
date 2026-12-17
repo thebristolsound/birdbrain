@@ -290,6 +290,8 @@ export const IPC_CHANNELS = {
   // populated kind, and commit/discard arrive with the Staging Pool.
   EXHIBITS_INVENTORY: 'exhibits:inventory',
   EXHIBITS_VERIFY: 'exhibits:verify',
+  // Read-only: an image Exhibit's or pooled image's stored file, for the Data screen (#2551).
+  EXHIBITS_READ_IMAGE: 'exhibits:readImage',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -569,6 +571,21 @@ export interface WebviewRequestsBlockedEvent {
   guestWebContentsId: number
   count: number
 }
+
+export type StoredImageRefusal =
+  // No Exhibit or pooled file with this id in the Case.
+  | { reason: 'not-found' }
+  // No file at the row's path. Null when the row records no path.
+  | { reason: 'missing'; path: string | null }
+  // The stored bytes start as none of the formats an `image` row can hold.
+  | { reason: 'not-an-image' }
+  | { reason: 'unsupported-format'; format: 'TIFF' }
+  | { reason: 'too-large'; size: number; limit: number }
+
+// A stored image for the Data screen's Image tab (#2551). `read` says the bytes were read and
+// start as a format the app displays: not that they decode, and not that they match the digest.
+export type StoredImageResult =
+  { status: 'read'; dataUrl: string } | { status: 'refused'; refusal: StoredImageRefusal }
 
 export type SelectorRematchedStatus = 'done' | 'error'
 
@@ -1516,6 +1533,8 @@ export interface IpcInvokeContract {
 
   'exhibits:inventory': { args: [caseId: string]; result: CaseInventory }
   'exhibits:verify': { args: [caseId: string, exhibitId: string]; result: ExhibitVerification }
+  // `id` is an Exhibit's or a pooled file's. Main resolves the path from that row.
+  'exhibits:readImage': { args: [caseId: string, id: string]; result: StoredImageResult }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }
 

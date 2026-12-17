@@ -77,6 +77,7 @@ export const queryKeys = {
   exhibitInventory: (caseId: string) => ['exhibits', 'inventory', caseId] as const,
   exhibitVerification: (caseId: string, exhibitId: string) =>
     ['exhibits', 'verification', caseId, exhibitId] as const,
+  storedImage: (caseId: string, id: string) => ['exhibits', 'image', caseId, id] as const,
   manifestSnapshot: (caseId: string) => ['manifest', 'snapshot', caseId] as const,
   // A pooled file read as a tool report (#2443): one reading per pooled row.
   stagingToolReport: (caseId: string, stagingId: string) =>

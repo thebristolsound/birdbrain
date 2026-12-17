@@ -65,7 +65,7 @@ function cruise(root: string, ...options: string[]) {
   const result = spawnSync(
     process.execPath,
     [
-      join(REPO, 'node_modules/dependency-cruiser/bin/dependency-cruise.mjs'),
+      join(REPO, 'node_modules/dependency-cruiser/bin/dependency-cruiser.mjs'),
       '--config',
       join(REPO, '.dependency-cruiser.cjs'),
       ...options,

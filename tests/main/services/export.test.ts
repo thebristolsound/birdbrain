@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  readFileSync,
+  existsSync,
+  writeFileSync
+} from 'fs'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -46,6 +54,7 @@ import {
   noteTravelsWithSelection,
   resolveRequiredReaderSchemaVersion
 } from '@main/services/export'
+import { IpcFailure } from '@main/ipcWrap'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { createNote } from '@main/services/db/noteRepo'
@@ -5562,6 +5571,68 @@ describe('export', () => {
       const { data, info } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
       const redacted = (18 * info.width + 10) * info.channels
       expect([...data.subarray(redacted, redacted + 3)]).toEqual([0, 0, 0])
+    })
+
+    const UNKNOWN_KIND_LAYER =
+      '[{"kind":"pin","id":"p","pinId":"p1","x":1,"y":1,"number":1}, {"kind":"text","id":"t","text":"Aa"}]'
+
+    // Every file below the test's folder with its bytes' hash, so a report, a package, a
+    // temporary file or a manifest entry the export left shows as a difference.
+    const filesOnDisk = () =>
+      readdirSync(tempDir, { recursive: true, withFileTypes: true })
+        .filter((file) => file.isFile())
+        .map((file) => join(file.parentPath, file.name))
+        .map((path) => `${path} ${sha256Hex(readFileSync(path))}`)
+        .sort()
+    const rows = () => getDb().prepare('SELECT * FROM annotations').all()
+
+    it.each<[string, Partial<ExportOptions>]>([
+      ['an HTML report', { format: 'html' }],
+      ['a PDF report', { format: 'pdf' }],
+      ['an Evidence Package', { format: 'zip' }],
+      ['a Working Copy', { format: 'zip', exportClass: 'working-copy' }]
+    ])('stops %s on a kind it cannot draw, and leaves no file', async (_form, options) => {
+      const stopped =
+        'The export stopped at the Capture "Page" (Exhibit 1), and no file was written. ' +
+        'This version of Birdbrain cannot draw an annotation of kind "text".'
+      for (const author of [null, 'remote-installation']) {
+        getDb().prepare('DELETE FROM annotations').run()
+        storeLayer(UNKNOWN_KIND_LAYER, author)
+        const [files, layers] = [filesOnDisk(), rows()]
+        await expect(exportLayer(options)).rejects.toThrow(stopped)
+        expect(filesOnDisk()).toEqual(files)
+        expect(rows()).toEqual(layers)
+      }
+    })
+
+    it('sends the stop as a refusal, so the notice shows its words alone', async () => {
+      storeLayer(UNKNOWN_KIND_LAYER)
+      await expect(exportLayer()).rejects.toBeInstanceOf(IpcFailure)
+    })
+
+    it('names a Capture without a title by its address', async () => {
+      getDb().prepare("UPDATE captures SET title = ''").run()
+      storeLayer(UNKNOWN_KIND_LAYER)
+      await expect(exportLayer()).rejects.toThrow('the Capture "https://example.com/page" (Exhibit')
+    })
+
+    it.each([
+      ['a Redaction it cannot read', '[{"kind":"redact","id":"r"}]'],
+      ['text that does not parse', '[{"kind":'],
+      ['no list of annotations', 'null'],
+      ['an empty string for a list', '""']
+    ])('stops on a layer holding %s', async (_case, stored) => {
+      storeLayer(stored)
+      const files = filesOnDisk()
+      await expect(exportLayer()).rejects.toThrow('stopped at the Capture "Page" (Exhibit 1)')
+      expect(filesOnDisk()).toEqual(files)
+    })
+
+    it('exports without annotations, or without screenshots, whatever kinds a layer holds', async () => {
+      storeLayer(UNKNOWN_KIND_LAYER)
+      const html = readFileSync(await exportLayer({}, { annotations: 'none' }), 'utf-8')
+      expect(html).toMatch(/data:image\/png;base64,/)
+      expect(existsSync(await exportLayer({ format: 'zip' }, { screenshots: false }))).toBe(true)
     })
   })
 })

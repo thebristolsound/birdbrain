@@ -17,6 +17,7 @@ import type { Socket } from 'net'
 import { tmpdir } from 'os'
 import { dirname, join, resolve } from 'path'
 import { gzipSync, inflateRawSync } from 'zlib'
+import sharp from 'sharp'
 import { readWarc, type WarcRecord } from '../../../../src/packages/transaction-record/warcReader'
 import { createLocalhostCert, type LocalhostCert } from '../../../helpers/tlsFixtures'
 import { startSocks5Fixture, type Socks5Fixture } from '../../../helpers/socks5Fixture'
@@ -151,7 +152,36 @@ interface Fixture {
   requests: Array<{ method: string; path: string }>
   // What the page-visible facts page reported, in arrival order.
   facts: PageFacts[]
+  // Answers every request it holds open.
+  release: () => void
   close: () => Promise<void>
+}
+
+// The banded page's content: taller than the window, each band in a colour of its own, so a picture
+// that repeats the visible part of the page is told from a correct one. Bands stop at half the
+// width, so the last is not trimmed as the page's empty end. The browser takes some tenths of a second
+// over a picture this tall, so a screenshot sent as the tab comes back usually meets an unanswered one.
+const BANDS = 120
+const BAND_HEIGHT = 100
+const bandColour = (band: number): [number, number, number] => [
+  (band * 53 + 40) % 256,
+  (band * 97 + 90) % 256,
+  (band * 151 + 10) % 256
+]
+const bands = Array.from(
+  { length: BANDS },
+  (_, band) =>
+    `<div style="height:${BAND_HEIGHT}px;width:50%;background:rgb(${bandColour(band)})"></div>`
+).join('')
+
+// The bands whose middle is not in its own colour, in a full-page picture of the banded page.
+async function wrongBands(png: Buffer): Promise<number[]> {
+  const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  expect(info.height).toBe(BANDS * BAND_HEIGHT)
+  return Array.from({ length: BANDS }, (_, band) => band).filter((band) => {
+    const at = ((band + 0.5) * BAND_HEIGHT * info.width + 5) * 3
+    return bandColour(band).some((value, channel) => Math.abs(data[at + channel] - value) > 2)
+  })
 }
 
 const html = (body: string): string => `<!doctype html><meta charset="utf-8">${body}`
@@ -190,6 +220,15 @@ const PAGES: Record<string, string> = {
   '/cache-a': html('<title>Cache A</title><img src="/cacheable.gif">'),
   '/cache-b': html('<title>Cache B</title><img src="/cacheable.gif">'),
   '/holding': html("<title>Holding</title><script>fetch('/hold')</script>"),
+  '/bands': html(`<title>Bands</title><style>body{margin:0}</style>${bands}`),
+  // Holds a request open, so the quiet wait runs to its limit until the fixture releases it.
+  '/bands-holding': html(
+    `<title>Bands</title><style>body{margin:0}</style>${bands}<script>fetch('/hold')</script>`
+  ),
+  '/animated': html(
+    '<title>Animated</title><style>@keyframes move{to{transform:translateX(600px)}}' +
+      'div{width:80px;height:80px;background:red;animation:move 2s infinite alternate}</style><div></div>'
+  ),
   // One request the server drops without answering, and one the page aborts while the server
   // holds it.
   '/failing': html(
@@ -321,6 +360,9 @@ async function startFixture(tls: LocalhostCert): Promise<Fixture> {
     secureOrigin: `https://localhost:${securePort}`,
     requests,
     facts,
+    release: () => {
+      for (const response of held.splice(0)) response.end()
+    },
     close: () =>
       new Promise((resolve) => {
         for (const response of held) response.destroy()
@@ -851,9 +893,11 @@ describe.skipIf(skipReason !== null)(
       expect(events.at(-1)).toMatchObject({ type: 'failed', source: 'launched' })
     }, 60_000)
 
-    it('refuses a tab that goes behind another while its Capture waits for quiet, and takes nothing', async () => {
-      // The page holds a request open, so the quiet wait runs to its limit.
-      await navigate('/holding', '/hold')
+    // A Capture of `/bands-holding` whose tab goes behind `frontUrl` during the wait for quiet. The
+    // wait runs out more than 6 seconds later. By then Chrome for Testing 149 gives a hidden tab no
+    // screenshot, unless the tab in front keeps drawing (#2495).
+    async function captureHiddenDuringWait(frontUrl: string) {
+      await navigate('/bands-holding', '/hold')
       const { session } = browser.firstTab
       const evaluate = async (expression: string): Promise<unknown> =>
         (
@@ -865,27 +909,71 @@ describe.skipIf(skipReason !== null)(
         ).result.value
       const visibility = (): Promise<unknown> => evaluate('document.visibilityState')
       const known = new Set(sessions.keys())
-      const stored = admitted.length
-      const sent = browser.client.commandLog().length
       expect(await visibility()).toBe('visible')
       const running = capture()
       // Past the sequence's first read of the tab, and well inside the wait.
       await new Promise((resolve) => setTimeout(resolve, 1_000))
-      await evaluate("void window.open('about:blank', '_blank', 'noopener')")
+      await evaluate(`void window.open(${JSON.stringify(frontUrl)}, '_blank')`)
       const front = await waitFor(
         () => [...sessions.keys()].find((id) => !known.has(id)),
         'the tab in front to attach'
       )
       await waitFor(async () => (await visibility()) === 'hidden', 'the first tab to be hidden')
-      expect(await running).toEqual({
-        state: 'refused',
-        targetId: tabId(),
-        message: 'This tab is behind another in its window. Bring it to the front, then capture.'
-      })
+      const progress = await running
+      expect(await visibility()).toBe('hidden')
+      // Resolves the moment the first tab is visible again.
+      const bringBack = async (): Promise<void> => {
+        sessions
+          .get(front)
+          ?.send('Runtime.evaluate', { expression: 'window.close()' })
+          .catch(() => {})
+        const deadline = Date.now() + 15_000
+        while ((await visibility()) !== 'visible') {
+          if (Date.now() > deadline) throw new Error('the first tab did not come back')
+        }
+      }
+      return { progress, bringBack }
+    }
+
+    const NOT_IN_FRONT =
+      'This tab is behind another in its window. Bring it to the front, then capture.'
+
+    it('stores a Capture whose tab went behind another during the wait, with a correct picture', async () => {
+      const { progress, bringBack } = await captureHiddenDuringWait('/animated')
+      await bringBack()
+      expect(progress).toMatchObject({ state: 'captured' })
+      expect(await wrongBands(lastAdmitted().screenshot)).toEqual([])
+    }, 60_000)
+
+    it('refuses one whose screenshot does not come, and stores nothing', async () => {
+      const stored = admitted.length
+      const { progress, bringBack } = await captureHiddenDuringWait('about:blank')
+      await bringBack()
+      expect(progress).toEqual({ state: 'refused', targetId: tabId(), message: NOT_IN_FRONT })
       expect(admitted).toHaveLength(stored)
-      expect(browser.client.commandLog().slice(sent)).not.toContain('Page.captureScreenshot')
-      await sessions.get(front)?.send('Runtime.evaluate', { expression: 'window.close()' })
-      await waitFor(async () => (await visibility()) === 'visible', 'the first tab in front')
+    }, 60_000)
+
+    it('stores a correct picture when the next Capture starts as the tab comes back to the front', async () => {
+      const { progress, bringBack } = await captureHiddenDuringWait('about:blank')
+      // The page is quiet, so the next Capture has nothing else to wait for.
+      fixture.release()
+      await new Promise((resolve) => setTimeout(resolve, QUIET_MS))
+      await bringBack()
+      const next = await capture()
+      expect(progress.state).not.toBe('captured')
+      expect(next).toMatchObject({ state: 'captured' })
+      expect(await wrongBands(lastAdmitted().screenshot)).toEqual([])
+    }, 60_000)
+
+    it('stores a correct picture of the page the tab moves to behind another', async () => {
+      const { progress, bringBack } = await captureHiddenDuringWait('about:blank')
+      await navigate('/bands')
+      await bringBack()
+      const next = await capture()
+      expect(progress.state).not.toBe('captured')
+      expect(next).toMatchObject({ state: 'captured' })
+      expect(lastAdmitted().url).toBe(`${fixture.origin}/bands`)
+      expect(await wrongBands(lastAdmitted().screenshot)).toEqual([])
     }, 60_000)
 
     it('exports a launched Capture whose package verifies, and fails on a changed record byte', async () => {

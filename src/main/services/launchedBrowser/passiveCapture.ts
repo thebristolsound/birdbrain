@@ -36,7 +36,7 @@ import {
 // which clicked Captures share. Stopping drops every page still waiting and the one being
 // captured if it has not reached its cut; one past its cut is admitted or refused before `stop`
 // settles. Nothing here brings a tab to the front: the Capture sequence refuses a tab behind
-// another.
+// another when the Capture starts, or when its screenshot is not answered in time.
 
 export const PASSIVE_TIMINGS = {
   networkIdleMs: NETWORK_IDLE_MS,

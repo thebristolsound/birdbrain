@@ -84,13 +84,23 @@ describe('launched captures', () => {
 })
 
 // The Capture sequence itself, as the engine runs it for each route, on a page that answers no
-// screenshot command and holds a request open, so the wait for quiet runs to its limit. The
-// artifact bound outlasts every test here, so a Capture that waited for it would time the test out.
+// screenshot command unless the test says so, and holds a request open, so the wait for quiet runs
+// to its limit. The artifact bound outlasts every test here, so a Capture that waited for it would
+// time the test out.
 describe('a tab or a Capture Session that changes before the cut', () => {
   const PAGE = 'https://a.test/page'
   const MOVED = 'https://a.test/page?view=next'
-  const TIMINGS = { networkIdleMs: 1, networkIdleMaxMs: 50, artifactMs: 60_000 }
+  const TIMINGS = {
+    networkIdleMs: 1,
+    networkIdleMaxMs: 50,
+    artifactMs: 60_000,
+    hiddenScreenshotMs: 50
+  }
   const NOT_SENT = 'Runtime.evaluate was not sent: the browser closed its debugging connection'
+
+  // One white pixel.
+  const PNG =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
 
   const VISIBLE = (): unknown => ({ result: { value: 'visible' } })
   const HIDDEN = (): unknown => ({ result: { value: 'hidden' } })
@@ -106,14 +116,16 @@ describe('a tab or a Capture Session that changes before the cut', () => {
   function open({ passive }: { passive: boolean }) {
     let visibilityReads = 0
     const visibility = { answer: VISIBLE }
+    const screenshot = { answer: UNANSWERED }
     const steps = { duringWait: (): void => {}, secondRead: (): void => {} }
     const handlers = new Map<string, Set<(params: unknown) => void>>()
     const sent: string[] = []
     const answer = (method: string, expression = ''): unknown => {
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 }
-      if (method === 'Page.getLayoutMetrics' || method === 'Page.captureScreenshot') {
-        return UNANSWERED()
-      }
+      if (method === 'Page.getLayoutMetrics') return {}
+      if (method === 'Page.captureScreenshot') return screenshot.answer()
+      if (method === 'Page.captureSnapshot') return { data: 'page' }
+      if (expression.includes('innerText')) return { result: { value: null } }
       if (expression === 'document.readyState') return { result: { value: 'complete' } }
       if (expression !== 'document.visibilityState') return { body: '', base64Encoded: false }
       visibilityReads += 1
@@ -205,13 +217,26 @@ describe('a tab or a Capture Session that changes before the cut', () => {
     const skips = (): string[] =>
       sink.skippedPassive.mock.calls.filter(([url]) => url === PAGE).map(([, reason]) => reason)
     const reads = (): number => visibilityReads
-    return { captures, visibility, steps, moveRoute, sent, warn, admit, sink, skips, reads }
+    return {
+      captures,
+      visibility,
+      screenshot,
+      steps,
+      moveRoute,
+      sent,
+      warn,
+      admit,
+      sink,
+      skips,
+      reads
+    }
   }
 
   type Page = ReturnType<typeof open>
 
-  // The page ended as one skip with `reason`, with nothing taken, stored or logged.
-  async function expectSkipped(page: Page, reason: string): Promise<void> {
+  // The page ended as one skip with `reason`, with nothing stored or logged, and no screenshot
+  // asked for unless `tried`.
+  async function expectSkipped(page: Page, reason: string, tried = false): Promise<void> {
     await vi.waitFor(
       () => expect(page.skips().length + page.sink.failedPassive.mock.calls.length).toBe(1),
       { timeout: 5_000 }
@@ -220,10 +245,10 @@ describe('a tab or a Capture Session that changes before the cut', () => {
     expect(page.skips()).toEqual([reason])
     expect(page.warn).not.toHaveBeenCalled()
     expect(page.admit).not.toHaveBeenCalled()
-    expect(page.sent).not.toContain('Page.getLayoutMetrics')
+    expect(page.sent.includes('Page.getLayoutMetrics')).toBe(tried)
   }
 
-  it('refuses a clicked Capture of a tab that went behind another, and frees the Capture slot', async () => {
+  it('refuses a clicked Capture of a hidden tab that gives no screenshot, and frees the Capture slot', async () => {
     const { captures, visibility, steps, sent, warn, admit } = open({ passive: false })
     steps.duringWait = () => {
       visibility.answer = HIDDEN
@@ -234,11 +259,11 @@ describe('a tab or a Capture Session that changes before the cut', () => {
       message: 'This tab is behind another in its window. Bring it to the front, then capture.'
     }
     expect(await captures.capture(TAB, { scrollToLoad: false })).toEqual(refused)
-    expect(sent).not.toContain('Page.getLayoutMetrics')
     expect(warn).not.toHaveBeenCalled()
     expect(admit).not.toHaveBeenCalled()
     // The slot is free: the next click runs its own sequence, and is refused at its first read.
     expect(await captures.capture(TAB, { scrollToLoad: false })).toEqual(refused)
+    expect(sent.filter((method) => method === 'Page.captureScreenshot')).toHaveLength(1)
   })
 
   it('skips a passive Capture of one as `Tab not in front`, and logs no failure', async () => {
@@ -246,7 +271,33 @@ describe('a tab or a Capture Session that changes before the cut', () => {
     page.steps.duringWait = () => {
       page.visibility.answer = HIDDEN
     }
-    await expectSkipped(page, PASSIVE_SKIP_REASONS.notInFront)
+    await expectSkipped(page, PASSIVE_SKIP_REASONS.notInFront, true)
+  })
+
+  it('hands a passive Capture of a hidden tab to admission when its screenshot comes', async () => {
+    const page = open({ passive: true })
+    page.screenshot.answer = () => ({ data: PNG })
+    page.steps.duringWait = () => {
+      page.visibility.answer = HIDDEN
+    }
+    await vi.waitFor(() => expect(page.admit).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    expect(page.skips()).toEqual([])
+    expect(page.sink.failedPassive).not.toHaveBeenCalled()
+  })
+
+  // Past the cut, a stop waits for the attempt and leaves its outcome alone.
+  it('lets the attempt at a hidden tab end before a stop settles', async () => {
+    const page = open({ passive: true })
+    let stopped: Promise<string[]> | undefined
+    page.screenshot.answer = () => {
+      stopped = page.captures.stopPassive().then(page.skips)
+      return UNANSWERED()
+    }
+    page.steps.duringWait = () => {
+      page.visibility.answer = HIDDEN
+    }
+    await expectSkipped(page, PASSIVE_SKIP_REASONS.notInFront, true)
+    expect(await stopped).toEqual([PASSIVE_SKIP_REASONS.notInFront])
   })
 
   // The scheduler's word at the cut goes before whatever the second visibility read says.

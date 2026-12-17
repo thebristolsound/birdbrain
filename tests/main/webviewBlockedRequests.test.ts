@@ -55,16 +55,51 @@ const NAVIGATIONS = {
   ]
 }
 
+// The failures Electron 45.6.1 reports on the replay pane's guest, as the built app logged them
+// for #2454. The last two arguments of each are the process and routing ids of the frame the
+// failure is for: FRAME is on screen when the link is followed, and a link that leaves the site
+// or fails commits in NEW_FRAME.
+const FRAME = [1, 1] as const
+const NEW_FRAME = [2, 4] as const
+const FAILURES = {
+  // A refused connection. An address that does not resolve differs in the code and text only.
+  errorPage: (url: string): Emitted[] => [
+    ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }],
+    ['did-fail-provisional-load', {}, -102, 'ERR_CONNECTION_REFUSED', url, true, ...NEW_FRAME],
+    ['did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', url, true, ...NEW_FRAME],
+    ['did-stop-loading']
+  ],
+  // A cross-site link followed from a page that is still loading: the load it cuts short is
+  // reported after the new page commits, for the frame just left.
+  crossSiteWhileLoading: (url: string, left: string): Emitted[] => [
+    ['did-start-navigation', { url, isMainFrame: true, isSameDocument: false }],
+    ['did-frame-navigate', {}, url, 200, 'OK', true, ...NEW_FRAME],
+    ['did-navigate', {}, url, 200, 'OK'],
+    ['did-fail-load', {}, -3, '', left, true, ...FRAME],
+    ['did-stop-loading']
+  ],
+  // The page on screen stopped while it loads, and one the network cuts off part way.
+  loadStopped: (url: string): Emitted[] => [['did-fail-load', {}, -3, '', url, true, ...FRAME]],
+  bodyCutOff: (url: string): Emitted[] => [['did-fail-load', {}, -354, '', url, true, ...FRAME]],
+  subframeErrorPage: (url: string): Emitted[] => [
+    ['did-start-navigation', { url, isMainFrame: false, isSameDocument: false }],
+    ['did-fail-provisional-load', {}, -324, 'ERR_EMPTY_RESPONSE', url, false, 1, 5],
+    ['did-fail-load', {}, -324, 'ERR_EMPTY_RESPONSE', url, false, 1, 5]
+  ]
+}
+
+type Listener = (...args: never[]) => void
+
 // Stands in for a webview's WebContents, holding the listeners the counter registers so a
 // test can navigate or destroy the guest.
 function fakeGuest(id: number, host: ReturnType<typeof fakeHost> | null) {
-  const listeners = new Map<string, ((...args: unknown[]) => void)[]>()
-  const listen = (event: string, listener: (...args: unknown[]) => void): void => {
+  const listeners = new Map<string, Listener[]>()
+  const listen = (event: string, listener: Listener): void => {
     listeners.set(event, [...(listeners.get(event) ?? []), listener])
   }
   const guest: CountedGuest = { id, hostWebContents: host, on: listen, once: listen }
   const emit = (event: string, ...args: unknown[]): void => {
-    for (const listener of listeners.get(event) ?? []) listener(...args)
+    for (const listener of listeners.get(event) ?? []) listener(...(args as never[]))
   }
   return {
     guest,
@@ -75,6 +110,7 @@ function fakeGuest(id: number, host: ReturnType<typeof fakeHost> | null) {
   }
 }
 
+const FIRST_PAGE = 'https://web.archive.org/web/20260610000000/https://example.com/first'
 const SECOND_PAGE = 'https://web.archive.org/web/20260610000000/https://example.com/second'
 
 const LINE = ['app', 'app.webview_requests_blocked'] as const
@@ -278,6 +314,61 @@ describe('createBlockedRequestCounter', () => {
     expect(counts()).toEqual([3, 4, 0])
   })
 
+  // A watched guest whose page had three requests refused, which the window has been told.
+  function replayWithThreeRefusals() {
+    const host = fakeHost()
+    const { guest, navigate } = fakeGuest(7, host)
+    const counter = createBlockedRequestCounter()
+    counter.watchGuest(guest)
+    const refuse = (): void => counter.record(WAYBACK_PARTITION, { webContentsId: 7 })
+    for (let i = 0; i < 3; i += 1) refuse()
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    const counts = () =>
+      host.send.mock.calls.map(([, payload]) => (payload as { count: number }).count)
+    return { navigate, refuse, counts }
+  }
+
+  // #2454, criterion 1.
+  it('tells the window zero when a link ends on a network error page, with no stale update', () => {
+    const { navigate, refuse, counts } = replayWithThreeRefusals()
+    refuse()
+
+    navigate(FAILURES.errorPage(SECOND_PAGE))
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS * 4)
+
+    expect(counts()).toEqual([3, 0])
+  })
+
+  // #2454, criterion 2: the case the withdrawn fix (2fa7a1613) read as an error page.
+  it("keeps the new page's count when the load of the page just left is reported late", () => {
+    const { navigate, refuse, counts } = replayWithThreeRefusals()
+    const events = FAILURES.crossSiteWhileLoading(SECOND_PAGE, FIRST_PAGE)
+    const late = events.findIndex(([event]) => event === 'did-fail-load')
+
+    navigate(events.slice(0, late))
+    refuse()
+    refuse()
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+    navigate(events.slice(late))
+    refuse()
+    vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+
+    expect(counts()).toEqual([3, 0, 2, 3])
+  })
+
+  it.each(['loadStopped', 'bodyCutOff', 'subframeErrorPage'] as const)(
+    'keeps the count when the page stays on screen after a failure: %s',
+    (failure) => {
+      const { navigate, refuse, counts } = replayWithThreeRefusals()
+
+      navigate(FAILURES[failure](FIRST_PAGE))
+      refuse()
+      vi.advanceTimersByTime(BLOCKED_PUSH_INTERVAL_MS)
+
+      expect(counts()).toEqual([3, 4])
+    }
+  )
+
   it('sends nothing for a guest once it is destroyed, a pending update included', () => {
     const host = fakeHost()
     const { guest, destroy } = fakeGuest(7, host)
@@ -359,6 +450,7 @@ describe('createBlockedRequestCounter', () => {
     const details = { id: 1, url, method: 'GET', resourceType: 'image', webContentsId: 7 }
     counter.record(WAYBACK_PARTITION, details)
     navigate(NAVIGATIONS.newDocument(url))
+    navigate(FAILURES.errorPage(url))
     counter.record(WAYBACK_PARTITION, details)
     vi.advanceTimersByTime(BLOCKED_LOG_INTERVAL_MS)
     expect(host.send).toHaveBeenCalled()

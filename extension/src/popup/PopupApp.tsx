@@ -9,7 +9,7 @@ import {
 } from '@extension/utils/api'
 import { openInApp } from '@extension/utils/appLink'
 import { applyExtensionTheme } from '@extension/utils/theme'
-import type { CaptureServerCase, CaptureServerCaseRef } from '@shared/schemas'
+import type { CaptureServerCase, CaptureServerCaseRef, CaptureServerStatus } from '@shared/schemas'
 import type { VpnWarningCheck, VpnWarningChoice } from '@shared/ipc'
 import { extensionVersionOf } from '@shared/extensionVersion'
 import type { ManualCaptureResponse, PopupPageStatus } from '@extension/messages'
@@ -60,11 +60,15 @@ const CLOSED_UNANSWERED = 'Not captured. The popup closed before you chose, so n
 // (vpnDetection.ts).
 const APP_ANSWER_MS = 30_000
 
+// How long the popup waits for each of the two answers a Case switch needs. The app reads no
+// network for either, and the popup offers no Capture meanwhile.
+const SWITCH_ANSWER_MS = 10_000
+
 // Rejects when the app has not answered in time, as no answer does. An answer that comes later
 // settles nothing, so it cannot send a Capture.
-function withinAnswerTime<T>(answer: Promise<T>): Promise<T> {
+function withinAnswerTime<T>(answer: Promise<T>, ms = APP_ANSWER_MS): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('No answer in time')), APP_ANSWER_MS)
+    const timer = setTimeout(() => reject(new Error('No answer in time')), ms)
     answer.then(resolve, reject).finally(() => clearTimeout(timer))
   })
 }
@@ -202,6 +206,14 @@ function Shell({ state, children }: { state: ConnectionState; children: React.Re
       </header>
       {children}
     </div>
+  )
+}
+
+function Notice({ children }: { children: string }) {
+  return (
+    <p role="alert" className="mt-2 break-words text-[11px] leading-[1.5] text-amber-500">
+      {children}
+    </p>
   )
 }
 
@@ -392,6 +404,11 @@ export function Popup(): React.JSX.Element {
   // set before the first await, so a second press or a second click on the warning starts
   // nothing, and each step goes on only while its press is still this one.
   const pressRef = useRef<Press | null>(null)
+  // True from a pick until the popup knows which Case the app holds (#2427). The ref is set before
+  // the first await, so a press or a second pick made before the popup draws again starts nothing.
+  const switchingRef = useRef(false)
+  const [switching, setSwitching] = useState(false)
+  const [switchNotice, setSwitchNotice] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const menuRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
@@ -480,13 +497,50 @@ export function Popup(): React.JSX.Element {
     }
   }, [menuOpen])
 
+  // The header keeps the Case it names until the app says which one it holds. That is read from
+  // the app after every switch, however it ended: a refused one leaves the app where it was, an
+  // app from before #2337 answers a refused one `ok`, and one that got no answer may have happened.
   async function handlePickCase(id: string): Promise<void> {
+    if (switchingRef.current) return
+    switchingRef.current = true
+    setSwitching(true)
+    setSwitchNotice(null)
     setMenuOpen(false)
     // A Capture now not yet sent was pressed for the case shown then, so picking a case ends it
     // with nothing sent, whether it is being checked, warned for or answered.
     if (pressRef.current && pressRef.current.step !== 'sending') endPress(NOT_SENT)
-    const result = await activateCase(id)
-    setActiveCase(result.case)
+    let refused = false
+    const request = new AbortController()
+    try {
+      const reply = await withinAnswerTime(activateCase(id, request.signal), SWITCH_ANSWER_MS)
+      refused = reply.status === 'refused'
+    } catch {
+      request.abort()
+    }
+    let status: CaptureServerStatus | null = null
+    try {
+      status = await withinAnswerTime(getStatus({ includeCases: false }), SWITCH_ANSWER_MS)
+    } catch {
+      //
+    }
+    switchingRef.current = false
+    setSwitching(false)
+    if (!status) {
+      // Nothing says which Case the app holds, so the popup names none until Retry reads it.
+      setConnected(false)
+      return
+    }
+    const held = status.activeCase
+    setActiveCase(held)
+    setSessionActive(status.sessionActive)
+    if (held?.id !== id) {
+      const picked = cases.find((entry) => entry.id === id)?.name
+      setSwitchNotice(
+        refused && held
+          ? `Not switched to ${picked}. Birdbrain stays in ${held.name} while a browser it launched is open.`
+          : `Birdbrain did not switch to ${picked}.`
+      )
+    }
     // Selectors and the background's cached match summary follow the active
     // case, so the background is told to re-poll before the page status is
     // re-read — otherwise the popup shows the previous case's counts until the
@@ -522,11 +576,12 @@ export function Popup(): React.JSX.Element {
   }
 
   async function handleCaptureNow(): Promise<void> {
-    if (!activeCase || capturing || pressRef.current) return
+    if (!activeCase || capturing || pressRef.current || switchingRef.current) return
     const press: Press = { step: 'checking' }
     pressRef.current = press
     const caseId = activeCase.id
     setBlockedNotice(null)
+    setSwitchNotice(null)
     const tab = await currentTab()
     if (pressRef.current !== press) return
     if (tab?.id === undefined) {
@@ -665,12 +720,13 @@ export function Popup(): React.JSX.Element {
                 type="button"
                 ref={triggerRef}
                 onClick={() => setMenuOpen((open) => !open)}
+                disabled={switching}
                 aria-haspopup="listbox"
                 aria-expanded={menuOpen}
-                className="flex h-7 w-full cursor-pointer items-center gap-2 rounded border border-border-strong bg-canvas px-[10px] font-body hover:border-text-faint"
+                className="flex h-7 w-full cursor-pointer items-center gap-2 rounded border border-border-strong bg-canvas px-[10px] font-body hover:border-text-faint disabled:cursor-default disabled:opacity-45"
               >
                 <span className="min-w-0 flex-1 truncate text-left text-xs text-text-muted">
-                  Select a case…
+                  {switching ? 'Switching' : 'Select a case…'}
                 </span>
                 <ChevronDown className="shrink-0 text-text-muted" />
               </button>
@@ -686,6 +742,7 @@ export function Popup(): React.JSX.Element {
               )}
             </div>
           )}
+          {switchNotice && <Notice>{switchNotice}</Notice>}
           <div className="mt-[9px] flex items-start gap-[7px] rounded-md border border-border bg-canvas px-[10px] py-2">
             <Lock className="mt-px shrink-0 text-text-faint" />
             <span className="text-[11px] leading-[1.5] text-text-faint">
@@ -725,9 +782,10 @@ export function Popup(): React.JSX.Element {
             type="button"
             ref={triggerRef}
             onClick={() => setMenuOpen((open) => !open)}
+            disabled={switching}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            className="mt-0.5 flex max-w-full cursor-pointer items-center gap-[5px] border-none bg-transparent p-0 font-body"
+            className="mt-0.5 flex max-w-full cursor-pointer items-center gap-[5px] border-none bg-transparent p-0 font-body disabled:cursor-default disabled:opacity-45"
           >
             <span className="truncate text-xs font-semibold text-text-primary">
               {activeCase.name}
@@ -772,11 +830,8 @@ export function Popup(): React.JSX.Element {
             to create a selector.
           </p>
         )}
-        {blockedNotice && (
-          <p role="alert" className="mt-2 break-words text-[11px] leading-[1.5] text-amber-500">
-            {blockedNotice}
-          </p>
-        )}
+        {switchNotice && <Notice>{switchNotice}</Notice>}
+        {blockedNotice && <Notice>{blockedNotice}</Notice>}
       </div>
 
       {vpnPrompt?.step === 'warning' ? (
@@ -795,11 +850,13 @@ export function Popup(): React.JSX.Element {
             <button
               type="button"
               onClick={handleCaptureNow}
-              disabled={checking}
+              disabled={checking || switching}
               className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded border border-border-strong bg-transparent px-3 font-body text-xs font-medium text-text-primary hover:bg-surface disabled:cursor-default disabled:opacity-45"
             >
-              {checking && <Spinner className="animate-spin motion-reduce:animate-none" />}
-              {checking ? 'Checking' : 'Capture now'}
+              {(checking || switching) && (
+                <Spinner className="animate-spin motion-reduce:animate-none" />
+              )}
+              {checking ? 'Checking' : switching ? 'Switching' : 'Capture now'}
             </button>
           )}
         </div>

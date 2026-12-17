@@ -291,7 +291,13 @@ function createApp(deps: CaptureServerDeps): Hono {
     if (!caseData) {
       return c.json({ error: 'Case not found' }, 404)
     }
-    sessionService.activateCase(id)
+    if (!sessionService.activateCase(id)) {
+      // A launched browser pins the Active Case (#2337). The answer names that Case and stays a
+      // 200, because a popup from before this answer reads only `case` and shows what it names.
+      const { activeCaseId } = sessionService.snapshot()
+      const held = activeCaseId ? caseRepo.getCase(activeCaseId) : null
+      return c.json({ status: 'refused', case: held ? { id: held.id, name: held.name } : null })
+    }
     return c.json({ status: 'ok', case: { id: caseData.id, name: caseData.name } })
   })
 

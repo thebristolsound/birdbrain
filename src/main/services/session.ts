@@ -48,7 +48,8 @@ export interface SessionServiceDeps {
 
 export interface SessionService {
   snapshot: () => SessionSnapshot
-  activateCase: (caseId: string) => void
+  // Returns whether the Case asked for is now the Active Case: false when a pin refused it.
+  activateCase: (caseId: string) => boolean
   deactivateCase: () => void
   start: () => void
   stop: () => void
@@ -128,12 +129,14 @@ export function createSessionService(deps: SessionServiceDeps = {}): SessionServ
   return {
     snapshot,
 
-    // Opening a Case in the app calls this, so a pin refuses silently: reading another Case
-    // mid-session still works, and the Capture Session stays where it was.
+    // Opening a Case in the app calls this and ignores the answer, so a pin refuses silently
+    // there: reading another Case mid-session still works, and the Capture Session stays where it
+    // was. The capture server reports a refusal to the popup, which names the Case it sends to.
     activateCase: (caseId) => {
-      if (casePinned && caseId !== activeCaseId) return
+      if (casePinned && caseId !== activeCaseId) return false
       activeCaseId = caseId
       notifyChange()
+      return true
     },
 
     // Clears the active case and stops recording, for a case that has just

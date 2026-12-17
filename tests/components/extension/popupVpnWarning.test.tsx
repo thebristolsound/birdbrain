@@ -147,7 +147,9 @@ async function pressAgain(): Promise<void> {
 async function pickKestrel(): Promise<void> {
   fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
   fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
-  await waitFor(() => expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b'))
+  await waitFor(() =>
+    expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b', expect.any(AbortSignal))
+  )
 }
 
 // Runs every step the popup has waiting, so a test can then say what did not happen.
@@ -166,10 +168,12 @@ beforeEach(() => {
   stubChrome()
   vi.mocked(getStatus).mockResolvedValue(status())
   vi.mocked(getCases).mockResolvedValue(CASES)
-  vi.mocked(activateCase).mockImplementation(async (id: string) => ({
-    status: 'ok',
-    case: { id, name: CASES.find((entry) => entry.id === id)!.name }
-  }))
+  // The app holds the Case it made active, so the status check after a switch names that one.
+  vi.mocked(activateCase).mockImplementation(async (id: string) => {
+    const activeCase = { id, name: CASES.find((entry) => entry.id === id)!.name }
+    vi.mocked(getStatus).mockResolvedValue(status({ activeCase }))
+    return { status: 'ok', case: activeCase }
+  })
   vi.mocked(stopSession).mockResolvedValue({ status: 'ok', sessionActive: false })
   vi.mocked(checkVpnWarning).mockImplementation(async () => {
     calls.push('check')
@@ -195,7 +199,10 @@ describe('the VPN warning in the popup', () => {
     expect(vi.mocked(checkVpnWarning)).toHaveBeenCalledExactlyOnceWith('case-a')
     expect(within(warning).getByText(WARNING_TEXT)).toBeTruthy()
     expect(within(warning).queryByText(NO_MUTE_TEXT)).toBeNull()
-    expect(document.activeElement).toBe(within(warning).getByRole('button', { name: 'Continue' }))
+    // An effect moves the focus, so it can land after the warning is found.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(warning).getByRole('button', { name: 'Continue' }))
+    )
     expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Capture now' })).toBeNull()
     expect(screen.queryByText(/Right-click the page to capture/)).toBeNull()
@@ -380,7 +387,9 @@ describe('the VPN warning in the popup', () => {
     fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /Kestrel/ }))
 
-    await waitFor(() => expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b'))
+    await waitFor(() =>
+      expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b', expect.any(AbortSignal))
+    )
     expect(await screen.findByText('Not captured. Nothing was sent.')).toBeTruthy()
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(manualCaptures()).toEqual([])

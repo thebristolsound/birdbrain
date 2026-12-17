@@ -53,6 +53,7 @@ import {
   suiteSpawn,
   withSwitches
 } from '../../../helpers/launchedBrowserSuite'
+import { browserProcesses, processesNaming } from '../../../helpers/browserProcesses'
 import { HAS_OPENSSL } from '../../../helpers/openssl'
 
 // The known answers of a clicked Capture in a launched browser (#1832; spec, "Validation"),
@@ -182,6 +183,14 @@ async function wrongBands(png: Buffer): Promise<number[]> {
     const at = ((band + 0.5) * BAND_HEIGHT * info.width + 5) * 3
     return bandColour(band).some((value, channel) => Math.abs(data[at + channel] - value) > 2)
   })
+}
+
+// The process the browser draws in.
+function gpuProcessOf(browserPid: number): number {
+  const drawing = processesNaming('--type=gpu-process')
+  const found = browserProcesses(browserPid).find(({ pid }) => drawing.includes(pid))
+  if (!found) throw new Error('the browser has no drawing process')
+  return found.pid
 }
 
 const html = (body: string): string => `<!doctype html><meta charset="utf-8">${body}`
@@ -973,6 +982,55 @@ describe.skipIf(skipReason !== null)(
       expect(progress.state).not.toBe('captured')
       expect(next).toMatchObject({ state: 'captured' })
       expect(lastAdmitted().url).toBe(`${fixture.origin}/bands`)
+      expect(await wrongBands(lastAdmitted().screenshot)).toEqual([])
+    }, 60_000)
+
+    // Two page changes with the first page's screenshot open, and then Back. The browser answers that
+    // screenshot once it draws the restored page. Drawing is paused around the commands, so that
+    // answer always comes while the last Capture's own screenshot is open.
+    it('stores nothing when a screenshot from two pages ago is answered during a Capture', async () => {
+      const gpu = gpuProcessOf(browser.pid)
+      const shotsSent = (): number =>
+        browser.client.commandLog().filter((method) => method === 'Page.captureScreenshot').length
+      // A Capture started with drawing paused. `once` runs when its screenshot has been sent.
+      const captureWhilePaused = async (once: () => unknown): Promise<LaunchedCaptureProgress> => {
+        const before = shotsSent()
+        const running = capture()
+        await waitFor(() => shotsSent() > before, 'the screenshot to be sent')
+        await once()
+        return running
+      }
+      await navigate('/bands')
+      try {
+        process.kill(gpu, 'SIGSTOP')
+        const left = await captureWhilePaused(() => navigate('/page2'))
+        process.kill(gpu, 'SIGCONT')
+        const second = await capture()
+        expect([left.state, second.state]).toEqual(['abandoned', 'captured'])
+
+        process.kill(gpu, 'SIGSTOP')
+        await browser.firstTab.session.send('Runtime.evaluate', { expression: 'history.back()' })
+        await waitFor(
+          () =>
+            captures.decorate([{ targetId: tabId(), title: '', url: '' }])[0].firstRequest ===
+            false,
+          'the restored page to commit'
+        )
+        const stored = admitted.length
+        const third = await captureWhilePaused(() => process.kill(gpu, 'SIGCONT'))
+        expect(third).toEqual({
+          state: 'failed',
+          targetId: tabId(),
+          message:
+            'The browser answered an earlier screenshot of this tab during this Capture, so its ' +
+            'picture may be wrong.'
+        })
+        expect(admitted).toHaveLength(stored)
+      } finally {
+        process.kill(gpu, 'SIGCONT')
+      }
+      expect(await capture()).toMatchObject({ state: 'captured' })
+      expect(lastAdmitted().title).toBe('Bands')
       expect(await wrongBands(lastAdmitted().screenshot)).toEqual([])
     }, 60_000)
 

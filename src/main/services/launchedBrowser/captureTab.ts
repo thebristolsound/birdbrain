@@ -133,34 +133,47 @@ function bounded<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer))
 }
 
-// The last screenshot command sent on each page session. The browser keeps one that Birdbrain gave
-// up on, and can answer it once the tab is back in front. When that answer came while the next
-// screenshot was being taken, the next picture repeated the visible part of the page down its full
-// height, with no error (measured on Chrome for Testing 149 and Chrome 157, #2495).
+// The screenshot commands sent on each page session. The browser keeps one that Birdbrain gave up
+// on, and can answer it once the tab is back in front, or pages later. When that answer came while
+// another screenshot was being taken, the picture of that one could repeat the visible part of the
+// page down its full height, with no error (measured on Chrome for Testing 149 and Chrome 157,
+// #2495).
 interface SentScreenshot {
   // The navigation it was sent in.
   navigationId: number
+  // The browser's answer came, an error included.
   answered: boolean
-  // Settles with the browser's answer, an error included, and rejects when none can come.
+  // Settles with that answer, and rejects when none can come.
   answer: Promise<void>
 }
-const sentScreenshots = new WeakMap<CdpSession, SentScreenshot>()
+interface SessionScreenshots {
+  last: SentScreenshot
+  // Every one that has not settled. Several can be, and the browser answers them in any order.
+  open: Set<SentScreenshot>
+}
+const sentScreenshots = new WeakMap<CdpSession, SessionScreenshots>()
 
 // The longest delay a timer takes. The client forgets a command at its timeout and the browser does
 // not, so a screenshot command is sent with one that does not pass.
 const NEVER_MS = 2 ** 31 - 1
 
 function remember(session: CdpSession, navigationId: number, reply: Promise<unknown>): void {
-  const answered = (): void => {
-    sent.answered = true
+  const open = sentScreenshots.get(session)?.open ?? new Set()
+  const settled = (answered: boolean): void => {
+    sent.answered = answered
+    open.delete(sent)
   }
-  const answer = reply.then(answered, (error: { code?: unknown }) => {
-    if (error.code !== 'CDP_COMMAND_FAILED') throw error
-    answered()
-  })
+  const answer = reply.then(
+    () => settled(true),
+    (error: { code?: unknown }) => {
+      settled(error.code === 'CDP_COMMAND_FAILED')
+      if (!sent.answered) throw error
+    }
+  )
   answer.catch(() => {})
   const sent: SentScreenshot = { navigationId, answered: false, answer }
-  sentScreenshots.set(session, sent)
+  open.add(sent)
+  sentScreenshots.set(session, { last: sent, open })
 }
 
 function sleep(ms: number): Promise<void> {
@@ -296,10 +309,11 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   }
   if (await isBehind()) throw new TabNotInFront()
 
-  // No screenshot is sent while an earlier one of this page is unanswered. The browser may never
-  // answer one sent before the tab moved to another page, so a Capture goes on without that answer,
-  // and ends below if it comes after the cut.
-  const earlier = sentScreenshots.get(session)
+  // The wait is for the last screenshot sent. While that is one of this navigation, no other is
+  // sent without its answer. The browser may never answer one of an earlier navigation, so a Capture
+  // goes on without it. Any that is open at the cut, that one or an older one, fails the Capture
+  // below if its answer comes by the end.
+  const earlier = sentScreenshots.get(session)?.last
   if (earlier) {
     const { answer, navigationId } = earlier
     const what = 'An earlier screenshot of this tab'
@@ -324,7 +338,7 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   // The cut: nothing is sent between it and the first artifact command.
   const cut = recording.cut()
   const recordedAt = new Date().toISOString()
-  const unansweredAtCut = earlier?.answered === false
+  const openAtCut = [...(sentScreenshots.get(session)?.open ?? [])]
   const limitMs = behind ? timings.hiddenScreenshotMs : timings.artifactMs
   const { png: screenshot, record: screenshotRecord } = await fullPageScreenshotWith(
     (method, params) => send(method as CdpMethod, (params ?? {}) as never, unchanged, limitMs),
@@ -362,7 +376,7 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
         }
       })
   unchanged()
-  if (unansweredAtCut && earlier?.answered) {
+  if (openAtCut.some(({ answered }) => answered)) {
     throw new Error(
       'The browser answered an earlier screenshot of this tab during this Capture, so its picture ' +
         'may be wrong.'

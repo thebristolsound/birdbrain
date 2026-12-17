@@ -616,7 +616,8 @@ describe('captureTab', () => {
         const startedAt = Date.now()
         expect((await again({ timings })).screenshot.length).toBeGreaterThan(0)
         expect(Date.now() - startedAt).toBeGreaterThanOrEqual(25)
-        // The screenshot that did answer is now the last, so the next Capture waits for nothing.
+        // Only the last one sent is waited for, and it was answered, so the next Capture waits for
+        // nothing, with the first still open.
         await again({ timings: { ...timings, hiddenScreenshotMs: 60_000 } })
         expect(shots(page)).toBe(3)
       })
@@ -631,6 +632,31 @@ describe('captureTab', () => {
             await expect(again({ timings })).rejects.toThrow(ANSWERED)
           }
         )
+
+        it('fails a later Capture too, though a newer one was sent and answered since', async () => {
+          const { page, again, settle } = await giveUp()
+          leavePage(page)
+          await again({ timings })
+          actDuring(page, 'Page.captureScreenshot', () => answer(settle))
+          await expect(again({ timings })).rejects.toThrow(ANSWERED)
+          // It counts once: the Capture after that is stored.
+          expect((await again({ timings })).screenshot.length).toBeGreaterThan(0)
+        })
+
+        it('fails one that waited for a newer one to be answered', async () => {
+          const { page, again, settle } = await giveUp()
+          leavePage(page)
+          const newer = holdNextShot(page)
+          await expect(again({ timings: { ...timings, artifactMs: 30 } })).rejects.toThrow(
+            /Page.captureScreenshot did not answer/
+          )
+          const next = again()
+          await soon()
+          expect(shots(page)).toBe(2)
+          actDuring(page, 'Page.captureScreenshot', () => answer(settle))
+          newer.resolve(PICTURE)
+          await expect(next).rejects.toThrow(ANSWERED)
+        })
       })
 
       it('lets the Capture go on when its answer comes before the cut', async () => {

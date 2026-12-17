@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { AnnotationShape } from '@shared/types'
 import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
@@ -57,7 +57,9 @@ export function AnnotationEditor(props: Props) {
   const syncedAnnotationsVersionRef = useRef<string | null>(null)
   const annotationsVersion = bundle?.annotations?.updatedAt ?? EMPTY_ANNOTATIONS_VERSION_MARKER
 
-  useEffect(() => {
+  // In the commit itself, so no change can be made after the editor is marked clean
+  // and then be lost to the layer loaded here.
+  useLayoutEffect(() => {
     if (!isSuccess || dirty) return
     if (syncedAnnotationsVersionRef.current === annotationsVersion) return
     setShapes(bundle?.annotations?.shapes ?? [])
@@ -117,11 +119,7 @@ export function AnnotationEditor(props: Props) {
       mutations.save.mutate(
         { captureId, shapes: editor.shapes, imageWidth, imageHeight },
         {
-          onSuccess: () => {
-            // A change made during the save still has to be saved. Clean here, the
-            // editor would read the older layer back, with a pin undone meanwhile.
-            if (editorRef.current.shapes === editor.shapes) editor.clearDirty()
-          }
+          onSuccess: () => editor.clearDirty(editor.shapes)
         }
       )
     }, 800)

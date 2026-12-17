@@ -130,7 +130,7 @@ describe('useAnnotationEditor', () => {
     act(() => result.current.beginDraft(gone))
     act(() => result.current.commitDraft())
     act(() => result.current.updateShape({ ...gone, x: 9 }))
-    act(() => result.current.clearDirty())
+    act(() => result.current.clearDirty(result.current.shapes))
     act(() => result.current.removeShape('gone'))
 
     expect(result.current.dirty).toBe(true)

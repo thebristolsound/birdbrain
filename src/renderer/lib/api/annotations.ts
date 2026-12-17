@@ -17,7 +17,15 @@ export function useAnnotationsMutations(captureId: string) {
 
   const save = useMutation({
     mutationFn: (params: SaveAnnotationsParams) => birdbrain.annotations.save(params),
-    onSuccess: invalidate,
+    // The saved layer goes in before the editor is marked clean, or the editor would
+    // load the layer read before this save. `invalidate` drops a read still in flight.
+    onSuccess: (annotations) => {
+      queryClient.setQueryData(
+        annotationsQueryOptions(captureId).queryKey,
+        (held) => held && { ...held, annotations }
+      )
+      invalidate()
+    },
     meta: { action: 'save annotations' }
   })
   const upsertPin = useMutation({

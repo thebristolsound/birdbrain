@@ -176,7 +176,11 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   }, [show])
 
   const select = useCallback((id: string | null) => setSelectedId(id), [])
-  const clearDirty = useCallback(() => setDirty(false), [])
+  // Takes the shapes that were saved: a change made during the save still has to
+  // be saved, even one React has not drawn yet.
+  const clearDirty = useCallback((saved: AnnotationShape[]) => {
+    if (historyRef.current.shapes === saved) setDirty(false)
+  }, [])
 
   // Note: there is intentionally no `useEffect` that resets state when
   // `initialShapes` changes. Reset-on-prop-change is a footgun because callers

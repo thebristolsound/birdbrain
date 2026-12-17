@@ -251,6 +251,10 @@ prove and what they do not.
 - The Data screen lists every file in a case with its properties, extracted text, headers,
   TLS details, and manifest entries, and verifies any branch of the tree. Local files can be
   staged and then added to the evidence record or discarded.
+- An image among those files shows in the Data screen's Image tab, read from the stored file,
+  with the zoom and pan of a capture's screenshot. PNG, JPEG, GIF, WebP, and BMP images display.
+  For a TIFF, a file over 100 MB, or an image over 100 million pixels, the tab says why it shows
+  no picture.
 - The Data screen's MHTML Parts tab lists the parts inside a capture's stored MHTML file, with
   each part's offset, size, and a SHA-256 computed when the tab reads the file. A part has no
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a

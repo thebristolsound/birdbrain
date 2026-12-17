@@ -1,5 +1,9 @@
 import { createHash, createPublicKey } from 'crypto'
 import { createReadStream } from 'fs'
+import { open, realpath, stat } from 'fs/promises'
+import { isAbsolute, relative, sep } from 'path'
+import { MAX_SCREENSHOT_SIZE } from '@shared/constants'
+import type { StoredImageRefusal, StoredImageResult } from '@shared/ipc'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
 import { getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
@@ -8,7 +12,7 @@ import {
   listDerivedFilesForCase,
   listDerivedFilesForExhibit
 } from '@main/services/db/derivedFileRepo'
-import { listStagingFiles } from '@main/services/db/stagingRepo'
+import { getStagingFile, listStagingFiles } from '@main/services/db/stagingRepo'
 import {
   authorChainOf,
   readCaseChains,
@@ -559,4 +563,94 @@ export async function verifyExhibit(
     return { ...base, status: 'chain-broken', reason: 'Exhibit not anchored in manifest chain' }
   }
   return { ...base, status: computed === entry.contentHash ? 'verified' : 'tampered' }
+}
+
+// The largest image file the Data screen reads (#2551), in bytes. An upload may be twice this,
+// and the renderer gets the whole file as one base64 string, as it gets a Capture's screenshot,
+// so the limit is the one a stored screenshot already has.
+export const MAX_VIEWED_IMAGE_BYTES = MAX_SCREENSHOT_SIZE
+
+// The formats `detectExhibitKind` classes as `image`, each with the type the app's Chromium
+// displays it under. TIFF has none: Chromium does not decode it.
+const IMAGE_FORMATS: { mimeType: string | null; matches: (head: string) => boolean }[] = [
+  { mimeType: 'image/png', matches: (head) => head.startsWith('\x89PNG\r\n\x1a\n') },
+  { mimeType: 'image/jpeg', matches: (head) => head.startsWith('\xff\xd8\xff') },
+  { mimeType: 'image/gif', matches: (head) => head.startsWith('GIF8') },
+  { mimeType: 'image/bmp', matches: (head) => head.startsWith('BM') },
+  { mimeType: 'image/webp', matches: (head) => /^RIFF[^]{4}WEBP/.test(head) },
+  { mimeType: null, matches: (head) => head.startsWith('II*\0') || head.startsWith('MM\0*') }
+]
+
+// The file a row's storage-root-relative path names, with every symbolic link followed. An
+// imported archive supplies the path, so a row is not trusted to stay inside the storage root.
+async function storedFile(path: string, store: CaptureStore): Promise<string> {
+  const root = await realpath(store.resolveAbsolute(''))
+  const file = await realpath(store.resolveAbsolute(path))
+  const rel = relative(root, file)
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(`Stored path ${path} is outside the storage root`)
+  }
+  // Before the open, which waits on a named pipe until something writes to it.
+  if (!(await stat(file)).isFile()) throw new Error(`Stored path ${path} is not a file`)
+  return file
+}
+
+// The stored file of an image Exhibit or a pooled image, for the Data screen (#2551). The path
+// is the row's own, and the type is read from the stored bytes, never from the name: an SVG
+// is none of these formats, so it is refused whatever its name says. Reads only. It does not
+// hash the file, so it says nothing about the digest; that is `verifyExhibit`'s to say.
+export async function readStoredImage(
+  caseId: string,
+  id: string,
+  store: CaptureStore = defaultCaptureStore,
+  limit = MAX_VIEWED_IMAGE_BYTES
+): Promise<StoredImageResult> {
+  const refused = (refusal: StoredImageRefusal): StoredImageResult => ({
+    status: 'refused',
+    refusal
+  })
+  const row = getExhibit(id) ?? getStagingFile(id)
+  if (!row || row.caseId !== caseId) return refused({ reason: 'not-found' })
+  const { path } = row
+  if (!path) return refused({ reason: 'missing', path: null })
+
+  let file: string
+  try {
+    file = await storedFile(path, store)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return refused({ reason: 'missing', path })
+    }
+    throw err
+  }
+
+  const handle = await open(file, 'r')
+  try {
+    const head = Buffer.alloc(12)
+    const { bytesRead } = await handle.read(head, 0, head.length, 0)
+    const format = IMAGE_FORMATS.find(({ matches }) =>
+      matches(head.toString('latin1', 0, bytesRead))
+    )
+    if (!format) return refused({ reason: 'not-an-image' })
+    if (!format.mimeType) return refused({ reason: 'unsupported-format', format: 'TIFF' })
+
+    const { size } = await handle.stat()
+    if (size > limit) return refused({ reason: 'too-large', size, limit })
+    // One byte more than the size, so a file that changes length during the read is noticed
+    // and the read still stops.
+    const bytes = Buffer.alloc(size + 1)
+    let length = 0
+    while (length < bytes.length) {
+      const read = await handle.read(bytes, length, bytes.length - length, length)
+      if (read.bytesRead === 0) break
+      length += read.bytesRead
+    }
+    if (length !== size) throw new Error(`Stored path ${path} changed while it was read`)
+    return {
+      status: 'read',
+      dataUrl: `data:${format.mimeType};base64,${bytes.toString('base64', 0, length)}`
+    }
+  } finally {
+    await handle.close()
+  }
 }

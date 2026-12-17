@@ -1,5 +1,10 @@
 import * as caseRepo from '@main/services/db/caseRepo'
-import { getCaseInventory, getManifestSnapshot, verifyExhibit } from '@main/services/exhibits'
+import {
+  getCaseInventory,
+  getManifestSnapshot,
+  readStoredImage,
+  verifyExhibit
+} from '@main/services/exhibits'
 import {
   commitStagedFiles,
   discardStagedFiles,
@@ -20,6 +25,7 @@ export interface ExhibitPorts {
 type ExhibitChannel =
   | 'exhibits:inventory'
   | 'exhibits:verify'
+  | 'exhibits:readImage'
   | 'manifest:snapshot'
   | 'staging:upload'
   | 'staging:commit'
@@ -36,6 +42,7 @@ export function exhibitHandlers({
     // renderer never derives a verdict of its own.
     'exhibits:inventory': (_, caseId) => getCaseInventory(caseId),
     'exhibits:verify': (_, caseId, exhibitId) => verifyExhibit(caseId, exhibitId),
+    'exhibits:readImage': (_, caseId, id) => readStoredImage(caseId, id),
     'manifest:snapshot': (_, caseId) => getManifestSnapshot(caseId),
 
     // Staging Pool (ADR-0024, #1148). The file dialog lives here, as the archive

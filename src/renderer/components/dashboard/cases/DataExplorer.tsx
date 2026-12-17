@@ -12,6 +12,7 @@ import {
 import {
   exhibitInventoryQueryOptions,
   manifestSnapshotQueryOptions,
+  storedImageQueryOptions,
   useVerifyAll
 } from '@renderer/lib/api/exhibits'
 import {
@@ -38,6 +39,7 @@ import {
 } from '@renderer/components/data/toolReportModel'
 import { ExtractedTextTab } from '@renderer/components/data/ExtractedTextTab'
 import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
+import { IMAGE_TAB_HINT, ImageTab } from '@renderer/components/data/ImageTab'
 import { MhtmlPartsTab } from '@renderer/components/data/MhtmlPartsTab'
 import { PARTS_TAB_HINT } from '@renderer/components/data/mhtmlPartsModel'
 import {
@@ -160,6 +162,14 @@ function MhtmlPartsRead({ captureId, anchored }: { captureId: string; anchored: 
       onCopyDigest={(value, label) => void copyDigest(value, label)}
     />
   )
+}
+
+// Mounted only while its tab shows, as the parts read is.
+function StoredImageRead({ caseId, id, name }: { caseId: string; id: string; name: string }) {
+  const { data, isPending, isError, error, refetch } = useQuery(storedImageQueryOptions(caseId, id))
+  if (isError) return <ReadFailed what="the image" error={error} onRetry={() => void refetch()} />
+  if (isPending) return <p className="p-4 text-xs text-text-muted">Reading the stored image…</p>
+  return <ImageTab name={name} result={data} />
 }
 
 export function DataExplorer() {
@@ -532,6 +542,22 @@ export function DataExplorer() {
   // A tab with no data for the row's kind is absent, not empty (#1150).
   const tabs: ArtifactTab[] = []
   if (selectedRow) {
+    // A pooled image too, so the Operator sees what a Commit would anchor.
+    if (selectedRow.entity !== 'derived-file' && selectedRow.kind === 'image') {
+      tabs.push({
+        id: 'image',
+        label: 'Image',
+        hint: IMAGE_TAB_HINT,
+        content: (
+          <StoredImageRead
+            key={selectedRow.id}
+            caseId={caseId}
+            id={selectedRow.id}
+            name={selectedRow.name}
+          />
+        )
+      })
+    }
     // A zero-byte sidecar is no text, not one empty line.
     if (selectedCapture && typeof extractedText === 'string' && extractedText.length > 0) {
       tabs.push({

@@ -32,7 +32,11 @@ export const CAPTURE_TIMINGS = {
   collectMs: 5_000,
   writeMs: 10_000,
   printMs: 5_000,
-  artifactMs: 20_000
+  artifactMs: 20_000,
+  // For a hidden tab's layout metrics and screenshot together, and for the answer to an earlier
+  // screenshot. On Linux a hidden page of ordinary length answered within 3.9 seconds or not within
+  // 25. One of about 16,000 px full of images can need 8, and is lost (#2495).
+  hiddenScreenshotMs: 5_000
 }
 
 const QUIET_POLL_MS = 100
@@ -50,8 +54,9 @@ export class CaptureAbandoned extends Error {
 }
 
 // A tab behind another in its window (`document.visibilityState` is `hidden`). The full-page
-// screenshot of such a tab did not answer on Chromium 154 in the probe (P2), nor on Chrome for
-// Testing 149 in this step's suite, so the Capture is refused before anything is taken. Whether
+// screenshot of such a tab may not answer: on Chromium 154 in the probe (P2), and on Chrome for
+// Testing 149 in this step's suite. So a tab hidden when its Capture starts is refused before
+// anything is taken, and one hidden by the cut when its screenshot does not answer in time. Whether
 // the engine should bring the tab to the front instead is a question for the maintainer.
 export class TabNotInFront extends Error {
   readonly code = 'TAB_NOT_IN_FRONT'
@@ -61,7 +66,14 @@ export class TabNotInFront extends Error {
   }
 }
 
-// A passive Capture's page whose recording lacks its document request (E1), found at the cut. A
+// Something this sequence asked for that did not come within its bound.
+class NotAnswered extends Error {
+  constructor(what: string, ms: number) {
+    super(`${what} did not answer within ${ms} ms`)
+  }
+}
+
+// A passive Capture's page whose recording lacks its document request (E1), found by the cut. A
 // passive Capture always carries a Transaction Record, so it is refused before any artifact.
 export class PageNotRecorded extends Error {
   readonly code = 'PAGE_NOT_RECORDED'
@@ -79,8 +91,9 @@ export interface TabCaptureInput {
   // A passive Capture (#600): no PDF, recorded absent as `not-taken-passive`, and `PageNotRecorded`
   // at the cut for a page the recording does not cover. The caller passes no Scroll-to-load.
   passive?: boolean
-  // Called at the cut with the page's address there, before any artifact is taken: a throw ends
-  // the Capture with that error. Passive capture's scheduler passes one; a clicked Capture none.
+  // Asked with the page's address, before any artifact is taken: a throw ends the Capture with that
+  // error. It is asked again from the end of the wait for quiet to the cut, so it changes nothing.
+  // Passive capture's scheduler passes one; a clicked Capture none.
   atCut?: (pageUrl: string | undefined) => void
   captureId: string
   writer: Omit<WriterInput, 'exchanges' | 'captureId' | 'date'>
@@ -115,9 +128,52 @@ export interface TabCaptureArtifacts {
 function bounded<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} did not answer within ${ms} ms`)), ms)
+    timer = setTimeout(() => reject(new NotAnswered(what, ms)), ms)
   })
   return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
+// The screenshot commands sent on each page session. The browser keeps one that Birdbrain gave up
+// on, and can answer it once the tab is back in front, or pages later. When that answer came while
+// another screenshot was being taken, the picture of that one could repeat the visible part of the
+// page down its full height, with no error (measured on Chrome for Testing 149 and Chrome 157,
+// #2495).
+interface SentScreenshot {
+  // The navigation it was sent in.
+  navigationId: number
+  // The browser's answer came, an error included.
+  answered: boolean
+  // Settles with that answer, and rejects when none can come.
+  answer: Promise<void>
+}
+interface SessionScreenshots {
+  last: SentScreenshot
+  // Every one that has not settled. Several can be, and the browser answers them in any order.
+  open: Set<SentScreenshot>
+}
+const sentScreenshots = new WeakMap<CdpSession, SessionScreenshots>()
+
+// The longest delay a timer takes. The client forgets a command at its timeout and the browser does
+// not, so a screenshot command is sent with one that does not pass.
+const NEVER_MS = 2 ** 31 - 1
+
+function remember(session: CdpSession, navigationId: number, reply: Promise<unknown>): void {
+  const open = sentScreenshots.get(session)?.open ?? new Set()
+  const settled = (answered: boolean): void => {
+    sent.answered = answered
+    open.delete(sent)
+  }
+  const answer = reply.then(
+    () => settled(true),
+    (error: { code?: unknown }) => {
+      settled(error.code === 'CDP_COMMAND_FAILED')
+      if (!sent.answered) throw error
+    }
+  )
+  answer.catch(() => {})
+  const sent: SentScreenshot = { navigationId, answered: false, answer }
+  open.add(sent)
+  sentScreenshots.set(session, { last: sent, open })
 }
 
 function sleep(ms: number): Promise<void> {
@@ -174,11 +230,11 @@ async function recordOf(
 }
 
 /**
- * Takes one clicked or passive Capture of the tab. Throws `TabNotInFront`, before anything is
- * taken, for a tab behind another; what `atCut` throws, and `PageNotRecorded` for a passive
- * Capture, at the cut; `CaptureAbandoned` when a new document committed before every artifact
- * was taken; any other throw means an artifact the Capture cannot do without (the screenshot,
- * MHTML, the text) failed.
+ * Takes one clicked or passive Capture of the tab. Throws `TabNotInFront` for a tab behind another,
+ * before anything is taken, or when its screenshot is not answered in time; what `atCut` throws, and
+ * `PageNotRecorded` for a passive Capture, by the cut; `CaptureAbandoned` when a new document
+ * committed before every artifact was taken; any other throw means an artifact the Capture cannot do
+ * without (the screenshot, MHTML, the text) failed, or may be wrong.
  */
 export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArtifacts> {
   const { session, recording, tabId } = input
@@ -190,55 +246,117 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   // A command the browser cannot answer for a page that has gone, such as a snapshot during a
   // navigation, abandons the Capture at once instead of running out its bound, and a command that
   // fails because the page changed is an abandoned Capture, not a failed one.
-  const send = <M extends CdpMethod>(method: M, params: CdpParams<M>) => {
+  // `check` is asked while the answer is awaited, and its throw ends the wait.
+  const whileAwaiting = <T>(answer: Promise<T>, check: () => void): Promise<T> => {
     let poll: ReturnType<typeof setInterval> | undefined
     const left = new Promise<never>((_, reject) => {
       poll = setInterval(() => {
-        if (recording.navigationId() !== startedOn) reject(new CaptureAbandoned())
+        try {
+          check()
+        } catch (error) {
+          reject(error)
+        }
       }, NAVIGATION_POLL_MS)
     })
-    return Promise.race([bounded(session.send(method, params), timings.artifactMs, method), left])
+    return Promise.race([answer, left])
       .catch((error: unknown) => {
         unchanged()
         throw error
       })
       .finally(() => clearInterval(poll))
   }
+  const send = <M extends CdpMethod>(
+    method: M,
+    params: CdpParams<M>,
+    check = unchanged,
+    ms = timings.artifactMs
+  ) => {
+    const isScreenshot = method === 'Page.captureScreenshot'
+    const reply = session.send(method, params, isScreenshot ? { timeoutMs: NEVER_MS } : undefined)
+    if (isScreenshot) remember(session, startedOn, reply)
+    return whileAwaiting(bounded(reply, ms, method), check)
+  }
 
   const { executionContextId } = await send('Page.createIsolatedWorld', {
     frameId: tabId,
     worldName: WORLD_NAME
   })
-  const evaluate = async (expression: string): Promise<unknown> => {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', {
-      expression,
-      contextId: executionContextId,
-      returnByValue: true
-    })
+  const evaluate = async (expression: string, check = unchanged): Promise<unknown> => {
+    const { result, exceptionDetails } = await send(
+      'Runtime.evaluate',
+      { expression, contextId: executionContextId, returnByValue: true },
+      check
+    )
     if (exceptionDetails) {
       throw new Error(`A script in the isolated world failed: ${exceptionDetails.text}`)
     }
     return result.value
   }
 
-  if ((await evaluate('document.visibilityState')) === 'hidden') throw new TabNotInFront()
+  // What the cut settles without asking the browser, so a page that is not to be taken ends under
+  // its own reason: what this throws goes before the visibility read's answer or error.
+  const takeable = (): void => {
+    unchanged()
+    input.atCut?.(recording.pageUrl())
+    if (input.passive && !recording.fromFirstRequest()) throw new PageNotRecorded()
+  }
+  const isBehind = async (check = unchanged): Promise<boolean> => {
+    try {
+      return (await evaluate('document.visibilityState', check)) === 'hidden'
+    } finally {
+      check()
+    }
+  }
+  if (await isBehind()) throw new TabNotInFront()
+
+  // The wait is for the last screenshot sent. While that is one of this navigation, no other is
+  // sent without its answer. The browser may never answer one of an earlier navigation, so a Capture
+  // goes on without it, and a tab hidden by then gets its own attempt below. Any that is open at
+  // the cut, that one or an older one, fails the Capture below if its answer comes by the end.
+  const earlier = sentScreenshots.get(session)?.last
+  if (earlier) {
+    const { answer, navigationId } = earlier
+    const what = 'An earlier screenshot of this tab'
+    try {
+      await whileAwaiting(bounded(answer, timings.hiddenScreenshotMs, what), takeable)
+    } catch (error) {
+      takeable()
+      const goesOn = navigationId !== startedOn && error instanceof NotAnswered
+      if (!goesOn) {
+        if (await isBehind(takeable)) throw new TabNotInFront()
+        throw error
+      }
+    }
+  }
 
   const scrollToLoad = input.scrollToLoad
     ? await scrollToLoadWith(evaluate, timings.scrollMaxMs, { unlock: false })
     : undefined
   unchanged()
   await waitForQuiet(recording, timings.networkIdleMs, timings.networkIdleMaxMs)
-  unchanged()
+  takeable()
+  // Again, because the Operator can open a tab in front while the page scrolls or goes quiet.
+  const behind = await isBehind(takeable)
 
   // The cut: nothing is sent between it and the first artifact command.
   const cut = recording.cut()
-  input.atCut?.(cut.pageUrl)
-  if (input.passive && !cut.fromFirstRequest) throw new PageNotRecorded()
   const recordedAt = new Date().toISOString()
+  const openAtCut = [...(sentScreenshots.get(session)?.open ?? [])]
+  // One limit for a hidden tab's two commands together. A visible tab's have the artifact bound each.
+  const hiddenUntil = Date.now() + timings.hiddenScreenshotMs
+  const limitMs = (): number =>
+    behind ? Math.max(0, hiddenUntil - Date.now()) : timings.artifactMs
   const { png: screenshot, record: screenshotRecord } = await fullPageScreenshotWith(
-    (method, params) => send(method as CdpMethod, (params ?? {}) as never),
+    (method, params) => {
+      // A page that came in since the last answer would keep the screenshot open under this
+      // navigation's number, and the next Capture would go on without its answer.
+      unchanged()
+      return send(method as CdpMethod, (params ?? {}) as never, unchanged, limitMs())
+    },
     FALLBACK_VIEWPORT
-  )
+  ).catch((error: unknown) => {
+    throw behind && error instanceof NotAnswered ? new TabNotInFront() : error
+  })
   unchanged()
   const { data: mhtmlText } = await send('Page.captureSnapshot', { format: 'mhtml' })
   unchanged()
@@ -269,6 +387,12 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
         }
       })
   unchanged()
+  if (openAtCut.some(({ answered }) => answered)) {
+    throw new Error(
+      'The browser answered an earlier screenshot of this tab during this Capture, so its picture ' +
+        'may be wrong.'
+    )
+  }
 
   const errors = [record, pdf]
     .map((part) => (part.present ? undefined : part.error))

@@ -341,7 +341,12 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   const openAtCut = [...(sentScreenshots.get(session)?.open ?? [])]
   const limitMs = behind ? timings.hiddenScreenshotMs : timings.artifactMs
   const { png: screenshot, record: screenshotRecord } = await fullPageScreenshotWith(
-    (method, params) => send(method as CdpMethod, (params ?? {}) as never, unchanged, limitMs),
+    (method, params) => {
+      // A page that came in since the last answer would keep the screenshot open under this
+      // navigation's number, and the next Capture would go on without its answer.
+      unchanged()
+      return send(method as CdpMethod, (params ?? {}) as never, unchanged, limitMs)
+    },
     FALLBACK_VIEWPORT
   ).catch((error: unknown) => {
     throw behind && error instanceof NotAnswered ? new TabNotInFront() : error

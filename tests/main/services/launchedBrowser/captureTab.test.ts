@@ -404,6 +404,17 @@ describe('captureTab', () => {
       await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
     })
 
+    it('sends no screenshot to a page that came in during the layout metrics', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      page.replies.set('Page.getLayoutMetrics', () => {
+        leavePage(page)
+        return {}
+      })
+      await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
+      expect(page.sent).not.toContain('Page.captureScreenshot')
+    })
+
     it('reads the visibility last before the cut, and sends nothing between it and the screenshot', async () => {
       const { page, recording, input } = setUp()
       loadDocument(page)

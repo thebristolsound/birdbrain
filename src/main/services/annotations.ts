@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto'
 // eslint-disable-next-line no-restricted-imports -- owns the annotations/annotation_pins aggregate's SQL; repo home resolved by 2026-07-11-capture-row-ownership plan
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
 import { assertLiveReference } from '@main/services/db/workingRowRepo'
+import { assertDrawable } from '@main/services/renderAnnotationsSvg'
 import { deleteLocalRow, signLocalRow } from '@main/services/sharing/workingRows'
 import type {
   AnnotationsBundle,
@@ -33,11 +34,26 @@ interface PinRow {
   updated_at: string
 }
 
+// The stored shapes as they are, unknown kinds included, so the editor still
+// opens the Capture. Whoever draws or replaces them calls assertDrawable.
+function parseShapes(shapesJson: string): AnnotationShape[] {
+  let shapes: unknown
+  try {
+    shapes = JSON.parse(shapesJson)
+  } catch {
+    // Reported below with the other text that holds no list.
+  }
+  if (!Array.isArray(shapes)) {
+    throw new Error('This version of Birdbrain cannot read the stored annotations.')
+  }
+  return shapes
+}
+
 function rowToAnnotations(row: AnnotationRow): CaptureAnnotations {
   return {
     captureId: row.capture_id,
     schemaVersion: row.schema_version,
-    shapes: JSON.parse(row.shapes_json) as AnnotationShape[],
+    shapes: parseShapes(row.shapes_json),
     imageWidth: row.image_width,
     imageHeight: row.image_height,
     updatedAt: row.updated_at,
@@ -95,8 +111,20 @@ export function saveAnnotations(
   params: SaveAnnotationsParams,
   updatedBy: string | null = null
 ): CaptureAnnotations {
+  assertDrawable(params.shapes)
   const now = new Date().toISOString()
   return withTransaction(() => {
+    // The upsert replaces the whole layer, so a stored one this version cannot
+    // draw in full is kept instead. A layer the Operator deleted holds nothing
+    // to keep, and is replaced.
+    const stored = getDb()
+      .prepare(
+        `SELECT shapes_json FROM annotations
+          WHERE capture_id = ? AND COALESCE(author_installation_id, '') = ''
+            AND deleted_at IS NULL`
+      )
+      .get(params.captureId) as Pick<AnnotationRow, 'shapes_json'> | undefined
+    if (stored) assertDrawable(parseShapes(stored.shapes_json))
     // Upserts this installation's layer, restoring it when it was deleted.
     getDb()
       .prepare(

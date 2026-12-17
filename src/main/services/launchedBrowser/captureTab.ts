@@ -311,8 +311,8 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
 
   // The wait is for the last screenshot sent. While that is one of this navigation, no other is
   // sent without its answer. The browser may never answer one of an earlier navigation, so a Capture
-  // goes on without it. Any that is open at the cut, that one or an older one, fails the Capture
-  // below if its answer comes by the end.
+  // goes on without it, and a tab hidden by then gets its own attempt below. Any that is open at
+  // the cut, that one or an older one, fails the Capture below if its answer comes by the end.
   const earlier = sentScreenshots.get(session)?.last
   if (earlier) {
     const { answer, navigationId } = earlier
@@ -321,8 +321,11 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
       await whileAwaiting(bounded(answer, timings.hiddenScreenshotMs, what), takeable)
     } catch (error) {
       takeable()
-      if (await isBehind(takeable)) throw new TabNotInFront()
-      if (navigationId === startedOn) throw error
+      const goesOn = navigationId !== startedOn && error instanceof NotAnswered
+      if (!goesOn) {
+        if (await isBehind(takeable)) throw new TabNotInFront()
+        throw error
+      }
     }
   }
 

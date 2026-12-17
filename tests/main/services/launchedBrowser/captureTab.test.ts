@@ -670,20 +670,50 @@ describe('captureTab', () => {
         })
       })
 
+      // The artifact bound outlasts the test, so a Capture that waited for it would fail here.
+      const hiddenMeanwhile = { ...timings, artifactMs: 60_000, hiddenScreenshotMs: 60 }
+
+      it("tries a tab's own screenshot when the tab is hidden as the wait ends", async () => {
+        const { page, again } = await giveUp()
+        leavePage(page)
+        setTimeout(() => answerVisibility(page, 'hidden'), 20)
+        const { screenshot } = await again({ timings: hiddenMeanwhile })
+        expect(screenshot.length).toBeGreaterThan(0)
+        expect(shots(page)).toBe(2)
+      })
+
+      it('refuses that tab as not in front when its own screenshot does not come either', async () => {
+        const { page, again } = await giveUp()
+        leavePage(page)
+        page.replies.set('Page.captureScreenshot', UNANSWERED)
+        setTimeout(() => answerVisibility(page, 'hidden'), 20)
+        await expect(again({ timings: hiddenMeanwhile })).rejects.toBeInstanceOf(TabNotInFront)
+        expect(shots(page)).toBe(2)
+      })
+
+      it('ends the Capture with the error when the tab closes during the wait', async () => {
+        const { page, again, settle } = await giveUp()
+        leavePage(page)
+        const gone = Object.assign(new Error('not answered'), { code: 'CDP_SESSION_DETACHED' })
+        setTimeout(() => settle.reject(gone), 20)
+        await expect(again({ timings: hiddenMeanwhile })).rejects.toBe(gone)
+        expect(shots(page)).toBe(1)
+      })
+
       it('lets the Capture go on when its answer comes before the cut', async () => {
         const { page, again, settle } = await giveUp()
         leavePage(page)
         let reads = 0
         const evaluate = page.replies.get('Runtime.evaluate')!
         page.replies.set('Runtime.evaluate', (params) => {
-          // The read after the wait ran out, and then the one before the cut.
-          if (params.expression === 'document.visibilityState' && ++reads === 3) {
+          // The second read is the one before the cut, with the wait run out.
+          if (params.expression === 'document.visibilityState' && ++reads === 2) {
             settle.resolve({ data: PNG.toString('base64') })
           }
           return evaluate(params)
         })
         expect((await again({ timings })).screenshot.length).toBeGreaterThan(0)
-        expect(reads).toBe(3)
+        expect(reads).toBe(2)
       })
     })
   })

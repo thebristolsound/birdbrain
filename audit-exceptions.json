@@ -11,5 +11,14 @@
     "here when a version bump would do buys a re-decision date instead of a fix.",
     "Trees: \".\" is the Electron app, the only tree audited."
   ],
-  "exceptions": []
+  "exceptions": [
+    {
+      "ghsa": "GHSA-hq66-cqwq-w95j",
+      "package": "pdfjs-dist",
+      "tree": ".",
+      "path": ".>pdfjs-dist",
+      "reason": "Test-only devDependency, ruled by the maintainer on 2026-10-26 and renewed on 2026-12-16: the Recapture end-to-end spec uses it only to extract the text of a PDF the app printed from a fixture page (getDocument, getPage, getTextContent). The advisory's code path is scripting, read only by the annotation layer and the viewer's scripting manager, which the test never loads. The patched 6.x line depends on @napi-rs/canvas, which konva, a production dependency, then links as its optional peer, so the bump puts a 30-35 MB native package into the shipped app and fails build:notices (review of #2500). Nothing from pdf.js 5.6.205 ships: pnpm why --prod names neither it nor its optional packages.",
+      "expires": "2027-03-31"
+    }
+  ]
 }

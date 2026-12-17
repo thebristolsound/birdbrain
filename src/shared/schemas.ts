@@ -20,6 +20,7 @@ import {
 } from '@shared/types'
 import type {
   ActiveCaseSelectors,
+  AnnotationShape,
   BirdbrainSettings,
   Note,
   Selector,
@@ -1541,6 +1542,57 @@ export const WORKING_COPY_MARKER_FILENAME = 'WORKING-COPY.json'
 export const WorkingCopyMarkerSchema = z.object({
   exportClass: z.literal('working-copy')
 })
+
+// --- Annotation layers: annotations.shapes_json ---------------------------
+//
+// What this version can draw, one member for each kind of `AnnotationShape`. A
+// layer reaches it as text an earlier or later version wrote, or another member
+// sent. Sizes may be zero or negative, `fill` may be absent, and a key not
+// named here is allowed. `z.number()` refuses NaN and the infinities, which
+// JSON stores as null.
+
+const annotationBox = { x: z.number(), y: z.number(), w: z.number(), h: z.number() }
+
+export const AnnotationShapeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('rect'),
+    id: z.string(),
+    ...annotationBox,
+    stroke: z.string(),
+    strokeWidth: z.number(),
+    fill: z.string().optional()
+  }),
+  z.object({
+    kind: z.literal('arrow'),
+    id: z.string(),
+    x1: z.number(),
+    y1: z.number(),
+    x2: z.number(),
+    y2: z.number(),
+    stroke: z.string(),
+    strokeWidth: z.number()
+  }),
+  z.object({
+    kind: z.literal('highlight'),
+    id: z.string(),
+    ...annotationBox,
+    color: z.string()
+  }),
+  z.object({
+    kind: z.literal('redact'),
+    id: z.string(),
+    ...annotationBox,
+    mode: z.literal('solid')
+  }),
+  z.object({
+    kind: z.literal('pin'),
+    id: z.string(),
+    x: z.number(),
+    y: z.number(),
+    number: z.number(),
+    pinId: z.string()
+  })
+]) satisfies z.ZodType<AnnotationShape>
 
 // --- Settings file --------------------------------------------------------
 

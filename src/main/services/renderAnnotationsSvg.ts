@@ -1,4 +1,31 @@
+import { AnnotationShapeSchema } from '@shared/schemas'
 import type { AnnotationShape } from '@shared/types'
+
+const KNOWN_KINDS: ReadonlySet<unknown> = new Set(
+  AnnotationShapeSchema.options.map((option) => option.shape.kind.value)
+)
+
+function cannotDraw(kind: unknown): Error {
+  const named = typeof kind === 'string' ? `of kind "${kind}"` : 'with no kind'
+  return new Error(`This version of Birdbrain cannot draw an annotation ${named}.`)
+}
+
+/**
+ * Throws on the first shape AnnotationShapeSchema does not describe. A shape left out of the
+ * report image could be a Redaction, so a shape that cannot be drawn is never skipped.
+ */
+export function assertDrawable(shapes: readonly unknown[]): void {
+  for (const shape of shapes) {
+    const { error } = AnnotationShapeSchema.safeParse(shape)
+    if (!error) continue
+    const { kind } = (shape ?? {}) as { kind?: unknown }
+    if (!KNOWN_KINDS.has(kind)) throw cannotDraw(kind)
+    throw new Error(
+      `This version of Birdbrain cannot read the "${error.issues[0].path.join('.')}" ` +
+        `of an annotation of kind "${kind}".`
+    )
+  }
+}
 
 function escape(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
@@ -25,7 +52,9 @@ function shapeToSvg(s: AnnotationShape): string {
       `<text x="${s.x}" y="${s.y + 5}" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">${s.number}</text>`
     ].join('')
   }
-  return ''
+  // A kind added to the type fails the typecheck here until it is drawn above.
+  const undrawn: never = s
+  throw cannotDraw((undrawn as AnnotationShape).kind)
 }
 
 export function renderAnnotationsSvg(
@@ -33,6 +62,7 @@ export function renderAnnotationsSvg(
   width: number,
   height: number
 ): string {
+  assertDrawable(shapes)
   const body = shapes.map(shapeToSvg).join('')
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,

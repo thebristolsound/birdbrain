@@ -3,6 +3,8 @@ import { renderAnnotationsSvg } from '@main/services/renderAnnotationsSvg'
 import type { AnnotationShape } from '@shared/types'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
 
+const REDACT = { kind: 'redact', id: 'r', x: 5, y: 5, w: 20, h: 20, mode: 'solid' }
+
 describe('renderAnnotationsSvg', () => {
   it('returns empty SVG for empty shapes', () => {
     const svg = renderAnnotationsSvg([], 100, 80)
@@ -71,6 +73,21 @@ describe('renderAnnotationsSvg', () => {
     expect(svg).toContain('cx="25"')
     expect(svg).toContain('cy="35"')
     expect(svg).toContain('>7</text>')
+  })
+
+  it.each([
+    ['a kind it does not know', { kind: 'nonsense', id: 'n' }, /kind "nonsense"/],
+    ['no kind', { id: 'n' }, /no kind/],
+    ['no shape at all', null, /no kind/],
+    [
+      'a Redaction with no width',
+      { ...REDACT, w: undefined },
+      /"w" of an annotation of kind "redact"/
+    ],
+    ['a Redaction placed at null', { ...REDACT, x: null }, /"x" of an annotation of kind "redact"/]
+  ])('refuses to draw a layer holding %s', (_case, shape, message) => {
+    const shapes = [REDACT, shape] as AnnotationShape[]
+    expect(() => renderAnnotationsSvg(shapes, 100, 100)).toThrow(message)
   })
 
   // Known answer (ADR-0004): the report image is composited from these exact bytes. Written

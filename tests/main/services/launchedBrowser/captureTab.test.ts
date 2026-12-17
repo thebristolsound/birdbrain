@@ -470,34 +470,55 @@ describe('captureTab', () => {
     const soon = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 80))
     const LIMITS = { ...TIMINGS, artifactMs: 30, hiddenScreenshotMs: 2_000 }
     const NO_ANSWER = /An earlier screenshot of this tab did not answer/
+    const ANSWERED = /answered an earlier screenshot/
 
-    // A Capture given up on at the artifact bound. Its screenshot stays open until `settle` runs,
-    // and every later one is answered at once.
+    interface Settle {
+      resolve: (value: unknown) => void
+      reject: (error: Error) => void
+    }
+    const PICTURE = { data: PNG.toString('base64') }
+    const ANSWERS: Array<[string, (settle: Settle) => void]> = [
+      ['a picture', ({ resolve }) => resolve(PICTURE)],
+      [
+        'an error',
+        ({ reject }) => reject(Object.assign(new Error('failed'), { code: 'CDP_COMMAND_FAILED' }))
+      ]
+    ]
+
+    // The next screenshot stays open until `settle` runs, and every later one is answered at once.
+    function holdNextShot(page: FakePage): Settle {
+      const settle: Settle = { resolve: () => {}, reject: () => {} }
+      page.replies.set('Page.captureScreenshot', () => {
+        page.replies.set('Page.captureScreenshot', () => PICTURE)
+        return new Promise((resolve, reject) => Object.assign(settle, { resolve, reject }))
+      })
+      return settle
+    }
+
+    // Runs `act` as the browser gets the next `method`, and then answers it as before.
+    function actDuring(page: FakePage, method: string, act: () => void): void {
+      const reply = page.replies.get(method)!
+      page.replies.set(method, (params) => {
+        page.replies.set(method, reply)
+        act()
+        return reply(params)
+      })
+    }
+
+    // A Capture given up on at the artifact bound, its screenshot open.
     async function giveUp() {
       const set = setUp()
       const { page, input } = set
       loadDocument(page)
-      let settle: { resolve: (value: unknown) => void; reject: (error: Error) => void }
-      page.replies.set('Page.captureScreenshot', () => {
-        page.replies.set('Page.captureScreenshot', () => ({ data: PNG.toString('base64') }))
-        return new Promise((resolve, reject) => {
-          settle = { resolve, reject }
-        })
-      })
+      const settle = holdNextShot(page)
       const again = (overrides: Partial<TabCaptureInput> = {}) =>
         captureTab(input({ timings: LIMITS, ...overrides }))
       await expect(again()).rejects.toThrow(/Page.captureScreenshot/)
-      return { ...set, again, settle: settle! }
+      return { ...set, again, settle }
     }
 
-    it.each([
-      ['with a picture', ({ resolve }) => resolve({ data: PNG.toString('base64') })],
-      [
-        'with an error',
-        ({ reject }) => reject(Object.assign(new Error('failed'), { code: 'CDP_COMMAND_FAILED' }))
-      ]
-    ] as Array<[string, (settle: Awaited<ReturnType<typeof giveUp>>['settle']) => void]>)(
-      'holds the next Capture until the browser answers it %s',
+    it.each(ANSWERS)(
+      'holds the next Capture until the browser answers it with %s',
       async (_name, answer) => {
         const { page, again, settle } = await giveUp()
         const before = page.sent.length
@@ -600,19 +621,17 @@ describe('captureTab', () => {
         expect(shots(page)).toBe(3)
       })
 
-      it.each(['Page.captureScreenshot', 'Page.captureSnapshot'])(
-        'fails the Capture when its answer comes during %s',
-        async (method) => {
-          const { page, again, settle } = await giveUp()
-          leavePage(page)
-          const reply = page.replies.get(method)!
-          page.replies.set(method, (params) => {
-            settle.resolve({ data: PNG.toString('base64') })
-            return reply(params)
-          })
-          await expect(again({ timings })).rejects.toThrow(/answered an earlier screenshot/)
-        }
-      )
+      describe.each(ANSWERS)('answered with %s', (_name, answer) => {
+        it.each(['Page.captureScreenshot', 'Page.captureSnapshot'])(
+          'fails the Capture when that comes during %s',
+          async (method) => {
+            const { page, again, settle } = await giveUp()
+            leavePage(page)
+            actDuring(page, method, () => answer(settle))
+            await expect(again({ timings })).rejects.toThrow(ANSWERED)
+          }
+        )
+      })
 
       it('lets the Capture go on when its answer comes before the cut', async () => {
         const { page, again, settle } = await giveUp()

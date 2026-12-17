@@ -681,6 +681,24 @@ describe('captureTab', () => {
           expect((await again({ timings })).screenshot.length).toBeGreaterThan(0)
         })
 
+        it.each([0, 1])(
+          'fails one with two open at its cut, when number %i is answered',
+          async (which) => {
+            const { page, again, settle } = await giveUp()
+            leavePage(page)
+            const newer = holdNextShot(page)
+            await expect(again({ timings: { ...timings, artifactMs: 30 } })).rejects.toThrow(
+              /Page.captureScreenshot did not answer/
+            )
+            page.emit('Page.frameNavigated', {
+              frame: { id: TAB, loaderId: 'D3', url: 'http://a.test/c' }
+            })
+            actDuring(page, 'Page.captureScreenshot', () => answer([settle, newer][which]))
+            await expect(again({ timings })).rejects.toThrow(ANSWERED)
+            expect(shots(page)).toBe(3)
+          }
+        )
+
         it('fails one that waited for a newer one to be answered', async () => {
           const { page, again, settle } = await giveUp()
           leavePage(page)

@@ -64,13 +64,20 @@ import {
   ENGINE_SCROLL_TO_LOAD
 } from '../../helpers/captureEnginePackage'
 import {
+  LINEAGE_DIRECTORY,
   lineageChainPath,
   memberChainPath,
   pdfPath,
   screenshotPath,
   transactionRecordPath
 } from '../../../src/packages/evidence-package-layout/index'
-import { RECEIPT_MEMBER_ID, writeReceiptPackage } from '../../helpers/receiptPackage'
+import {
+  RECEIPT_CASE_ID,
+  RECEIPT_MEMBER_ID,
+  RECEIPT_OWNER_ID,
+  writeReceiptPackage
+} from '../../helpers/receiptPackage'
+import { getPublicKeyPem } from '@main/services/signingKey'
 import { CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
@@ -2136,6 +2143,162 @@ describe("the runbook's receipt block under a plain shell", () => {
         expect(runRunbookBlocks([receiptBlock], { cwd: dir }).ok).toBe(false)
       })
     }
+  }
+
+  // #2254: the block once skipped every absent member chain, so a package with one taken out
+  // passed. These chains carry no receipt, so each status comes from the roster alone. The
+  // block reads no signature, so the entries appended here go unsigned.
+  const OTHER_ID = 'installation-other-2254'
+  const entriesOf = (path: string): Array<Record<string, unknown>> =>
+    readFileSync(join(dir, path), 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+  const append = (path: string, ...bodies: Array<Record<string, unknown>>): void => {
+    for (const body of bodies) {
+      const index = entriesOf(path).length
+      appendFileSync(join(dir, path), `${JSON.stringify({ ...body, index })}\n`)
+    }
+  }
+  const memberAdd = (id: string, code: string) => ({
+    type: 'member-add',
+    caseId: RECEIPT_CASE_ID,
+    memberInstallationId: id,
+    memberPublicKeyPem: `key of ${id}`,
+    memberCode: code,
+    role: 'member'
+  })
+  const revoke = (id: string) => ({
+    type: 'member-revoke',
+    caseId: RECEIPT_CASE_ID,
+    memberInstallationId: id
+  })
+  const merge = (id: string) => ({
+    type: 'merge',
+    caseId: RECEIPT_CASE_ID,
+    heads: [{ installationId: id, index: 0, entryHash: 'e'.repeat(64) }]
+  })
+  const memberPem = (): string => {
+    const add = entriesOf('manifest.jsonl').find(
+      (e) => e.type === 'member-add' && e.memberInstallationId === RECEIPT_MEMBER_ID
+    )
+    return add!.memberPublicKeyPem as string
+  }
+  // The package as the member exports it: its own chain is manifest.jsonl, signed by `key`.
+  const exportedByMember = (key: string): void => {
+    cpSync(join(dir, 'manifest.jsonl'), join(dir, memberChainPath(RECEIPT_OWNER_ID)))
+    cpSync(join(dir, memberChain), join(dir, 'manifest.jsonl'))
+    rmSync(join(dir, memberChain))
+    writeFileSync(join(dir, 'signing-public-key.pem'), key)
+  }
+  // A fork of the Case: the Owner's chain continues past an import of it, and the member's
+  // chain is a lineage chain of the source Case.
+  const forked = (): void => {
+    append('manifest.jsonl', { type: 'import', caseId: 'fork-2254', sourceCaseId: RECEIPT_CASE_ID })
+    mkdirSync(join(dir, LINEAGE_DIRECTORY, RECEIPT_CASE_ID), { recursive: true })
+    cpSync(join(dir, memberChain), join(dir, lineageChainPath(RECEIPT_CASE_ID, RECEIPT_MEMBER_ID)))
+    rmSync(join(dir, memberChain))
+  }
+  const forkChain = lineageChainPath(RECEIPT_CASE_ID, RECEIPT_MEMBER_ID)
+
+  const ROSTER = [
+    {
+      name: "the member's chain is missing",
+      damage: () => rmSync(join(dir, memberChain)),
+      says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    {
+      name: 'a member revoked after a merge named its chain is missing',
+      damage: () => {
+        append('manifest.jsonl', revoke(RECEIPT_MEMBER_ID))
+        rmSync(join(dir, memberChain))
+      },
+      says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    {
+      name: 'a member no merge names is missing',
+      damage: () => append('manifest.jsonl', memberAdd(OTHER_ID, 'OT')),
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: 'a revoked member whose chain a merge named before the revoke is missing',
+      damage: () =>
+        append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), merge(OTHER_ID), revoke(OTHER_ID)),
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: "a fork's source Case member chain is missing",
+      damage: () => {
+        forked()
+        rmSync(join(dir, forkChain))
+      },
+      says: `MEMBER CHAIN MISSING: ${forkChain} (member RM)`
+    },
+    {
+      name: "a fork's source Case member chain sits in the fork's own directory",
+      damage: () => {
+        forked()
+        cpSync(join(dir, forkChain), join(dir, memberChain))
+        rmSync(join(dir, forkChain))
+      },
+      says: `MEMBER CHAIN MISSING: ${forkChain} (member RM)`
+    },
+    {
+      name: "a member exported the package under the Owner's key",
+      damage: () => exportedByMember(getPublicKeyPem()),
+      says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    }
+  ]
+
+  const INTACT_ROSTER = [
+    {
+      name: 'a member revoked before any merge named its chain is absent',
+      change: () =>
+        append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), revoke(OTHER_ID), merge(OTHER_ID))
+    },
+    { name: "a fork's source Case member chain is a lineage chain", change: forked },
+    {
+      name: 'a member exported the package under its own key',
+      change: () => exportedByMember(memberPem())
+    },
+    {
+      name: 'a member exported the package under its own key with CRLF line ends',
+      change: () => exportedByMember(memberPem().split('\n').join('\r\n'))
+    }
+  ]
+
+  for (const shell of ['sh', 'bash'] as const) {
+    for (const { name, damage, says } of ROSTER) {
+      it.skipIf(!RUNS)(`exits non-zero under ${shell} when ${name}`, () => {
+        writeReceiptPackage(dir, { withoutReceipt: true })
+        damage()
+        const plain = runPlain([receiptBlock], dir, shell)
+        expect(plain.stdout.trim()).toBe(says)
+        expect(plain.status).not.toBe(0)
+        expect(runRunbookBlocks([receiptBlock], { cwd: dir }).ok).toBe(false)
+      })
+    }
+
+    for (const { name, change } of INTACT_ROSTER) {
+      it.skipIf(!RUNS)(`exits 0 under ${shell} when ${name}`, () => {
+        writeReceiptPackage(dir, { withoutReceipt: true })
+        change()
+        const plain = runPlain([receiptBlock], dir, shell)
+        expect(plain.stdout).toBe('')
+        expect(plain.status).toBe(0)
+        expect(runRunbookBlocks([receiptBlock], { cwd: dir }).ok).toBe(true)
+      })
+    }
+
+    // An Owner's chain jq cannot read is named once, and the block fails.
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} when the Owner's chain is unreadable`, () => {
+      writeReceiptPackage(dir, { withoutReceipt: true })
+      exportedByMember(memberPem())
+      appendFileSync(join(dir, memberChainPath(RECEIPT_OWNER_ID)), 'not json\n')
+      const plain = runPlain([receiptBlock], dir, shell)
+      expect(plain.stdout.trim()).toBe(`CHAIN UNREADABLE: ${memberChainPath(RECEIPT_OWNER_ID)}`)
+      expect(plain.status).not.toBe(0)
+    })
   }
 })
 

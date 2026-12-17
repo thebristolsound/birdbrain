@@ -526,6 +526,7 @@ for \`${ROOT.manifest}\` and for every member and lineage chain alike:
 \`\`\`sh
 receipt=$(mktemp)
 list=$(mktemp)
+owners=$(mktemp)
 failed=0
 [ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
 for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*')}; do
@@ -559,7 +560,51 @@ for chain in ${ROOT.manifest} ${memberChainPath('*')} ${lineageChainPath('*', '*
     fi
   done <"$list"
 done
-rm -f "$receipt" "$list"
+# The chains that hold a roster: ${ROOT.manifest}, unless its entries since its last import
+# hold no member-add and a member chain's first such entry names its own member the Owner.
+if [ "$(jq -s 'map(objects) | (map(select(.type == "import") | .index) | max // 0) as $cut
+  | any(.[]; .index >= $cut and .type == "member-add")' ${ROOT.manifest} 2>/dev/null)" = false ]; then
+  for chain in ${memberChainPath('*')}; do
+    [ -e "$chain" ] || continue
+    jq -se --arg chain "$chain" 'map(objects)
+      | (map(select(.type == "import") | .index) | max // 0) as $cut
+      | first(.[] | select(.index >= $cut and .type == "member-add"))
+      | .role == "owner" and (.memberPublicKeyPem | type) == "string"
+        and "${memberChainPath('\\(.memberInstallationId)')}" == $chain' "$chain" >/dev/null 2>&1 &&
+      echo "$chain" >>"$owners"
+  done
+fi
+[ -s "$owners" ] || echo ${ROOT.manifest} >"$owners"
+while IFS= read -r owner; do
+  # In a package a member exported, ${ROOT.manifest} is the chain of the member whose key
+  # ${ROOT.signingPublicKey} is.
+  if [ "$owner" = ${ROOT.manifest} ]; then exporter=; else exporter=$(cat ${ROOT.signingPublicKey}); fi
+  if jq -rs --arg exporter "$exporter" 'def key: explode | map(select(. > 32)) | implode;
+    map(objects) as $chain
+    | ([$chain[] | select(.type == "import")] | sort_by(.index)) as $imports
+    | [range(0; ($imports | length) + 1) as $k
+      | (if $k == 0 then 0 else $imports[$k - 1].index end) as $from
+      | $imports[$k] as $import
+      | [$chain[] | select(.index >= $from and ($import == null or .index < $import.index))] as $case
+      | $case[] | select(.type == "member-add" and .role != "owner") | . as $add
+      | ([$case[] | select(.type == "member-revoke" and .index > $add.index
+          and .memberInstallationId == $add.memberInstallationId)] | first) as $revoke
+      | select($revoke == null or any($case[] | select(.type == "merge" and .index < $revoke.index)
+          | .heads[]? | objects; .installationId == $add.memberInstallationId and .index != null))
+      | select($import != null or $exporter == "" or ($exporter | key) !=
+          (if (.memberPublicKeyPem | type) == "string" then .memberPublicKeyPem | key else null end))
+      | if $import == null then "\\(.memberCode) ${memberChainPath('\\(.memberInstallationId)')}"
+        else "\\(.memberCode) ${lineageChainPath('\\($import.sourceCaseId)', '\\(.memberInstallationId)')}" end]
+    | unique | .[]' "$owner" >"$list" 2>/dev/null; then
+    while read -r code path; do
+      [ -e "$path" ] || { echo "MEMBER CHAIN MISSING: $path (member $code)"; failed=1; }
+    done <"$list"
+  else
+    # jq fails here only on a chain the loop above reported.
+    failed=1
+  fi
+done <"$owners"
+rm -f "$receipt" "$list" "$owners"
 [ "$failed" = 0 ]
 \`\`\`
 
@@ -567,6 +612,16 @@ The block exits non-zero on any \`RECEIPT FAIL\` or \`RECEIPT NAMES NO MERGE\`, 
 chain it reads. It also exits non-zero on \`CHAIN UNREADABLE\`, for a chain \`jq\`
 fails on, and on \`CHAIN MISSING OR EMPTY\`, when \`${ROOT.manifest}\` is missing or
 holds no JSON object.
+
+It also exits non-zero on \`MEMBER CHAIN MISSING\`, naming a member chain the roster
+requires and the package does not hold, whether or not any chain holds a receipt.
+The roster requires a chain for every member a \`member-add\` names except the
+Owner, and except a member revoked before any \`merge\` named its chain, since the
+Owner never received that chain. In a fork, the roster in the entries before each
+\`import\` is the source Case's, and its members' chains sit under
+\`${LINEAGE_DIRECTORY}/{sourceCaseId}/\`. A member who has written nothing holds an
+empty chain file, which counts as present. The member who exported the package
+holds \`${ROOT.manifest}\`, so the roster needs no other file for that member.
 
 A \`timestamp\` entry whose \`tsaToken\` is present but is not a string, \`null\`
 included, is malformed, whatever its \`subject\`. Both filters above skip it, and

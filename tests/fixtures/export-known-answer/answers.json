@@ -1,7 +1,7 @@
 {
   "dialog-evidence-with-notes": {
-    "zipSha256": "adcd613120b2577b0c129446c8463f4cde3555b11856ee6c9a504e6b4ebb81e6",
-    "packageHash": "3d76880fcc5f76cf45c62e03634ea25da27c03fe46869327f91562f628313a24",
+    "zipSha256": "69d36ec2d13245aac8ed4b997bcfa429de6544b33edc7067a375bf43f15622d2",
+    "packageHash": "7bec47b893ce19ef1349aeae4bc072aa4e8422ddc2726dfe494c82dcd365b513",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -39,15 +39,15 @@
       ]
     },
     "members": [
-      "cca9b579e8e2ae5ba81a8a1490ed8b0bc67a4046f8db87fe7e7a5117cd15ac42 664 export-entry.json",
-      "bb74880caa9dd0d30eb7ed63fef5f46b264dbcea950a0ba3752b1df4b4a1c97e 12056 evidence.json",
+      "a56ae9fb9006261f872e6873b7f931db0ba0cf8956c4078f91c2401063f74efb 664 export-entry.json",
+      "7371e804f16c9346537f084b33c28d71a271449b8d15154262cc5547ec5746ed 12056 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
       "a3e7ca7e7d3021f84ee2ad00458afabdbd0ca9fcb91b0367b1f07a6d4095417a 8649 manifest.jsonl",
       "6a02b3147999319908e754f11a62fa56f7aca08b562474a662600d095b518a62 59164 report.html",
       "49797437c21c3add97a4b46955726e9b4c7024cbdf234394d7d7b64cd680beb2 17994 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "b33088b8fb18c272e260d035ca1e3dc010982fe2f5fb55261849bc4711d151e3 33478 VERIFY.md",
+      "9078a49f149fbc713f07c2df4c1ada8a84cb309e74f212fa97ec2ac5b0626614 36885 VERIFY.md",
       "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
       "79fe050e0bea751a9a0d4e4f8fb92adefedc2bdc4a0e1531c788292fe927a961 717 notes.md",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
@@ -66,8 +66,8 @@
     ]
   },
   "dialog-evidence-without-notes": {
-    "zipSha256": "2db712ee7b6922bf6e63839ac84addf14ea4a66d139c91e324199c3d40342b4e",
-    "packageHash": "dc81a13ce3faf30dcdbba7d6a719453eeef09e6c85f745d214207aa4b48fb087",
+    "zipSha256": "474c0f88672cb6e2baca40c4fb1b84352609e0f87b60f6afbf9925c35560abdc",
+    "packageHash": "4018e53c492dc3f2ba8841bba3f00f73abbc5cb4ad42ec48c5011292ca25edf7",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -105,15 +105,15 @@
       ]
     },
     "members": [
-      "c9dcdce89362b8214563a7f5ba9a9b169ed18be6d2d298e5858124fcb8c581b4 664 export-entry.json",
-      "6f98f8f19b8b18ec9a8cb2e5d15ec333cb0bac86d87ae7c0dcf999ded9a49540 11910 evidence.json",
+      "016f8b1465ae2fe4c1d73f022cca120a9cb89912eae3dd4dc38479d12bb28e95 664 export-entry.json",
+      "4bae761ca83e060eb7734d6bf40a285cf778f99abc24bfe38fd29e6082b96020 11910 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
       "a3e7ca7e7d3021f84ee2ad00458afabdbd0ca9fcb91b0367b1f07a6d4095417a 8649 manifest.jsonl",
       "6a02b3147999319908e754f11a62fa56f7aca08b562474a662600d095b518a62 59164 report.html",
       "99fd136deb0d40bdde2775ddcdb7c4713ed42f4b846bc48cebe6cb1e3a33e24b 17994 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "b33088b8fb18c272e260d035ca1e3dc010982fe2f5fb55261849bc4711d151e3 33478 VERIFY.md",
+      "9078a49f149fbc713f07c2df4c1ada8a84cb309e74f212fa97ec2ac5b0626614 36885 VERIFY.md",
       "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
       "ce7d6b44f5d510391be98c8d76b18709400a30cd87659bfebe1c6f97ff5181ee 1988 tsa-root.pem",
@@ -152,8 +152,8 @@
     ]
   },
   "evidence-minimal": {
-    "zipSha256": "d7bd29afb934f4286686a218ffb11ce189a28d5ce960d51bc2b9f1ec2d2a99f3",
-    "packageHash": "6f5a36780eba8f8800221d3820959949408eebb41acca1e00fb97941c1eecd89",
+    "zipSha256": "9ca6a81aef34d55d16ed3883391e2253227cfd28e180d9c0ef3485ef07bc1219",
+    "packageHash": "8cb87c15d9eec0251872e649e2ab395cc729604ec589d8b7de7a79f491f31c7f",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -191,15 +191,15 @@
       ]
     },
     "members": [
-      "0a06bc5d776af299a85a2deca7c8e899af4ba9421b1ecf9e07ab6c1606055eed 665 export-entry.json",
-      "9bc3950b90b68ff36924b21be580b0f358a86fa12d156d93c09bf1eb63183e4b 11442 evidence.json",
+      "dd856177cd0fdf7bf3bdc22144d8b891f2a23c9562d4c185a1da6aa7cb7c9741 665 export-entry.json",
+      "f22f0f219dd85f4a2898d9f5ec7bce0cd39b1d90a186db371dc7d4eea2476e4e 11442 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
       "a3e7ca7e7d3021f84ee2ad00458afabdbd0ca9fcb91b0367b1f07a6d4095417a 8649 manifest.jsonl",
       "2c3a1ff84674742bc82f45d2d699337c4b7e5f61f775038102a8e28292767c81 38071 report.html",
       "ad208f68a3a145a9403c04702f7e919f45eb2745466f334f6891efc2449dfd72 17993 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "b33088b8fb18c272e260d035ca1e3dc010982fe2f5fb55261849bc4711d151e3 33478 VERIFY.md",
+      "9078a49f149fbc713f07c2df4c1ada8a84cb309e74f212fa97ec2ac5b0626614 36885 VERIFY.md",
       "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
       "ce7d6b44f5d510391be98c8d76b18709400a30cd87659bfebe1c6f97ff5181ee 1988 tsa-root.pem",
@@ -216,8 +216,8 @@
     ]
   },
   "evidence-selection": {
-    "zipSha256": "1e9e3b0f8a34af777530af5ff205fa6a7016e320d4d5b437d9e28eaba8aa4073",
-    "packageHash": "01717765178fb708ad26007a1ce2c4f1231acd84db11d80f0436cfc8edfae5b6",
+    "zipSha256": "603b92659ad934bf74ea34fa1da1034d354ddd35af7de8eceeb40c650d9f5ef4",
+    "packageHash": "9da92e2bca3b8f2f44790ca22dbe97565918c462cb9a38f84fab6ced966bf6d4",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -251,15 +251,15 @@
       ]
     },
     "members": [
-      "286eef308220b134c092261849898eaacd2ae9a44db1b39fd02bdec6a05141f9 816 export-entry.json",
-      "0a5ed0bbaa5ac63d2ea4ef6ca96c4fd4778989990e3f818597401f7560b41247 9420 evidence.json",
+      "34829433a89ed05d85088be4a64202903e6228f57e334f0f21567a69106939a2 816 export-entry.json",
+      "bbb4dee7aeee4b54857480d4748d1ec545638177f8e05cdca7b5fc4228e9c8a3 9420 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
       "a3e7ca7e7d3021f84ee2ad00458afabdbd0ca9fcb91b0367b1f07a6d4095417a 8649 manifest.jsonl",
       "cd27b55c5109e5d54279feb5e241cd77a617caed50c5070fa8ced752b7e473ec 51473 report.html",
       "4789398da3a671fcc97743961a6816c05588377044d333e8f7b5d31873a7f1d1 17416 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "b33088b8fb18c272e260d035ca1e3dc010982fe2f5fb55261849bc4711d151e3 33478 VERIFY.md",
+      "9078a49f149fbc713f07c2df4c1ada8a84cb309e74f212fa97ec2ac5b0626614 36885 VERIFY.md",
       "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
       "64024b7f7b19233f9a868ad5bb30780e09db304844ba33cf90a0ffd2b37597e8 812 notes.md",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
@@ -275,8 +275,8 @@
     ]
   },
   "evidence-with-screenshots": {
-    "zipSha256": "de76923347ec6069e9ece67587349f3c3d1b00814ddce2738557add2271ad228",
-    "packageHash": "43a3604d6e9cfaa0b651a4d47f261e1a91e74caf3f58f07cc4f50ccafaf9ca7e",
+    "zipSha256": "9c5ba698f5bed4b75cb525730da2d40bf5646144d97b5f615965e2184fe2d063",
+    "packageHash": "b7889196473c31d147087d4851c27976fffa4329bc864c0e277cbe44c48c5103",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -314,15 +314,15 @@
       ]
     },
     "members": [
-      "9b595a9ed84c3ecb5ac8270baa14208d98a6f99096a98fbdf650332c48ee078f 664 export-entry.json",
-      "a54432314d987cc367addb02c0837a89c6bf42e9fb5dac194c14dc8a709267cd 12056 evidence.json",
+      "79ae86c831826d5369b26776d712a4fb2d8a16a9e0feb593ff905e1de244ff0d 664 export-entry.json",
+      "9b5dde91c8e8b267dcee446f39ce83c8158c769c3d00e8446d8b719009e401f5 12056 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
       "a3e7ca7e7d3021f84ee2ad00458afabdbd0ca9fcb91b0367b1f07a6d4095417a 8649 manifest.jsonl",
       "6a02b3147999319908e754f11a62fa56f7aca08b562474a662600d095b518a62 59164 report.html",
       "101d33c44e8f9f96328b1ce3909146682afb50c1b24eae76fd875e7714d44795 18006 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "b33088b8fb18c272e260d035ca1e3dc010982fe2f5fb55261849bc4711d151e3 33478 VERIFY.md",
+      "9078a49f149fbc713f07c2df4c1ada8a84cb309e74f212fa97ec2ac5b0626614 36885 VERIFY.md",
       "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
       "79fe050e0bea751a9a0d4e4f8fb92adefedc2bdc4a0e1531c788292fe927a961 717 notes.md",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
@@ -341,8 +341,8 @@
     ]
   },
   "evidence-without-screenshots": {
-    "zipSha256": "54d44e6acb74ee73a4d7fc77aae4d1f956e25998cd29ceef4c37efd0179cfdce",
-    "packageHash": "c49af532bf39a32a9fdeff26bdf6b0a0f578104ce8c88c19528c05d8f5204c5c",
+    "zipSha256": "e19332b1d8ded6d4ae171065d8a073e691c5f71b4ddba62b83f9f5e01754c6c6",
+    "packageHash": "e9c6eb28d5d2fea157dc5ba6b78d573ace4a6292e3737f97837ef3348ca0e16b",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -380,15 +380,15 @@
       ]
     },
     "members": [
-      "b239e6c00ef3edba248a3925a01fb3bd94cd013abb5462e4fab475bf4545bc98 664 export-entry.json",
-      "54022ba237a9dfb37c89caedc7929c9970673fabc90a361f0090b4d1e2907208 11699 evidence.json",
+      "bbf7754a382ee51c8cc9ab59ac6c7921cce74109e4cb77c7520cd43becd1f88f 664 export-entry.json",
+      "aef7e7e2fb1efe5fc9462a69e29d20b0ae89dcdb69d21f7e9038aaf8e0c6a376 11699 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
       "a3e7ca7e7d3021f84ee2ad00458afabdbd0ca9fcb91b0367b1f07a6d4095417a 8649 manifest.jsonl",
       "6e075cb6a89f1b461a11960ea2b8f91789b2098761eaf66bdea0583ae3816f5c 57841 report.html",
       "34fe059b00318d399f503af341325677664f4ef9c9997089eea24203bdd181a4 17993 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "b33088b8fb18c272e260d035ca1e3dc010982fe2f5fb55261849bc4711d151e3 33478 VERIFY.md",
+      "9078a49f149fbc713f07c2df4c1ada8a84cb309e74f212fa97ec2ac5b0626614 36885 VERIFY.md",
       "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
       "79fe050e0bea751a9a0d4e4f8fb92adefedc2bdc4a0e1531c788292fe927a961 717 notes.md",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
@@ -406,8 +406,8 @@
     ]
   },
   "renamed-rows": {
-    "zipSha256": "c306c17f36ee66f544ca2db167d985a374666fb7bb366df2a071d79f4fd844bb",
-    "packageHash": "7018ceb58fba64464b943c388b58242abd344c7acff8d75f7f1af53491327d6e",
+    "zipSha256": "87e00e33b0ef2215c25d14f8409d839e1f14ee64b3d2fd1aa109e4f15104353e",
+    "packageHash": "1d846517caa63af97f739e70dd8976f2dfc1a4524f131f81974a313453db996b",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -445,15 +445,15 @@
       ]
     },
     "members": [
-      "9f959369d851cc27c655553b10770ed2954e35feb8a5883996b59e05b8e4cd72 665 export-entry.json",
-      "dee9bd6b7918f5c8a0ef3ed742a6a30bed79a9d3105e990314d100a57fa2c3ee 12057 evidence.json",
+      "d9374e6ae4b53d3c003d1ed5c783c43c43e80512088adad59866982c542af160 665 export-entry.json",
+      "7cb99d83234310f7bd80fa77d8fe8709f3d1ea569cf0bda511bc31799d5bbb23 12057 evidence.json",
       "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
       "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
       "f6f4cd07bc1af1be990bed9bd04cf2fe0a295a6af1121e267890ff31faf64063 10026 manifest.jsonl",
       "9fd856593afa6621860d9df7c8c5eb75afda79e3f4ffd9cde32741a9bb0d888a 58886 report.html",
       "c73569243743764a8de82afd940819e30fb05b972475875f2e043d6ef7d233cb 18231 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "b33088b8fb18c272e260d035ca1e3dc010982fe2f5fb55261849bc4711d151e3 33478 VERIFY.md",
+      "9078a49f149fbc713f07c2df4c1ada8a84cb309e74f212fa97ec2ac5b0626614 36885 VERIFY.md",
       "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
       "79fe050e0bea751a9a0d4e4f8fb92adefedc2bdc4a0e1531c788292fe927a961 717 notes.md",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
@@ -476,8 +476,8 @@
     "bytes": 56870
   },
   "shared-case-exclude": {
-    "zipSha256": "9703b5c4cbb2db41d2155c02632a76776c8481c3c2cbd8256b6016e74af30b8a",
-    "packageHash": "279bb8ee1acf2deba6b4d132441f0a675197e6e687a8c87b49dafa8c4dd9300b",
+    "zipSha256": "8b2a01095e1596c9f595ddb155dbec9db42fb6c9460de1d3cac7fea3946de668",
+    "packageHash": "33a126610f8161a233d78e9a3258a81da29461908a82633c5fed9a731d367b4c",
     "verification": {
       "outcome": "verified",
       "checks": [
@@ -498,14 +498,14 @@
       ]
     },
     "members": [
-      "6354636a8a2428ed1bd27d2ac5341278a5c27a2ffee382352176a7839f193b4b 665 export-entry.json",
-      "7bd2e87284e08de4f9fe0d23d1ad48f1ff4f968d1f8f6b385d26429573bb4dd0 5593 evidence.json",
+      "2c1d23d961a3887aae1d526579ce24167c3ec54f32e8d43a6ebdd212b953b229 665 export-entry.json",
+      "da0faefc04d21d661da9cbd86a03711e36e3ef3adc99ca3d7c66459a1eff69df 5593 evidence.json",
       "4467d0c6bd9b1f6caa2fae7c638633b71b8a4f31f720f1d4de7eda54a42b5cf8 4244 manifest.jsonl",
       "4e1ada3bd23e902efc8d7ce6663db8622a080d583ded15ca3139e30384d38dda 729 manifest.installation-known-answer-peer.jsonl",
       "e7a3a5b92373d75e9037685cabaa9eae20eb6cfaf00d322c4f8ee54f9e5b65de 37242 report.html",
       "cdc558fa70a30b8a9de281cf51586f27a8054f0229f9f0590cafe8a68342f632 17497 certification.html",
       "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
-      "1c8667385a79b4339c0b709436311626e1c96376e09488400385d08ba3e83cc7 33478 VERIFY.md",
+      "c50d8725af7c77ce722d1bfc78fb1af2da122e471b009eb3ccaa8742b40b6e2c 36885 VERIFY.md",
       "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
       "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
       "ce7d6b44f5d510391be98c8d76b18709400a30cd87659bfebe1c6f97ff5181ee 1988 tsa-root.pem",

@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { LEGACY_HTML_PARTITION } from '@shared/constants'
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
+import { captureHtmlUrlQueryOptions } from '@renderer/lib/api/captures'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const FILE_URL = 'file:///store/case1/cap1.html'
@@ -123,5 +124,29 @@ describe('LegacyHtmlViewer', () => {
 
     await waitFor(() => expect(screen.getByText(/EACCES/)).toBeDefined())
     expect(screen.queryByTestId('legacy-html-viewer')).toBeNull()
+  })
+
+  // #896. The main process lets a guest read only the file it attached with, so another
+  // Capture needs a guest of its own, even when its URL is already cached and nothing
+  // passes through the loading state in between.
+  it('mounts a new guest for another Capture rather than loading it into this one', async () => {
+    const urlOf = (id: string) => `file:///store/case1/${id}.html`
+    fakeBridge({ captures: { getHtmlUrl: vi.fn((id: string) => Promise.resolve(urlOf(id))) } })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    await client.prefetchQuery(captureHtmlUrlQueryOptions('cap2'))
+    const view = (captureId: string) => (
+      <QueryClientProvider client={client}>
+        <LegacyHtmlViewer captureId={captureId} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view('cap1'))
+    const first = await screen.findByTestId('legacy-html-viewer')
+
+    rerender(view('cap2'))
+
+    const second = screen.getByTestId('legacy-html-viewer')
+    expect(second.getAttribute('src')).toBe(urlOf('cap2'))
+    expect(second).not.toBe(first)
+    expect(first.isConnected).toBe(false)
   })
 })

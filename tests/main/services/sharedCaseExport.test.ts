@@ -2586,5 +2586,104 @@ describe('Shared Case export, import and fork (#1511)', () => {
           `(${PEER_ID}), so its key cannot be anchored`
       ])
     })
+
+    // #2254: VERIFY.md's receipt block requires the member chains verify.sh and the package
+    // verifier require, in this Case and in each Case a fork continues.
+    describe("VERIFY.md's receipt block over the roster (#2254)", () => {
+      // Runs the package's own receipt block under sh and bash, which agree, and returns
+      // what sh printed and its status.
+      function receiptBlock(dir: string, zip: Map<string, Buffer>) {
+        const blocks = extractRunbookBlocks(zip.get('VERIFY.md')!.toString('utf-8')).filter(
+          (b) => b.section.startsWith('Step 6') && b.code.includes('receipt=$(mktemp)')
+        )
+        expect(blocks).toHaveLength(1)
+        const [sh, bash] = ['sh', 'bash'].map((shell) =>
+          spawnSync(shell, ['-c', blocks[0].code], { cwd: dir, encoding: 'utf-8' })
+        )
+        expect([bash.stdout, bash.status]).toEqual([sh.stdout, sh.status])
+        return { stdout: sh.stdout.trim(), status: sh.status }
+      }
+
+      const missing = (id: string, code: string, prefix = '') =>
+        `FAIL [step 4a] ${prefix}no chain supplied for member ${id} (${code})`
+
+      it("fails a package missing a member's chain, as verify.sh does", async () => {
+        ownerReplica()
+        const { dir, zip } = await exportPackage()
+        expect(receiptBlock(dir, zip)).toEqual({ stdout: '', status: 0 })
+        rmSync(join(dir, peerChain))
+
+        expect(receiptBlock(dir, zip)).toEqual({
+          stdout: `MEMBER CHAIN MISSING: ${peerChain} (member RP)`,
+          status: 1
+        })
+        const run = runVerifyScript(dir)
+        expect(run.status).toBe(1)
+        expect(findings(run.output, 'FAIL')).toContain(missing(PEER_ID, 'RP'))
+        expect(sharedCaseFailures(dir)).toContain(
+          `member-chain-missing: no chain supplied for member ${PEER_ID} (RP)`
+        )
+      })
+
+      it('passes a package that holds no chain of a member revoked before any merge', async () => {
+        const unmerged = keyPair()
+        ownerReplica((owner) => {
+          owner.append(
+            memberAdd(
+              'installation-unmerged-0001',
+              unmerged.publicKey,
+              'UM',
+              'Uma',
+              'member',
+              LOCAL()
+            )
+          )
+          owner.append({
+            type: 'member-revoke',
+            caseId,
+            memberInstallationId: 'installation-unmerged-0001',
+            timestamp: TIME,
+            ...LOCAL(),
+            schemaVersion: 4
+          })
+        })
+        const { dir, zip } = await exportPackage()
+
+        expect(receiptBlock(dir, zip)).toEqual({ stdout: '', status: 0 })
+        const run = runVerifyScript(dir)
+        expect(run.status, run.output).toBe(0)
+        expect(sharedCaseFailures(dir)).toEqual([])
+      })
+
+      it('passes a package a member exported, whose own chain is manifest.jsonl', async () => {
+        memberReplica()
+        const { dir, zip } = await exportPackage()
+
+        expect(receiptBlock(dir, zip)).toEqual({ stdout: '', status: 0 })
+        expect(runVerifyScript(dir).status).toBe(0)
+      })
+
+      it("fails a fork missing its source Case's member chain, as verify.sh does", async () => {
+        memberReplica()
+        const out = join(tempDir, 'fork.birdbrain')
+        await exportCaseArchive(caseId, out)
+        deleteCase(caseId)
+        const { newCaseId } = await importCaseArchive(out)
+        const { dir, zip } = await exportPackage(newCaseId)
+        const lineage = lineageChainPath(caseId, localId)
+        expect(receiptBlock(dir, zip)).toEqual({ stdout: '', status: 0 })
+        rmSync(join(dir, lineage))
+
+        expect(receiptBlock(dir, zip)).toEqual({
+          stdout: `MEMBER CHAIN MISSING: ${lineage} (member RP)`,
+          status: 1
+        })
+        const run = runVerifyScript(dir)
+        expect(run.status).toBe(1)
+        expect(findings(run.output, 'FAIL')).toContain(
+          missing(localId, 'RP', `lineage Case ${caseId}: `)
+        )
+      })
+    })
   })
 })

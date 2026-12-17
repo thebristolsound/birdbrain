@@ -223,6 +223,10 @@ async function dropPin(note?: string) {
   await waitFor(() => expect(pins.at(-1)?.body).toBe(note))
 }
 
+// Lets a queued mutation reach the bridge and its reply reach the canvas, so an
+// assertion that nothing happened can fail.
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+
 const ROUTES = [
   {
     route: 'the keyboard',
@@ -298,6 +302,8 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     redo()
     expect(markers()).toEqual(['pin 1 at 420'])
     undo()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    await settle()
     expect(deletePin).not.toHaveBeenCalled()
     expect(pins).toHaveLength(1)
 
@@ -305,6 +311,20 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     expect(markers()).toEqual([])
     await waitFor(() => expect(pins).toEqual([]))
     expect(button('Redo').disabled).toBe(true)
+  })
+
+  it('offers no redo of an undone shape once a pin is dropped after it', async () => {
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    undo()
+    expect(button('Redo').disabled).toBe(false)
+    await dropPin('Note')
+
+    expect(button('Redo').disabled).toBe(true)
+    redo()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    await settle()
+    expect(pins.map((p) => p.body)).toEqual(['Note'])
   })
 
   it('takes one of two pins and keeps the other', async () => {
@@ -429,6 +449,18 @@ describe('a pin dropped before the saved canvas has loaded', () => {
   })
 })
 
+describe('the autosave', () => {
+  it('writes one change once, and then leaves the canvas alone', async () => {
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+
+    // Longer than the 800 ms an unsaved canvas waits for its next save.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1200)))
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+})
+
 const REMOVALS = [
   { control: 'the Delete key', remove: () => fireEvent.keyDown(window, { key: 'Delete' }) },
   {
@@ -464,6 +496,7 @@ describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }
 
     fireEvent.click(button('Undo'))
     expect(screen.getByTestId('canvas-box')).toBeDefined()
+    await settle()
     expect(deletePin).not.toHaveBeenCalled()
   })
 

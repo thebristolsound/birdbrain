@@ -1,5 +1,9 @@
+import { mkdtemp, readFile, rm } from 'fs/promises'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import type { AnnotationsBundle } from '@shared/types'
 import { test, expect } from './fixtures/electronApp'
-import { SCREENSHOT_PNG_BASE64, seedCapture, serverToken } from './fixtures/seed'
+import { createCase, SCREENSHOT_PNG_BASE64, seedCapture, serverToken } from './fixtures/seed'
 
 test.describe('Annotations', () => {
   test('draw, persist, and reload annotations', async ({ page }) => {
@@ -193,5 +197,98 @@ test.describe('Annotations', () => {
         { timeout: 5000 }
       )
       .toBeGreaterThanOrEqual(1)
+  })
+
+  // #2527: a pin's marker, its record and its line in the report's legend go together.
+  test('a pin removed with Undo or the toolbar leaves its record and the report too', async ({
+    electronApp,
+    page
+  }) => {
+    const caseId = await createCase(page, 'Removed pins')
+    // Burning the pins in decodes the screenshot, which SCREENSHOT_PNG_BASE64 does not survive.
+    const screenshot = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 600
+      canvas.height = 400
+      return canvas.toDataURL('image/png').split(',')[1]
+    })
+    const captureId = await seedCapture(page, caseId, await serverToken(page), {
+      slug: 'removed-pins',
+      title: 'Removed Pins Page',
+      screenshot
+    })
+    await page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/captures`
+    }, caseId)
+    await page.locator('[role="button"]', { hasText: 'Removed Pins Page' }).first().click()
+
+    const stored = () =>
+      page.evaluate(async (id) => {
+        const w = window as unknown as {
+          birdbrain: { annotations: { get: (captureId: string) => Promise<AnnotationsBundle> } }
+        }
+        const { annotations, pins } = await w.birdbrain.annotations.get(id)
+        return {
+          markers: (annotations?.shapes ?? []).flatMap((s) => (s.kind === 'pin' ? [s.number] : [])),
+          notes: pins.map((p) => p.body)
+        }
+      }, captureId)
+    const tool = (name: string) => page.getByRole('button', { name, exact: true })
+    const legend = page.getByTestId('pin-legend')
+
+    await tool('Pin').click({ timeout: 10000 })
+    const box = await page.locator('.konvajs-content').first().boundingBox()
+    if (!box) throw new Error('Konva stage has no bounding box')
+    const clickStage = (dx: number) =>
+      page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height * 0.3)
+    const dropPin = async (dx: number, note: string) => {
+      await clickStage(dx)
+      await page.getByPlaceholder('What does this pin mark?').fill(note)
+      await tool('Add pin').click()
+      await expect(legend).toContainText(note)
+    }
+
+    // Waiting for each save also keeps two drops from reading as one double click, which
+    // resets the view.
+    await dropPin(-60, 'Kept note')
+    await expect.poll(stored).toEqual({ markers: [1], notes: ['Kept note'] })
+    await dropPin(60, 'Undone note')
+    await expect.poll(stored).toEqual({ markers: [1, 2], notes: ['Kept note', 'Undone note'] })
+
+    await page.keyboard.press('Control+z')
+    await expect(legend).not.toContainText('Undone note')
+    await expect.poll(stored).toEqual({ markers: [1], notes: ['Kept note'] })
+    await expect(tool('Redo')).toBeDisabled()
+
+    await dropPin(60, 'Deleted note')
+    await expect.poll(stored).toEqual({ markers: [1, 2], notes: ['Kept note', 'Deleted note'] })
+    await clickStage(60)
+    await expect(page.getByTestId('pin-popover')).toContainText('Deleted note')
+    await tool('Delete selected shape').click()
+    await expect(page.getByTestId('pin-popover')).toHaveCount(0)
+    await expect(legend).not.toContainText('Deleted note')
+    await expect.poll(stored).toEqual({ markers: [1], notes: ['Kept note'] })
+
+    const dir = await mkdtemp(join(tmpdir(), 'birdbrain-pins-'))
+    try {
+      const path = join(dir, 'pins.zip')
+      await electronApp.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath })
+      }, path)
+      await page.getByTestId('topbar-case-name').click()
+      await page.getByRole('menuitem', { name: 'Export…', exact: true }).click()
+      await page.getByTestId('export-submit').click()
+      await expect(page.getByText(`· ${path}`)).toBeVisible({ timeout: 15000 })
+
+      // The package stores its files uncompressed, so report.html reads as it was written.
+      const written = (await readFile(path)).toString('latin1')
+      expect(written.match(/<ol class="pins">.*?<\/ol>/s)?.[0]).toBe(
+        '<ol class="pins"><li value="1">Kept note</li></ol>'
+      )
+      expect(written).not.toContain('Undone note')
+      expect(written).not.toContain('Deleted note')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

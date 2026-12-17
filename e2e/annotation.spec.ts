@@ -233,7 +233,9 @@ test.describe('Annotations', () => {
           notes: pins.map((p) => p.body)
         }
       }, captureId)
-    const tool = (name: string) => page.getByRole('button', { name, exact: true })
+    // Within the viewer: the note editor in the docked details panel has an Undo and a Redo too.
+    const viewer = page.getByTestId('capture-viewer')
+    const tool = (name: string) => viewer.getByRole('button', { name, exact: true })
     const legend = page.getByTestId('pin-legend')
 
     await tool('Pin').click({ timeout: 10000 })

@@ -1,0 +1,697 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Profiler, type ReactNode } from 'react'
+import type { AnnotationPin, AnnotationShape, Capture } from '@shared/types'
+import type { SaveAnnotationsParams, UpsertAnnotationPinParams } from '@shared/ipc'
+
+vi.mock('@tanstack/react-router', () => ({
+  useParams: () => ({ caseId: 'case1' })
+}))
+
+// Konva draws to a canvas jsdom does not have. The stub has one control per
+// gesture; the viewer, its toolbar, the editor and its history are the real ones.
+vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
+  AnnotationCanvas: (props: {
+    shapes: AnnotationShape[]
+    onSelect: (id: string | null) => void
+    onPinDrop: (x: number, y: number) => void
+    onPinClick: (pinId: string) => void
+    onShapeChange: (next: AnnotationShape) => void
+    onDraftBegin: (shape: AnnotationShape) => void
+    onDraftCommit: () => void
+  }) => (
+    <div>
+      <button onClick={() => props.onPinDrop(400, 100)}>drop pin</button>
+      <button
+        onClick={() => {
+          props.onDraftBegin({ kind: 'redact', id: 'box', x: 1, y: 2, w: 3, h: 4, mode: 'solid' })
+          props.onDraftCommit()
+        }}
+      >
+        draw box
+      </button>
+      {props.shapes.map((s) =>
+        s.kind === 'pin' ? (
+          <div key={s.id}>
+            <button
+              data-testid="canvas-pin"
+              data-pin-id={s.pinId}
+              onClick={() => {
+                props.onSelect(s.id)
+                props.onPinClick(s.pinId)
+              }}
+            >
+              {`pin ${s.number} at ${s.x}`}
+            </button>
+            <button onClick={() => props.onShapeChange({ ...s, x: s.x + 20 })}>
+              {`drag pin ${s.number}`}
+            </button>
+          </div>
+        ) : (
+          <button key={s.id} data-testid="canvas-box" onClick={() => props.onSelect(s.id)}>
+            {s.id}
+          </button>
+        )
+      )}
+    </div>
+  )
+}))
+
+import { CaptureViewer } from '@renderer/components/captures/CaptureViewer'
+import { useAppStore } from '@renderer/stores/appStore'
+import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
+import { stubResizeObserver } from './resizeObserverStub'
+
+const capture: Capture = {
+  id: 'cap1',
+  caseId: 'case1',
+  url: 'https://example.com/evidence',
+  title: 'Example evidence page',
+  hash: 'h',
+  timestamp: '2026-08-01T12:00:00.000Z',
+  createdAt: '2026-08-01T12:00:01.000Z',
+  format: 'mhtml',
+  method: 'extension'
+}
+
+// The database the bridge would reach: the saved layer and the pin records.
+let shapes: AnnotationShape[]
+let pins: AnnotationPin[]
+let saves: number
+// The save count the last read of the layer returned.
+let readAt: number
+let deletePin: ReturnType<typeof vi.fn>
+let upsertPin: ReturnType<typeof vi.fn>
+let save: ReturnType<typeof vi.fn>
+// Runs each time React has drawn a change in the viewer, before its passive effects.
+let onDrawn: () => void
+
+function record(id: string, number: number, body: string): AnnotationPin {
+  const at = '2026-08-01T12:00:00.000Z'
+  return { id, captureId: 'cap1', number, body, createdAt: at, updatedAt: at }
+}
+
+function storePin({ id, body }: UpsertAnnotationPinParams): AnnotationPin {
+  const held = pins.find((p) => p.id === id)
+  const next = held
+    ? { ...held, body }
+    : record(id!, Math.max(0, ...pins.map((p) => p.number)) + 1, body)
+  pins = [...pins.filter((p) => p.id !== id), next]
+  return next
+}
+
+function bundle() {
+  return {
+    annotations:
+      saves === 0
+        ? null
+        : {
+            captureId: 'cap1',
+            schemaVersion: 1,
+            // A copy, as the bridge returns: a reloaded shape is never the same object.
+            shapes: structuredClone(shapes),
+            imageWidth: 1000,
+            imageHeight: 1000,
+            updatedAt: `save-${saves}`,
+            updatedBy: null
+          },
+    pins: [...pins]
+  }
+}
+
+function storeLayer(params: SaveAnnotationsParams) {
+  shapes = structuredClone(params.shapes)
+  saves += 1
+  return bundle().annotations
+}
+
+// One pin already on the Capture, with its record, before the viewer opens.
+function seedPin() {
+  pins = [record('held', 1, 'Held note')]
+  shapes = [{ kind: 'pin', id: 'shape-held', pinId: 'held', number: 1, x: 50, y: 50 }]
+  saves = 1
+}
+
+// Holds the next save until the returned function is called, which stores the layer.
+function holdNextSave() {
+  let finish = () => {}
+  save.mockImplementationOnce(
+    (params: SaveAnnotationsParams) =>
+      new Promise((resolve) => {
+        finish = () => resolve(storeLayer(params))
+      })
+  )
+  return () => finish()
+}
+
+// Holds every read from here on. Each has already read what was stored when it
+// was asked for, and answers with that when the returned function is called.
+function holdReads() {
+  const answers: Array<() => void> = []
+  getAnnotations.mockImplementation(() => {
+    const read = bundle()
+    return new Promise((resolve) => {
+      answers.push(() => resolve(read))
+    })
+  })
+  return {
+    waiting: () => answers.length,
+    answerAll: () => answers.splice(0).forEach((answer) => answer())
+  }
+}
+
+async function readBundle() {
+  readAt = saves
+  return bundle()
+}
+
+const getAnnotations = vi.fn(readBundle)
+
+beforeEach(() => {
+  stubMatchMedia(false)
+  stubResizeObserver()
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000)
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(800)
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload: (() => void) | null = null
+      naturalWidth = 1000
+      naturalHeight = 1000
+      set src(_: string) {
+        queueMicrotask(() => this.onload?.())
+      }
+    }
+  )
+  shapes = []
+  pins = []
+  saves = 0
+  readAt = -1
+  onDrawn = () => {}
+  getAnnotations.mockReset().mockImplementation(readBundle)
+  upsertPin = vi.fn(async (params: UpsertAnnotationPinParams) => storePin(params))
+  deletePin = vi.fn(async (id: string) => {
+    pins = pins.filter((p) => p.id !== id)
+  })
+  save = vi.fn(async (params: SaveAnnotationsParams) => storeLayer(params))
+  fakeBridge({
+    captures: { list: vi.fn(async () => [capture]), getContent: vi.fn(async () => 'AAAA') },
+    annotations: {
+      get: getAnnotations,
+      save,
+      upsertPin,
+      deletePin
+    }
+  })
+  useAppStore.getState().setSelectedCaptureId(capture.id)
+  useAppStore.getState().setActiveViewerTab('screenshot')
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  useAppStore.getState().setSelectedCaptureId(null)
+})
+
+const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+
+// Opens the viewer with the Pin tool picked, which is what shows Undo, Redo
+// and the delete button on the toolbar.
+async function openViewer() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(<CaptureViewer />, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <Profiler id="viewer" onRender={() => onDrawn()}>
+          {children}
+        </Profiler>
+      </QueryClientProvider>
+    )
+  })
+  await screen.findByText('drop pin')
+  fireEvent.click(button('Pin'))
+  if (pins.length > 0) await screen.findByText(/^pin 1 at/)
+  return view
+}
+
+const markers = () => screen.queryAllByTestId('canvas-pin').map((el) => el.textContent)
+const markerPinIds = () => screen.queryAllByTestId('canvas-pin').map((el) => el.dataset.pinId)
+
+// Every marker on the canvas has a record, and every record a marker.
+async function expectPaired() {
+  await waitFor(() => expect(pins.map((p) => p.id).sort()).toEqual(markerPinIds().sort()))
+}
+
+async function dropPin(note?: string) {
+  const before = markers().length
+  fireEvent.click(screen.getByText('drop pin'))
+  await waitFor(() => expect(markers()).toHaveLength(before + 1))
+  if (note === undefined) return
+  fireEvent.change(screen.getByPlaceholderText('What does this pin mark?'), {
+    target: { value: note }
+  })
+  fireEvent.click(button('Add pin'))
+  await waitFor(() => expect(pins.at(-1)?.body).toBe(note))
+}
+
+// Lets a queued mutation reach the bridge and its reply reach the canvas, so an
+// assertion that nothing happened can fail.
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+
+const ROUTES = [
+  {
+    route: 'the keyboard',
+    undo: () => fireEvent.keyDown(window, { key: 'z', ctrlKey: true }),
+    redo: () => fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true })
+  },
+  {
+    route: 'the toolbar',
+    undo: () => fireEvent.click(button('Undo')),
+    redo: () => fireEvent.click(button('Redo'))
+  }
+]
+
+describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
+  it('removes the marker and its record, and leaves nothing to redo', async () => {
+    await openViewer()
+    await dropPin('Form posts off-domain')
+
+    undo()
+    expect(markers()).toEqual([])
+    await waitFor(() => expect(pins).toEqual([]))
+    expect(deletePin).toHaveBeenCalledTimes(1)
+
+    expect(button('Redo').disabled).toBe(true)
+    redo()
+    expect(markers()).toEqual([])
+    expect(pins).toEqual([])
+  })
+
+  it('closes the note box with the pin, before and after the note is added', async () => {
+    await openViewer()
+    await dropPin()
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+    undo()
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    await waitFor(() => expect(pins).toEqual([]))
+
+    await dropPin('Second try')
+    fireEvent.click(screen.getByText(/^pin 1 at/))
+    expect(screen.getByTestId('pin-popover').textContent).toContain('Second try')
+    undo()
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(button('Delete selected shape').disabled).toBe(true)
+    await waitFor(() => expect(pins).toEqual([]))
+  })
+
+  it('brings a later shape back on redo, without the pin', async () => {
+    await openViewer()
+    await dropPin('Note')
+    fireEvent.click(screen.getByText('draw box'))
+
+    undo()
+    expect(markers()).toHaveLength(1)
+    expect(pins).toHaveLength(1)
+    undo()
+    expect(markers()).toEqual([])
+    await waitFor(() => expect(pins).toEqual([]))
+
+    redo()
+    expect(screen.getByTestId('canvas-box')).toBeDefined()
+    expect(markers()).toEqual([])
+    expect(button('Redo').disabled).toBe(true)
+  })
+
+  it('puts a moved pin back first, and removes it on the next press', async () => {
+    await openViewer()
+    await dropPin('Note')
+    fireEvent.click(screen.getByText('drag pin 1'))
+    expect(markers()).toEqual(['pin 1 at 420'])
+
+    undo()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    redo()
+    expect(markers()).toEqual(['pin 1 at 420'])
+    undo()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    await settle()
+    expect(deletePin).not.toHaveBeenCalled()
+    expect(pins).toHaveLength(1)
+
+    undo()
+    expect(markers()).toEqual([])
+    await waitFor(() => expect(pins).toEqual([]))
+    expect(button('Redo').disabled).toBe(true)
+  })
+
+  it('offers no redo of an undone shape once a pin is dropped after it', async () => {
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    undo()
+    expect(button('Redo').disabled).toBe(false)
+    await dropPin('Note')
+
+    expect(button('Redo').disabled).toBe(true)
+    redo()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    await settle()
+    expect(pins.map((p) => p.body)).toEqual(['Note'])
+  })
+
+  it('takes one of two pins and keeps the other', async () => {
+    await openViewer()
+    await dropPin('First')
+    await dropPin('Second')
+
+    undo()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    await waitFor(() => expect(pins.map((p) => p.body)).toEqual(['First']))
+    expect(button('Redo').disabled).toBe(true)
+  })
+
+  it('does the same after the autosave, and saves the canvas without the pin', async () => {
+    seedPin()
+    await openViewer()
+    await dropPin('Note')
+    // The saved layer is read back into the editor before the undo.
+    await waitFor(() => expect(readAt).toBe(2), { timeout: 3000 })
+    await act(async () => {})
+
+    undo()
+    expect(markers()).toEqual(['pin 1 at 50'])
+    await waitFor(() => expect(pins.map((p) => p.id)).toEqual(['held']))
+    expect(button('Redo').disabled).toBe(true)
+
+    await waitFor(() => expect(saves).toBe(3), { timeout: 3000 })
+    expect(shapes.map((s) => s.id)).toEqual(['shape-held'])
+  })
+
+  it('holds when the pin is undone while the autosave is being written', async () => {
+    await openViewer()
+    await dropPin('Note')
+    const finish = holdNextSave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+
+    undo()
+    await waitFor(() => expect(pins).toEqual([]))
+    finish()
+    await waitFor(() => expect(saves).toBe(2), { timeout: 3000 })
+    expect(shapes).toEqual([])
+    expect(markers()).toEqual([])
+  })
+
+  it('is saved when the Operator leaves the Capture before the autosave', async () => {
+    const view = await openViewer()
+    await dropPin('Note')
+    undo()
+    view.unmount()
+
+    await waitFor(() => expect(saves).toBe(1))
+    expect(shapes).toEqual([])
+    expect(pins).toEqual([])
+  })
+
+  it('keeps marker and record together when the pin is still being stored', async () => {
+    await openViewer()
+    await dropPin('First')
+
+    let finish = () => {}
+    upsertPin.mockImplementationOnce(
+      (params: UpsertAnnotationPinParams) =>
+        new Promise((resolve) => {
+          finish = () => resolve(storePin(params))
+        })
+    )
+    fireEvent.click(screen.getByText('drop pin'))
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(3))
+    undo()
+    expect(markers()).toEqual([])
+    await waitFor(() => expect(pins).toEqual([]))
+
+    finish()
+    await waitFor(() => expect(markers()).toHaveLength(1))
+    await expectPaired()
+    undo()
+    expect(markers()).toEqual([])
+    await expectPaired()
+  })
+})
+
+describe('a pin dropped before the saved canvas has loaded', () => {
+  it('leaves the loaded pins and their records alone when it is undone', async () => {
+    seedPin()
+    let load = () => {}
+    getAnnotations.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          load = () => resolve(bundle())
+        })
+    )
+    let finish = () => {}
+    upsertPin.mockImplementationOnce(
+      (params: UpsertAnnotationPinParams) =>
+        new Promise((resolve) => {
+          finish = () => resolve(storePin(params))
+        })
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <CaptureViewer />
+      </QueryClientProvider>
+    )
+    fireEvent.click(await screen.findByText('drop pin'))
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(1))
+    load()
+    await screen.findByText('pin 1 at 50')
+    finish()
+    await screen.findByText('pin 2 at 400')
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(markers()).toEqual(['pin 1 at 50'])
+    await waitFor(() => expect(pins.map((p) => p.id)).toEqual(['held']))
+    expect(deletePin).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the autosave', () => {
+  it('writes one change once, and then leaves the canvas alone', async () => {
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+
+    // Longer than the 800 ms an unsaved canvas waits for its next save.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1200)))
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The canvas is loaded from the query cache, which lags behind the store: the
+// layer read after one save can still be there when the next save finishes.
+describe('a change made around an autosave', () => {
+  const undo = () => fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+  const noteBox = () => screen.getByPlaceholderText('What does this pin mark?')
+
+  // Drops a pin, undoes it while the save that holds it is being written, and
+  // lets that save finish.
+  async function undoDuringSave() {
+    await openViewer()
+    await dropPin('Note')
+    const finish = holdNextSave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    undo()
+    await waitFor(() => expect(pins).toEqual([]))
+    return finish
+  }
+
+  it('keeps an undone pin off the canvas while the read after the next save is slow', async () => {
+    const finish = await undoDuringSave()
+    finish()
+    await waitFor(() => expect(readAt).toBe(1))
+    await settle()
+    const reads = holdReads()
+
+    await waitFor(() => expect(saves).toBe(2), { timeout: 3000 })
+    await settle()
+    expect(reads.waiting()).toBe(1)
+    expect(markers()).toEqual([])
+    reads.answerAll()
+    await settle()
+    expect(markers()).toEqual([])
+  })
+
+  it('ignores a read of the older layer that answers after the next save', async () => {
+    const finish = await undoDuringSave()
+    const reads = holdReads()
+    finish()
+    await waitFor(() => expect(reads.waiting()).toBe(1))
+
+    await waitFor(() => expect(saves).toBe(2), { timeout: 3000 })
+    await settle()
+    reads.answerAll()
+    await settle()
+    expect(markers()).toEqual([])
+  })
+
+  it('saves a box drawn before the read answers without the undone pin', async () => {
+    const finish = await undoDuringSave()
+    finish()
+    await waitFor(() => expect(readAt).toBe(1))
+    await settle()
+    holdReads()
+    await waitFor(() => expect(saves).toBe(2), { timeout: 3000 })
+    await settle()
+
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(saves).toBe(3), { timeout: 3000 })
+    expect(shapes.map((s) => s.id)).toEqual(['box'])
+    expect(pins).toEqual([])
+  })
+
+  it('keeps the half-typed note of a pin dropped meanwhile', async () => {
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    const finish = holdNextSave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    await dropPin()
+    fireEvent.change(noteBox(), { target: { value: 'Half typed' } })
+    finish()
+    await waitFor(() => expect(readAt).toBe(1))
+    await settle()
+    const reads = holdReads()
+
+    await waitFor(() => expect(saves).toBe(2), { timeout: 3000 })
+    await settle()
+    expect(noteBox()).toHaveProperty('value', 'Half typed')
+    reads.answerAll()
+    await settle()
+    expect(noteBox()).toHaveProperty('value', 'Half typed')
+    expect(markers()).toEqual(['pin 1 at 400'])
+  })
+
+  it('holds when the undo lands just after the save has marked the canvas clean', async () => {
+    await openViewer()
+    await dropPin('Note')
+    const finish = holdNextSave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    await settle()
+
+    onDrawn = () => {
+      onDrawn = () => {}
+      queueMicrotask(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }))
+      })
+    }
+    finish()
+    await waitFor(() => expect(pins).toEqual([]))
+    await settle()
+    expect(markers()).toEqual([])
+    await waitFor(() => expect(saves).toBe(2), { timeout: 3000 })
+    expect(shapes).toEqual([])
+  })
+
+  it('shows the last saved layer at once when the Operator comes back to the tab', async () => {
+    await openViewer()
+    await dropPin('Note')
+    await waitFor(() => expect(readAt).toBe(1), { timeout: 3000 })
+    await settle()
+    undo()
+    act(() => useAppStore.getState().setActiveViewerTab('text'))
+    await waitFor(() => expect(saves).toBe(2))
+    await settle()
+    expect(screen.queryByText('drop pin')).toBeNull()
+
+    const reads = holdReads()
+    act(() => useAppStore.getState().setActiveViewerTab('screenshot'))
+    await screen.findByText('drop pin')
+    expect(reads.waiting()).toBe(1)
+    expect(markers()).toEqual([])
+    expect(pins).toEqual([])
+  })
+
+  it('keeps a pin whose record is stored in the same moment as the save', async () => {
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    const finish = holdNextSave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    let store = () => {}
+    upsertPin.mockImplementationOnce(
+      (params: UpsertAnnotationPinParams) =>
+        new Promise((resolve) => {
+          store = () => resolve(storePin(params))
+        })
+    )
+    fireEvent.click(screen.getByText('drop pin'))
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(1))
+
+    // Both replies are handled before React draws either change.
+    await act(async () => {
+      store()
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+      finish()
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+    })
+    await settle()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    await waitFor(() => expect(shapes.map((s) => s.kind)).toEqual(['redact', 'pin']), {
+      timeout: 3000
+    })
+  })
+})
+
+const REMOVALS = [
+  { control: 'the Delete key', remove: () => fireEvent.keyDown(window, { key: 'Delete' }) },
+  {
+    control: "the toolbar's delete button",
+    remove: () => fireEvent.click(button('Delete selected shape'))
+  }
+]
+
+describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }) => {
+  it('removes a pin with its record and its note box, and out of undo and redo', async () => {
+    seedPin()
+    await openViewer()
+    fireEvent.click(screen.getByText('pin 1 at 50'))
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+
+    remove()
+    expect(markers()).toEqual([])
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    await waitFor(() => expect(pins).toEqual([]))
+    expect(deletePin).toHaveBeenCalledWith('held')
+    expect(deletePin).toHaveBeenCalledTimes(1)
+    expect(button('Undo').disabled).toBe(true)
+    expect(button('Redo').disabled).toBe(true)
+    expect(button('Delete selected shape').disabled).toBe(true)
+  })
+
+  it('restores a drawn shape on undo and deletes no record', async () => {
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    fireEvent.click(screen.getByTestId('canvas-box'))
+    remove()
+    expect(screen.queryByTestId('canvas-box')).toBeNull()
+
+    fireEvent.click(button('Undo'))
+    expect(screen.getByTestId('canvas-box')).toBeDefined()
+    await settle()
+    expect(deletePin).not.toHaveBeenCalled()
+  })
+
+  it('keeps the marker off the canvas when the record cannot be deleted', async () => {
+    seedPin()
+    deletePin.mockRejectedValueOnce(new Error('database is locked'))
+    await openViewer()
+    fireEvent.click(screen.getByText('pin 1 at 50'))
+    remove()
+    await waitFor(() => expect(deletePin).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(markers()).toEqual([])
+    expect(pins.map((p) => p.id)).toEqual(['held'])
+    expect(button('Undo').disabled).toBe(true)
+  })
+})

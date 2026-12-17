@@ -1,0 +1,158 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { tmpdir } from 'os'
+import sharp from 'sharp'
+import type { AnnotationPin, AnnotationShape } from '@shared/types'
+import { closeDatabase, initDatabase } from '@main/services/db/core'
+import { createCase } from '@main/services/db/caseRepo'
+import { insertCapture } from '@main/services/db/captureRepo'
+import { ensureCaseDir, getStorageRoot, initStorage } from '@main/services/storage'
+import { defaultCaptureStore } from '@main/services/captureStore'
+import { initManifest } from '@main/services/manifest'
+import { createCaptureLifecycle } from '@main/services/captureLifecycle'
+import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
+import { deletePin, getAnnotations, saveAnnotations, upsertPin } from '@main/services/annotations'
+import { generateReport } from '@main/services/export'
+import { initSettings, updateSettings } from '@main/services/settings'
+import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+
+// The known answer of a burned report around a removed pin (#2527): the editor's Undo and delete
+// each call deletePin and save the canvas without the marker, and these are the exact legend and
+// the pixels the report carries before and after that.
+
+const SIZE = 100
+const WHITE = [255, 255, 255]
+const PIN_RED = [239, 68, 68]
+// Inside the drawn pin of radius 14, clear of the number at its centre.
+const OFFSET = 10
+
+describe('the report around a removed pin', () => {
+  let tempDir: string
+  let caseId: string
+  let captureId: string
+  const lifecycle = createCaptureLifecycle({
+    selectorLifecycle: createSelectorLifecycle({ emitRematched: () => {} })
+  })
+
+  beforeEach(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'bb-export-pin-legend-'))
+    initStorage(join(tempDir, 'captures'))
+    await initDatabase(':memory:')
+    resetInstallationId()
+    initInstallationId(tempDir)
+    initSettings(tempDir)
+    updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
+    caseId = createCase({ name: 'Removed pins' }).id
+    ensureCaseDir(caseId)
+    initManifest(join(getStorageRoot(), caseId))
+    captureId = insertCapture({
+      caseId,
+      url: 'https://example.com/pins',
+      title: 'Pins',
+      hash: 'h',
+      timestamp: '2026-12-17T09:00:00.000Z'
+    }).id
+    const white = await sharp({
+      create: { width: SIZE, height: SIZE, channels: 3, background: '#ffffff' }
+    })
+      .png()
+      .toBuffer()
+    writeFileSync(defaultCaptureStore.artifactPaths(caseId, captureId, 'png').abs, white)
+  })
+
+  afterEach(() => {
+    closeDatabase()
+    resetInstallationId()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  const marker = (pin: AnnotationPin, x: number): AnnotationShape => ({
+    kind: 'pin',
+    id: `shape-${pin.number}`,
+    pinId: pin.id,
+    number: pin.number,
+    x,
+    y: 50
+  })
+  const save = (shapes: AnnotationShape[]) =>
+    saveAnnotations({ captureId, shapes, imageWidth: SIZE, imageHeight: SIZE })
+
+  async function report() {
+    const outputPath = join(tempDir, 'report.html')
+    await generateReport(
+      caseId,
+      {
+        format: 'html',
+        exportClass: 'evidence',
+        include: {
+          captures: true,
+          screenshots: true,
+          auditTrail: false,
+          notes: false,
+          annotations: 'burned'
+        },
+        outputPath
+      },
+      lifecycle
+    )
+    const html = readFileSync(outputPath, 'utf-8')
+    const image = html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)" alt="Exhibit/)
+    if (!image) throw new Error('no exhibit image in the report')
+    const { data, info } = await sharp(Buffer.from(image[1], 'base64'))
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    return {
+      html,
+      legend: html.match(/<ol class="pins">.*?<\/ol>/s)?.[0] ?? null,
+      pixel: (x: number, y: number) => {
+        const at = (y * info.width + x) * info.channels
+        return [...data.subarray(at, at + 3)]
+      }
+    }
+  }
+
+  it('prints and draws both pins while both are held', async () => {
+    const first = upsertPin({ captureId, body: 'First note' })
+    const second = upsertPin({ captureId, body: 'Second note' })
+    save([marker(first, 25), marker(second, 75)])
+
+    const { legend, pixel } = await report()
+    expect(legend).toBe(
+      '<ol class="pins"><li value="1">First note</li><li value="2">Second note</li></ol>'
+    )
+    expect(pixel(25, 50 - OFFSET)).toEqual(PIN_RED)
+    expect(pixel(75, 50 - OFFSET)).toEqual(PIN_RED)
+  })
+
+  it('prints and draws the other pin alone once one is removed', async () => {
+    const first = upsertPin({ captureId, body: 'First note' })
+    const second = upsertPin({ captureId, body: 'Second note' })
+    save([marker(first, 25), marker(second, 75)])
+
+    deletePin(second.id)
+    save([marker(first, 25)])
+
+    const { html, legend, pixel } = await report()
+    expect(legend).toBe('<ol class="pins"><li value="1">First note</li></ol>')
+    expect(html).not.toContain('Second note')
+    expect(pixel(25, 50 - OFFSET)).toEqual(PIN_RED)
+    expect(pixel(75, 50 - OFFSET)).toEqual(WHITE)
+  })
+
+  it('prints no legend once the only pin is removed', async () => {
+    const only = upsertPin({ captureId, body: 'Only note' })
+    save([marker(only, 25)])
+
+    deletePin(only.id)
+    save([])
+
+    expect(getAnnotations(captureId).pins).toEqual([])
+    const { html, legend, pixel } = await report()
+    expect(legend).toBeNull()
+    expect(html).not.toContain('Annotation legend')
+    expect(html).not.toContain('Only note')
+    expect(pixel(25, 50 - OFFSET)).toEqual(WHITE)
+  })
+})

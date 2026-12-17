@@ -69,12 +69,6 @@ export function AnnotationEditor(props: Props) {
     setPopoverPinShapeId(null)
     setDraftPinShapeId(null)
   }
-  // The pin record is deleted at once, so undo must not bring the marker back
-  // without its note.
-  const removePin = (shape: PinAnnotation) => {
-    editor.discardShape(shape.id)
-    mutations.deletePin.mutate(shape.pinId)
-  }
   const handleZoomAt = (delta: number, cx: number, cy: number) => {
     closePopover()
     zoomPan.zoomAt(delta, cx, cy)
@@ -97,14 +91,7 @@ export function AnnotationEditor(props: Props) {
       closePopover()
     },
     removeSelected: () => {
-      if (!editor.selectedId) return
-      const shape = editor.shapes.find((s) => s.id === editor.selectedId)
-      if (shape && isPin(shape)) {
-        removePin(shape)
-        if (shape.id === popoverPinShapeId) closePopover()
-      } else {
-        editor.removeShape(editor.selectedId)
-      }
+      if (editor.selectedId) editor.removeShape(editor.selectedId)
     },
     undo: editor.undo,
     redo: editor.redo,
@@ -118,6 +105,10 @@ export function AnnotationEditor(props: Props) {
         containerHeight / 2
       )
   })
+
+  // The latest editor state, for callbacks that outlive the render they were made in.
+  const editorRef = useRef(editor)
+  editorRef.current = editor
 
   useEffect(() => {
     if (!editor.dirty) return
@@ -133,11 +124,7 @@ export function AnnotationEditor(props: Props) {
     }
   }, [editor.dirty, editor.shapes, captureId, imageWidth, imageHeight, mutations.save])
 
-  // Flush on unmount if dirty. Use a ref so the cleanup reads the latest state,
-  // not state captured at mount time.
-  const editorRef = useRef(editor)
-  editorRef.current = editor
-  // Intentional empty deps: this effect's cleanup must run only on unmount.
+  // Flush on unmount if dirty. Intentional empty deps: this effect's cleanup must run only on unmount.
   // The cleanup reads the latest editor state via editorRef to avoid stale closure.
   useEffect(() => {
     return () => {
@@ -250,14 +237,11 @@ export function AnnotationEditor(props: Props) {
           closePopover()
         }}
         onCancelDraft={() => {
-          if (popoverShape) {
-            editor.discardShape(popoverShape.id)
-            mutations.deletePin.mutate(popoverShape.pinId)
-          }
+          if (popoverShape) editor.removeShape(popoverShape.id)
           closePopover()
         }}
         onDelete={() => {
-          if (popoverShape) removePin(popoverShape)
+          if (popoverShape) editor.removeShape(popoverShape.id)
           closePopover()
         }}
         onClose={closePopover}

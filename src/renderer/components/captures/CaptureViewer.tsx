@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useAppStore, type CaptureViewerTab } from '@renderer/stores/appStore'
+import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { capturesQueryOptions, captureContentQueryOptions } from '@renderer/lib/api/captures'
 import {
   Archive,
@@ -450,7 +451,8 @@ function ScreenshotTabPanel({ captureId, imageUrl }: { captureId: string; imageU
     return () => ro.disconnect()
   }, [])
 
-  const editor = useAnnotationEditor({ initialShapes: [] })
+  const { deletePin } = useAnnotationsMutations(captureId)
+  const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
   const zoomPan = useZoomPan({
     imageWidth: dims?.w ?? 0,
     imageHeight: dims?.h ?? 0,

@@ -49,6 +49,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
   )
 }))
 
+import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
@@ -94,7 +95,8 @@ function bundle(): AnnotationsBundle {
 }
 
 function Harness({ overlayVisible = true }: { overlayVisible?: boolean }) {
-  const editor = useAnnotationEditor({ initialShapes: [] })
+  const { deletePin } = useAnnotationsMutations('cap1')
+  const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
   const zoomPan = useZoomPan({
     imageWidth: 1000,
     imageHeight: 1000,

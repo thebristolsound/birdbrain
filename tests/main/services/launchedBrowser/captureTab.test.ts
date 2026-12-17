@@ -370,6 +370,33 @@ describe('captureTab', () => {
       expect(inventory.screenshot).toMatchObject({ present: true, width: 20, height: 10 })
     })
 
+    const in60ms = (answer: unknown): Promise<unknown> =>
+      new Promise((resolve) => setTimeout(() => resolve(answer), 60))
+
+    // Each of the two commands is answered inside the limit, and both together are not.
+    function answerSlowly(page: FakePage): void {
+      page.replies.set('Page.getLayoutMetrics', () => in60ms({}))
+      page.replies.set('Page.captureScreenshot', () => in60ms({ data: PNG.toString('base64') }))
+    }
+
+    it("gives a hidden tab's layout metrics and screenshot one limit together", async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      hideDuringWait(page)
+      answerSlowly(page)
+      const timings = { ...TIMINGS, hiddenScreenshotMs: 100 }
+      await expect(captureTab(input({ timings }))).rejects.toBeInstanceOf(TabNotInFront)
+      expect(page.sent).toContain('Page.captureScreenshot')
+    })
+
+    it('gives each of the two the artifact bound for a tab still in front', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      answerSlowly(page)
+      const timings = { ...TIMINGS, artifactMs: 100 }
+      expect((await captureTab(input({ timings }))).screenshot.length).toBeGreaterThan(0)
+    })
+
     it('gives the screenshot of a tab still in front the artifact bound', async () => {
       const { page, input } = setUp()
       loadDocument(page)

@@ -33,9 +33,9 @@ export const CAPTURE_TIMINGS = {
   writeMs: 10_000,
   printMs: 5_000,
   artifactMs: 20_000,
-  // For a hidden tab's screenshot, and for the answer to an earlier one. On Linux a hidden page of
-  // ordinary length answered within 3.9 seconds or not within 25. One of about 16,000 px full of
-  // images can need 8, and is lost (#2495).
+  // For a hidden tab's layout metrics and screenshot together, and for the answer to an earlier
+  // screenshot. On Linux a hidden page of ordinary length answered within 3.9 seconds or not within
+  // 25. One of about 16,000 px full of images can need 8, and is lost (#2495).
   hiddenScreenshotMs: 5_000
 }
 
@@ -342,13 +342,16 @@ export async function captureTab(input: TabCaptureInput): Promise<TabCaptureArti
   const cut = recording.cut()
   const recordedAt = new Date().toISOString()
   const openAtCut = [...(sentScreenshots.get(session)?.open ?? [])]
-  const limitMs = behind ? timings.hiddenScreenshotMs : timings.artifactMs
+  // One limit for a hidden tab's two commands together. A visible tab's have the artifact bound each.
+  const hiddenUntil = Date.now() + timings.hiddenScreenshotMs
+  const limitMs = (): number =>
+    behind ? Math.max(0, hiddenUntil - Date.now()) : timings.artifactMs
   const { png: screenshot, record: screenshotRecord } = await fullPageScreenshotWith(
     (method, params) => {
       // A page that came in since the last answer would keep the screenshot open under this
       // navigation's number, and the next Capture would go on without its answer.
       unchanged()
-      return send(method as CdpMethod, (params ?? {}) as never, unchanged, limitMs)
+      return send(method as CdpMethod, (params ?? {}) as never, unchanged, limitMs())
     },
     FALLBACK_VIEWPORT
   ).catch((error: unknown) => {

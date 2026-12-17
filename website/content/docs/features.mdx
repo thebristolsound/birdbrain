@@ -155,8 +155,10 @@ prove and what they do not.
   address the case excludes, an address on this computer or a private network, a tab that was not
   in front, a page not recorded from its first request, a page no selector matched, or a route
   change inside the page. The panel also shows the latest route change as not captured, with a
-  count of the earlier ones. Stopping the Capture Session stops passive capture, and so does
-  closing the browser. Your everyday browser never captures without a click.
+  count of the earlier ones since the Capture Session started or last moved to its current case,
+  so a move to another case and back starts the count again. Stopping the Capture Session stops
+  passive capture, and so does closing the browser. Your everyday browser never captures without
+  a click.
 - The launched browser's Transaction Record holds no request body, so a password a sign-in form
   sends in its body is not in it; the signed entry counts the bodies it left out. The values of
   the `Cookie`, `Set-Cookie`, `Authorization`, and `Proxy-Authorization` headers are replaced

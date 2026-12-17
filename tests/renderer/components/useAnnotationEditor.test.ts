@@ -176,6 +176,36 @@ describe('useAnnotationEditor', () => {
     expect(result.current.canRedo).toBe(false)
   })
 
+  it('undoing a pin keeps another shape selected', () => {
+    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 2, h: 2, color: '#ff0' }
+    const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
+    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [box], onPinRemoved }))
+    act(() => result.current.beginDraft(gone))
+    act(() => result.current.commitDraft())
+    act(() => result.current.select('h'))
+
+    act(() => result.current.undo())
+    expect(result.current.shapes).toEqual([box])
+    expect(result.current.selectedId).toBe('h')
+  })
+
+  it('removing a pin keeps the redo step of another shape', () => {
+    const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
+    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 2, h: 2, color: '#ff0' }
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [gone], onPinRemoved })
+    )
+    act(() => result.current.beginDraft(box))
+    act(() => result.current.commitDraft())
+    act(() => result.current.undo())
+    act(() => result.current.removeShape('gone'))
+    expect(result.current.shapes).toEqual([])
+    expect(result.current.canRedo).toBe(true)
+
+    act(() => result.current.redo())
+    expect(result.current.shapes).toEqual([box])
+  })
+
   it('setShapes, which loads the stored layer, reports no pin as removed', () => {
     const pin = { kind: 'pin' as const, id: 'p', pinId: 'p1', number: 1, x: 0, y: 0 }
     const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [pin], onPinRemoved }))

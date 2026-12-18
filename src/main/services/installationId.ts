@@ -30,6 +30,11 @@ export function getInstallationId(): string {
   return cachedId
 }
 
+// For a caller that can do without the id: null where loadInstallationId found none.
+export function getInstallationIdIfSet(): string | null {
+  return cachedId
+}
+
 // For testing - allows resetting module state between test cases
 export function resetInstallationId(): void {
   cachedId = null

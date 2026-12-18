@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto'
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
 import { listCaseMembers } from '@main/services/db/caseMemberRepo'
 import { assertLiveReference } from '@main/services/db/workingRowRepo'
-import { getInstallationId } from '@main/services/installationId'
+import { getInstallationIdIfSet } from '@main/services/installationId'
 import { assertDrawable } from '@main/services/renderAnnotationsSvg'
 import { deleteLocalRow, signLocalRow } from '@main/services/sharing/workingRows'
 import type {
@@ -53,14 +53,15 @@ function parseShapes(shapesJson: string): AnnotationShape[] {
 }
 
 // A NULL author is this installation, whose hue is always the accent. Any other
-// author takes the hue the Members screen gives it.
+// author takes the hue the Members screen gives it. With no id loaded, as in the
+// MCP server, that author is not this installation, so the read does not fail.
 function authorHue(row: AnnotationRow): RosterHue {
   if (row.author_installation_id === null) return 'accent'
   const capture = getDb()
     .prepare('SELECT case_id FROM captures WHERE id = ?')
     .get(row.capture_id) as { case_id: string } | undefined
   const members = capture ? listCaseMembers(capture.case_id) : []
-  return hueFor(members, getInstallationId(), row.author_installation_id)
+  return hueFor(members, getInstallationIdIfSet() ?? '', row.author_installation_id)
 }
 
 function rowToAnnotations(row: AnnotationRow): CaptureAnnotations {

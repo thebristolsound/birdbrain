@@ -328,5 +328,12 @@ describe('annotations service', () => {
       expect(getAnnotations(cap.id).annotations?.authorHue).toBe(hue)
       expect(hue).toBe(hueFor(listCaseMembers(cap.caseId), getInstallationId(), author))
     })
+
+    it("gives another member's layer its roster hue with no installation id loaded", () => {
+      const cap = sharedCapture()
+      storeAuthorLayer(cap.id, 'B')
+      resetInstallationId()
+      expect(getAnnotations(cap.id).annotations).toMatchObject({ shapes: [RECT], authorHue: 2 })
+    })
   })
 })

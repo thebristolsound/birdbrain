@@ -3,6 +3,7 @@ import { createHash } from 'crypto'
 import {
   appendFileSync,
   copyFileSync,
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -492,6 +493,57 @@ describe('Birdbrain MCP server over a changed data folder (ADR-0038)', () => {
     appendFileSync(join(getStorageRoot(), fixture.caseId, 'manifest.jsonl'), '{"index": "torn\n')
     const result = await call('get_case_revision', { caseId: fixture.caseId })
     expect(result.isError).toBe(true)
+  })
+})
+
+// A data folder with no installation-id file, whose Case has no roster but holds
+// another member's layer, as a fork of a Shared Case does.
+describe('Birdbrain MCP server with no installation id', () => {
+  let tempDir: string
+  let captureId: string
+  const { data, start, stop } = mcpClient()
+  const shape = { kind: 'rect', id: 'r', x: 1, y: 2, w: 9, h: 8 }
+
+  beforeAll(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-mcp-no-id-'))
+    captureId = (await seedMcpUserData(tempDir)).captureId
+    await initDatabase(join(tempDir, 'birdbrain.db'))
+    getDb()
+      .prepare(
+        `UPDATE annotations SET author_installation_id = 'member-b', shapes_json = ?
+          WHERE capture_id = ?`
+      )
+      .run(JSON.stringify([shape]), captureId)
+    getDb()
+      .prepare(
+        `INSERT INTO annotation_pins
+           (id, capture_id, number, body, created_at, updated_at, author_installation_id)
+         VALUES ('pin-b', ?, 1, 'Their note', '2026-04-05', '2026-04-05', 'member-b')`
+      )
+      .run(captureId)
+    closeDatabase()
+    rmSync(join(tempDir, 'installation-id'))
+  })
+
+  afterAll(async () => {
+    await stop()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  it("reads a Capture that holds another member's layer, and writes nothing", async () => {
+    const before = fingerprint(tempDir)
+    await start(tempDir)
+
+    expect(await data('get_capture', { captureId })).toMatchObject({
+      id: captureId,
+      annotations: {
+        annotations: { shapes: [shape], authorHue: 1 },
+        pins: [{ id: 'pin-b', number: 1, body: 'Their note' }]
+      }
+    })
+
+    expect(existsSync(join(tempDir, 'installation-id'))).toBe(false)
+    expect(fingerprint(tempDir)).toEqual(before)
   })
 })
 

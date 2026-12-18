@@ -277,6 +277,20 @@ describe('AnnotationEditor reading and annotating', () => {
     expect(press('Escape')).toBe(true)
   })
 
+  it('reads a stored layer without a label or stroke it could not draw', async () => {
+    shapes = [
+      ...shapes,
+      { kind: 'label', id: 'no-text', x: 1, y: 1, color: '#ef4444', size: 'M' } as AnnotationShape,
+      { kind: 'draw', id: 'no-points', stroke: '#a855f7', strokeWidth: 3 } as AnnotationShape,
+      { kind: 'draw', id: 'd1', points: [1, 1, 5, 5, 9, 1], stroke: '#a855f7', strokeWidth: 3 }
+    ]
+    renderEditor()
+    expect(await screen.findByText('canvas draw d1')).toBeDefined()
+    expect(screen.getByText('canvas pin 1')).toBeDefined()
+    expect(screen.queryByText('canvas label no-text')).toBeNull()
+    expect(screen.queryByText('canvas draw no-points')).toBeNull()
+  })
+
   it('starts annotating with E, after which the tool keys pick tools', async () => {
     renderEditor(true, false)
     await screen.findByText('canvas pin 1')

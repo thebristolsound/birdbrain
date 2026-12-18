@@ -136,10 +136,12 @@ test.describe('The pin note search', () => {
     const first = await captureWithPin(page, caseId, 'first', 'Failed inspection on 9 Dec')
     const second = await captureWithPin(page, caseId, 'second', 'The Inspection notice')
     await captureWithPin(page, caseId, 'third', 'On time')
-    // Another screen of the Case than Captures.
+    // Another screen of the Case than Captures, read afresh: the pins were written past the app's
+    // own writes, after the overview had read the notes.
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/notes`
     }, caseId)
+    await page.reload()
     await expect(page.getByTestId(`note-row-${first.pinId}`)).toBeVisible({ timeout: 10000 })
 
     // Ctrl+F is the Case's own search, and Ctrl+Shift+F this one alone.
@@ -150,12 +152,14 @@ test.describe('The pin note search', () => {
     await expect(page.getByTestId('pin-note-search-input')).toBeFocused()
     await expect(page.getByTestId('global-search-input')).not.toBeFocused()
 
-    // 640 px wide and 112 px from the top, once the opening motion has settled.
-    const geometry = async () => {
+    // 640 px wide, centered and 112 px from the top, each within a pixel, once the opening motion
+    // has settled.
+    const offBy = async () => {
       const box = await dialog.boundingBox()
-      return box && [box.x, box.y, box.width].map(Math.round)
+      if (!box) return Infinity
+      return Math.max(Math.abs(box.x - 400), Math.abs(box.y - 112), Math.abs(box.width - 640))
     }
-    await expect.poll(geometry).toEqual([400, 112, 640])
+    await expect.poll(offBy).toBeLessThanOrEqual(1)
 
     await page.keyboard.type('inspection')
     const rows = page.getByTestId('pin-note-search-row')

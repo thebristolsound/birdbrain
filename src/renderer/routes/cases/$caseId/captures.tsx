@@ -46,6 +46,7 @@ import {
   DialogFooter
 } from '@renderer/components/ui'
 import { useAppStore } from '@renderer/stores/appStore'
+import { useLayersStore } from '@renderer/components/captures/annotation/layersStore'
 import { useViewWidth } from '@renderer/components/investigate/useViewWidth'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
@@ -311,6 +312,18 @@ export function CapturesRoute() {
     else if (sessionPanel) setSessionCollapsed(false)
     else toggleUserPref()
   }
+
+  // Open Layers, in the message a try at changing another member's annotation raises, shows the
+  // details with their Layers tab, opening a folded panel (#2547).
+  const openLayersSeq = useLayersStore((s) => s.openSeq)
+  const handledLayersSeq = useRef(openLayersSeq)
+  useEffect(() => {
+    if (openLayersSeq === handledLayersSeq.current) return
+    handledLayersSeq.current = openLayersSeq
+    if (panelDisplayedCollapsed) expandPanel('details')
+    else setRightTab('details')
+    // Only a new press acts; the panel it reads is the one current then.
+  }, [openLayersSeq])
 
   async function handleDelete() {
     if (!selectedCaptureId) return

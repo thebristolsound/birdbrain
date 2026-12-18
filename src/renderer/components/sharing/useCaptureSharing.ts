@@ -13,6 +13,8 @@ import {
 } from '@renderer/components/sharing/memberModel'
 
 export interface CaptureSharing {
+  // The Case itself is shared, not only a Capture that came from a shared one.
+  caseShared?: boolean
   members?: SharingMembers
   snapshot?: CaseManifestSnapshot
   exclusions?: ReadonlyMap<string, ExclusionFact>
@@ -24,7 +26,7 @@ export function useCaptureSharing(caseId: string, enabled: boolean): CaptureShar
   const { data: members } = useQuery({ ...membersQueryOptions(caseId), enabled: shared })
   const { data: snapshot } = useQuery({ ...manifestSnapshotQueryOptions(caseId), enabled: shared })
   const exclusions = useMemo(() => exclusionsOf(snapshot), [snapshot])
-  return { members, snapshot, exclusions }
+  return { caseShared: !!caseRecord?.sharedAt, members, snapshot, exclusions }
 }
 
 export function captureAttribution(capture: Capture, members: SharingMembers | undefined) {

@@ -7,6 +7,7 @@ import type {
   AnnotationsBundle,
   AnnotationShape,
   CaptureAnnotations,
+  Case,
   InventoryExhibitRow
 } from '@shared/types'
 import type { SaveAnnotationsParams } from '@shared/ipc'
@@ -53,6 +54,11 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
 }))
 
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
+import { OWN_LAYER } from '@renderer/components/captures/annotation/memberLayers'
+import {
+  resetLayersStore,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CAPTURE_A, CAPTURES } from '../renderer/dataFixtures'
@@ -151,6 +157,9 @@ beforeEach(() => {
         dataUrl: 'data:image/jpeg;base64,AAAA'
       }))
     },
+    cases: {
+      get: vi.fn(async () => ({ id: 'case1', sharedAt: '2026-12-01T00:00:00Z' }) as Case)
+    },
     captures: { list: vi.fn(async () => CAPTURES), getContent: vi.fn(async () => null) },
     selectors: {
       list: vi.fn(async () => []),
@@ -183,6 +192,8 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   toast.dismiss()
+  localStorage.clear()
+  resetLayersStore()
 })
 
 function renderExplorer() {
@@ -293,6 +304,24 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     expect(await screen.findByTestId('annotation-bar')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(screen.queryByTestId('annotation-bar')).toBeNull()
+  })
+
+  // The switches are kept for the whole Case, and Layers is on a Capture only (#2547): an image
+  // that obeyed them would hide its annotations with nothing there to show them again.
+  it("shows and edits this Operator's annotations when Layers has them switched off", async () => {
+    useLayersStore.getState().setHidden('case1', OWN_LAYER, true)
+    renderExplorer()
+    await showImage('img-a', 'pier.jpg')
+    await waitFor(() => expect(annotate().disabled).toBe(false))
+    expect((await screen.findByTestId('layer-canvas')).textContent).toBe('saved')
+
+    fireEvent.click(annotate())
+    await waitFor(() => expect(screen.getByTestId('editor-canvas').textContent).toBe('saved'))
+    press('r')
+    expect(screen.getByRole('button', { name: 'Rectangle' }).getAttribute('aria-pressed')).toBe(
+      'true'
+    )
+    expect(screen.queryByRole('tab', { name: /Layers/ })).toBeNull()
   })
 
   it('leaves E and Shift+A to an open dialog, as a Capture does', async () => {

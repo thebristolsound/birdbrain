@@ -36,7 +36,7 @@ import {
   deletePin,
   deletePinOf,
   getAnnotations,
-  getAnnotationsOf,
+  getExhibitAnnotations,
   saveAnnotations,
   saveExhibitAnnotations,
   upsertExhibitPin,
@@ -666,7 +666,7 @@ describe('working-layer rows (#1512)', () => {
       expect(getDb().prepare('SELECT id FROM annotation_pins').all()).toEqual([{ id: 'p8' }])
       expect(maxAuthorVersionInCase(caseId, REMOTE_ID)).toBe(20)
       deletePinOf(mine.id, exhibitId)
-      expect(getAnnotationsOf(exhibitId).deletedPins).toEqual([1])
+      expect(getExhibitAnnotations(exhibitId).deletedPins).toEqual([1])
     })
 
     it('rolls back the rows of the table alone when their Exhibit is missing', () => {

@@ -110,6 +110,7 @@ vi.mock('@renderer/components/captures/CaptureDetailsRail', () => ({
 }))
 
 import { CapturesRoute } from '@renderer/routes/cases/$caseId/captures'
+import { useLayersStore } from '@renderer/components/captures/annotation/layersStore'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
@@ -775,6 +776,35 @@ describe('CapturesRoute', () => {
     })
   })
 
+  // #2547: Open Layers, in the message a try at changing another member's annotation raises,
+  // opens the details panel folded to its rail, where the Layers tab is.
+  describe('Open Layers', () => {
+    it('opens the details panel folded to its rail', async () => {
+      renderRoute()
+      await screen.findByText(OPEN_CONTROL)
+      expect(screen.queryByText('panel: open externally')).toBeNull()
+      act(() => useLayersStore.getState().openLayers())
+      expect(await screen.findByText('panel: open externally')).toBeDefined()
+      expect(useLayersStore.getState().tab).toBe('layers')
+    })
+
+    it('leaves an open details panel open', async () => {
+      const update = vi.fn(async () => ({ detailsPanelCollapsed: true }))
+      fakeBridge({
+        captures: { list: vi.fn(async () => [capture]), openExternal, deleteMany, duplicate },
+        settings: { get: vi.fn(async () => ({ detailsPanelCollapsed: false })), update },
+        launchedBrowser: { popOutState: vi.fn(async () => false) }
+      })
+      renderRouteWide()
+      await screen.findByText('panel: open externally')
+      act(() => useLayersStore.getState().openLayers())
+      await nextTurnRoute()
+      expect(screen.getByText('panel: open externally')).toBeDefined()
+      expect(screen.queryByText(OPEN_CONTROL)).toBeNull()
+      expect(update).not.toHaveBeenCalled()
+    })
+  })
+
   // The details and the Capture Session are two tabs of one right panel, so the screen keeps to
   // four columns.
   describe('the right panel while a Capture Session shows', () => {
@@ -993,3 +1023,8 @@ describe('CapturesRoute', () => {
     })
   })
 })
+
+// Lets a store change reach the route's effects.
+function nextTurnRoute(): Promise<void> {
+  return act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+}

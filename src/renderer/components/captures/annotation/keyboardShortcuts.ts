@@ -34,6 +34,16 @@ interface Bindings {
   focusPinFilter: () => boolean
 }
 
+// A control that works with keys the editor also takes, such as the Pins and Layers tabs and a
+// member's switch, names the ones it keeps while it holds the focus.
+export const KEEPS_KEYS_ATTRIBUTE = 'data-keeps-keys'
+
+function keptByControl(e: KeyboardEvent): boolean {
+  const control = (e.target as Element | null)?.closest?.(`[${KEEPS_KEYS_ATTRIBUTE}]`)
+  const key = e.key === ' ' ? 'Space' : e.key
+  return control?.getAttribute(KEEPS_KEYS_ATTRIBUTE)?.split(' ').includes(key) ?? false
+}
+
 export const TOOL_KEYS: Record<string, AnnotationTool> = {
   v: 'select',
   r: 'rect',
@@ -105,6 +115,7 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTypingTarget(e.target) || overlayOwnsKeys()) return
+      if (keptByControl(e)) return
       const c = ref.current
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey
       // A character typed with AltGr, as [ and ] are on a German keyboard, reports Ctrl and Alt.

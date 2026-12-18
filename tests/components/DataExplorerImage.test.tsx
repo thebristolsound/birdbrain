@@ -60,8 +60,16 @@ async function selectRow(id: string) {
 
 const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
 
+// The Image tab reads a shown picture to its end with the app's decoder, which jsdom lacks.
+class ImageDecoderStub {
+  decode = async () => ({ image: { close: () => {} } })
+  close = () => {}
+}
+
 beforeEach(() => {
   stubResizeObserver()
+  vi.stubGlobal('ImageDecoder', ImageDecoderStub)
+  Object.assign(Uint8Array, { fromBase64: () => new Uint8Array() })
   fakeBridge({
     exhibits: {
       inventory: vi.fn(async () => ({
@@ -89,7 +97,10 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 describe('DataExplorer, an image Exhibit (#2551)', () => {
   it('states the stored digest and path of an image Exhibit in Properties', async () => {
@@ -134,6 +145,32 @@ describe('DataExplorer, an image Exhibit (#2551)', () => {
 
     await selectRow('staged-1')
     expect(tabNames()).toEqual(['Properties'])
+  })
+
+  // Only an image the Case holds as an Exhibit takes annotations (#2552): a pooled image is not
+  // an Exhibit yet, and a document is no image.
+  it('offers a pooled image and a document Exhibit no Annotate, and E starts nothing', async () => {
+    window.birdbrain.exhibits.readImage = vi.fn(async () => ({
+      status: 'read' as const,
+      dataUrl: 'data:image/png;base64,AAAA'
+    }))
+    renderExplorer()
+    await selectRow('doc-a')
+    fireEvent.keyDown(window, { key: 'e' })
+    expect(screen.queryByTestId('annotate-button')).toBeNull()
+    expect(screen.queryByTestId('annotating-header')).toBeNull()
+
+    fireEvent.click(
+      screen.getByTestId('data-tree-node-staging').querySelector('button:last-of-type')!
+    )
+    await selectRow('staged-img')
+    const img = (await screen.findByAltText('pooled.png')) as HTMLImageElement
+    Object.defineProperty(img, 'naturalWidth', { value: 40 })
+    Object.defineProperty(img, 'naturalHeight', { value: 20 })
+    fireEvent.load(img)
+    fireEvent.keyDown(window, { key: 'e' })
+    expect(screen.queryByTestId('annotate-button')).toBeNull()
+    expect(screen.queryByTestId('annotating-header')).toBeNull()
   })
 
   it('says why no picture shows, with the details a tab away', async () => {

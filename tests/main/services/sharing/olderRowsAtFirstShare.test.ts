@@ -45,6 +45,7 @@ import {
   readRow,
   SYNCED_TABLES,
   type RowKey,
+  type RowTable,
   type SyncedTable
 } from '@main/services/db/workingRowRepo'
 import { addMember, revokeMember, shareCase } from '@main/services/sharing/membership'
@@ -126,7 +127,7 @@ function keysOf(w: Written): Array<{ table: SyncedTable; key: RowKey }> {
 
 // A tag and its applications: the first share signs no older tag, so its older applications
 // stay local with it.
-const TAG_TABLES: SyncedTable[] = ['tags', 'exhibit_tags', 'note_tags']
+const TAG_TABLES: RowTable[] = ['tags', 'exhibit_tags', 'note_tags']
 const tagRows = (w: Written) => keysOf(w).filter(({ table }) => TAG_TABLES.includes(table))
 const otherRows = (w: Written) => keysOf(w).filter(({ table }) => !TAG_TABLES.includes(table))
 
@@ -882,7 +883,7 @@ describe('older rows at first share (#1910)', () => {
     await addMember(newCaseId, memberOfB(B))
     const roster = listCaseMembers(newCaseId)
 
-    const name = ({ table, key }: { table: SyncedTable; key: RowKey }): string =>
+    const name = ({ table, key }: { table: RowTable; key: RowKey }): string =>
       `${table} ${JSON.stringify(key)}`
     expect(ownUnsignedRowsInCase(newCaseId).map(name).sort()).toEqual(
       [...carried, ...tagRows(fresh)].map(name).sort()

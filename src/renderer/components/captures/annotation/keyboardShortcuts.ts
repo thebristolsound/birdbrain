@@ -14,6 +14,9 @@ interface Bindings {
   getTool: () => AnnotationTool
   // A drawing tool is disabled while annotations are hidden; its key nudges the eye instead.
   canUseTool: (t: AnnotationTool) => boolean
+  // A tool this surface leaves out, such as Redaction on an image Exhibit (#2552): its key does
+  // nothing. Every tool is offered when this is absent.
+  offersTool?: (t: AnnotationTool) => boolean
   nudgeHidden: () => void
   removeSelected: () => void
   selectAll: () => void
@@ -83,7 +86,7 @@ function insideDialog(target: EventTarget | null): boolean {
 // keyboard while it is open, Escape included: Escape closes it before it leaves the editor. Read
 // from the store and the DOM, as the Capture list's Escape does, so the answer does not depend on
 // which listener runs first.
-function overlayOwnsKeys(): boolean {
+export function overlayOwnsKeys(): boolean {
   const { openDialogCount, commandPaletteOpen } = useAppStore.getState()
   if (openDialogCount > 0 || commandPaletteOpen) return true
   return document.querySelector('[data-selection-escape-guard]') !== null
@@ -197,7 +200,7 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
       }
       // Shift+A, taken above, is not the Arrow; Shift with any other tool's letter still picks it.
       const tool = TOOL_KEYS[e.key.toLowerCase()]
-      if (!tool || !plain) return
+      if (!tool || !plain || c.offersTool?.(tool) === false) return
       if (c.canUseTool(tool)) c.setTool(tool)
       else c.nudgeHidden()
     }

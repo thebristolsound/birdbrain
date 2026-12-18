@@ -2,6 +2,7 @@ import type { HashVerification, RecentActivityEvent } from '@shared/types'
 import { MAX_RECENT_ACTIVITY_LIMIT, RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 import { pinNoteLabel } from '@shared/pinNoteLabel'
 import { getDb } from '@main/services/db/core'
+import { caseOfPinned, PINS } from '@main/services/db/pinNoteRepo'
 
 // Cross-aggregate read for the dashboard's recent-activity feed (#403). It
 // spans captures, notes and cases, so it fits no single-aggregate repo;
@@ -20,7 +21,7 @@ interface ActivityRow {
   case_type: string | null
   title: string | null
   url: string | null
-  // The pin a note belongs to and its Capture's title (#2540); null on every other row.
+  // The pin a note belongs to and the title of its Capture or image Exhibit (#2540); null on every other row.
   pin_number: number | null
   pin_capture_title: string | null
   ts: string
@@ -63,16 +64,16 @@ const RECENT_ACTIVITY_SQL = `
       n.title AS title,
       n.source_url AS url,
       p.number AS pin_number,
-      (SELECT c.title FROM captures c WHERE c.id = p.capture_id) AS pin_capture_title,
+      COALESCE((SELECT c.title FROM captures c WHERE c.id = p.on_id),
+               (SELECT e.name FROM exhibits e WHERE e.id = p.on_id)) AS pin_capture_title,
       n.updated_at AS ts,
       NULL AS last_verified_status
     FROM notes n
     JOIN cases cs ON cs.id = n.case_id
-    LEFT JOIN annotation_pins p
+    LEFT JOIN ${PINS} p
       ON p.id = n.id
      AND COALESCE(p.author_installation_id, '') = COALESCE(n.author_installation_id, '')
-     AND n.case_id IN (SELECT case_id FROM captures WHERE id = p.capture_id
-                       UNION ALL SELECT case_id FROM deleted_captures WHERE id = p.capture_id)
+     AND n.case_id IN (${caseOfPinned('p.on_id')})
     WHERE cs.archived = 0 AND n.deleted_at IS NULL
     ORDER BY n.updated_at DESC, n.id DESC
     LIMIT :limit

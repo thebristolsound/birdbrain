@@ -141,12 +141,12 @@ export function useAnnotationsMutations(captureId: string) {
     meta: { action: 'save annotation pin' }
   })
   const deletePin = useMutation({
-    mutationFn: (pinId: string) => birdbrain.annotations.deletePin(pinId),
+    mutationFn: (pinId: string) => birdbrain.annotations.deletePin(pinId, captureId),
     onSuccess: invalidatePin,
     meta: { action: 'delete annotation pin' }
   })
   const restorePin = useMutation({
-    mutationFn: (pinId: string) => birdbrain.annotations.restorePin(pinId),
+    mutationFn: (pinId: string) => birdbrain.annotations.restorePin(pinId, captureId),
     onSuccess: invalidatePin,
     meta: { action: 'restore annotation pin' }
   })

@@ -164,6 +164,7 @@ function notePins(caseId: string, pins: CasePinNote[]): Map<string, NotePin> {
       {
         number: pin.number,
         captureId: pin.captureId,
+        ...(pin.onImage ? { onImage: true } : {}),
         captureTitle: pin.captureTitle,
         authorName: pin.authorName,
         authorHue: pin.author === null ? 'accent' : hueFor(members, self, pin.author),
@@ -175,8 +176,8 @@ function notePins(caseId: string, pins: CasePinNote[]): Map<string, NotePin> {
   )
 }
 
-// Notes with the pin each belongs to (#2540): a pin with its id and author on a Capture of the
-// Case, or on one deleted from it.
+// Notes with the pin each belongs to (#2540): a pin with its id and author on a Capture or image
+// Exhibit of the Case, or on a Capture deleted from it.
 function withPins(caseId: string, notes: Note[], casePinNotes = casePins(caseId)): Note[] {
   const pins = notePins(
     caseId,
@@ -194,7 +195,7 @@ function pinCopies(caseId: string, copies: CasePinNote[]): Note[] {
   return copies.map((pin) => ({
     id: pin.id,
     caseId,
-    captureId: pin.captureId,
+    captureId: pin.onImage ? undefined : pin.captureId,
     title: '',
     body: pin.body,
     sourceUrl: pin.captureUrl ?? undefined,
@@ -360,12 +361,12 @@ export function updateNote(params: UpdateNoteParams): Note | undefined {
     // A pin's Note edited in Notes changes the pin's copy too, at one version (storage design,
     // "Writing a pin's text": the rule lives here, so either screen keeps the two together).
     const pin = touchesBody ? ownPinOfNote(params.id) : undefined
-    if (pin && pin.deleted_at === null) {
+    if (pin && !pin.deleted) {
       const version = allocateLocalVersion()
       getDb()
-        .prepare('UPDATE annotation_pins SET body = ?, updated_at = ? WHERE id = ?')
+        .prepare(`UPDATE ${pin.table} SET body = ?, updated_at = ? WHERE id = ?`)
         .run(resolved.body, now, params.id)
-      signLocalRow('annotation_pins', { id: params.id }, { version })
+      signLocalRow(pin.table, { id: params.id }, { version })
       signLocalRow('notes', { id: params.id }, { version })
     } else {
       signLocalRow('notes', { id: params.id })
@@ -385,11 +386,11 @@ export function deleteNote(id: string): boolean {
     if (!isLiveLocalRow('notes', { id })) return false
     const version = allocateLocalVersion()
     signLocalRow('notes', { id }, { deletedAt: new Date().toISOString(), version })
-    if (pin.deleted_at === null) {
+    if (!pin.deleted) {
       getDb()
-        .prepare("UPDATE annotation_pins SET body = '', updated_at = ? WHERE id = ?")
+        .prepare(`UPDATE ${pin.table} SET body = '', updated_at = ? WHERE id = ?`)
         .run(new Date().toISOString(), id)
-      signLocalRow('annotation_pins', { id }, { version })
+      signLocalRow(pin.table, { id }, { version })
     }
     return true
   })
@@ -403,7 +404,7 @@ export function deleteNote(id: string): boolean {
 export function writePinNote(params: {
   id: string
   caseId: string
-  captureId: string
+  onId: string
   body: string
   bodyDoc?: string
   at: string
@@ -416,7 +417,7 @@ export function writePinNote(params: {
       insertPinNoteRow({
         id: params.id,
         caseId: params.caseId,
-        captureId: params.captureId,
+        onId: params.onId,
         body,
         bodyDoc,
         createdAt: params.at,

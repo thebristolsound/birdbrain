@@ -150,6 +150,31 @@ const RowsSchema = z
   })
   .strict()
 
+// One author's rows of one named table above a version (#2552, docs/specs/2026-12-17-
+// annotation-storage-design.md, "How these rows travel instead"), asked for after every `rows`
+// request. The table is any name: a listener that does not know it answers `known: false` with
+// no rows. An older listener does not know the request and ends the session with `bye`.
+const TableRowsRequestSchema = z
+  .object({
+    t: z.literal('table-rows-request'),
+    table: z.string().min(1),
+    installationId: installationIdField,
+    sinceVersion: indexField
+  })
+  .strict()
+
+const TableRowsSchema = z
+  .object({
+    t: z.literal('table-rows'),
+    table: z.string().min(1),
+    installationId: installationIdField,
+    sinceVersion: indexField,
+    known: z.boolean(),
+    rows: z.array(WireRowSchema),
+    more: z.boolean()
+  })
+  .strict()
+
 const ByeSchema = z.object({ t: z.literal('bye'), reason: z.string() }).strict()
 
 // The join handshake (#1810, the design's "Invite and join"), on a stream of
@@ -227,6 +252,8 @@ export const SyncMessageSchema = z.discriminatedUnion('t', [
   BlobsSchema,
   RowsRequestSchema,
   RowsSchema,
+  TableRowsRequestSchema,
+  TableRowsSchema,
   ByeSchema,
   JoinSchema,
   JoinPendingSchema,

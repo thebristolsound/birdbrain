@@ -23,12 +23,15 @@ interface Props {
   deletedPins: number[]
   // The member hue of the pins' author, whose color each number takes, as on the screenshot.
   hue?: RosterHue
+  // What the pins are on. An image Exhibit's tab sits beside its editor on the Data screen, where
+  // the Capture viewer's tabs are not shown (#2552).
+  subject?: 'Capture' | 'image'
 }
 
 // The pins on the Capture with their notes, in number order (#2541). It replaces the legend that
 // floated over the screenshot, and works while reading as well as while annotating: a row selects
 // its pin on the screenshot and brings it into view.
-export function PinsTab({ captureId, pins, deletedPins, hue }: Props) {
+export function PinsTab({ captureId, pins, deletedPins, hue, subject = 'Capture' }: Props) {
   const reduce = useReduceMotion()
   const now = useTimeTick(60_000)
   const [query, setQuery] = useState('')
@@ -73,7 +76,7 @@ export function PinsTab({ captureId, pins, deletedPins, hue }: Props) {
   const rows = pinsTabRows(pins, deletedPins, query)
   const open = (pin: AnnotationPin) => {
     const { activeViewerTab, setActiveViewerTab } = useAppStore.getState()
-    if (activeViewerTab !== 'screenshot') setActiveViewerTab('screenshot')
+    if (subject === 'Capture' && activeViewerTab !== 'screenshot') setActiveViewerTab('screenshot')
     choose(captureId, pin.id)
   }
 
@@ -133,8 +136,8 @@ export function PinsTab({ captureId, pins, deletedPins, hue }: Props) {
               if (query) setQuery('')
               else e.currentTarget.blur()
             }}
-            aria-label="Search pins on this Capture"
-            placeholder="Search pins on this Capture"
+            aria-label={`Search pins on this ${subject}`}
+            placeholder={`Search pins on this ${subject}`}
             className="min-w-0 flex-1 bg-transparent text-xs text-text-primary outline-none placeholder:text-text-faint"
           />
           <kbd className="rounded border border-border px-1 font-mono text-[10px] text-text-muted">

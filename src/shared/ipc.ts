@@ -840,6 +840,7 @@ export interface PinWaybackSnapshotParams {
 }
 
 export interface SaveAnnotationsParams {
+  // The Capture whose screenshot is annotated, or the image Exhibit (#2552): the id says which.
   captureId: string
   shapes: AnnotationShape[]
   imageWidth: number
@@ -847,6 +848,7 @@ export interface SaveAnnotationsParams {
 }
 
 export interface UpsertAnnotationPinParams {
+  // As in SaveAnnotationsParams: a Capture's id or an image Exhibit's.
   captureId: string
   id?: string
   // Plain text, used when no document is given.
@@ -1488,8 +1490,11 @@ export interface IpcInvokeContract {
   'annotations:save': { args: [params: SaveAnnotationsParams]; result: CaptureAnnotations }
   'annotations:delete': { args: [captureId: string]; result: void }
   'annotations:upsertPin': { args: [params: UpsertAnnotationPinParams]; result: AnnotationPin }
-  'annotations:deletePin': { args: [pinId: string]; result: void }
-  'annotations:restorePin': { args: [pinId: string]; result: AnnotationPin }
+  'annotations:deletePin': { args: [pinId: string, captureId: string]; result: void }
+  'annotations:restorePin': {
+    args: [pinId: string, captureId: string]
+    result: AnnotationPin
+  }
 
   'extractedData:categories': { args: [caseId: string]; result: ExtractedDataCategory[] }
   'extractedData:subcategories': {

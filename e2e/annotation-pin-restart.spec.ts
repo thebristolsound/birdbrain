@@ -12,14 +12,17 @@ import { createCase, seedTitledCapture } from './fixtures/seed'
 // brings the note back until the app quits, and the next launch empties it (#2538, storage
 // design "Deleted text must not travel because of that").
 
-async function pinNote(page: Page, pinId: string): Promise<string> {
+async function pinNote(page: Page, captureId: string, pinId: string): Promise<string> {
   // Restoring returns the record as it is held; the pin is deleted again after.
-  return page.evaluate(async (id) => {
-    const { birdbrain } = window as unknown as { birdbrain: BirdbrainAPI }
-    const pin = await birdbrain.annotations.restorePin(id)
-    await birdbrain.annotations.deletePin(id)
-    return pin.body
-  }, pinId)
+  return page.evaluate(
+    async ([id, on]) => {
+      const { birdbrain } = window as unknown as { birdbrain: BirdbrainAPI }
+      const pin = await birdbrain.annotations.restorePin(id, on)
+      await birdbrain.annotations.deletePin(id, on)
+      return pin.body
+    },
+    [pinId, captureId]
+  )
 }
 
 test('a deleted pin keeps its note for the sitting, and the next launch empties it', async () => {
@@ -34,19 +37,19 @@ test('a deleted pin keeps its note for the sitting, and the next launch empties 
       const { birdbrain } = window as unknown as { birdbrain: BirdbrainAPI }
       await birdbrain.annotations.upsertPin({ captureId: id, body: 'Kept note' })
       const pin = await birdbrain.annotations.upsertPin({ captureId: id, body: 'Deleted note' })
-      await birdbrain.annotations.deletePin(pin.id)
+      await birdbrain.annotations.deletePin(pin.id, id)
       return pin.id
     }, captureId)
 
     // Within the sitting, Undo brings the note back.
-    expect(await pinNote(page, gone)).toBe('Deleted note')
+    expect(await pinNote(page, captureId, gone)).toBe('Deleted note')
 
     await app.close()
     app = await launchBirdbrain(userData, { BIRDBRAIN_E2E_SHARING_OFF: '1' })
     page = await readyPage(app)
 
     // The next launch emptied it, kept the number retired and left the live pin alone.
-    expect(await pinNote(page, gone)).toBe('')
+    expect(await pinNote(page, captureId, gone)).toBe('')
     const read = await page.evaluate(async (id) => {
       const { birdbrain } = window as unknown as { birdbrain: BirdbrainAPI }
       const bundle = await birdbrain.annotations.get(id)

@@ -273,6 +273,8 @@ const CODE_LABELS: Record<LogCode, string> = {
   'searchFields.unreviewed_failed': "Couldn't list this case's unreviewed captures",
   'sharing.stream_failed': 'An incoming sharing request failed',
   'sharing.first_session_failed': "Joined the Case, but the first sync didn't complete",
+  'sharing.older_member':
+    "A teammate's Birdbrain is older and sent no annotations on images this sync",
   'sharing.binding_unavailable': "Shared Cases can't run on this computer",
   'sharing.accept_failed': 'Stopped accepting connections from teammates',
   'sharing.connection_failed': "A teammate's connection failed before it started",

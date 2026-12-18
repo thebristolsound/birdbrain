@@ -891,7 +891,10 @@ test.describe('Annotations on an image Exhibit', () => {
     await page.mouse.click(pinAt.x, pinAt.y)
     await page.getByPlaceholder('What does this pin mark?').fill('Ferry moored at North Pier')
     await page.getByRole('button', { name: 'Add pin', exact: true }).click()
-    await expect(page.getByTestId('pin-legend')).toContainText('Ferry moored at North Pier')
+    // The Pins tab sits beside the image's editor, where the Capture viewer's tabs are not shown.
+    await expect(page.getByTestId('image-pins').getByTestId('pins-tab-row')).toContainText(
+      'Ferry moored at North Pier'
+    )
 
     await expect
       .poll(async () => (await stored(page, id)).annotations?.shapes.map((s) => s.kind))

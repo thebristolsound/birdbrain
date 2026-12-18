@@ -495,8 +495,8 @@ export function upsertPinOf(params: UpsertAnnotationPinParams): AnnotationPin {
   return writesToExhibit(params.captureId) ? upsertExhibitPin(params) : upsertPin(params)
 }
 
-// A pin id is held in one of the two pin tables, never both: both are keyed by id, and the
-// editor mints each one new.
+// The editor mints each pin id new, so a pin it made is in one of the two pin tables. A received
+// or imported pin can reuse an id from the other table, which nothing here refuses yet (#2577).
 function onExhibit(pinId: string): boolean {
   return (
     getDb().prepare('SELECT 1 FROM exhibit_annotation_pins WHERE id = ?').get(pinId) !== undefined

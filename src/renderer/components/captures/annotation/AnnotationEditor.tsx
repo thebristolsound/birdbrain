@@ -247,8 +247,9 @@ export function AnnotationEditor(props: Props) {
     const next = legendOpenShapeId === shapeId ? null : shapeId
     setLegendOpenShapeId(next)
     // Selecting the pin draws its ring on the canvas, which is how the open
-    // row points at the mark it describes.
-    editor.select(next)
+    // row points at the mark it describes. The preview draws no ring, and a
+    // selection it hid would be left for a Delete after it.
+    if (!previewing) editor.select(next)
   }
 
   const warnedPins = pinsUnderRedaction(editor.shapes)
@@ -268,7 +269,7 @@ export function AnnotationEditor(props: Props) {
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
         // committed by the next release.
         draft={overlayVisible && editing ? editor.draft : null}
-        // The preview draws no selection, though a legend row there still selects its pin.
+        // The preview draws no selection.
         selectedIds={previewing ? NO_IDS : editor.selectedIds}
         onSelect={(ids) => {
           // A click on the canvas selects nothing while reading, where a selection would be the

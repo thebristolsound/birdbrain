@@ -771,7 +771,7 @@ describe('AnnotationEditor in Preview report', () => {
     expect(screen.getByTestId('canvas-mode').textContent).toBe('editable')
   })
 
-  it('outlines and deletes nothing, even a pin its legend row selected', async () => {
+  it('outlines, selects and deletes nothing from a row of the pin legend', async () => {
     renderEditor()
     fireEvent.click(screen.getByText('viewer preview'))
     const legend = await screen.findByTestId('pin-legend')
@@ -780,6 +780,11 @@ describe('AnnotationEditor in Preview report', () => {
     expect(selected()).toBe('')
     press('Delete')
     press('Backspace')
+    expect(screen.getByTestId('pin-xs').textContent).toBe('300,300')
+    // Nor does the row leave a selection behind, for a Delete after the preview to take.
+    fireEvent.click(screen.getByText('viewer preview'))
+    expect(selected()).toBe('')
+    press('Delete')
     expect(screen.getByTestId('pin-xs').textContent).toBe('300,300')
   })
 

@@ -12,6 +12,7 @@ import type { StoredImageRefusal, StoredImageResult } from '@shared/ipc'
 import { MIN_VISIBLE_PX, useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { AnnotationBanner } from '@renderer/components/captures/annotation/AnnotationBanner'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
+import { readableShapes } from '@renderer/components/captures/annotation/AnnotationEditor'
 import { overlayOwnsKeys } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
 import {
@@ -139,7 +140,7 @@ function AnnotationLayer({
       </div>
     )
   }
-  const shapes = bundle?.annotations?.shapes ?? []
+  const shapes = readableShapes(bundle?.annotations?.shapes ?? [])
   if (shapes.length === 0) return null
   return (
     <div className="pointer-events-none absolute inset-0" data-testid="image-tab-annotations">

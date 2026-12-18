@@ -43,7 +43,7 @@ test.describe('Annotations', () => {
     await page.locator('[role="button"]', { hasText: 'Annotations E2E Page' }).first().click()
 
     // Screenshot tab is active by default and opens for reading: Annotate brings the tools.
-    await page.getByRole('button', { name: 'Annotate', exact: true }).click({ timeout: 10000 })
+    await page.getByTestId('annotate-button').click({ timeout: 10000 })
     const rectangleTool = page.getByRole('button', { name: 'Rectangle' })
     await expect(rectangleTool).toBeVisible({ timeout: 10000 })
     await rectangleTool.click()
@@ -150,7 +150,7 @@ test.describe('Annotations', () => {
     )
 
     await page.locator('[role="button"]', { hasText: 'Zoom Pan E2E Page' }).first().click()
-    await page.getByRole('button', { name: 'Annotate', exact: true }).click({ timeout: 10000 })
+    await page.getByTestId('annotate-button').click({ timeout: 10000 })
     const rectangleTool = page.getByRole('button', { name: 'Rectangle' })
     await expect(rectangleTool).toBeVisible({ timeout: 10000 })
     // --- /Setup ---
@@ -370,7 +370,7 @@ test.describe('Annotations', () => {
       const { first } = await seedTwo(page)
       await open(page, 'Annotated Page')
       const bar = page.getByTestId('annotation-bar')
-      const annotate = page.getByRole('button', { name: 'Annotate', exact: true })
+      const annotate = page.getByTestId('annotate-button')
       await expect(annotate).toBeEnabled({ timeout: 10000 })
       await expect(page.locator('.konvajs-content').first()).toBeVisible()
       const listWidth = (await page.getByTestId('capture-list').boundingBox())!.width
@@ -397,7 +397,15 @@ test.describe('Annotations', () => {
       await expect(page.getByRole('button', { name: /^Done/ })).toBeVisible()
       await expect(page.getByRole('tablist')).toHaveCount(0)
 
-      // A tool's tooltip names it and its key, and the hint names its gesture.
+      // A tool's tooltip names it and its key, and the hint names its gesture. The hint hides
+      // while a toast shows, and the Case's "Case created" toast can outlast the check, so it is
+      // dismissed first.
+      const toasts = page.locator('[data-sonner-toast]')
+      await expect(async () => {
+        const dismiss = page.getByRole('button', { name: 'Dismiss' })
+        if ((await dismiss.count()) > 0) await dismiss.first().click({ timeout: 1000 })
+        await expect(toasts).toHaveCount(0, { timeout: 1000 })
+      }).toPass({ timeout: 10000 })
       await page.keyboard.press('r')
       const rectangle = bar.getByRole('button', { name: 'Rectangle' })
       await expect(rectangle).toHaveAttribute('aria-pressed', 'true')
@@ -456,7 +464,7 @@ test.describe('Annotations', () => {
     test('keeps a change made just before moving to the next Capture', async ({ page }) => {
       const { first } = await seedTwo(page)
       await open(page, 'Annotated Page')
-      await page.getByRole('button', { name: 'Annotate', exact: true }).click({ timeout: 10000 })
+      await page.getByTestId('annotate-button').click({ timeout: 10000 })
       await page.getByTestId('annotation-bar').getByRole('button', { name: 'Rectangle' }).click()
       // The list folds to its rail, whose pager steps to the other Capture, whichever side it is.
       const next = page.getByTitle('Next capture', { exact: true })

@@ -494,7 +494,7 @@ test.describe('README screenshots', () => {
 
     // --- 2. Annotate: rectangle + arrow + pinned comment --------------------
     // The Screenshot view opens for reading; Annotate brings the tools (#2530).
-    await page.getByRole('button', { name: 'Annotate', exact: true }).click()
+    await page.getByTestId('annotate-button').click()
     const rectangleTool = page.getByRole('button', { name: 'Rectangle' })
     await expect(rectangleTool).toBeVisible({ timeout: 10000 })
     await rectangleTool.click()

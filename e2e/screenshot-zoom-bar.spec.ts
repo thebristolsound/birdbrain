@@ -38,7 +38,7 @@ async function seedCaseAndCapture(page: import('@playwright/test').Page, caseNam
 test.describe('ScreenshotZoomBar', () => {
   test('zoom in/out and fit, hand toggle, and eye visibility', async ({ page }) => {
     await seedCaseAndCapture(page, 'Zoom Bar Basics')
-    await page.getByRole('button', { name: 'Annotate', exact: true }).click({ timeout: 10000 })
+    await page.getByTestId('annotate-button').click({ timeout: 10000 })
 
     // The percentage is the Fit button's text.
     const zoomLabel = page.getByRole('button', { name: 'Fit', exact: true })
@@ -77,7 +77,7 @@ test.describe('ScreenshotZoomBar', () => {
 
   test('hiding the annotations puts the drawing tools down until they show', async ({ page }) => {
     await seedCaseAndCapture(page, 'Zoom Bar Draw Hidden')
-    await page.getByRole('button', { name: 'Annotate', exact: true }).click({ timeout: 10000 })
+    await page.getByTestId('annotate-button').click({ timeout: 10000 })
 
     const rectangle = page.getByRole('button', { name: 'Rectangle' })
     await rectangle.click()

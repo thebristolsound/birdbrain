@@ -3647,6 +3647,27 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     })
   })
 
+  it.each(['exhibitAnnotations', 'exhibitAnnotationPins'])(
+    'refuses an archive whose %s name an image it does not carry',
+    async (key) => {
+      const { caseId } = await annotatedImage()
+      const archive = join(tempDir, 'images.birdbrain')
+      await exportCaseArchive(caseId, archive)
+      rewriteDataJson(archive, (data) => ({
+        ...data,
+        [key]: (data[key] as Record<string, unknown>[]).map((row) => ({
+          ...row,
+          exhibit_id: 'not-carried'
+        }))
+      }))
+      closeDatabase()
+      await initDatabase(':memory:')
+
+      await expect(importCaseArchive(archive)).rejects.toThrow(/not-carried/)
+      expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+    }
+  )
+
   it('refuses an archive whose layer names a Capture as its image', async () => {
     const { caseId } = await annotatedImage()
     const captureId = insertCapture({

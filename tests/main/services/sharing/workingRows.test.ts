@@ -510,6 +510,22 @@ describe('working-layer rows (#1512)', () => {
       ])
     })
 
+    it('refuses a pin naming a Capture deleted from the Case, as a copy that holds it does', () => {
+      share()
+      getDb()
+        .prepare('INSERT INTO deleted_captures (id, case_id) VALUES (?, ?)')
+        .run('capture-gone', caseId)
+      const { accepted, refusedByRule } = verifyTableRows(
+        [remoteTableRow('exhibit_annotation_pins', pinFields('p9', 'capture-gone'), 23)],
+        'exhibit_annotation_pins',
+        roster(),
+        REMOTE_ID,
+        caseId
+      )
+      expect(accepted).toEqual([])
+      expect(refusedByRule.map(({ version }) => version)).toEqual([23])
+    })
+
     it('refuses a layer and a pin naming a document Exhibit, and the stored cursor moves past them', () => {
       share()
       const documentId = '0196f7a2-aaaa-bbbb-cccc-0000000000d1'

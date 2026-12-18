@@ -250,6 +250,12 @@ function writePin(surface: Surface, params: UpsertAnnotationPinParams): Annotati
       }
     }
 
+    // A layer from an archive can draw a pin the archive did not carry, under any id.
+    const other = surface === CAPTURE ? EXHIBIT.pins : CAPTURE.pins
+    if (params.id && db.prepare(`SELECT 1 FROM ${other} WHERE id = ?`).get(params.id)) {
+      throw new Error(`Pin ${params.id} is held in ${other}, so it cannot be written to ${pins}`)
+    }
+
     const id = params.id ?? randomUUID()
     // Numbered within this installation's pins on the Capture, tombstoned
     // ones included so a number is never reused: a member's numbers are
@@ -495,8 +501,8 @@ export function upsertPinOf(params: UpsertAnnotationPinParams): AnnotationPin {
   return writesToExhibit(params.captureId) ? upsertExhibitPin(params) : upsertPin(params)
 }
 
-// A pin's id is in one of the two pin tables at most: the editor mints each id new, the receive
-// step refuses an id the other table holds, and an archive import renames it (#2577).
+// A pin's id is in one of the two pin tables at most: writePin and the receive step refuse an id
+// the other table holds, and an archive import renames it (#2577).
 function onExhibit(pinId: string): boolean {
   return (
     getDb().prepare('SELECT 1 FROM exhibit_annotation_pins WHERE id = ?').get(pinId) !== undefined

@@ -203,6 +203,28 @@ describe('annotations on an image Exhibit (#2552)', () => {
     expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
   })
 
+  it('refuses to write a pin under an id the other surface holds, both ways', async () => {
+    const exhibit = await commit('pier.png', PNG)
+    const captureId = insertCapture({
+      caseId,
+      url: 'https://example.com',
+      title: 'Page',
+      hash: 'a'.repeat(64),
+      timestamp: '2026-12-18T00:00:00.000Z'
+    }).id
+    const onImage = upsertPinOf({ captureId: exhibit.id, body: 'Image' })
+    const onCapture = upsertPinOf({ captureId, body: 'Capture' })
+
+    expect(() => upsertPinOf({ captureId, id: onImage.id, body: 'x' })).toThrow(
+      /held in exhibit_annotation_pins/
+    )
+    expect(() => upsertPinOf({ captureId: exhibit.id, id: onCapture.id, body: 'x' })).toThrow(
+      /held in annotation_pins/
+    )
+    expect(getAnnotationsOf(captureId).pins.map(({ body }) => body)).toEqual(['Capture'])
+    expect(getAnnotationsOf(exhibit.id).pins.map(({ body }) => body)).toEqual(['Image'])
+  })
+
   it('removes the layer and pins of an image with its Case', async () => {
     const exhibit = await commit('pier.png', PNG)
     saveAnnotationsOf({ captureId: exhibit.id, shapes: [ARROW], imageWidth: 1, imageHeight: 1 })

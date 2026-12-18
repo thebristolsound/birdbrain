@@ -701,15 +701,17 @@ export function recordTableRowCursor(
     .run(caseId, author, table, version)
 }
 
-// Whether this database holds `id` as a Capture: in `captures`, or as an Exhibit of the kind
-// `capture`. A Capture's screenshot keeps its annotations in `annotations`, so a row of the
-// image Exhibit tables on one is refused, written here or received (#2552).
+// Whether `id` is a Capture's: one this database holds in `captures` or as an Exhibit of the kind
+// `capture`, or one it records as deleted from a Shared Case. A Capture's screenshot keeps its
+// annotations in `annotations`, so a row of the image Exhibit tables on one is refused, written
+// here or received (#2552).
 export function isCaptureExhibit(id: string): boolean {
   return (
     getDb()
       .prepare(
         `SELECT 1 FROM captures WHERE id = @id
-         UNION ALL SELECT 1 FROM exhibits WHERE id = @id AND kind = 'capture' LIMIT 1`
+         UNION ALL SELECT 1 FROM exhibits WHERE id = @id AND kind = 'capture'
+         UNION ALL SELECT 1 FROM deleted_captures WHERE id = @id LIMIT 1`
       )
       .get({ id }) !== undefined
   )

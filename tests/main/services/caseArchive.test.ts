@@ -3457,7 +3457,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
-  async function annotatedImage(): Promise<{ caseId: string; exhibitId: string; hash: string }> {
+  async function commitImage(): Promise<{ caseId: string; exhibitId: string }> {
     const caseId = createCase({ name: 'Images', description: '' }).id
     ensureCaseDir(caseId)
     initManifest(join(getStorageRoot(), caseId))
@@ -3468,19 +3468,20 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
       outcomes: [outcome]
     } = await commitStagedFiles(caseId, [staged.id])
     if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+    return { caseId, exhibitId: outcome.exhibitId }
+  }
+
+  async function annotatedImage(): Promise<{ caseId: string; exhibitId: string; hash: string }> {
+    const { caseId, exhibitId } = await commitImage()
     saveAnnotationsOf({
-      captureId: outcome.exhibitId,
+      captureId: exhibitId,
       shapes: [...SHAPES],
       imageWidth: 1,
       imageHeight: 1
     })
-    upsertPinOf({ captureId: outcome.exhibitId, body: 'Moored' })
-    upsertPinOf({ captureId: outcome.exhibitId, body: 'Gangway' })
-    return {
-      caseId,
-      exhibitId: outcome.exhibitId,
-      hash: createHash('sha256').update(PNG).digest('hex')
-    }
+    upsertPinOf({ captureId: exhibitId, body: 'Moored' })
+    upsertPinOf({ captureId: exhibitId, body: 'Gangway' })
+    return { caseId, exhibitId, hash: createHash('sha256').update(PNG).digest('hex') }
   }
 
   it('exports and restores the layer and pins, and the image still verifies', async () => {
@@ -3665,6 +3666,42 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
 
       await expect(importCaseArchive(archive)).rejects.toThrow(/not-carried/)
       expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+    }
+  )
+
+  // The id map leaves an id the archive does not carry as it is, so the row would land on the
+  // image another Case holds under it.
+  it.each(['exhibitAnnotations', 'exhibitAnnotationPins'])(
+    'refuses an archive whose %s name an image of another Case here, and writes nothing there',
+    async (key) => {
+      const { caseId } = await annotatedImage()
+      const archive = join(tempDir, 'images.birdbrain')
+      await exportCaseArchive(caseId, archive)
+      const other = await commitImage()
+      rewriteDataJson(archive, (data) => ({
+        ...data,
+        exhibitAnnotations: [],
+        exhibitAnnotationPins: [],
+        [key]: (data[key] as Record<string, unknown>[]).map((row) => ({
+          ...row,
+          exhibit_id: other.exhibitId
+        }))
+      }))
+      const held = () =>
+        ['cases', 'exhibits', 'exhibit_annotations', 'exhibit_annotation_pins'].map((table) =>
+          JSON.stringify(getDb().prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
+        )
+      const before = held()
+
+      await expect(importCaseArchive(archive)).rejects.toThrow(
+        new RegExp(`names Exhibit ${other.exhibitId}, which the archive does not carry`)
+      )
+      expect(held()).toEqual(before)
+      expect(getAnnotationsOf(other.exhibitId)).toEqual({
+        annotations: null,
+        pins: [],
+        deletedPins: []
+      })
     }
   )
 

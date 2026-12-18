@@ -4,7 +4,7 @@ import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { invalidateAfterTagApply } from '@renderer/lib/api/tags'
-import { invalidateNoteQueries } from '@renderer/lib/api/notes'
+import { invalidateNoteQueries, invalidateNotesOfDeletedCaptures } from '@renderer/lib/api/notes'
 import { sessionQueryOptions } from '@renderer/lib/api/session'
 import {
   followLaunchedBrowserPopOut,
@@ -127,6 +127,8 @@ export function useServerStatus() {
       queryClient.invalidateQueries({ queryKey: queryKeys.sharingSyncState(caseId) })
       // An open Capture shows the members' annotations the round brought, as its report prints them.
       refetchAnnotationsAfterSync(queryClient)
+      // It can also bring their Notes, and the record of who deleted a Capture (#2540).
+      invalidateNotesOfDeletedCaptures(queryClient, caseId)
     })
 
     // Deep links (birdbrain://) from the extension popup route the window here.

@@ -1797,6 +1797,11 @@ export interface NotePin {
   captureDeleted: boolean
   /** Another member's pin, or its own copy listed in place of a Note: read only here. */
   readOnly: boolean
+  /**
+   * The row is the pin's own copy, with no Note behind it. A Note of another author can hold the
+   * pin's id, so beside that Note the id alone does not name this row.
+   */
+  copy?: true
 }
 
 /** Who deleted a Capture of a Shared Case, and when, as their chain records it. */

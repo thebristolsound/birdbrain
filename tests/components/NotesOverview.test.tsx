@@ -555,6 +555,32 @@ describe('pin notes in Notes', () => {
     )
   })
 
+  // A pin whose id a Note of another author holds is listed by its own copy, beside that Note.
+  it('opens each of two rows that share an id', async () => {
+    const copy = pinNote('same', { readOnly: true, copy: true }, 'The pin’s own text')
+    notes = [makeNote('same', 'Their note', { body: 'Another author wrote this' }), copy]
+    renderNotes()
+    const rows = await screen.findAllByTestId('note-row-same')
+    const body = () => screen.getByTestId('note-body-input').textContent
+    await waitFor(() => expect(body()).toBe('Another author wrote this'))
+    fireEvent.click(rows[1])
+    await waitFor(() => expect(body()).toBe('The pin’s own text'))
+    fireEvent.click(rows[0])
+    await waitFor(() => expect(body()).toBe('Another author wrote this'))
+  })
+
+  it('keeps a row open when the Note of a pin arrives in place of its copy', async () => {
+    notes = [
+      makeNote('first', 'First', { body: 'Another note' }),
+      pinNote('pin-b', { readOnly: true }, 'As its author wrote it')
+    ]
+    useAppStore.getState().setSelectedNoteId('copy:pin-b')
+    renderNotes()
+    expect((await screen.findByTestId('note-body-input')).textContent).toBe(
+      'As its author wrote it'
+    )
+  })
+
   it('says who deleted the Capture under a pin note, and keeps the note', async () => {
     deletions = [
       { captureId: 'cap-1', operatorName: 'J. Lind', timestamp: '2026-12-13T09:00:00.000Z' }

@@ -132,6 +132,8 @@ function PinNoteSearchPanel({ caseId, initialQuery, inputRef }: PanelProps) {
   }
 
   const open = ({ id, caseId: noteCase, pin }: PinNote) => {
+    // While the text's own results are still being read, the rows are the last text's.
+    if (isPlaceholderData) return
     close()
     if (pin.captureDeleted) {
       useAppStore.getState().setSelectedNoteId(id)
@@ -148,8 +150,7 @@ function PinNoteSearchPanel({ caseId, initialQuery, inputRef }: PanelProps) {
       if (rows.length > 0) move(current + (e.key === 'ArrowDown' ? 1 : -1))
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      // While the text's own results are still being read, the rows are the last text's.
-      if (!isPlaceholderData && rows[current]) open(rows[current].note)
+      if (rows[current]) open(rows[current].note)
     }
   }
 

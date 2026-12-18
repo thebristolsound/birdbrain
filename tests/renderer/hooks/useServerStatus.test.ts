@@ -384,6 +384,9 @@ describe('useServerStatus', () => {
     // The Members tab and the sync pill (#1514) read these two.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.sharingMembers('case-7') })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.sharingSyncState('case-7') })
+    // A member's pin notes, and who deleted a Capture (#2540).
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.notes('case-7') })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.captureDeletions('case-7') })
   })
 
   // #2546: a sync round can bring a member's annotations to the Capture that is open.

@@ -50,6 +50,8 @@ vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/extractedDataRepo', () => extractedDataRepo)
 vi.mock('@main/services/db/noteRepo', () => noteRepo)
 vi.mock('@main/services/db/noteReferenceRepo', () => noteReferenceRepo)
+const captureDeletions = vi.hoisted(() => vi.fn())
+vi.mock('@main/services/captureDeletions', () => ({ captureDeletions }))
 
 const { noteHandlers } = await import('@main/ipc/noteHandlers')
 
@@ -66,6 +68,15 @@ describe('noteHandlers', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('answers who deleted the Captures of a Case', () => {
+    const { handlers } = setup()
+    const deletions = [{ captureId: 'cap', operatorName: 'J. Lind', timestamp: '2026-12-13' }]
+    captureDeletions.mockReturnValueOnce(deletions)
+    expect(handlers['notes:captureDeletions'](caller, 'c1')).toBe(deletions)
+    expect(captureDeletions).toHaveBeenCalledWith('c1')
+    expect(() => handlers['notes:captureDeletions'](caller, 7 as never)).toThrow(IpcFailure)
   })
 
   it('maps cross-case anchor and mention errors on notes:create and notes:update', () => {

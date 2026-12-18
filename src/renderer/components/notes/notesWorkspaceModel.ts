@@ -10,6 +10,11 @@ import {
 } from '@shared/noteDoc'
 import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
 
+// What names a row of the Notes list: the note's id, marked for a pin's own copy, beside which a
+// Note of another author can hold the same id.
+export const copyRowKey = (pinId: string): string => `copy:${pinId}`
+export const rowKey = (note: Note): string => (note.pin?.copy ? copyRowKey(note.id) : note.id)
+
 export type NoteSort = 'newest' | 'oldest' | 'title'
 export type NoteDateFilter = 'all' | 'today' | '7days'
 // Every note, or only the Notes behind pins (#2540).

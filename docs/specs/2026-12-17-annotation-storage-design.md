@@ -349,6 +349,10 @@ A pin's note leaves the app only when both of these hold, in the legend and in `
 each pin shows by the read rule, so a pin whose Note is not written yet is there with its own copy,
 as the legend prints it. An ordinary Note otherwise keeps its present rule.
 
+**Limit: a Mention in a copy.** A pin's own copy holds a Mention as its label alone. While the Note
+of another member's pin has not arrived, the second condition therefore cannot see a Mention in the
+copy, and a selection export prints that label.
+
 | Pins | Notes | Legend           | `notes.md`                                                      |
 | ---- | ----- | ---------------- | --------------------------------------------------------------- |
 | On   | On    | Prints pin notes | Holds pin notes and other Notes                                 |

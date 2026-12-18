@@ -33,13 +33,16 @@ import { NoteWorkspaceDetail } from '@renderer/components/notes/NoteWorkspaceDet
 import { NoteListRow } from '@renderer/components/notes/NoteListRow'
 import { useMentionResolver } from '@renderer/components/notes/mention/useMentionSources'
 import {
+  copyRowKey,
   filterNotes,
+  rowKey,
   usedNoteTags,
   type NoteSort,
   type NoteDateFilter,
   type NoteKindFilter
 } from '@renderer/components/notes/notesWorkspaceModel'
 import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
+import type { Note } from '@shared/types'
 
 const menuClass =
   'z-50 min-w-44 rounded-md border border-border bg-surface p-1 text-xs text-text-secondary shadow-xl'
@@ -77,7 +80,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const reduceMotion = useReduceMotion()
   const requestedId = useAppStore((s) => s.selectedNoteId)
   const [selectedId, setSelectedId] = useState<string | null>(requestedId)
-  const [createdNote, setCreatedNote] = useState<import('@shared/types').Note | null>(null)
+  const [createdNote, setCreatedNote] = useState<Note | null>(null)
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [searchKey, setSearchKey] = useState(0)
   const [sort, setSort] = useState<NoteSort>('newest')
@@ -104,13 +107,18 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     createdNote && !allNotes.some((n) => n.id === createdNote.id)
       ? [createdNote, ...allNotes]
       : allNotes
-  const selected = all.find((n) => n.id === selectedId) ?? all[0]
+  // By id too: a pin's copy gives way to its Note when that arrives.
+  const selected =
+    all.find((n) => rowKey(n) === selectedId) ??
+    all.find((n) => selectedId === copyRowKey(n.id)) ??
+    all.find((n) => n.id === selectedId) ??
+    all[0]
   // The date filters are relative, so the memo also expires as the cutoff moves.
   const nowTick = useTimeTick(60_000)
   const nowMs = useMemo(() => Date.now(), [nowTick])
   // A search hit is read from the list, which knows the pin behind a pin's Note (#2540).
   const hits = useMemo(
-    () => (search.data ?? []).map((hit) => all.find((n) => n.id === hit.id) ?? hit),
+    () => (search.data ?? []).map((hit) => all.find((n) => rowKey(n) === hit.id) ?? hit),
     [search.data, all]
   )
   const notes = useMemo(
@@ -127,10 +135,10 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     if (createdNote && allNotes.some((note) => note.id === createdNote.id)) setCreatedNote(null)
   }, [allNotes, createdNote])
 
-  async function selectNote(id: string) {
+  async function selectNote(note: Note) {
     if (flushRef.current && !(await flushRef.current())) return false
-    setSelectedId(id)
-    useAppStore.getState().setSelectedNoteId(id)
+    setSelectedId(rowKey(note))
+    useAppStore.getState().setSelectedNoteId(rowKey(note))
     return true
   }
   useEffect(() => {
@@ -207,16 +215,16 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
       </div>
     )
 
-  const selectedIndex = selected ? notes.findIndex((n) => n.id === selected.id) : -1
+  const selectedIndex = selected ? notes.findIndex((n) => rowKey(n) === rowKey(selected)) : -1
 
   const detail = selected ? (
     <NoteWorkspaceDetail
-      key={selected.id}
+      key={rowKey(selected)}
       note={selected}
       notes={all}
       flushRef={flushRef}
       onDelete={deleteNote}
-      requestDelete={deleteRequest === selected.id}
+      requestDelete={deleteRequest === rowKey(selected)}
       clearDeleteRequest={() => setDeleteRequest(null)}
     />
   ) : (
@@ -409,7 +417,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
         ) : (
           notes.map((note) => (
             <EntityContextMenu
-              key={note.id}
+              key={rowKey(note)}
               target={{
                 kind: 'note',
                 noteId: note.id,
@@ -417,7 +425,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
                 sourceUrl: note.sourceUrl ?? null,
                 actions: {
                   edit: () => {
-                    void selectNote(note.id)
+                    void selectNote(note)
                   },
                   openSourceUrl: () => {
                     if (note.sourceUrl)
@@ -426,9 +434,9 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
                       )
                   },
                   remove: () => {
-                    void selectNote(note.id).then((selected) => {
+                    void selectNote(note).then((selected) => {
                       // Another member's pin note is theirs to delete.
-                      if (selected && !note.pin?.readOnly) setDeleteRequest(note.id)
+                      if (selected && !note.pin?.readOnly) setDeleteRequest(rowKey(note))
                     })
                   }
                 }
@@ -436,10 +444,10 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
             >
               <NoteListRow
                 note={note}
-                selected={selected?.id === note.id}
+                selected={selected !== undefined && rowKey(selected) === rowKey(note)}
                 view={view}
                 resolve={resolve}
-                onSelect={() => void selectNote(note.id)}
+                onSelect={() => void selectNote(note)}
               />
             </EntityContextMenu>
           ))
@@ -466,8 +474,8 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
           testId="notes-list-rail"
           count={all.length}
           onExpand={() => setCollapsed(false)}
-          onPrev={() => void selectNote(notes[selectedIndex - 1].id)}
-          onNext={() => void selectNote(notes[selectedIndex + 1].id)}
+          onPrev={() => void selectNote(notes[selectedIndex - 1])}
+          onNext={() => void selectNote(notes[selectedIndex + 1])}
           canGoPrev={selectedIndex > 0}
           canGoNext={selectedIndex >= 0 && selectedIndex < notes.length - 1}
         />

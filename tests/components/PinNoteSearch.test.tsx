@@ -311,7 +311,9 @@ describe('its results', () => {
     searchPins.mockReturnValueOnce(new Promise(() => {}))
     type('inspection n')
     press('Enter')
+    fireEvent.click(rows()[1])
     expect(navigate).not.toHaveBeenCalled()
+    expect(useAppStore.getState().pinSearch).not.toBeNull()
   })
 
   it('do not open a row of an earlier search before this one is answered', async () => {

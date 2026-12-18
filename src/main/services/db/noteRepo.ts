@@ -170,7 +170,8 @@ function notePins(caseId: string, pins: CasePinNote[]): Map<string, NotePin> {
         authorHue: pin.author === null ? 'accent' : hueFor(members, self, pin.author),
         captureDeleted: pin.captureDeleted,
         // Another member's pin, or a pin's own copy standing in for its Note.
-        readOnly: pin.author !== null || !pin.hasNote
+        readOnly: pin.author !== null || !pin.hasNote,
+        ...(pin.hasNote ? {} : { copy: true as const })
       }
     ])
   )
@@ -392,6 +393,17 @@ export function deleteNote(id: string): boolean {
     }
     return true
   })
+}
+
+// For a Note removed outright, as Settings > Database does in a Case nobody shared: empties the copy
+// its pin keeps, which would otherwise show again, and come back as a Note at the next start.
+export function emptyPinOfRemovedNote(id: string): void {
+  const pin = ownPinOfNote(id)
+  if (!pin || pin.deleted) return
+  getDb()
+    .prepare(`UPDATE ${pin.table} SET body = '', updated_at = ? WHERE id = ?`)
+    .run(new Date().toISOString(), id)
+  signLocalRow(pin.table, { id }, { deletedAt: null })
 }
 
 // Writes this installation's Note for its pin `id` with the text given: inserted, updated, or

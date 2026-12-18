@@ -428,6 +428,19 @@ describe('pin notes (#2540)', () => {
       expect(getDb().prepare('SELECT * FROM notes').all()).toEqual(once)
     })
 
+    // Settings > Database removes the row outright in a Case nobody shared.
+    it('does not bring back the text of a Note removed in Settings > Database', () => {
+      const cap = makeCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'Removed for good' })
+      expect(deleteRow('notes', { id: pin.id })).toBe(true)
+      expect(getAnnotations(cap.id).pins[0].body).toBe('')
+      expect(verifies('annotation_pins', pin.id)).toBe(true)
+      writeOwnPinNotes()
+      expect(noteRow(pin.id)?.body).toBe('')
+      const texts = getDb().prepare('SELECT body FROM notes UNION SELECT body FROM annotation_pins')
+      expect(texts.pluck().all()).toEqual([''])
+    })
+
     it("signs the Note only when the pin's row verifies under this installation's key", () => {
       const cap = makeCapture()
       olderPin(cap.id, 'unsigned', 'From an archive')
@@ -482,7 +495,8 @@ describe('pin notes (#2540)', () => {
             authorName: 'J. Lind',
             authorHue: 1,
             captureDeleted: false,
-            readOnly: true
+            readOnly: true,
+            copy: true
           }
         ]
       ])

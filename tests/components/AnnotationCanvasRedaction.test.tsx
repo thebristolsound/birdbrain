@@ -90,14 +90,18 @@ function drawnAt(node: Konva.Group | Konva.Shape): number {
 
 /** The kind of each mark on the marks layer, bottom first. The Redaction's tag is left out. */
 function drawnKinds(): string[] {
+  // Each mark is drawn in a group of its own (ShapeSlot); a pin's warning is left out.
+  const has = (node: Konva.Node, test: (n: Konva.Node) => boolean) =>
+    node instanceof Konva.Group && node.findOne(test) !== undefined
   return marks()
     .getChildren()
     .flatMap((node) => {
-      if (node instanceof Konva.Arrow) return ['arrow']
-      if (node instanceof Konva.Rect) return [node.fill() === '#facc15' ? 'highlight' : 'rect']
-      if (node instanceof Konva.Group && node.findOne('Path')) return ['pin']
-      if (node instanceof Konva.Group && node.findOne((n: Konva.Node) => n === redactionBox()))
-        return ['redact']
+      if (has(node, (n) => n.hasName('pin-warning'))) return []
+      if (has(node, (n) => n instanceof Konva.Arrow)) return ['arrow']
+      if (has(node, (n) => n instanceof Konva.Path)) return ['pin']
+      if (has(node, (n) => n instanceof Konva.Rect && n.stroke() === INK)) return ['redact']
+      if (has(node, (n) => n instanceof Konva.Rect && n.fill() === '#facc15')) return ['highlight']
+      if (has(node, (n) => n instanceof Konva.Rect)) return ['rect']
       return []
     })
 }
@@ -298,17 +302,12 @@ describe('Preview report', () => {
     ])
   })
 
-  it('shows no outline, tag, selection ring or warning, and takes no click', () => {
+  it('shows no outline, tag or warning, and takes no click', () => {
     stubMatchMedia(true)
-    preview([REDACTION, PIN], { selectedId: 'r' })
+    preview([REDACTION, PIN])
     const box = redactionBox()
     expect([box.strokeEnabled(), box.listening()]).toEqual([false, false])
     expect(textOf('Hidden in report')).toHaveLength(0)
-    expect(
-      stage()
-        .find('Rect')
-        .filter((r) => (r as Konva.Rect).stroke() === '#3b82f6')
-    ).toEqual([])
     expect(stage().find('.pin-warning')).toHaveLength(0)
     const pin = textOf('1')[0].getParent() as Konva.Group
     expect(pin.listening()).toBe(false)
@@ -363,12 +362,16 @@ describe('a pin under a Redaction', () => {
     expect(badges()).toHaveLength(0)
   })
 
-  it('opens the covered pin when its warning is clicked', () => {
+  it('opens the covered pin when its warning is pressed', () => {
     const onSelect = vi.fn()
     const onPinClick = vi.fn()
     draw([PIN, REDACTION], null, { onSelect, onPinClick })
-    badges()[0].fire('click')
-    expect(onSelect).toHaveBeenCalledWith('p')
+    // The press lands on the warning, drawn over the Redaction, as hit detection would find it.
+    const warning = badges()[0].findOne<Konva.Circle>('Circle')!
+    vi.spyOn(Konva.Stage.prototype, 'getIntersection').mockReturnValue(warning)
+    fireEvent.mouseDown(document.querySelector('.konvajs-content')!, { button: 0, buttons: 1 })
+    fireEvent.mouseUp(window, { button: 0 })
+    expect(onSelect).toHaveBeenCalledWith(['p'])
     expect(onPinClick).toHaveBeenCalledWith('pin-1')
   })
 })

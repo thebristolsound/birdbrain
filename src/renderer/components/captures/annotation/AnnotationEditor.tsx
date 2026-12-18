@@ -47,6 +47,7 @@ interface Props {
 }
 
 const EMPTY_ANNOTATIONS_VERSION_MARKER = '__empty__'
+const NO_IDS: string[] = []
 
 export function AnnotationEditor(props: Props) {
   const {
@@ -71,7 +72,7 @@ export function AnnotationEditor(props: Props) {
 
   const { data: bundle } = useQuery(annotationsQueryOptions(captureId))
   const mutations = useAnnotationsMutations(captureId)
-  const { setShapes, select, dirty } = editor
+  const { setShapes, dirty } = editor
 
   const [popoverPinShapeId, setPopoverPinShapeId] = useState<string | null>(null)
   // The pin dropped in this sitting whose note has not been added yet.
@@ -90,9 +91,8 @@ export function AnnotationEditor(props: Props) {
     if (!held || dirty) return
     if (syncedAnnotationsVersionRef.current === annotationsVersion) return
     setShapes(bundle?.annotations?.shapes ?? [])
-    select(null)
     syncedAnnotationsVersionRef.current = annotationsVersion
-  }, [held, dirty, setShapes, select, bundle?.annotations?.shapes, annotationsVersion])
+  }, [held, dirty, setShapes, bundle?.annotations?.shapes, annotationsVersion])
 
   const closePopover = () => {
     setPopoverPinShapeId(null)
@@ -138,7 +138,7 @@ export function AnnotationEditor(props: Props) {
         closePopover()
         return
       }
-      if (editor.selectedId !== null) {
+      if (editor.selectedIds.length > 0) {
         editor.select(null)
         setLegendOpenShapeId(null)
         return
@@ -148,9 +148,16 @@ export function AnnotationEditor(props: Props) {
     setTool: editor.setTool,
     getTool: () => editor.tool,
     canUseTool: (tool) => (overlayVisible && !previewing) || tool === 'select' || tool === 'hand',
-    // The preview changes nothing stored, though a legend row there still selects its pin.
+    // Hidden annotations cannot be seen to be selected, moved or deleted, and the preview
+    // changes nothing stored.
     removeSelected: () => {
-      if (!previewing && editor.selectedId) editor.removeShape(editor.selectedId)
+      if (overlayVisible && !previewing) editor.removeSelected()
+    },
+    selectAll: () => {
+      if (overlayVisible && !previewing) editor.selectAll()
+    },
+    nudge: (dx, dy) => {
+      if (overlayVisible && !previewing) editor.moveSelected(dx, dy)
     },
     undo: () => {
       if (!previewing) editor.undo()
@@ -261,15 +268,18 @@ export function AnnotationEditor(props: Props) {
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
         // committed by the next release.
         draft={overlayVisible && editing ? editor.draft : null}
-        selectedId={editor.selectedId}
-        onSelect={(id) => {
+        // The preview draws no selection, though a legend row there still selects its pin.
+        selectedIds={previewing ? NO_IDS : editor.selectedIds}
+        onSelect={(ids) => {
           // A click on the canvas selects nothing while reading, where a selection would be the
           // start of an edit.
           if (!editing) return
-          editor.select(id)
-          if (id === null) closePopover()
+          editor.selectMany(ids)
+          if (ids.length === 0) closePopover()
         }}
+        onMove={editor.moveSelected}
         onShapeChange={editor.updateShape}
+        deletion={editor.deletion}
         editable={overlayVisible && editing}
         preview={previewing}
         tool={editor.tool}

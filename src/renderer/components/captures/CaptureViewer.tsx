@@ -22,6 +22,7 @@ import { MhtmlViewer } from '@renderer/components/captures/MhtmlViewer'
 import { CaptureTextPanel } from '@renderer/components/captures/CaptureTextPanel'
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
+import { DeleteToast, useDeleteToast } from '@renderer/components/captures/annotation/DeleteToast'
 import { Button } from '@renderer/components/ui'
 import {
   AnnotateButton,
@@ -132,9 +133,10 @@ export function CaptureViewer() {
     if (currentIndex < pagerIds.length - 1) selectCapture(pagerIds[currentIndex + 1])
   }, [currentIndex, pagerIds, selectCapture])
 
-  // Keyboard navigation
+  // Keyboard navigation. While annotating the arrow keys move annotations instead.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || editing) return
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (e.key === 'ArrowLeft') goPrev()
@@ -142,7 +144,7 @@ export function CaptureViewer() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [goPrev, goNext])
+  }, [goPrev, goNext, editing])
 
   if (!selectedCaptureId || !capture || capture.caseId !== caseId) {
     if (captures.length === 0) return <main className="flex-1 bg-canvas" />
@@ -588,6 +590,8 @@ function ScreenshotTabPanel({
     onStopAnnotating()
   }
 
+  const deleteToast = useDeleteToast(editor, annotating)
+
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)
   const oneToOne = () => zoomPan.actualSize(zoomMs)
@@ -602,11 +606,8 @@ function ScreenshotTabPanel({
           canRedo={editor.canRedo && !previewing}
           onUndo={editor.undo}
           onRedo={editor.redo}
-          canDelete={editor.selectedId !== null && !previewing}
-          onDelete={() => {
-            if (!editor.selectedId) return
-            editor.removeShape(editor.selectedId)
-          }}
+          canDelete={overlayVisible && !previewing && editor.selectedIds.length > 0}
+          onDelete={editor.removeSelected}
           previewing={previewing}
           onPreviewChange={requestPreview}
           scale={zoomPan.scale}
@@ -648,7 +649,15 @@ function ScreenshotTabPanel({
                   key="hint"
                   tool={editor.tool}
                   overlayVisible={overlayVisible}
-                  drawing={editor.draft !== null}
+                  drawing={editor.draft !== null || deleteToast.deletion !== null}
+                  selectedCount={editor.selectedIds.length}
+                />
+              )}
+              {deleteToast.deletion && (
+                <DeleteToast
+                  key={`delete-${deleteToast.deletion.step}`}
+                  deletion={deleteToast.deletion}
+                  onUndo={deleteToast.undo}
                 />
               )}
               {annotating && (

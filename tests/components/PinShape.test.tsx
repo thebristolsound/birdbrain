@@ -143,20 +143,4 @@ describe('PinShape', () => {
     expect(onScreen[0].x).toBeCloseTo(x * scale, 6)
     expect(onScreen[0].y).toBeCloseTo(y * scale, 6)
   })
-
-  it('rings the head when selected', () => {
-    const { stage } = draw({}, 1, { selected: true })
-    const ring = stage.findOne<Konva.Circle>('Circle')
-    expect(ring?.getAbsolutePosition()).toEqual({ x: 100, y: 100 - 18.4 })
-  })
-
-  it('reports where a dragged pin lands, in image pixels', () => {
-    const onChange = vi.fn()
-    const { stage } = draw({}, 2, { onChange, draggable: true })
-    const group = stage.findOne<Konva.Group>('Group')
-    if (!group) throw new Error('no pin group')
-    group.position({ x: 140, y: 90 })
-    group.fire('dragend')
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ kind: 'pin', x: 140, y: 90 }))
-  })
 })

@@ -6,7 +6,7 @@ import useImage from 'use-image'
 import { EyeOff } from 'lucide-react'
 import type { AnnotationShape } from '@shared/types'
 import { coveredPixels } from '@shared/annotationOrder'
-import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
+import { motionReduced } from '@renderer/components/captures/annotation/canvasMotion'
 import {
   DRAFT_FILL,
   HATCH_ROTATION,
@@ -26,10 +26,6 @@ interface Props {
   // As the report prints it: solid black over the whole pixels it covers, with no outline or tag.
   printed?: boolean
   listening?: boolean
-  onSelect?: () => void
-  draggable?: boolean
-  onChange?: (next: AnnotationShape) => void
-  selected?: boolean
 }
 
 const TAG_TEXT = 'Hidden in report'
@@ -94,24 +90,13 @@ function useElapsed(running: boolean, until: number): number | null {
 }
 
 export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
-  {
-    shape,
-    scale = 1,
-    isDraft = false,
-    appear = false,
-    printed = false,
-    listening = true,
-    onSelect,
-    draggable = false,
-    onChange,
-    selected = false
-  },
+  { shape, scale = 1, isDraft = false, appear = false, printed = false, listening = true },
   ref
 ) {
   const density = Math.max(1, Math.ceil(Konva.pixelRatio))
   const [hatch] = useImage(hatchTileUrl(density))
   const [icon] = useImage(TAG_ICON_URL)
-  const reduceMotion = useReduceMotion()
+  const reduceMotion = motionReduced()
   const elapsed = useElapsed(appear && !isDraft && !reduceMotion, TAG_DELAY_MS + TAG_MS)
   const wipe = elapsed === null ? 1 : easeOut(clamp01(elapsed / WIPE_MS))
   const rise = elapsed === null ? 1 : easeOut(clamp01((elapsed - TAG_DELAY_MS) / TAG_MS))
@@ -146,14 +131,7 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
       strokeWidth={OUTLINE_WIDTH}
       strokeScaleEnabled={false}
       dash={isDraft ? [4, 3] : undefined}
-      listening={listening && !printed}
-      draggable={draggable && !printed}
-      onClick={onSelect}
-      onTap={onSelect}
-      onDragEnd={(e) => {
-        if (!onChange) return
-        onChange({ ...shape, x: e.target.x(), y: e.target.y() })
-      }}
+      listening={listening}
     />
   )
 
@@ -200,18 +178,6 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
             verticalAlign="middle"
           />
         </Group>
-      )}
-      {selected && !printed && (
-        <Rect
-          x={shape.x - 2}
-          y={shape.y - 2}
-          width={shape.w + 4}
-          height={shape.h + 4}
-          stroke="#3b82f6"
-          strokeWidth={1.5}
-          dash={[4, 4]}
-          listening={false}
-        />
       )}
     </>
   )

@@ -18,7 +18,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     draft: AnnotationShape | null
     editable: boolean
     preview?: boolean
-    onSelect: (id: string | null) => void
+    onSelect: (ids: string[]) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
   }) => (
@@ -28,7 +28,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       <span data-testid="canvas-editable">{String(props.editable)}</span>
       <span data-testid="canvas-preview">{String(Boolean(props.preview))}</span>
       {props.shapes.map((s) => (
-        <button key={s.id} onClick={() => props.onSelect(s.id)}>{`select ${s.id}`}</button>
+        <button key={s.id} onClick={() => props.onSelect([s.id])}>{`select ${s.id}`}</button>
       ))}
       <button
         onClick={() =>
@@ -37,8 +37,8 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
             id: 'drawn',
             x: 1,
             y: 2,
-            w: 3,
-            h: 4,
+            w: 30,
+            h: 40,
             stroke: '#ef4444',
             strokeWidth: 3
           })
@@ -313,8 +313,8 @@ describe('the bar', () => {
   const TOOLS: Array<[label: string, tooltip: string, hint: string]> = [
     ['Hand', 'HandSpace', 'Drag to pan'],
     ['Select', 'SelectV', 'Click to select. Drag to move.'],
-    ['Rectangle', 'RectangleR', 'Drag to draw.'],
-    ['Arrow', 'ArrowA', 'Drag from tail to point.'],
+    ['Rectangle', 'RectangleR', 'Drag to draw. Shift for a square.'],
+    ['Arrow', 'ArrowA', 'Drag from tail to point. Shift snaps to 45°.'],
     ['Highlight', 'HighlightH', 'Drag across text'],
     ['Pin', 'PinP', 'Click to drop a pin'],
     [
@@ -361,7 +361,7 @@ describe('the bar', () => {
     fireEvent.click(screen.getByText('begin draft'))
     expect(hint()).toBeNull()
     fireEvent.click(screen.getByText('commit draft'))
-    expect(hint()).toBe('Drag to draw.')
+    expect(hint()).toBe('Drag to draw. Shift for a square.')
 
     act(() => {
       toast('Something happened')
@@ -370,7 +370,7 @@ describe('the bar', () => {
     act(() => {
       toast.dismiss()
     })
-    await waitFor(() => expect(hint()).toBe('Drag to draw.'))
+    await waitFor(() => expect(hint()).toBe('Drag to draw. Shift for a square.'))
   })
 
   it('disables the drawing tools while the annotations are hidden', async () => {

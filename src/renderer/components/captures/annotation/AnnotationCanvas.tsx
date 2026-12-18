@@ -5,13 +5,36 @@ import type Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
 import { inDrawingOrder } from '@shared/annotationOrder'
 import type { RosterHue } from '@shared/memberHues'
-import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import type {
+  AnnotationTool,
+  Deletion
+} from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { RectShape } from '@renderer/components/captures/annotation/shapes/RectShape'
 import { ArrowShape } from '@renderer/components/captures/annotation/shapes/ArrowShape'
 import { RedactShape } from '@renderer/components/captures/annotation/shapes/RedactShape'
 import { PinShape } from '@renderer/components/captures/annotation/shapes/PinShape'
 import { PinWarningBadge } from '@renderer/components/captures/annotation/shapes/PinWarningBadge'
 import { pinsUnderRedaction } from '@renderer/components/captures/annotation/pinWarning'
+import { ShapeSlot } from '@renderer/components/captures/annotation/ShapeSlot'
+import {
+  HANDLE_CURSORS,
+  SelectionOverlay
+} from '@renderer/components/captures/annotation/SelectionOverlay'
+import { DeleteGhosts } from '@renderer/components/captures/annotation/DeleteGhosts'
+import {
+  boxFromPoints,
+  drawnHandle,
+  handleAt,
+  readout,
+  resizeShape,
+  snap45,
+  squareCorner,
+  touchesBox,
+  translateShape,
+  type Box,
+  type Handle,
+  type Point
+} from '@renderer/components/captures/annotation/shapeGeometry'
 
 interface Props {
   imageUrl: string
@@ -19,8 +42,14 @@ interface Props {
   imageHeight: number
   shapes: AnnotationShape[]
   draft: AnnotationShape | null
-  selectedId?: string | null
-  onSelect?: (id: string | null) => void
+  selectedIds?: string[]
+  // Replaces the selection.
+  onSelect?: (ids: string[]) => void
+  // Moves the selection by this many image pixels, as one step.
+  onMove?: (dx: number, dy: number) => void
+  // The last delete of a selection, whose shapes shrink away.
+  deletion?: Deletion | null
+  // Stores a shape resized from its handles, as one step.
   onShapeChange?: (next: AnnotationShape) => void
   editable?: boolean
   // The report's look: every mark in the order the report prints it, Redactions solid black.
@@ -30,7 +59,8 @@ interface Props {
   strokeWidth?: number
   onDraftBegin?: (shape: AnnotationShape) => void
   onDraftExtend?: (patch: Partial<Omit<AnnotationShape, 'kind' | 'id'>>) => void
-  onDraftCommit?: () => void
+  // Stores the draft, and returns what was stored: nothing when it was too small to keep.
+  onDraftCommit?: () => AnnotationShape | null | void
   onPinDrop?: (x: number, y: number) => void
   onPinClick?: (pinId: string) => void
   // The member hue of the layer's author, whose color every pin takes.
@@ -56,6 +86,59 @@ function heldBit(button: number): number {
   return 1 << button
 }
 
+// Screen pixels a press travels before it moves the selection or draws a box,
+// so a click that slips a little still only selects.
+const DRAG_SLOP = 3
+
+const NO_IDS: string[] = []
+
+// A press on a selected annotation, which moves the selection once it travels.
+interface MoveGesture {
+  button: number
+  // Image pixels, and the screen point for the slop.
+  start: Point
+  screen: Point
+  pressedId: string
+  // A press on one of several selected annotations narrows the selection to
+  // it when the press ends without a move.
+  narrowTo: string[] | null
+  moving: boolean
+}
+
+// A press on a handle of the one selected annotation, which resizes it.
+interface ResizeGesture {
+  button: number
+  handle: Handle
+  // Image pixels, and the screen point for the slop.
+  start: Point
+  screen: Point
+  shape: AnnotationShape
+  resizing: boolean
+}
+
+// What a drag step reads from a pointer or key event: where the pointer is, and Shift.
+interface PointerState {
+  clientX: number
+  clientY: number
+  shiftKey: boolean
+}
+
+// Screen pixels from the dragged handle to the readout's top left, and the room the readout
+// takes before it moves to the other side of the corner, inside the viewer.
+const READOUT_GAP = 10
+const READOUT_ROOM_X = 120
+const READOUT_ROOM_Y = 28
+
+// A press on empty space with Select, which draws a box that selects.
+interface BoxGesture {
+  button: number
+  start: Point
+  screen: Point
+  // Shift adds what the box touches to the selection.
+  adding: string[] | null
+  drawing: boolean
+}
+
 export function AnnotationCanvas(props: Props) {
   const {
     imageUrl,
@@ -63,8 +146,10 @@ export function AnnotationCanvas(props: Props) {
     imageHeight,
     shapes,
     draft,
-    selectedId = null,
+    selectedIds = NO_IDS,
     onSelect,
+    onMove,
+    deletion = null,
     onShapeChange,
     editable = false,
     preview = false,
@@ -116,6 +201,176 @@ export function AnnotationCanvas(props: Props) {
   // Where the current draft was pressed, in image pixels. A box draft cannot
   // give it back: its x and y are the top left corner, which moves with the drag.
   const pressPointRef = useRef<{ x: number; y: number } | null>(null)
+  const moveRef = useRef<MoveGesture | null>(null)
+  const boxRef = useRef<BoxGesture | null>(null)
+  // How far the selection has been dragged, in image pixels, until the release stores it.
+  const [offset, setOffsetState] = useState<Point | null>(null)
+  const [marquee, setMarqueeState] = useState<Box | null>(null)
+  // Mirror the two, for a release that comes before React draws the last move.
+  const offsetRef = useRef<Point | null>(null)
+  const marqueeRef = useRef<Box | null>(null)
+  const setOffset = (next: Point | null) => {
+    offsetRef.current = next
+    setOffsetState(next)
+  }
+  const setMarquee = (next: Box | null) => {
+    marqueeRef.current = next
+    setMarqueeState(next)
+  }
+  const [hoverId, setHoverId] = useState<string | null>(null)
+  const resizeRef = useRef<ResizeGesture | null>(null)
+  // The resized shape until the release stores it, mirrored as the offset is.
+  const [resized, setResizedState] = useState<AnnotationShape | null>(null)
+  const resizedRef = useRef<AnnotationShape | null>(null)
+  const setResized = (next: AnnotationShape | null) => {
+    resizedRef.current = next
+    setResizedState(next)
+  }
+  // Where the pointer is, in image pixels, while a shape is drawn or resized, for the readout.
+  const [readoutHandle, setReadoutHandle] = useState<Handle | null>(null)
+  // The last pointer position a drag step read, so Shift alone can redo the step.
+  const lastPointerRef = useRef<{ clientX: number; clientY: number } | null>(null)
+
+  // Leaving annotating ends a move or a box half done, so no later release stores it.
+  const [wasEditable, setWasEditable] = useState(editable)
+  if (wasEditable !== editable) {
+    setWasEditable(editable)
+    if (!editable) {
+      setOffsetState(null)
+      setMarqueeState(null)
+      setHoverId(null)
+      setResizedState(null)
+      setReadoutHandle(null)
+    }
+  }
+  useEffect(() => {
+    if (editable) return
+    moveRef.current = null
+    boxRef.current = null
+    resizeRef.current = null
+    offsetRef.current = null
+    marqueeRef.current = null
+    resizedRef.current = null
+    const stage = stageRef.current
+    if (stage) stage.container().style.cursor = ''
+  }, [editable])
+
+  const pointer = (stage: Konva.Stage, evt?: MouseEvent): Point | null => {
+    // The stage records the pointer only over its own element.
+    if (evt) stage.setPointersPositions(evt)
+    return stage.getRelativePointerPosition()
+  }
+
+  /** Presses on an annotation: Shift adds or removes it, and a plain press starts a move. */
+  const pressShape = (id: string, e: Konva.KonvaEventObject<MouseEvent>, at: Point) => {
+    if (e.evt.shiftKey) {
+      onSelect?.(
+        selectedIds.includes(id) ? selectedIds.filter((s) => s !== id) : [...selectedIds, id]
+      )
+      return
+    }
+    const already = selectedIds.includes(id)
+    if (!already) onSelect?.([id])
+    moveRef.current = {
+      button: e.evt.button,
+      start: at,
+      screen: { x: e.evt.clientX, y: e.evt.clientY },
+      pressedId: id,
+      narrowTo: already && selectedIds.length > 1 ? [id] : null,
+      moving: false
+    }
+  }
+
+  const finishMove = () => {
+    const gesture = moveRef.current
+    moveRef.current = null
+    if (!gesture) return
+    if (gesture.moving) {
+      const moved = offsetRef.current
+      setOffset(null)
+      if (moved && (moved.x !== 0 || moved.y !== 0)) onMove?.(moved.x, moved.y)
+      return
+    }
+    if (gesture.narrowTo) onSelect?.(gesture.narrowTo)
+    const pressed = shapes.find((s) => s.id === gesture.pressedId)
+    if (pressed?.kind === 'pin') onPinClick?.(pressed.pinId)
+  }
+
+  const finishResize = () => {
+    const gesture = resizeRef.current
+    const next = resizedRef.current
+    resizeRef.current = null
+    setResized(null)
+    setReadoutHandle(null)
+    const stage = stageRef.current
+    if (stage) stage.container().style.cursor = ''
+    if (!gesture?.resizing || !next) return
+    // Stored only while the shape is still the one pressed and still selected: an undo, a
+    // delete or Esc during the drag leaves it alone.
+    const current = shapes.find((s) => s.id === gesture.shape.id)
+    const same = (a: AnnotationShape | undefined, b: AnnotationShape) =>
+      JSON.stringify(a) === JSON.stringify(b)
+    if (!same(current, gesture.shape) || !selectedIds.includes(gesture.shape.id)) return
+    if (!same(next, gesture.shape)) onShapeChange?.(next)
+  }
+
+  /** One step of a resize, from a move or a Shift press or release. */
+  const resizeTo = (evt: PointerState) => {
+    const resize = resizeRef.current
+    const stage = stageRef.current
+    if (!resize || !stage) return
+    const travelled = Math.hypot(evt.clientX - resize.screen.x, evt.clientY - resize.screen.y)
+    if (!resize.resizing && travelled < DRAG_SLOP) return
+    resize.resizing = true
+    const pos = pointer(stage, evt as MouseEvent)
+    if (!pos) return
+    const { start, shape, handle } = resize
+    setResized(resizeShape(shape, handle, pos.x - start.x, pos.y - start.y, evt.shiftKey))
+    setReadoutHandle(handle)
+  }
+
+  /** One step of drawing, from a move or a Shift press or release. */
+  const extendTo = (evt: PointerState) => {
+    const stage = stageRef.current
+    const start = pressPointRef.current
+    if (!draft || !stage || !start) return
+    const pos = pointer(stage, evt as MouseEvent)
+    if (!pos) return
+    // Shift keeps a rectangle square and an arrow on 45 degree steps.
+    if (draft.kind === 'arrow') {
+      const end = evt.shiftKey ? snap45(start, pos) : pos
+      onDraftExtend?.({ x2: end.x, y2: end.y })
+      setReadoutHandle('end')
+    } else if (draft.kind === 'rect' || draft.kind === 'highlight' || draft.kind === 'redact') {
+      const corner = evt.shiftKey && draft.kind === 'rect' ? squareCorner(start, pos) : pos
+      onDraftExtend?.(boxFromPoints(start, corner))
+      setReadoutHandle(drawnHandle(start, corner))
+    }
+  }
+
+  // Stores the draft; a shape that is kept becomes the selection, and shows its handles.
+  const commitDrawn = () => {
+    drawButtonRef.current = null
+    setReadoutHandle(null)
+    const stored = onDraftCommit?.()
+    // Every way a drag ends commits through here, so a kept Redaction always wipes in.
+    if (draft?.kind === 'redact' && stored !== null) setAppearingId(draft.id)
+    if (stored && stored.kind !== 'pin') onSelect?.([stored.id])
+  }
+
+  const screenAt = (p: Point): Point => ({ x: p.x * scale + panX, y: p.y * scale + panY })
+
+  const finishBox = () => {
+    const gesture = boxRef.current
+    const marquee = marqueeRef.current
+    boxRef.current = null
+    setMarquee(null)
+    if (!gesture?.drawing || !marquee) return
+    const view = { scale, imageWidth, imageHeight }
+    const touched = shapes.filter((s) => touchesBox(s, marquee, view)).map((s) => s.id)
+    const kept = gesture.adding ?? []
+    onSelect?.([...kept, ...touched.filter((id) => !kept.includes(id))])
+  }
 
   const handleMouseDown = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
@@ -128,11 +383,50 @@ export function AnnotationCanvas(props: Props) {
         panStateRef.current = { x: e.evt.clientX, y: e.evt.clientY, button: e.evt.button }
         return
       }
-      if (e.target !== stage) return
-      onSelect?.(null)
-      if (!editable) return
+      if (!editable) {
+        if (e.target === stage) onSelect?.([])
+        return
+      }
+      // One gesture at a time: a second button pressed during a move or a box does nothing.
+      if (moveRef.current || boxRef.current || resizeRef.current) return
       const pos = stage.getRelativePointerPosition()
       if (!pos) return
+      // A Shift press before the first move redoes the step from here, not from an older gesture.
+      lastPointerRef.current = { clientX: e.evt.clientX, clientY: e.evt.clientY }
+      const left = e.evt.button === 0
+      const handle = (e.target as Konva.Node).getAttr('handle') as Handle | undefined
+      const sized = selectedIds.length === 1 && shapes.find((s) => s.id === selectedIds[0])
+      if (handle && sized) {
+        if (!left) return
+        resizeRef.current = {
+          button: e.evt.button,
+          handle,
+          start: pos,
+          screen: { x: e.evt.clientX, y: e.evt.clientY },
+          shape: sized,
+          resizing: false
+        }
+        stage.container().style.cursor = HANDLE_CURSORS[handle]
+        return
+      }
+      if (e.target !== stage) {
+        const slot = e.target.findAncestor('.annotation', true)
+        if (slot && left) pressShape(slot.id(), e, pos)
+        return
+      }
+      if (tool === 'select') {
+        if (!left) return
+        boxRef.current = {
+          button: e.evt.button,
+          start: pos,
+          screen: { x: e.evt.clientX, y: e.evt.clientY },
+          adding: e.evt.shiftKey ? selectedIds : null,
+          drawing: false
+        }
+        if (!e.evt.shiftKey) onSelect?.([])
+        return
+      }
+      onSelect?.([])
       const x = pos.x
       const y = pos.y
       if (tool === 'pin') {
@@ -172,14 +466,8 @@ export function AnnotationCanvas(props: Props) {
         })
       }
     },
-    [editable, tool, color, strokeWidth, onSelect, onDraftBegin, onPinDrop]
+    [editable, tool, color, strokeWidth, selectedIds, shapes, onSelect, onDraftBegin, onPinDrop]
   )
-
-  // Every way a drag ends commits through here, so a released Redaction always wipes in.
-  const commitDraft = useCallback(() => {
-    if (draft?.kind === 'redact') setAppearingId(draft.id)
-    onDraftCommit?.()
-  }, [draft, onDraftCommit])
 
   const handleMouseMove = useCallback(
     (evt: MouseEvent) => {
@@ -194,34 +482,66 @@ export function AnnotationCanvas(props: Props) {
         onPan?.(dx, dy)
         return
       }
-      if (!editable || !draft || drawButtonRef.current === null) return
-      if (isUp(drawButtonRef.current)) {
-        drawButtonRef.current = null
-        commitDraft()
+      const resize = resizeRef.current
+      if (resize) {
+        if (isUp(resize.button)) {
+          finishResize()
+          return
+        }
+        lastPointerRef.current = { clientX: evt.clientX, clientY: evt.clientY }
+        resizeTo(evt)
         return
       }
-      const stage = stageRef.current
-      if (!stage) return
-      // The stage records the pointer only over its own element.
-      stage.setPointersPositions(evt)
-      const pos = stage.getRelativePointerPosition()
-      if (!pos) return
-      const x = pos.x
-      const y = pos.y
-      if (draft.kind === 'arrow') {
-        onDraftExtend?.({ x2: x, y2: y })
-      } else if (draft.kind === 'rect' || draft.kind === 'highlight' || draft.kind === 'redact') {
-        const start = pressPointRef.current
-        if (!start) return
-        onDraftExtend?.({
-          x: Math.min(start.x, x),
-          y: Math.min(start.y, y),
-          w: Math.abs(x - start.x),
-          h: Math.abs(y - start.y)
-        })
+      const gesture = moveRef.current ?? boxRef.current
+      if (gesture) {
+        if (isUp(gesture.button)) {
+          if (moveRef.current) finishMove()
+          else finishBox()
+          return
+        }
+        const stage = stageRef.current
+        const pos = stage && pointer(stage, evt)
+        if (!pos) return
+        const travelled = Math.hypot(evt.clientX - gesture.screen.x, evt.clientY - gesture.screen.y)
+        const move = moveRef.current
+        if (move) {
+          if (!move.moving && travelled < DRAG_SLOP) return
+          move.moving = true
+          setOffset({ x: pos.x - move.start.x, y: pos.y - move.start.y })
+          return
+        }
+        const box = boxRef.current
+        if (!box || (!box.drawing && travelled < DRAG_SLOP)) return
+        box.drawing = true
+        setMarquee(boxFromPoints(box.start, pos))
+        return
       }
+      if (!editable || !draft || drawButtonRef.current === null) return
+      if (isUp(drawButtonRef.current)) {
+        commitDrawn()
+        return
+      }
+      lastPointerRef.current = { clientX: evt.clientX, clientY: evt.clientY }
+      extendTo(evt)
     },
-    [editable, draft, onDraftExtend, commitDraft, onPan]
+    [
+      editable,
+      draft,
+      shapes,
+      scale,
+      imageWidth,
+      imageHeight,
+      panX,
+      panY,
+      onSelect,
+      onMove,
+      onPinClick,
+      onShapeChange,
+      onDraftExtend,
+      onDraftCommit,
+      onPan,
+      selectedIds
+    ]
   )
 
   const handleMouseUp = useCallback(
@@ -230,12 +550,59 @@ export function AnnotationCanvas(props: Props) {
         panStateRef.current = null
         return
       }
+      if (moveRef.current?.button === evt.button) {
+        finishMove()
+        return
+      }
+      if (boxRef.current?.button === evt.button) {
+        finishBox()
+        return
+      }
+      // The release stores what the last step drew: a Shift change has already redone it.
+      if (resizeRef.current?.button === evt.button) {
+        finishResize()
+        return
+      }
       if (!editable || !draft || drawButtonRef.current !== evt.button) return
-      drawButtonRef.current = null
-      commitDraft()
+      commitDrawn()
     },
-    [editable, draft, commitDraft]
+    [
+      editable,
+      draft,
+      shapes,
+      scale,
+      imageWidth,
+      imageHeight,
+      onSelect,
+      onMove,
+      onPinClick,
+      onShapeChange,
+      onDraftExtend,
+      onDraftCommit,
+      selectedIds
+    ]
   )
+
+  // Shift pressed or let go with the pointer still redoes the step, so what is drawn and what
+  // the release stores follow Shift.
+  const handleShift = useCallback(
+    (evt: KeyboardEvent) => {
+      const last = lastPointerRef.current
+      if (evt.key !== 'Shift' || !last) return
+      const at = { ...last, shiftKey: evt.shiftKey }
+      if (resizeRef.current) resizeTo(at)
+      else if (editable && draft && drawButtonRef.current !== null) extendTo(at)
+    },
+    [editable, draft, shapes, scale, panX, panY, onDraftExtend]
+  )
+  useEffect(() => {
+    window.addEventListener('keydown', handleShift)
+    window.addEventListener('keyup', handleShift)
+    return () => {
+      window.removeEventListener('keydown', handleShift)
+      window.removeEventListener('keyup', handleShift)
+    }
+  }, [handleShift])
 
   // On the window, not the stage: the stage hears a move or a release only over
   // its own element, so a drag released past the viewer's edge would never end.
@@ -258,86 +625,69 @@ export function AnnotationCanvas(props: Props) {
     [onResetView]
   )
 
-  const allShapes = draft ? [...shapes, draft] : shapes
+  // While a drag moves the selection or resizes it, it is drawn where it would land.
+  const selected = new Set(selectedIds)
+  const placed = shapes.map((s) => {
+    if (resized?.id === s.id) return resized
+    if (offset && selected.has(s.id)) return translateShape(s, offset.x, offset.y)
+    return s
+  })
+  const allShapes = draft ? [...placed, draft] : placed
   const redacts = allShapes.filter((s) => s.kind === 'redact')
   const markup = allShapes.filter(
     (s) => s.kind === 'rect' || s.kind === 'highlight' || s.kind === 'arrow'
   )
   const pins = allShapes.filter((s) => s.kind === 'pin')
+  const view = { scale, imageWidth, imageHeight }
+  const onHover = editable ? setHoverId : undefined
   // The editor keeps the pins over the markup; the preview draws as the report prints. Both put
   // the Redactions last (inDrawingOrder), so a Redaction covers every other mark.
   const drawn = preview ? inDrawingOrder(allShapes) : [...markup, ...pins, ...redacts]
   // The preview shows what the report prints, and the report prints no warning.
-  const warned = preview ? new Set<string>() : pinsUnderRedaction(allShapes)
+  const underRedaction = preview ? new Set<string>() : pinsUnderRedaction(allShapes)
+  const warnedPins = pins.filter((s) => underRedaction.has(s.id))
 
-  const renderShape = (s: AnnotationShape) => {
-    const selected = !preview && selectedId === s.id
-    const draggable = editable && selected
-    const select = () => onSelect?.(s.id)
-    if (s.kind === 'arrow') {
+  const drawShape = (s: AnnotationShape, listening: boolean) => {
+    if (s.kind === 'redact') {
       return (
-        <ArrowShape
-          key={s.id}
+        <RedactShape
           shape={s}
-          selected={selected}
-          listening={editable}
-          draggable={draggable}
-          onSelect={select}
-          onChange={onShapeChange}
+          listening={listening}
+          scale={scale}
+          isDraft={s === draft}
+          appear={s.id === appearingId}
+          printed={preview}
         />
       )
     }
-    if (s.kind === 'rect' || s.kind === 'highlight') {
-      return (
-        <RectShape
-          key={s.id}
-          shape={s}
-          selected={selected}
-          listening={editable}
-          draggable={draggable}
-          onSelect={select}
-          onChange={onShapeChange}
-        />
-      )
-    }
+    if (s.kind === 'arrow') return <ArrowShape shape={s} listening={listening} />
     if (s.kind === 'pin') {
       return (
         <PinShape
-          key={s.id}
           shape={s}
           hue={pinHue}
           scale={scale}
           imageWidth={imageWidth}
           imageHeight={imageHeight}
-          selected={selected}
-          listening={!preview}
-          draggable={draggable}
-          onSelect={() => {
-            select()
-            onPinClick?.(s.pinId)
-          }}
-          onChange={onShapeChange}
+          listening={listening}
         />
       )
     }
-    return (
-      <RedactShape
-        key={s.id}
-        shape={s}
-        scale={scale}
-        isDraft={s === draft}
-        appear={s.id === appearingId}
-        printed={preview}
-        selected={selected}
-        listening={editable}
-        draggable={draggable}
-        onSelect={select}
-        onChange={onShapeChange}
-      />
-    )
+    return <RectShape shape={s} listening={listening} drawing={s === draft} />
   }
+  const slot = (s: AnnotationShape, listening: boolean) => (
+    <ShapeSlot
+      key={s.id}
+      shape={s}
+      lifted={offset !== null && selected.has(s.id)}
+      drawing={s === draft}
+      onHover={onHover}
+    >
+      {drawShape(s, listening)}
+    </ShapeSlot>
+  )
 
-  return (
+  const stageElement = (
     <Stage
       ref={stageRef}
       width={containerWidth}
@@ -365,23 +715,67 @@ export function AnnotationCanvas(props: Props) {
         )}
       </Layer>
       <Layer>
-        {drawn.map(renderShape)}
-        {pins
-          .filter((s) => warned.has(s.id))
-          .map((s) => (
+        {drawn.map((s) => slot(s, s.kind === 'pin' ? !preview : editable))}
+        {/* Each in a slot of its pin's, so a press on it takes the pin as a press on the pin does. */}
+        {warnedPins.map((s) => (
+          <ShapeSlot
+            key={`warning-${s.id}`}
+            shape={s}
+            lifted={offset !== null && selected.has(s.id)}
+            onHover={onHover}
+          >
             <PinWarningBadge
-              key={`warning-${s.id}`}
               shape={s}
               scale={scale}
               imageWidth={imageWidth}
               imageHeight={imageHeight}
-              onSelect={() => {
-                onSelect?.(s.id)
-                onPinClick?.(s.pinId)
-              }}
             />
-          ))}
+          </ShapeSlot>
+        ))}
+        <DeleteGhosts deletion={deletion} draw={(s) => drawShape(s, false)} />
       </Layer>
+      {/* While reading, a selection comes only from the pin legend, whose open row rings its pin. */}
+      {(editable || selectedIds.length > 0) && (
+        <Layer listening={editable}>
+          <SelectionOverlay
+            selected={placed.filter((s) => selected.has(s.id))}
+            hovered={!editable || offset ? null : (placed.find((s) => s.id === hoverId) ?? null)}
+            marquee={marquee}
+            // Only one annotation resizes at a time, and not while it is being moved.
+            handles={editable && offset === null && selectedIds.length === 1}
+            view={view}
+          />
+        </Layer>
+      )}
     </Stage>
+  )
+  // What is drawn or resized, sized in image pixels whatever the zoom.
+  const measured = resized ?? (editable ? draft : null)
+  const sizeText = measured && readoutHandle ? readout(measured) : null
+  const corner = measured && readoutHandle ? screenAt(handleAt(measured, readoutHandle)) : null
+  const flipX = corner !== null && corner.x + READOUT_GAP + READOUT_ROOM_X > containerWidth
+  const flipY = corner !== null && corner.y + READOUT_GAP + READOUT_ROOM_Y > containerHeight
+  return (
+    <>
+      {stageElement}
+      {sizeText && corner && (
+        <div
+          data-testid="annotation-size-readout"
+          className="pointer-events-none absolute z-20 rounded-[3px] bg-[#09090b] px-1.5 py-0.5 font-mono text-[11px] whitespace-nowrap text-[#fafafa]"
+          style={{
+            // Held inside the viewer when the handle is off screen.
+            left: flipX
+              ? Math.min(corner.x - READOUT_GAP, containerWidth)
+              : Math.max(corner.x + READOUT_GAP, 0),
+            top: flipY
+              ? Math.min(corner.y - READOUT_GAP, containerHeight)
+              : Math.max(corner.y + READOUT_GAP, 0),
+            transform: `translate(${flipX ? '-100%' : '0'}, ${flipY ? '-100%' : '0'})`
+          }}
+        >
+          {sizeText}
+        </div>
+      )}
+    </>
   )
 }

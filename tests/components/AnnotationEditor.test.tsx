@@ -10,11 +10,11 @@ import type { AnnotationPin, AnnotationShape, AnnotationsBundle } from '@shared/
 vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
   AnnotationCanvas: (props: {
     shapes: AnnotationShape[]
-    selectedId?: string | null
-    onSelect?: (id: string | null) => void
+    selectedIds?: string[]
+    onSelect?: (ids: string[]) => void
     onPinDrop?: (x: number, y: number) => void
     onPinClick?: (pinId: string) => void
-    onShapeChange?: (next: AnnotationShape) => void
+    onMove?: (dx: number, dy: number) => void
     editable?: boolean
     preview?: boolean
   }) => (
@@ -24,32 +24,38 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       </span>
       <button onClick={() => props.onPinDrop?.(400, 100)}>drop near top</button>
       <button onClick={() => props.onPinDrop?.(400, 900)}>drop near bottom</button>
-      <button onClick={() => props.onSelect?.(null)}>empty stage</button>
+      <button onClick={() => props.onSelect?.([])}>empty stage</button>
       {props.shapes.map((s) =>
         s.kind === 'pin' ? (
           <button
             key={s.id}
             onClick={() => {
-              props.onSelect?.(s.id)
+              props.onSelect?.([s.id])
               props.onPinClick?.(s.pinId)
             }}
           >
             {`canvas pin ${s.number}`}
           </button>
         ) : (
-          <button key={s.id} onClick={() => props.onSelect?.(s.id)}>
+          <button key={s.id} onClick={() => props.onSelect?.([s.id])}>
             {`canvas ${s.kind} ${s.id}`}
           </button>
         )
       )}
       {props.shapes.map((s) =>
         s.kind === 'pin' ? (
-          <button key={`drag-${s.id}`} onClick={() => props.onShapeChange?.({ ...s, x: s.x + 20 })}>
+          <button
+            key={`drag-${s.id}`}
+            onClick={() => {
+              props.onSelect?.([s.id])
+              props.onMove?.(20, 0)
+            }}
+          >
             {`drag pin ${s.number}`}
           </button>
         ) : null
       )}
-      <span data-testid="selected-shape">{props.selectedId ?? ''}</span>
+      <span data-testid="selected-shape">{(props.selectedIds ?? []).join(' ')}</span>
     </div>
   )
 }))
@@ -765,11 +771,13 @@ describe('AnnotationEditor in Preview report', () => {
     expect(screen.getByTestId('canvas-mode').textContent).toBe('editable')
   })
 
-  it('deletes nothing, even a pin its legend row selected', async () => {
+  it('outlines and deletes nothing, even a pin its legend row selected', async () => {
     renderEditor()
     fireEvent.click(screen.getByText('viewer preview'))
     const legend = await screen.findByTestId('pin-legend')
     fireEvent.click(within(legend).getAllByRole('button')[0])
+    // The canvas is handed no selection to outline.
+    expect(selected()).toBe('')
     press('Delete')
     press('Backspace')
     expect(screen.getByTestId('pin-xs').textContent).toBe('300,300')

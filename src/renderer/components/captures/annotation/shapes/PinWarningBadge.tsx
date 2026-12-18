@@ -9,7 +9,6 @@ interface Props {
   scale: number
   imageWidth: number
   imageHeight: number
-  onSelect?: () => void
 }
 
 const RADIUS = 6
@@ -24,9 +23,9 @@ function setTitle(e: Konva.KonvaEventObject<MouseEvent>, title: string) {
 
 /**
  * The warning on a pin under a Redaction. It is drawn over the Redaction, so the hatching never
- * hides it, and a click on it opens the pin the Redaction covers.
+ * hides it. The canvas puts it in a slot of the pin's, so a click on it opens the pin.
  */
-export function PinWarningBadge({ shape, scale, imageWidth, imageHeight, onSelect }: Props) {
+export function PinWarningBadge({ shape, scale, imageWidth, imageHeight }: Props) {
   const center = pinNumberCenter(pinTilt(shape.x, shape.y, imageWidth, imageHeight, scale))
   return (
     <Group
@@ -35,8 +34,6 @@ export function PinWarningBadge({ shape, scale, imageWidth, imageHeight, onSelec
       y={shape.y}
       scaleX={1 / scale}
       scaleY={1 / scale}
-      onClick={onSelect}
-      onTap={onSelect}
       onMouseEnter={(e) => setTitle(e, PIN_UNDER_REDACTION)}
       onMouseLeave={(e) => setTitle(e, '')}
     >

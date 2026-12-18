@@ -252,14 +252,14 @@ describe('changing course during a drag', () => {
     expect(boxOf(editor.shapes[0])).toEqual({ x: 200, y: 200, w: 100, h: 100 })
   })
 
-  it('stores no area for a drag that ends where it started', () => {
+  it('stores nothing for a drag that ends where it started', () => {
     drag([
       [200, 200],
       [150, 150],
       [100, 100],
       [200, 200]
     ])
-    expect(boxOf(editor.shapes[0])).toEqual({ x: 200, y: 200, w: 0, h: 0 })
+    expect(editor.shapes).toEqual([])
   })
 
   it('starts a second drag from its own press point', () => {

@@ -1,4 +1,4 @@
-import { Circle, Group, Path, Text } from 'react-konva'
+import { Group, Path, Text } from 'react-konva'
 import { pinColorFor, type RosterHue } from '@shared/memberHues'
 import type { AnnotationShape } from '@shared/types'
 import {
@@ -22,56 +22,17 @@ interface Props {
   imageWidth: number
   imageHeight: number
   listening?: boolean
-  onSelect?: () => void
-  draggable?: boolean
-  onChange?: (next: AnnotationShape) => void
-  selected?: boolean
 }
 
 // The box the number is centered in, inside the 22 px the border leaves.
 const LABEL_BOX = PIN_WIDTH - 4
 
-export function PinShape({
-  shape,
-  hue,
-  scale,
-  imageWidth,
-  imageHeight,
-  listening = true,
-  onSelect,
-  draggable = false,
-  onChange,
-  selected = false
-}: Props) {
+export function PinShape({ shape, hue, scale, imageWidth, imageHeight, listening = true }: Props) {
   const label = shape.number > 0 ? String(shape.number) : '…'
   const tilt = pinTilt(shape.x, shape.y, imageWidth, imageHeight, scale)
   const center = pinNumberCenter(tilt)
   return (
-    <Group
-      x={shape.x}
-      y={shape.y}
-      scaleX={1 / scale}
-      scaleY={1 / scale}
-      listening={listening}
-      draggable={draggable}
-      onClick={onSelect}
-      onTap={onSelect}
-      onDragEnd={(e) => {
-        if (!onChange) return
-        onChange({ ...shape, x: e.target.x(), y: e.target.y() })
-      }}
-    >
-      {selected && (
-        <Circle
-          x={center.x}
-          y={center.y}
-          radius={PIN_WIDTH / 2 + 4}
-          stroke="#3b82f6"
-          strokeWidth={1.5}
-          dash={[4, 4]}
-          listening={false}
-        />
-      )}
+    <Group x={shape.x} y={shape.y} scaleX={1 / scale} scaleY={1 / scale} listening={listening}>
       <Group rotation={tilt}>
         <Path
           data={PIN_OUTLINE_PATH}

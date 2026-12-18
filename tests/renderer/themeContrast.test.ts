@@ -204,6 +204,7 @@ describe('filled controls', () => {
     /(^|[\s'"`:!{}(])bg-(accent(-hover)?(\/[5-9]\d|\/100)?|ring|\[var\(--color-(accent|ring)\)\]|\(--color-(accent|ring)\))(?![-\w/[])/g
   const marks: Record<string, number> = {
     'components/captures/CaptureItem.tsx': 1,
+    'components/captures/annotation/DeleteToast.tsx': 1,
     'components/dashboard/caseTypeStyle.ts': 1,
     'components/dashboard/cases/NewCaseWizard.tsx': 1,
     'components/export/ExportProgress.tsx': 1,

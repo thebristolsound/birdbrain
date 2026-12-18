@@ -861,14 +861,26 @@ describe('AnnotationEditor in Preview report', () => {
 
   // The pin legend became the Pins tab (#2541): a row and the bracket keys show the pin there.
   it('outlines, selects and deletes nothing from a row of the Pins tab or a bracket key', async () => {
+    const marked = () => usePinFocusStore.getState().selected?.pinIds
     renderEditor()
     await screen.findByText('canvas pin 1')
+    // A pin shown while editing is not where the preview steps from: `[` starts at the last pin.
+    act(() => usePinFocusStore.getState().choose('cap1', 'p1'))
+    // The viewer clears the selection as the preview starts; this harness leaves it to Escape.
+    press('Escape')
+    expect(selected()).toBe('')
     fireEvent.click(screen.getByText('viewer preview'))
+    expect(marked()).toEqual([])
+    press('[')
+    expect(reveal).toHaveBeenLastCalledWith(300, 900)
     act(() => usePinFocusStore.getState().choose('cap1', 'p2'))
     expect(reveal).toHaveBeenLastCalledWith(300, 900)
+    // The Pins tab marks the pin shown, as the legend opened its row.
+    expect(marked()).toEqual(['p2'])
     // The bracket keys step from the pin last shown, not from a selection.
     press('[')
     expect(reveal).toHaveBeenLastCalledWith(300, 200)
+    expect(marked()).toEqual(['p1'])
     press(']')
     expect(reveal).toHaveBeenLastCalledWith(300, 900)
     // The canvas is handed no selection to outline.
@@ -879,6 +891,7 @@ describe('AnnotationEditor in Preview report', () => {
     // Nor does the row leave a selection behind, for a Delete after the preview to take.
     fireEvent.click(screen.getByText('viewer preview'))
     expect(selected()).toBe('')
+    expect(marked()).toEqual([])
     press('Delete')
     expect(screen.getByTestId('pin-xs').textContent).toBe('300,300')
   })

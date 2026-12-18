@@ -225,7 +225,7 @@ export function AnnotationEditor(props: Props) {
       const pins = editor.shapes.filter(isPin)
       // The preview selects nothing, so it steps from the pin it last brought into view.
       const current = previewing
-        ? pins.find((p) => p.id === shownPinRef.current)
+        ? pins.find((p) => p.id === previewPinId)
         : pins.find((p) => editor.selectedIds.includes(p.id))
       const next = stepPin(pins, current?.id ?? null, direction)
       if (next) showPin(next)
@@ -241,19 +241,22 @@ export function AnnotationEditor(props: Props) {
 
   // Selects a pin and brings it into view, closing a note open on another pin. The preview draws
   // no selection, and one it hid would be left for a Delete after it, so there it only shows it.
-  const shownPinRef = useRef<string | null>(null)
+  const [shownPin, setShownPin] = useState<{ id: string; inPreview: boolean } | null>(null)
+  const previewPinId = previewing && shownPin?.inPreview ? shownPin.id : null
   const showPin = (shape: PinAnnotation) => {
     if (popoverPinShapeId !== shape.id) closePopover()
-    shownPinRef.current = shape.id
+    setShownPin({ id: shape.id, inPreview: previewing })
     if (!previewing) editor.select(shape.id)
     reveal(shape.x, shape.y)
   }
 
-  // The Pins tab marks the rows of the pins selected here (#2541).
+  // The Pins tab marks the rows of the pins selected here, and in the preview the pin it showed
+  // (#2541).
   const { setSelected, clearSelected, handled } = usePinFocusStore.getState()
+  const markedIds = previewing ? (previewPinId ? [previewPinId] : []) : editor.selectedIds
   const selectedPinIds = editor.shapes
     .filter(isPin)
-    .filter((s) => editor.selectedIds.includes(s.id))
+    .filter((s) => markedIds.includes(s.id))
     .map((s) => s.pinId)
     .join(' ')
   useEffect(() => {

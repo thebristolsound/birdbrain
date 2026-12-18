@@ -951,6 +951,34 @@ describe('touch', () => {
     })
   })
 
+  it('draws a freehand stroke with a drag, through every sample', () => {
+    pick('draw')
+    touchDown([50, 50])
+    touchMove([90, 70])
+    touchMove([130, 60])
+    touchUp([130, 60])
+    expect(editor.shapes[LAYER.length]).toMatchObject({
+      kind: 'draw',
+      points: [50, 50, 90, 70, 130, 60],
+      strokeWidth: 3
+    })
+    expect(editor.selectedIds).toEqual([editor.shapes[LAYER.length].id])
+  })
+
+  it('places a label on a tap, keeps its field open past the release, and reopens it on a tap', () => {
+    const field = () => document.querySelector('textarea')
+    pick('label')
+    tap([60, 80], null)
+    expect(document.activeElement).toBe(field())
+    expect(editor.shapes).toEqual(LAYER)
+    fireEvent.change(field()!, { target: { value: 'Gate 4' } })
+    fireEvent.keyDown(field()!, { key: 'Enter' })
+    const label = editor.shapes.at(-1)!
+    expect(label).toMatchObject({ kind: 'label', x: 60, y: 80, text: 'Gate 4' })
+    tap([65, 85], label.id)
+    expect(field()?.value).toBe('Gate 4')
+  })
+
   it('draws a box from empty space that selects what it touches', () => {
     touchDown([50, 50])
     touchMove([700, 650])

@@ -428,11 +428,12 @@ describe('a save that fails', () => {
     fireEvent.click(screen.getByText('finish label'))
     expect(drawn()).toEqual(['saved', 'box', 'label'])
     save.mockImplementation(async (params: SaveAnnotationsParams) => storeLayer(params))
+    const sent = save.mock.calls.length
     fireEvent.click(button('Retry now'))
+    // Sent by Retry, well inside the 800 ms the finished label would wait for its own save.
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(sent + 1), { timeout: 400 })
+    expect(shapes.at(-1)).toMatchObject({ kind: 'label', id: 'label', text: 'Gate 4' })
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-    await waitFor(() =>
-      expect(shapes.at(-1)).toMatchObject({ kind: 'label', id: 'label', text: 'Gate 4' })
-    )
   })
 
   it('names no reason it cannot tell, and still retries', async () => {

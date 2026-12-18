@@ -337,6 +337,67 @@ describe('labels', () => {
   })
 })
 
+// The stored annotations have not loaded, or the Operator is reading.
+describe('a canvas that is locked', () => {
+  const lock = (locked: boolean) => {
+    editable = !locked
+    rerender(<Harness />)
+  }
+  const field = () => document.querySelector('textarea')
+  const drawStroke = () => {
+    press([10, 10])
+    move([30, 20])
+    move([50, 30])
+    release([50, 30])
+  }
+
+  it('opens no label field with the Text label tool, and does once unlocked', () => {
+    pick('label')
+    lock(true)
+    click([20, 40], null)
+    expect(field()).toBeNull()
+    expect(editor.draft).toBeNull()
+    lock(false)
+    click([20, 40], null)
+    expect(field()).not.toBeNull()
+  })
+
+  it('reopens no placed label on a click with Text label or on a double-click', () => {
+    pick('label')
+    click([20, 40], null)
+    fireEvent.change(field()!, { target: { value: 'Gate' } })
+    fireEvent.keyDown(field()!, { key: 'Enter' })
+    const { id } = editor.shapes.at(-1)!
+    const doubleClick = () => {
+      click([25, 45], id, { detail: 1 })
+      press([25, 45], id, { detail: 2 })
+      release([25, 45], { detail: 2 })
+    }
+    lock(true)
+    click([25, 45], id)
+    expect(field()).toBeNull()
+    pick('select')
+    doubleClick()
+    expect(editor.draft).toBeNull()
+    expect(field()).toBeNull()
+    lock(false)
+    doubleClick()
+    expect(field()?.value).toBe('Gate')
+  })
+
+  it('draws no stroke, and does once unlocked', () => {
+    pick('draw')
+    lock(true)
+    drawStroke()
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toEqual(LAYER)
+    expect(editor.canUndo).toBe(false)
+    lock(false)
+    drawStroke()
+    expect(editor.shapes.at(-1)).toMatchObject({ kind: 'draw', points: [10, 10, 30, 20, 50, 30] })
+  })
+})
+
 describe('clicking annotations', () => {
   it('selects one, and Shift-click adds and removes', () => {
     click([150, 100], 'r')
@@ -977,6 +1038,21 @@ describe('touch', () => {
     expect(label).toMatchObject({ kind: 'label', x: 60, y: 80, text: 'Gate 4' })
     tap([65, 85], label.id)
     expect(field()?.value).toBe('Gate 4')
+  })
+
+  it('opens no label field and draws no stroke on a locked canvas', () => {
+    editable = false
+    rerender(<Harness />)
+    pick('label')
+    tap([60, 80], null)
+    expect(document.querySelector('textarea')).toBeNull()
+    pick('draw')
+    touchDown([50, 50])
+    touchMove([90, 70])
+    touchMove([130, 60])
+    touchUp([130, 60])
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toEqual(LAYER)
   })
 
   it('draws a box from empty space that selects what it touches', () => {

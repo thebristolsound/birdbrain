@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { Trash2 } from 'lucide-react'
+import { TriangleAlert, Trash2 } from 'lucide-react'
 
 interface Props {
   open: boolean
@@ -8,6 +8,8 @@ interface Props {
   isDraft: boolean
   initialBody: string
   meta: string
+  // Shown above the note: what the report does with this pin.
+  warning?: string
   // Where the popover sits over the canvas, already resolved to the pin's
   // on-screen position by the editor.
   style?: CSSProperties
@@ -25,6 +27,7 @@ export function PinCommentPopover({
   isDraft,
   initialBody,
   meta,
+  warning,
   style,
   saving,
   onSave,
@@ -66,6 +69,16 @@ export function PinCommentPopover({
       }}
       className="absolute z-[25] w-56 cursor-default rounded-md border border-border-strong bg-card p-2.5 text-left shadow-xl"
     >
+      {warning && (
+        <p
+          role="note"
+          data-testid="pin-warning"
+          className="mb-2 flex gap-1.5 rounded border border-warning-line bg-warning-surface px-2 py-1.5 text-[11px] leading-[1.45] text-warning-fg"
+        >
+          <TriangleAlert aria-hidden className="mt-px h-3 w-3 shrink-0" strokeWidth={2} />
+          {warning}
+        </p>
+      )}
       {composing ? (
         <>
           <textarea

@@ -37,10 +37,13 @@ export function useDeleteToast(editor: EditorApi, annotating: boolean) {
   // Leaving annotating ends the offer, so starting again does not bring it back.
   if (!annotating && shown) setShown(null)
   const current = shown && annotating && shown.step === step ? shown : null
-  // The editor's latest step, which a click on a toast still fading out reads.
+  // The editor's latest step and whether the offer stands, which a click on a toast still fading
+  // out reads: one that fades because the offer ended undoes nothing.
   const stepRef = useRef(step)
+  const offeredRef = useRef(annotating)
   useLayoutEffect(() => {
     stepRef.current = step
+    offeredRef.current = annotating
   })
 
   useEffect(() => {
@@ -53,7 +56,7 @@ export function useDeleteToast(editor: EditorApi, annotating: boolean) {
     deletion: current,
     undo: () => {
       // Only the delete it reports, once: a second click on the fading toast undoes nothing.
-      if (current && current.step === stepRef.current) undo()
+      if (offeredRef.current && current && current.step === stepRef.current) undo()
       setShown(null)
     }
   }

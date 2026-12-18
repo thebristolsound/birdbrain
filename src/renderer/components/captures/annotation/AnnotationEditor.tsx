@@ -14,6 +14,10 @@ import {
   pinPopoverStyle,
   type PinAnnotation
 } from '@renderer/components/captures/annotation/pinGeometry'
+import {
+  PIN_UNDER_REDACTION,
+  pinsUnderRedaction
+} from '@renderer/components/captures/annotation/pinWarning'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useAnnotationKeyboardShortcuts } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import type { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
@@ -37,6 +41,8 @@ interface Props {
   nudgeHidden: () => void
   // Reading shows the annotations with no tool; annotating edits them.
   annotating: boolean
+  // Preview report: the screenshot as the report prints it, with drawing off.
+  previewing?: boolean
   onStartAnnotating: () => void
   onStopAnnotating: () => void
   // Closes a menu of the toolbar's, and says whether one was open.
@@ -50,6 +56,7 @@ interface Props {
 }
 
 const EMPTY_ANNOTATIONS_VERSION_MARKER = '__empty__'
+const NO_IDS: string[] = []
 
 export function AnnotationEditor(props: Props) {
   const {
@@ -65,6 +72,7 @@ export function AnnotationEditor(props: Props) {
     toggleOverlay,
     nudgeHidden,
     annotating,
+    previewing = false,
     onStartAnnotating,
     onStopAnnotating,
     closeMenu,
@@ -112,6 +120,14 @@ export function AnnotationEditor(props: Props) {
     setWasAnnotating(annotating)
     if (!annotating) closePopover()
   }
+  // The preview has no notes open; one left open would come back over it.
+  const [wasPreviewing, setWasPreviewing] = useState(previewing)
+  if (previewing !== wasPreviewing) {
+    setWasPreviewing(previewing)
+    if (previewing) closePopover()
+  }
+  // Editing is annotating outside the preview.
+  const editing = annotating && !previewing
   const handleZoomAt = (delta: number, cx: number, cy: number) => {
     closePopover()
     zoomPan.zoomAt(delta, cx, cy)
@@ -147,8 +163,14 @@ export function AnnotationEditor(props: Props) {
   useAnnotationKeyboardShortcuts({
     annotating,
     start: onStartAnnotating,
-    toggleOverlay,
-    nudgeHidden,
+    // The preview shows every annotation, as the report prints them: nothing hides them, and a
+    // drawing tool's key, disabled there, points at no eye.
+    toggleOverlay: () => {
+      if (!previewing) toggleOverlay()
+    },
+    nudgeHidden: () => {
+      if (!previewing) nudgeHidden()
+    },
     escape: () => {
       if (closeMenu()) return
       if (popoverPinShapeId !== null) {
@@ -163,23 +185,23 @@ export function AnnotationEditor(props: Props) {
     },
     setTool: editor.setTool,
     getTool: () => editor.tool,
-    canUseTool: (tool) => overlayVisible || tool === 'select' || tool === 'hand',
+    canUseTool: (tool) => (overlayVisible && !previewing) || tool === 'select' || tool === 'hand',
     // While hidden, no key changes what the Operator cannot see (#2565): hidden annotations
-    // cannot be seen to be selected, moved or deleted.
+    // cannot be seen to be selected, moved or deleted. The preview changes nothing stored.
     removeSelected: () => {
-      if (overlayVisible) editor.removeSelected()
+      if (overlayVisible && !previewing) editor.removeSelected()
     },
     selectAll: () => {
-      if (overlayVisible) editor.selectAll()
+      if (overlayVisible && !previewing) editor.selectAll()
     },
     nudge: (dx, dy) => {
-      if (overlayVisible) editor.moveSelected(dx, dy)
+      if (overlayVisible && !previewing) editor.moveSelected(dx, dy)
     },
     undo: () => {
-      if (overlayVisible) editor.undo()
+      if (overlayVisible && !previewing) editor.undo()
     },
     redo: () => {
-      if (overlayVisible) editor.redo()
+      if (overlayVisible && !previewing) editor.redo()
     },
     zoomIn: () => {
       closePopover()
@@ -201,7 +223,10 @@ export function AnnotationEditor(props: Props) {
       // Hidden annotations cannot be seen to be selected.
       if (!overlayVisible) return
       const pins = editor.shapes.filter(isPin)
-      const current = pins.find((p) => editor.selectedIds.includes(p.id))
+      // The preview selects nothing, so it steps from the pin it last brought into view.
+      const current = previewing
+        ? pins.find((p) => p.id === shownPinRef.current)
+        : pins.find((p) => editor.selectedIds.includes(p.id))
       const next = stepPin(pins, current?.id ?? null, direction)
       if (next) showPin(next)
     },
@@ -214,10 +239,13 @@ export function AnnotationEditor(props: Props) {
     }
   })
 
-  // Selects a pin and brings it into view, closing a note open on another pin.
+  // Selects a pin and brings it into view, closing a note open on another pin. The preview draws
+  // no selection, and one it hid would be left for a Delete after it, so there it only shows it.
+  const shownPinRef = useRef<string | null>(null)
   const showPin = (shape: PinAnnotation) => {
     if (popoverPinShapeId !== shape.id) closePopover()
-    editor.select(shape.id)
+    shownPinRef.current = shape.id
+    if (!previewing) editor.select(shape.id)
     reveal(shape.x, shape.y)
   }
 
@@ -297,6 +325,7 @@ export function AnnotationEditor(props: Props) {
     const when = pin ? formatRelativeTime(pin.createdAt) : ''
     return when ? `Pin ${shape.number} · ${when}` : `Pin ${shape.number}`
   }
+  const warnedPins = pinsUnderRedaction(editor.shapes)
   const popoverShape = pinShapes.find((s) => s.id === popoverPinShapeId)
   const popoverPin = popoverShape
     ? bundle?.pins.find((p) => p.id === popoverShape.pinId)
@@ -313,13 +342,15 @@ export function AnnotationEditor(props: Props) {
         shapesOpacity={layerOpacity}
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
         // committed by the next release.
-        draft={overlayVisible && annotating ? editor.draft : null}
-        selectedIds={editor.selectedIds}
+        draft={overlayVisible && editing ? editor.draft : null}
+        // The preview draws no selection.
+        selectedIds={previewing ? NO_IDS : editor.selectedIds}
         onSelect={(ids) => {
           // A click on the canvas selects nothing while reading, where a selection would be the
-          // start of an edit. A click on empty space still lets go of a pin chosen in the Pins tab.
-          if (!annotating) {
-            if (ids.length === 0) editor.select(null)
+          // start of an edit, and nothing in the preview. While reading, a click on empty space
+          // still lets go of a pin chosen in the Pins tab.
+          if (!editing) {
+            if (!annotating && ids.length === 0) editor.select(null)
             return
           }
           editor.selectMany(ids)
@@ -328,7 +359,8 @@ export function AnnotationEditor(props: Props) {
         onMove={editor.moveSelected}
         onShapeChange={editor.updateShape}
         deletion={editor.deletion}
-        editable={overlayVisible && annotating}
+        editable={overlayVisible && editing}
+        preview={previewing}
         tool={editor.tool}
         color={editor.drawColor}
         strokeWidth={editor.drawStroke}
@@ -337,7 +369,7 @@ export function AnnotationEditor(props: Props) {
         onDraftCommit={editor.commitDraft}
         onPinDrop={onPinDrop}
         onPinClick={(pinId) => {
-          if (!annotating) return
+          if (!editing) return
           const shape = pinShapes.find((s) => s.pinId === pinId)
           if (!shape) return
           setPopoverPinShapeId(shape.id)
@@ -356,10 +388,11 @@ export function AnnotationEditor(props: Props) {
         // Remounted per pin, so moving straight from one pin to another never
         // carries the first one's half-typed note or edit state across.
         key={popoverShape?.id ?? 'none'}
-        open={annotating && overlayVisible && popoverShape !== undefined}
+        open={editing && overlayVisible && popoverShape !== undefined}
         isDraft={popoverShape !== undefined && popoverShape.id === draftPinShapeId}
         initialBody={popoverPin?.body ?? ''}
         meta={popoverShape ? pinMeta(popoverShape) : ''}
+        warning={popoverShape && warnedPins.has(popoverShape.id) ? PIN_UNDER_REDACTION : undefined}
         style={
           popoverShape
             ? pinPopoverStyle(popoverShape, zoomPan, imageHeight, containerWidth)

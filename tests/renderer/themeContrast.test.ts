@@ -267,6 +267,7 @@ describe('control boundaries', () => {
     expect(toggles.map(({ at }) => at.replace(/:\d+$/, '')).sort()).toEqual([
       'components/captures/CaptureItem.tsx',
       'components/captures/CaptureSelectionBar.tsx',
+      'components/captures/CaptureViewerToolbar.tsx',
       'components/notes/selection/NoteSelectionPopover.tsx',
       'components/settings/AppearanceConfig.tsx',
       'components/settings/CapturePreferences.tsx',

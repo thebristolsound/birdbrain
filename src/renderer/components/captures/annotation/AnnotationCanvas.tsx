@@ -3,6 +3,7 @@ import useImage from 'use-image'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
+import { inDrawingOrder } from '@shared/annotationOrder'
 import type { RosterHue } from '@shared/memberHues'
 import type {
   AnnotationTool,
@@ -12,6 +13,8 @@ import { RectShape } from '@renderer/components/captures/annotation/shapes/RectS
 import { ArrowShape } from '@renderer/components/captures/annotation/shapes/ArrowShape'
 import { RedactShape } from '@renderer/components/captures/annotation/shapes/RedactShape'
 import { PinShape } from '@renderer/components/captures/annotation/shapes/PinShape'
+import { PinWarningBadge } from '@renderer/components/captures/annotation/shapes/PinWarningBadge'
+import { pinsUnderRedaction } from '@renderer/components/captures/annotation/pinWarning'
 import { ShapeSlot } from '@renderer/components/captures/annotation/ShapeSlot'
 import {
   HANDLE_CURSORS,
@@ -51,6 +54,8 @@ interface Props {
   // Stores a shape resized from its handles, as one step.
   onShapeChange?: (next: AnnotationShape) => void
   editable?: boolean
+  // The report's look: every mark in the order the report prints it, Redactions solid black.
+  preview?: boolean
   tool?: AnnotationTool
   color?: string
   strokeWidth?: number
@@ -150,6 +155,7 @@ export function AnnotationCanvas(props: Props) {
     deletion = null,
     onShapeChange,
     editable = false,
+    preview = false,
     tool = 'select',
     color = '#ef4444',
     strokeWidth = 3,
@@ -193,6 +199,8 @@ export function AnnotationCanvas(props: Props) {
   // Each gesture keeps the button that started it, and only that button's release ends it.
   const panStateRef = useRef<{ x: number; y: number; button: number } | null>(null)
   const drawButtonRef = useRef<number | null>(null)
+  // The Redaction released last, whose hatching wipes in.
+  const [appearingId, setAppearingId] = useState<string | null>(null)
   // Where the current draft was pressed, in image pixels. A box draft cannot
   // give it back: its x and y are the top left corner, which moves with the drag.
   const pressPointRef = useRef<{ x: number; y: number } | null>(null)
@@ -348,6 +356,8 @@ export function AnnotationCanvas(props: Props) {
     drawButtonRef.current = null
     setReadoutHandle(null)
     const stored = onDraftCommit?.()
+    // Every way a drag ends commits through here, so a kept Redaction always wipes in.
+    if (draft?.kind === 'redact' && stored !== null) setAppearingId(draft.id)
     if (stored && stored.kind !== 'pin') onSelect?.([stored.id])
   }
 
@@ -683,16 +693,34 @@ export function AnnotationCanvas(props: Props) {
   const pins = allShapes.filter((s) => s.kind === 'pin')
   const view = { scale, imageWidth, imageHeight }
   const onHover = editable ? setHoverId : undefined
+  // Both put the Redactions last, so a Redaction covers every other mark. The editor keeps the
+  // pins over the markup; the preview draws in inDrawingOrder, as the report prints.
+  const drawn = preview ? inDrawingOrder(allShapes) : [...markup, ...pins, ...redacts]
+  // The preview shows what the report prints, and the report prints no warning.
+  const underRedaction = preview ? new Set<string>() : pinsUnderRedaction(allShapes)
+  const warnedPins = pins.filter((s) => underRedaction.has(s.id))
 
   const drawShape = (s: AnnotationShape, listening: boolean) => {
-    if (s.kind === 'redact') return <RedactShape shape={s} listening={listening} />
+    if (s.kind === 'redact') {
+      return (
+        <RedactShape
+          shape={s}
+          listening={listening}
+          scale={scale}
+          isDraft={s === draft}
+          appear={s.id === appearingId}
+          printed={preview}
+        />
+      )
+    }
     if (s.kind === 'arrow') return <ArrowShape shape={s} listening={listening} />
     if (s.kind === 'pin') {
       return (
         <PinShape
           shape={s}
           hue={pinHue}
-          scale={scale}
+          // The report draws a pin in image pixels, so the preview sizes and turns it at 100%.
+          scale={preview ? 1 : scale}
           imageWidth={imageWidth}
           imageHeight={imageHeight}
           listening={listening}
@@ -744,10 +772,24 @@ export function AnnotationCanvas(props: Props) {
         )}
       </Layer>
       <Layer opacity={shapesOpacity}>
-        {redacts.map((s) => slot(s, editable))}
-        {markup.map((s) => slot(s, editable))}
-        {/* A pin listens while reading too, to keep its pointer. */}
-        {pins.map((s) => slot(s, true))}
+        {/* A pin listens while reading too, to keep its pointer, though not in the preview. */}
+        {drawn.map((s) => slot(s, s.kind === 'pin' ? !preview : editable))}
+        {/* Each in a slot of its pin's, so a press on it takes the pin as a press on the pin does. */}
+        {warnedPins.map((s) => (
+          <ShapeSlot
+            key={`warning-${s.id}`}
+            shape={s}
+            lifted={offset !== null && selected.has(s.id)}
+            onHover={onHover}
+          >
+            <PinWarningBadge
+              shape={s}
+              scale={scale}
+              imageWidth={imageWidth}
+              imageHeight={imageHeight}
+            />
+          </ShapeSlot>
+        ))}
         <DeleteGhosts deletion={deletion} draw={(s) => drawShape(s, false)} />
       </Layer>
       {/* While reading, a selection comes only from the Pins tab and its keys, and rings its pin. */}

@@ -217,4 +217,25 @@ describe('the delete toast', () => {
     act(() => fadingUndo())
     expect(result.current.editor.shapes).toEqual([rect('r1'), rect('r2', 150)])
   })
+
+  it('undoes nothing from a toast fading out after its offer ended', () => {
+    // As Preview report does: the offer ends while the toast still fades out.
+    const { result, rerender } = renderHook(
+      ({ offered }) => {
+        const editor = useAnnotationEditor({
+          initialShapes: [rect('r1'), rect('r2', 100)],
+          onPinRemoved: () => undefined,
+          onPinRestored: () => undefined
+        })
+        return { editor, toast: useDeleteToast(editor, offered) }
+      },
+      { initialProps: { offered: true } }
+    )
+    act(() => result.current.editor.select('r1'))
+    act(() => result.current.editor.removeSelected())
+    const fadingUndo = result.current.toast.undo
+    rerender({ offered: false })
+    act(() => fadingUndo())
+    expect(result.current.editor.shapes).toEqual([rect('r2', 100)])
+  })
 })

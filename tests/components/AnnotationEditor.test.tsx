@@ -765,6 +765,16 @@ describe('AnnotationEditor in Preview report', () => {
     expect(screen.getByTestId('canvas-mode').textContent).toBe('editable')
   })
 
+  it('deletes nothing, even a pin its legend row selected', async () => {
+    renderEditor()
+    fireEvent.click(screen.getByText('viewer preview'))
+    const legend = await screen.findByTestId('pin-legend')
+    fireEvent.click(within(legend).getAllByRole('button')[0])
+    press('Delete')
+    press('Backspace')
+    expect(screen.getByTestId('pin-xs').textContent).toBe('300,300')
+  })
+
   it('selects nothing, opens no note, picks no drawing tool and undoes nothing', async () => {
     renderEditor()
     fireEvent.click(await screen.findByText('drag pin 1'))

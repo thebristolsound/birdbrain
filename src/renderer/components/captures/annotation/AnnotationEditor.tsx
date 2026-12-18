@@ -148,10 +148,10 @@ export function AnnotationEditor(props: Props) {
     setTool: editor.setTool,
     getTool: () => editor.tool,
     canUseTool: (tool) => (overlayVisible && !previewing) || tool === 'select' || tool === 'hand',
+    // The preview changes nothing stored, though a legend row there still selects its pin.
     removeSelected: () => {
-      if (editor.selectedId) editor.removeShape(editor.selectedId)
+      if (!previewing && editor.selectedId) editor.removeShape(editor.selectedId)
     },
-    // The preview changes nothing stored.
     undo: () => {
       if (!previewing) editor.undo()
     },

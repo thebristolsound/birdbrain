@@ -121,7 +121,6 @@ export function AnnotationEditor(props: Props) {
   const [focusedMemberPin, setFocusedMemberPin] = useState<MemberPin | null>(null)
   // The pin dropped in this sitting whose note has not been added yet.
   const [draftPinShapeId, setDraftPinShapeId] = useState<string | null>(null)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncedAnnotationsVersionRef = useRef<string | null>(null)
   const annotationsVersion = bundle?.annotations?.updatedAt ?? EMPTY_ANNOTATIONS_VERSION_MARKER
   // Not the query's success: a read that fails after a failed save still leaves the stored layer
@@ -235,7 +234,9 @@ export function AnnotationEditor(props: Props) {
     },
     setTool: editor.setTool,
     getTool: () => editor.tool,
-    canUseTool: (tool) => (overlayVisible && !previewing) || tool === 'select' || tool === 'hand',
+    // No tool works until the stored layer is here: an edit before it would be saved over it.
+    canUseTool: (tool) =>
+      held && ((overlayVisible && !previewing) || tool === 'select' || tool === 'hand'),
     // While hidden, no key changes what the Operator cannot see (#2565): hidden annotations
     // cannot be seen to be selected, moved or deleted. The preview changes nothing stored.
     removeSelected: () => {
@@ -394,37 +395,6 @@ export function AnnotationEditor(props: Props) {
     // Only a new request acts; the editor and view it reads are the ones current then.
   }, [request, layerLoaded])
 
-  // The latest editor state, for callbacks that outlive the render they were made in.
-  const editorRef = useRef(editor)
-  editorRef.current = editor
-
-  useEffect(() => {
-    if (!editor.dirty) return
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => {
-      mutations.save.mutate(
-        { captureId, shapes: editor.shapes, imageWidth, imageHeight },
-        {
-          onSuccess: () => editor.clearDirty(editor.shapes)
-        }
-      )
-    }, 800)
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-    }
-  }, [editor.dirty, editor.shapes, captureId, imageWidth, imageHeight, mutations.save])
-
-  // Flush on unmount if dirty. Intentional empty deps: this effect's cleanup must run only on unmount.
-  // The cleanup reads the latest editor state via editorRef to avoid stale closure.
-  useEffect(() => {
-    return () => {
-      const e = editorRef.current
-      if (e.dirty) {
-        mutations.save.mutate({ captureId, shapes: e.shapes, imageWidth, imageHeight })
-      }
-    }
-  }, [])
-
   const onPinDrop = async (x: number, y: number) => {
     const tempPinId = crypto.randomUUID()
     const pin = await mutations.upsertPin.mutateAsync({ captureId, id: tempPinId, body: '' })
@@ -514,7 +484,7 @@ export function AnnotationEditor(props: Props) {
         onMove={editor.moveSelected}
         onShapeChange={editor.updateShape}
         deletion={editor.deletion}
-        editable={overlayVisible && editing}
+        editable={overlayVisible && editing && held}
         preview={previewing}
         tool={editor.tool}
         color={editor.drawColor}

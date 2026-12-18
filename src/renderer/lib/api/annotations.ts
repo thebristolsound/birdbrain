@@ -32,6 +32,12 @@ function savesOf(client: QueryClient) {
 
 const PENDING = 'pending:'
 
+// One save, by its number among those sent for its Capture.
+interface Sent {
+  saves: UnansweredSaves
+  number: number
+}
+
 export function useAnnotationsMutations(captureId: string) {
   const queryClient = useQueryClient()
   const invalidate = () => {
@@ -47,10 +53,7 @@ export function useAnnotationsMutations(captureId: string) {
   }
 
   // `layer` is what the save stored, and is absent when it failed.
-  const answered = (
-    { saves, number }: { saves: UnansweredSaves; number: number },
-    layer?: CaptureAnnotations
-  ) => {
+  const answered = ({ saves, number }: Sent, layer?: CaptureAnnotations) => {
     saves.unanswered.delete(number)
     noteStored(saves)
     if (layer && number > saves.storedBy) {
@@ -72,12 +75,12 @@ export function useAnnotationsMutations(captureId: string) {
     }
   }
 
-  const save = useMutation({
+  const saveOptions = {
     mutationFn: (params: SaveAnnotationsParams) => birdbrain.annotations.save(params),
     // The layer being saved goes in at once. An editor opened on this Capture before the save
     // answers then starts from it, not from the layer before it, which that editor's own next
     // save would write back over this one.
-    onMutate: async ({ shapes, imageWidth, imageHeight }) => {
+    onMutate: async ({ shapes, imageWidth, imageHeight }: SaveAnnotationsParams) => {
       const { queryKey } = annotationsQueryOptions(captureId)
       // A read still in flight would answer with the layer before this save.
       await queryClient.cancelQueries({ queryKey })
@@ -112,13 +115,19 @@ export function useAnnotationsMutations(captureId: string) {
       return { saves, number }
     },
     // The layer that was never stored comes out again, even if the read after it fails too.
-    onError: (_error, _params, sent) => {
+    onError: (_error: unknown, _params: SaveAnnotationsParams, sent?: Sent) => {
       if (sent) answered(sent)
     },
     // The saved layer goes in before the editor is marked clean, or the editor would
     // load the layer read before this save. `invalidate` drops a read still in flight.
-    onSuccess: (layer, _params, sent) => answered(sent, layer),
-    meta: { action: 'save annotations' }
+    onSuccess: (layer: CaptureAnnotations, _params: SaveAnnotationsParams, sent: Sent) =>
+      answered(sent, layer)
+  }
+  const save = useMutation({ ...saveOptions, meta: { action: 'save annotations' } })
+  // The same save, for an editor that shows a failure in its own banner rather than a toast.
+  const saveQuietly = useMutation({
+    ...saveOptions,
+    meta: { action: 'save annotations', toast: false }
   })
   const upsertPin = useMutation({
     mutationFn: (params: UpsertAnnotationPinParams) => birdbrain.annotations.upsertPin(params),
@@ -141,5 +150,5 @@ export function useAnnotationsMutations(captureId: string) {
     meta: { action: 'delete annotations' }
   })
 
-  return { save, upsertPin, deletePin, restorePin, deleteAll }
+  return { save, saveQuietly, upsertPin, deletePin, restorePin, deleteAll }
 }

@@ -36,6 +36,10 @@ import { LinksTab } from '@renderer/components/captures/LinksTab'
 import { FieldHitCheck } from '@renderer/components/captures/FieldHitCheck'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
+import {
+  setToolbarPosition,
+  useToolbarPosition
+} from '@renderer/components/captures/annotation/toolbarPosition'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
@@ -43,6 +47,8 @@ import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 
 // How long a zoom from the buttons or keys takes to settle.
 const ZOOM_MS = 280
+// The docked tools' rail, which the image is laid out beside.
+const RAIL_WIDTH = 44
 
 // Source is gone: Page *is* the MHTML, so the two tabs rendered the same
 // artifact twice. The raw file is still one click away in the download menu.
@@ -516,6 +522,10 @@ function ScreenshotTabPanel({
   const [container, setContainer] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const [overlayVisible, setOverlayVisible] = useState(true)
   const [styleOpen, setStyleOpen] = useState(false)
+  const toolbarPosition = useToolbarPosition()
+  const docked = annotating && toolbarPosition === 'rail'
+  // Set once the Operator moves the tools, so the bar then rises a short way, not from the edge.
+  const [movedTools, setMovedTools] = useState(false)
   const reduce = useReduceMotion()
   const zoomMs = reduce ? 0 : ZOOM_MS
 
@@ -562,6 +572,7 @@ function ScreenshotTabPanel({
   // control, so it shows the annotations again rather than keep them hidden out of reach.
   const leave = () => {
     setStyleOpen(false)
+    setMovedTools(false)
     setOverlayVisible(true)
     editor.cancelDraft()
     editor.select(null)
@@ -569,9 +580,29 @@ function ScreenshotTabPanel({
     onStopAnnotating()
   }
 
+  const toggleToolbarPosition = () => {
+    setStyleOpen(false)
+    setMovedTools(true)
+    setToolbarPosition(toolbarPosition === 'rail' ? 'bar' : 'rail')
+  }
+
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)
   const oneToOne = () => zoomPan.actualSize(zoomMs)
+
+  const toolbarProps = {
+    onTogglePosition: toggleToolbarPosition,
+    tool: editor.tool,
+    setTool: editor.setTool,
+    color: editor.color,
+    setColor: editor.setColor,
+    strokeWidth: editor.strokeWidth,
+    setStrokeWidth: editor.setStrokeWidth,
+    overlayVisible,
+    setOverlayVisible: requestOverlayVisible,
+    styleOpen,
+    setStyleOpen
+  }
 
   return (
     <div className="flex h-full w-full flex-col">
@@ -595,7 +626,14 @@ function ScreenshotTabPanel({
           onDone={leave}
         />
       )}
-      <div className="flex-1 min-h-0 p-3">
+      {/* Docked, the rail takes the left of this box and the image is laid out beside it. */}
+      <div
+        className={`relative flex-1 min-h-0 p-3 ${reduce ? '' : 'transition-[padding] duration-[280ms] ease-out'}`}
+        style={docked ? { paddingLeft: RAIL_WIDTH + 12 } : undefined}
+      >
+        <AnimatePresence initial={false}>
+          {docked && <CaptureViewerToolbar key="rail" position="rail" {...toolbarProps} />}
+        </AnimatePresence>
         <div className="h-full w-full overflow-hidden rounded-md border border-border bg-canvas">
           <div ref={containerRef} className="relative h-full w-full">
             {dims && container.w > 0 && (
@@ -627,21 +665,15 @@ function ScreenshotTabPanel({
                   tool={editor.tool}
                   overlayVisible={overlayVisible}
                   drawing={editor.draft !== null}
+                  docked={docked}
                 />
               )}
-              {annotating && (
+              {annotating && !docked && (
                 <CaptureViewerToolbar
                   key="bar"
-                  tool={editor.tool}
-                  setTool={editor.setTool}
-                  color={editor.color}
-                  setColor={editor.setColor}
-                  strokeWidth={editor.strokeWidth}
-                  setStrokeWidth={editor.setStrokeWidth}
-                  overlayVisible={overlayVisible}
-                  setOverlayVisible={requestOverlayVisible}
-                  styleOpen={styleOpen}
-                  setStyleOpen={setStyleOpen}
+                  position="bar"
+                  rise={movedTools ? 12 : 24}
+                  {...toolbarProps}
                 />
               )}
             </AnimatePresence>

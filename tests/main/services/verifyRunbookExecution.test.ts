@@ -64,13 +64,20 @@ import {
   ENGINE_SCROLL_TO_LOAD
 } from '../../helpers/captureEnginePackage'
 import {
+  LINEAGE_DIRECTORY,
   lineageChainPath,
   memberChainPath,
   pdfPath,
   screenshotPath,
   transactionRecordPath
 } from '../../../src/packages/evidence-package-layout/index'
-import { RECEIPT_MEMBER_ID, writeReceiptPackage } from '../../helpers/receiptPackage'
+import {
+  RECEIPT_CASE_ID,
+  RECEIPT_MEMBER_ID,
+  RECEIPT_OWNER_ID,
+  writeReceiptPackage
+} from '../../helpers/receiptPackage'
+import { getPublicKeyPem } from '@main/services/signingKey'
 import { CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
 
 // 60 s, not the 15 s in vitest.config.ts: this suite crosses 15 s when several agent
@@ -2136,6 +2143,321 @@ describe("the runbook's receipt block under a plain shell", () => {
         expect(runRunbookBlocks([receiptBlock], { cwd: dir }).ok).toBe(false)
       })
     }
+  }
+
+  // #2254: the block once skipped every absent member chain, so a package with one taken out
+  // passed. These chains carry no receipt, so each status comes from the roster alone. The
+  // block reads no signature, so the entries appended here go unsigned.
+  const OTHER_ID = 'installation-other-2254'
+  const entriesOf = (path: string): Array<Record<string, unknown>> =>
+    readFileSync(join(dir, path), 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+  const append = (path: string, ...bodies: Array<Record<string, unknown>>): void => {
+    for (const body of bodies) {
+      const index = entriesOf(path).length
+      appendFileSync(join(dir, path), `${JSON.stringify({ ...body, index })}\n`)
+    }
+  }
+  const memberAdd = (id: string, code: string) => ({
+    type: 'member-add',
+    caseId: RECEIPT_CASE_ID,
+    memberInstallationId: id,
+    memberPublicKeyPem: `key of ${id}`,
+    memberCode: code,
+    role: 'member'
+  })
+  const revoke = (id: string) => ({
+    type: 'member-revoke',
+    caseId: RECEIPT_CASE_ID,
+    memberInstallationId: id
+  })
+  const merge = (id: string, index: number | null = 0) => ({
+    type: 'merge',
+    caseId: RECEIPT_CASE_ID,
+    heads: [{ installationId: id, index, entryHash: 'e'.repeat(64) }]
+  })
+  const memberPem = (): string => {
+    const add = entriesOf('manifest.jsonl').find(
+      (e) => e.type === 'member-add' && e.memberInstallationId === RECEIPT_MEMBER_ID
+    )
+    return add!.memberPublicKeyPem as string
+  }
+  const ownerChain = memberChainPath(RECEIPT_OWNER_ID)
+  // The package as the member exports it: its own chain is manifest.jsonl, signed by `key`,
+  // and ends in a merge of the Owner's chain, which anchors the Owner's key as verify.sh's
+  // step 4a requires. A null `anchor` leaves that merge out.
+  const exportedByMember = (key: string, anchor: number | null = 0): void => {
+    cpSync(join(dir, 'manifest.jsonl'), join(dir, ownerChain))
+    cpSync(join(dir, memberChain), join(dir, 'manifest.jsonl'))
+    rmSync(join(dir, memberChain))
+    writeFileSync(join(dir, 'signing-public-key.pem'), key)
+    if (anchor !== null) append('manifest.jsonl', merge(RECEIPT_OWNER_ID, anchor))
+  }
+  // Rewrites the first entry of the Owner's chain, its own member-add, after a member export.
+  const ownerClaim = (change: Record<string, unknown>): void => {
+    const [first, ...rest] = entriesOf(ownerChain)
+    const lines = [{ ...first, ...change }, ...rest].map((e) => JSON.stringify(e))
+    writeFileSync(join(dir, ownerChain), `${lines.join('\n')}\n`)
+  }
+  // A fork of the Case: the Owner's chain continues past an import of it, and the member's
+  // chain is a lineage chain of the source Case.
+  const forked = (): void => {
+    append('manifest.jsonl', { type: 'import', caseId: 'fork-2254', sourceCaseId: RECEIPT_CASE_ID })
+    mkdirSync(join(dir, LINEAGE_DIRECTORY, RECEIPT_CASE_ID), { recursive: true })
+    cpSync(join(dir, memberChain), join(dir, lineageChainPath(RECEIPT_CASE_ID, RECEIPT_MEMBER_ID)))
+    rmSync(join(dir, memberChain))
+  }
+  const forkChain = lineageChainPath(RECEIPT_CASE_ID, RECEIPT_MEMBER_ID)
+  const ownerAdd = () => ({ ...memberAdd(RECEIPT_OWNER_ID, 'CO'), role: 'owner' })
+  // The fork shared after its import with OT, whose chain sits at the package's root.
+  const forkedThenShared = (): void => {
+    forked()
+    append('manifest.jsonl', ownerAdd(), memberAdd(OTHER_ID, 'OT'))
+    writeFileSync(join(dir, memberChainPath(OTHER_ID)), '')
+  }
+  // The fork shared after its import with the source Case's member, who exports it: the
+  // Owner's member-add for the fork sits at index 5, and the member's fork chain merges the
+  // Owner's chain at `anchor`.
+  const forkExportedByMember = (anchor: number): void => {
+    const key = memberPem()
+    forked()
+    append('manifest.jsonl', ownerAdd(), {
+      ...memberAdd(RECEIPT_MEMBER_ID, 'RM'),
+      memberPublicKeyPem: key
+    })
+    cpSync(join(dir, 'manifest.jsonl'), join(dir, ownerChain))
+    const own = { ...merge(RECEIPT_OWNER_ID, anchor), caseId: 'fork-2254', index: 0 }
+    writeFileSync(join(dir, 'manifest.jsonl'), `${JSON.stringify(own)}\n`)
+    writeFileSync(join(dir, 'signing-public-key.pem'), key)
+  }
+  // A chain an attacker adds, unsigned, whose only entry claims the Owner.
+  const FORGED_ID = 'installation-forged-2254'
+  const forgedOwner = (): void =>
+    writeFileSync(
+      join(dir, memberChainPath(FORGED_ID)),
+      `${JSON.stringify({ ...memberAdd(FORGED_ID, 'FO'), role: 'owner', index: 0 })}\n`
+    )
+
+  const ROSTER = [
+    {
+      name: "the member's chain is missing",
+      damage: () => rmSync(join(dir, memberChain)),
+      says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    {
+      name: 'a member revoked after a merge named its chain is missing',
+      damage: () => {
+        append('manifest.jsonl', revoke(RECEIPT_MEMBER_ID))
+        rmSync(join(dir, memberChain))
+      },
+      says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    {
+      name: 'a member no merge names is missing',
+      damage: () => append('manifest.jsonl', memberAdd(OTHER_ID, 'OT')),
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: 'a revoked member whose chain a merge named before the revoke is missing',
+      damage: () =>
+        append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), merge(OTHER_ID), revoke(OTHER_ID)),
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: "a fork's source Case member chain is missing",
+      damage: () => {
+        forked()
+        rmSync(join(dir, forkChain))
+      },
+      says: `MEMBER CHAIN MISSING: ${forkChain} (member RM)`
+    },
+    {
+      name: "a fork's source Case member chain sits in the fork's own directory",
+      damage: () => {
+        forked()
+        cpSync(join(dir, forkChain), join(dir, memberChain))
+        rmSync(join(dir, forkChain))
+      },
+      says: `MEMBER CHAIN MISSING: ${forkChain} (member RM)`
+    },
+    {
+      name: "a member exported the package under the Owner's key",
+      damage: () => exportedByMember(getPublicKeyPem()),
+      says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    // verify.sh's pem() trims only the ends, so a blank inside a line makes another key.
+    {
+      name: 'a member exported the package under a key with a blank inside a line',
+      damage: () => exportedByMember(memberPem().replace('\n', ' \n')),
+      says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
+    },
+    {
+      name: 'a member added twice is missing',
+      damage: () => append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), memberAdd(OTHER_ID, 'OT')),
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: "a fork's member added after its import is missing",
+      damage: () => {
+        forkedThenShared()
+        rmSync(join(dir, memberChainPath(OTHER_ID)))
+      },
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: "a member exported the fork and its source Case's chain is missing",
+      damage: () => {
+        forkExportedByMember(6)
+        rmSync(join(dir, forkChain))
+      },
+      says: `MEMBER CHAIN MISSING: ${forkChain} (member RM)`
+    },
+    // #2254 review: an unsigned chain claiming the Owner once replaced the roster.
+    {
+      name: 'an unsigned chain claims the Owner of a fork missing its source chain',
+      damage: () => {
+        forked()
+        rmSync(join(dir, forkChain))
+        forgedOwner()
+      },
+      says: [
+        `OWNER CHAIN NOT ANCHORED: ${memberChainPath(FORGED_ID)}`,
+        `MEMBER CHAIN MISSING: ${forkChain} (member RM)`
+      ].join('\n')
+    },
+    {
+      name: "no merge in the member's chain names the Owner's chain",
+      damage: () => exportedByMember(memberPem(), null),
+      says: `OWNER CHAIN NOT ANCHORED: ${ownerChain}`
+    },
+    {
+      name: "the merge of the Owner's chain stops before the Owner's member-add",
+      damage: () => forkExportedByMember(4),
+      says: `OWNER CHAIN NOT ANCHORED: ${ownerChain}`
+    },
+    {
+      name: 'a chain claims the Owner at an index that is not a number',
+      damage: () => {
+        exportedByMember(memberPem())
+        rmSync(join(dir, ownerChain))
+        writeFileSync(
+          join(dir, memberChainPath(FORGED_ID)),
+          `${JSON.stringify({ ...memberAdd(FORGED_ID, 'FO'), role: 'owner', index: '-1' })}\n`
+        )
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
+      name: 'two chains claim the Owner',
+      damage: () => {
+        exportedByMember(memberPem())
+        forgedOwner()
+      },
+      says: [
+        `OWNER CHAIN NOT ANCHORED: ${memberChainPath(FORGED_ID)}`,
+        'OWNER CLAIMED BY 2 CHAINS'
+      ].join('\n')
+    },
+    {
+      name: "the Owner's chain is missing from a package a member exported",
+      damage: () => {
+        exportedByMember(memberPem())
+        rmSync(join(dir, ownerChain))
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
+      name: "the Owner's chain sits under another member's name",
+      damage: () => {
+        exportedByMember(memberPem())
+        cpSync(join(dir, ownerChain), join(dir, memberChainPath(OTHER_ID)))
+        rmSync(join(dir, ownerChain))
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
+      name: "the first member-add of the Owner's chain names a member",
+      damage: () => {
+        exportedByMember(memberPem())
+        ownerClaim({ role: 'member' })
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
+      name: "the Owner's member-add carries no key",
+      damage: () => {
+        exportedByMember(memberPem())
+        ownerClaim({ memberPublicKeyPem: null })
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    }
+  ]
+
+  const INTACT_ROSTER = [
+    {
+      name: 'a member revoked before any merge named its chain is absent',
+      change: () =>
+        append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), revoke(OTHER_ID), merge(OTHER_ID))
+    },
+    { name: "a fork's source Case member chain is a lineage chain", change: forked },
+    {
+      name: 'a member exported the package under its own key',
+      change: () => exportedByMember(memberPem())
+    },
+    {
+      name: 'a member exported the package under its own key with CRLF line ends',
+      change: () => exportedByMember(memberPem().split('\n').join('\r\n'))
+    },
+    {
+      name: 'a member exported the package under its own key with blank ends',
+      change: () => exportedByMember(`\n ${memberPem()}\t\n`)
+    },
+    {
+      name: 'a revoked member is absent and the merge naming it names no index',
+      change: () =>
+        append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), merge(OTHER_ID, null), revoke(OTHER_ID))
+    },
+    { name: "a fork's member added after its import holds a chain", change: forkedThenShared },
+    {
+      name: "a member exported the fork, merging the Owner's chain at its member-add",
+      change: () => forkExportedByMember(5)
+    }
+  ]
+
+  for (const shell of ['sh', 'bash'] as const) {
+    for (const { name, damage, says } of ROSTER) {
+      it.skipIf(!RUNS)(`exits non-zero under ${shell} when ${name}`, () => {
+        writeReceiptPackage(dir, { withoutReceipt: true })
+        damage()
+        const plain = runPlain([receiptBlock], dir, shell)
+        expect(plain.stdout.trim()).toBe(says)
+        expect(plain.status).not.toBe(0)
+        expect(runRunbookBlocks([receiptBlock], { cwd: dir }).ok).toBe(false)
+      })
+    }
+
+    for (const { name, change } of INTACT_ROSTER) {
+      it.skipIf(!RUNS)(`exits 0 under ${shell} when ${name}`, () => {
+        writeReceiptPackage(dir, { withoutReceipt: true })
+        change()
+        const plain = runPlain([receiptBlock], dir, shell)
+        expect(plain.stdout).toBe('')
+        expect(plain.status).toBe(0)
+        expect(runRunbookBlocks([receiptBlock], { cwd: dir }).ok).toBe(true)
+      })
+    }
+
+    // An Owner's chain jq cannot read is named once, and the block fails.
+    it.skipIf(!RUNS)(`exits non-zero under ${shell} when the Owner's chain is unreadable`, () => {
+      writeReceiptPackage(dir, { withoutReceipt: true })
+      exportedByMember(memberPem())
+      appendFileSync(join(dir, memberChainPath(RECEIPT_OWNER_ID)), 'not json\n')
+      const plain = runPlain([receiptBlock], dir, shell)
+      expect(plain.stdout.trim()).toBe(`CHAIN UNREADABLE: ${memberChainPath(RECEIPT_OWNER_ID)}`)
+      expect(plain.status).not.toBe(0)
+    })
   }
 })
 

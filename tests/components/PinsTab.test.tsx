@@ -25,7 +25,7 @@ function renderTab(shown = pins, deleted: number[] = [2]) {
 beforeEach(() => {
   stubMatchMedia(false)
   usePinFocusStore.setState({ selected: null, request: null })
-  useAppStore.setState({ activeViewerTab: 'screenshot' })
+  useAppStore.setState({ activeViewerTab: 'screenshot', selectedCaptureId: null })
 })
 
 afterEach(cleanup)

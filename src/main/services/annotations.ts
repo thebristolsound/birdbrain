@@ -244,7 +244,7 @@ export function upsertPin(params: UpsertAnnotationPinParams): AnnotationPin {
 // note. The record keeps the note: a Case Archive carries it, and a Case shared later sends it to
 // members, as a Shared Case sends any tombstone. In a Case nobody shared, deleting the Capture or
 // the Case removes it for good. In a Shared Case the Capture's rows stay as tombstones, unless no
-// other member reads that Capture, when they are removed.
+// other member reads that Capture, when this installation's own rows are removed.
 export function deletePin(pinId: string): void {
   withTransaction(() => {
     const row = ownPin(pinId)

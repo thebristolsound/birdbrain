@@ -86,8 +86,9 @@ export function labelLayout(label: Label) {
     w: label.wrapWidth ?? Math.ceil(widest) + 2 * LABEL_PAD_X,
     h: Math.round(lines.length * lineHeight * 100) / 100 + 2 * LABEL_PAD_Y,
     lines,
-    // Each line's width in Inter, which the report holds its drawn text to.
-    widths: lines.map((line) => lineWidth(line, fontSize)),
+    // Each line's width in Inter, which the report holds its drawn text to. Spaces at its end can
+    // hang past the box, and are no room for the text before them.
+    widths: lines.map((line) => lineWidth(line.trimEnd(), fontSize)),
     fontSize,
     lineHeight,
     ink: ['#f97316', '#facc15', '#22c55e'].includes(label.color.toLowerCase())

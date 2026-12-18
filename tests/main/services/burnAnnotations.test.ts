@@ -111,6 +111,38 @@ describe('burnAnnotations', () => {
     }
   })
 
+  // The spaces hang past the box, which is no room for the text before them (#2549).
+  it.each([
+    { name: 'many spaces', end: ' '.repeat(40) },
+    { name: 'a tab', end: '\t\t' }
+  ])('keeps a nearly full line that ends in $name inside its fill', async ({ end }) => {
+    const label: Label = {
+      kind: 'label',
+      id: 'l',
+      x: 10,
+      y: 6,
+      text: `${'1'.repeat(13)}${end}`,
+      size: 'L',
+      color: '#ef4444',
+      wrapWidth: 108
+    }
+    expect(labelLayout(label).lines).toHaveLength(1)
+    const at = await pixels(
+      await burnAnnotations(await makeWhitePng(400, 40, 128), {
+        captureId: 'cap',
+        schemaVersion: 1,
+        shapes: [label],
+        imageWidth: 400,
+        imageHeight: 40,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: null
+      })
+    )
+    for (let y = 0; y < 40; y++) {
+      for (let x = label.x + 108; x < 400; x++) expect(at(x, y)).toEqual(GREY)
+    }
+  })
+
   // Each of these passed the schema and once stopped the export.
   it.each([
     { name: 'one line of 2,000 characters', text: 'Wi 1'.repeat(500) },

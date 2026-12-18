@@ -121,10 +121,11 @@ export function CaptureDetailsPanel({
   )
   // The viewer's own query and test: a Capture with no screenshot has nothing to annotate.
   const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
+  const annotationsKnown = !!screenshot && annotationsRead
   const annotationCount = annotationBundle?.annotations?.shapes.length ?? 0
-  const noAnnotations = !!screenshot && annotationsRead && annotationCount === 0
+  const noAnnotations = annotationsKnown && annotationCount === 0
   // A Capture with annotations lists its pins in the Pins tab (#2541).
-  const pinsShown = !!screenshot && annotationsRead && annotationCount > 0
+  const pinsShown = annotationsKnown && annotationCount > 0
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)

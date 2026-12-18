@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { renderAnnotationsSvg as renderWithColor } from '@main/services/renderAnnotationsSvg'
 import type { AnnotationShape } from '@shared/types'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
+import { LAYER, PRINTED_ORDER } from '../../helpers/printedAnnotationOrder'
 
 const REDACT = { kind: 'redact', id: 'r', x: 5, y: 5, w: 20, h: 20, mode: 'solid' }
 
@@ -132,6 +133,56 @@ describe('renderAnnotationsSvg', () => {
     expect(() => renderAnnotationsSvg(shapes, 100, 100)).toThrow(message)
   })
 
+  // #2544: a Redaction prints over everything, pins included, whatever order it was made in.
+  it('prints the layer Preview report is tested on in the order that test expects', () => {
+    const svg = renderAnnotationsSvg(LAYER, 48, 36)
+    // Each drawn mark, by the element that starts it; a pin's number is part of its pin.
+    const kinds = [...svg.matchAll(/<(line|g|rect)[ >][^>]*/g)].map(([element, tag]) => {
+      if (tag === 'line') return 'arrow'
+      if (tag === 'g') return 'pin'
+      if (element.includes('fill="#000000"')) return 'redact'
+      return element.includes('fill="#facc15"') ? 'highlight' : 'rect'
+    })
+    expect(kinds).toEqual(PRINTED_ORDER)
+  })
+
+  describe('a Redaction', () => {
+    const rect = (svg: string) => svg.match(/<rect [^>]*fill="#000000"[^>]*\/>/g) ?? []
+
+    it('is drawn after every other shape, whatever order they were stored in', () => {
+      const shapes: AnnotationShape[] = [
+        { kind: 'redact', id: 'r1', x: 0, y: 0, w: 10, h: 10, mode: 'solid' },
+        { kind: 'rect', id: 'a', x: 1, y: 1, w: 5, h: 5, stroke: '#ef4444', strokeWidth: 2 },
+        { kind: 'redact', id: 'r2', x: 20, y: 20, w: 10, h: 10, mode: 'solid' },
+        { kind: 'pin', id: 'p', x: 5, y: 5, number: 1, pinId: 'pin-1' },
+        { kind: 'arrow', id: 'b', x1: 0, y1: 0, x2: 9, y2: 9, stroke: '#000', strokeWidth: 1 }
+      ]
+      const svg = renderAnnotationsSvg(shapes, 48, 36)
+      const firstRedaction = svg.indexOf('fill="#000000"')
+      for (const other of ['stroke="#ef4444"', '<g transform', '<text', '<line']) {
+        expect(svg.indexOf(other)).toBeGreaterThan(-1)
+        expect(svg.indexOf(other)).toBeLessThan(firstRedaction)
+      }
+      // The two Redactions keep their own order.
+      expect(rect(svg)).toEqual([
+        '<rect x="0" y="0" width="10" height="10" fill="#000000" stroke="none" />',
+        '<rect x="20" y="20" width="10" height="10" fill="#000000" stroke="none" />'
+      ])
+    })
+
+    it.each([
+      ['on whole pixels', { x: 4, y: 6, w: 10, h: 8 }, [4, 6, 10, 8]],
+      ['part way into its edge pixels', { x: 4.5, y: 6.25, w: 10, h: 8.5 }, [4, 6, 11, 9]],
+      ['stored with a negative size', { x: 14.5, y: 14, w: -10, h: -8 }, [4, 6, 11, 8]],
+      ['with no size', { x: 4.5, y: 6, w: 0, h: 8 }, [4.5, 6, 0, 8]]
+    ])('covers every pixel it touches, %s', (_case, box, [x, y, w, h]) => {
+      const svg = renderAnnotationsSvg([{ kind: 'redact', id: 'r', mode: 'solid', ...box }], 48, 36)
+      expect(rect(svg)).toEqual([
+        `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#000000" stroke="none" />`
+      ])
+    })
+  })
+
   // Known answer (ADR-0004): the report image is composited from these exact bytes. Written
   // against the renderer as it was before #2529 and not to be regenerated from a later one.
   // The pins' bytes were rewritten once, for the marker #2542 approved.
@@ -149,9 +200,29 @@ describe('renderAnnotationsSvg', () => {
           '<rect x="4.25" y="6.5" width="20.75" height="10" stroke="#ef4444" stroke-width="3" fill="none" />' +
             '<line x1="40" y1="30.5" x2="12.125" y2="8" stroke="#22c55e" stroke-width="5" marker-end="url(#arrow)" />' +
             '<rect x="0" y="0" width="16" height="4.5" fill="#facc15" fill-opacity="0.4" stroke="none" />' +
-            '<rect x="8" y="8" width="12" height="12" fill="#000000" stroke="none" />' +
             `<g transform="translate(33.5 21)">${OUTLINE}${fill(ACCENT)}</g>` +
-            number(33.5, 6.6, 7)
+            number(33.5, 6.6, 7) +
+            // #2544: the Redaction, stored before the pin, is drawn after it.
+            '<rect x="8" y="8" width="12" height="12" fill="#000000" stroke="none" />'
+        )
+      )
+    })
+
+    // Written before #2544, which moves Redactions to the end: every other shape keeps the
+    // order it was stored in.
+    it('draws the shapes that are not Redactions in the order they were stored', () => {
+      const shapes: AnnotationShape[] = [
+        { kind: 'highlight', id: 'a', x: 1, y: 2, w: 30, h: 6, color: '#facc15' },
+        { kind: 'arrow', id: 'b', x1: 2, y1: 3, x2: 40, y2: 30, stroke: '#f59e0b', strokeWidth: 2 },
+        { kind: 'rect', id: 'c', x: 5, y: 5, w: 10, h: 10, stroke: '#ef4444', strokeWidth: 3 },
+        { kind: 'highlight', id: 'd', x: 6, y: 6, w: 8, h: 8, color: '#22c55e' }
+      ]
+      expect(renderAnnotationsSvg(shapes, 48, 36)).toBe(
+        svg(
+          '<rect x="1" y="2" width="30" height="6" fill="#facc15" fill-opacity="0.4" stroke="none" />' +
+            '<line x1="2" y1="3" x2="40" y2="30" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrow)" />' +
+            '<rect x="5" y="5" width="10" height="10" stroke="#ef4444" stroke-width="3" fill="none" />' +
+            '<rect x="6" y="6" width="8" height="8" fill="#22c55e" fill-opacity="0.4" stroke="none" />'
         )
       )
     })
@@ -179,9 +250,10 @@ describe('renderAnnotationsSvg', () => {
         svg(
           '<rect x="-3" y="0" width="0" height="0" stroke="a&amp;&quot;&lt;b" stroke-width="0.5" fill="&quot;&amp;&lt;" />' +
             '<rect x="1" y="2" width="3" height="4" stroke="red" stroke-width="1" fill="none" />' +
-            '<rect x="20" y="20" width="-8" height="-6" fill="#000000" stroke="none" />' +
             `<g transform="translate(0 -5) rotate(135)">${OUTLINE}${fill(ACCENT)}</g>` +
-            number(13.01, 12.01, 0)
+            number(13.01, 12.01, 0) +
+            // #2544: drawn last, and over the area it covers. Its negative size drew nothing before.
+            '<rect x="12" y="14" width="8" height="6" fill="#000000" stroke="none" />'
         )
       )
     })

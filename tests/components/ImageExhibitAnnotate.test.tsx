@@ -223,6 +223,9 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
       'Hide annotations'
     ])
     expect(bar.textContent).not.toMatch(/report/i)
+    // The report does not print the picture, so there is no report to preview.
+    expect(screen.queryByRole('switch', { name: 'Preview report' })).toBeNull()
+    expect(screen.getByTestId('annotating-header').textContent).not.toMatch(/report/i)
 
     press('r')
     press('x')

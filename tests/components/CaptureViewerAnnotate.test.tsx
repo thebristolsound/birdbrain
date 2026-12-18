@@ -17,6 +17,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     shapes: AnnotationShape[]
     draft: AnnotationShape | null
     editable: boolean
+    preview?: boolean
     onSelect: (ids: string[]) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
@@ -25,6 +26,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       <span data-testid="canvas-shapes">{props.shapes.map((s) => s.id).join(',')}</span>
       <span data-testid="canvas-draft">{props.draft?.id ?? ''}</span>
       <span data-testid="canvas-editable">{String(props.editable)}</span>
+      <span data-testid="canvas-preview">{String(Boolean(props.preview))}</span>
       {props.shapes.map((s) => (
         <button key={s.id} onClick={() => props.onSelect([s.id])}>{`select ${s.id}`}</button>
       ))}
@@ -471,6 +473,89 @@ describe('the header while annotating', () => {
     fireEvent.click(within(screen.getByTestId('annotating-header')).getByLabelText('Back'))
     expect(useAppStore.getState().selectedCaptureId).toBeNull()
     expect(useAppStore.getState().annotating).toBe(false)
+  })
+})
+
+describe('Preview report', () => {
+  const previewSwitch = () => screen.getByRole('switch', { name: 'Preview report' })
+
+  it('sits in the header, off, with its tooltip', async () => {
+    await startAnnotating()
+    expect(previewSwitch().getAttribute('aria-checked')).toBe('false')
+    expect(tooltipOf(previewSwitch())).toBe('As report.html will show it')
+    expect(screen.getByTestId('canvas-preview').textContent).toBe('false')
+  })
+
+  it('turns drawing off, and drops the shape half drawn', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Rectangle'))
+    fireEvent.click(screen.getByText('begin draft'))
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('drawn')
+    fireEvent.click(previewSwitch())
+
+    expect(previewSwitch().getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('canvas-preview').textContent).toBe('true')
+    expect(screen.getByTestId('canvas-editable').textContent).toBe('false')
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('')
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('saved')
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+    for (const label of ['Rectangle', 'Arrow', 'Highlight', 'Pin', 'Redaction']) {
+      expect(button(label).disabled).toBe(true)
+    }
+    expect(tooltipOf(button('Rectangle'))).toBe('Rectangle')
+    expect(button('Hide annotations').disabled).toBe(true)
+    expect(hint()).toBeNull()
+    press('r')
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(previewSwitch())
+    expect(screen.getByTestId('canvas-preview').textContent).toBe('false')
+    expect(button('Rectangle').disabled).toBe(false)
+    expect(hint()).toBe('Click to select. Drag to move.')
+  })
+
+  it('leaves the stored annotations as they were, and undoes nothing', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Rectangle'))
+    fireEvent.click(screen.getByText('begin draft'))
+    fireEvent.click(screen.getByText('commit draft'))
+    fireEvent.click(previewSwitch())
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('saved,drawn')
+    expect(button('Undo').disabled).toBe(true)
+    fireEvent.click(previewSwitch())
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('saved,drawn')
+    expect(button('Undo').disabled).toBe(false)
+  })
+
+  it('ends the offer of the delete toast, whose Undo would change what is stored', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('select saved'))
+    fireEvent.click(button('Delete selected shape'))
+    expect(screen.getByTestId('annotation-delete-toast')).toBeTruthy()
+    fireEvent.click(previewSwitch())
+    expect(screen.queryByTestId('annotation-delete-toast')).toBeNull()
+    fireEvent.click(previewSwitch())
+    expect(screen.queryByTestId('annotation-delete-toast')).toBeNull()
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('')
+  })
+
+  it('shows the annotations that were hidden', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Hide annotations'))
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('')
+    fireEvent.click(previewSwitch())
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('saved')
+  })
+
+  it('ends with annotating, so annotating again starts outside it', async () => {
+    await startAnnotating()
+    fireEvent.click(previewSwitch())
+    fireEvent.click(screen.getByRole('button', { name: /^Done/ }))
+    expect(screen.getByTestId('canvas-preview').textContent).toBe('false')
+    fireEvent.click(button('Annotate'))
+    await screen.findByTestId('annotation-bar')
+    expect(previewSwitch().getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByTestId('canvas-editable').textContent).toBe('true')
   })
 })
 

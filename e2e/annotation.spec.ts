@@ -656,6 +656,8 @@ test.describe('Annotations on an image Exhibit', () => {
     await expect(bar.getByRole('button', { name: 'Redaction' })).toHaveCount(0)
     // Nothing in the tools, their tooltips included, promises that the report hides anything.
     await expect(bar).not.toContainText(/report/i)
+    await expect(header).not.toContainText(/report/i)
+    await expect(page.getByRole('switch', { name: 'Preview report' })).toHaveCount(0)
 
     // X picks nothing: the Rectangle stays in hand.
     await page.keyboard.press('r')

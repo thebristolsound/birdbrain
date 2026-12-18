@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { AnnotationShape, AnnotationsBundle, Capture } from '@shared/types'
@@ -103,6 +103,16 @@ function storeLayer(params: SaveAnnotationsParams) {
   return bundle().annotations
 }
 
+// Holds every read from here on until the returned function is called, which answers each with
+// what is stored then.
+function holdReads() {
+  const answers: Array<() => void> = []
+  getAnnotations.mockImplementation(
+    () => new Promise((resolve) => answers.push(() => resolve(bundle())))
+  )
+  return () => answers.splice(0).forEach((answer) => answer())
+}
+
 beforeEach(() => {
   stubMatchMedia(false)
   stubResizeObserver()
@@ -175,5 +185,109 @@ describe('known answers on the unchanged source', () => {
       imageHeight: 1000
     })
     expect(shapes).toEqual([STORED, BOX])
+  })
+})
+
+// Longer than the 800 ms an unsaved canvas waits for its save, so an assertion that nothing was
+// saved can fail.
+const outwait = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 1000)))
+
+// The banner's sentence, without its buttons.
+const message = async () => (await screen.findByRole('alert')).querySelector('p')?.textContent
+
+const LOAD_FAILED =
+  'Annotations not loaded. The stored ones are unchanged. Retry to see and edit them.'
+
+// #2562: an edit made before the stored annotations load would be saved in place of them.
+describe('before the stored annotations have loaded', () => {
+  it('dims the tools, shows no message, takes no edit and saves nothing', async () => {
+    const answerReads = holdReads()
+    await openViewer()
+    expect(button('Rectangle').disabled).toBe(true)
+    expect(button('Pin').disabled).toBe(true)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByTestId('annotation-hint')).toBeNull()
+
+    fireEvent.click(screen.getByText('draw box'))
+    fireEvent.click(screen.getByText('drop pin'))
+    await outwait()
+    expect(save).not.toHaveBeenCalled()
+    expect(drawn()).toEqual([])
+
+    answerReads()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    expect(button('Rectangle').disabled).toBe(false)
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    expect(shapes).toEqual([STORED, BOX])
+  })
+
+  it('stores nothing when the Operator leaves the Screenshot tab first', async () => {
+    const answerReads = holdReads()
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    act(() => useAppStore.getState().setActiveViewerTab('text'))
+    await outwait()
+    answerReads()
+    await outwait()
+    expect(save).not.toHaveBeenCalled()
+    expect(shapes).toEqual([STORED])
+  })
+})
+
+describe('when the stored annotations cannot be loaded', () => {
+  beforeEach(() => {
+    getAnnotations.mockRejectedValue(new Error('database is locked'))
+  })
+  const readsSucceed = () => getAnnotations.mockImplementation(async () => bundle())
+
+  it('says so, takes no edit and saves nothing over the stored layer', async () => {
+    await openViewer()
+    expect(await message()).toBe(LOAD_FAILED)
+    expect(button('Rectangle').disabled).toBe(true)
+
+    fireEvent.click(screen.getByText('draw box'))
+    await outwait()
+    expect(save).not.toHaveBeenCalled()
+    expect(shapes).toEqual([STORED])
+  })
+
+  it('reads them again on Retry now, then lets the Operator edit', async () => {
+    await openViewer()
+    await screen.findByRole('alert')
+    readsSucceed()
+    const before = getAnnotations.mock.calls.length
+    fireEvent.click(button('Retry now'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(getAnnotations).toHaveBeenCalledTimes(before + 1)
+    expect(drawn()).toEqual(['saved'])
+
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    expect(shapes).toEqual([STORED, BOX])
+  })
+
+  it('keeps the message when the retry fails too', async () => {
+    await openViewer()
+    await screen.findByRole('alert')
+    const before = getAnnotations.mock.calls.length
+    fireEvent.click(button('Retry now'))
+    await waitFor(() => expect(getAnnotations).toHaveBeenCalledTimes(before + 1))
+    await waitFor(() => expect(button('Retry now').disabled).toBe(false))
+    expect(await message()).toBe(LOAD_FAILED)
+    expect(button('Rectangle').disabled).toBe(true)
+  })
+
+  it('copies what failed with Copy details', async () => {
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    await openViewer()
+    await screen.findByRole('alert')
+    fireEvent.click(button('Copy details'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    const copied = String((writeText.mock.calls[0] as unknown[])[0])
+    expect(copied).toContain('Annotations not loaded')
+    expect(copied).toContain('Capture: cap1')
+    expect(copied).toContain('Error: database is locked')
   })
 })

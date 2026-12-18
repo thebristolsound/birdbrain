@@ -249,6 +249,8 @@ interface BarProps {
   onDimmedTool: () => void
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
+  // Every control dimmed, as while the stored annotations are loading.
+  disabled?: boolean
 }
 
 /**
@@ -319,7 +321,8 @@ function ToolbarContents({
   eyeNudges,
   onDimmedTool,
   styleOpen,
-  setStyleOpen
+  setStyleOpen,
+  disabled: locked = false
 }: BarProps) {
   const reduce = useReduceMotion()
   const { eyeLabel, EyeIcon } = eyeFor(overlayVisible)
@@ -343,11 +346,12 @@ function ToolbarContents({
                   aria-pressed={active}
                   aria-keyshortcuts={shortcut}
                   aria-disabled={dimmed || undefined}
+                  disabled={locked}
                   onClick={() => {
                     if (dimmed) onDimmedTool()
                     else setTool(active && key === 'hand' ? 'select' : key)
                   }}
-                  className={toolButtonClass(active, reduce, dimmed)}
+                  className={toolButtonClass(active, reduce, dimmed || locked)}
                 >
                   {active && (
                     <motion.span
@@ -386,8 +390,9 @@ function ToolbarContents({
             type="button"
             aria-label="Color and stroke"
             aria-expanded={styleOpen}
+            disabled={locked}
             onClick={() => setStyleOpen(!styleOpen)}
-            className={`flex shrink-0 items-center rounded-md text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary ${rail ? 'w-8 flex-col gap-0.5 py-1 text-[10px]' : 'h-8 gap-1.5 px-1.5 text-[11px]'} ${styleOpen ? 'bg-hover' : ''}`}
+            className={`flex shrink-0 items-center rounded-md text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-35 ${rail ? 'w-8 flex-col gap-0.5 py-1 text-[10px]' : 'h-8 gap-1.5 px-1.5 text-[11px]'} ${styleOpen ? 'bg-hover' : ''}`}
           >
             <span
               className="h-4 w-4 rounded-full border-2 border-card"
@@ -472,8 +477,9 @@ function ToolbarContents({
             aria-pressed={!overlayVisible}
             aria-keyshortcuts="Shift+A"
             data-nudges={eyeNudges}
+            disabled={locked}
             onClick={() => setOverlayVisible(!overlayVisible)}
-            className={toolButtonClass(false, reduce)}
+            className={toolButtonClass(false, reduce, locked)}
           >
             <EyeNudge key={eyeNudges} nudged={eyeNudges > 0} reduce={reduce}>
               <EyeIcon size={16} strokeWidth={2} />

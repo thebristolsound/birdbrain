@@ -159,7 +159,8 @@ export function AnnotationEditor(props: Props) {
     },
     setTool: editor.setTool,
     getTool: () => editor.tool,
-    canUseTool: (tool) => overlayVisible || tool === 'select' || tool === 'hand',
+    // No tool works until the stored layer is here: an edit before it would be saved over it.
+    canUseTool: (tool) => held && (overlayVisible || tool === 'select' || tool === 'hand'),
     // While hidden, no key changes what the Operator cannot see (#2565): hidden annotations
     // cannot be seen to be selected, moved or deleted.
     removeSelected: () => {
@@ -198,9 +199,14 @@ export function AnnotationEditor(props: Props) {
   // The latest editor state, for callbacks that outlive the render they were made in.
   const editorRef = useRef(editor)
   editorRef.current = editor
-
+  const heldRef = useRef(held)
   useEffect(() => {
-    if (!editor.dirty) return
+    heldRef.current = held
+  }, [held])
+
+  // Nothing is saved before the stored layer has loaded, because a save replaces it.
+  useEffect(() => {
+    if (!editor.dirty || !held) return
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(() => {
       mutations.save.mutate(
@@ -213,14 +219,14 @@ export function AnnotationEditor(props: Props) {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current)
     }
-  }, [editor.dirty, editor.shapes, captureId, imageWidth, imageHeight, mutations.save])
+  }, [editor.dirty, held, editor.shapes, captureId, imageWidth, imageHeight, mutations.save])
 
   // Flush on unmount if dirty. Intentional empty deps: this effect's cleanup must run only on unmount.
   // The cleanup reads the latest editor state via editorRef to avoid stale closure.
   useEffect(() => {
     return () => {
       const e = editorRef.current
-      if (e.dirty) {
+      if (e.dirty && heldRef.current) {
         mutations.save.mutate({ captureId, shapes: e.shapes, imageWidth, imageHeight })
       }
     }
@@ -291,7 +297,7 @@ export function AnnotationEditor(props: Props) {
         onMove={editor.moveSelected}
         onShapeChange={editor.updateShape}
         deletion={editor.deletion}
-        editable={overlayVisible && annotating}
+        editable={overlayVisible && annotating && held}
         tool={editor.tool}
         color={editor.drawColor}
         strokeWidth={editor.drawStroke}

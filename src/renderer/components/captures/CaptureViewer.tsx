@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useAppStore, type CaptureViewerTab } from '@renderer/stores/appStore'
-import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
+import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { capturesQueryOptions, captureContentQueryOptions } from '@renderer/lib/api/captures'
 import {
   Archive,
@@ -22,7 +22,12 @@ import { MhtmlViewer } from '@renderer/components/captures/MhtmlViewer'
 import { CaptureTextPanel } from '@renderer/components/captures/CaptureTextPanel'
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
+import {
+  AnnotationBanner,
+  failureDetails
+} from '@renderer/components/captures/annotation/AnnotationBanner'
 import { DeleteToast, useDeleteToast } from '@renderer/components/captures/annotation/DeleteToast'
+import { copyValue } from '@renderer/components/data/copy'
 import { Button } from '@renderer/components/ui'
 import {
   AnnotateButton,
@@ -583,6 +588,9 @@ function ScreenshotTabPanel({
   }, [])
 
   const { deletePin } = useAnnotationsMutations(captureId)
+  // The editor takes no change until the stored layer is here (#2562): a save replaces it.
+  const layer = useQuery(annotationsQueryOptions(captureId))
+  const loaded = layer.data !== undefined
   const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
   const zoomPan = useZoomPan({
     imageWidth: dims?.w ?? 0,
@@ -674,7 +682,8 @@ function ScreenshotTabPanel({
     eyeNudges,
     onDimmedTool: nudgeEye,
     styleOpen,
-    setStyleOpen
+    setStyleOpen,
+    disabled: !loaded
   }
 
   return (
@@ -709,6 +718,27 @@ function ScreenshotTabPanel({
         </AnimatePresence>
         <div className="h-full w-full overflow-hidden rounded-md border border-border bg-canvas">
           <div ref={containerRef} className="relative h-full w-full">
+            {!loaded && layer.isError && (
+              <AnnotationBanner
+                title="Annotations not loaded."
+                body="The stored ones are unchanged. Retry to see and edit them."
+                actions={[
+                  {
+                    label: 'Retry now',
+                    onClick: () => void layer.refetch(),
+                    disabled: layer.isFetching
+                  },
+                  {
+                    label: 'Copy details',
+                    onClick: () =>
+                      void copyValue(
+                        failureDetails('Annotations not loaded', captureId, layer.error),
+                        'details'
+                      )
+                  }
+                ]}
+              />
+            )}
             {dims && container.w > 0 && (
               <AnnotationEditor
                 key={captureId}
@@ -734,7 +764,7 @@ function ScreenshotTabPanel({
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}
             <AnimatePresence>
-              {annotating && (
+              {annotating && loaded && (
                 <ToolHint
                   key="hint"
                   tool={editor.tool}

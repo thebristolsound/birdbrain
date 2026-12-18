@@ -464,9 +464,13 @@ export function ownLiveRowsOnCapture(id: string): Array<{ table: SyncedTable; ke
 }
 
 // The image Exhibit of the pin a note shares its id with (#2552), or NULL. Such a note is that
-// pin's Note, and has no Capture to test (storage design, "How these rows travel instead").
+// pin's Note, and has no Capture to test (storage design, "How these rows travel instead"). The id
+// alone does not make it so: every member sees it, so another author could sign a pin under a
+// note's id, and an import can bring one into another Case. The author and the Case match too.
 const pinExhibitOf = (note: string): string =>
-  `(SELECT p.exhibit_id FROM exhibit_annotation_pins p WHERE p.id = ${note}.id)`
+  `(SELECT p.exhibit_id FROM exhibit_annotation_pins p JOIN exhibits e ON e.id = p.exhibit_id
+     WHERE p.id = ${note}.id AND e.case_id = ${note}.case_id
+       AND COALESCE(p.author_installation_id, '') = COALESCE(${note}.author_installation_id, ''))`
 
 // The Capture or Exhibit a member's copy must hold for a row to land there: the one the row
 // names, for a note the Exhibit of the image pin it belongs to, and for a tag application on a

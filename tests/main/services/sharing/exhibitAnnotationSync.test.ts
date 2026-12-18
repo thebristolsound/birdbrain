@@ -11,7 +11,12 @@ import {
   saveExhibitAnnotations,
   upsertExhibitPin
 } from '@main/services/annotations'
-import { maxAuthorVersionInCase, maxAuthorVersionInTable } from '@main/services/db/workingRowRepo'
+import {
+  maxAuthorVersionInCase,
+  maxAuthorVersionInTable,
+  ownUnsignedRowsInCase
+} from '@main/services/db/workingRowRepo'
+import { createCase } from '@main/services/db/caseRepo'
 import { allocateLocalVersion, signLocalRow } from '@main/services/sharing/workingRows'
 import { getSyncState, resetSyncStateMemory } from '@main/services/sharing/syncState'
 import { resetInstallationId } from '@main/services/installationId'
@@ -379,5 +384,65 @@ describe('annotations on image Exhibits between members (#2552)', () => {
     expect(offered.some(({ fields }) => fields.id === pinNote.id)).toBe(false)
     expect(offered.some(({ fields }) => fields.note_id === pinNote.id)).toBe(false)
     expect(offered.some(({ fields }) => fields.exhibit_id === unreachableId)).toBe(false)
+  })
+
+  // A pin on an image of another Case, or of another author, under a Note's id does not make the
+  // Note that pin's: every member sees the id, so anyone can sign a pin under it.
+  function pinUnderId(id: string, caseId: string, author: string | null): string {
+    const exhibitId = `image-of-${id}`
+    insertExhibit({
+      id: exhibitId,
+      caseId,
+      kind: 'image',
+      origin: 'manual-upload',
+      name: 'other.png',
+      contentHash: 'b'.repeat(64),
+      committedAt: TIME,
+      exhibitNumber: 9
+    })
+    getDb()
+      .prepare(
+        `INSERT INTO exhibit_annotation_pins
+           (id, exhibit_id, number, body, created_at, updated_at, author_installation_id)
+         VALUES (?, ?, 1, '', ?, ?, ?)`
+      )
+      .run(id, exhibitId, TIME, TIME, author)
+    return exhibitId
+  }
+
+  it.each([
+    ['this installation holds in another Case', 'elsewhere', false],
+    ['another member signed in another Case', 'elsewhere', true],
+    ['another member signed in this Case', 'here', true]
+  ] as const)(
+    'offers a Note and its tag whose id an unrelated image pin has: one %s',
+    async (_title, where, foreign) => {
+      await activate(A)
+      const note = createNote({ caseId: CASE_ID, title: 'Unrelated', body: '' })
+      addTagToNote({ noteId: note.id, tagId: createTag({ name: 'Kept' }).id })
+      const caseId = where === 'here' ? CASE_ID : createCase({ name: 'Other' }).id
+      pinUnderId(note.id, caseId, foreign ? B.installationId : null)
+      const source = recordSource(CASE_ID, A)
+
+      await activate(C)
+      expect((await pull(CASE_ID, source)).errors).toEqual([])
+      expect(listNotes(CASE_ID).map(({ id }) => id)).toEqual([note.id])
+      expect(getDb().prepare('SELECT note_id FROM note_tags').all()).toEqual([{ note_id: note.id }])
+    }
+  )
+
+  // The first share reads the same rule: it signs a row only when members can hold what it needs.
+  it("reads the image of a pin as what its older Note needs, and not another Case's", async () => {
+    await activate(A)
+    const own = createNote({ caseId: CASE_ID, title: 'Of the pin', body: '' })
+    const other = createNote({ caseId: CASE_ID, title: 'Unrelated', body: '' })
+    const exhibitId = pinUnderId(own.id, CASE_ID, null)
+    pinUnderId(other.id, createCase({ name: 'Other' }).id, null)
+    getDb().prepare('UPDATE notes SET row_signature = NULL').run()
+
+    const needs = ownUnsignedRowsInCase(CASE_ID)
+      .filter(({ table }) => table === 'notes')
+      .map((row) => [row.key.id, row.needs])
+    expect(Object.fromEntries(needs)).toEqual({ [own.id]: exhibitId, [other.id]: null })
   })
 })

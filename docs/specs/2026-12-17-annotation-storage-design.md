@@ -281,7 +281,8 @@ The new tables never appear in a `rows` answer. A new request asks for one named
   reaches members, and one row on it would roll back every session's image annotations for good. The
   listener must apply the `membersHold` test that `rowsSince` in `session.ts` applies today. The
   Note of a pin on such an Exhibit is held back by the same test. It has no `capture_id`, so the
-  test reads the Exhibit of the image pin that shares the Note's id.
+  test reads the Exhibit of the image pin that shares the Note's id, author and Case. Correction
+  made by #2552: by the id alone, another member's pin in another Case could hold the Note back.
 - **A tag applied to that Note is held back with it.** Correction made by #2552: this document
   first held back the Note alone. The `note_tags` test read only the Note's `capture_id`, which is
   empty here, so the tag application was offered. A member that holds no such Note then fails the

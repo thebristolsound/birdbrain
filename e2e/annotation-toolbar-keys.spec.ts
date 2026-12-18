@@ -54,11 +54,11 @@ async function imageBox(page: Page) {
 }
 
 /**
- * How far, in CSS pixels, the drawn image's middle sits from the stage's middle, read from the
- * pixels of the image's layer, the stage's first canvas.
+ * How far, in CSS pixels and along the axis it is furthest, the drawn image's middle sits from the
+ * stage's middle, read from the pixels of the image's layer, the stage's first canvas.
  */
-function imageOffCenter(page: Page): Promise<{ x: number; y: number }> {
-  return page.evaluate(() => {
+async function imageOffCenter(page: Page): Promise<number> {
+  const off = await page.evaluate(() => {
     const canvas = document.querySelectorAll('.konvajs-content canvas')[0] as HTMLCanvasElement
     const { width, height } = canvas
     const { data } = canvas.getContext('2d')!.getImageData(0, 0, width, height)
@@ -79,6 +79,8 @@ function imageOffCenter(page: Page): Promise<{ x: number; y: number }> {
       y: Math.round(((minY + maxY + 1) / 2 - height / 2) / ratio)
     }
   })
+  // Rounding can leave 1 pixel either way, as the other position checks here allow.
+  return Math.max(Math.abs(off.x), Math.abs(off.y))
 }
 
 async function drag(page: Page, from: [number, number], to: [number, number]) {
@@ -164,10 +166,10 @@ test.describe('docking the tools (#2531)', () => {
     // centered, as Done gives the rail's width back and annotating again takes it.
     await page.getByRole('button', { name: /^Done/ }).click()
     await expect(rail).toHaveCount(0)
-    await expect.poll(() => imageOffCenter(page)).toEqual({ x: 0, y: 0 })
+    await expect.poll(() => imageOffCenter(page)).toBeLessThanOrEqual(1)
     await page.keyboard.press('e')
     await expect(rail).toBeVisible()
-    await expect.poll(() => imageOffCenter(page)).toEqual({ x: 0, y: 0 })
+    await expect.poll(() => imageOffCenter(page)).toBeLessThanOrEqual(1)
     await page.reload()
     await page.locator('[role="button"]', { hasText: 'Dock E2E Page' }).first().click()
     await startAnnotating(page)

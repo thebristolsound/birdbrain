@@ -616,10 +616,8 @@ describe('useAnnotationsMutations', () => {
     async function sendHeld(held: unknown) {
       const { client, invalidate, wrapper } = setup()
       client.setQueryData(queryKeys.annotations('cap1'), held)
-      let fail = (_: Error) => {}
-      api.annotations.save.mockImplementationOnce(
-        () => new Promise((_, reject) => (fail = reject))
-      )
+      let fail: (e: Error) => void = () => {}
+      api.annotations.save.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
       const { result } = renderHook(() => useAnnotationsMutations('cap1'), { wrapper })
       act(() => result.current.save.mutate(params))
       await vi.waitFor(() => expect(api.annotations.save).toHaveBeenCalled())

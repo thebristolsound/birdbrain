@@ -18,11 +18,12 @@ import {
   Undo2
 } from 'lucide-react'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import { RedactionIcon } from '@renderer/components/captures/annotation/RedactionIcon'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 
 type IconComponent = ComponentType<{ size?: number; strokeWidth?: number }>
 
-// The two icons drawn for the annotation design, on lucide's 24 x 24 grid.
+// Drawn for the annotation design, on lucide's 24 x 24 grid, as RedactionIcon is.
 function ArrowIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
   return (
     <svg
@@ -37,25 +38,6 @@ function ArrowIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?
       strokeLinejoin="round"
     >
       <path d="M6 18 18 6M9 6h9v9" />
-    </svg>
-  )
-}
-
-function RedactionIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
-  return (
-    <svg
-      aria-hidden
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="3" y="6" width="18" height="12" rx="1.5" />
-      <path d="M7 18 13 6M12 18 18 6" />
     </svg>
   )
 }

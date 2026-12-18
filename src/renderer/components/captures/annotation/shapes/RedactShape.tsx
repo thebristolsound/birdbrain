@@ -3,10 +3,10 @@ import { createElement, forwardRef, useEffect, useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import Konva from 'konva'
 import useImage from 'use-image'
-import { EyeOff } from 'lucide-react'
 import type { AnnotationShape } from '@shared/types'
 import { coveredPixels } from '@shared/annotationOrder'
 import { motionReduced } from '@renderer/components/captures/annotation/canvasMotion'
+import { RedactionIcon } from '@renderer/components/captures/annotation/RedactionIcon'
 import {
   DRAFT_FILL,
   HATCH_ROTATION,
@@ -47,7 +47,7 @@ const PRINT_MS = 220
 
 const TAG_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
   renderToStaticMarkup(
-    createElement(EyeOff, { size: TAG_ICON * 2, color: TAG_TEXT_COLOR, strokeWidth: 2.5 })
+    createElement(RedactionIcon, { size: TAG_ICON * 2, color: TAG_TEXT_COLOR, strokeWidth: 2.5 })
   )
 )}`
 

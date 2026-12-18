@@ -384,6 +384,16 @@ test.describe('Annotations', () => {
         .toBe(count)
     }
 
+    function handlePosition(page: Page, handle: string) {
+      return page.evaluate((name) => {
+        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+        const box = stage.container().getBoundingClientRect()
+        const handles = stage.find('.resize-handle')
+        const at = stage.findOne('#handle-' + name)!.getAbsolutePosition()
+        return { count: handles.length, x: box.left + at.x, y: box.top + at.y }
+      }, handle)
+    }
+
     async function blankEditor(page: Page) {
       const { second } = await seedTwo(page)
       await open(page, 'Blank Page')
@@ -426,13 +436,7 @@ test.describe('Annotations', () => {
       expect(original.points.length).toBeGreaterThan(4)
       await press('v')
       // The browser may coalesce moves around the turn, changing the sample bounds.
-      const grip = await page.evaluate(() => {
-        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
-        const box = stage.container().getBoundingClientRect()
-        const handles = stage.find('.resize-handle')
-        const corner = stage.findOne('#handle-se')!.getAbsolutePosition()
-        return { count: handles.length, x: box.left + corner.x, y: box.top + corner.y }
-      })
+      const grip = await handlePosition(page, 'se')
       expect(grip.count).toBe(8)
       await page.mouse.move(grip.x, grip.y)
       await page.mouse.down()
@@ -492,6 +496,21 @@ test.describe('Annotations', () => {
       await expect(field).toHaveValue('discard')
       await page.keyboard.press('Escape')
       await page.keyboard.press('v')
+      await page.mouse.click(x + 12, y + 12)
+      const grip = await handlePosition(page, 'e')
+      expect(grip.count).toBe(2)
+      await page.mouse.move(grip.x, grip.y)
+      await page.mouse.down()
+      await page.mouse.move(x + 20, grip.y, { steps: 8 })
+      await page.mouse.up()
+      await expect.poll(stored).toMatchObject([{ ...original, wrapWidth: 60 }])
+      await page.keyboard.press('Control+z')
+      await expect
+        .poll(async () => {
+          const s = (await stored())[0]
+          return s?.kind === 'label' && s.wrapWidth === undefined
+        })
+        .toBe(true)
       await page.mouse.dblclick(x + 12, y + 12)
       await expect(field).toHaveValue(original.text)
       await page.keyboard.insertText('edited')

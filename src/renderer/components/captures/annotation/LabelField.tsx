@@ -1,5 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { labelLayout, LABEL_PAD_X, LABEL_PAD_Y, type Label } from '@shared/annotationLabel'
+import {
+  cleanLabelText,
+  labelLayout,
+  LABEL_PAD_X,
+  LABEL_PAD_Y,
+  type Label
+} from '@shared/annotationLabel'
 
 interface Props {
   label: Label
@@ -38,8 +44,9 @@ export function LabelField({ label, scale, at, onFinish, onCancel }: Props) {
         lineHeight: `${lineHeight}px`
       }}
       value={text}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={(event) => onFinish(event.currentTarget.value)}
+      // Pasted text can hold characters the report's SVG cannot carry; they never enter.
+      onChange={(event) => setText(cleanLabelText(event.target.value))}
+      onBlur={(event) => onFinish(cleanLabelText(event.currentTarget.value))}
       onKeyDown={(event) => {
         event.stopPropagation()
         if (event.nativeEvent.isComposing) return

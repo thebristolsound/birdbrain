@@ -22,8 +22,10 @@ const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' })
 
 // Characters XML 1.0 forbids: C0 controls but tab and the line ends, U+FFFE, U+FFFF and an
 // unpaired surrogate. The report is SVG, and one of them stops the whole export.
+/* eslint-disable no-control-regex -- these are the characters it finds */
 export const XML_FORBIDDEN =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+/* eslint-enable no-control-regex */
 
 /** Label text as it may be stored: what XML forbids removed, and every line end a newline. */
 export function cleanLabelText(text: string): string {

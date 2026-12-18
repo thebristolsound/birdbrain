@@ -278,6 +278,15 @@ describe('labels', () => {
     expect(editor.selectedIds).toEqual([])
   })
 
+  it('keeps characters the report cannot draw out of a pasted label', () => {
+    pick('label')
+    click([20, 40], null)
+    type('log\u001b[0m\fpage\u0000\r\nend￿')
+    expect(field().value).toBe('log[0mpage\nend')
+    fireEvent.blur(field())
+    expect(editor.shapes.at(-1)).toMatchObject({ kind: 'label', text: 'log[0mpage\nend' })
+  })
+
   it('places an open label after a drag that annotating ended before its release', () => {
     pick('rect')
     press([10, 10])

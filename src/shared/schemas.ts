@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { MAX_STROKE_POINTS } from '@shared/freehand'
-import { MIN_LABEL_WIDTH } from '@shared/annotationLabel'
+import { MIN_LABEL_WIDTH, XML_FORBIDDEN } from '@shared/annotationLabel'
 import { DEFAULT_TSA_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import {
   BOUND_TLS_ABSENCES,
@@ -1572,7 +1572,10 @@ export const AnnotationShapeSchema = z.discriminatedUnion('kind', [
     id: z.string(),
     x: z.number(),
     y: z.number(),
-    text: z.string().refine((value) => value.trim().length > 0),
+    text: z
+      .string()
+      .refine((value) => value.trim().length > 0)
+      .refine((value) => !XML_FORBIDDEN.test(value), 'holds a character XML forbids'),
     color: z.string().regex(/^#[\da-f]{6}$/i),
     size: z.enum(['S', 'M', 'L']),
     wrapWidth: z.number().min(MIN_LABEL_WIDTH).optional()

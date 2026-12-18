@@ -14,7 +14,15 @@ describe('AnnotationShapeSchema', () => {
       strokeWidth: 3
     }
     const label = { kind: 'label', id: 't', x: 2, y: 3, color: '#f97316', size: 'M', text: 'x' }
+    // Each case below changes one field of a shape the schema accepts.
+    expect(AnnotationShapeSchema.safeParse(draw).success).toBe(true)
+    expect(AnnotationShapeSchema.safeParse(label).success).toBe(true)
+    expect(AnnotationShapeSchema.safeParse({ ...label, text: 'tab\tand\r\nline' }).success).toBe(
+      true
+    )
     for (const patch of [
+      { points: undefined },
+      { points: [1, 2, 3, 4, 5, NaN] },
       { points: [1, 2, 3, 4] },
       { points: [1, 2, 3, 4, 5, 6, 7] },
       { points: Array(8194).fill(0) },
@@ -25,7 +33,17 @@ describe('AnnotationShapeSchema', () => {
     ]) {
       expect(AnnotationShapeSchema.safeParse({ ...draw, ...patch }).success).toBe(false)
     }
-    for (const patch of [{ size: 'XL' }, { wrapWidth: 59 }, { text: ' ' }, { color: 'url(#x)' }]) {
+    for (const patch of [
+      { size: 'XL' },
+      { wrapWidth: 59 },
+      { text: ' ' },
+      { text: undefined },
+      { text: 7 },
+      { color: 'url(#x)' },
+      ...['\u0000', '\u000c', '\u001b', '\ufffe', '\uffff', '\ud800'].map((c) => ({
+        text: `page${c}break`
+      }))
+    ]) {
       expect(AnnotationShapeSchema.safeParse({ ...label, ...patch }).success).toBe(false)
     }
   })

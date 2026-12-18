@@ -8,7 +8,7 @@ import { AnnotationCanvas } from '@renderer/components/captures/annotation/Annot
 import { PinCommentPopover } from '@renderer/components/captures/annotation/PinCommentPopover'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { PIN_FILTER_ATTRIBUTE } from '@renderer/components/captures/annotation/PinsTab'
-import { stepPin } from '@renderer/components/captures/annotation/pinsTabModel'
+import { stepThrough } from '@renderer/components/captures/annotation/pinsTabModel'
 import {
   isPin,
   pinPopoverStyle,
@@ -18,6 +18,11 @@ import {
   PIN_UNDER_REDACTION,
   pinsUnderRedaction
 } from '@renderer/components/captures/annotation/pinWarning'
+import {
+  memberLayerViews,
+  reportLayer,
+  type MemberLayerView
+} from '@renderer/components/captures/annotation/memberLayers'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useAnnotationKeyboardShortcuts } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import type { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
@@ -53,9 +58,23 @@ interface Props {
   oneToOne: () => void
   // Brings an image point into view, for a pin chosen from the Pins tab or with ] and [.
   reveal: (x: number, y: number) => void
+  // A try at changing another member's annotation, which only they can change (#2546).
+  onReadOnly?: (memberName: string) => void
+}
+
+// Another member's pin: whose, and which shape on the screenshot.
+interface MemberPin {
+  authorInstallationId: string
+  shapeId: string
 }
 
 const EMPTY_ANNOTATIONS_VERSION_MARKER = '__empty__'
+
+// Under another member's note, as the Pins tab says it.
+function memberPinMeta(name: string, createdAt: string | undefined): string {
+  const when = createdAt ? formatRelativeTime(createdAt) : ''
+  return when ? `Note by ${name} · ${when}` : `Note by ${name}`
+}
 const NO_IDS: string[] = []
 
 export function AnnotationEditor(props: Props) {
@@ -79,7 +98,8 @@ export function AnnotationEditor(props: Props) {
     zoomBy,
     fit,
     oneToOne,
-    reveal
+    reveal,
+    onReadOnly
   } = props
 
   const { data: bundle } = useQuery(annotationsQueryOptions(captureId))
@@ -87,6 +107,10 @@ export function AnnotationEditor(props: Props) {
   const { setShapes, dirty } = editor
 
   const [popoverPinShapeId, setPopoverPinShapeId] = useState<string | null>(null)
+  // Another member's pin whose note is open, read-only.
+  const [memberPopover, setMemberPopover] = useState<MemberPin | null>(null)
+  // Another member's pin chosen in the Pins tab or with ] and [, ringed while nothing is selected.
+  const [focusedMemberPin, setFocusedMemberPin] = useState<MemberPin | null>(null)
   // The pin dropped in this sitting whose note has not been added yet.
   const [draftPinShapeId, setDraftPinShapeId] = useState<string | null>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -112,7 +136,15 @@ export function AnnotationEditor(props: Props) {
   const closePopover = () => {
     setPopoverPinShapeId(null)
     setDraftPinShapeId(null)
+    setMemberPopover(null)
   }
+
+  // Every other member's annotations, read-only: never in the editor's shapes, so nothing that
+  // selects, moves, resizes, deletes or saves reaches them.
+  const members = memberLayerViews(bundle?.others)
+  // What the report prints: this installation's layer, or another member's when it has none.
+  const report = reportLayer(bundle, { shapes: editor.shapes, unsaved: dirty })
+  const reportMember = members.find((m) => m.authorInstallationId === report.authorInstallationId)
 
   // Leaving takes the open note and the selection with it, so reading starts clean.
   const [wasAnnotating, setWasAnnotating] = useState(annotating)
@@ -173,7 +205,7 @@ export function AnnotationEditor(props: Props) {
     },
     escape: () => {
       if (closeMenu()) return
-      if (popoverPinShapeId !== null) {
+      if (popoverPinShapeId !== null || memberPopover !== null) {
         closePopover()
         return
       }
@@ -222,13 +254,35 @@ export function AnnotationEditor(props: Props) {
     stepPin: (direction) => {
       // Hidden annotations cannot be seen to be selected.
       if (!overlayVisible) return
-      const pins = editor.shapes.filter(isPin)
+      // The preview steps through the pins the report prints. Otherwise this installation's
+      // come first, then each member's, as the Pins tab lists them (#2546).
+      const inOrder = (shapes: AnnotationShape[], author: string | null) =>
+        shapes
+          .filter(isPin)
+          .sort((a, b) => a.number - b.number)
+          .map((shape) => ({ shape, author }))
+      const steps = previewing
+        ? inOrder(report.shapes, null)
+        : [
+            ...inOrder(editor.shapes, null),
+            ...members.flatMap((m) => inOrder(m.shapes, m.authorInstallationId))
+          ]
+      const keyOf = (step: { shape: PinAnnotation; author: string | null }) =>
+        `${step.author ?? ''}:${step.shape.id}`
       // The preview selects nothing, so it steps from the pin it last brought into view.
       const current = previewing
-        ? pins.find((p) => p.id === previewPinId)
-        : pins.find((p) => editor.selectedIds.includes(p.id))
-      const next = stepPin(pins, current?.id ?? null, direction)
-      if (next) showPin(next)
+        ? steps.find((p) => p.shape.id === previewPinId)
+        : focusedMemberPin && editor.selectedIds.length === 0
+          ? steps.find(
+              (p) =>
+                p.author === focusedMemberPin.authorInstallationId &&
+                p.shape.id === focusedMemberPin.shapeId
+            )
+          : steps.find((p) => p.author === null && editor.selectedIds.includes(p.shape.id))
+      const next = stepThrough(steps, current ? keyOf(current) : null, direction, keyOf)
+      if (!next) return
+      if (next.author === null) showPin(next.shape)
+      else showMemberPin({ authorInstallationId: next.author, shapeId: next.shape.id })
     },
     focusPinFilter: () => {
       const field = document.querySelector<HTMLInputElement>(`[${PIN_FILTER_ATTRIBUTE}]`)
@@ -245,8 +299,29 @@ export function AnnotationEditor(props: Props) {
   const previewPinId = previewing && shownPin?.inPreview ? shownPin.id : null
   const showPin = (shape: PinAnnotation) => {
     if (popoverPinShapeId !== shape.id) closePopover()
+    setFocusedMemberPin(null)
     setShownPin({ id: shape.id, inPreview: previewing })
     if (!previewing) editor.select(shape.id)
+    reveal(shape.x, shape.y)
+  }
+  // Another member's pin is brought into view and ringed, never selected: nothing of theirs is
+  // this installation's to change. While editing, its note opens read-only.
+  const showMemberPin = (pin: MemberPin) => {
+    const shape = members
+      .find((m) => m.authorInstallationId === pin.authorInstallationId)
+      ?.shapes.filter(isPin)
+      .find((s) => s.id === pin.shapeId)
+    if (!shape) return
+    if (
+      memberPopover?.authorInstallationId !== pin.authorInstallationId ||
+      memberPopover.shapeId !== pin.shapeId
+    ) {
+      closePopover()
+    }
+    editor.select(null)
+    setShownPin(null)
+    setFocusedMemberPin(pin)
+    if (editing) setMemberPopover(pin)
     reveal(shape.x, shape.y)
   }
 
@@ -254,11 +329,19 @@ export function AnnotationEditor(props: Props) {
   // (#2541).
   const { setSelected, clearSelected, handled } = usePinFocusStore.getState()
   const markedIds = previewing ? (previewPinId ? [previewPinId] : []) : editor.selectedIds
-  const selectedPinIds = editor.shapes
-    .filter(isPin)
-    .filter((s) => markedIds.includes(s.id))
-    .map((s) => s.pinId)
-    .join(' ')
+  const focusedMemberShape =
+    !previewing && editor.selectedIds.length === 0 && focusedMemberPin
+      ? members
+          .find((m) => m.authorInstallationId === focusedMemberPin.authorInstallationId)
+          ?.shapes.find((s) => s.id === focusedMemberPin.shapeId)
+      : undefined
+  const selectedPinIds = [
+    ...(previewing ? report.shapes : editor.shapes)
+      .filter(isPin)
+      .filter((s) => markedIds.includes(s.id))
+      .map((s) => s.pinId),
+    ...(focusedMemberShape && isPin(focusedMemberShape) ? [focusedMemberShape.pinId] : [])
+  ].join(' ')
   useEffect(() => {
     setSelected(captureId, selectedPinIds ? selectedPinIds.split(' ') : [])
   }, [captureId, selectedPinIds, setSelected])
@@ -270,7 +353,18 @@ export function AnnotationEditor(props: Props) {
     if (!request || !layerLoaded) return
     handled(request.seq)
     const shape = editor.shapes.filter(isPin).find((s) => s.pinId === request.pinId)
-    if (shape && overlayVisible) showPin(shape)
+    if (shape && overlayVisible) {
+      showPin(shape)
+      return
+    }
+    // A pin row ids one pin record, so at most one member holds it.
+    for (const member of members) {
+      const theirs = member.shapes.filter(isPin).find((s) => s.pinId === request.pinId)
+      if (theirs && overlayVisible) {
+        showMemberPin({ authorInstallationId: member.authorInstallationId, shapeId: theirs.id })
+        return
+      }
+    }
     // Only a new request acts; the editor and view it reads are the ones current then.
   }, [request, layerLoaded])
 
@@ -328,7 +422,27 @@ export function AnnotationEditor(props: Props) {
     const when = pin ? formatRelativeTime(pin.createdAt) : ''
     return when ? `Pin ${shape.number} · ${when}` : `Pin ${shape.number}`
   }
-  const warnedPins = pinsUnderRedaction(editor.shapes)
+  // The warning reads the layer the report prints.
+  const warnedPins = pinsUnderRedaction(report.shapes)
+  const memberPopoverOf = (pin: MemberPin | null) => {
+    if (!pin) return null
+    const member = members.find((m) => m.authorInstallationId === pin.authorInstallationId)
+    const shape = member?.shapes.filter(isPin).find((s) => s.id === pin.shapeId)
+    if (!member || !shape) return null
+    const note = bundle?.others
+      ?.find((m) => m.authorInstallationId === pin.authorInstallationId)
+      ?.pins.find((p) => p.id === shape.pinId)
+    return { member, shape, note }
+  }
+  const openMember = memberPopoverOf(memberPopover)
+  const onMemberPress = (member: MemberLayerView, shape: AnnotationShape) => {
+    if (!editing || !overlayVisible) return
+    if (shape.kind === 'pin') {
+      showMemberPin({ authorInstallationId: member.authorInstallationId, shapeId: shape.id })
+      return
+    }
+    if (editor.tool === 'select') onReadOnly?.(member.name)
+  }
   const popoverShape = pinShapes.find((s) => s.id === popoverPinShapeId)
   const popoverPin = popoverShape
     ? bundle?.pins.find((p) => p.id === popoverShape.pinId)
@@ -340,8 +454,13 @@ export function AnnotationEditor(props: Props) {
         imageUrl={imageUrl}
         imageWidth={imageWidth}
         imageHeight={imageHeight}
-        pinHue={bundle?.annotations?.authorHue}
-        shapes={layerOpacity > 0 ? editor.shapes : []}
+        // The preview draws the layer the report prints, in its author's color.
+        pinHue={previewing ? report.hue : bundle?.annotations?.authorHue}
+        shapes={layerOpacity > 0 ? (previewing ? report.shapes : editor.shapes) : []}
+        members={members}
+        onMemberPress={onMemberPress}
+        warningMember={reportMember ? reportMember.authorInstallationId : null}
+        focusedMemberPin={focusedMemberShape ? focusedMemberPin : null}
         shapesOpacity={layerOpacity}
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
         // committed by the next release.
@@ -353,9 +472,13 @@ export function AnnotationEditor(props: Props) {
           // start of an edit, and nothing in the preview. While reading, a click on empty space
           // still lets go of a pin chosen in the Pins tab.
           if (!editing) {
-            if (!annotating && ids.length === 0) editor.select(null)
+            if (!annotating && ids.length === 0) {
+              editor.select(null)
+              setFocusedMemberPin(null)
+            }
             return
           }
+          setFocusedMemberPin(null)
           editor.selectMany(ids)
           if (ids.length === 0) closePopover()
         }}
@@ -417,6 +540,26 @@ export function AnnotationEditor(props: Props) {
         }}
         onClose={closePopover}
       />
+      {openMember && (
+        <PinCommentPopover
+          key={`${openMember.member.authorInstallationId}:${openMember.shape.id}`}
+          open={editing && overlayVisible}
+          readOnly
+          isDraft={false}
+          initialBody={openMember.note?.body ?? ''}
+          meta={memberPinMeta(openMember.member.name, openMember.note?.createdAt)}
+          warning={
+            reportMember === openMember.member && warnedPins.has(openMember.shape.id)
+              ? PIN_UNDER_REDACTION
+              : undefined
+          }
+          style={pinPopoverStyle(openMember.shape, zoomPan, imageHeight, containerWidth)}
+          onSave={() => undefined}
+          onCancelDraft={closePopover}
+          onDelete={() => undefined}
+          onClose={closePopover}
+        />
+      )}
     </div>
   )
 }

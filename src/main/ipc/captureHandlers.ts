@@ -316,7 +316,7 @@ export function captureHandlers({
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 
     // Annotations
-    'annotations:get': (_, captureId) => annotations.getAnnotations(captureId),
+    'annotations:get': (_, captureId) => annotations.getCaptureAnnotations(captureId),
     'annotations:save': (_, params) => annotations.saveAnnotations(params),
     'annotations:delete': (_, captureId) => {
       annotations.deleteAnnotations(captureId)

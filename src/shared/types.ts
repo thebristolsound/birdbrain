@@ -1898,6 +1898,30 @@ export interface AnnotationsBundle {
   // The numbers of the same author's deleted pins on the Capture, which no pin takes again
   // (#2538). The Pins tab shows a row for each.
   deletedPins: number[]
+  // Every other author's annotations on the Capture, which this installation shows and never
+  // writes (#2546). Only the editor's read fills it, and `annotations`, `pins` and `deletedPins`
+  // are then this installation's alone. The report's read leaves it out.
+  others?: MemberAnnotations[]
+}
+
+// One other author's annotations on a Capture (#2546).
+export interface MemberAnnotations {
+  authorInstallationId: string
+  // The name the Case roster holds for the author, or null when it holds none.
+  authorName: string | null
+  authorHue: RosterHue
+  // The author's access was revoked: their annotations stay, and Layers says they left.
+  left: boolean
+  // A live layer row of theirs is held, verified or not. Until #2549 the report prints the first
+  // such author's layer when this installation has none.
+  hasLayer: boolean
+  // True only when every row of the author's here verifies under the key the roster holds for
+  // them. Otherwise `layer`, `pins` and `deletedPins` are empty, so nothing of theirs is drawn
+  // as signed: a row with no signature, or no key to check it with, does not pass.
+  verified: boolean
+  layer: CaptureAnnotations | null
+  pins: AnnotationPin[]
+  deletedPins: number[]
 }
 
 export type AutoCaptureMode = 'auto' | 'notify' | 'per-case'

@@ -1,0 +1,332 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import type {
+  AnnotationPin,
+  AnnotationShape,
+  AnnotationsBundle,
+  CaptureAnnotations,
+  MemberAnnotations
+} from '@shared/types'
+import type { MemberLayerView } from '@renderer/components/captures/annotation/memberLayers'
+
+// What the stub canvas was last given, and the press it reports for another member's annotation.
+let canvas: {
+  shapes: AnnotationShape[]
+  members?: MemberLayerView[]
+  pinHue?: unknown
+  preview?: boolean
+  warningMember?: string | null
+  focusedMemberPin?: unknown
+  onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
+  onPinDrop?: (x: number, y: number) => void
+}
+
+vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
+  AnnotationCanvas: (props: typeof canvas) => {
+    canvas = props
+    return (
+      <div>
+        <span data-testid="canvas-shapes">{props.shapes.map((s) => s.id).join(' ')}</span>
+        <button onClick={() => props.onPinDrop?.(50, 50)}>drop pin</button>
+      </div>
+    )
+  }
+}))
+
+import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
+import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
+import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
+import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
+import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
+
+// #2546: the editor edits this installation's annotations alone, and shows every other member's
+// beside them, read-only.
+
+const OWN_RECT: AnnotationShape = {
+  kind: 'rect',
+  id: 'own-rect',
+  x: 10,
+  y: 10,
+  w: 40,
+  h: 40,
+  stroke: '#ef4444',
+  strokeWidth: 3
+}
+const THEIR_RECT: AnnotationShape = { ...OWN_RECT, id: 'their-rect', x: 500 }
+const THEIR_REDACTION: AnnotationShape = {
+  kind: 'redact',
+  id: 'their-redaction',
+  x: 590,
+  y: 590,
+  w: 40,
+  h: 40,
+  mode: 'solid'
+}
+const THEIR_PIN: AnnotationShape = {
+  kind: 'pin',
+  id: 'their-pin',
+  pinId: 'b-pin',
+  number: 1,
+  x: 600,
+  y: 600
+}
+
+const layer = (shapes: AnnotationShape[], updatedAt: string): CaptureAnnotations => ({
+  captureId: 'cap1',
+  schemaVersion: 1,
+  shapes,
+  imageWidth: 1000,
+  imageHeight: 1000,
+  updatedAt,
+  updatedBy: null
+})
+
+const theirPin: AnnotationPin = {
+  id: 'b-pin',
+  captureId: 'cap1',
+  number: 1,
+  body: 'Their finding',
+  createdAt: '2026-12-17T10:00:00.000Z',
+  updatedAt: '2026-12-17T10:00:00.000Z'
+}
+
+function member(overrides: Partial<MemberAnnotations> = {}): MemberAnnotations {
+  return {
+    authorInstallationId: 'B',
+    authorName: 'B Member',
+    authorHue: 1,
+    left: false,
+    hasLayer: true,
+    verified: true,
+    layer: { ...layer([THEIR_RECT, THEIR_REDACTION, THEIR_PIN], 'their-v1'), authorHue: 1 },
+    pins: [theirPin],
+    deletedPins: [],
+    ...overrides
+  }
+}
+
+let held: AnnotationsBundle
+let save: ReturnType<typeof vi.fn>
+let upsertPin: ReturnType<typeof vi.fn>
+let deletePin: ReturnType<typeof vi.fn>
+const onReadOnly = vi.fn()
+const reveal = vi.fn()
+let editorApi: ReturnType<typeof useAnnotationEditor>
+let setPreview: (on: boolean) => void
+
+function Harness() {
+  const [previewing, setPreviewing] = useState(false)
+  setPreview = setPreviewing
+  const { deletePin, restorePin } = useAnnotationsMutations('cap1')
+  const editor = useAnnotationEditor({
+    initialShapes: [],
+    onPinRemoved: deletePin.mutate,
+    onPinRestored: restorePin.mutate
+  })
+  editorApi = editor
+  const zoomPan = useZoomPan({
+    imageWidth: 1000,
+    imageHeight: 1000,
+    containerWidth: 1000,
+    containerHeight: 800
+  })
+  return (
+    <AnnotationEditor
+      captureId="cap1"
+      imageUrl="data:image/png;base64,"
+      imageWidth={1000}
+      imageHeight={1000}
+      containerWidth={1000}
+      containerHeight={800}
+      editor={editor}
+      zoomPan={zoomPan}
+      overlayVisible
+      toggleOverlay={() => undefined}
+      nudgeHidden={() => undefined}
+      annotating
+      previewing={previewing}
+      onStartAnnotating={() => undefined}
+      onStopAnnotating={() => undefined}
+      closeMenu={() => false}
+      zoomBy={() => undefined}
+      fit={() => undefined}
+      oneToOne={() => undefined}
+      reveal={reveal}
+      onReadOnly={onReadOnly}
+    />
+  )
+}
+
+function renderEditor() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  }
+  return render(<Harness />, { wrapper: Wrapper })
+}
+
+beforeEach(() => {
+  stubMatchMedia(true)
+  usePinFocusStore.setState({ selected: null, request: null })
+  onReadOnly.mockReset()
+  reveal.mockReset()
+  held = { annotations: null, pins: [], deletedPins: [], others: [member()] }
+  save = vi.fn(async ({ shapes }: { shapes: AnnotationShape[] }) => layer(shapes, 'own-v1'))
+  upsertPin = vi.fn(async ({ id, body }: { id: string; body: string }) => ({
+    ...theirPin,
+    id,
+    body,
+    number: 1
+  }))
+  deletePin = vi.fn(async () => undefined)
+  fakeBridge({
+    annotations: {
+      get: vi.fn(async () => held),
+      save,
+      upsertPin,
+      deletePin,
+      restorePin: vi.fn(async () => theirPin)
+    }
+  })
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+const loaded = () => waitFor(() => expect(canvas.members?.length).toBe(1))
+
+describe("the editor beside another member's annotations", () => {
+  it('edits nothing of theirs: they reach the canvas as a member, never as its shapes', async () => {
+    renderEditor()
+    await loaded()
+    expect(canvas.shapes).toEqual([])
+    expect(canvas.members).toEqual([
+      {
+        authorInstallationId: 'B',
+        name: 'B Member',
+        hue: 1,
+        shapes: [THEIR_RECT, THEIR_REDACTION, THEIR_PIN],
+        updatedAt: 'their-v1'
+      }
+    ])
+    act(() => editorApi.selectAll())
+    expect(editorApi.selectedIds).toEqual([])
+    fireEvent.keyDown(window, { key: 'Delete' })
+    expect(deletePin).not.toHaveBeenCalled()
+  })
+
+  it("saves this installation's shapes alone", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      renderEditor()
+      await loaded()
+      act(() => editorApi.setShapes([OWN_RECT]))
+      act(() => editorApi.updateShape({ ...OWN_RECT, w: 50 }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900)
+      })
+      await waitFor(() => expect(save).toHaveBeenCalled())
+      for (const [params] of save.mock.calls) {
+        expect(params.shapes.map((s: AnnotationShape) => s.id)).toEqual(['own-rect'])
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says only they can change one of theirs, when pressed with Select', async () => {
+    renderEditor()
+    await loaded()
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_RECT))
+    expect(onReadOnly).toHaveBeenCalledWith('B Member')
+    act(() => editorApi.setTool('rect'))
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_RECT))
+    expect(onReadOnly).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens their pin on its note, read-only, with their name', async () => {
+    renderEditor()
+    await loaded()
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+    const popover = await screen.findByTestId('pin-popover')
+    expect(screen.getByTestId('pin-note-read-only').textContent).toBe('Their finding')
+    expect(popover.textContent).toContain('Note by B Member')
+    expect(popover.querySelector('textarea')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete pin' })).toBeNull()
+    expect(screen.queryByTitle('Edit note')).toBeNull()
+    expect(canvas.focusedMemberPin).toEqual({ authorInstallationId: 'B', shapeId: 'their-pin' })
+    expect(reveal).toHaveBeenCalledWith(600, 600)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(upsertPin).not.toHaveBeenCalled()
+  })
+
+  it('brings their pin into view from the Pins tab, and steps past it with ] and [', async () => {
+    held = {
+      annotations: layer(
+        [{ ...THEIR_PIN, id: 'own-pin', pinId: 'own-p', x: 100, y: 100 }],
+        'own-v1'
+      ),
+      pins: [{ ...theirPin, id: 'own-p', body: 'Mine' }],
+      deletedPins: [],
+      others: [member()]
+    }
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toHaveLength(1))
+    act(() => usePinFocusStore.getState().choose('cap1', 'b-pin'))
+    await waitFor(() => expect(reveal).toHaveBeenCalledWith(600, 600))
+    expect(screen.getByTestId('pin-note-read-only').textContent).toBe('Their finding')
+    await waitFor(() =>
+      expect(usePinFocusStore.getState().selected).toEqual({ captureId: 'cap1', pinIds: ['b-pin'] })
+    )
+    // Their pin 1 and this installation's pin 1 are two stops.
+    fireEvent.keyDown(window, { key: ']' })
+    expect(reveal).toHaveBeenLastCalledWith(100, 100)
+    expect(editorApi.selectedIds).toEqual(['own-pin'])
+    fireEvent.keyDown(window, { key: ']' })
+    expect(reveal).toHaveBeenLastCalledWith(600, 600)
+    expect(editorApi.selectedIds).toEqual([])
+  })
+
+  it('previews the layer the report prints: theirs while this installation has none', async () => {
+    renderEditor()
+    await loaded()
+    act(() => setPreview(true))
+    expect(canvas.preview).toBe(true)
+    expect(canvas.shapes).toEqual([THEIR_RECT, THEIR_REDACTION, THEIR_PIN])
+    expect(canvas.pinHue).toBe(1)
+    act(() => setPreview(false))
+    expect(canvas.shapes).toEqual([])
+    expect(canvas.warningMember).toBe('B')
+  })
+
+  it('previews and warns for its own layer once it holds one', async () => {
+    held = { ...held, annotations: layer([OWN_RECT], 'own-v1') }
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toEqual([OWN_RECT]))
+    expect(canvas.warningMember).toBeNull()
+    act(() => setPreview(true))
+    expect(canvas.shapes).toEqual([OWN_RECT])
+    expect(canvas.pinHue).toBeUndefined()
+  })
+
+  it('draws nothing of an author whose rows did not verify', async () => {
+    held = {
+      ...held,
+      others: [member({ verified: false, layer: null, pins: [] })]
+    }
+    renderEditor()
+    await waitFor(() => expect(canvas).toBeDefined())
+    await waitFor(() => expect(canvas.members).toEqual([]))
+    act(() => setPreview(true))
+    expect(canvas.shapes).toEqual([])
+  })
+})

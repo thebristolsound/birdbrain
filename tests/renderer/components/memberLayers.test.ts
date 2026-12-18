@@ -1,0 +1,179 @@
+import { describe, it, expect } from 'vitest'
+import type {
+  AnnotationShape,
+  AnnotationsBundle,
+  CaptureAnnotations,
+  MemberAnnotations
+} from '@shared/types'
+import {
+  hoverTagText,
+  kindName,
+  memberLayerViews,
+  memberRedactionText,
+  readOnlyText,
+  reportLayer,
+  tagAnchor
+} from '@renderer/components/captures/annotation/memberLayers'
+import { stepThrough } from '@renderer/components/captures/annotation/pinsTabModel'
+
+const RECT: AnnotationShape = {
+  kind: 'rect',
+  id: 'r',
+  x: 10,
+  y: 20,
+  w: 30,
+  h: 40,
+  stroke: '#ef4444',
+  strokeWidth: 4
+}
+
+const layer = (shapes: AnnotationShape[]): CaptureAnnotations => ({
+  captureId: 'cap',
+  schemaVersion: 1,
+  shapes,
+  imageWidth: 100,
+  imageHeight: 100,
+  updatedAt: 't',
+  updatedBy: null
+})
+
+const member = (
+  id: string,
+  shapes: AnnotationShape[] | null,
+  overrides: Partial<MemberAnnotations> = {}
+): MemberAnnotations => ({
+  authorInstallationId: id,
+  authorName: `${id} Member`,
+  authorHue: 2,
+  left: false,
+  hasLayer: shapes !== null,
+  verified: true,
+  layer: shapes ? layer(shapes) : null,
+  pins: [],
+  deletedPins: [],
+  ...overrides
+})
+
+const bundle = (own: AnnotationShape[] | null, others: MemberAnnotations[]): AnnotationsBundle => ({
+  annotations: own ? layer(own) : null,
+  pins: [],
+  deletedPins: [],
+  others
+})
+
+describe('reportLayer: what the report prints until #2549', () => {
+  const theirs = { ...RECT, id: 'theirs' }
+
+  it("is this installation's layer when it holds one, even an empty one", () => {
+    expect(
+      reportLayer(bundle([], [member('B', [theirs])]), { shapes: [], unsaved: false })
+    ).toEqual({ shapes: [], authorInstallationId: null })
+  })
+
+  it('is this installation’s once it draws a first shape, saved or not', () => {
+    const b = bundle(null, [member('B', [theirs])])
+    expect(reportLayer(b, { shapes: [RECT], unsaved: true })).toEqual({
+      shapes: [RECT],
+      authorInstallationId: null
+    })
+    expect(reportLayer(b, { shapes: [], unsaved: true }).authorInstallationId).toBeNull()
+  })
+
+  it('is the first member with a layer otherwise, in installation id order', () => {
+    const b = bundle(null, [member('A', null), member('B', [theirs]), member('C', [RECT])])
+    expect(reportLayer(b, { shapes: [], unsaved: false })).toEqual({
+      shapes: [theirs],
+      hue: 2,
+      authorInstallationId: 'B'
+    })
+  })
+
+  it('is a member whose rows did not verify, and then draws nothing of theirs', () => {
+    const b = bundle(null, [
+      member('B', null, { hasLayer: true, verified: false }),
+      member('C', [RECT])
+    ])
+    expect(reportLayer(b, { shapes: [], unsaved: false })).toEqual({
+      shapes: [],
+      hue: 2,
+      authorInstallationId: 'B'
+    })
+  })
+
+  it('is nothing while no author has a layer', () => {
+    expect(reportLayer(bundle(null, [member('A', null)]), { shapes: [], unsaved: false })).toEqual({
+      shapes: [],
+      authorInstallationId: null
+    })
+    expect(reportLayer(undefined, { shapes: [], unsaved: false }).shapes).toEqual([])
+  })
+})
+
+describe('memberLayerViews', () => {
+  it('draws verified members only, with their name, or a stand-in for none', () => {
+    const views = memberLayerViews([
+      member('A', [RECT], { authorName: null }),
+      member('B', null, { hasLayer: true, verified: false })
+    ])
+    expect(views).toEqual([
+      { authorInstallationId: 'A', name: 'Unknown member', hue: 2, shapes: [RECT], updatedAt: 't' }
+    ])
+    expect(memberLayerViews(undefined)).toEqual([])
+  })
+})
+
+describe('the wording of another member’s annotations', () => {
+  it('names each kind as the toolbar does', () => {
+    expect(
+      ['rect', 'arrow', 'highlight', 'redact', 'pin', 'text', 'freehand', 'x'].map(kindName)
+    ).toEqual([
+      'Rectangle',
+      'Arrow',
+      'Highlight',
+      'Redaction',
+      'Pin',
+      'Text label',
+      'Free-draw',
+      'Annotation'
+    ])
+  })
+
+  it('quotes the approved strings', () => {
+    expect(hoverTagText('J. Lind', 'text', 'yesterday')).toBe('J. Lind · Text label · yesterday')
+    expect(memberRedactionText('J. Lind')).toBe("J. Lind's Redaction. Read-only.")
+    expect(readOnlyText('J. Lind', true)).toBe(
+      'Only J. Lind can change this. You can hide it in Layers.'
+    )
+    expect(readOnlyText('J. Lind', false)).toBe('Only J. Lind can change this.')
+  })
+
+  it('puts a tag at the top left of what it names, and none on a pin', () => {
+    expect(tagAnchor(RECT)).toEqual({ x: 8, y: 18 })
+    expect(
+      tagAnchor({
+        kind: 'arrow',
+        id: 'a',
+        x1: 50,
+        y1: 5,
+        x2: 10,
+        y2: 60,
+        stroke: '#000',
+        strokeWidth: 2
+      })
+    ).toEqual({ x: 10, y: 5 })
+    expect(tagAnchor({ kind: 'pin', id: 'p', pinId: 'p', number: 1, x: 1, y: 1 })).toBeNull()
+  })
+})
+
+describe('stepThrough', () => {
+  const steps = ['own:1', 'own:2', 'B:1']
+  const key = (s: string) => s
+  it('goes round in the order given', () => {
+    expect(stepThrough(steps, 'own:2', 1, key)).toBe('B:1')
+    expect(stepThrough(steps, 'B:1', 1, key)).toBe('own:1')
+    expect(stepThrough(steps, 'own:1', -1, key)).toBe('B:1')
+    expect(stepThrough(steps, null, 1, key)).toBe('own:1')
+    expect(stepThrough(steps, null, -1, key)).toBe('B:1')
+    expect(stepThrough([], null, 1, key)).toBeNull()
+  })
+})

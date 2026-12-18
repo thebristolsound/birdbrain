@@ -21,7 +21,7 @@ const captureRepo = vi.hoisted(() => ({
 const exhibitRepo = vi.hoisted(() => ({ getExhibit: vi.fn() }))
 const selectorRepo = vi.hoisted(() => ({ getCaptureMatchingSelectors: vi.fn() }))
 const annotations = vi.hoisted(() => ({
-  getAnnotations: vi.fn(),
+  getCaptureAnnotations: vi.fn(),
   saveAnnotations: vi.fn(),
   deleteAnnotations: vi.fn(),
   upsertPin: vi.fn(),
@@ -233,11 +233,17 @@ describe('captureHandlers', () => {
 
   it('forwards all five annotations:* channels to the annotations module', () => {
     const { handlers } = setup()
-    annotations.getAnnotations.mockReturnValue({ annotations: null, pins: [] })
+    // #2546: the editor's read carries every other author's layer beside this installation's.
+    annotations.getCaptureAnnotations.mockReturnValue({ annotations: null, pins: [], others: [] })
     annotations.saveAnnotations.mockReturnValue({ id: 'ann-1' })
     annotations.upsertPin.mockReturnValue({ id: 'pin-1' })
 
-    expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({ annotations: null, pins: [] })
+    expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({
+      annotations: null,
+      pins: [],
+      others: []
+    })
+    expect(annotations.getCaptureAnnotations).toHaveBeenCalledWith('cap-1')
     expect(
       handlers['annotations:save'](caller, {
         captureId: 'cap-1',

@@ -47,9 +47,20 @@ export function stepPin(
   selectedId: string | null,
   direction: 1 | -1
 ): PinAnnotation | null {
-  if (pins.length === 0) return null
   const ordered = [...pins].sort((a, b) => a.number - b.number)
-  const at = ordered.findIndex((p) => p.id === selectedId)
-  if (at === -1) return direction === 1 ? ordered[0] : ordered[ordered.length - 1]
-  return ordered[(at + direction + ordered.length) % ordered.length]
+  return stepThrough(ordered, selectedId, direction, (p) => p.id)
+}
+
+// The same step through pins already in their order, each found by `keyOf`: this installation's
+// pins and then each member's, where two members can each have a pin 1 (#2546).
+export function stepThrough<T>(
+  steps: T[],
+  currentKey: string | null,
+  direction: 1 | -1,
+  keyOf: (step: T) => string
+): T | null {
+  if (steps.length === 0) return null
+  const at = steps.findIndex((step) => keyOf(step) === currentKey)
+  if (at === -1) return direction === 1 ? steps[0] : steps[steps.length - 1]
+  return steps[(at + direction + steps.length) % steps.length]
 }

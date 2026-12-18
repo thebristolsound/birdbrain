@@ -62,7 +62,8 @@ import { ForensicsTab } from '@renderer/components/captures/ForensicsTab'
 import { CaptureMethodSection } from '@renderer/components/captures/CaptureMethodSection'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
-import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
+import { PinsTab, type MemberPins } from '@renderer/components/captures/annotation/PinsTab'
+import { memberLayerViews, memberName } from '@renderer/components/captures/annotation/memberLayers'
 
 interface Props {
   capture: Capture
@@ -122,11 +123,34 @@ export function CaptureDetailsPanel({
   // The viewer's own query and test: a Capture with no screenshot has nothing to annotate.
   const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
   const annotationsKnown = !!screenshot && annotationsRead
-  const annotationCount = annotationBundle?.annotations?.shapes.length ?? 0
+  // Every member's annotations shown here, verified ones only (#2546).
+  const memberLayers = memberLayerViews(annotationBundle?.others)
+  const memberPins: MemberPins[] = (annotationBundle?.others ?? []).flatMap((m) =>
+    m.verified
+      ? [
+          {
+            authorInstallationId: m.authorInstallationId,
+            name: memberName(m),
+            hue: m.authorHue,
+            pins: m.pins,
+            deletedPins: m.deletedPins
+          }
+        ]
+      : []
+  )
+  const annotationCount =
+    (annotationBundle?.annotations?.shapes.length ?? 0) +
+    memberLayers.reduce((n, m) => n + m.shapes.length, 0)
   // Every Capture with a screenshot has the Pins tab, with its own empty state when there are no
   // pins (#2541). A deleted pin's row counts as one: its number stays retired.
   const noAnnotations =
-    annotationsKnown && annotationCount === 0 && annotationBundle.deletedPins.length === 0
+    annotationsKnown &&
+    annotationCount === 0 &&
+    annotationBundle.deletedPins.length === 0 &&
+    memberPins.every((m) => m.deletedPins.length === 0)
+  const ownName = sharing.members?.members.find(
+    (m) => m.installationId === sharing.members?.installationId
+  )?.operatorName
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)
@@ -489,6 +513,8 @@ export function CaptureDetailsPanel({
           pins={annotationBundle.pins}
           deletedPins={annotationBundle.deletedPins}
           hue={annotationBundle.annotations?.authorHue}
+          members={memberPins}
+          ownName={ownName}
         />
       )}
 

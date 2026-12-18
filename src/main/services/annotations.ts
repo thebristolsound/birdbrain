@@ -2,17 +2,29 @@ import { randomUUID } from 'crypto'
 // eslint-disable-next-line no-restricted-imports -- owns the annotations/annotation_pins aggregate's SQL; repo home resolved by 2026-07-11-capture-row-ownership plan
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
 import { listCaseMembers } from '@main/services/db/caseMemberRepo'
-import { assertLiveReference, isSharedCaseId } from '@main/services/db/workingRowRepo'
+import {
+  assertLiveReference,
+  isSharedCaseId,
+  readRow,
+  type RowKey
+} from '@main/services/db/workingRowRepo'
 import { getInstallationIdIfSet } from '@main/services/installationId'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
 import { assertDrawable } from '@main/services/renderAnnotationsSvg'
-import { deleteLocalRow, rewriteLocalRow, signLocalRow } from '@main/services/sharing/workingRows'
+import {
+  deleteLocalRow,
+  rewriteLocalRow,
+  signLocalRow,
+  toWireRows,
+  verifyWireRow
+} from '@main/services/sharing/workingRows'
 import type {
   AnnotationsBundle,
   AnnotationPin,
   AnnotationShape,
-  CaptureAnnotations
+  CaptureAnnotations,
+  MemberAnnotations
 } from '@shared/types'
 import type { SaveAnnotationsParams, UpsertAnnotationPinParams } from '@shared/ipc'
 import { hueFor, type RosterHue } from '@shared/memberHues'
@@ -91,9 +103,11 @@ function rowToPin(row: PinRow): AnnotationPin {
 }
 
 // A Capture holds one annotation layer per author since migration 39. This
-// installation's layer is the one read, edited and burned into exports; when
-// it has none, the layer with the lowest author installation id is read, so
-// the choice does not depend on row order. The pins returned are the layer's
+// installation's layer is the one burned into exports and read by the MCP
+// server; when it has none, the layer with the lowest author installation id
+// is read, so the choice does not depend on row order. The editor reads every
+// author's through getCaptureAnnotations (#2546); the report prints every
+// author's from #2549. The pins returned are the layer's
 // author's: a drawing's pins are numbered within it, and listing another
 // member's pins beside it would cite numbers the drawing does not carry.
 // Tombstoned layers and pins (#1512) are skipped like removed ones, and so is
@@ -133,6 +147,110 @@ export function getAnnotations(captureId: string): AnnotationsBundle {
     annotations: annRow ? rowToAnnotations(annRow) : null,
     pins: pinRows.map(rowToPin),
     deletedPins
+  }
+}
+
+// One author's live layer, live pins and deleted pin numbers on a Capture it holds. '' is this
+// installation.
+function authorRows(captureId: string, author: string) {
+  const db = getDb()
+  const params = { captureId, author }
+  const layer = db
+    .prepare(
+      `SELECT * FROM annotations
+        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NULL AND ${CAPTURE_HELD}`
+    )
+    .get(params) as AnnotationRow | undefined
+  const pins = db
+    .prepare(
+      `SELECT * FROM annotation_pins
+        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NULL AND ${CAPTURE_HELD}
+        ORDER BY number ASC`
+    )
+    .all(params) as PinRow[]
+  const deleted = db
+    .prepare(
+      `SELECT id, number FROM annotation_pins
+        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NOT NULL AND ${CAPTURE_HELD}
+        ORDER BY number ASC`
+    )
+    .all(params) as Array<{ id: string; number: number }>
+  return { layer, pins, deleted }
+}
+
+// Whether the row `author` holds under `key` verifies under the key the roster holds for them, as
+// a received row is checked before it is applied. A row with no signature, or an author with no
+// key here, does not.
+function verifiesAsMember(
+  table: 'annotations' | 'annotation_pins',
+  key: RowKey,
+  author: string,
+  publicKeyPem: string | undefined
+): boolean {
+  if (publicKeyPem === undefined) return false
+  const row = readRow(table, key, author)
+  if (!row) return false
+  const [wire] = toWireRows([row], author)
+  return wire !== undefined && verifyWireRow(wire, publicKeyPem)
+}
+
+// The editor's read (#2546): this installation's layer and pins alone, which it edits and saves,
+// and beside them every other author's, which it shows and never writes. Another author's rows
+// are shown only when each verifies under the roster's key for them; the report keeps reading
+// getAnnotations, which prints one layer, until #2549.
+export function getCaptureAnnotations(captureId: string): AnnotationsBundle {
+  const own = authorRows(captureId, '')
+  const authors = getDb()
+    .prepare(
+      `SELECT author_installation_id FROM annotations
+        WHERE capture_id = @captureId AND author_installation_id IS NOT NULL
+          AND deleted_at IS NULL AND ${CAPTURE_HELD}
+       UNION
+       SELECT author_installation_id FROM annotation_pins
+        WHERE capture_id = @captureId AND author_installation_id IS NOT NULL AND ${CAPTURE_HELD}
+       ORDER BY 1`
+    )
+    .pluck()
+    .all({ captureId }) as string[]
+  const capture = getDb().prepare('SELECT case_id FROM captures WHERE id = ?').get(captureId) as
+    { case_id: string } | undefined
+  const members = capture ? listCaseMembers(capture.case_id) : []
+  const self = getInstallationIdIfSet() ?? ''
+  const others = authors.map((author): MemberAnnotations => {
+    const member = members.find((m) => m.installationId === author)
+    const { layer, pins, deleted } = authorRows(captureId, author)
+    const key = member?.publicKeyPem
+    const verified =
+      (!layer || verifiesAsMember('annotations', { capture_id: captureId }, author, key)) &&
+      [...pins, ...deleted].every((pin) =>
+        verifiesAsMember('annotation_pins', { id: pin.id }, author, key)
+      )
+    const shared = {
+      authorInstallationId: author,
+      authorName: member?.operatorName ?? null,
+      authorHue: hueFor(members, self, author),
+      left: member !== undefined && member.revokedAtIndex !== null,
+      hasLayer: layer !== undefined
+    }
+    if (!verified) {
+      return { ...shared, verified: false, layer: null, pins: [], deletedPins: [] }
+    }
+    return {
+      ...shared,
+      verified: true,
+      layer: layer ? rowToAnnotations(layer) : null,
+      pins: pins.map(rowToPin),
+      deletedPins: deleted.map((pin) => pin.number)
+    }
+  })
+  return {
+    annotations: own.layer ? rowToAnnotations(own.layer) : null,
+    pins: own.pins.map(rowToPin),
+    deletedPins: own.deleted.map((pin) => pin.number),
+    others
   }
 }
 

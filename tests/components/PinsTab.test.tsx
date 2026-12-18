@@ -185,3 +185,86 @@ describe('PinsTab', () => {
     expect(row.firstElementChild?.className).not.toContain('absolute inset-0')
   })
 })
+
+// #2546: two members can each have a pin 1, so each author's pins stand under their name.
+describe("PinsTab with another member's pins", () => {
+  const theirs = (number: number, body: string): AnnotationPin => ({
+    ...pin(number, body),
+    id: `b${number}`
+  })
+
+  function renderShared(own = [pin(1, 'Login form')], ownDeleted: number[] = []) {
+    return render(
+      <PinsTab
+        captureId="cap1"
+        pins={own}
+        deletedPins={ownDeleted}
+        ownName="Owner Operator"
+        members={[
+          {
+            authorInstallationId: 'B',
+            name: 'B Member',
+            hue: 1,
+            pins: [theirs(1, 'Their login note'), theirs(3, 'Their footer')],
+            deletedPins: [2]
+          }
+        ]}
+      />
+    )
+  }
+
+  it("lists this Operator's pins, then the member's, each under its author", () => {
+    renderShared()
+    expect(screen.getByRole('tab', { name: /Pins/ }).textContent).toBe('Pins3')
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent)
+    expect(items).toEqual([
+      'Owner OperatorYou1',
+      expect.stringContaining('Login form'),
+      'B MemberRead-only2',
+      expect.stringContaining('Their login note'),
+      'Pin 2 deleted. Numbers are never reused.',
+      expect.stringContaining('Their footer')
+    ])
+    const rows = screen.getAllByTestId('pins-tab-row')
+    expect(rows.map((r) => r.getAttribute('data-pin-id'))).toEqual(['p1', 'b1', 'b3'])
+    expect(within(rows[0]).getByText('Pin 1:')).toBeDefined()
+    expect(within(rows[1]).getByText("B Member's pin 1:")).toBeDefined()
+    expect(rows[1].textContent).toContain('Note by B Member')
+  })
+
+  it("chooses the member's pin by its own record, not by its number", () => {
+    renderShared()
+    fireEvent.click(screen.getAllByTestId('pins-tab-row')[1])
+    expect(usePinFocusStore.getState().request).toMatchObject({ captureId: 'cap1', pinId: 'b1' })
+    act(() => usePinFocusStore.getState().setSelected('cap1', ['b1']))
+    const rows = screen.getAllByTestId('pins-tab-row')
+    expect(rows.map((r) => r.getAttribute('aria-current'))).toEqual([null, 'true', null])
+  })
+
+  it('filters every author’s pins and drops a group the filter empties', () => {
+    renderShared()
+    fireEvent.change(screen.getByTestId('pins-filter'), { target: { value: 'footer' } })
+    expect(screen.getAllByTestId('pins-tab-group').map((g) => g.textContent)).toEqual([
+      'B MemberRead-only2'
+    ])
+    expect(screen.getAllByTestId('pins-tab-row').map((r) => r.getAttribute('data-pin-id'))).toEqual(
+      ['b3']
+    )
+  })
+
+  it('looks as before when no other member has a pin here', () => {
+    render(
+      <PinsTab
+        captureId="cap1"
+        pins={pins}
+        deletedPins={[2]}
+        ownName="Owner Operator"
+        members={[
+          { authorInstallationId: 'B', name: 'B Member', hue: 1, pins: [], deletedPins: [] }
+        ]}
+      />
+    )
+    expect(screen.queryAllByTestId('pins-tab-group')).toHaveLength(0)
+    expect(screen.getAllByTestId('pins-tab-row')).toHaveLength(3)
+  })
+})

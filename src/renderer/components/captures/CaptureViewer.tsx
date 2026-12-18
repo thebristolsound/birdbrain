@@ -23,6 +23,10 @@ import { CaptureTextPanel } from '@renderer/components/captures/CaptureTextPanel
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
 import { DeleteToast, useDeleteToast } from '@renderer/components/captures/annotation/DeleteToast'
+import {
+  ReadOnlyToast,
+  useReadOnlyToast
+} from '@renderer/components/captures/annotation/ReadOnlyToast'
 import { Button } from '@renderer/components/ui'
 import {
   AnnotateButton,
@@ -680,6 +684,9 @@ function ScreenshotTabPanel({
   const deleteToast = useDeleteToast(editor, annotating && !previewing)
   // Its Undo would bring back a shape the Operator cannot see, so it waits while hidden (#2565).
   const deleteOffer = overlayVisible ? deleteToast.deletion : null
+  // A try at changing another member's annotation (#2546). The delete toast, newer or older, is
+  // the one shown: its Undo stands for six seconds and this message adds nothing to act on.
+  const readOnlyToast = useReadOnlyToast(annotating && !previewing && overlayVisible)
 
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)
@@ -761,6 +768,7 @@ function ScreenshotTabPanel({
                 fit={fit}
                 oneToOne={oneToOne}
                 reveal={(x, y) => zoomPan.reveal(x, y, zoomMs)}
+                onReadOnly={readOnlyToast.show}
               />
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}
@@ -770,10 +778,19 @@ function ScreenshotTabPanel({
                   key="hint"
                   tool={editor.tool}
                   overlayVisible={overlayVisible}
-                  drawing={editor.draft !== null || deleteOffer !== null}
+                  drawing={
+                    editor.draft !== null || deleteOffer !== null || readOnlyToast.shown !== null
+                  }
                   selectedCount={editor.selectedIds.length}
                   docked={docked}
                   barHeight={barHeight}
+                />
+              )}
+              {!deleteOffer && readOnlyToast.shown && (
+                <ReadOnlyToast
+                  key={`read-only-${readOnlyToast.shown.seq}`}
+                  name={readOnlyToast.shown.name}
+                  bottom={hintBottom(docked, barHeight)}
                 />
               )}
               {deleteOffer && (

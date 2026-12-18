@@ -1,8 +1,10 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { TriangleAlert, Trash2 } from 'lucide-react'
+import { Lock, TriangleAlert, Trash2 } from 'lucide-react'
 
 interface Props {
   open: boolean
+  // Another member's pin (#2546): its note shows, and nothing edits or deletes it.
+  readOnly?: boolean
   // A pin dropped in this sitting and not yet given its note. Cancel discards
   // it; a saved pin opens on its note instead, with a delete control.
   isDraft: boolean
@@ -24,6 +26,7 @@ const PLACEHOLDER = 'What does this pin mark?'
 
 export function PinCommentPopover({
   open,
+  readOnly = false,
   isDraft,
   initialBody,
   meta,
@@ -49,7 +52,7 @@ export function PinCommentPopover({
 
   if (!open) return null
 
-  const composing = isDraft || editing
+  const composing = !readOnly && (isDraft || editing)
   const cancel = () => {
     if (isDraft) onCancelDraft()
     else setEditing(false)
@@ -109,28 +112,40 @@ export function PinCommentPopover({
         </>
       ) : (
         <>
-          {/* The design shows the note read-only; clicking it is how a pin's
-              note is still corrected after it is saved. */}
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            title="Edit note"
-            className="block w-full whitespace-pre-wrap break-words text-left text-[11px] leading-[1.55] text-text-primary"
-          >
-            {initialBody || <span className="italic text-text-faint">No note</span>}
-          </button>
-          <div className="mt-2 flex items-center gap-1.5">
-            <span className="text-[10px] text-text-faint">{meta}</span>
-            <span className="flex-1" />
+          {readOnly ? (
+            <p
+              data-testid="pin-note-read-only"
+              className="whitespace-pre-wrap break-words text-[11px] leading-[1.55] text-text-primary"
+            >
+              {initialBody || <span className="italic text-text-faint">No note</span>}
+            </p>
+          ) : (
+            /* The design shows the note read-only; clicking it is how a pin's
+               note is still corrected after it is saved. */
             <button
               type="button"
-              onClick={onDelete}
-              title="Delete pin"
-              aria-label="Delete pin"
-              className="grid h-[22px] w-[22px] place-items-center rounded text-danger-fg hover:bg-elevated"
+              onClick={() => setEditing(true)}
+              title="Edit note"
+              className="block w-full whitespace-pre-wrap break-words text-left text-[11px] leading-[1.55] text-text-primary"
             >
-              <Trash2 className="h-3 w-3" strokeWidth={1.9} />
+              {initialBody || <span className="italic text-text-faint">No note</span>}
             </button>
+          )}
+          <div className="mt-2 flex items-center gap-1.5">
+            {readOnly && <Lock aria-hidden className="h-3 w-3 shrink-0 text-text-faint" />}
+            <span className="text-[10px] text-text-faint">{meta}</span>
+            <span className="flex-1" />
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={onDelete}
+                title="Delete pin"
+                aria-label="Delete pin"
+                className="grid h-[22px] w-[22px] place-items-center rounded text-danger-fg hover:bg-elevated"
+              >
+                <Trash2 className="h-3 w-3" strokeWidth={1.9} />
+              </button>
+            )}
           </div>
         </>
       )}

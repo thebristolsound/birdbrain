@@ -36,7 +36,6 @@ import {
   type RowKey,
   type RowTable,
   type StoredRow,
-  type SyncedTable,
   type TableOffer,
   type TableSyncedTable
 } from '@main/services/db/workingRowRepo'
@@ -110,11 +109,7 @@ export interface SignOptions {
 // check the foreign keys made before v41 (#1877), so no row is ever signed
 // with no Case. A note is not held to it, so its author can still edit a note
 // that keeps its link to a deleted Capture; createNote checks a new link.
-export function signLocalRow(
-  table: RowTable,
-  key: RowKey,
-  options: SignOptions = {}
-): StoredRow {
+export function signLocalRow(table: RowTable, key: RowKey, options: SignOptions = {}): StoredRow {
   return withTransaction(() => {
     const row = readRow(table, key, null)
     if (!row) throw new Error(`${table} row to sign is missing`)

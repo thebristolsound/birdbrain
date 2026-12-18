@@ -149,6 +149,33 @@ describe('annotations on an image Exhibit (#2552)', () => {
     expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
   })
 
+  // A Redaction there would hide nothing until the report prints image Exhibits (#2526, answered
+  // question 6), and a Capture still takes one.
+  it('refuses a Redaction on an image, and keeps the layer stored before it', async () => {
+    const exhibit = await commit('pier.png', PNG)
+    saveAnnotationsOf({ captureId: exhibit.id, shapes: [ARROW], imageWidth: 1, imageHeight: 1 })
+    const redaction = { kind: 'redact', id: 'r1', x: 0, y: 0, w: 1, h: 1, mode: 'solid' } as const
+    expect(() =>
+      saveAnnotationsOf({
+        captureId: exhibit.id,
+        shapes: [ARROW, redaction],
+        imageWidth: 1,
+        imageHeight: 1
+      })
+    ).toThrow(/takes no Redaction/)
+    expect(getAnnotationsOf(exhibit.id).annotations?.shapes).toEqual([ARROW])
+
+    const capture = insertCapture({
+      caseId,
+      url: 'https://example.com',
+      title: 'Page',
+      hash: 'b'.repeat(64),
+      timestamp: '2026-12-18T00:00:00.000Z'
+    })
+    saveAnnotationsOf({ captureId: capture.id, shapes: [redaction], imageWidth: 8, imageHeight: 6 })
+    expect(getAnnotations(capture.id).annotations?.shapes).toEqual([redaction])
+  })
+
   it('keeps a Capture layer in the Capture tables, as before', () => {
     const capture = insertCapture({
       caseId,

@@ -626,10 +626,7 @@ export async function pull(
         listenerStream(stream),
         (id) => (id === source.caseId ? source : null),
         serve
-      ).then(
-        resolve,
-        reject
-      )
+      ).then(resolve, reject)
     })
   })
   const stream = await dialer.openStream(await dialer.dial(listener.ticket))

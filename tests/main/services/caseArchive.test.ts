@@ -873,7 +873,9 @@ describe('caseArchive import', () => {
   // still restores, with the annotation layer and pin of its Capture.
   it('restores a version-17 archive with its annotation layer and pin', async () => {
     rewriteDataJson(archivePath, (data) => {
-      const { exhibitAnnotations: _layers, exhibitAnnotationPins: _pins, ...rest } = data
+      const rest = { ...data }
+      delete rest.exhibitAnnotations
+      delete rest.exhibitAnnotationPins
       return rest
     })
     rewritePackageJson(archivePath, (header) => ({ ...header, schemaVersion: 17 }))

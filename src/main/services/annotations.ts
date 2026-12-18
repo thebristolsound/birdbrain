@@ -307,6 +307,13 @@ export function saveExhibitAnnotations(
   updatedBy: string | null = null
 ): CaptureAnnotations {
   assertImageExhibit(params.captureId)
+  // The report does not print an image Exhibit yet, so a Redaction there would hide nothing
+  // (#2526, answered question 6). The editor offers none; a layer that holds one is refused.
+  if (params.shapes.some((shape) => shape.kind === 'redact')) {
+    throw new Error(
+      `Exhibit ${params.captureId} is an image, which takes no Redaction until the report prints it`
+    )
+  }
   return writeLayer(EXHIBIT, params, updatedBy)
 }
 

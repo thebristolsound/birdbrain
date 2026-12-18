@@ -212,6 +212,50 @@ describe('useZoomPan — zooming from the corner', () => {
     expect([result.current.panX, result.current.panY]).toEqual([0, 0])
   })
 
+  // #2541: a pin chosen in the Pins tab comes into view at the zoom the Operator chose.
+  it('leaves the view where it is when the point already shows, clear of the edges', () => {
+    const { result } = tall()
+    act(() => result.current.setPan(0, -1000))
+    // Image y 2112 is 56 screen pixels from the top, where a pin's marker still shows.
+    act(() => result.current.reveal(500, 2112, 0))
+    // Image y 3440 is 80 screen pixels from the bottom, clear of the annotation toolbar.
+    act(() => result.current.reveal(500, 3440, 0))
+    expect([result.current.panX, result.current.panY]).toEqual([0, -1000])
+  })
+
+  it('centres a point that is out of view or under an edge, at the same zoom', () => {
+    const { result } = tall()
+    act(() => result.current.setPan(0, -1000))
+    act(() => result.current.reveal(500, 2110, 0))
+    expect(result.current.userScale).toBe(1)
+    expect([result.current.panX, result.current.panY]).toEqual([0, 400 - 1055])
+
+    act(() => result.current.zoomStep(2, 0))
+    act(() => result.current.reveal(500, 6000, 0))
+    expect(result.current.userScale).toBe(2)
+    expect(result.current.panY).toBe(400 - 6000)
+    expect(result.current.panX).toBe(250 - 500)
+  })
+
+  it('centres a point under the annotation toolbar at the bottom of the view', () => {
+    const { result } = tall()
+    act(() => result.current.setPan(0, -1000))
+    // 78 screen pixels from the bottom: behind the toolbar.
+    act(() => result.current.reveal(500, 3444, 0))
+    expect([result.current.panX, result.current.panY]).toEqual([0, 400 - 1722])
+  })
+
+  it('eases to the point over the duration, from where a running zoom is headed', () => {
+    const { result } = tall()
+    act(() => result.current.zoomStep(2, 280))
+    runFrame(50)
+    act(() => result.current.reveal(500, 6000, 280))
+    runFrame(400)
+    expect(result.current.userScale).toBe(2)
+    expect([result.current.panX, result.current.panY]).toEqual([250 - 500, 400 - 6000])
+    expect(frames.size).toBe(0)
+  })
+
   it('stops a running zoom when the Operator pans or resets', () => {
     const { result } = tall()
     act(() => result.current.zoomStep(2, 280))

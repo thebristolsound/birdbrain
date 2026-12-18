@@ -27,6 +27,7 @@ import {
 } from '@main/services/sharing/rosterCache'
 import { nonEmptyLines, storedEntries } from '@main/services/sharing/entryAcceptance'
 import { signOwnUnsignedRows } from '@main/services/sharing/workingRows'
+import { emptyDeletedPinText } from '@main/services/annotations'
 import { isChainInstallationId } from '../../../packages/evidence-package-layout/index'
 
 // The roster writers (#1810): the entries only the Owner writes, through the
@@ -91,6 +92,14 @@ function signOlderRows(caseId: string, caseDir: string): void {
     membersHold: (id) => held.has(id),
     imported: entries.some((e) => e.type === 'import')
   })
+}
+
+// What the transaction that marks a Case shared does to its rows, before any is offered: this
+// installation's deleted pins lose their note, signed again (storage design, "Deleted text must
+// not travel because of that"), and the Owner's older rows are signed.
+function firstShareRows(caseId: string, caseDir: string): void {
+  emptyDeletedPinText(caseId)
+  signOlderRows(caseId, caseDir)
 }
 
 function samePem(a: string, b: string): boolean {
@@ -183,7 +192,7 @@ export async function shareCase(caseId: string, options: ShareCaseOptions): Prom
   if (existing !== undefined) {
     if (existing.memberInstallationId !== self) throw new SharingError('not-owner')
     withTransaction(() => {
-      if (markCaseShared(caseId, self)) signOlderRows(caseId, caseDir)
+      if (markCaseShared(caseId, self)) firstShareRows(caseId, caseDir)
       applyRosterEntries(caseId, ownEntries(caseDir))
     })
     writeRosterFiles({ caseId, caseDir, ownerEntries: ownEntries(caseDir), self })
@@ -207,7 +216,7 @@ export async function shareCase(caseId: string, options: ShareCaseOptions): Prom
       ...stamp(self, operatorName)
     },
     () => {
-      if (markCaseShared(caseId, self)) signOlderRows(caseId, caseDir)
+      if (markCaseShared(caseId, self)) firstShareRows(caseId, caseDir)
     }
   )
   return listCaseMembers(caseId).find((m) => m.installationId === self)!

@@ -62,6 +62,7 @@ import { ForensicsTab } from '@renderer/components/captures/ForensicsTab'
 import { CaptureMethodSection } from '@renderer/components/captures/CaptureMethodSection'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
+import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
 
 interface Props {
   capture: Capture
@@ -120,8 +121,12 @@ export function CaptureDetailsPanel({
   )
   // The viewer's own query and test: a Capture with no screenshot has nothing to annotate.
   const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
+  const annotationsKnown = !!screenshot && annotationsRead
+  const annotationCount = annotationBundle?.annotations?.shapes.length ?? 0
+  // Every Capture with a screenshot has the Pins tab, with its own empty state when there are no
+  // pins (#2541). A deleted pin's row counts as one: its number stays retired.
   const noAnnotations =
-    !!screenshot && annotationsRead && (annotationBundle.annotations?.shapes.length ?? 0) === 0
+    annotationsKnown && annotationCount === 0 && annotationBundle.deletedPins.length === 0
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)
@@ -474,6 +479,17 @@ export function CaptureDetailsPanel({
             Annotate
           </button>
         </section>
+      )}
+
+      {annotationsKnown && (
+        <PinsTab
+          // Its filter and flashes belong to one Capture.
+          key={capture.id}
+          captureId={capture.id}
+          pins={annotationBundle.pins}
+          deletedPins={annotationBundle.deletedPins}
+          hue={annotationBundle.annotations?.authorHue}
+        />
       )}
 
       <CaptureMethodSection

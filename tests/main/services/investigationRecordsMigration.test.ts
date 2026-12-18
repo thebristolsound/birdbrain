@@ -367,10 +367,11 @@ describe('migration v40 (investigation records and the Case revision)', () => {
         'extracted_data',
         'capture_archive_refs',
         'annotation_pins',
+        'exhibit_annotation_pins',
         ...SYNCED_TABLES,
         'investigation_runs'
       ])
-      expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(17)
+      expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(18)
       const caseId = createCase({ name: 'Archived' }).id
       insert('subjects', rows.subject('s-1', caseId))
       const keys = Object.keys(collectCaseData(caseId)).map((key) =>

@@ -12,6 +12,7 @@ import {
   hardDeleteLocalRow,
   isCaptureExhibit,
   isInSharedCase,
+  isNonImageExhibit,
   isSharedCaseId,
   isSyncedTable,
   isTableSyncedTable,
@@ -586,6 +587,8 @@ export interface VerifiedTableRows {
 // rows of that table, by the author asked for, under the roster's key, of this Case. A row on
 // an Exhibit this database holds as a Capture is refused by rule: the Capture's screenshot keeps
 // its annotations in `annotations`, and one screenshot would otherwise have them in two places.
+// So is a row on an Exhibit held as another kind than an image, which the local writer refuses
+// too: stored, it would be exported and then refused by the archive import.
 export function verifyTableRows(
   rows: WireRow[],
   table: TableSyncedTable,
@@ -622,6 +625,11 @@ export function verifyTableRows(
     const remote: RemoteRow = { ...row, table: row.table }
     if (isCaptureExhibit(String(row.fields.exhibit_id))) {
       refuse(`names Capture ${row.fields.exhibit_id}, whose annotations are not kept here`)
+      refusedByRule.push(remote)
+      continue
+    }
+    if (isNonImageExhibit(String(row.fields.exhibit_id))) {
+      refuse(`names Exhibit ${row.fields.exhibit_id}, which is not an image`)
       refusedByRule.push(remote)
       continue
     }

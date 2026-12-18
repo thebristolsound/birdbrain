@@ -80,7 +80,7 @@ function insideDialog(target: EventTarget | null): boolean {
 // keyboard while it is open, Escape included: Escape closes it before it leaves the editor. Read
 // from the store and the DOM, as the Capture list's Escape does, so the answer does not depend on
 // which listener runs first.
-function overlayOwnsKeys(): boolean {
+export function overlayOwnsKeys(): boolean {
   const { openDialogCount, commandPaletteOpen } = useAppStore.getState()
   if (openDialogCount > 0 || commandPaletteOpen) return true
   return document.querySelector('[data-selection-escape-guard]') !== null

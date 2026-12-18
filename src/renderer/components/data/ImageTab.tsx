@@ -11,6 +11,7 @@ import { Minus, Plus } from 'lucide-react'
 import type { StoredImageRefusal, StoredImageResult } from '@shared/ipc'
 import { MIN_VISIBLE_PX, useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
+import { overlayOwnsKeys } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import {
   AnnotateButton,
   AnnotationsEyeButton
@@ -222,6 +223,8 @@ function StoredImage({
       else if (event.key === '0') reset()
       else if (event.key === '1') oneToOne()
       // A Capture's screenshot keys for its annotations: Shift+A hides and shows them, E edits.
+      // An open dialog or menu keeps them, as it does on a Capture.
+      else if (annotations && overlayOwnsKeys()) return
       else if (annotations && event.shiftKey && (event.key === 'A' || event.key === 'a')) {
         if (!event.repeat) annotations.toggleOverlay()
       } else if (canAnnotate && !event.shiftKey && (event.key === 'e' || event.key === 'E')) {

@@ -711,6 +711,15 @@ export function isCaptureExhibit(id: string): boolean {
   )
 }
 
+// Whether this database holds `id` as an Exhibit of a kind other than `image`, a document say.
+// Only an image Exhibit takes annotations of its own, so a received row on another kind is
+// refused, as the local writer refuses one (#2552).
+export function isNonImageExhibit(id: string): boolean {
+  return (
+    getDb().prepare(`SELECT 1 FROM exhibits WHERE id = ? AND kind <> 'image'`).get(id) !== undefined
+  )
+}
+
 // The most rows of one cursor-bound table a page reads. The query stops at
 // it, so the work of answering a page is bounded whatever the backlog; the
 // page is then cut from what the tables offer (`offerPage`, workingRows.ts).

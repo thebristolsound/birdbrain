@@ -508,6 +508,54 @@ describe('working-layer rows (#1512)', () => {
       ])
     })
 
+    it('refuses a layer and a pin naming a document Exhibit, and the stored cursor moves past them', () => {
+      share()
+      const documentId = '0196f7a2-aaaa-bbbb-cccc-0000000000d1'
+      insertExhibit({
+        id: documentId,
+        caseId,
+        kind: 'document',
+        origin: 'manual-upload',
+        name: 'statement.pdf',
+        contentHash: 'd'.repeat(64),
+        committedAt: '2026-12-18T00:00:00.000Z'
+      })
+      const layer = {
+        exhibit_id: documentId,
+        schema_version: 1,
+        shapes_json: '[]',
+        image_width: 10,
+        image_height: 10,
+        updated_at: '2026-12-18T00:00:00.000Z',
+        updated_by: null
+      }
+      for (const [table, fields, version] of [
+        ['exhibit_annotations', layer, 21],
+        ['exhibit_annotation_pins', pinFields('p6', documentId), 22]
+      ] as const) {
+        const { accepted, refused, refusedByRule } = verifyTableRows(
+          [remoteTableRow(table, fields, version)],
+          table,
+          roster(),
+          REMOTE_ID,
+          caseId
+        )
+        expect(accepted).toEqual([])
+        expect(refused.map(({ detail }) => detail)).toEqual([
+          expect.stringContaining(`names Exhibit ${documentId}, which is not an image`)
+        ])
+        applyVerifiedTableRows(table, accepted, caseId, refusedByRule)
+      }
+      expect(
+        getDb().prepare('SELECT table_name AS t, version FROM table_row_cursors ORDER BY t').all()
+      ).toEqual([
+        { t: 'exhibit_annotation_pins', version: 22 },
+        { t: 'exhibit_annotations', version: 21 }
+      ])
+      expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotations').pluck().get()).toBe(0)
+      expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+    })
+
     it('refuses without moving any cursor a row of another table, author, signature or Case', () => {
       share()
       const exhibitId = image()

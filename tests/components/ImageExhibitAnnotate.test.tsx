@@ -31,6 +31,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
 }))
 
 import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
+import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CAPTURE_A, CAPTURES } from '../renderer/dataFixtures'
 import { stubMatchMedia } from './matchMediaStub'
@@ -247,6 +248,24 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     expect(await screen.findByTestId('annotation-bar')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(screen.queryByTestId('annotation-bar')).toBeNull()
+  })
+
+  it('leaves E and Shift+A to an open dialog, as a Capture does', async () => {
+    renderExplorer()
+    await showImage('img-a', 'pier.jpg')
+    await waitFor(() => expect(annotate().disabled).toBe(false))
+    expect((await screen.findByTestId('layer-canvas')).textContent).toBe('saved')
+    act(() => useAppStore.setState({ openDialogCount: 1 }))
+    try {
+      press('e')
+      press('A', { shiftKey: true })
+      expect(screen.queryByTestId('annotation-bar')).toBeNull()
+      expect(screen.getByTestId('layer-canvas').textContent).toBe('saved')
+    } finally {
+      act(() => useAppStore.setState({ openDialogCount: 0 }))
+    }
+    press('e')
+    expect(await screen.findByTestId('annotation-bar')).toBeTruthy()
   })
 
   it('keeps Annotate and E back until the picture decodes in full', async () => {

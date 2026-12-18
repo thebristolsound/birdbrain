@@ -3,7 +3,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import type { AnnotationShape, InventoryExhibitRow } from '@shared/types'
+import type {
+  AnnotationsBundle,
+  AnnotationShape,
+  CaptureAnnotations,
+  InventoryExhibitRow
+} from '@shared/types'
+import type { SaveAnnotationsParams } from '@shared/ipc'
 
 vi.mock('@tanstack/react-router', () => ({
   useParams: () => ({ caseId: 'case1' }),
@@ -17,16 +23,32 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     imageUrl?: string
     shapes: AnnotationShape[]
     editable?: boolean
+    onDraftBegin?: (shape: AnnotationShape) => void
+    onDraftCommit?: () => void
     scale: number
     panX: number
     panY: number
   }) => (
-    <div
-      data-testid={props.imageUrl ? 'editor-canvas' : 'layer-canvas'}
-      data-view={`${props.scale} ${props.panX} ${props.panY}`}
-    >
-      {props.shapes.map((s) => s.id).join(',')}
-    </div>
+    <>
+      <div
+        data-testid={props.imageUrl ? 'editor-canvas' : 'layer-canvas'}
+        data-view={`${props.scale} ${props.panX} ${props.panY}`}
+      >
+        {props.shapes.map((s) => s.id).join(',')}
+      </div>
+      {/* One drag, which the real canvas takes only while the editor says it is editable. */}
+      {props.imageUrl && (
+        <button
+          disabled={!props.editable}
+          onClick={() => {
+            props.onDraftBegin!({ ...SAVED, id: 'box' } as AnnotationShape)
+            props.onDraftCommit!()
+          }}
+        >
+          draw box
+        </button>
+      )}
+    </>
   )
 }))
 
@@ -65,6 +87,28 @@ const SAVED: AnnotationShape = {
 }
 
 let decode: () => Promise<unknown>
+const getAnnotations = vi.fn()
+const save = vi.fn()
+
+// The layers the bridge would store, by Exhibit.
+let layers: Map<string, CaptureAnnotations>
+
+const storedLayer = (id: string, shapes: AnnotationShape[]): CaptureAnnotations => ({
+  captureId: id,
+  schemaVersion: 1,
+  shapes,
+  imageWidth: 400,
+  imageHeight: 600,
+  updatedAt: `save-${shapes.length}`,
+  updatedBy: null
+})
+
+const bundleOf = (id: string): AnnotationsBundle => ({
+  annotations: layers.get(id) ?? null,
+  pins: [],
+  // A pin deleted earlier: its number stays retired (#2538).
+  deletedPins: id === 'img-a' ? [1] : []
+})
 
 beforeEach(() => {
   // Reduced motion: what leaves the screen leaves at once.
@@ -93,23 +137,12 @@ beforeEach(() => {
     }
   )
   Object.assign(Uint8Array, { fromBase64: () => new Uint8Array() })
-  const getAnnotations = vi.fn(async (id: string) => ({
-    annotations:
-      id === 'img-a'
-        ? {
-            captureId: id,
-            schemaVersion: 1,
-            shapes: [SAVED],
-            imageWidth: 400,
-            imageHeight: 600,
-            updatedAt: 'save-1',
-            updatedBy: null
-          }
-        : null,
-    pins: [],
-    // A pin deleted earlier: its number stays retired (#2538).
-    deletedPins: id === 'img-a' ? [1] : []
-  }))
+  layers = new Map([['img-a', storedLayer('img-a', [SAVED])]])
+  getAnnotations.mockReset().mockImplementation(async (id: string) => bundleOf(id))
+  save.mockReset().mockImplementation(async ({ captureId, shapes }: SaveAnnotationsParams) => {
+    layers.set(captureId, storedLayer(captureId, shapes))
+    return layers.get(captureId)
+  })
   fakeBridge({
     exhibits: {
       inventory: vi.fn(async () => ({ caseId: 'case1', rows: [CAPTURE_A, IMAGE, OTHER] })),
@@ -137,7 +170,7 @@ beforeEach(() => {
     extractedData: { categories: vi.fn(async () => []) },
     annotations: {
       get: getAnnotations,
-      save: vi.fn(async () => null),
+      save,
       upsertPin: vi.fn(),
       deletePin: vi.fn(),
       restorePin: vi.fn()
@@ -216,7 +249,7 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     expect((await screen.findByTestId('editor-canvas')).textContent).toBe('saved')
     // The Capture's Pins tab, beside the editor, for this image.
     const pinsTab = within(await screen.findByTestId('image-pins'))
-    expect(pinsTab.getByPlaceholderText('Search pins on this image')).toBeTruthy()
+    expect(await pinsTab.findByPlaceholderText('Search pins on this image')).toBeTruthy()
     expect(pinsTab.getByTestId('pins-tab-deleted').textContent).toBe(
       'Pin 1 deleted. Numbers are never reused.'
     )
@@ -300,5 +333,103 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     press('e')
     expect(await screen.findByTestId('artifact-tabs')).toBeTruthy()
     expect(screen.queryByTestId('annotation-bar')).toBeNull()
+  })
+})
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+const drawn = () => screen.getByTestId('editor-canvas').textContent
+const status = () => screen.getByTestId('annotation-save-status').textContent
+const message = async () => (await screen.findByRole('alert')).querySelector('p')?.textContent
+const stored = () => layers.get('img-a')!.shapes.map((shape) => shape.id)
+
+// Longer than the 800 ms an unsaved canvas waits for its save.
+const outwait = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 1000)))
+
+async function openEditor() {
+  renderExplorer()
+  await showImage('img-a', 'pier.jpg')
+  await waitFor(() => expect(annotate().disabled).toBe(false))
+  press('e')
+  await screen.findByText('draw box')
+}
+
+// #2562 and #2535 hold on an image as on a Capture: an edit made before the stored annotations
+// load would be saved in place of them, and the header says whether a change is stored.
+describe('loading and saving on an image Exhibit', () => {
+  it('dims the tools and takes no edit until the stored annotations load', async () => {
+    const answers: Array<() => void> = []
+    getAnnotations.mockImplementation(
+      (id: string) => new Promise((resolve) => answers.push(() => resolve(bundleOf(id))))
+    )
+    await openEditor()
+    expect(button('Rectangle').disabled).toBe(true)
+    // The Pins column is there already, so the picture does not move when the pins load.
+    expect(screen.getByTestId('image-pins').textContent).toBe('')
+    press('r')
+    fireEvent.click(screen.getByText('draw box'))
+    await outwait()
+    expect(save).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await act(async () => answers.splice(0).forEach((answer) => answer()))
+    await waitFor(() => expect(drawn()).toBe('saved'))
+    expect(button('Rectangle').disabled).toBe(false)
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(stored()).toEqual(['saved', 'box']), { timeout: 3000 })
+  })
+
+  it('says when the stored annotations cannot be read, and reads them again on Retry now', async () => {
+    getAnnotations.mockRejectedValue(new Error('database is locked'))
+    await openEditor()
+    expect(await message()).toBe(
+      'Annotations not loaded. The stored ones are unchanged. Retry to see and edit them.'
+    )
+    fireEvent.click(screen.getByText('draw box'))
+    await outwait()
+    expect(save).not.toHaveBeenCalled()
+
+    getAnnotations.mockImplementation(async (id: string) => bundleOf(id))
+    fireEvent.click(button('Retry now'))
+    await waitFor(() => expect(drawn()).toBe('saved'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(button('Rectangle').disabled).toBe(false)
+  })
+
+  it('shows Saving… and then Saved, and stores the layer under the image', async () => {
+    await openEditor()
+    await waitFor(() => expect(drawn()).toBe('saved'))
+    expect(status()).toBe('')
+    fireEvent.click(screen.getByText('draw box'))
+    expect(status()).toBe('Saving…')
+    await waitFor(() => expect(status()).toBe('Saved'), { timeout: 3000 })
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save.mock.calls[0][0]).toMatchObject({
+      captureId: 'img-a',
+      imageWidth: 400,
+      imageHeight: 600
+    })
+    expect(stored()).toEqual(['saved', 'box'])
+  })
+
+  it('holds Done and Esc on a failed save, keeps the shapes, and lets go once Retry stores them', async () => {
+    save.mockRejectedValueOnce(
+      Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
+    )
+    await openEditor()
+    await waitFor(() => expect(drawn()).toBe('saved'))
+    fireEvent.click(screen.getByText('draw box'))
+    expect(await message()).toBe('Not saved. The disk is full. Free some space, then retry.')
+    expect(stored()).toEqual(['saved'])
+    expect(drawn()).toBe('saved,box')
+    expect(button(/^Done/).disabled).toBe(true)
+    press('Escape')
+    expect(screen.getByTestId('annotating-header')).toBeTruthy()
+
+    fireEvent.click(button('Retry now'))
+    await waitFor(() => expect(status()).toBe('Saved'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(stored()).toEqual(['saved', 'box'])
+    fireEvent.click(button(/^Done/))
+    expect(screen.queryByTestId('annotating-header')).toBeNull()
   })
 })

@@ -426,7 +426,8 @@ export function ImageExhibitEditor({
     return <p className="p-4 text-xs text-text-muted">Reading the stored image…</p>
   }
   // The Capture's Pins tab sits in its details panel beside the viewer (#2541); the Data screen
-  // has none, so the image's tab sits beside its editor, where the editor's legend was.
+  // has none, so the image's tab sits beside its editor, where the editor's legend was. Its column
+  // is there before the pins load, so the picture is placed once, in the width it keeps.
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <div className="@container/viewer flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
@@ -447,11 +448,11 @@ export function ImageExhibitEditor({
           placeAtFit
         />
       </div>
-      {bundle && (
-        <aside
-          data-testid="image-pins"
-          className="w-72 shrink-0 overflow-y-auto border-l border-border bg-surface"
-        >
+      <aside
+        data-testid="image-pins"
+        className="w-72 shrink-0 overflow-y-auto border-l border-border bg-surface"
+      >
+        {bundle && (
           <PinsTab
             key={exhibitId}
             captureId={exhibitId}
@@ -460,8 +461,8 @@ export function ImageExhibitEditor({
             hue={bundle.annotations?.authorHue}
             subject="image"
           />
-        </aside>
-      )}
+        )}
+      </aside>
     </div>
   )
 }

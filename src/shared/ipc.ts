@@ -51,6 +51,7 @@ import type {
   NoteBacklinkCount,
   NoteReference,
   NoteReferenceEdge,
+  CaptureDeletion,
   OperatorIdentity,
   RecentActivityEvent,
   Selector,
@@ -252,6 +253,7 @@ export const IPC_CHANNELS = {
   NOTES_BACKLINKS: 'notes:backlinks',
   NOTES_BACKLINK_COUNTS: 'notes:backlinkCounts',
   NOTES_REFERENCE_EDGES: 'notes:referenceEdges',
+  NOTES_CAPTURE_DELETIONS: 'notes:captureDeletions',
 
   // Wayback Machine corroboration
   WAYBACK_LOOKUP: 'wayback:lookup',
@@ -1408,6 +1410,8 @@ export interface IpcInvokeContract {
   'notes:backlinks': { args: [params: NoteBacklinksParams]; result: NoteBacklink[] }
   'notes:backlinkCounts': { args: [caseId: string]; result: NoteBacklinkCount[] }
   'notes:referenceEdges': { args: [caseId: string]; result: NoteReferenceEdge[] }
+  // Who deleted each Capture of a Case, from the signed chains (#2540).
+  'notes:captureDeletions': { args: [caseId: string]; result: CaptureDeletion[] }
 
   'session:snapshot': { args: []; result: SessionStateEvent }
   'session:activateCase': { args: [caseId: string]; result: SessionStateEvent }

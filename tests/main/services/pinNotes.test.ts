@@ -323,9 +323,9 @@ describe('pin notes (#2540)', () => {
       deleteCapture(cap.id, true)
       expect(pinRow(pin.id).deleted_at).not.toBeNull()
       expect(noteRow(pin.id)).toMatchObject({ capture_id: cap.id, deleted_at: null })
-      expect(listNotes(cap.caseId).map((n) => [n.id, n.pin?.captureDeleted])).toEqual([
-        [pin.id, true]
-      ])
+      expect(
+        listNotes(cap.caseId).map((n) => [n.id, n.pin?.captureDeleted, n.pin?.captureTitle])
+      ).toEqual([[pin.id, true, null]])
     })
   })
 
@@ -432,11 +432,29 @@ describe('pin notes (#2540)', () => {
       const cap = makeCapture()
       olderPin(cap.id, 'theirs', 'Their text')
       getDb().prepare("UPDATE annotation_pins SET author_installation_id = 'member-b'").run()
+      getDb()
+        .prepare(
+          `INSERT INTO case_members (case_id, installation_id, public_key_pem, member_code,
+             operator_name, node_id, role, added_at_index)
+           VALUES (?, 'member-b', 'pem', 'B', 'J. Lind', 'node-b', 'member', 1)`
+        )
+        .run(cap.caseId)
       expect(writeOwnPinNotes()).toBe(0)
       expect(listNotes(cap.caseId)).toEqual([])
-      expect(
-        listNotesForScreen(cap.caseId).map((n) => [n.id, n.body, n.pin?.readOnly, n.pin?.number])
-      ).toEqual([['theirs', 'Their text', true, 1]])
+      expect(listNotesForScreen(cap.caseId).map((n) => [n.id, n.body, n.pin])).toEqual([
+        [
+          'theirs',
+          'Their text',
+          {
+            number: 1,
+            captureId: cap.id,
+            captureTitle: 'Example',
+            authorName: 'J. Lind',
+            captureDeleted: false,
+            readOnly: true
+          }
+        ]
+      ])
 
       getDb()
         .prepare(

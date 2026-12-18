@@ -1773,6 +1773,10 @@ export interface Note {
 export interface NotePin {
   number: number
   captureId: string
+  /** The Capture's title; null once the Capture is deleted. */
+  captureTitle: string | null
+  /** The member who wrote the pin, by name; null for this installation's own pins. */
+  authorName: string | null
   /** The Capture was deleted; the note is kept. */
   captureDeleted: boolean
   /** Another member's pin, or its own copy listed in place of a Note: read only here. */

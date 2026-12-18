@@ -1,5 +1,5 @@
 import { Extension, type Editor, type Range } from '@tiptap/core'
-import { PluginKey, type Transaction } from '@tiptap/pm/state'
+import { PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { ReactRenderer } from '@tiptap/react'
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion'
 import type { MentionTargetType } from '@shared/noteDoc'
@@ -22,6 +22,17 @@ import {
 const PLUGIN_KEYS: Record<MentionSigil, PluginKey> = {
   '@': new PluginKey('mentionAt'),
   '#': new PluginKey('mentionHash')
+}
+
+/**
+ * Whether an autocomplete list is open in this editor state. A host that gives Enter a meaning
+ * of its own, such as the pin's note saving on Enter (#2540), leaves the key to the list while
+ * one is open, so Enter still inserts the highlighted row.
+ */
+export function mentionSuggestionOpen(state: EditorState): boolean {
+  return MENTION_SIGILS.some(
+    (sigil) => (PLUGIN_KEYS[sigil].getState(state) as { active?: boolean } | undefined)?.active
+  )
 }
 
 export interface MentionSuggestionOptions {

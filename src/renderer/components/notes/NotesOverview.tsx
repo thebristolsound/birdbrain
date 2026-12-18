@@ -36,8 +36,10 @@ import {
   filterNotes,
   usedNoteTags,
   type NoteSort,
-  type NoteDateFilter
+  type NoteDateFilter,
+  type NoteKindFilter
 } from '@renderer/components/notes/notesWorkspaceModel'
+import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
 
 const menuClass =
   'z-50 min-w-44 rounded-md border border-border bg-surface p-1 text-xs text-text-secondary shadow-xl'
@@ -81,6 +83,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const [sort, setSort] = useState<NoteSort>('newest')
   const [tag, setTag] = useState('')
   const [date, setDate] = useState<NoteDateFilter>('all')
+  const [kind, setKind] = useState<NoteKindFilter>('all')
   const [deleteRequest, setDeleteRequest] = useState<string | null>(null)
   const [view, setView] = useState<'detailed' | 'list'>('detailed')
   const flushRef = useRef<(() => Promise<boolean>) | null>(null)
@@ -105,11 +108,18 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   // The date filters are relative, so the memo also expires as the cutoff moves.
   const nowTick = useTimeTick(60_000)
   const nowMs = useMemo(() => Date.now(), [nowTick])
-  const notes = useMemo(
-    () => filterNotes(debouncedQuery ? (search.data ?? []) : all, sort, tag, date, nowMs),
-    [debouncedQuery, search.data, all, sort, tag, date, nowMs]
+  // A search hit is read from the list, which knows the pin behind a pin's Note (#2540).
+  const hits = useMemo(
+    () => (search.data ?? []).map((hit) => all.find((n) => n.id === hit.id) ?? hit),
+    [search.data, all]
   )
-  const activeCount = Number(!!tag) + Number(date !== 'all')
+  const notes = useMemo(
+    () => filterNotes(debouncedQuery ? hits : all, sort, tag, date, nowMs, kind),
+    [debouncedQuery, hits, all, sort, tag, date, nowMs, kind]
+  )
+  const activeCount = Number(!!tag) + Number(date !== 'all') + Number(kind !== 'all')
+  // Filtered to pin notes in a Case that has none, the list says how to make one.
+  const noPinNotes = kind === 'pins' && !all.some((n) => n.pin !== undefined)
   const narrowed = !!debouncedQuery || activeCount > 0
   const tags = useMemo(() => usedNoteTags(all), [all])
 
@@ -171,6 +181,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     setDebouncedQuery('')
     setTag('')
     setDate('all')
+    setKind('all')
   }
   async function deleteNote(id: string) {
     try {
@@ -283,6 +294,28 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
               <DropdownMenu.Portal>
                 <DropdownMenu.Content className={menuClass} align="start">
                   <DropdownMenu.Label className="px-2 py-1 text-[10px] uppercase text-text-faint">
+                    Show
+                  </DropdownMenu.Label>
+                  {(
+                    [
+                      ['all', 'All notes'],
+                      ['pins', 'Pin notes']
+                    ] as const
+                  ).map(([value, label]) => (
+                    <DropdownMenu.CheckboxItem
+                      key={value}
+                      checked={kind === value}
+                      onSelect={() => setKind(value)}
+                      className={itemClass}
+                    >
+                      <span className="w-3">
+                        {kind === value ? <Check className="h-3 w-3" /> : null}
+                      </span>
+                      {label}
+                    </DropdownMenu.CheckboxItem>
+                  ))}
+                  <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                  <DropdownMenu.Label className="px-2 py-1 text-[10px] uppercase text-text-faint">
                     Tag
                   </DropdownMenu.Label>
                   {[{ targetId: '', label: 'All tags' }, ...tags].map((t) => (
@@ -351,12 +384,18 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
               <StickyNote className="h-4 w-4 text-text-faint" />
             </motion.div>
             <h2 className="text-xs font-semibold text-text-secondary">
-              {narrowed ? 'No notes match' : 'No notes yet'}
+              {noPinNotes ? 'No pin notes yet' : narrowed ? 'No notes match' : 'No notes yet'}
             </h2>
-            {narrowed && (
+            {noPinNotes ? (
               <p className="max-w-[200px] text-[11px] leading-relaxed text-text-faint">
-                Try a broader search, or clear the filters on this list.
+                Drop a pin on a Capture to add one.
               </p>
+            ) : (
+              narrowed && (
+                <p className="max-w-[200px] text-[11px] leading-relaxed text-text-faint">
+                  Try a broader search, or clear the filters on this list.
+                </p>
+              )
             )}
             {narrowed ? (
               <button
@@ -374,7 +413,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
               target={{
                 kind: 'note',
                 noteId: note.id,
-                title: note.title || 'Untitled note',
+                title: noteLabel(note, 'Untitled note'),
                 sourceUrl: note.sourceUrl ?? null,
                 actions: {
                   edit: () => {
@@ -388,7 +427,8 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
                   },
                   remove: () => {
                     void selectNote(note.id).then((selected) => {
-                      if (selected) setDeleteRequest(note.id)
+                      // Another member's pin note is theirs to delete.
+                      if (selected && !note.pin?.readOnly) setDeleteRequest(note.id)
                     })
                   }
                 }

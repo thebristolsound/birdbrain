@@ -1,12 +1,27 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { EditorContent } from '@tiptap/react'
 import { TriangleAlert, Trash2 } from 'lucide-react'
+import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
+import { mentionSuggestionOpen } from '@renderer/components/notes/mention/mentionSuggestion'
+
+// What a pin's note saves: its text, and the document that carries its Mentions (#2540).
+export interface PinNoteText {
+  body: string
+  bodyDoc?: string
+}
 
 interface Props {
   open: boolean
   // A pin dropped in this sitting and not yet given its note. Cancel discards
   // it; a saved pin opens on its note instead, with a delete control.
   isDraft: boolean
+  // The Case the note is saved in, which its Mentions are offered from.
+  caseId: string
+  caseName: string
   initialBody: string
+  initialBodyDoc?: string | null
+  // Another member's pin: its note is shown and not edited.
+  readOnly?: boolean
   meta: string
   // Shown above the note: what the report does with this pin.
   warning?: string
@@ -14,18 +29,22 @@ interface Props {
   // on-screen position by the editor.
   style?: CSSProperties
   saving?: boolean
-  onSave: (body: string) => void
+  onSave: (text: PinNoteText) => void
   onCancelDraft: () => void
   onDelete: () => void
   onClose: () => void
 }
 
-const PLACEHOLDER = 'What does this pin mark?'
+export const PIN_NOTE_PLACEHOLDER = 'Add a note. @ to mention.'
 
 export function PinCommentPopover({
   open,
   isDraft,
+  caseId,
+  caseName,
   initialBody,
+  initialBodyDoc,
+  readOnly = false,
   meta,
   warning,
   style,
@@ -35,21 +54,16 @@ export function PinCommentPopover({
   onDelete,
   onClose
 }: Props) {
-  const [body, setBody] = useState(initialBody)
   const [editing, setEditing] = useState(false)
 
   useEffect(() => {
-    // Only reset on open transition; intentionally omit initialBody from deps
-    // to avoid clobbering user input when bundle refetches after a save
-    if (open) {
-      setBody(initialBody)
-      setEditing(false)
-    }
+    // Only on the open transition, so a refetch after a save does not close an edit.
+    if (open) setEditing(false)
   }, [open])
 
   if (!open) return null
 
-  const composing = isDraft || editing
+  const composing = !readOnly && (isDraft || editing)
   const cancel = () => {
     if (isDraft) onCancelDraft()
     else setEditing(false)
@@ -62,78 +76,168 @@ export function PinCommentPopover({
       data-testid="pin-popover"
       style={style}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape') return
+        // An open Mention list takes Escape first, and marks the key handled.
+        if (e.key !== 'Escape' || e.defaultPrevented) return
         e.stopPropagation()
         if (isDraft) onCancelDraft()
         else onClose()
       }}
-      className="absolute z-[25] w-56 cursor-default rounded-md border border-border-strong bg-card p-2.5 text-left shadow-xl"
+      className="absolute z-[25] w-56 cursor-default"
     >
-      {warning && (
-        <p
-          role="note"
-          data-testid="pin-warning"
-          className="mb-2 flex gap-1.5 rounded border border-warning-line bg-warning-surface px-2 py-1.5 text-[11px] leading-[1.45] text-warning-fg"
-        >
-          <TriangleAlert aria-hidden className="mt-px h-3 w-3 shrink-0" strokeWidth={2} />
-          {warning}
-        </p>
-      )}
-      {composing ? (
-        <>
-          <textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            rows={2}
-            autoFocus
-            placeholder={PLACEHOLDER}
-            className="w-full resize-none rounded border border-input bg-canvas px-2 py-1.5 text-[11px] leading-normal text-text-primary outline-none"
-          />
-          <div className="mt-2 flex justify-end gap-1.5">
-            <button
-              type="button"
-              onClick={cancel}
-              className="h-6 rounded px-2 text-[11px] text-text-muted hover:bg-elevated"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => onSave(body)}
-              disabled={saving}
-              className="h-6 rounded bg-accent-fill px-2.5 font-display text-[11px] font-semibold text-white hover:bg-accent-fill-hover disabled:opacity-40"
-            >
-              {isDraft ? 'Add pin' : 'Save'}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          {/* The design shows the note read-only; clicking it is how a pin's
-              note is still corrected after it is saved. */}
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            title="Edit note"
-            className="block w-full whitespace-pre-wrap break-words text-left text-[11px] leading-[1.55] text-text-primary"
+      {/* The entrance is on an inner box: the outer one's transform places the popover. */}
+      <div
+        className={`pin-note-enter ${isDraft ? 'pin-note-enter-dropped' : ''} rounded-md border border-border-strong bg-card p-2.5 text-left shadow-xl`}
+      >
+        {warning && (
+          <p
+            role="note"
+            data-testid="pin-warning"
+            className="mb-2 flex gap-1.5 rounded border border-warning-line bg-warning-surface px-2 py-1.5 text-[11px] leading-[1.45] text-warning-fg"
           >
-            {initialBody || <span className="italic text-text-faint">No note</span>}
-          </button>
-          <div className="mt-2 flex items-center gap-1.5">
-            <span className="text-[10px] text-text-faint">{meta}</span>
-            <span className="flex-1" />
-            <button
-              type="button"
-              onClick={onDelete}
-              title="Delete pin"
-              aria-label="Delete pin"
-              className="grid h-[22px] w-[22px] place-items-center rounded text-danger-fg hover:bg-elevated"
-            >
-              <Trash2 className="h-3 w-3" strokeWidth={1.9} />
-            </button>
-          </div>
-        </>
-      )}
+            <TriangleAlert aria-hidden className="mt-px h-3 w-3 shrink-0" strokeWidth={2} />
+            {warning}
+          </p>
+        )}
+        {composing ? (
+          <PinNoteComposer
+            caseId={caseId}
+            caseName={caseName}
+            body={initialBody}
+            bodyDoc={initialBodyDoc ?? null}
+            submitLabel={isDraft ? 'Add pin' : 'Save'}
+            saving={saving}
+            onSubmit={onSave}
+            onCancel={cancel}
+          />
+        ) : (
+          <>
+            {/* Clicking the note is how a pin's own note is corrected after it is saved. */}
+            {readOnly ? (
+              <p
+                data-testid="pin-note-text"
+                className="whitespace-pre-wrap break-words text-[11px] leading-[1.55] text-text-primary"
+              >
+                {initialBody || <span className="italic text-text-faint">No note</span>}
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                title="Edit note"
+                data-testid="pin-note-text"
+                className="block w-full whitespace-pre-wrap break-words text-left text-[11px] leading-[1.55] text-text-primary"
+              >
+                {initialBody || <span className="italic text-text-faint">No note</span>}
+              </button>
+            )}
+            <div className="mt-2 flex items-center gap-1.5">
+              <span className="text-[10px] text-text-faint">{meta}</span>
+              <span className="flex-1" />
+              {readOnly ? (
+                <span className="text-[10px] text-text-faint">Read-only</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  title="Delete pin"
+                  aria-label="Delete pin"
+                  className="grid h-[22px] w-[22px] place-items-center rounded text-danger-fg hover:bg-elevated"
+                >
+                  <Trash2 className="h-3 w-3" strokeWidth={1.9} />
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+interface ComposerProps {
+  caseId: string
+  caseName: string
+  body: string
+  bodyDoc: string | null
+  submitLabel: string
+  saving?: boolean
+  onSubmit: (text: PinNoteText) => void
+  onCancel: () => void
+}
+
+// The note being written: the Notes editor, with its Mentions, saved as a Note in the Case. Enter
+// saves and Shift+Enter starts a new line; while a Mention list is open, Enter is the list's.
+function PinNoteComposer({
+  caseId,
+  caseName,
+  body,
+  bodyDoc,
+  submitLabel,
+  saving,
+  onSubmit,
+  onCancel
+}: ComposerProps) {
+  const editor = useNoteEditor({ caseId, bodyDoc, plainText: body, testId: 'pin-note-input' })
+  const empty = useNoteEditorState(editor, (e) => e.isEmpty, true)
+
+  // The caret goes in the note as soon as it opens.
+  useEffect(() => {
+    editor?.commands.focus('end')
+  }, [editor])
+
+  const submit = () => {
+    if (!editor || saving) return
+    onSubmit(
+      editor.isEmpty ? { body: '' } : { body: '', bodyDoc: JSON.stringify(editor.getJSON()) }
+    )
+  }
+
+  // In the capture phase, so the editor never sees an Enter that saves.
+  const onKeyDownCapture = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || !editor) return
+    if (mentionSuggestionOpen(editor.state)) return
+    e.preventDefault()
+    e.stopPropagation()
+    submit()
+  }
+
+  return (
+    <div onKeyDownCapture={onKeyDownCapture}>
+      <div className="relative rounded border border-input bg-canvas px-2 py-1.5 text-[11px] leading-normal text-text-primary focus-within:border-accent">
+        {empty ? (
+          <p
+            aria-hidden
+            className="pointer-events-none absolute left-2 top-1.5 text-[11px] text-text-faint"
+          >
+            {PIN_NOTE_PLACEHOLDER}
+          </p>
+        ) : null}
+        <EditorContent
+          editor={editor}
+          aria-label={PIN_NOTE_PLACEHOLDER}
+          className="max-h-40 min-h-[34px] overflow-y-auto [&_.tiptap]:outline-none"
+        />
+      </div>
+      <p data-testid="pin-note-footer" className="mt-1.5 truncate text-[10px] text-text-faint">
+        Saves as a Note in {caseName}
+      </p>
+      <div className="mt-2 flex justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-6 rounded px-2 text-[11px] text-text-muted hover:bg-elevated"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={submit}
+          disabled={saving || !editor}
+          className="h-6 rounded bg-accent-fill px-2.5 font-display text-[11px] font-semibold text-white hover:bg-accent-fill-hover disabled:opacity-40"
+        >
+          {submitLabel}
+        </button>
+      </div>
     </div>
   )
 }

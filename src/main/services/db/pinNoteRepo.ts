@@ -100,6 +100,11 @@ export interface CasePinNote {
   number: number
   captureId: string
   author: string | null
+  // The member's name as the Case's roster holds it; null for this installation's own pins and for
+  // an author the roster does not name.
+  authorName: string | null
+  // The Capture's title, or null once the Capture is deleted.
+  captureTitle: string | null
   captureDeleted: boolean
   pinDeleted: boolean
   // The pin's own copy, and whether its author's Note exists for it.
@@ -117,6 +122,10 @@ export function casePins(caseId: string): CasePinNote[] {
       `SELECT p.id, p.number, p.capture_id, p.author_installation_id, p.body, p.created_at,
               p.updated_at,
               p.deleted_at IS NOT NULL AS pin_deleted,
+              (SELECT c.title FROM captures c WHERE c.id = p.capture_id) AS capture_title,
+              (SELECT m.operator_name FROM case_members m
+                WHERE m.case_id = @case_id AND m.installation_id = p.author_installation_id)
+                AS author_name,
               NOT EXISTS (SELECT 1 FROM captures c WHERE c.id = p.capture_id) AS capture_deleted,
               EXISTS (SELECT 1 FROM notes n
                        WHERE n.id = p.id AND n.case_id = @case_id
@@ -136,6 +145,8 @@ export function casePins(caseId: string): CasePinNote[] {
     created_at: string
     updated_at: string
     pin_deleted: number
+    capture_title: string | null
+    author_name: string | null
     capture_deleted: number
     has_note: number
   }>
@@ -144,6 +155,8 @@ export function casePins(caseId: string): CasePinNote[] {
     number: r.number,
     captureId: r.capture_id,
     author: r.author_installation_id,
+    authorName: r.author_name,
+    captureTitle: r.capture_title,
     captureDeleted: r.capture_deleted === 1,
     pinDeleted: r.pin_deleted === 1,
     body: r.body,

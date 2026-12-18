@@ -1,21 +1,29 @@
 import { useEffect, useMemo, useState, type MutableRefObject } from 'react'
 import { useBlocker, useNavigate } from '@tanstack/react-router'
-import { Camera, PanelRight, Trash2 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { ArrowRight, Camera, PanelRight, Trash2, TriangleAlert } from 'lucide-react'
 import type { Note } from '@shared/types'
 import type { MentionTargetType } from '@shared/noteDoc'
-import { useNotesMutations } from '@renderer/lib/api/notes'
+import { captureDeletionsQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
+import { choosePinOnScreenshot } from '@renderer/components/captures/annotation/openPin'
 import { useAppStore } from '@renderer/stores/appStore'
 import { NoteEditor } from '@renderer/components/notes/NoteEditor'
 import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
 import { useNoteAutosave } from '@renderer/components/notes/useNoteAutosave'
 import {
+  deletedCaptureNotices,
   editorMentions,
   noteAge,
   noteMentions
 } from '@renderer/components/notes/notesWorkspaceModel'
 import { useNoteCaptureLink } from '@renderer/components/notes/useNoteCaptureLink'
 import { useMentionResolver } from '@renderer/components/notes/mention/useMentionSources'
-import { mentionRoute, mentionSelection } from '@renderer/components/notes/mention/mentionModel'
+import {
+  mentionRoute,
+  mentionSelection,
+  noteLabel,
+  pinCaptureName
+} from '@renderer/components/notes/mention/mentionModel'
 
 export interface NoteWorkspaceDetailProps {
   requestDelete?: boolean
@@ -39,14 +47,18 @@ export function NoteWorkspaceDetail({
     note,
     update.mutateAsync
   )
+  // Another member's pin note is theirs: shown here, written only by them (#2540).
+  const readOnly = note.pin?.readOnly === true
   const editor = useNoteEditor({
     caseId: note.caseId,
     noteId: note.id,
     bodyDoc: note.bodyDoc,
     plainText: note.body,
+    editable: !readOnly,
     onChange: changeBody,
     testId: 'note-body-input'
   })
+  const { data: deletions = [] } = useQuery(captureDeletionsQueryOptions(note.caseId))
   const navigate = useNavigate()
   const resolve = useMentionResolver(note.caseId)
   const captureLink = useNoteCaptureLink(note, resolve)
@@ -75,6 +87,12 @@ export function NoteWorkspaceDetail({
     else store.setSelectedSignalId(id)
     void navigate({ to: mentionRoute(type), params: { caseId: note.caseId } })
   }
+  // The way back from a pin's Note to its pin: the Capture's Screenshot view, the pin selected.
+  async function showOnScreenshot() {
+    if (!note.pin || !(await flush())) return
+    choosePinOnScreenshot(note.pin.captureId, note.id)
+    void navigate({ to: mentionRoute('capture'), params: { caseId: note.caseId } })
+  }
   // From the editor rather than the saved draft so the rail follows typing; the
   // subscription re-renders only when the list of mentions changes.
   const mentions = useNoteEditorState(
@@ -93,6 +111,10 @@ export function NoteWorkspaceDetail({
       ),
     [notes, note.id]
   )
+  const notices = useMemo(
+    () => deletedCaptureNotices(note, mentions, notes, deletions),
+    [note, mentions, notes, deletions]
+  )
 
   return (
     <main
@@ -100,15 +122,25 @@ export function NoteWorkspaceDetail({
       aria-label="Note workspace"
     >
       <header className="border-b border-border px-7 pb-3 pt-5">
-        <input
-          aria-label="Note title"
-          data-testid="note-title-input"
-          value={title}
-          placeholder="Untitled note"
-          onChange={(e) => changeTitle(e.target.value)}
-          onBlur={() => void flush()}
-          className="w-full border-0 bg-transparent font-display text-[22px] font-extrabold tracking-tight text-text-primary outline-none"
-        />
+        {note.pin ? (
+          // A pin's Note has no title of its own; it is named by its pin and Capture.
+          <h1
+            data-testid="note-title"
+            className="font-display text-[22px] font-extrabold tracking-tight text-text-primary"
+          >
+            {noteLabel(note)}
+          </h1>
+        ) : (
+          <input
+            aria-label="Note title"
+            data-testid="note-title-input"
+            value={title}
+            placeholder="Untitled note"
+            onChange={(e) => changeTitle(e.target.value)}
+            onBlur={() => void flush()}
+            className="w-full border-0 bg-transparent font-display text-[22px] font-extrabold tracking-tight text-text-primary outline-none"
+          />
+        )}
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-text-faint">
           <span>{noteAge(note.createdAt)}</span>
           {captureLink === 'deleted' ? (
@@ -140,7 +172,14 @@ export function NoteWorkspaceDetail({
           >
             <PanelRight className="h-3.5 w-3.5" />
           </button>
-          {confirmDelete ? (
+          {readOnly ? (
+            <span
+              data-testid="note-read-only"
+              className="rounded-full border border-border px-2 py-0.5 text-[10px] text-text-muted"
+            >
+              Read-only
+            </span>
+          ) : confirmDelete ? (
             <>
               <button
                 data-testid="note-confirm-delete"
@@ -168,8 +207,56 @@ export function NoteWorkspaceDetail({
       </header>
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="min-w-0 flex-1 overflow-y-auto">
+          {notices.length > 0 ? (
+            <div
+              role="note"
+              data-testid="note-deleted-capture-notice"
+              className="mx-7 mt-4 space-y-1 rounded-md border border-warning-line bg-warning-surface px-3 py-2 text-xs text-warning-fg"
+            >
+              {notices.map((notice) => (
+                <p key={notice.key} className="flex gap-2">
+                  <TriangleAlert aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {notice.mention ? (
+                      <span className="font-semibold">{notice.mention} </span>
+                    ) : null}
+                    {notice.text}
+                  </span>
+                </p>
+              ))}
+            </div>
+          ) : null}
+          {note.pin ? (
+            <div
+              data-testid="note-pin-card"
+              className="mx-7 mt-4 flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-2"
+            >
+              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-fill text-[10px] font-semibold text-white">
+                {note.pin.number}
+              </span>
+              <span className="min-w-0 truncate text-xs font-semibold text-text-primary">
+                Pin {note.pin.number} on {pinCaptureName(note)}
+              </span>
+              <span className="shrink-0 rounded-full bg-accent/10 px-2 py-0.5 text-[10px] text-accent">
+                Pin note
+              </span>
+              <span className="flex-1" />
+              {note.pin.captureDeleted ? null : (
+                <button
+                  type="button"
+                  data-testid="note-show-on-screenshot"
+                  onClick={() => void showOnScreenshot()}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded border border-border px-2.5 py-1 text-xs text-text-secondary hover:bg-elevated"
+                >
+                  <ArrowRight className="h-3.5 w-3.5" />
+                  Show on screenshot
+                </button>
+              )}
+            </div>
+          ) : null}
           <NoteEditor
             editor={editor}
+            showToolbar={!readOnly}
             workspace
             placeholder="Start writing — type @ to link captures and notes, # for selectors and tags."
             minHeightClass="min-h-64"
@@ -228,7 +315,7 @@ export function NoteWorkspaceDetail({
                     className="mt-2 block w-full border-l-2 border-accent/45 bg-surface p-2 text-left text-xs"
                   >
                     <span className="block truncate font-semibold text-text-primary">
-                      {n.title || 'Untitled note'}
+                      {noteLabel(n, 'Untitled note')}
                     </span>
                     <span className="line-clamp-2 text-[11px] text-text-muted">{n.body}</span>
                   </button>

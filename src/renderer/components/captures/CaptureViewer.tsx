@@ -412,6 +412,7 @@ export function CaptureViewer() {
               <ScreenshotTabPanel
                 key={capture.id}
                 captureId={capture.id}
+                caseId={caseId}
                 imageUrl={`data:image/png;base64,${content}`}
                 title={capture.title || hostname}
                 annotating={annotating}
@@ -531,6 +532,7 @@ function ScreenshotOnlyNote({ onOpen }: { onOpen: () => void }) {
 
 interface ScreenshotTabPanelProps {
   captureId: string
+  caseId: string
   imageUrl: string
   title: string
   annotating: boolean
@@ -542,6 +544,7 @@ interface ScreenshotTabPanelProps {
 
 function ScreenshotTabPanel({
   captureId,
+  caseId,
   imageUrl,
   title,
   annotating,
@@ -742,6 +745,7 @@ function ScreenshotTabPanel({
               <AnnotationEditor
                 key={captureId}
                 captureId={captureId}
+                caseId={caseId}
                 imageUrl={imageUrl}
                 imageWidth={dims.w}
                 imageHeight={dims.h}

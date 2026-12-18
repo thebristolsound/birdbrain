@@ -252,7 +252,7 @@ test.describe('Annotations', () => {
       page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height * 0.3)
     const dropPin = async (dx: number, note: string) => {
       await clickStage(dx)
-      await page.getByPlaceholder('What does this pin mark?').fill(note)
+      await page.getByTestId('pin-note-input').fill(note)
       await tool('Add pin').click()
       await expect(legend).toContainText(note)
     }
@@ -350,7 +350,7 @@ test.describe('Annotations', () => {
     const at = (dx: number) => ({ x: box.x + box.width / 2 + dx, y: box.y + box.height * 0.3 })
     const dropPin = async (dx: number, note: string) => {
       await page.mouse.click(at(dx).x, at(dx).y)
-      await page.getByPlaceholder('What does this pin mark?').fill(note)
+      await page.getByTestId('pin-note-input').fill(note)
       await tool('Add pin').click()
       await expect(page.getByTestId('pin-popover')).toHaveCount(0)
     }

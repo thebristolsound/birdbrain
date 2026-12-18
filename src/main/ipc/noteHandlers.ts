@@ -5,6 +5,7 @@ import * as extractedDataRepo from '@main/services/db/extractedDataRepo'
 import * as noteRepo from '@main/services/db/noteRepo'
 import * as noteReferenceRepo from '@main/services/db/noteReferenceRepo'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
+import { captureDeletions } from '@main/services/captureDeletions'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcHandlers } from '@main/ipc/handlers'
 
@@ -37,6 +38,7 @@ type NoteChannel =
   | 'notes:backlinks'
   | 'notes:backlinkCounts'
   | 'notes:referenceEdges'
+  | 'notes:captureDeletions'
   | 'notes:search'
   | 'search:query'
   | 'extractedData:categories'
@@ -90,6 +92,12 @@ export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteC
         throw new IpcFailure('Invalid caseId: expected string')
       }
       return noteReferenceRepo.referenceEdgesForCase(caseId)
+    },
+    'notes:captureDeletions': (_, caseId) => {
+      if (typeof caseId !== 'string') {
+        throw new IpcFailure('Invalid caseId: expected string')
+      }
+      return captureDeletions(caseId)
     },
     'notes:search': (_, caseId, query) => {
       try {

@@ -224,7 +224,7 @@ export interface MentionCandidate {
 /** Everything the popup ranks over, read from the already-cached list queries. */
 export interface MentionSources {
   captures: Pick<Capture, 'id' | 'title' | 'url' | 'exhibitCitation'>[]
-  notes: Pick<Note, 'id' | 'title'>[]
+  notes: Pick<Note, 'id' | 'title' | 'pin' | 'sourceUrl'>[]
   selectors: Pick<Selector, 'id' | 'label' | 'pattern'>[]
   tags: Tag[]
   /** tagId -> how many captures in this case carry it. Narrows and orders the `#` popup. */
@@ -240,6 +240,34 @@ export const EMPTY_MENTION_SOURCES: MentionSources = {
   tags: [],
   tagUsage: {},
   selectorMatchCounts: {}
+}
+
+/**
+ * The Capture a pin note is on, by name: its title, or once it is deleted the host of the address
+ * the note kept (#2540).
+ */
+export function pinCaptureName(note: Pick<Note, 'pin' | 'sourceUrl'>): string {
+  if (note.pin?.captureTitle) return note.pin.captureTitle
+  if (note.sourceUrl) {
+    try {
+      return new URL(note.sourceUrl).host || note.sourceUrl
+    } catch {
+      return note.sourceUrl
+    }
+  }
+  return 'Deleted capture'
+}
+
+/**
+ * How a note is named in lists and Mentions. A pin's Note has no title, so it reads as its pin
+ * and the Capture the pin is on: `Pin 2 · Schedule change notice` (#2540).
+ */
+export function noteLabel(
+  note: Pick<Note, 'title' | 'pin' | 'sourceUrl'>,
+  untitled = '(Untitled note)'
+): string {
+  if (note.pin) return `Pin ${note.pin.number} · ${pinCaptureName(note)}`
+  return note.title || untitled
 }
 
 /** A capture with no title still has to be pickable; its URL identifies it. */
@@ -282,8 +310,8 @@ function candidatesForKind(
       return notes.map((n) => ({
         targetType,
         targetId: n.id,
-        label: n.title || '(Untitled note)',
-        meta: 'note',
+        label: noteLabel(n),
+        meta: n.pin ? (n.pin.captureDeleted ? 'pin note · Capture deleted' : 'pin note') : 'note',
         color: mentionColor('note')
       }))
     case 'selector':
@@ -367,7 +395,7 @@ export function resolveMention(
     }
     case 'note': {
       const hit = sources.notes.find((n) => n.id === targetId)
-      return hit ? resolved(hit.title || '(Untitled note)') : MISSING
+      return hit ? resolved(noteLabel(hit)) : MISSING
     }
     case 'selector': {
       const hit = sources.selectors.find((s) => s.id === targetId)

@@ -32,6 +32,14 @@ export const noteReferenceEdgesQueryOptions = (caseId: string) =>
     enabled: !!caseId
   })
 
+// Who deleted each Capture of a Case and when, for the notes a deletion kept (#2540).
+export const captureDeletionsQueryOptions = (caseId: string) =>
+  queryOptions({
+    queryKey: queryKeys.captureDeletions(caseId),
+    queryFn: () => birdbrain.notes.captureDeletions(caseId),
+    enabled: !!caseId
+  })
+
 // Everything a note write stales for one case: the list, the count badge, any
 // open note search, and the backlink map. Module-level so the extension-attach
 // listener invalidates the same list the mutations do rather than a copy of
@@ -50,6 +58,12 @@ export function useNotesMutations(caseId: string) {
   const queryClient = useQueryClient()
 
   const invalidateForCase = () => invalidateNoteQueries(queryClient, caseId)
+  // A pin's Note and the pin's copy are written together (#2540), so the pin is read again too.
+  const invalidatePinOf = (noteId: string) => {
+    const notes = queryClient.getQueryData(notesQueryOptions(caseId).queryKey)
+    const pin = notes?.find((n) => n.id === noteId)?.pin
+    if (pin) void queryClient.invalidateQueries({ queryKey: queryKeys.annotations(pin.captureId) })
+  }
 
   const create = useMutation({
     mutationFn: (params: CreateNoteParams) => birdbrain.notes.create(params),
@@ -59,13 +73,19 @@ export function useNotesMutations(caseId: string) {
 
   const update = useMutation({
     mutationFn: (params: UpdateNoteParams) => birdbrain.notes.update(params),
-    onSuccess: invalidateForCase,
+    onSuccess: (_note, params) => {
+      invalidatePinOf(params.id)
+      invalidateForCase()
+    },
     meta: { action: 'save note' }
   })
 
   const remove = useMutation({
     mutationFn: (id: string) => birdbrain.notes.delete(id),
-    onSuccess: invalidateForCase,
+    onSuccess: (_result, id) => {
+      invalidatePinOf(id)
+      invalidateForCase()
+    },
     meta: { action: 'delete note' }
   })
 

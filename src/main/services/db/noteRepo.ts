@@ -17,7 +17,12 @@ import {
   isSharedCaseId,
   readRow
 } from '@main/services/db/workingRowRepo'
-import { casePins, insertPinNoteRow, ownPinOfNote } from '@main/services/db/pinNoteRepo'
+import {
+  casePins,
+  insertPinNoteRow,
+  ownPinOfNote,
+  type CasePinNote
+} from '@main/services/db/pinNoteRepo'
 import {
   allocateLocalVersion,
   deleteLocalRow,
@@ -145,6 +150,17 @@ function resolveBody(params: { body?: string; bodyDoc?: string }): {
   return { body: params.body ?? '', bodyDoc: null, mentions: [] }
 }
 
+function notePin(pin: CasePinNote, readOnly: boolean): NotePin {
+  return {
+    number: pin.number,
+    captureId: pin.captureId,
+    captureTitle: pin.captureTitle,
+    authorName: pin.authorName,
+    captureDeleted: pin.captureDeleted,
+    readOnly
+  }
+}
+
 // Every reader skips tombstoned rows: a note deleted in a Shared Case keeps
 // its row so the deletion syncs (#1512), and is as gone to the app as one
 // removed outright.
@@ -160,12 +176,7 @@ export function listNotes(caseId: string): Note[] {
   const pins = new Map<string, NotePin>()
   for (const pin of casePins(caseId)) {
     if (!pin.hasNote) continue
-    pins.set(pin.id, {
-      number: pin.number,
-      captureId: pin.captureId,
-      captureDeleted: pin.captureDeleted,
-      readOnly: pin.author !== null
-    })
+    pins.set(pin.id, notePin(pin, pin.author !== null))
   }
   return rows.map((row) => {
     const note = rowToNote(row)
@@ -191,7 +202,7 @@ export function listNotesForScreen(caseId: string): Note[] {
     body: pin.body,
     createdAt: pin.createdAt,
     updatedAt: pin.updatedAt,
-    pin: { number: pin.number, captureId: pin.captureId, captureDeleted: false, readOnly: true }
+    pin: notePin(pin, true)
   }))
   return [...notes, ...listed].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }

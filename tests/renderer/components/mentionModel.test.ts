@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   EMPTY_MENTION_SOURCES,
   mentionDisplayText,
+  noteLabel,
   rankMentionCandidates,
   resolveMention
 } from '@renderer/components/notes/mention/mentionModel'
@@ -93,5 +94,43 @@ describe('rankMentionCandidates — capture citation', () => {
     })
     expect(row).not.toHaveProperty('citation')
     expect(mentionDisplayText(row)).toBe('Nightjar thread')
+  })
+})
+
+// #2540: a pin's Note has no title; it is named by its pin and the Capture the pin is on.
+describe('a pin note in Mentions', () => {
+  const pin = {
+    number: 2,
+    captureId: 'cap1',
+    captureTitle: 'Schedule change notice',
+    authorName: null,
+    captureDeleted: false,
+    readOnly: false
+  }
+  const pinNote = { id: 'p1', title: '', pin, sourceUrl: 'https://ferry.example/notices' }
+
+  it('offers a pin note by its pin and Capture, marked as a pin note', () => {
+    const sources = { ...EMPTY_MENTION_SOURCES, notes: [pinNote] }
+    const [row] = rankMentionCandidates({ sigil: '@', query: 'pin', sources })
+    expect(row).toMatchObject({
+      targetType: 'note',
+      targetId: 'p1',
+      label: 'Pin 2 · Schedule change notice',
+      meta: 'pin note'
+    })
+  })
+
+  it('names the host of the kept address once the Capture is deleted', () => {
+    const deleted = { ...pinNote, pin: { ...pin, captureTitle: null, captureDeleted: true } }
+    const sources = { ...EMPTY_MENTION_SOURCES, notes: [deleted] }
+    expect(resolveMention('note', 'p1', sources, loaded).label).toBe('Pin 2 · ferry.example')
+    const [row] = rankMentionCandidates({ sigil: '@', query: 'pin', sources })
+    expect(row.meta).toBe('pin note · Capture deleted')
+  })
+
+  it('still names an ordinary note by its title', () => {
+    const sources = { ...EMPTY_MENTION_SOURCES, notes: [{ id: 'n1', title: 'Crew roster' }] }
+    expect(resolveMention('note', 'n1', sources, loaded).label).toBe('Crew roster')
+    expect(noteLabel({ title: '' })).toBe('(Untitled note)')
   })
 })

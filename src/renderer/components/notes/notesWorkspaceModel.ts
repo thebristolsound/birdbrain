@@ -1,6 +1,6 @@
 import type { JSONContent } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import type { Note } from '@shared/types'
+import type { CaptureDeletion, Note } from '@shared/types'
 import {
   extractNoteMentions,
   noteDocToText,
@@ -8,9 +8,12 @@ import {
   type NoteMention,
   type MentionTargetType
 } from '@shared/noteDoc'
+import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
 
 export type NoteSort = 'newest' | 'oldest' | 'title'
 export type NoteDateFilter = 'all' | 'today' | '7days'
+// Every note, or only the Notes behind pins (#2540).
+export type NoteKindFilter = 'all' | 'pins'
 
 export function noteMentions(bodyDoc?: string): NoteMention[] {
   if (!bodyDoc) return []
@@ -54,19 +57,21 @@ export function filterNotes(
   sort: NoteSort,
   tagId: string,
   date: NoteDateFilter,
-  now = Date.now()
+  now = Date.now(),
+  kind: NoteKindFilter = 'all'
 ): Note[] {
   const maxAge = date === 'today' ? 86400000 : date === '7days' ? 604800000 : Infinity
   return notes
     .filter(
       (note) =>
+        (kind === 'all' || note.pin !== undefined) &&
         now - Date.parse(note.createdAt) < maxAge &&
         (!tagId ||
           noteMentions(note.bodyDoc).some((m) => m.targetType === 'tag' && m.targetId === tagId))
     )
     .sort((a, b) =>
       sort === 'title'
-        ? a.title.localeCompare(b.title)
+        ? noteLabel(a, '').localeCompare(noteLabel(b, ''))
         : (sort === 'oldest' ? 1 : -1) * a.createdAt.localeCompare(b.createdAt)
     )
 }
@@ -141,4 +146,63 @@ export function noteSnippet(
   } catch {
     return note.body
   }
+}
+
+// The same absolute day the rest of the app prints, pinned to UTC so it reads the same on every
+// machine.
+const DELETION_DAY = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
+
+/** The approved sentence for a Capture deleted from under a pin note it kept (#2540). */
+export function captureDeletionText(deletion: CaptureDeletion | undefined): string {
+  const day = deletion ? new Date(deletion.timestamp) : null
+  if (!deletion?.operatorName || !day || Number.isNaN(day.getTime())) {
+    return 'Capture deleted. The note is kept.'
+  }
+  return `${deletion.operatorName} deleted this Capture on ${DELETION_DAY.format(day)}. The note is kept.`
+}
+
+/** One line of the banner over a note: the pin note it is about, unless it is this note. */
+export interface DeletedCaptureNotice {
+  key: string
+  mention: string | null
+  text: string
+}
+
+/**
+ * The deleted Captures a note has to say were deleted: its own, when it is a pin note whose
+ * Capture was deleted, and that of each pin note it mentions whose Capture was deleted (#2540).
+ */
+export function deletedCaptureNotices(
+  note: Note,
+  mentions: NoteMention[],
+  notes: Note[],
+  deletions: CaptureDeletion[]
+): DeletedCaptureNotice[] {
+  const byCapture = new Map(deletions.map((d) => [d.captureId, d]))
+  const notices: DeletedCaptureNotice[] = []
+  if (note.pin?.captureDeleted) {
+    notices.push({
+      key: note.id,
+      mention: null,
+      text: captureDeletionText(byCapture.get(note.pin.captureId))
+    })
+  }
+  const seen = new Set([note.id])
+  for (const m of mentions) {
+    if (m.targetType !== 'note' || seen.has(m.targetId)) continue
+    seen.add(m.targetId)
+    const target = notes.find((n) => n.id === m.targetId)
+    if (!target?.pin?.captureDeleted) continue
+    notices.push({
+      key: target.id,
+      mention: `@${noteLabel(target)}`,
+      text: captureDeletionText(byCapture.get(target.pin.captureId))
+    })
+  }
+  return notices
 }

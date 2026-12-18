@@ -4,6 +4,7 @@ import { animate } from 'motion/react'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import type { AnnotationShape } from '@shared/types'
 import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
+import { caseQueryOptions } from '@renderer/lib/api/cases'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
 import { PinCommentPopover } from '@renderer/components/captures/annotation/PinCommentPopover'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
@@ -28,6 +29,8 @@ type ZoomPanApi = ReturnType<typeof useZoomPan>
 
 interface Props {
   captureId: string
+  // The Case a pin's note is saved in (#2540).
+  caseId: string
   imageUrl: string
   imageWidth: number
   imageHeight: number
@@ -61,6 +64,7 @@ const NO_IDS: string[] = []
 export function AnnotationEditor(props: Props) {
   const {
     captureId,
+    caseId,
     imageUrl,
     imageWidth,
     imageHeight,
@@ -83,6 +87,7 @@ export function AnnotationEditor(props: Props) {
   } = props
 
   const { data: bundle } = useQuery(annotationsQueryOptions(captureId))
+  const { data: caseRecord } = useQuery(caseQueryOptions(caseId))
   const mutations = useAnnotationsMutations(captureId)
   const { setShapes, dirty } = editor
 
@@ -371,6 +376,7 @@ export function AnnotationEditor(props: Props) {
         onDraftExtend={editor.extendDraft}
         onDraftCommit={editor.commitDraft}
         onPinDrop={onPinDrop}
+        droppedPinId={draftPinShapeId}
         onPinClick={(pinId) => {
           if (!editing) return
           const shape = pinShapes.find((s) => s.pinId === pinId)
@@ -393,7 +399,11 @@ export function AnnotationEditor(props: Props) {
         key={popoverShape?.id ?? 'none'}
         open={editing && overlayVisible && popoverShape !== undefined}
         isDraft={popoverShape !== undefined && popoverShape.id === draftPinShapeId}
+        caseId={caseId}
+        caseName={caseRecord?.name ?? 'this Case'}
         initialBody={popoverPin?.body ?? ''}
+        initialBodyDoc={popoverPin?.bodyDoc ?? null}
+        readOnly={popoverPin?.readOnly === true}
         meta={popoverShape ? pinMeta(popoverShape) : ''}
         warning={popoverShape && warnedPins.has(popoverShape.id) ? PIN_UNDER_REDACTION : undefined}
         style={
@@ -402,9 +412,9 @@ export function AnnotationEditor(props: Props) {
             : undefined
         }
         saving={mutations.upsertPin.isPending}
-        onSave={(body) => {
+        onSave={(text) => {
           if (!popoverShape) return
-          mutations.upsertPin.mutate({ captureId, id: popoverShape.pinId, body })
+          mutations.upsertPin.mutate({ captureId, id: popoverShape.pinId, ...text })
           closePopover()
         }}
         onCancelDraft={() => {

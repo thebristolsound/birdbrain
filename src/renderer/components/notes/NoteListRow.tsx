@@ -6,6 +6,7 @@ import { captureThumbnailQueryOptions } from '@renderer/lib/api/captures'
 import { noteAge, noteSource, noteSnippet } from '@renderer/components/notes/notesWorkspaceModel'
 import { useNoteCaptureLink } from '@renderer/components/notes/useNoteCaptureLink'
 import type { MentionResolver } from '@renderer/components/notes/mention/useMentionSources'
+import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
 
 export function NoteListRow({
   note,
@@ -61,7 +62,7 @@ export function NoteListRow({
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-xs font-semibold text-text-primary">
-          {note.title || 'Untitled note'}
+          {noteLabel(note, 'Untitled note')}
         </div>
         {view === 'detailed' ? (
           <>

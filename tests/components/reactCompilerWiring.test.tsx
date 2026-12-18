@@ -44,6 +44,8 @@ describe('React Compiler in the jsdom tests', () => {
       <PinCommentPopover
         open
         isDraft={false}
+        caseId="case1"
+        caseName="Ferry Line"
         initialBody=""
         meta=""
         onSave={vi.fn()}

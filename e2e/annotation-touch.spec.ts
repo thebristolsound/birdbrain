@@ -111,7 +111,7 @@ test('a finger draws, selects and moves annotations, and a tap opens a pin', asy
   // A tap with the Pin drops one; a tap on its marker with Select opens its note.
   await tool('Pin').click()
   await touch.tap([75, 85])
-  await page.getByPlaceholder('What does this pin mark?').fill('Touch note')
+  await page.getByTestId('pin-note-input').fill('Touch note')
   await tool('Add pin').click()
   await expect(page.getByTestId('pin-popover')).toHaveCount(0)
   await settles([

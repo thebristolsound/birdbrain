@@ -67,6 +67,8 @@ interface Props {
   onPinClick?: (pinId: string) => void
   // The member hue of the layer's author, whose color every pin takes.
   pinHue?: RosterHue
+  // The pin just dropped, which plays its drop.
+  droppedPinId?: string | null
   containerWidth: number
   containerHeight: number
   scale: number
@@ -165,6 +167,7 @@ export function AnnotationCanvas(props: Props) {
     onPinDrop,
     onPinClick,
     pinHue,
+    droppedPinId = null,
     containerWidth,
     containerHeight,
     scale,
@@ -724,6 +727,7 @@ export function AnnotationCanvas(props: Props) {
           imageWidth={imageWidth}
           imageHeight={imageHeight}
           listening={listening}
+          dropped={s.id === droppedPinId}
         />
       )
     }

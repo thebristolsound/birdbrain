@@ -15,8 +15,10 @@ import {
   Redo2,
   Square,
   Trash2,
+  Type,
   Undo2
 } from 'lucide-react'
+import type { LabelSize } from '@shared/types'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import type { ToolbarPosition } from '@renderer/components/captures/annotation/toolbarPosition'
 import { ANNOTATION_COLORS } from '@renderer/components/captures/annotation/toolColors'
@@ -27,6 +29,24 @@ import { TOAST_OFFSET, TOAST_OFFSET_OVER_BAR } from '@renderer/components/ui/toa
 type IconComponent = ComponentType<{ size?: number; strokeWidth?: number }>
 
 // Drawn for the annotation design, on lucide's 24 x 24 grid, as RedactionIcon is.
+function DrawIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
+  return (
+    <svg
+      aria-hidden
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3 17c3-3 4.5-9 8-9 3 0 1 7 4 7s4-4 6-5" />
+    </svg>
+  )
+}
+
 function ArrowIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
   return (
     <svg
@@ -95,7 +115,9 @@ const TOOL_GROUPS: ToolSpec[][] = [
   [
     spec('rect', 'Rectangle', 'R', Square),
     spec('arrow', 'Arrow', 'A', ArrowIcon),
-    spec('highlight', 'Highlight', 'H', Highlighter)
+    spec('highlight', 'Highlight', 'H', Highlighter),
+    spec('label', 'Text label', 'T', Type),
+    spec('draw', 'Free-draw', 'D', DrawIcon)
   ],
   [spec('pin', 'Pin', 'P', MapPin)],
   [spec('redact', 'Redaction', 'X', RedactionIcon, 'Redaction: hidden in the report only')]
@@ -108,6 +130,8 @@ export const TOOL_HINTS: Record<AnnotationTool, string> = {
   rect: 'Drag to draw. Shift for a square.',
   arrow: 'Drag from tail to point. Shift snaps to 45°.',
   highlight: 'Drag across text',
+  label: 'Click to place. Enter to finish.',
+  draw: 'Drag to draw',
   pin: 'Click to drop a pin',
   redact: 'Drag over what the report should hide. The Capture keeps the original.'
 }
@@ -224,6 +248,9 @@ interface BarProps {
   offersColor: boolean
   strokeWidth: number
   setStrokeWidth: (w: number) => void
+  showStroke?: boolean
+  size?: LabelSize
+  setSize?: (size: LabelSize) => void
   overlayVisible: boolean
   setOverlayVisible: (next: boolean) => void
   // Preview report is on, and nothing draws.
@@ -233,6 +260,9 @@ interface BarProps {
   onDimmedTool: () => void
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
+  // Every tool, the style button and the eye dimmed, as while the stored annotations are loading;
+  // the dock button still moves the tools.
+  disabled?: boolean
 }
 
 /**
@@ -298,13 +328,17 @@ function ToolbarContents({
   offersColor,
   strokeWidth,
   setStrokeWidth,
+  showStroke,
+  size,
+  setSize,
   overlayVisible,
   setOverlayVisible,
   previewing,
   eyeNudges,
   onDimmedTool,
   styleOpen,
-  setStyleOpen
+  setStyleOpen,
+  disabled: locked = false
 }: BarProps) {
   const reduce = useReduceMotion()
   const { eyeLabel, EyeIcon } = eyeFor(overlayVisible)
@@ -329,13 +363,13 @@ function ToolbarContents({
                   aria-label={label}
                   aria-pressed={active}
                   aria-keyshortcuts={shortcut}
-                  disabled={off}
+                  disabled={off || locked}
                   aria-disabled={dimmed || undefined}
                   onClick={() => {
                     if (dimmed) onDimmedTool()
                     else setTool(active && key === 'hand' ? 'select' : key)
                   }}
-                  className={toolButtonClass(active, reduce, dimmed || off)}
+                  className={toolButtonClass(active, reduce, dimmed || off || locked)}
                 >
                   {active && (
                     <motion.span
@@ -374,14 +408,15 @@ function ToolbarContents({
             type="button"
             aria-label="Color and stroke"
             aria-expanded={styleOpen}
+            disabled={locked}
             onClick={() => setStyleOpen(!styleOpen)}
-            className={`flex shrink-0 items-center rounded-md text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary ${rail ? 'w-8 flex-col gap-0.5 py-1 text-[10px]' : 'h-8 gap-1.5 px-1.5 text-[11px]'} ${styleOpen ? 'bg-hover' : ''}`}
+            className={`flex shrink-0 items-center rounded-md text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-35 ${rail ? 'w-8 flex-col gap-0.5 py-1 text-[10px]' : 'h-8 gap-1.5 px-1.5 text-[11px]'} ${styleOpen ? 'bg-hover' : ''}`}
           >
             <span
               className="h-4 w-4 rounded-full border-2 border-card"
               style={{ backgroundColor: color, boxShadow: '0 0 0 1px var(--color-border-strong)' }}
             />
-            <span className="tabular-nums">{strokeWidth} px</span>
+            <span className="tabular-nums">{size ?? `${strokeWidth} px`}</span>
           </button>
           {!styleOpen && <Tooltip label="Color and stroke" side={side} />}
           {styleOpen && (
@@ -432,21 +467,48 @@ function ToolbarContents({
                   </div>
                 </>
               )}
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                Stroke
-              </div>
-              <label className="flex items-center gap-2 text-xs text-text-muted">
-                <span>Stroke</span>
-                <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  value={strokeWidth}
-                  onChange={(e) => setStrokeWidth(Number(e.target.value))}
-                  className="w-24 accent-accent"
-                />
-                <span className="tabular-nums text-text-secondary">{strokeWidth} px</span>
-              </label>
+              {size && (
+                <>
+                  <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                    Size
+                  </div>
+                  <div className="flex rounded-md border border-border bg-surface p-0.5">
+                    {(['S', 'M', 'L'] as const).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={size === value}
+                        onClick={() => setSize?.(value)}
+                        className="flex-1 rounded py-1 text-xs text-text-secondary hover:bg-hover aria-pressed:bg-elevated aria-pressed:font-semibold aria-pressed:text-text-primary"
+                      >
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[11px] text-text-muted">
+                    Label text adapts to stay readable.
+                  </p>
+                </>
+              )}
+              {(showStroke ?? !size) && (
+                <>
+                  <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                    Stroke
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-text-muted">
+                    <span>Stroke</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={10}
+                      value={strokeWidth}
+                      onChange={(e) => setStrokeWidth(Number(e.target.value))}
+                      className="w-24 accent-accent"
+                    />
+                    <span className="tabular-nums text-text-secondary">{strokeWidth} px</span>
+                  </label>
+                </>
+              )}
             </motion.div>
           )}
         </span>
@@ -458,11 +520,11 @@ function ToolbarContents({
             type="button"
             aria-label={eyeLabel}
             aria-pressed={!overlayVisible}
-            disabled={previewing}
+            disabled={previewing || locked}
             aria-keyshortcuts="Shift+A"
             data-nudges={eyeNudges}
             onClick={() => setOverlayVisible(!overlayVisible)}
-            className={toolButtonClass(false, reduce)}
+            className={toolButtonClass(false, reduce, locked)}
           >
             <EyeNudge key={eyeNudges} nudged={eyeNudges > 0} reduce={reduce}>
               <EyeIcon size={16} strokeWidth={2} />
@@ -577,6 +639,7 @@ export function ToolHint({
   drawing,
   docked,
   barHeight = BAR_ROW_HEIGHT,
+  labelHint,
   selectedCount = 0
 }: {
   tool: AnnotationTool
@@ -585,6 +648,7 @@ export function ToolHint({
   // With the tools on the rail the hint drops to where the bar would be.
   docked: boolean
   barHeight?: number
+  labelHint?: string
   selectedCount?: number
 }) {
   const reduce = useReduceMotion()
@@ -593,9 +657,7 @@ export function ToolHint({
   // Hiding puts any drawing tool down, so while hidden the hint says why none will draw.
   const text = !overlayVisible
     ? HIDDEN_HINT
-    : selectedCount > 1
-      ? selectionHint(selectedCount)
-      : TOOL_HINTS[tool]
+    : (labelHint ?? (selectedCount > 1 ? selectionHint(selectedCount) : TOOL_HINTS[tool]))
   return (
     <motion.div
       className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
@@ -657,11 +719,17 @@ interface HeaderProps {
   onDelete: () => void
   previewing: boolean
   onPreviewChange: (next: boolean) => void
+  // Off until the stored annotations load: before then the preview would draw an empty layer.
+  canPreview: boolean
   scale: number
   zoomIn: () => void
   zoomOut: () => void
   fit: () => void
   onDone: () => void
+  // Whether the annotations are saved, shown before Done (#2535).
+  saveStatus?: ReactNode
+  // A save has failed, so Done waits until the work is safe.
+  waiting?: boolean
 }
 
 /** The viewer's header while annotating: history and zoom, and Done to go back to reading. */
@@ -676,11 +744,14 @@ export function AnnotatingHeader({
   onDelete,
   previewing,
   onPreviewChange,
+  canPreview,
   scale,
   zoomIn,
   zoomOut,
   fit,
-  onDone
+  onDone,
+  saveStatus,
+  waiting = false
 }: HeaderProps) {
   const reduce = useReduceMotion()
   return (
@@ -710,8 +781,9 @@ export function AnnotatingHeader({
             role="switch"
             aria-checked={previewing}
             aria-label="Preview report"
+            disabled={!canPreview}
             onClick={() => onPreviewChange(!previewing)}
-            className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-primary"
+            className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary enabled:hover:bg-hover enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-35"
           >
             <span
               aria-hidden
@@ -764,15 +836,20 @@ export function AnnotatingHeader({
           <Plus size={16} strokeWidth={2} />
         </HeaderIconButton>
         <Divider />
-        <button
-          type="button"
-          aria-keyshortcuts="Escape"
-          onClick={onDone}
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-control bg-card px-2.5 text-xs font-medium text-text-primary hover:bg-hover"
-        >
-          Done
-          <Kbd>Esc</Kbd>
-        </button>
+        {saveStatus}
+        <span className="group relative shrink-0">
+          <button
+            type="button"
+            aria-keyshortcuts="Escape"
+            onClick={onDone}
+            disabled={waiting}
+            className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-control bg-card px-2.5 text-xs font-medium text-text-primary enabled:hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50 ${reduce ? '' : 'transition-opacity duration-200'}`}
+          >
+            Done
+            <Kbd>Esc</Kbd>
+          </button>
+          {waiting && <Tooltip label="Waiting to save" side="bottom" />}
+        </span>
       </div>
     </motion.div>
   )

@@ -42,6 +42,8 @@ const resolveTrustedTime = vi.hoisted(() => vi.fn())
 const readCaptureLinks = vi.hoisted(() => vi.fn())
 const readMhtmlParts = vi.hoisted(() => vi.fn())
 const readCaptureMethodFacts = vi.hoisted(() => vi.fn())
+// No Capture of these tests was deleted, unless a test says otherwise.
+const captureDeletion = vi.hoisted(() => vi.fn((): { deletedBy: string | null } | null => null))
 
 vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/exhibitRepo', () => exhibitRepo)
@@ -57,6 +59,7 @@ vi.mock('@main/services/trustedTime', () => ({ resolveTrustedTime }))
 vi.mock('@main/services/captureLinks', () => ({ readCaptureLinks }))
 vi.mock('@main/services/mhtmlParts', () => ({ readMhtmlParts }))
 vi.mock('@main/services/captureMethodFacts', () => ({ readCaptureMethodFacts }))
+vi.mock('@main/services/sharing/captureDeletedBy', () => ({ captureDeletion }))
 
 const { captureHandlers } = await import('@main/ipc/captureHandlers')
 
@@ -257,5 +260,70 @@ describe('captureHandlers', () => {
     expect(annotations.deletePin).toHaveBeenCalledWith('pin-1')
     expect(annotations.restorePin).toHaveBeenCalledWith('pin-1')
     expect(annotations.deleteAnnotations).toHaveBeenCalledWith('cap-1')
+  })
+
+  it('passes on a refused save of a Capture this database holds unchanged', () => {
+    const { handlers } = setup()
+    const refused = Object.assign(new Error('attempt to write a readonly database'), {
+      code: 'SQLITE_READONLY'
+    })
+    annotations.saveAnnotations.mockImplementation(() => {
+      throw refused
+    })
+    expect(() =>
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    ).toThrow(refused)
+    expect(captureDeletion).toHaveBeenCalledWith('cap-1', '/storage')
+  })
+
+  // #2535: the editor's banner names the member who deleted the Capture.
+  it.each([
+    ['names the member who deleted it', 'R. Vance'],
+    ['names nobody when no other member did', null]
+  ])('refuses a save of a Capture deleted from a Shared Case, and %s', (_title, deletedBy) => {
+    const { handlers } = setup()
+    annotations.saveAnnotations.mockImplementation(() => {
+      throw Object.assign(new Error('FOREIGN KEY constraint failed'), {
+        code: 'SQLITE_CONSTRAINT_FOREIGNKEY'
+      })
+    })
+    captureDeletion.mockReturnValueOnce({ deletedBy })
+    let thrown: unknown
+    try {
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(IpcFailure)
+    expect(thrown).toMatchObject({ code: 'CAPTURE_DELETED', message: deletedBy ?? '' })
+  })
+
+  it('passes the save refusal on when finding who deleted the Capture fails too', () => {
+    const { handlers } = setup()
+    const refused = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
+    annotations.saveAnnotations.mockImplementation(() => {
+      throw refused
+    })
+    captureDeletion.mockImplementationOnce(() => {
+      throw new Error('EACCES: permission denied')
+    })
+    expect(() =>
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    ).toThrow(refused)
   })
 })

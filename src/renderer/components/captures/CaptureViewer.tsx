@@ -22,6 +22,8 @@ import { MhtmlViewer } from '@renderer/components/captures/MhtmlViewer'
 import { CaptureTextPanel } from '@renderer/components/captures/CaptureTextPanel'
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
+import { useLayersStore } from '@renderer/components/captures/annotation/layersStore'
+import { caseQueryOptions } from '@renderer/lib/api/cases'
 import { DeleteToast, useDeleteToast } from '@renderer/components/captures/annotation/DeleteToast'
 import {
   ReadOnlyToast,
@@ -416,6 +418,7 @@ export function CaptureViewer() {
               <ScreenshotTabPanel
                 key={capture.id}
                 captureId={capture.id}
+                caseId={capture.caseId}
                 imageUrl={`data:image/png;base64,${content}`}
                 title={capture.title || hostname}
                 annotating={annotating}
@@ -535,6 +538,7 @@ function ScreenshotOnlyNote({ onOpen }: { onOpen: () => void }) {
 
 interface ScreenshotTabPanelProps {
   captureId: string
+  caseId: string
   imageUrl: string
   title: string
   annotating: boolean
@@ -546,6 +550,7 @@ interface ScreenshotTabPanelProps {
 
 function ScreenshotTabPanel({
   captureId,
+  caseId,
   imageUrl,
   title,
   annotating,
@@ -687,6 +692,14 @@ function ScreenshotTabPanel({
   // A try at changing another member's annotation (#2546). The delete toast, newer or older, is
   // the one shown: its Undo stands for six seconds and this message adds nothing to act on.
   const readOnlyToast = useReadOnlyToast(annotating && !previewing && overlayVisible)
+  // The Layers tab, which the message points at, is there only in a Shared Case (#2547).
+  const { data: caseRecord } = useQuery(caseQueryOptions(caseId))
+  const openLayers = caseRecord?.sharedAt
+    ? () => {
+        readOnlyToast.dismiss()
+        useLayersStore.getState().openLayers()
+      }
+    : undefined
 
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)
@@ -749,6 +762,7 @@ function ScreenshotTabPanel({
               <AnnotationEditor
                 key={captureId}
                 captureId={captureId}
+                caseId={caseId}
                 imageUrl={imageUrl}
                 imageWidth={dims.w}
                 imageHeight={dims.h}
@@ -791,6 +805,7 @@ function ScreenshotTabPanel({
                   key={`read-only-${readOnlyToast.shown.seq}`}
                   name={readOnlyToast.shown.name}
                   bottom={hintBottom(docked, barHeight)}
+                  onOpenLayers={openLayers}
                 />
               )}
               {deleteOffer && (

@@ -16,6 +16,7 @@ import type { MemberLayerView } from '@renderer/components/captures/annotation/m
 let canvas: {
   shapes: AnnotationShape[]
   members?: MemberLayerView[]
+  memberFade?: Record<string, number>
   pinHue?: unknown
   preview?: boolean
   warningMember?: string | null
@@ -40,6 +41,10 @@ import { AnnotationEditor } from '@renderer/components/captures/annotation/Annot
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
+import {
+  resetLayersStore,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
 import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
@@ -138,6 +143,7 @@ function Harness() {
   return (
     <AnnotationEditor
       captureId="cap1"
+      caseId="case-1"
       imageUrl="data:image/png;base64,"
       imageWidth={1000}
       imageHeight={1000}
@@ -197,6 +203,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
+  resetLayersStore()
 })
 
 const loaded = () => waitFor(() => expect(canvas.members?.length).toBe(1))
@@ -328,5 +336,83 @@ describe("the editor beside another member's annotations", () => {
     await waitFor(() => expect(canvas.members).toEqual([]))
     act(() => setPreview(true))
     expect(canvas.shapes).toEqual([])
+  })
+})
+
+// #2547: a member switched off in Layers leaves this Operator's view, and only it.
+describe('a member switched off in Layers', () => {
+  const hideB = (hidden: boolean) =>
+    act(() => useLayersStore.getState().setHidden('case-1', 'B', hidden))
+
+  it('fades out, and nothing of theirs can be pressed, opened or stepped to', async () => {
+    held = {
+      annotations: layer(
+        [{ ...THEIR_PIN, id: 'own-pin', pinId: 'own-p', x: 100, y: 100 }],
+        'own-v1'
+      ),
+      pins: [{ ...theirPin, id: 'own-p', body: 'Mine' }],
+      deletedPins: [],
+      others: [member()]
+    }
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toHaveLength(1))
+    expect(canvas.memberFade).toEqual({ B: 1 })
+    hideB(true)
+    // Motion is reduced here, so the switch takes effect at once.
+    expect(canvas.memberFade).toEqual({ B: 0 })
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_RECT))
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+    expect(onReadOnly).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    act(() => usePinFocusStore.getState().choose('cap1', 'b-pin'))
+    await waitFor(() => expect(usePinFocusStore.getState().request).toBeNull())
+    expect(reveal).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: ']' })
+    fireEvent.keyDown(window, { key: ']' })
+    expect(reveal.mock.calls).toEqual([
+      [100, 100],
+      [100, 100]
+    ])
+    hideB(false)
+    expect(canvas.memberFade).toEqual({ B: 1 })
+  })
+
+  it('closes their open note when switched off', async () => {
+    renderEditor()
+    await loaded()
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+    await screen.findByTestId('pin-popover')
+    hideB(true)
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(canvas.focusedMemberPin).toBeNull()
+  })
+
+  it('still shows in Preview report, since the report prints them', async () => {
+    renderEditor()
+    await loaded()
+    hideB(true)
+    act(() => setPreview(true))
+    expect(canvas.shapes).toEqual([THEIR_RECT, THEIR_REDACTION, THEIR_PIN])
+    expect(canvas.pinHue).toBe(1)
+  })
+
+  it('fades over 250 ms when motion is not reduced', async () => {
+    stubMatchMedia(false)
+    renderEditor()
+    await loaded()
+    const started = performance.now()
+    hideB(true)
+    expect(canvas.memberFade).toEqual({ B: 1 })
+    await waitFor(() => expect(canvas.memberFade?.B).toBeLessThan(1))
+    await waitFor(() => expect(canvas.memberFade).toEqual({ B: 0 }))
+    expect(performance.now() - started).toBeGreaterThanOrEqual(200)
+  })
+
+  it('stays switched off in another Case only when switched off there', async () => {
+    act(() => useLayersStore.getState().setHidden('case-2', 'B', true))
+    renderEditor()
+    await loaded()
+    expect(canvas.memberFade).toEqual({ B: 1 })
   })
 })

@@ -8,6 +8,11 @@ import { AnnotationCanvas } from '@renderer/components/captures/annotation/Annot
 import { PinCommentPopover } from '@renderer/components/captures/annotation/PinCommentPopover'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { PIN_FILTER_ATTRIBUTE } from '@renderer/components/captures/annotation/PinsTab'
+import {
+  useHiddenMembers,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
+import { useMemberFade } from '@renderer/components/captures/annotation/useMemberFade'
 import { stepThrough } from '@renderer/components/captures/annotation/pinsTabModel'
 import {
   isPin,
@@ -33,6 +38,8 @@ type ZoomPanApi = ReturnType<typeof useZoomPan>
 
 interface Props {
   captureId: string
+  // The Case, whose members this Operator may have switched off in Layers (#2547).
+  caseId?: string
   imageUrl: string
   imageWidth: number
   imageHeight: number
@@ -80,6 +87,7 @@ const NO_IDS: string[] = []
 export function AnnotationEditor(props: Props) {
   const {
     captureId,
+    caseId,
     imageUrl,
     imageWidth,
     imageHeight,
@@ -141,10 +149,20 @@ export function AnnotationEditor(props: Props) {
 
   // Every other member's annotations, read-only: never in the editor's shapes, so nothing that
   // selects, moves, resizes, deletes or saves reaches them.
-  const members = memberLayerViews(bundle?.others)
+  const allMembers = memberLayerViews(bundle?.others)
+  // A member switched off in Layers fades from this Operator's view, and nothing of theirs can be
+  // pressed, stepped to or opened. The report, and so the preview, still prints them (#2547).
+  const hiddenMembers = useHiddenMembers(caseId)
+  const memberFade = useMemberFade(
+    allMembers.map((m) => m.authorInstallationId),
+    hiddenMembers
+  )
+  const members = allMembers.filter((m) => !hiddenMembers.includes(m.authorInstallationId))
   // What the report prints: this installation's layer, or another member's when it has none.
   const report = reportLayer(bundle, { shapes: editor.shapes, unsaved: dirty })
-  const reportMember = members.find((m) => m.authorInstallationId === report.authorInstallationId)
+  const reportMember = allMembers.find(
+    (m) => m.authorInstallationId === report.authorInstallationId
+  )
 
   // Leaving takes the open note and the selection with it, so reading starts clean.
   const [wasAnnotating, setWasAnnotating] = useState(annotating)
@@ -285,10 +303,18 @@ export function AnnotationEditor(props: Props) {
       else showMemberPin({ authorInstallationId: next.author, shapeId: next.shape.id })
     },
     focusPinFilter: () => {
-      const field = document.querySelector<HTMLInputElement>(`[${PIN_FILTER_ATTRIBUTE}]`)
-      if (!field) return false
-      field.focus()
-      field.select()
+      const focus = () => {
+        const field = document.querySelector<HTMLInputElement>(`[${PIN_FILTER_ATTRIBUTE}]`)
+        if (!field) return false
+        field.focus()
+        field.select()
+        return true
+      }
+      if (focus()) return true
+      // With Layers open, the key brings Pins back and finds its field there.
+      if (!document.querySelector('[data-testid="layers-panel"]')) return false
+      useLayersStore.getState().setTab('pins')
+      requestAnimationFrame(() => focus())
       return true
     }
   })
@@ -437,6 +463,8 @@ export function AnnotationEditor(props: Props) {
   const openMember = memberPopoverOf(memberPopover)
   const onMemberPress = (member: MemberLayerView, shape: AnnotationShape) => {
     if (!editing || !overlayVisible) return
+    // One fading out after its switch went off.
+    if (hiddenMembers.includes(member.authorInstallationId)) return
     if (shape.kind === 'pin') {
       showMemberPin({ authorInstallationId: member.authorInstallationId, shapeId: shape.id })
       return
@@ -457,7 +485,8 @@ export function AnnotationEditor(props: Props) {
         // The preview draws the layer the report prints, in its author's color.
         pinHue={previewing ? report.hue : bundle?.annotations?.authorHue}
         shapes={layerOpacity > 0 ? (previewing ? report.shapes : editor.shapes) : []}
-        members={members}
+        members={allMembers}
+        memberFade={memberFade}
         onMemberPress={onMemberPress}
         warningMember={reportMember ? reportMember.authorInstallationId : null}
         focusedMemberPin={focusedMemberShape ? focusedMemberPin : null}

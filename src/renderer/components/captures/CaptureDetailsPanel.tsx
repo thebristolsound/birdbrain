@@ -63,7 +63,15 @@ import { CaptureMethodSection } from '@renderer/components/captures/CaptureMetho
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
 import { PinsTab, type MemberPins } from '@renderer/components/captures/annotation/PinsTab'
-import { memberLayerViews, memberName } from '@renderer/components/captures/annotation/memberLayers'
+import {
+  layerRows,
+  memberLayerViews,
+  memberName
+} from '@renderer/components/captures/annotation/memberLayers'
+import {
+  useHiddenMembers,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
 
 interface Props {
   capture: Capture
@@ -151,6 +159,26 @@ export function CaptureDetailsPanel({
   const ownName = sharing.members?.members.find(
     (m) => m.installationId === sharing.members?.installationId
   )?.operatorName
+  // The Layers tab, in a Shared Case only (#2547).
+  const hiddenMembers = useHiddenMembers(caseId)
+  const setMemberHidden = useLayersStore((s) => s.setHidden)
+  const layers =
+    sharing.caseShared && sharing.members && annotationBundle
+      ? {
+          rows: layerRows({
+            roster: sharing.members,
+            snapshot: sharing.snapshot,
+            others: annotationBundle.others ?? [],
+            own: {
+              shapes: annotationBundle.annotations?.shapes ?? [],
+              pins: annotationBundle.pins.length
+            },
+            hidden: hiddenMembers
+          }),
+          onSwitch: (installationId: string, hidden: boolean) =>
+            setMemberHidden(caseId, installationId, hidden)
+        }
+      : undefined
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)
@@ -515,6 +543,7 @@ export function CaptureDetailsPanel({
           hue={annotationBundle.annotations?.authorHue}
           members={memberPins}
           ownName={ownName}
+          layers={layers}
         />
       )}
 

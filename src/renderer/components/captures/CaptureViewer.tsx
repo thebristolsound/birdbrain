@@ -103,7 +103,7 @@ export function CaptureViewer() {
   // A Capture another member deletes stays open while it is being annotated, so the editor can
   // say that its change was not saved, and by whom (#2535). Leaving annotating closes it.
   const [lastListed, setLastListed] = useState<Capture | null>(null)
-  if (listed && listed !== lastListed) setLastListed(listed)
+  if (annotating && listed && listed !== lastListed) setLastListed(listed)
   const capture = listed ?? (annotating && lastListed?.id === selectedCaptureId ? lastListed : null)
   // The Capture whose annotations the Operator hid, while reading or annotating (#2543). Another
   // Capture opens with its own shown.
@@ -597,8 +597,9 @@ function ScreenshotTabPanel({
   }, [])
 
   const { deletePin } = useAnnotationsMutations(captureId)
-  // The editor takes no change until the stored layer is here (#2562): a save replaces it.
-  const layer = useQuery(annotationsQueryOptions(captureId))
+  // The editor takes no change until the stored layer is here (#2562): a save replaces it. Only
+  // whether it is here matters to this panel, so a save's cache writes do not render it again.
+  const layer = useQuery({ ...annotationsQueryOptions(captureId), select: isHere })
   const loaded = layer.data !== undefined
   const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
   const zoomPan = useZoomPan({
@@ -757,14 +758,7 @@ function ScreenshotTabPanel({
                     onClick: () => void layer.refetch(),
                     disabled: layer.isFetching
                   },
-                  {
-                    label: 'Copy details',
-                    onClick: () =>
-                      void copyValue(
-                        failureDetails('Annotations not loaded', captureId, layer.error),
-                        'details'
-                      )
-                  }
+                  copyDetails('Annotations not loaded', captureId, layer.error)
                 ]}
               />
             )}
@@ -830,6 +824,15 @@ function ScreenshotTabPanel({
 }
 
 /** A failed save's reason and what to do, in the position of a failed load (#2535). */
+const isHere = (): true => true
+
+function copyDetails(what: string, captureId: string, error: unknown) {
+  return {
+    label: 'Copy details',
+    onClick: () => void copyValue(failureDetails(what, captureId, error), 'details')
+  }
+}
+
 function SaveFailedBanner({
   failure,
   captureId,
@@ -844,11 +847,7 @@ function SaveFailedBanner({
   if (failure.kind === 'capture-deleted') {
     return <DeletedCaptureBanner failure={failure} onLeave={onLeave} />
   }
-  const copy = {
-    label: 'Copy details',
-    onClick: () =>
-      void copyValue(failureDetails('Annotations not saved', captureId, failure.error), 'details')
-  }
+  const copy = copyDetails('Annotations not saved', captureId, failure.error)
   return (
     <AnnotationBanner
       title={failure.title}

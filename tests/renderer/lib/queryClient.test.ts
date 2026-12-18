@@ -107,3 +107,30 @@ describe('a contact stopped at the VPN warning', () => {
     expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'query.failed' }))
   })
 })
+
+// A screen that shows its own failure, as the annotation editor's banner does (#2535).
+describe('a mutation whose screen says when it fails', () => {
+  afterEach(() => {
+    queryClient.clear()
+    vi.mocked(notify.error).mockClear()
+  })
+
+  it('does not toast when its meta says so, and toasts otherwise', async () => {
+    const fail = async () => {
+      throw new Error('disk full')
+    }
+    const quiet = new MutationObserver(queryClient, {
+      mutationFn: fail,
+      meta: { action: 'save annotations', toast: false }
+    })
+    await quiet.mutate().catch(() => undefined)
+    expect(notify.error).not.toHaveBeenCalled()
+
+    const loud = new MutationObserver(queryClient, {
+      mutationFn: fail,
+      meta: { action: 'save annotations' }
+    })
+    await loud.mutate().catch(() => undefined)
+    expect(notify.error).toHaveBeenCalledWith("Couldn't save annotations.", expect.anything())
+  })
+})

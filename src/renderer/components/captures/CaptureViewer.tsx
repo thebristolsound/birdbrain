@@ -1,9 +1,10 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useParams } from '@tanstack/react-router'
+import { useNavigate, useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useAppStore, type CaptureViewerTab } from '@renderer/stores/appStore'
-import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
+import type { Capture } from '@shared/types'
+import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { capturesQueryOptions, captureContentQueryOptions } from '@renderer/lib/api/captures'
 import {
   Archive,
@@ -22,7 +23,15 @@ import { MhtmlViewer } from '@renderer/components/captures/MhtmlViewer'
 import { CaptureTextPanel } from '@renderer/components/captures/CaptureTextPanel'
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
+import {
+  AnnotationBanner,
+  failureDetails
+} from '@renderer/components/captures/annotation/AnnotationBanner'
 import { DeleteToast, useDeleteToast } from '@renderer/components/captures/annotation/DeleteToast'
+import { copyValue } from '@renderer/components/data/copy'
+import { SaveStatusChip } from '@renderer/components/captures/annotation/SaveStatusChip'
+import { useLayerAutosave } from '@renderer/components/captures/annotation/useLayerAutosave'
+import type { SaveFailure } from '@renderer/components/captures/annotation/saveFailure'
 import { Button } from '@renderer/components/ui'
 import {
   AnnotateButton,
@@ -90,7 +99,12 @@ export function CaptureViewer() {
   const annotating = useAppStore((s) => s.annotating)
   const setAnnotating = useAppStore((s) => s.setAnnotating)
   const reduce = useReduceMotion()
-  const capture = captures.find((item) => item.id === selectedCaptureId) ?? null
+  const listed = captures.find((item) => item.id === selectedCaptureId) ?? null
+  // A Capture another member deletes stays open while it is being annotated, so the editor can
+  // say that its change was not saved, and by whom (#2535). Leaving annotating closes it.
+  const [lastListed, setLastListed] = useState<Capture | null>(null)
+  if (annotating && listed && listed !== lastListed) setLastListed(listed)
+  const capture = listed ?? (annotating && lastListed?.id === selectedCaptureId ? lastListed : null)
   // The Capture whose annotations the Operator hid, while reading or annotating (#2543). Another
   // Capture opens with its own shown.
   const [hiddenOn, setHiddenOn] = useState<string | null>(null)
@@ -415,6 +429,7 @@ export function CaptureViewer() {
                 imageUrl={`data:image/png;base64,${content}`}
                 title={capture.title || hostname}
                 annotating={annotating}
+                gone={listed === null}
                 onStartAnnotating={() => setAnnotating(true)}
                 onStopAnnotating={() => setAnnotating(false)}
                 overlayVisible={overlayVisible}
@@ -534,6 +549,8 @@ interface ScreenshotTabPanelProps {
   imageUrl: string
   title: string
   annotating: boolean
+  // The Capture has left its Case's list while it is annotated: another member deleted it.
+  gone: boolean
   onStartAnnotating: () => void
   onStopAnnotating: () => void
   overlayVisible: boolean
@@ -545,6 +562,7 @@ function ScreenshotTabPanel({
   imageUrl,
   title,
   annotating,
+  gone,
   onStartAnnotating,
   onStopAnnotating,
   overlayVisible,
@@ -586,6 +604,10 @@ function ScreenshotTabPanel({
   }, [])
 
   const { deletePin, restorePin } = useAnnotationsMutations(captureId)
+  // The editor takes no change until the stored layer is here (#2562): a save replaces it. Only
+  // whether it is here matters to this panel, so a save's cache writes do not render it again.
+  const layer = useQuery({ ...annotationsQueryOptions(captureId), select: isHere })
+  const loaded = layer.data !== undefined
   const editor = useAnnotationEditor({
     initialShapes: [],
     onPinRemoved: deletePin.mutate,
@@ -597,6 +619,22 @@ function ScreenshotTabPanel({
     containerWidth: container.w,
     containerHeight: container.h
   })
+  const autosave = useLayerAutosave({
+    captureId,
+    editor,
+    imageWidth: dims?.w ?? 0,
+    imageHeight: dims?.h ?? 0,
+    loaded
+  })
+  // Done and Esc wait while a save has failed, until the work is safe (#2535).
+  const saveFailed = autosave.status.status === 'failed' ? autosave.status.failure : null
+
+  // A deleted Capture stays open only while a change to it is not stored, so the save's refusal
+  // can say who deleted it. With nothing to store it closes, as it does when not annotated.
+  const unsaved = autosave.status.status === 'saving' || saveFailed !== null
+  useEffect(() => {
+    if (gone && !unsaved) onStopAnnotating()
+  }, [gone, unsaved, onStopAnnotating])
 
   // The drawing tools are disabled while annotations are hidden, so hiding them puts a drawing
   // tool down.
@@ -638,6 +676,7 @@ function ScreenshotTabPanel({
   // Reading starts with no tool, nothing selected and no shape half drawn. Hidden annotations stay
   // hidden: reading has its own eye button and Shift+A.
   const leave = () => {
+    if (saveFailed) return
     putEditingDown()
     setMovedTools(false)
     setPreviewOn(false)
@@ -700,7 +739,8 @@ function ScreenshotTabPanel({
     eyeNudges,
     onDimmedTool: nudgeEye,
     styleOpen,
-    setStyleOpen
+    setStyleOpen,
+    disabled: !loaded
   }
 
   return (
@@ -721,11 +761,14 @@ function ScreenshotTabPanel({
           }}
           previewing={previewing}
           onPreviewChange={requestPreview}
+          canPreview={loaded}
           scale={zoomPan.scale}
           zoomIn={() => zoomBy(1.25)}
           zoomOut={() => zoomBy(0.8)}
           fit={fit}
           onDone={leave}
+          saveStatus={<SaveStatusChip status={autosave.status} onRetry={autosave.retry} />}
+          waiting={saveFailed !== null}
         />
       )}
       {/* Docked, the rail takes the left of this box and the image is laid out beside it. */}
@@ -738,6 +781,28 @@ function ScreenshotTabPanel({
         </AnimatePresence>
         <div className="h-full w-full overflow-hidden rounded-md border border-border bg-canvas">
           <div ref={containerRef} className="relative h-full w-full">
+            {saveFailed && (
+              <SaveFailedBanner
+                failure={saveFailed}
+                captureId={captureId}
+                onRetry={autosave.retry}
+                onLeave={onStopAnnotating}
+              />
+            )}
+            {!loaded && layer.isError && (
+              <AnnotationBanner
+                title="Annotations not loaded."
+                body="The stored ones are unchanged. Retry to see and edit them."
+                actions={[
+                  {
+                    label: 'Retry now',
+                    onClick: () => void layer.refetch(),
+                    disabled: layer.isFetching
+                  },
+                  copyDetails('Annotations not loaded', captureId, layer.error)
+                ]}
+              />
+            )}
             {dims && container.w > 0 && (
               <AnnotationEditor
                 key={captureId}
@@ -765,7 +830,7 @@ function ScreenshotTabPanel({
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}
             <AnimatePresence>
-              {annotating && !previewing && (
+              {annotating && loaded && !previewing && (
                 <ToolHint
                   key="hint"
                   tool={editor.tool}
@@ -798,5 +863,64 @@ function ScreenshotTabPanel({
         </div>
       </div>
     </div>
+  )
+}
+
+const isHere = (): true => true
+
+function copyDetails(what: string, captureId: string, error: unknown) {
+  return {
+    label: 'Copy details',
+    onClick: () => void copyValue(failureDetails(what, captureId, error), 'details')
+  }
+}
+
+/** A failed save's reason and what to do, in the position of a failed load (#2535). */
+function SaveFailedBanner({
+  failure,
+  captureId,
+  onRetry,
+  onLeave
+}: {
+  failure: SaveFailure
+  captureId: string
+  onRetry: () => void
+  onLeave: () => void
+}) {
+  if (failure.kind === 'capture-deleted') {
+    return <DeletedCaptureBanner failure={failure} onLeave={onLeave} />
+  }
+  const copy = copyDetails('Annotations not saved', captureId, failure.error)
+  return (
+    <AnnotationBanner
+      title={failure.title}
+      body={failure.body}
+      actions={[
+        { label: 'Retry now', onClick: onRetry },
+        // A full disk needs space, not details.
+        ...(failure.kind === 'disk-full' ? [] : [copy])
+      ]}
+    />
+  )
+}
+
+// Its own component, so only a deleted Capture's banner reaches for the router.
+function DeletedCaptureBanner({ failure, onLeave }: { failure: SaveFailure; onLeave: () => void }) {
+  const navigate = useNavigate()
+  const { caseId } = useParams({ from: '/cases/$caseId/captures' })
+  return (
+    <AnnotationBanner
+      title={failure.title}
+      body={failure.body}
+      actions={[
+        {
+          label: 'Open Notes',
+          onClick: () => {
+            onLeave()
+            void navigate({ to: '/cases/$caseId/notes', params: { caseId } })
+          }
+        }
+      ]}
+    />
   )
 }

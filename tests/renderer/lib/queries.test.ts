@@ -648,6 +648,28 @@ describe('useAnnotationsMutations', () => {
       })
     })
 
+    // The editor's own saves (#2535): the same bookkeeping, with no toast when they fail.
+    it('holds the layer a quiet save sends, and drops it when that save fails', async () => {
+      const { client, wrapper } = setup()
+      client.setQueryData(queryKeys.annotations('cap1'), { annotations: null, pins: [] })
+      let fail: (e: Error) => void = () => {}
+      api.annotations.save.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+      const { result } = renderHook(() => useAnnotationsMutations('cap1'), { wrapper })
+      act(() => result.current.saveQuietly.mutate(params))
+      await vi.waitFor(() =>
+        expect(client.getQueryData(queryKeys.annotations('cap1'))).toMatchObject({
+          annotations: { shapes: [box], updatedAt: expect.stringMatching(/^pending:/) }
+        })
+      )
+      await act(async () => fail(new Error('disk full')))
+      await vi.waitFor(() =>
+        expect(client.getQueryData(queryKeys.annotations('cap1'))).toEqual({
+          annotations: null,
+          pins: []
+        })
+      )
+    })
+
     it('holds a first layer too, and reads the layer again when the save fails', async () => {
       const { client, invalidate, fail } = await sendHeld({ annotations: null, pins: [] })
       expect(client.getQueryData(queryKeys.annotations('cap1'))).toMatchObject({

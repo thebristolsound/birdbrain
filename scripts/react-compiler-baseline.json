@@ -2,7 +2,6 @@
   "src/renderer/components/captures/AddUrlsBox.tsx",
   "src/renderer/components/captures/BatchTagPopover.tsx",
   "src/renderer/components/captures/CaptureList.tsx",
-  "src/renderer/components/captures/CaptureViewer.tsx",
   "src/renderer/components/captures/useInlineNoteEditor.ts",
   "src/renderer/components/dashboard/cases/NewCaseWizard.tsx",
   "src/renderer/components/diagnostics/ReportProblemDialog.tsx",

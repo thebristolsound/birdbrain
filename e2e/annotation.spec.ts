@@ -208,6 +208,8 @@ test.describe('Annotations', () => {
     electronApp,
     page
   }) => {
+    // Wide enough to dock the details panel, where the Pins tab lists the notes.
+    await page.setViewportSize({ width: 1440, height: 900 })
     const caseId = await createCase(page, 'Removed pins')
     // Burning the pins in decodes the screenshot, which SCREENSHOT_PNG_BASE64 does not survive.
     const screenshot = await page.evaluate(() => {
@@ -240,7 +242,7 @@ test.describe('Annotations', () => {
     // Within the viewer: the note editor in the docked details panel has an Undo and a Redo too.
     const viewer = page.getByTestId('capture-viewer')
     const tool = (name: string) => viewer.getByRole('button', { name, exact: true })
-    const legend = page.getByTestId('pin-legend')
+    const legend = page.getByTestId('capture-details-annotations')
 
     await tool('Annotate').click({ timeout: 10000 })
     await tool('Pin').click()
@@ -306,6 +308,7 @@ test.describe('Annotations', () => {
   test('a deleted pin keeps its number, and Undo brings it back', async ({ page }) => {
     // It waits out the 6 second toast once.
     test.setTimeout(90_000)
+    await page.setViewportSize({ width: 1440, height: 900 })
     const caseId = await createCase(page, 'Retired pin numbers')
     const screenshot = await page.evaluate(() => {
       const canvas = document.createElement('canvas')
@@ -351,12 +354,9 @@ test.describe('Annotations', () => {
       await tool('Add pin').click()
       await expect(page.getByTestId('pin-popover')).toHaveCount(0)
     }
-    // Opening the legend row selects its pin, wherever the view has moved it. A row left open
-    // from before the delete is closed first.
+    // A row of the Pins tab selects its pin, wherever the view has moved it.
     const selectPin = async (note: string) => {
-      const row = page.getByTestId('pin-legend').getByRole('button', { name: note })
-      if ((await row.getAttribute('aria-expanded')) === 'true') await row.click()
-      await row.click()
+      await page.getByTestId('pins-tab-row').filter({ hasText: note }).click()
       await expect(tool('Delete selected shape')).toBeEnabled()
     }
 
@@ -399,6 +399,113 @@ test.describe('Annotations', () => {
     await tool('Pin').click()
     await dropPin(0, 'Third note')
     await expect.poll(async () => (await stored()).notes).toEqual(['1 First note', '3 Third note'])
+  })
+
+  // #2541: the Pins tab lists the pins with their notes, and finds, filters and steps through
+  // them, while reading as well as while annotating.
+  test('lists, filters and steps through pins in the Pins tab', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const caseId = await createCase(page, 'Pins tab')
+    const screenshot = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 600
+      canvas.height = 400
+      return canvas.toDataURL('image/png').split(',')[1]
+    })
+    const captureId = await seedCapture(page, caseId, await serverToken(page), {
+      slug: 'pins-tab',
+      title: 'Pins Tab Page',
+      screenshot
+    })
+    // Three pins, the second deleted.
+    await page.evaluate(async (id) => {
+      const w = window as unknown as {
+        birdbrain: {
+          annotations: {
+            upsertPin: (params: unknown) => Promise<{ id: string; number: number }>
+            deletePin: (pinId: string) => Promise<void>
+            save: (params: unknown) => Promise<unknown>
+          }
+        }
+      }
+      const notes = ['Login form', 'Removed note', 'Footer link']
+      const pins: Array<{ id: string; number: number }> = []
+      for (const body of notes)
+        pins.push(await w.birdbrain.annotations.upsertPin({ captureId: id, body }))
+      const at = [
+        [100, 100],
+        [300, 200],
+        [500, 300]
+      ]
+      await w.birdbrain.annotations.save({
+        captureId: id,
+        imageWidth: 600,
+        imageHeight: 400,
+        shapes: [0, 2].map((i) => ({
+          kind: 'pin',
+          id: `shape-${pins[i].id}`,
+          x: at[i][0],
+          y: at[i][1],
+          number: pins[i].number,
+          pinId: pins[i].id
+        }))
+      })
+      await w.birdbrain.annotations.deletePin(pins[1].id)
+    }, captureId)
+    await page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/captures`
+    }, caseId)
+    await page.locator('[role="button"]', { hasText: 'Pins Tab Page' }).first().click()
+
+    const tab = page.getByTestId('capture-details-annotations')
+    const rows = tab.getByTestId('pins-tab-row')
+    const row = (note: string) => rows.filter({ hasText: note })
+    const current = () =>
+      rows.evaluateAll((all) =>
+        all.filter((r) => r.getAttribute('aria-current') === 'true').map((r) => r.textContent)
+      )
+    await expect(tab.getByRole('tab', { name: /Pins/ })).toHaveText('Pins2')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.first()).toContainText('Login form')
+    await expect(tab.getByTestId('pins-tab-deleted')).toHaveText(
+      'Pin 2 deleted. Numbers are never reused.'
+    )
+
+    // While reading, a row selects its pin, and ] and [ step from it, going round.
+    await expect(page.getByTestId('annotate-button')).toBeEnabled({ timeout: 10000 })
+    await row('Footer link').click()
+    await expect.poll(current).toEqual([expect.stringContaining('Footer link')])
+    await page.keyboard.press(']')
+    await expect.poll(current).toEqual([expect.stringContaining('Login form')])
+    await page.keyboard.press('[')
+    await expect.poll(current).toEqual([expect.stringContaining('Footer link')])
+    await expect(page.getByTestId('annotation-bar')).toHaveCount(0)
+
+    // / moves to the filter, which keeps the matching notes and leaves the deleted number out.
+    const filter = tab.getByTestId('pins-filter')
+    await page.keyboard.press('/')
+    await expect(filter).toBeFocused()
+    await page.keyboard.type('LOGIN')
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first().locator('strong')).toHaveText('Login')
+    await expect(tab.getByTestId('pins-tab-deleted')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(filter).toHaveValue('')
+    await expect(rows).toHaveCount(2)
+    await page.keyboard.press('Escape')
+    await expect(filter).not.toBeFocused()
+    await filter.fill('zebra')
+    await expect(tab.getByTestId('pins-tab-no-match')).toContainText('No pins match “zebra” here')
+    await tab.getByRole('button', { name: 'Clear search' }).click()
+    await expect(rows).toHaveCount(2)
+
+    // While annotating, a row selects its pin for the tools.
+    await page.getByTestId('annotate-button').click()
+    await row('Login form').click()
+    await expect(
+      page.getByTestId('capture-viewer').getByRole('button', { name: 'Delete selected shape' })
+    ).toBeEnabled()
+    await expect.poll(current).toEqual([expect.stringContaining('Login form')])
   })
 
   // #2530: the Screenshot view opens for reading, and E or Annotate starts the editor.
@@ -483,6 +590,8 @@ test.describe('Annotations', () => {
       }
       await expect(bar).toHaveCount(0)
       expect(await storedIds(page, first)).toEqual(['seeded'])
+      // A Capture with annotations and no pin says how to drop one (#2541).
+      await expect(page.getByTestId('pins-tab-empty')).toContainText('No pins yet')
 
       // A key typed into a text field stays there.
       const search = page.getByTestId('global-search-input')
@@ -499,7 +608,7 @@ test.describe('Annotations', () => {
       await expect(bar).toBeVisible()
       await expect(page.getByTestId('capture-list-rail')).toBeVisible()
       await expect(page.getByRole('button', { name: /^Done/ })).toBeVisible()
-      await expect(page.getByRole('tablist')).toHaveCount(0)
+      await expect(page.getByTestId('capture-viewer').getByRole('tablist')).toHaveCount(0)
 
       // A tool's tooltip names it and its key, and the hint names its gesture. The hint hides
       // while a toast shows, and the Case's "Case created" toast can outlast the check, so it is

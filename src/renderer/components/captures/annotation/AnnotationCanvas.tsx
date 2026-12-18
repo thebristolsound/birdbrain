@@ -697,7 +697,7 @@ export function AnnotationCanvas(props: Props) {
         {pins.map((s) => slot(s, true))}
         <DeleteGhosts deletion={deletion} draw={(s) => drawShape(s, false)} />
       </Layer>
-      {/* While reading, a selection comes only from the pin legend, whose open row rings its pin. */}
+      {/* While reading, a selection comes only from the Pins tab and its keys, and rings its pin. */}
       {(editable || selectedIds.length > 0) && (
         <Layer listening={editable}>
           <SelectionOverlay

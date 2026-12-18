@@ -481,6 +481,31 @@ describe('annotations service', () => {
       ).toEqual({ deleted_at: null })
     })
 
+    it("lists the numbers of this Capture's deleted pins, and no note", () => {
+      const cap = makeCapture()
+      const other = makeCapture()
+      const pins = ['one', 'two', 'three', 'four'].map((body) =>
+        upsertPin({ captureId: cap.id, body })
+      )
+      deletePin(pins[2].id)
+      deletePin(pins[0].id)
+      deletePin(upsertPin({ captureId: other.id, body: 'elsewhere' }).id)
+      const theirs = upsertPin({ captureId: cap.id, body: 'theirs' })
+      getDb()
+        .prepare(
+          "UPDATE annotation_pins SET author_installation_id = 'remote', deleted_at = 'then' WHERE id = ?"
+        )
+        .run(theirs.id)
+
+      const bundle = getAnnotations(cap.id)
+      expect(bundle.deletedPins).toEqual([1, 3])
+      expect(bundle.pins.map((p) => p.number)).toEqual([2, 4])
+      expect(getAnnotations(other.id).deletedPins).toEqual([1])
+
+      restorePin(pins[2].id)
+      expect(getAnnotations(cap.id).deletedPins).toEqual([1])
+    })
+
     it('removes the record for good when its Capture is deleted', () => {
       const cap = makeCapture()
       const pin = upsertPin({ captureId: cap.id, body: 'gone' })

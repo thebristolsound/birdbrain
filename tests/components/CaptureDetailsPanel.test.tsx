@@ -798,7 +798,20 @@ describe('CaptureDetailsPanel with no annotations', () => {
                   updatedAt: 'now',
                   updatedBy: null
                 },
-          pins: []
+          pins:
+            shapes === 0
+              ? []
+              : [
+                  {
+                    id: 'p1',
+                    captureId: 'cap1',
+                    number: 1,
+                    body: 'The login form',
+                    createdAt: '2026-08-01T12:00:00.000Z',
+                    updatedAt: '2026-08-01T12:00:00.000Z'
+                  }
+                ],
+          deletedPins: shapes === 0 ? [] : [2]
         }))
       }
     })
@@ -840,5 +853,33 @@ describe('CaptureDetailsPanel with no annotations', () => {
     await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
     await nextTurn()
     expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
+  })
+
+  // #2541: the Pins tab takes the place of the legend that floated over the screenshot.
+  it('lists the pins of a Capture that has annotations in the Pins tab', async () => {
+    stubAnnotations(1)
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    expect(within(section).getByRole('tab', { name: /Pins/ })).toBeDefined()
+    expect(within(section).getByTestId('pins-tab-row').textContent).toContain('The login form')
+    expect(within(section).getByTestId('pins-tab-deleted').textContent).toBe(
+      'Pin 2 deleted. Numbers are never reused.'
+    )
+  })
+
+  it('shows no Pins tab on a Capture with no annotations, or no screenshot', async () => {
+    stubAnnotations(0)
+    renderPanel()
+    await screen.findByTestId('capture-details-annotations-empty')
+    expect(screen.queryByTestId('capture-details-annotations')).toBeNull()
+    cleanup()
+
+    stubAnnotations(1, null)
+    renderPanel()
+    await settingsSettled()
+    await waitFor(() => expect(window.birdbrain.captures.getContent).toHaveBeenCalled())
+    await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(screen.queryByTestId('capture-details-annotations')).toBeNull()
   })
 })

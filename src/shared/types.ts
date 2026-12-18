@@ -1891,6 +1891,9 @@ export interface AnnotationPin {
 export interface AnnotationsBundle {
   annotations: CaptureAnnotations | null
   pins: AnnotationPin[]
+  // The numbers of the same author's deleted pins on the Capture, which no pin takes again
+  // (#2538). The Pins tab shows a row for each.
+  deletedPins: number[]
 }
 
 export type AutoCaptureMode = 'auto' | 'notify' | 'per-case'

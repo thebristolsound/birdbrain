@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { AnnotationPin, AnnotationShape, AnnotationsBundle } from '@shared/types'
@@ -60,6 +60,7 @@ import { AnnotationEditor } from '@renderer/components/captures/annotation/Annot
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { useAppStore } from '@renderer/stores/appStore'
+import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 
@@ -99,7 +100,8 @@ function bundle(): AnnotationsBundle {
       updatedAt: '2026-09-20T10:00:00.000Z',
       updatedBy: null
     },
-    pins
+    pins,
+    deletedPins: []
   }
 }
 
@@ -110,6 +112,7 @@ const fit = vi.fn()
 const oneToOne = vi.fn()
 const toggleOverlay = vi.fn()
 const nudgeHidden = vi.fn()
+const reveal = vi.fn()
 
 function Harness({
   overlayVisible = true,
@@ -156,6 +159,7 @@ function Harness({
         zoomBy={zoomBy}
         fit={fit}
         oneToOne={oneToOne}
+        reveal={reveal}
       />
       <span data-testid="mode">{annotating ? 'annotating' : 'reading'}</span>
       <button onClick={() => setAnnotating(false)}>viewer done</button>
@@ -179,6 +183,8 @@ beforeEach(() => {
   stubMatchMedia(true)
   menuOpen = false
   zoomBy.mockReset()
+  reveal.mockReset()
+  usePinFocusStore.setState({ selected: null, request: null })
   fit.mockReset()
   oneToOne.mockReset()
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -351,16 +357,14 @@ describe('AnnotationEditor reading and annotating', () => {
     expect(mode()).toBe('reading')
   })
 
-  it('closes an open legend row with the selection it made', async () => {
+  it('lets go of a pin chosen in the Pins tab on Escape', async () => {
     renderEditor()
-    const legend = await screen.findByTestId('pin-legend')
-    const [first] = within(legend).getAllByRole('button')
-    fireEvent.click(first)
+    await screen.findByText('canvas pin 1')
+    act(() => usePinFocusStore.getState().choose('cap1', 'p1'))
     expect(selected()).toBe('shape-p1')
 
     press('Escape')
     expect(selected()).toBe('')
-    expect(first.getAttribute('aria-expanded')).toBe('false')
     expect(mode()).toBe('annotating')
   })
 
@@ -429,19 +433,15 @@ describe('AnnotationEditor reading and annotating', () => {
     expect(tool()).toBe('select')
   })
 
-  it('closes the pin note and legend row when the viewer leaves annotating', async () => {
+  it('closes the pin note when the viewer leaves annotating', async () => {
     renderEditor()
-    const legend = await screen.findByTestId('pin-legend')
-    const [first] = within(legend).getAllByRole('button')
-    fireEvent.click(first)
-    fireEvent.click(screen.getByText('canvas pin 2'))
+    fireEvent.click(await screen.findByText('canvas pin 2'))
     expect(screen.getByTestId('pin-popover')).toBeDefined()
 
     fireEvent.click(screen.getByText('viewer done'))
     expect(screen.queryByTestId('pin-popover')).toBeNull()
-    expect(first.getAttribute('aria-expanded')).toBe('false')
-    // Reading still shows the pins and their notes.
-    expect(screen.getByTestId('pin-legend')).toBeDefined()
+    // Reading still shows the pins.
+    expect(screen.getByText('canvas pin 2')).toBeDefined()
     // Closed, not only hidden: annotating again opens no note.
     press('e')
     expect(mode()).toBe('annotating')
@@ -449,41 +449,121 @@ describe('AnnotationEditor reading and annotating', () => {
   })
 })
 
-describe('AnnotationEditor pin legend', () => {
-  it('lists every pin in number order with its note, and counts them', async () => {
+// #2541: the Pins tab in the details panel replaces the legend that floated over the screenshot.
+describe('AnnotationEditor and the Pins tab', () => {
+  it('no longer floats a legend over the screenshot', async () => {
     renderEditor()
-    const legend = await screen.findByTestId('pin-legend')
-
-    expect(legend.textContent).toContain('Pins2')
-    const rows = within(legend).getAllByRole('button')
-    expect(rows.map((r) => r.textContent)).toEqual([
-      '1Support email uses a lookalike domain',
-      '2No note'
-    ])
+    await screen.findByText('canvas pin 1')
+    expect(screen.queryByTestId('pin-legend')).toBeNull()
   })
 
-  it('opens a row to its meta and rings the pin it describes', async () => {
-    renderEditor()
-    const legend = await screen.findByTestId('pin-legend')
-    const [first] = within(legend).getAllByRole('button')
-
-    fireEvent.click(first)
-    expect(first.getAttribute('aria-expanded')).toBe('true')
-    expect(first.textContent).toContain('Pin 1 · 2 hours ago')
-    expect(screen.getByTestId('selected-shape').textContent).toBe('shape-p1')
-
-    fireEvent.click(first)
-    expect(first.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.getByTestId('selected-shape').textContent).toBe('')
+  it.each([
+    ['annotating', true],
+    ['reading', false]
+  ])('selects a pin chosen in the tab and brings it into view, while %s', async (_, annotating) => {
+    renderEditor(true, annotating)
+    await screen.findByText('canvas pin 2')
+    act(() => usePinFocusStore.getState().choose('cap1', 'p2'))
+    expect(selected()).toBe('shape-p2')
+    expect(reveal).toHaveBeenCalledWith(300, 900)
+    expect(usePinFocusStore.getState().request).toBeNull()
   })
 
-  it('hides with the overlay', async () => {
-    const { rerender } = renderEditor(false)
+  it('selects a pin chosen before the stored layer loaded, once it has', async () => {
+    act(() => usePinFocusStore.getState().choose('cap1', 'p1'))
+    renderEditor()
+    await waitFor(() => expect(selected()).toBe('shape-p1'))
+    expect(reveal).toHaveBeenCalledWith(300, 200)
+  })
+
+  it("leaves a choice for another Capture's pin alone", async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    act(() => usePinFocusStore.getState().choose('cap2', 'p1'))
+    expect(selected()).toBe('')
+    expect(usePinFocusStore.getState().request?.captureId).toBe('cap2')
+  })
+
+  it('selects nothing while the annotations are hidden', async () => {
+    renderEditor(false)
     await waitFor(() => expect(getAnnotations).toHaveBeenCalled())
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(screen.queryByTestId('pin-legend')).toBeNull()
-    rerender(<Harness overlayVisible />)
-    expect(await screen.findByTestId('pin-legend')).toBeDefined()
+    act(() => usePinFocusStore.getState().choose('cap1', 'p1'))
+    expect(selected()).toBe('')
+    expect(reveal).not.toHaveBeenCalled()
+  })
+
+  it('tells the tab which pins are selected on the screenshot', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 2'))
+    expect(usePinFocusStore.getState().selected).toEqual({ captureId: 'cap1', pinIds: ['p2'] })
+    fireEvent.click(screen.getByText('empty stage'))
+    expect(usePinFocusStore.getState().selected).toEqual({ captureId: 'cap1', pinIds: [] })
+  })
+
+  it.each([
+    ['annotating', true],
+    ['reading', false]
+  ])('steps from pin to pin with ] and [, going round, while %s', async (_, annotating) => {
+    renderEditor(true, annotating)
+    await screen.findByText('canvas pin 1')
+    press(']')
+    expect(selected()).toBe('shape-p1')
+    expect(reveal).toHaveBeenLastCalledWith(300, 200)
+    press(']')
+    expect(selected()).toBe('shape-p2')
+    press(']')
+    expect(selected()).toBe('shape-p1')
+    press('[')
+    expect(selected()).toBe('shape-p2')
+    expect(reveal).toHaveBeenLastCalledWith(300, 900)
+  })
+
+  it('starts [ from the last pin, and lets a click on empty space go of it while reading', async () => {
+    renderEditor(true, false)
+    await screen.findByText('canvas pin 1')
+    press('[')
+    expect(selected()).toBe('shape-p2')
+    fireEvent.click(screen.getByText('empty stage'))
+    expect(selected()).toBe('')
+  })
+
+  it('closes a note open on another pin when ] moves on', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+    press(']')
+    expect(selected()).toBe('shape-p2')
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+  })
+
+  it('moves to the filter with /, and leaves / alone with no filter to move to', async () => {
+    renderEditor(true, false)
+    await screen.findByText('canvas pin 1')
+    expect(press('/')).toBe(true)
+
+    const field = document.createElement('input')
+    field.setAttribute('data-pins-filter', '')
+    document.body.appendChild(field)
+    try {
+      expect(press('/')).toBe(false)
+      expect(document.activeElement).toBe(field)
+    } finally {
+      field.remove()
+    }
+  })
+
+  it('leaves ] and [ to a field being typed in', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    const field = document.createElement('input')
+    document.body.appendChild(field)
+    try {
+      fireEvent.keyDown(field, { key: ']' })
+      expect(selected()).toBe('')
+    } finally {
+      field.remove()
+    }
   })
 })
 
@@ -516,12 +596,6 @@ describe('AnnotationEditor pin popover', () => {
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     expect(screen.queryByText('canvas pin 1')).toBeNull()
     expect(screen.getByText('canvas pin 2')).toBeDefined()
-    const legend = screen.getByTestId('pin-legend')
-    expect(
-      within(legend)
-        .getAllByRole('button')
-        .map((r) => r.textContent)
-    ).toEqual(['2No note'])
   })
 
   it('still lets a saved note be corrected', async () => {
@@ -568,7 +642,7 @@ describe('AnnotationEditor pin popover', () => {
 
   it('asks for a new pin note with Add pin, and saves what was typed', async () => {
     renderEditor()
-    await screen.findByTestId('pin-legend')
+    await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near top'))
 
     const box = await screen.findByPlaceholderText('What does this pin mark?')
@@ -588,7 +662,7 @@ describe('AnnotationEditor pin popover', () => {
 
   it('discards a new pin when its note is cancelled', async () => {
     renderEditor()
-    await screen.findByTestId('pin-legend')
+    await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near bottom'))
 
     await screen.findByPlaceholderText('What does this pin mark?')
@@ -605,7 +679,7 @@ describe('AnnotationEditor pin popover', () => {
 
   it('discards a new pin on Escape as well', async () => {
     renderEditor()
-    await screen.findByTestId('pin-legend')
+    await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near top'))
 
     const box = await screen.findByPlaceholderText('What does this pin mark?')
@@ -623,7 +697,7 @@ describe('AnnotationEditor pin popover', () => {
   // same pin back and restores its record.
   it('brings a cancelled new pin back on undo, and takes it away on the next', async () => {
     renderEditor()
-    await screen.findByTestId('pin-legend')
+    await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near bottom'))
 
     await screen.findByPlaceholderText('What does this pin mark?')
@@ -695,7 +769,7 @@ describe('AnnotationEditor pin popover', () => {
 
   it('saves the canvas again when a new pin is cancelled after the autosave', async () => {
     renderEditor()
-    await screen.findByTestId('pin-legend')
+    await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near bottom'))
     await screen.findByPlaceholderText('What does this pin mark?')
     const newId = upsertPin.mock.calls[0][0].id as string

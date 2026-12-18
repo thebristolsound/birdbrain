@@ -117,9 +117,20 @@ export function getAnnotations(captureId: string): AnnotationsBundle {
         ORDER BY number ASC`
     )
     .all({ captureId, author }) as PinRow[]
+  // The numbers alone: a deleted pin's note is never sent for display (#2541).
+  const deletedPins = getDb()
+    .prepare(
+      `SELECT number FROM annotation_pins
+        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NOT NULL AND ${CAPTURE_HELD}
+        ORDER BY number ASC`
+    )
+    .pluck()
+    .all({ captureId, author }) as number[]
   return {
     annotations: annRow ? rowToAnnotations(annRow) : null,
-    pins: pinRows.map(rowToPin)
+    pins: pinRows.map(rowToPin),
+    deletedPins
   }
 }
 

@@ -62,6 +62,7 @@ import { ForensicsTab } from '@renderer/components/captures/ForensicsTab'
 import { CaptureMethodSection } from '@renderer/components/captures/CaptureMethodSection'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
+import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
 
 interface Props {
   capture: Capture
@@ -120,8 +121,10 @@ export function CaptureDetailsPanel({
   )
   // The viewer's own query and test: a Capture with no screenshot has nothing to annotate.
   const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
-  const noAnnotations =
-    !!screenshot && annotationsRead && (annotationBundle.annotations?.shapes.length ?? 0) === 0
+  const annotationCount = annotationBundle?.annotations?.shapes.length ?? 0
+  const noAnnotations = !!screenshot && annotationsRead && annotationCount === 0
+  // A Capture with annotations lists its pins in the Pins tab (#2541).
+  const pinsShown = !!screenshot && annotationsRead && annotationCount > 0
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)
@@ -474,6 +477,15 @@ export function CaptureDetailsPanel({
             Annotate
           </button>
         </section>
+      )}
+
+      {pinsShown && (
+        <PinsTab
+          captureId={capture.id}
+          pins={annotationBundle.pins}
+          deletedPins={annotationBundle.deletedPins}
+          hue={annotationBundle.annotations?.authorHue}
+        />
       )}
 
       <CaptureMethodSection

@@ -734,6 +734,7 @@ function ScreenshotTabPanel({
                 zoomBy={zoomBy}
                 fit={fit}
                 oneToOne={oneToOne}
+                reveal={(x, y) => zoomPan.reveal(x, y, zoomMs)}
               />
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}

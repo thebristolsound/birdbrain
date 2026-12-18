@@ -25,6 +25,10 @@ interface Bindings {
   zoomOut: () => void
   resetView: () => void
   oneToOne: () => void
+  // ] and [, while reading too: select the next or the previous pin (#2541).
+  stepPin: (direction: 1 | -1) => void
+  // /, while reading too: moves to the Pins tab's filter, and says whether there was one.
+  focusPinFilter: () => boolean
 }
 
 export const TOOL_KEYS: Record<string, AnnotationTool> = {
@@ -102,6 +106,16 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
       if (plain && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
         if (!e.repeat) c.toggleOverlay()
         e.preventDefault()
+        return
+      }
+      // The Pins tab's keys work while reading as well as while annotating.
+      if (plain && (e.key === ']' || e.key === '[')) {
+        c.stepPin(e.key === ']' ? 1 : -1)
+        e.preventDefault()
+        return
+      }
+      if (plain && !e.repeat && e.key === '/') {
+        if (c.focusPinFilter()) e.preventDefault()
         return
       }
 

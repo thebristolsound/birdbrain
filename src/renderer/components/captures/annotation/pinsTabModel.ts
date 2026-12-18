@@ -1,0 +1,48 @@
+import type { AnnotationPin } from '@shared/types'
+import type { PinAnnotation } from '@renderer/components/captures/annotation/pinGeometry'
+
+// One row of the Pins tab: a pin with its note, or the number of a deleted pin, which no pin
+// takes again (#2538).
+export type PinsTabRow = { kind: 'pin'; pin: AnnotationPin } | { kind: 'deleted'; number: number }
+
+// The rows in number order. A filter keeps the pins whose note holds the text, whatever its case,
+// and leaves the deleted numbers out: they have no note to match.
+export function pinsTabRows(pins: AnnotationPin[], deleted: number[], query: string): PinsTabRow[] {
+  const q = query.trim().toLowerCase()
+  const kept: PinsTabRow[] = pins
+    .filter((pin) => q === '' || pin.body.toLowerCase().includes(q))
+    .map((pin) => ({ kind: 'pin', pin }))
+  const gaps: PinsTabRow[] = q === '' ? deleted.map((number) => ({ kind: 'deleted', number })) : []
+  const numberOf = (row: PinsTabRow) => (row.kind === 'pin' ? row.pin.number : row.number)
+  return [...kept, ...gaps].sort((a, b) => numberOf(a) - numberOf(b))
+}
+
+// A note split around each match of the filter, for the tab to mark the matches.
+export function matchParts(body: string, query: string): Array<{ text: string; match: boolean }> {
+  const q = query.trim().toLowerCase()
+  if (q === '') return [{ text: body, match: false }]
+  const parts: Array<{ text: string; match: boolean }> = []
+  const lower = body.toLowerCase()
+  let at = 0
+  for (let found = lower.indexOf(q); found !== -1; found = lower.indexOf(q, at)) {
+    if (found > at) parts.push({ text: body.slice(at, found), match: false })
+    parts.push({ text: body.slice(found, found + q.length), match: true })
+    at = found + q.length
+  }
+  if (at < body.length) parts.push({ text: body.slice(at), match: false })
+  return parts
+}
+
+// The pin `]` (forward) or `[` (back) moves to from the selected one, in number order, going round
+// from the last to the first. With no pin selected, `]` takes the first and `[` the last.
+export function stepPin(
+  pins: PinAnnotation[],
+  selectedId: string | null,
+  direction: 1 | -1
+): PinAnnotation | null {
+  if (pins.length === 0) return null
+  const ordered = [...pins].sort((a, b) => a.number - b.number)
+  const at = ordered.findIndex((p) => p.id === selectedId)
+  if (at === -1) return direction === 1 ? ordered[0] : ordered[ordered.length - 1]
+  return ordered[(at + direction + ordered.length) % ordered.length]
+}

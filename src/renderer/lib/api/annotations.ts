@@ -1,5 +1,6 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { SaveAnnotationsParams, UpsertAnnotationPinParams } from '@shared/ipc'
+import type { CaptureAnnotations } from '@shared/types'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
@@ -9,10 +10,66 @@ export const annotationsQueryOptions = (captureId: string) =>
     queryFn: () => birdbrain.annotations.get(captureId)
   })
 
+// Kept for a Capture while any save of its layer is unanswered. Saves are numbered as they are sent.
+interface UnansweredSaves {
+  // The last layer known to be stored, never a pending one.
+  stored: CaptureAnnotations | null
+  // The highest number answered with a stored layer, or 0. A lower one's answer is older.
+  storedBy: number
+  newest: number
+  unanswered: Set<number>
+}
+
+// Outside the hook: the editor that sent a save is often gone when the answer comes, and another
+// one has sent the next.
+const savesByClient = new WeakMap<QueryClient, Map<string, UnansweredSaves>>()
+
+function savesOf(client: QueryClient) {
+  const saves = savesByClient.get(client) ?? new Map<string, UnansweredSaves>()
+  savesByClient.set(client, saves)
+  return saves
+}
+
+const PENDING = 'pending:'
+
 export function useAnnotationsMutations(captureId: string) {
   const queryClient = useQueryClient()
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.annotations(captureId) })
+  }
+
+  // A cached layer that is not a pending one was read from the store, or put there by `answered`.
+  // Once one of these saves has answered with its layer, that says better what is stored.
+  const noteStored = (saves: UnansweredSaves) => {
+    const held = queryClient.getQueryData(annotationsQueryOptions(captureId).queryKey)
+    if (!held || saves.storedBy > 0) return
+    if (!held.annotations?.updatedAt.startsWith(PENDING)) saves.stored = held.annotations
+  }
+
+  // `layer` is what the save stored, and is absent when it failed.
+  const answered = (
+    { saves, number }: { saves: UnansweredSaves; number: number },
+    layer?: CaptureAnnotations
+  ) => {
+    saves.unanswered.delete(number)
+    noteStored(saves)
+    if (layer && number > saves.storedBy) {
+      saves.stored = layer
+      saves.storedBy = number
+    }
+    // While the newest save is unanswered the cache keeps its layer, and an older answer only
+    // changes what that save falls back to.
+    if (!saves.unanswered.has(saves.newest)) {
+      queryClient.setQueryData(
+        annotationsQueryOptions(captureId).queryKey,
+        (held) => held && { ...held, annotations: saves.stored }
+      )
+    }
+    // Read again only now: a read would put the stored layer over a pending one.
+    if (saves.unanswered.size === 0) {
+      savesOf(queryClient).delete(captureId)
+      invalidate()
+    }
   }
 
   const save = useMutation({
@@ -24,10 +81,16 @@ export function useAnnotationsMutations(captureId: string) {
       const { queryKey } = annotationsQueryOptions(captureId)
       // A read still in flight would answer with the layer before this save.
       await queryClient.cancelQueries({ queryKey })
-      // A version of its own: an editor loads a layer only when the version changes, so under the
-      // stored layer's version one that loaded this would keep it after the save failed.
-      const pendingVersion = `pending:${crypto.randomUUID()}`
-      const before = queryClient.getQueryData(queryKey)?.annotations ?? null
+      const saves = savesOf(queryClient).get(captureId) ?? {
+        stored: null,
+        storedBy: 0,
+        newest: 0,
+        unanswered: new Set<number>()
+      }
+      savesOf(queryClient).set(captureId, saves)
+      noteStored(saves)
+      const number = ++saves.newest
+      saves.unanswered.add(number)
       queryClient.setQueryData(
         queryKey,
         (held) =>
@@ -35,34 +98,26 @@ export function useAnnotationsMutations(captureId: string) {
             ...held,
             annotations: {
               // Stands in for a first layer until the save answers with the stored one.
-              ...(before ?? { captureId, schemaVersion: 1, updatedBy: null }),
+              ...(saves.stored ?? { captureId, schemaVersion: 1, updatedBy: null }),
               shapes,
               imageWidth,
               imageHeight,
-              updatedAt: pendingVersion
+              // A version of its own: an editor loads a layer only when the version changes, so
+              // under the stored layer's version one that loaded this would keep it after the
+              // save failed.
+              updatedAt: `${PENDING}${crypto.randomUUID()}`
             }
           }
       )
-      return { before, pendingVersion }
+      return { saves, number }
     },
     // The layer that was never stored comes out again, even if the read after it fails too.
     onError: (_error, _params, sent) => {
-      queryClient.setQueryData(annotationsQueryOptions(captureId).queryKey, (held) =>
-        held && sent && held.annotations?.updatedAt === sent.pendingVersion
-          ? { ...held, annotations: sent.before }
-          : held
-      )
-      invalidate()
+      if (sent) answered(sent)
     },
     // The saved layer goes in before the editor is marked clean, or the editor would
     // load the layer read before this save. `invalidate` drops a read still in flight.
-    onSuccess: (annotations) => {
-      queryClient.setQueryData(
-        annotationsQueryOptions(captureId).queryKey,
-        (held) => held && { ...held, annotations }
-      )
-      invalidate()
-    },
+    onSuccess: (layer, _params, sent) => answered(sent, layer),
     meta: { action: 'save annotations' }
   })
   const upsertPin = useMutation({

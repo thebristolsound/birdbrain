@@ -675,6 +675,131 @@ describe('useAnnotationsMutations', () => {
       )
       expect(client.getQueryData(queryKeys.annotations('cap1'))).toEqual(newer)
     })
+
+    describe('with several unanswered', () => {
+      const layer = (updatedAt: string) => ({
+        captureId: 'cap1',
+        schemaVersion: 1,
+        shapes: [],
+        imageWidth: 10,
+        imageHeight: 10,
+        updatedAt,
+        updatedBy: null
+      })
+
+      // Each save goes out from a hook of its own that is gone before the answer, as an editor's
+      // is when the Operator moves to another Capture.
+      async function sendEach(held: unknown, count: number) {
+        const { client, invalidate, wrapper } = setup()
+        const key = queryKeys.annotations('cap1')
+        if (held !== undefined) client.setQueryData(key, held)
+        api.annotations.save.mockClear()
+        const replies: Array<{ ok: (stored: unknown) => void; fail: (e: Error) => void }> = []
+        const send = async () => {
+          const number = replies.length + 1
+          api.annotations.save.mockImplementationOnce(
+            () => new Promise((ok, fail) => replies.push({ ok, fail }))
+          )
+          const { result, unmount } = renderHook(() => useAnnotationsMutations('cap1'), { wrapper })
+          act(() => result.current.save.mutate({ ...params, imageWidth: number }))
+          await vi.waitFor(() => expect(replies).toHaveLength(number))
+          unmount()
+        }
+        for (let i = 0; i < count; i++) await send()
+        invalidate.mockClear()
+        return {
+          client,
+          send,
+          // '2 ok' stores the second save's layer as `save-2`; '2 fails' refuses it.
+          answer: (what: string) =>
+            act(async () => {
+              const [number, outcome] = what.split(' ')
+              const reply = replies[Number(number) - 1]
+              if (outcome === 'ok') reply.ok(layer(`save-${number}`))
+              else reply.fail(new Error('disk full'))
+              await new Promise((resolve) => setTimeout(resolve, 0))
+            }),
+          version: () =>
+            client.getQueryData<{ annotations: { updatedAt: string } | null }>(key)?.annotations
+              ?.updatedAt ?? null,
+          pendingWidth: () =>
+            client.getQueryData<{ annotations: { imageWidth: number } | null }>(key)?.annotations
+              ?.imageWidth,
+          reads: () => invalidatedKeys(invalidate).length
+        }
+      }
+
+      const PENDING = expect.stringMatching(/^pending:/)
+      // `then` is the cached layer's version after each answer.
+      it.each([
+        { answers: ['1 ok', '2 ok'], then: [PENDING, 'save-2'] },
+        { answers: ['1 ok', '2 fails'], then: [PENDING, 'save-1'] },
+        { answers: ['1 fails', '2 ok'], then: [PENDING, 'save-2'] },
+        { answers: ['1 fails', '2 fails'], then: [PENDING, 'stored'] },
+        { answers: ['2 ok', '1 ok'], then: ['save-2', 'save-2'] },
+        { answers: ['2 ok', '1 fails'], then: ['save-2', 'save-2'] },
+        { answers: ['2 fails', '1 ok'], then: ['stored', 'save-1'] },
+        { answers: ['2 fails', '1 fails'], then: ['stored', 'stored'] },
+        { answers: ['1 ok', '2 fails', '3 fails'], then: [PENDING, PENDING, 'save-1'] },
+        { answers: ['2 ok', '1 ok', '3 fails'], then: [PENDING, PENDING, 'save-2'] },
+        { answers: ['3 fails', '2 ok', '1 ok'], then: ['stored', 'save-2', 'save-2'] }
+      ])('ends on the newest stored layer, answered $answers', async ({ answers, then }) => {
+        const held = { annotations: layer('stored'), pins: [] }
+        const { answer, version, pendingWidth, reads } = await sendEach(held, answers.length)
+        for (const [i, what] of answers.entries()) {
+          await answer(what)
+          expect(version()).toEqual(then[i])
+          if (then[i] === PENDING) expect(pendingWidth()).toBe(answers.length)
+          // Read again once, after the last answer: an earlier read could replace a pending layer.
+          expect(reads()).toBe(i === answers.length - 1 ? 1 : 0)
+        }
+      })
+
+      it('goes back to no layer when nothing was stored before them', async () => {
+        const { client, answer } = await sendEach({ annotations: null, pins: [] }, 3)
+        for (const what of ['1 fails', '2 fails', '3 fails']) await answer(what)
+        expect(client.getQueryData(queryKeys.annotations('cap1'))).toEqual({
+          annotations: null,
+          pins: []
+        })
+      })
+
+      it('goes back to a layer first read after the first save was sent', async () => {
+        const { client, send, answer, version } = await sendEach(undefined, 1)
+        client.setQueryData(queryKeys.annotations('cap1'), {
+          annotations: layer('stored'),
+          pins: []
+        })
+        await send()
+        expect(version()).toEqual(PENDING)
+        await answer('1 fails')
+        await answer('2 fails')
+        expect(version()).toBe('stored')
+      })
+
+      it('goes back to the older save, not to a read from before it', async () => {
+        const read = { annotations: layer('stored'), pins: [] }
+        const { client, answer, version } = await sendEach(read, 2)
+        // As the read after a pin change leaves it.
+        client.setQueryData(queryKeys.annotations('cap1'), read)
+        await answer('1 ok')
+        await answer('2 fails')
+        expect(version()).toBe('save-1')
+      })
+
+      it('starts over from what is stored once all are answered', async () => {
+        const { send, answer, version } = await sendEach(
+          { annotations: layer('stored'), pins: [] },
+          2
+        )
+        await answer('1 ok')
+        await answer('2 ok')
+        await send()
+        expect(version()).toEqual(PENDING)
+        await answer('3 fails')
+        expect(version()).toBe('save-2')
+      })
+    })
   })
 })
 

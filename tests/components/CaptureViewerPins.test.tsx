@@ -629,6 +629,79 @@ describe('a save that fails after the Operator has moved to the next Capture', (
     }
   )
 
+  // The autosave sends again while a save is unanswered, and leaving sends once more.
+  it.each(LAYERS.flatMap((c) => ['before', 'after'].map((order) => ({ ...c, order }))))(
+    'shows what is stored when every one of several saves fails, reopened $order, $layer',
+    async ({ stored, order }) => {
+      const fails: Array<() => void> = []
+      save.mockImplementation(
+        () =>
+          new Promise((_, reject) => {
+            fails.push(() => reject(new Error('database is locked')))
+          })
+      )
+      captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+      shapes = stored.map((id) => ({ kind: 'redact', id, x: 1, y: 1, w: 1, h: 1, mode: 'solid' }))
+      saves = stored.length
+      await openViewer({ staleTime })
+      await waitFor(() => expect(boxes()).toEqual(stored))
+      fireEvent.click(screen.getByText('draw box'))
+      await waitFor(() => expect(fails.length).toBeGreaterThanOrEqual(2), { timeout: 4000 })
+      const sentByAutosave = fails.length
+      act(() => useAppStore.getState().selectCapture('cap2'))
+      await waitFor(() => expect(fails.length).toBeGreaterThan(sentByAutosave))
+      getAnnotations.mockRejectedValue(new Error('database is locked'))
+
+      if (order === 'before') {
+        await comeBack()
+        await waitFor(() => expect(boxes()).toEqual([...stored, 'box']))
+      }
+      const sent = fails.length
+      for (const fail of fails) {
+        fail()
+        await settle()
+      }
+      if (order === 'after') await comeBack()
+      await settle()
+      expect(boxes()).toEqual(stored)
+      expect(shapes.map((s) => s.id)).toEqual(stored)
+      // The canvas is clean, so it sends nothing that would hide a wrong layer here.
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1000)))
+      expect(save).toHaveBeenCalledTimes(sent)
+    }
+  )
+
+  it('keeps a newer pending layer when the older save is answered, then falls back to it', async () => {
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    shapes = [{ kind: 'redact', id: 'saved', x: 1, y: 1, w: 1, h: 1, mode: 'solid' }]
+    saves = 1
+    await openViewer({ staleTime })
+    await waitFor(() => expect(boxes()).toEqual(['saved']))
+    const leave = () => act(() => useAppStore.getState().selectCapture('cap2'))
+    const finishOlder = holdNextSave()
+    fireEvent.click(screen.getByText('draw box'))
+    leave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+    await comeBack()
+    await waitFor(() => expect(boxes()).toEqual(['saved', 'box']))
+    const failNewer = holdNextFailure()
+    fireEvent.click(screen.getByText('draw another box'))
+    leave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 300 })
+
+    finishOlder()
+    await settle()
+    await comeBack()
+    await settle()
+    expect(boxes()).toEqual(['saved', 'box', 'box2'])
+
+    getAnnotations.mockRejectedValue(new Error('database is locked'))
+    failNewer()
+    await settle()
+    expect(boxes()).toEqual(['saved', 'box'])
+    expect(shapes.map((s) => s.id)).toEqual(['saved', 'box'])
+  })
+
   it('sends its shape again with one drawn on the reopened canvas before it', async () => {
     const fail = await drawAndLeave(['saved'])
     await comeBack()

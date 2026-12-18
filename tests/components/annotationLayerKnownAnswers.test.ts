@@ -3,7 +3,7 @@ import { renderAnnotationsSvg } from '../../src/main/services/renderAnnotationsS
 import { resizeShape, translateShape } from '@renderer/components/captures/annotation/shapeGeometry'
 import type { AnnotationShape } from '@shared/types'
 
-it('keeps the resized legacy box and moved line in paint order over a Redaction', () => {
+it('prints the resized legacy box and moved line under a Redaction stored before them', () => {
   const layer: AnnotationShape[] = [
     { kind: 'redact', id: 'r', x: 1, y: 2, w: 40, h: 20, mode: 'solid' },
     resizeShape(
@@ -20,9 +20,9 @@ it('keeps the resized legacy box and moved line in paint order over a Redaction'
     )
   ]
   expect(renderAnnotationsSvg(layer, 50, 40, '#4346d1').split('</defs>')[1]).toBe(
-    '<rect x="1" y="2" width="40" height="20" fill="#000000" stroke="none" />' +
-      '<rect x="4" y="8" width="28" height="16" stroke="#ef4444" stroke-width="3" fill="none" />' +
+    '<rect x="4" y="8" width="28" height="16" stroke="#ef4444" stroke-width="3" fill="none" />' +
       '<line x1="3" y1="2" x2="18" y2="5" stroke="#f97316" stroke-width="2" marker-end="url(#arrow)" />' +
+      '<rect x="1" y="2" width="40" height="20" fill="#000000" stroke="none" />' +
       '</svg>'
   )
 })

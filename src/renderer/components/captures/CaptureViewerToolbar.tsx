@@ -702,6 +702,7 @@ export function AnnotatingHeader({
           Annotating
         </span>
       </div>
+      {/* Its own item, so in a narrow viewer it stays by the title and the controls wrap below. */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5 @xl/viewer:gap-2.5">
         <span className="group relative shrink-0">
           <button
@@ -725,6 +726,8 @@ export function AnnotatingHeader({
           <Tooltip label="As report.html will show it" side="bottom" />
         </span>
         <Divider />
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 @xl/viewer:gap-2.5">
         <HeaderIconButton label="Undo" title="Undo (Ctrl+Z)" onClick={onUndo} disabled={!canUndo}>
           <Undo2 size={16} strokeWidth={2} />
         </HeaderIconButton>

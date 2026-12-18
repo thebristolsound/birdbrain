@@ -31,6 +31,8 @@ export interface UseNoteEditorArgs {
   testId?: string
   /** The note being edited, so it is not offered as a target of itself. */
   noteId?: string
+  /** False for a text stored as plain text alone, which cannot hold a Mention. */
+  offerMentions?: boolean
 }
 
 /**
@@ -83,7 +85,8 @@ export function useNoteEditor({
   editable = true,
   onChange,
   testId,
-  noteId
+  noteId,
+  offerMentions = true
 }: UseNoteEditorArgs): Editor | null {
   const { ref: sourcesRef } = useMentionSources(caseId)
   const createTarget = useMentionCreate(caseId)
@@ -105,9 +108,10 @@ export function useNoteEditor({
         caseId,
         getSources: () => sourcesRef.current,
         getExcludeNoteId: () => excludeRef.current,
-        createTarget
+        createTarget,
+        offerMentions
       }),
-    [caseId, sourcesRef, createTarget]
+    [caseId, sourcesRef, createTarget, offerMentions]
   )
 
   return useEditor(

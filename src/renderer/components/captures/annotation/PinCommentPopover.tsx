@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { EditorContent } from '@tiptap/react'
 import { TriangleAlert, Trash2 } from 'lucide-react'
 import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
@@ -20,6 +20,10 @@ interface Props {
   caseName: string
   initialBody: string
   initialBodyDoc?: string | null
+  // The text of this pin's note whose write failed, kept for the Operator to save again.
+  unsaved?: PinNoteText
+  // The text is kept as plain text on the pin alone, with no Note behind it.
+  plainText?: boolean
   // Another member's pin: its note is shown and not edited.
   readOnly?: boolean
   meta: string
@@ -30,12 +34,14 @@ interface Props {
   style?: CSSProperties
   saving?: boolean
   onSave: (text: PinNoteText) => void
+  onDiscardUnsaved: () => void
   onCancelDraft: () => void
   onDelete: () => void
   onClose: () => void
 }
 
 export const PIN_NOTE_PLACEHOLDER = 'Add a note. @ to mention.'
+export const PIN_NOTE_PLAIN_PLACEHOLDER = 'Add a note.'
 
 export function PinCommentPopover({
   open,
@@ -44,12 +50,15 @@ export function PinCommentPopover({
   caseName,
   initialBody,
   initialBodyDoc,
+  unsaved,
+  plainText = false,
   readOnly = false,
   meta,
   warning,
   style,
   saving,
   onSave,
+  onDiscardUnsaved,
   onCancelDraft,
   onDelete,
   onClose
@@ -63,8 +72,9 @@ export function PinCommentPopover({
 
   if (!open) return null
 
-  const composing = !readOnly && (isDraft || editing)
+  const composing = !readOnly && (isDraft || editing || unsaved !== undefined)
   const cancel = () => {
+    onDiscardUnsaved()
     if (isDraft) onCancelDraft()
     else setEditing(false)
   }
@@ -102,8 +112,10 @@ export function PinCommentPopover({
           <PinNoteComposer
             caseId={caseId}
             caseName={caseName}
-            body={initialBody}
-            bodyDoc={initialBodyDoc ?? null}
+            body={unsaved ? unsaved.body : initialBody}
+            bodyDoc={unsaved ? (unsaved.bodyDoc ?? null) : (initialBodyDoc ?? null)}
+            failed={unsaved !== undefined && !saving}
+            plainText={plainText}
             submitLabel={isDraft ? 'Add pin' : 'Save'}
             saving={saving}
             onSubmit={onSave}
@@ -159,6 +171,9 @@ interface ComposerProps {
   caseName: string
   body: string
   bodyDoc: string | null
+  // The last write of this text failed.
+  failed: boolean
+  plainText: boolean
   submitLabel: string
   saving?: boolean
   onSubmit: (text: PinNoteText) => void
@@ -166,24 +181,44 @@ interface ComposerProps {
 }
 
 // The note being written: the Notes editor, with its Mentions, saved as a Note in the Case. Enter
-// saves and Shift+Enter starts a new line; while a Mention list is open, Enter is the list's.
+// saves and Shift+Enter starts a new line; while a Mention list is open, Enter is the list's. The
+// text stays here until it is stored, so a write that fails loses none of it.
 function PinNoteComposer({
   caseId,
   caseName,
   body,
   bodyDoc,
+  failed,
+  plainText,
   submitLabel,
-  saving,
+  saving = false,
   onSubmit,
   onCancel
 }: ComposerProps) {
-  const editor = useNoteEditor({ caseId, bodyDoc, plainText: body, testId: 'pin-note-input' })
+  const placeholder = plainText ? PIN_NOTE_PLAIN_PLACEHOLDER : PIN_NOTE_PLACEHOLDER
+  const editor = useNoteEditor({
+    caseId,
+    bodyDoc,
+    plainText: body,
+    testId: 'pin-note-input',
+    offerMentions: !plainText
+  })
   const empty = useNoteEditorState(editor, (e) => e.isEmpty, true)
 
   // The caret goes in the note as soon as it opens.
   useEffect(() => {
     editor?.commands.focus('end')
   }, [editor])
+  // While a write is under way the note takes no typing, which its answer would discard. After one
+  // that failed the caret goes back, unless the Operator has moved on to another field.
+  const wasSaving = useRef(false)
+  useEffect(() => {
+    if (!editor || wasSaving.current === saving) return
+    wasSaving.current = saving
+    editor.setEditable(!saving, false)
+    const active = document.activeElement
+    if (!saving && (active === null || active === document.body)) editor.commands.focus('end')
+  }, [editor, saving])
 
   const submit = () => {
     if (!editor || saving) return
@@ -209,18 +244,28 @@ function PinNoteComposer({
             aria-hidden
             className="pointer-events-none absolute left-2 top-1.5 text-[11px] text-text-faint"
           >
-            {PIN_NOTE_PLACEHOLDER}
+            {placeholder}
           </p>
         ) : null}
         <EditorContent
           editor={editor}
-          aria-label={PIN_NOTE_PLACEHOLDER}
+          aria-label={placeholder}
           className="max-h-40 min-h-[34px] overflow-y-auto [&_.tiptap]:outline-none"
         />
       </div>
-      <p data-testid="pin-note-footer" className="mt-1.5 truncate text-[10px] text-text-faint">
-        Saves as a Note in {caseName}
-      </p>
+      {failed ? (
+        <p
+          role="alert"
+          data-testid="pin-note-failed"
+          className="mt-1.5 text-[10px] font-medium text-danger-fg"
+        >
+          Not saved
+        </p>
+      ) : plainText ? null : (
+        <p data-testid="pin-note-footer" className="mt-1.5 truncate text-[10px] text-text-faint">
+          Saves as a Note in {caseName}
+        </p>
+      )}
       <div className="mt-2 flex justify-end gap-1.5">
         <button
           type="button"

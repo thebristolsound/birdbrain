@@ -123,7 +123,11 @@ beforeEach(() => {
     // A handle is hit itself; an annotation by any of its parts.
     if (under.startsWith('handle-')) return this.findOne<Konva.Shape>(`#${under}`) ?? null
     const slot = this.findOne(`#${under}`) as Konva.Group | undefined
-    return (slot?.findOne((n: Konva.Node) => n instanceof Konva.Shape) as Konva.Shape) ?? null
+    // As Konva does, a part that does not listen, such as a pin's ripple, is never hit.
+    return (
+      (slot?.findOne((n: Konva.Node) => n instanceof Konva.Shape && n.listening()) as
+        Konva.Shape | undefined) ?? null
+    )
   })
   ;({ rerender } = render(<Harness />))
 })

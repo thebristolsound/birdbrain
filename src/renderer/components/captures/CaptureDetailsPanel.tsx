@@ -160,7 +160,9 @@ export function CaptureDetailsPanel({
     setTagPopoverOpen(false)
   }, [capture.id])
 
-  const captureNotes = notes.filter((n) => n.captureId === capture.id)
+  // Without the Notes of its pins (#2540): the field edits the latest note here, and typing in it
+  // would otherwise write over a pin's note.
+  const captureNotes = notes.filter((n) => n.captureId === capture.id && !n.pin)
   const noteCount = captureNotes.length
 
   const inline = useInlineNoteEditor({

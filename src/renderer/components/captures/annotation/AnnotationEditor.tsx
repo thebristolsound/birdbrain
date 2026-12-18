@@ -7,7 +7,10 @@ import type { AnnotationShape } from '@shared/types'
 import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { caseQueryOptions } from '@renderer/lib/api/cases'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
-import { PinCommentPopover } from '@renderer/components/captures/annotation/PinCommentPopover'
+import {
+  PinCommentPopover,
+  type PinNoteText
+} from '@renderer/components/captures/annotation/PinCommentPopover'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { PIN_FILTER_ATTRIBUTE } from '@renderer/components/captures/annotation/PinsTab'
 import { stepPin } from '@renderer/components/captures/annotation/pinsTabModel'
@@ -105,6 +108,10 @@ export function AnnotationEditor(props: Props) {
   const [popoverPinShapeId, setPopoverPinShapeId] = useState<string | null>(null)
   // The pin dropped in this sitting whose note has not been added yet.
   const [draftPinShapeId, setDraftPinShapeId] = useState<string | null>(null)
+  // The pin whose note is being written, and the text of each pin's note whose write failed: it
+  // stays in the open note, and comes back when that pin is opened again in this sitting.
+  const [savingPinShapeId, setSavingPinShapeId] = useState<string | null>(null)
+  const [unsavedNotes, setUnsavedNotes] = useState<Record<string, PinNoteText>>({})
   const syncedAnnotationsVersionRef = useRef<string | null>(null)
   const annotationsVersion = bundle?.annotations?.updatedAt ?? EMPTY_ANNOTATIONS_VERSION_MARKER
   // Not the query's success: a read that fails after a failed save still leaves the stored layer
@@ -303,8 +310,34 @@ export function AnnotationEditor(props: Props) {
       number: pin.number
     }
     editor.addShape(dropped)
+    // A pin whose record was slow to save opens no note over a label opened meanwhile: the note
+    // would take the caret, and the label would finish half typed.
+    if (editor.typingLabel()) return
     setPopoverPinShapeId(dropped.id)
     setDraftPinShapeId(dropped.id)
+  }
+
+  const forgetUnsaved = (shapeId: string) =>
+    setUnsavedNotes((held) =>
+      Object.fromEntries(Object.entries(held).filter(([id]) => id !== shapeId))
+    )
+
+  // The note closes once it is stored. A write that fails raises the toast every failed change
+  // does, and leaves the note open with the text as typed.
+  const savePinNote = async (shape: PinAnnotation, text: PinNoteText) => {
+    setSavingPinShapeId(shape.id)
+    try {
+      await mutations.upsertPin.mutateAsync({ captureId, id: shape.pinId, ...text })
+    } catch {
+      setUnsavedNotes((held) => ({ ...held, [shape.id]: text }))
+      return
+    } finally {
+      setSavingPinShapeId((id) => (id === shape.id ? null : id))
+    }
+    forgetUnsaved(shape.id)
+    // Another pin opened meanwhile keeps its note open.
+    setPopoverPinShapeId((id) => (id === shape.id ? null : id))
+    setDraftPinShapeId((id) => (id === shape.id ? null : id))
   }
 
   const pinShapes = editor.shapes.filter(isPin).sort((a, b) => a.number - b.number)
@@ -386,6 +419,9 @@ export function AnnotationEditor(props: Props) {
         caseName={caseRecord?.name ?? 'this Case'}
         initialBody={popoverPin?.body ?? ''}
         initialBodyDoc={popoverPin?.bodyDoc ?? null}
+        unsaved={popoverShape ? unsavedNotes[popoverShape.id] : undefined}
+        // Another row holds the id of this pin's Note, so its text is stored as plain text.
+        plainText={popoverPin?.noteState === 'taken'}
         readOnly={popoverPin?.readOnly === true}
         meta={popoverShape ? pinMeta(popoverShape) : ''}
         warning={popoverShape && warnedPins.has(popoverShape.id) ? PIN_UNDER_REDACTION : undefined}
@@ -394,11 +430,12 @@ export function AnnotationEditor(props: Props) {
             ? pinPopoverStyle(popoverShape, zoomPan, imageHeight, containerWidth)
             : undefined
         }
-        saving={mutations.upsertPin.isPending}
+        saving={popoverShape !== undefined && popoverShape.id === savingPinShapeId}
         onSave={(text) => {
-          if (!popoverShape) return
-          mutations.upsertPin.mutate({ captureId, id: popoverShape.pinId, ...text })
-          closePopover()
+          if (popoverShape) void savePinNote(popoverShape, text)
+        }}
+        onDiscardUnsaved={() => {
+          if (popoverShape) forgetUnsaved(popoverShape.id)
         }}
         onCancelDraft={() => {
           if (popoverShape) editor.removeShape(popoverShape.id)

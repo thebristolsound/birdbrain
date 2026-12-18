@@ -18,7 +18,8 @@ export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenEx
   const { data: notes = [] } = useQuery(notesQueryOptions(caseId))
   const { favorites, toggleFavorite } = useFavorites(caseId)
   const isFavorite = favorites.has(capture.id)
-  const noteCount = notes.filter((n) => n.captureId === capture.id).length
+  // A pin's Note shows on its pin, in the Annotations section, not here (#2540).
+  const noteCount = notes.filter((n) => n.captureId === capture.id && !n.pin).length
 
   // When the viewport forces the collapse there's no room for a docked panel,
   // but custody/tags/notes must stay reachable — onExpand then opens the

@@ -4,7 +4,7 @@ import type { Mock } from 'vitest'
 import { act, render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { BirdbrainSettings, Capture } from '@shared/types'
+import type { BirdbrainSettings, Capture, Note } from '@shared/types'
 import type { EnqueueResult, RecaptureEnqueuePayload } from '@shared/ipc'
 
 // The panel's own chrome is what is under test. The custody section's body, the
@@ -26,8 +26,12 @@ vi.mock('@renderer/components/captures/TagEditorPopover', () => ({
 vi.mock('@renderer/components/notes/NoteEditor', () => ({
   NoteEditor: () => null
 }))
+const editorArgs = vi.hoisted(() => vi.fn<(args: { noteId?: string }) => void>())
 vi.mock('@renderer/components/notes/useNoteEditor', () => ({
-  useNoteEditor: () => null
+  useNoteEditor: (args: { noteId?: string }) => {
+    editorArgs(args)
+    return null
+  }
 }))
 
 import { CaptureDetailsPanel } from '@renderer/components/captures/CaptureDetailsPanel'
@@ -758,6 +762,59 @@ describe('CaptureDetailsPanel How it was taken (#1816)', () => {
     expect((await screen.findByText(/MHTML Archive/)).textContent).toMatch(
       / · MHTML Archive · Launched browser$/
     )
+  })
+})
+
+// #2540: a pin's Note names the Capture it is on, as the note written in this panel does.
+describe('CaptureDetailsPanel and the Notes of pins', () => {
+  const written = (id: string, updatedAt: string, pinned = false): Note => ({
+    id,
+    caseId: 'case1',
+    captureId: 'cap1',
+    title: pinned ? '' : 'Example',
+    body: id,
+    createdAt: updatedAt,
+    updatedAt,
+    ...(pinned
+      ? {
+          pin: {
+            number: 1,
+            captureId: 'cap1',
+            captureTitle: 'Example',
+            authorName: null,
+            captureDeleted: false,
+            readOnly: false
+          }
+        }
+      : {})
+  })
+
+  function stubNotes(notes: Note[]) {
+    editorArgs.mockClear()
+    fakeBridge({
+      notes: { list: vi.fn(async () => notes) },
+      tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
+      captures: { listFavorites: vi.fn(async () => []), toggleFavorite },
+      settings: { get: settingsGet, update: settingsUpdate }
+    })
+    renderPanel()
+  }
+
+  it("edits the Capture's own note, though a pin's Note on it is newer, and counts no pin", async () => {
+    stubNotes([
+      written('pin-note', '2026-08-03T00:00:00.000Z', true),
+      written('own-note', '2026-08-02T00:00:00.000Z')
+    ])
+    await waitFor(() => expect(editorArgs.mock.lastCall?.[0].noteId).toBe('own-note'))
+    expect(screen.queryByText('2 notes')).toBeNull()
+  })
+
+  it("starts a new note where the Capture has only a pin's Note", async () => {
+    stubNotes([written('pin-note', '2026-08-03T00:00:00.000Z', true)])
+    await settingsSettled()
+    await waitFor(() => expect(client.getQueryData(queryKeys.notes('case1'))).toHaveLength(1))
+    await nextTurn()
+    expect(editorArgs.mock.lastCall?.[0].noteId).toBeUndefined()
   })
 })
 

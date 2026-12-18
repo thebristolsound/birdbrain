@@ -941,10 +941,11 @@ describe('older rows at first share (#1910)', () => {
   })
 
   // A row of the Owner signed after the upgrade can carry a signature that no longer covers
-  // it: deleting a Capture from a Case nobody shared clears a note's link and re-signs nothing
-  // (#1877), and a row edited outside the app's writers keeps its old signature. A member
-  // refuses that row, so an older tag application naming it would land without it and fail
-  // the deferred key, refusing every row of the session: it stays local and unsigned.
+  // it: a release before #2540 cleared a note's link and re-signed nothing when the note's
+  // Capture was deleted from a Case nobody shared (#1877), and a row edited outside the app's
+  // writers keeps its old signature. A member refuses that row, so an older tag application
+  // naming it would land without it and fail the deferred key, refusing every row of the
+  // session: it stays local and unsigned.
   it('an older tag application whose note or tag carries a stale signature stays unsigned, and the joiner receives the rest', async () => {
     const w = await olderRows()
     const { captureId: goneId } = await addCapture(caseId, A, 2)
@@ -963,8 +964,9 @@ describe('older rows at first share (#1910)', () => {
       ...children
     ])
     updateNote({ id: edited.id, body: 'edited after the upgrade' })
+    // As that release left the note: its link cleared, under the signature from before.
+    getDb().prepare('UPDATE notes SET capture_id = NULL WHERE id = ?').run(edited.id)
     expect(await lifecycle().delete(goneId)).toBe(true)
-    expect(readRow('notes', { id: edited.id }, null)?.fields.capture_id).toBeNull()
     signLocalRow('tags', { id: recoloured.id })
     getDb().prepare("UPDATE tags SET color = '#123456' WHERE id = ?").run(recoloured.id)
 

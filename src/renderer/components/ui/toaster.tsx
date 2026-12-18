@@ -1,12 +1,16 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { Check, Info, TriangleAlert, X } from 'lucide-react'
 import { Toaster } from 'sonner'
+import { useAppStore } from '@renderer/stores/appStore'
+import { useToolbarPosition } from '@renderer/components/captures/annotation/toolbarPosition'
 
 // The mock's toast (Birdbrain.dc.html 3907-3923): bottom-centre, 22px up, at
 // most 520px wide, sized to its content, gone after six seconds.
 export const TOAST_DURATION_MS = 6000
 const TOAST_MAX_WIDTH = 520
-const TOAST_OFFSET = 22
+export const TOAST_OFFSET = 22
+// While annotating with the tools in a bar, toasts and the tool hint rise to clear it (#2531).
+export const TOAST_OFFSET_OVER_BAR = 74
 
 function Medallion({ tone, children }: { tone: string; children: ReactNode }) {
   return (
@@ -24,10 +28,13 @@ const ICON = { size: 10, strokeWidth: 3 }
 // unstyled drops sonner's own skin, which is unlayered CSS and would otherwise
 // outrank every Tailwind utility below; its stacking and swipe rules still apply.
 export function AppToaster() {
+  const annotating = useAppStore((s) => s.annotating)
+  const toolbarPosition = useToolbarPosition()
+  const overBar = annotating && toolbarPosition === 'bar'
   return (
     <Toaster
       position="bottom-center"
-      offset={TOAST_OFFSET}
+      offset={overBar ? TOAST_OFFSET_OVER_BAR : TOAST_OFFSET}
       closeButton
       style={{ '--width': `${TOAST_MAX_WIDTH}px` } as CSSProperties}
       icons={{

@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -27,8 +27,11 @@ import { Button } from '@renderer/components/ui'
 import {
   AnnotateButton,
   AnnotatingHeader,
+  AnnotationsEyeButton,
+  TOOL_RAIL_WIDTH,
   CaptureViewerToolbar,
   ToolHint,
+  hintBottom,
   isDrawingTool
 } from '@renderer/components/captures/CaptureViewerToolbar'
 import { CaptureDownloadMenu } from '@renderer/components/captures/CaptureDownloadMenu'
@@ -37,6 +40,10 @@ import { LinksTab } from '@renderer/components/captures/LinksTab'
 import { FieldHitCheck } from '@renderer/components/captures/FieldHitCheck'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
+import {
+  setToolbarPosition,
+  useToolbarPosition
+} from '@renderer/components/captures/annotation/toolbarPosition'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
@@ -84,6 +91,11 @@ export function CaptureViewer() {
   const setAnnotating = useAppStore((s) => s.setAnnotating)
   const reduce = useReduceMotion()
   const capture = captures.find((item) => item.id === selectedCaptureId) ?? null
+  // The Capture whose annotations the Operator hid, while reading or annotating (#2543). Another
+  // Capture opens with its own shown.
+  const [hiddenOn, setHiddenOn] = useState<string | null>(null)
+  const overlayVisible = hiddenOn === null || hiddenOn !== selectedCaptureId
+  const setOverlayVisible = (next: boolean) => setHiddenOn(next ? null : selectedCaptureId)
 
   // Determine content type based on active tab and capture format. Wayback
   // reads archive.org rather than an artifact, so it fetches nothing here.
@@ -187,6 +199,9 @@ export function CaptureViewer() {
   const liveIds = new Set(captures.map(({ id }) => id))
   const backId = captureTrail.filter((id) => liveIds.has(id)).at(-1)
   const backTo = backId ? captures.find(({ id }) => id === backId) : undefined
+  const hasTrailLink = Boolean(
+    backTo || duplicateOf || linkedFrom || supersededOriginal || recaptureOf
+  )
 
   return (
     <main className="@container/viewer flex flex-1 flex-col overflow-hidden bg-canvas">
@@ -339,6 +354,22 @@ export function CaptureViewer() {
               )
             })}
           </div>
+          {/* Only the Screenshot tab has annotations to hide. Beside a trail link the eye waits
+            for 28rem while the annotations show, so at the default window the link keeps the room
+            it had before (#2543); Shift+A still hides them, and once hidden the eye is there. */}
+          {activeTab === 'screenshot' && (
+            <div
+              className={
+                overlayVisible && hasTrailLink ? 'hidden shrink-0 @md/viewer:flex' : 'flex shrink-0'
+              }
+            >
+              <AnnotationsEyeButton
+                visible={overlayVisible}
+                disabled={!content}
+                onToggle={() => setOverlayVisible(!overlayVisible)}
+              />
+            </div>
+          )}
           <AnnotateButton
             disabled={activeTab !== 'screenshot' || !content}
             onClick={() => setAnnotating(true)}
@@ -386,6 +417,8 @@ export function CaptureViewer() {
                 annotating={annotating}
                 onStartAnnotating={() => setAnnotating(true)}
                 onStopAnnotating={() => setAnnotating(false)}
+                overlayVisible={overlayVisible}
+                setOverlayVisible={setOverlayVisible}
               />
             ) : (
               <div className="flex flex-col items-center justify-center gap-1 p-8 text-center">
@@ -503,6 +536,8 @@ interface ScreenshotTabPanelProps {
   annotating: boolean
   onStartAnnotating: () => void
   onStopAnnotating: () => void
+  overlayVisible: boolean
+  setOverlayVisible: (next: boolean) => void
 }
 
 function ScreenshotTabPanel({
@@ -511,16 +546,25 @@ function ScreenshotTabPanel({
   title,
   annotating,
   onStartAnnotating,
-  onStopAnnotating
+  onStopAnnotating,
+  overlayVisible,
+  setOverlayVisible
 }: ScreenshotTabPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
   const [container, setContainer] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
-  const [overlayVisible, setOverlayVisible] = useState(true)
   const [styleOpen, setStyleOpen] = useState(false)
   const [previewOn, setPreviewOn] = useState(false)
   // Only while annotating, so annotating again starts outside the preview.
   const previewing = annotating && previewOn
+  // Counts the presses of a drawing tool while annotations are hidden; each nudges the eye.
+  const [eyeNudges, setEyeNudges] = useState(0)
+  const nudgeEye = () => setEyeNudges((n) => n + 1)
+  const toolbarPosition = useToolbarPosition()
+  const docked = annotating && toolbarPosition === 'rail'
+  // Set once the Operator moves the tools, so the bar then rises a short way, not from the edge.
+  const [movedTools, setMovedTools] = useState(false)
+  const [barHeight, setBarHeight] = useState<number>()
   const reduce = useReduceMotion()
   const zoomMs = reduce ? 0 : ZOOM_MS
 
@@ -552,24 +596,30 @@ function ScreenshotTabPanel({
 
   // The drawing tools are disabled while annotations are hidden, so hiding them puts a drawing
   // tool down.
+  // Hiding lets go of a shape half drawn and of the selection, so nothing hidden is drawn,
+  // restyled or removed (#2565).
   const requestOverlayVisible = (next: boolean) => {
-    if (!next && isDrawingTool(editor.tool)) editor.setTool('select')
+    if (!next) {
+      if (isDrawingTool(editor.tool)) editor.setTool('select')
+      editor.cancelDraft()
+      editor.select(null)
+    }
     setOverlayVisible(next)
   }
 
-  // Lets go of what editing holds: the color panel, hidden annotations, the selection and the
-  // shape half drawn.
+  // Lets go of what editing holds: the color panel, the selection and the shape half drawn.
   const putEditingDown = () => {
     setStyleOpen(false)
-    setOverlayVisible(true)
     editor.cancelDraft()
     editor.select(null)
   }
 
-  // The preview draws every annotation and edits none, so it also puts any drawing tool down.
+  // The preview draws every annotation, hidden ones too, and edits none, so it also puts any
+  // drawing tool down.
   const requestPreview = (next: boolean) => {
     if (next) {
       putEditingDown()
+      setOverlayVisible(true)
       if (isDrawingTool(editor.tool)) editor.setTool('select')
     }
     setPreviewOn(next)
@@ -581,21 +631,73 @@ function ScreenshotTabPanel({
     return true
   }
 
-  // Reading starts with no tool, nothing selected and no shape half drawn. It has no show or hide
-  // control, so it shows the annotations again rather than keep them hidden out of reach.
+  // Reading starts with no tool, nothing selected and no shape half drawn. Hidden annotations stay
+  // hidden: reading has its own eye button and Shift+A.
   const leave = () => {
     putEditingDown()
+    setMovedTools(false)
     setPreviewOn(false)
     editor.setTool('select')
     onStopAnnotating()
   }
 
+  // A view at Fit stays fitted, and so centered, while the rail takes or gives back its width: on
+  // docking and undocking, and on starting or leaving annotating with the tools docked (#2531). A
+  // view the Operator zoomed or panned stays where it is.
+  const refitRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { fit: fitNow } = zoomPan
+  useEffect(() => {
+    if (refitRef.current) fitNow(0)
+  }, [fitNow])
+  useEffect(() => () => clearTimeout(refitRef.current ?? undefined), [])
+  const fitX = Math.max(0, (container.w - (dims?.w ?? 0) * zoomPan.fitScale) / 2)
+  const fitY = Math.max(0, (container.h - (dims?.h ?? 0) * zoomPan.fitScale) / 2)
+  const atFit =
+    zoomPan.userScale === 1 &&
+    Math.abs(zoomPan.panX - fitX) < 0.5 &&
+    Math.abs(zoomPan.panY - fitY) < 0.5
+  const dockedBefore = useRef(docked)
+  // Runs before the box takes its new width, so `atFit` still reads the view as it was.
+  useLayoutEffect(() => {
+    if (dockedBefore.current === docked) return
+    dockedBefore.current = docked
+    clearTimeout(refitRef.current ?? undefined)
+    // Outlasts the 280 ms the image box takes to change its width.
+    refitRef.current = atFit ? setTimeout(() => (refitRef.current = null), 400) : null
+  }, [docked, atFit])
+
+  const toggleToolbarPosition = () => {
+    setStyleOpen(false)
+    setMovedTools(true)
+    setToolbarPosition(toolbarPosition === 'rail' ? 'bar' : 'rail')
+  }
+
   // The preview undoes nothing, so it ends the toast's offer as leaving annotating does.
   const deleteToast = useDeleteToast(editor, annotating && !previewing)
+  // Its Undo would bring back a shape the Operator cannot see, so it waits while hidden (#2565).
+  const deleteOffer = overlayVisible ? deleteToast.deletion : null
 
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)
   const oneToOne = () => zoomPan.actualSize(zoomMs)
+
+  const toolbarProps = {
+    onTogglePosition: toggleToolbarPosition,
+    tool: editor.tool,
+    setTool: editor.setTool,
+    color: editor.color,
+    setColor: editor.setColor,
+    offersColor: editor.offersColor,
+    strokeWidth: editor.strokeWidth,
+    setStrokeWidth: editor.setStrokeWidth,
+    overlayVisible,
+    setOverlayVisible: requestOverlayVisible,
+    previewing,
+    eyeNudges,
+    onDimmedTool: nudgeEye,
+    styleOpen,
+    setStyleOpen
+  }
 
   return (
     <div className="flex h-full w-full flex-col">
@@ -603,12 +705,16 @@ function ScreenshotTabPanel({
         <AnnotatingHeader
           title={title}
           onBack={() => useAppStore.getState().setSelectedCaptureId(null)}
-          canUndo={editor.canUndo && !previewing}
-          canRedo={editor.canRedo && !previewing}
+          // Nothing hidden changes where the Operator cannot see it (#2565), and the preview changes
+          // nothing stored.
+          canUndo={overlayVisible && !previewing && editor.canUndo}
+          canRedo={overlayVisible && !previewing && editor.canRedo}
           onUndo={editor.undo}
           onRedo={editor.redo}
           canDelete={overlayVisible && !previewing && editor.selectedIds.length > 0}
-          onDelete={editor.removeSelected}
+          onDelete={() => {
+            if (overlayVisible && !previewing) editor.removeSelected()
+          }}
           previewing={previewing}
           onPreviewChange={requestPreview}
           scale={zoomPan.scale}
@@ -618,7 +724,14 @@ function ScreenshotTabPanel({
           onDone={leave}
         />
       )}
-      <div className="flex-1 min-h-0 p-3">
+      {/* Docked, the rail takes the left of this box and the image is laid out beside it. */}
+      <div
+        className={`relative flex-1 min-h-0 p-3 ${reduce ? '' : 'transition-[padding] duration-[280ms] ease-out'}`}
+        style={docked ? { paddingLeft: TOOL_RAIL_WIDTH + 12 } : undefined}
+      >
+        <AnimatePresence initial={false}>
+          {docked && <CaptureViewerToolbar key="rail" position="rail" {...toolbarProps} />}
+        </AnimatePresence>
         <div className="h-full w-full overflow-hidden rounded-md border border-border bg-canvas">
           <div ref={containerRef} className="relative h-full w-full">
             {dims && container.w > 0 && (
@@ -633,6 +746,8 @@ function ScreenshotTabPanel({
                 editor={editor}
                 zoomPan={zoomPan}
                 overlayVisible={overlayVisible}
+                toggleOverlay={() => requestOverlayVisible(!overlayVisible)}
+                nudgeHidden={nudgeEye}
                 annotating={annotating}
                 previewing={previewing}
                 onStartAnnotating={onStartAnnotating}
@@ -650,31 +765,27 @@ function ScreenshotTabPanel({
                   key="hint"
                   tool={editor.tool}
                   overlayVisible={overlayVisible}
-                  drawing={editor.draft !== null || deleteToast.deletion !== null}
+                  drawing={editor.draft !== null || deleteOffer !== null}
                   selectedCount={editor.selectedIds.length}
+                  docked={docked}
+                  barHeight={barHeight}
                 />
               )}
-              {deleteToast.deletion && (
+              {deleteOffer && (
                 <DeleteToast
-                  key={`delete-${deleteToast.deletion.step}`}
-                  deletion={deleteToast.deletion}
+                  key={`delete-${deleteOffer.step}`}
+                  deletion={deleteOffer}
                   onUndo={deleteToast.undo}
+                  bottom={hintBottom(docked, barHeight)}
                 />
               )}
-              {annotating && (
+              {annotating && !docked && (
                 <CaptureViewerToolbar
                   key="bar"
-                  tool={editor.tool}
-                  setTool={editor.setTool}
-                  color={editor.color}
-                  setColor={editor.setColor}
-                  strokeWidth={editor.strokeWidth}
-                  setStrokeWidth={editor.setStrokeWidth}
-                  overlayVisible={overlayVisible}
-                  setOverlayVisible={requestOverlayVisible}
-                  previewing={previewing}
-                  styleOpen={styleOpen}
-                  setStyleOpen={setStyleOpen}
+                  position="bar"
+                  fromRail={movedTools}
+                  onBarHeight={setBarHeight}
+                  {...toolbarProps}
                 />
               )}
             </AnimatePresence>

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { animate } from 'motion/react'
+import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import type { AnnotationShape } from '@shared/types'
 import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
@@ -32,6 +34,9 @@ interface Props {
   editor: EditorApi
   zoomPan: ZoomPanApi
   overlayVisible: boolean
+  // Shift+A, and a drawing tool's key pressed while the annotations are hidden.
+  toggleOverlay: () => void
+  nudgeHidden: () => void
   // Reading shows the annotations with no tool; annotating edits them.
   annotating: boolean
   // Preview report: the screenshot as the report prints it, with drawing off.
@@ -60,6 +65,8 @@ export function AnnotationEditor(props: Props) {
     editor,
     zoomPan,
     overlayVisible,
+    toggleOverlay,
+    nudgeHidden,
     annotating,
     previewing = false,
     onStartAnnotating,
@@ -129,9 +136,36 @@ export function AnnotationEditor(props: Props) {
     zoomPan.reset()
   }
 
+  // The layer fades out and back in 250 ms; hidden, it draws nothing.
+  const reduce = useReduceMotion()
+  const [fade, setFade] = useState(overlayVisible ? 1 : 0)
+  // Where a fade starts: the opacity the last one reached, even one cut short.
+  const fadeRef = useRef(fade)
+  useEffect(() => {
+    if (reduce) return
+    const controls = animate(fadeRef.current, overlayVisible ? 1 : 0, {
+      duration: 0.25,
+      ease: 'easeOut',
+      onUpdate: (value) => {
+        fadeRef.current = value
+        setFade(value)
+      }
+    })
+    return () => controls.stop()
+  }, [overlayVisible, reduce])
+  const layerOpacity = reduce ? (overlayVisible ? 1 : 0) : fade
+
   useAnnotationKeyboardShortcuts({
     annotating,
     start: onStartAnnotating,
+    // The preview shows every annotation, as the report prints them: nothing hides them, and a
+    // drawing tool's key, disabled there, points at no eye.
+    toggleOverlay: () => {
+      if (!previewing) toggleOverlay()
+    },
+    nudgeHidden: () => {
+      if (!previewing) nudgeHidden()
+    },
     escape: () => {
       if (closeMenu()) return
       if (popoverPinShapeId !== null) {
@@ -148,8 +182,8 @@ export function AnnotationEditor(props: Props) {
     setTool: editor.setTool,
     getTool: () => editor.tool,
     canUseTool: (tool) => (overlayVisible && !previewing) || tool === 'select' || tool === 'hand',
-    // Hidden annotations cannot be seen to be selected, moved or deleted, and the preview
-    // changes nothing stored.
+    // While hidden, no key changes what the Operator cannot see (#2565): hidden annotations
+    // cannot be seen to be selected, moved or deleted. The preview changes nothing stored.
     removeSelected: () => {
       if (overlayVisible && !previewing) editor.removeSelected()
     },
@@ -160,10 +194,10 @@ export function AnnotationEditor(props: Props) {
       if (overlayVisible && !previewing) editor.moveSelected(dx, dy)
     },
     undo: () => {
-      if (!previewing) editor.undo()
+      if (overlayVisible && !previewing) editor.undo()
     },
     redo: () => {
-      if (!previewing) editor.redo()
+      if (overlayVisible && !previewing) editor.redo()
     },
     zoomIn: () => {
       closePopover()
@@ -265,7 +299,8 @@ export function AnnotationEditor(props: Props) {
         imageWidth={imageWidth}
         imageHeight={imageHeight}
         pinHue={bundle?.annotations?.authorHue}
-        shapes={overlayVisible ? editor.shapes : []}
+        shapes={layerOpacity > 0 ? editor.shapes : []}
+        shapesOpacity={layerOpacity}
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
         // committed by the next release.
         draft={overlayVisible && editing ? editor.draft : null}
@@ -284,8 +319,8 @@ export function AnnotationEditor(props: Props) {
         editable={overlayVisible && editing}
         preview={previewing}
         tool={editor.tool}
-        color={editor.color}
-        strokeWidth={editor.strokeWidth}
+        color={editor.drawColor}
+        strokeWidth={editor.drawStroke}
         onDraftBegin={editor.beginDraft}
         onDraftExtend={editor.extendDraft}
         onDraftCommit={editor.commitDraft}

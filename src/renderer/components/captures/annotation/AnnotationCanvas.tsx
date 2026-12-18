@@ -41,6 +41,8 @@ interface Props {
   imageWidth: number
   imageHeight: number
   shapes: AnnotationShape[]
+  // The annotations' layer, faded as it is hidden and shown; the image keeps full strength.
+  shapesOpacity?: number
   draft: AnnotationShape | null
   selectedIds?: string[]
   // Replaces the selection.
@@ -145,6 +147,7 @@ export function AnnotationCanvas(props: Props) {
     imageWidth,
     imageHeight,
     shapes,
+    shapesOpacity = 1,
     draft,
     selectedIds = NO_IDS,
     onSelect,
@@ -640,8 +643,8 @@ export function AnnotationCanvas(props: Props) {
   const pins = allShapes.filter((s) => s.kind === 'pin')
   const view = { scale, imageWidth, imageHeight }
   const onHover = editable ? setHoverId : undefined
-  // The editor keeps the pins over the markup; the preview draws as the report prints. Both put
-  // the Redactions last (inDrawingOrder), so a Redaction covers every other mark.
+  // Both put the Redactions last, so a Redaction covers every other mark. The editor keeps the
+  // pins over the markup; the preview draws in inDrawingOrder, as the report prints.
   const drawn = preview ? inDrawingOrder(allShapes) : [...markup, ...pins, ...redacts]
   // The preview shows what the report prints, and the report prints no warning.
   const underRedaction = preview ? new Set<string>() : pinsUnderRedaction(allShapes)
@@ -715,7 +718,8 @@ export function AnnotationCanvas(props: Props) {
           />
         )}
       </Layer>
-      <Layer>
+      <Layer opacity={shapesOpacity}>
+        {/* A pin listens while reading too, to keep its pointer, though not in the preview. */}
         {drawn.map((s) => slot(s, s.kind === 'pin' ? !preview : editable))}
         {/* Each in a slot of its pin's, so a press on it takes the pin as a press on the pin does. */}
         {warnedPins.map((s) => (

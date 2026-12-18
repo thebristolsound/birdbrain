@@ -3,15 +3,18 @@ import type { AnnotationTool } from '@renderer/components/captures/annotation/us
 import { useAppStore } from '@renderer/stores/appStore'
 
 interface Bindings {
-  // Every key below E works only while annotating.
+  // Every key below E and Shift+A works only while annotating.
   annotating: boolean
   start: () => void
+  // Shift+A hides and shows the annotations, while reading and while annotating.
+  toggleOverlay: () => void
   // Takes one step back: an open menu or pin note, then the selection, then annotating itself.
   escape: () => void
   setTool: (t: AnnotationTool) => void
   getTool: () => AnnotationTool
-  // A drawing tool is disabled while annotations are hidden.
+  // A drawing tool is disabled while annotations are hidden; its key nudges the eye instead.
   canUseTool: (t: AnnotationTool) => boolean
+  nudgeHidden: () => void
   removeSelected: () => void
   selectAll: () => void
   // Moves the selection by this many image pixels.
@@ -96,6 +99,12 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
       const c = ref.current
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey
 
+      if (plain && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
+        if (!e.repeat) c.toggleOverlay()
+        e.preventDefault()
+        return
+      }
+
       if (!c.annotating) {
         if (plain && !e.repeat && (e.key === 'e' || e.key === 'E')) {
           c.start()
@@ -168,8 +177,11 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
         e.preventDefault()
         return
       }
+      // Shift+A, taken above, is not the Arrow; Shift with any other tool's letter still picks it.
       const tool = TOOL_KEYS[e.key.toLowerCase()]
-      if (tool && plain && c.canUseTool(tool)) c.setTool(tool)
+      if (!tool || !plain) return
+      if (c.canUseTool(tool)) c.setTool(tool)
+      else c.nudgeHidden()
     }
 
     const onKeyUp = (e: KeyboardEvent) => {

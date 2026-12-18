@@ -324,7 +324,7 @@ describe('the bar', () => {
     ]
   ]
 
-  it('holds the tools in the design order, then the swatch and the eye', async () => {
+  it('holds the tools in the design order, then the swatch, the eye and the dock', async () => {
     await startAnnotating()
     const names = within(bar()!)
       .getAllByRole('button')
@@ -332,7 +332,8 @@ describe('the bar', () => {
     expect(names).toEqual([
       ...TOOLS.map(([label]) => label),
       'Color and stroke',
-      'Hide annotations'
+      'Hide annotations',
+      'Dock tools to the side'
     ])
     expect(button('Color and stroke').textContent).toBe('3 px')
   })
@@ -381,11 +382,11 @@ describe('the bar', () => {
     expect(screen.getByTestId('canvas-shapes').textContent).toBe('')
     expect(button('Select').getAttribute('aria-pressed')).toBe('true')
     for (const label of ['Rectangle', 'Arrow', 'Highlight', 'Pin', 'Redaction']) {
-      expect(button(label).disabled).toBe(true)
+      expect(button(label).getAttribute('aria-disabled')).toBe('true')
       expect(tooltipOf(button(label))).toBe('Show annotations to draw')
     }
-    expect(button('Hand').disabled).toBe(false)
-    expect(button('Select').disabled).toBe(false)
+    expect(button('Hand').getAttribute('aria-disabled')).toBeNull()
+    expect(button('Select').getAttribute('aria-disabled')).toBeNull()
     expect(hint()).toBe('Annotations hidden')
     fireEvent.click(button('Hand'))
     // A drawing tool's key does nothing either.
@@ -393,16 +394,19 @@ describe('the bar', () => {
     expect(button('Hand').getAttribute('aria-pressed')).toBe('true')
 
     fireEvent.click(button('Show annotations'))
-    expect(button('Rectangle').disabled).toBe(false)
+    expect(button('Rectangle').getAttribute('aria-disabled')).toBeNull()
     expect(hint()).toBe('Drag to pan')
     expect(screen.getByTestId('canvas-shapes').textContent).toBe('saved')
   })
 
-  it('shows the annotations again for reading after they were hidden', async () => {
+  it('keeps the annotations hidden for reading, whose own eye shows them again', async () => {
     await startAnnotating()
     fireEvent.click(button('Hide annotations'))
     expect(screen.getByTestId('canvas-shapes').textContent).toBe('')
     fireEvent.click(screen.getByRole('button', { name: /^Done/ }))
+    await waitFor(() => expect(bar()).toBeNull())
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('')
+    fireEvent.click(button('Show annotations'))
     expect(screen.getByTestId('canvas-shapes').textContent).toBe('saved')
   })
 
@@ -410,10 +414,10 @@ describe('the bar', () => {
     await startAnnotating()
     fireEvent.click(button('Color and stroke'))
     const panel = screen.getByTestId('annotation-style-panel')
-    fireEvent.click(within(panel).getByRole('button', { name: 'Color #3b82f6' }))
-    expect(
-      within(panel).getByRole('button', { name: 'Color #3b82f6' }).getAttribute('aria-current')
-    ).toBe('true')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Blue' }))
+    expect(within(panel).getByRole('button', { name: 'Blue' }).getAttribute('aria-current')).toBe(
+      'true'
+    )
     fireEvent.change(within(panel).getByRole('slider'), { target: { value: '7' } })
     expect(button('Color and stroke').textContent).toBe('7 px')
   })

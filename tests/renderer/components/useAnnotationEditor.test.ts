@@ -64,20 +64,174 @@ describe('useAnnotationEditor', () => {
     expect(result.current.shapes).toHaveLength(1)
   })
 
-  it('persists last-used color and strokeWidth to localStorage', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
-    act(() => result.current.setColor('#0000ff'))
+  it('keeps a color for each drawing tool and one shared stroke, across a remount', () => {
+    const { result, unmount } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved })
+    )
+    expect(result.current.drawColor).toBe('#ef4444')
+    act(() => result.current.setTool('arrow'))
+    expect(result.current.drawColor).toBe('#f97316')
+    act(() => result.current.setColor('#3b82f6'))
     act(() => result.current.setStrokeWidth(7))
-    expect(localStorage.getItem('birdbrain.annotation.color')).toBe('#0000ff')
-    expect(localStorage.getItem('birdbrain.annotation.strokeWidth')).toBe('7')
+    act(() => result.current.setTool('highlight'))
+    expect(result.current.drawColor).toBe('#facc15')
+    act(() => result.current.setTool('rect'))
+    expect(result.current.drawColor).toBe('#ef4444')
+    expect(result.current.drawStroke).toBe(7)
+    unmount()
+
+    const again = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    act(() => again.result.current.setTool('arrow'))
+    expect(again.result.current.drawColor).toBe('#3b82f6')
+    expect(again.result.current.drawStroke).toBe(7)
   })
 
-  it('reads last-used color and strokeWidth from localStorage on mount', () => {
-    localStorage.setItem('birdbrain.annotation.color', '#0000ff')
-    localStorage.setItem('birdbrain.annotation.strokeWidth', '7')
+  it.each([
+    ['#22c55e', '#22c55e', '#22c55e', '#22c55e'],
+    // Amber and white are no longer offered, and black changed value.
+    ['#f59e0b', '#ef4444', '#f97316', '#facc15'],
+    ['#000000', '#ef4444', '#f97316', '#facc15']
+  ])(
+    'starts each tool from the earlier shared color %s only when it is still offered',
+    (shared, rect, arrow, highlight) => {
+      localStorage.setItem('birdbrain.annotation.color', shared)
+      const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+      const drawn = (tool: 'rect' | 'arrow' | 'highlight') => {
+        act(() => result.current.setTool(tool))
+        return result.current.drawColor
+      }
+      expect([drawn('rect'), drawn('arrow'), drawn('highlight')]).toEqual([rect, arrow, highlight])
+    }
+  )
+
+  it('keeps the color a tool has of its own over the earlier shared one', () => {
+    localStorage.setItem('birdbrain.annotation.color', '#22c55e')
+    localStorage.setItem('birdbrain.annotation.toolColors', JSON.stringify({ arrow: '#a855f7' }))
     const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
-    expect(result.current.color).toBe('#0000ff')
+    act(() => result.current.setTool('arrow'))
+    expect(result.current.drawColor).toBe('#a855f7')
+    act(() => result.current.setTool('rect'))
+    expect(result.current.drawColor).toBe('#22c55e')
+  })
+
+  it.each(['0', '11', '2.5', 'wide'])('reads a stored stroke of %s as the 3 px default', (raw) => {
+    localStorage.setItem('birdbrain.annotation.strokeWidth', raw)
+    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    expect(result.current.drawStroke).toBe(3)
+  })
+
+  it('offers no color while a pin or a Redaction is in hand', () => {
+    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    for (const tool of ['pin', 'redact'] as const) {
+      act(() => result.current.setTool(tool))
+      expect(result.current.offersColor).toBe(false)
+      act(() => result.current.setColor('#3b82f6'))
+    }
+    act(() => result.current.setTool('rect'))
+    expect(result.current.drawColor).toBe('#ef4444')
+  })
+
+  it('recolors and restrokes the selected annotation, each as one undo step', () => {
+    const rect: AnnotationShape = {
+      kind: 'rect',
+      id: 'r',
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      stroke: '#f59e0b',
+      strokeWidth: 2
+    }
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [rect], onPinRemoved })
+    )
+    act(() => result.current.select('r'))
+    expect(result.current.color).toBe('#f59e0b')
+    expect(result.current.strokeWidth).toBe(2)
+    act(() => result.current.setColor('#22c55e'))
+    // A slider drag sends every width it passes; the run is one step.
+    for (const w of [3, 4, 5, 6]) act(() => result.current.setStrokeWidth(w))
+    expect(result.current.shapes[0]).toMatchObject({ stroke: '#22c55e', strokeWidth: 6 })
+    // The tools keep their own colors and the shared stroke.
+    expect(result.current.drawColor).toBe('#ef4444')
+    expect(result.current.drawStroke).toBe(3)
+
+    act(() => result.current.undo())
+    expect(result.current.shapes[0]).toMatchObject({ stroke: '#22c55e', strokeWidth: 2 })
+    act(() => result.current.undo())
+    expect(result.current.shapes[0]).toEqual(rect)
+    expect(result.current.canUndo).toBe(false)
+  })
+
+  it('gives a pick to the drawing tool in hand, not to the shape still selected', () => {
+    const rect: AnnotationShape = {
+      kind: 'rect',
+      id: 'r',
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      stroke: '#22c55e',
+      strokeWidth: 3
+    }
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [rect], onPinRemoved })
+    )
+    act(() => result.current.setTool('rect'))
+    act(() => result.current.select('r'))
+    expect(result.current.color).toBe(result.current.drawColor)
+    act(() => result.current.setColor('#3b82f6'))
+    act(() => result.current.setStrokeWidth(7))
+    expect(result.current.shapes[0]).toEqual(rect)
+    expect(result.current.selectedIds).toEqual(['r'])
+    expect(result.current.drawColor).toBe('#3b82f6')
     expect(result.current.strokeWidth).toBe(7)
+    act(() => result.current.setTool('select'))
+    act(() => result.current.setColor('#ef4444'))
+    expect(result.current.shapes[0]).toEqual({ ...rect, stroke: '#ef4444' })
+  })
+
+  it('makes each color pick on the selection its own undo step', () => {
+    const rect: AnnotationShape = {
+      kind: 'rect',
+      id: 'r',
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      stroke: '#ef4444',
+      strokeWidth: 3
+    }
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [rect], onPinRemoved })
+    )
+    act(() => result.current.select('r'))
+    act(() => result.current.setColor('#22c55e'))
+    act(() => result.current.setColor('#3b82f6'))
+    act(() => result.current.undo())
+    expect(result.current.shapes[0]).toMatchObject({ stroke: '#22c55e' })
+    act(() => result.current.undo())
+    expect(result.current.shapes[0]).toEqual(rect)
+  })
+
+  it('offers no color for a selected Redaction, and leaves the tools alone', () => {
+    const redact: AnnotationShape = {
+      kind: 'redact',
+      id: 'x',
+      x: 0,
+      y: 0,
+      w: 9,
+      h: 9,
+      mode: 'solid'
+    }
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [redact], onPinRemoved })
+    )
+    act(() => result.current.select('x'))
+    expect(result.current.offersColor).toBe(false)
+    act(() => result.current.setColor('#3b82f6'))
+    expect(result.current.shapes[0]).toEqual(redact)
+    expect(result.current.drawColor).toBe('#ef4444')
   })
 
   it('removeShape pushes to undo and clears selection if the shape was selected', () => {

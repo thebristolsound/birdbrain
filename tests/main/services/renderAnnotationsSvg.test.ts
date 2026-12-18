@@ -113,6 +113,25 @@ describe('renderAnnotationsSvg', () => {
       )
     })
 
+    // Written before #2544, which moves Redactions to the end: every other shape keeps the
+    // order it was stored in.
+    it('draws the shapes that are not Redactions in the order they were stored', () => {
+      const shapes: AnnotationShape[] = [
+        { kind: 'highlight', id: 'a', x: 1, y: 2, w: 30, h: 6, color: '#facc15' },
+        { kind: 'arrow', id: 'b', x1: 2, y1: 3, x2: 40, y2: 30, stroke: '#f59e0b', strokeWidth: 2 },
+        { kind: 'rect', id: 'c', x: 5, y: 5, w: 10, h: 10, stroke: '#ef4444', strokeWidth: 3 },
+        { kind: 'highlight', id: 'd', x: 6, y: 6, w: 8, h: 8, color: '#22c55e' }
+      ]
+      expect(renderAnnotationsSvg(shapes, 48, 36)).toBe(
+        svg(
+          '<rect x="1" y="2" width="30" height="6" fill="#facc15" fill-opacity="0.4" stroke="none" />' +
+            '<line x1="2" y1="3" x2="40" y2="30" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrow)" />' +
+            '<rect x="5" y="5" width="10" height="10" stroke="#ef4444" stroke-width="3" fill="none" />' +
+            '<rect x="6" y="6" width="8" height="8" fill="#22c55e" fill-opacity="0.4" stroke="none" />'
+        )
+      )
+    })
+
     it('draws the less usual stored values to the same bytes', () => {
       const shapes: AnnotationShape[] = [
         // Escaped colours, a filled rectangle, and the sizes a click without a drag leaves.

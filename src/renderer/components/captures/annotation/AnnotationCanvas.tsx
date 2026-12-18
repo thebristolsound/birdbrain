@@ -1,6 +1,6 @@
 import { Stage, Layer, Image as KonvaImage, Text } from 'react-konva'
 import useImage from 'use-image'
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
@@ -90,6 +90,7 @@ export function AnnotationCanvas(props: Props) {
     [onZoomAt, onPan]
   )
 
+  const stageRef = useRef<Konva.Stage>(null)
   const panStateRef = useRef<{ x: number; y: number } | null>(null)
   // Where the current draft was pressed, in image pixels. A box draft cannot
   // give it back: its x and y are the top left corner, which moves with the drag.
@@ -153,17 +154,19 @@ export function AnnotationCanvas(props: Props) {
   )
 
   const handleMouseMove = useCallback(
-    (e: Konva.KonvaEventObject<MouseEvent>) => {
+    (evt: MouseEvent) => {
       if (panStateRef.current) {
-        const dx = e.evt.clientX - panStateRef.current.x
-        const dy = e.evt.clientY - panStateRef.current.y
-        panStateRef.current = { x: e.evt.clientX, y: e.evt.clientY }
+        const dx = evt.clientX - panStateRef.current.x
+        const dy = evt.clientY - panStateRef.current.y
+        panStateRef.current = { x: evt.clientX, y: evt.clientY }
         onPan?.(dx, dy)
         return
       }
       if (!editable || !draft) return
-      const stage = e.target.getStage()
+      const stage = stageRef.current
       if (!stage) return
+      // The stage records the pointer only over its own element.
+      stage.setPointersPositions(evt)
       const pos = stage.getRelativePointerPosition()
       if (!pos) return
       const x = pos.x
@@ -193,6 +196,17 @@ export function AnnotationCanvas(props: Props) {
     onDraftCommit?.()
   }, [editable, draft, onDraftCommit])
 
+  // On the window, not the stage: the stage hears a move or a release only over
+  // its own element, so a drag released past the viewer's edge would never end.
+  useEffect(() => {
+    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mouseup', handleMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove)
+      window.removeEventListener('mouseup', handleMouseUp)
+    }
+  }, [handleMouseMove, handleMouseUp])
+
   const handleDblClick = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
@@ -212,6 +226,7 @@ export function AnnotationCanvas(props: Props) {
 
   return (
     <Stage
+      ref={stageRef}
       width={containerWidth}
       height={containerHeight}
       scaleX={scale}
@@ -219,8 +234,6 @@ export function AnnotationCanvas(props: Props) {
       x={panX}
       y={panY}
       onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
       onWheel={handleWheel}
       onDblClick={handleDblClick}
     >

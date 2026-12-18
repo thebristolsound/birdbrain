@@ -4,7 +4,10 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
-import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import {
+  useAnnotationEditor,
+  type AnnotationTool
+} from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 
 type Point = [x: number, y: number]
@@ -101,7 +104,7 @@ function drag([start, ...path]: Point[]): AnnotationShape | null {
   return last
 }
 
-function pickTool(tool: BoxKind | 'arrow') {
+function pickTool(tool: AnnotationTool) {
   act(() => editor.setTool(tool))
 }
 
@@ -311,5 +314,88 @@ describe('moving the view during a drag', () => {
       fireEvent.mouseMove(content(), { clientX: clientX + 50, clientY: clientY + 30 })
       fireEvent.mouseUp(content(), { clientX: clientX + 50, clientY: clientY + 30, button: 1 })
     })
+  })
+})
+
+// The viewer is 1000 by 800 screen pixels at the top left of the page, so an
+// image point past 2000 across or 1600 down, or below zero, is off the stage.
+describe('releasing a drag outside the viewer', () => {
+  const moveOff = (p: Point) => fireEvent.mouseMove(document.body, at(p))
+  const releaseOff = (p: Point) => fireEvent.mouseUp(document.body, { ...at(p), button: 0 })
+
+  it.each(BOX_KINDS)('stores the %s as drawn past the edge', (kind) => {
+    pickTool(kind)
+    press([1800, 1200])
+    move([1900, 1300])
+    moveOff([2100, 1500])
+    const drawn = editor.draft
+    releaseOff([2100, 1500])
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toEqual([drawn])
+    expect(boxOf(editor.shapes[0])).toEqual({ x: 1800, y: 1200, w: 300, h: 300 })
+    expect(drawnBoxes()).toEqual([boxOf(editor.shapes[0])])
+  })
+
+  it('stores the arrow as drawn past the edge', () => {
+    pickTool('arrow')
+    press([1800, 1200])
+    move([1900, 1300])
+    moveOff([2100, 1500])
+    releaseOff([2100, 1500])
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toHaveLength(1)
+    expect(editor.shapes[0]).toMatchObject({
+      kind: 'arrow',
+      x1: 1800,
+      y1: 1200,
+      x2: 2100,
+      y2: 1500
+    })
+  })
+
+  it('stores the shape when the release is outside the window', () => {
+    pickTool('redact')
+    press([400, 400])
+    move([100, 100])
+    fireEvent.mouseMove(document, at([-200, -100]))
+    fireEvent.mouseUp(document, { ...at([-200, -100]), button: 0 })
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes.map(boxOf)).toEqual([{ x: -200, y: -100, w: 600, h: 500 }])
+  })
+
+  it('changes no shape when the pointer comes back with no button held', () => {
+    pickTool('redact')
+    press([1800, 1200])
+    moveOff([2100, 1500])
+    releaseOff([2100, 1500])
+    const stored = editor.shapes.map(boxOf)
+    move([1000, 1000])
+    move([600, 500])
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes.map(boxOf)).toEqual(stored)
+    expect(drawnBoxes()).toEqual(stored)
+    // A press on an empty part starts a second shape and keeps the first.
+    drag([
+      [600, 500],
+      [500, 400]
+    ])
+    expect(editor.shapes.map(boxOf)).toEqual([...stored, { x: 500, y: 400, w: 100, h: 100 }])
+  })
+})
+
+describe('releasing a pan outside the viewer', () => {
+  it.each<[string, AnnotationTool, number]>([
+    ['the middle button', 'select', 1],
+    ['the Hand tool', 'hand', 0]
+  ])('ends a pan with %s', (_how, tool, button) => {
+    pickTool(tool)
+    fireEvent.mouseDown(content(), { clientX: 500, clientY: 400, button })
+    // Past the right and bottom edges of the 1000 by 800 viewer.
+    fireEvent.mouseMove(document.body, { clientX: 1100, clientY: 850 })
+    const panned = at([0, 0])
+    expect(panned).toEqual({ clientX: 600, clientY: 450 })
+    fireEvent.mouseUp(document.body, { clientX: 1100, clientY: 850, button })
+    fireEvent.mouseMove(content(), { clientX: 300, clientY: 200 })
+    expect(at([0, 0])).toEqual(panned)
   })
 })

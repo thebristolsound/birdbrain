@@ -182,8 +182,10 @@ function layerInk(page: Page): Promise<number> {
   })
 }
 
-test.describe('hiding the annotations (#2543)', () => {
-  test('Shift+A and the eye hide and show them, and hiding stores nothing', async ({ page }) => {
+test.describe('hiding the annotations (#2543, #2565)', () => {
+  test('Shift+A and the eye hide and show them, and nothing hidden is changed', async ({
+    page
+  }) => {
     const { captureId } = await openCapture(page, 'Hide E2E')
     await startAnnotating(page)
     const { left, top } = await imageBox(page)
@@ -194,11 +196,13 @@ test.describe('hiding the annotations (#2543)', () => {
     await page.mouse.click(left + 20, top + 50)
     expect(await layerInk(page)).toBeGreaterThan(0)
 
-    // Hidden, the layer draws nothing and the drawing tools are dimmed.
+    // Hidden, the layer draws nothing, the drawing tools are dimmed, and no key changes the shape.
     await page.keyboard.press('Shift+A')
     await expect.poll(() => layerInk(page)).toBe(0)
     await expect(page.getByTestId('annotation-hint')).toHaveText('Annotations hidden')
     await expect(tool(page, 'Rectangle')).toHaveAttribute('aria-disabled', 'true')
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Delete')
     await page.keyboard.press('r')
     await expect(tool(page, 'Select')).toHaveAttribute('aria-pressed', 'true')
     await page.waitForTimeout(1200)

@@ -466,3 +466,42 @@ describe('releasing one button while another is held', () => {
     expect(editor.shapes.map(boxOf)).toEqual([{ x: 200, y: 200, w: 200, h: 200 }])
   })
 })
+
+describe('unmounting the viewer', () => {
+  it('stops panning and drawing from window events', () => {
+    const onPan = vi.fn()
+    const onDraftBegin = vi.fn()
+    const onDraftCommit = vi.fn()
+    const props = {
+      imageUrl: '',
+      imageWidth: 2000,
+      imageHeight: 1600,
+      shapes: [],
+      editable: true,
+      tool: 'redact' as const,
+      onDraftBegin,
+      onDraftCommit,
+      containerWidth: 1000,
+      containerHeight: 800,
+      scale: 0.5,
+      panX: 0,
+      panY: 0,
+      onPan
+    }
+    const { container, rerender, unmount } = render(<AnnotationCanvas {...props} draft={null} />)
+    const stage = container.querySelector('.konvajs-content')
+    if (!stage) throw new Error('the Konva stage is not mounted')
+    fireEvent.mouseDown(stage, { clientX: 100, clientY: 100, button: 0, buttons: 1 })
+    expect(onDraftBegin).toHaveBeenCalledTimes(1)
+    const [draft] = onDraftBegin.mock.calls[0] as [AnnotationShape]
+    rerender(<AnnotationCanvas {...props} draft={draft} />)
+    fireEvent.mouseDown(stage, { clientX: 100, clientY: 100, button: 1, buttons: 5 })
+    fireEvent.mouseMove(document.body, { clientX: 120, clientY: 110, buttons: 5 })
+    expect(onPan).toHaveBeenCalledTimes(1)
+    unmount()
+    fireEvent.mouseMove(document.body, { clientX: 140, clientY: 120, buttons: 5 })
+    fireEvent.mouseUp(document.body, { clientX: 140, clientY: 120, button: 0 })
+    expect(onPan).toHaveBeenCalledTimes(1)
+    expect(onDraftCommit).not.toHaveBeenCalled()
+  })
+})

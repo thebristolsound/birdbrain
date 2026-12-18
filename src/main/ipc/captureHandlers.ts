@@ -83,6 +83,7 @@ type CaptureChannel =
   | 'annotations:delete'
   | 'annotations:upsertPin'
   | 'annotations:deletePin'
+  | 'annotations:restorePin'
 
 export function captureHandlers({
   dialog,
@@ -341,6 +342,7 @@ export function captureHandlers({
     'annotations:upsertPin': (_, params) => annotations.upsertPin(params),
     'annotations:deletePin': (_, pinId) => {
       annotations.deletePin(pinId)
-    }
+    },
+    'annotations:restorePin': (_, pinId) => annotations.restorePin(pinId)
   }
 }

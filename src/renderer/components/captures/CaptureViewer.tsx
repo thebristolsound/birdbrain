@@ -603,12 +603,16 @@ function ScreenshotTabPanel({
     return () => ro.disconnect()
   }, [])
 
-  const { deletePin } = useAnnotationsMutations(captureId)
+  const { deletePin, restorePin } = useAnnotationsMutations(captureId)
   // The editor takes no change until the stored layer is here (#2562): a save replaces it. Only
   // whether it is here matters to this panel, so a save's cache writes do not render it again.
   const layer = useQuery({ ...annotationsQueryOptions(captureId), select: isHere })
   const loaded = layer.data !== undefined
-  const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
+  const editor = useAnnotationEditor({
+    initialShapes: [],
+    onPinRemoved: deletePin.mutate,
+    onPinRestored: restorePin.mutate
+  })
   const zoomPan = useZoomPan({
     imageWidth: dims?.w ?? 0,
     imageHeight: dims?.h ?? 0,
@@ -820,6 +824,7 @@ function ScreenshotTabPanel({
                 zoomBy={zoomBy}
                 fit={fit}
                 oneToOne={oneToOne}
+                reveal={(x, y) => zoomPan.reveal(x, y, zoomMs)}
               />
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}

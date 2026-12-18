@@ -97,6 +97,9 @@ let saves: number
 // The save count the last read of the layer returned.
 let readAt: number
 let deletePin: ReturnType<typeof vi.fn>
+let restorePin: ReturnType<typeof vi.fn>
+// The records of deleted pins, kept as the store keeps them (#2538), so a number is never reused.
+let retired: AnnotationPin[]
 let upsertPin: ReturnType<typeof vi.fn>
 let save: ReturnType<typeof vi.fn>
 // Runs each time React has drawn a change in the viewer, before its passive effects.
@@ -111,7 +114,7 @@ function storePin({ id, body }: UpsertAnnotationPinParams): AnnotationPin {
   const held = pins.find((p) => p.id === id)
   const next = held
     ? { ...held, body }
-    : record(id!, Math.max(0, ...pins.map((p) => p.number)) + 1, body)
+    : record(id!, Math.max(0, ...[...pins, ...retired].map((p) => p.number)) + 1, body)
   pins = [...pins.filter((p) => p.id !== id), next]
   return next
 }
@@ -228,6 +231,7 @@ beforeEach(() => {
   )
   shapes = []
   pins = []
+  retired = []
   saves = 0
   readAt = -1
   onDrawn = () => {}
@@ -235,7 +239,15 @@ beforeEach(() => {
   getAnnotations.mockReset().mockImplementation(readBundle)
   upsertPin = vi.fn(async (params: UpsertAnnotationPinParams) => storePin(params))
   deletePin = vi.fn(async (id: string) => {
+    retired = [...retired, ...pins.filter((p) => p.id === id)]
     pins = pins.filter((p) => p.id !== id)
+  })
+  restorePin = vi.fn(async (id: string) => {
+    const held = retired.find((p) => p.id === id) ?? pins.find((p) => p.id === id)
+    if (!held) throw new Error(`Pin ${id} is not held, so it cannot be restored`)
+    retired = retired.filter((p) => p.id !== id)
+    pins = [...pins.filter((p) => p.id !== id), held]
+    return held
   })
   save = vi.fn(async (params: SaveAnnotationsParams) => storeLayer(params))
   fakeBridge({
@@ -244,7 +256,8 @@ beforeEach(() => {
       get: getAnnotations,
       save,
       upsertPin,
-      deletePin
+      deletePin,
+      restorePin
     }
   })
   useAppStore.getState().setSelectedCaptureId(capture.id)
@@ -319,7 +332,7 @@ const ROUTES = [
 ]
 
 describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
-  it('removes the marker and its record, and leaves nothing to redo', async () => {
+  it('removes the marker and its record, and redo brings both back', async () => {
     await openViewer()
     await dropPin('Form posts off-domain')
 
@@ -328,10 +341,11 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     await waitFor(() => expect(pins).toEqual([]))
     expect(deletePin).toHaveBeenCalledTimes(1)
 
-    expect(button('Redo').disabled).toBe(true)
+    expect(button('Redo').disabled).toBe(false)
     redo()
-    expect(markers()).toEqual([])
-    expect(pins).toEqual([])
+    expect(markers()).toEqual(['pin 1 at 400'])
+    await waitFor(() => expect(pins.map((p) => p.body)).toEqual(['Form posts off-domain']))
+    expect(restorePin).toHaveBeenCalledTimes(1)
   })
 
   it('closes the note box with the pin, before and after the note is added', async () => {
@@ -342,8 +356,9 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     await waitFor(() => expect(pins).toEqual([]))
 
+    // The undone pin's number is retired, so the next pin takes 2.
     await dropPin('Second try')
-    fireEvent.click(screen.getByText(/^pin 1 at/))
+    fireEvent.click(screen.getByText(/^pin 2 at/))
     expect(screen.getByTestId('pin-popover').textContent).toContain('Second try')
     undo()
     expect(screen.queryByTestId('pin-popover')).toBeNull()
@@ -351,7 +366,7 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     await waitFor(() => expect(pins).toEqual([]))
   })
 
-  it('brings a later shape back on redo, without the pin', async () => {
+  it('brings the pin back on redo, then a later shape', async () => {
     await openViewer()
     await dropPin('Note')
     fireEvent.click(screen.getByText('draw box'))
@@ -364,8 +379,11 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     await waitFor(() => expect(pins).toEqual([]))
 
     redo()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    expect(screen.queryByTestId('canvas-box')).toBeNull()
+    await waitFor(() => expect(pins.map((p) => p.body)).toEqual(['Note']))
+    redo()
     expect(screen.getByTestId('canvas-box')).toBeDefined()
-    expect(markers()).toEqual([])
     expect(button('Redo').disabled).toBe(true)
   })
 
@@ -388,7 +406,9 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     undo()
     expect(markers()).toEqual([])
     await waitFor(() => expect(pins).toEqual([]))
-    expect(button('Redo').disabled).toBe(true)
+    redo()
+    expect(markers()).toEqual(['pin 1 at 400'])
+    await waitFor(() => expect(pins).toHaveLength(1))
   })
 
   it('offers no redo of an undone shape once a pin is dropped after it', async () => {
@@ -413,7 +433,9 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     undo()
     expect(markers()).toEqual(['pin 1 at 400'])
     await waitFor(() => expect(pins.map((p) => p.body)).toEqual(['First']))
-    expect(button('Redo').disabled).toBe(true)
+    redo()
+    expect(markers()).toHaveLength(2)
+    await waitFor(() => expect(pins.map((p) => p.body)).toEqual(['First', 'Second']))
   })
 
   it('does the same after the autosave, and saves the canvas without the pin', async () => {
@@ -427,7 +449,7 @@ describe.each(ROUTES)('undoing a dropped pin with $route', ({ undo, redo }) => {
     undo()
     expect(markers()).toEqual(['pin 1 at 50'])
     await waitFor(() => expect(pins.map((p) => p.id)).toEqual(['held']))
-    expect(button('Redo').disabled).toBe(true)
+    expect(button('Redo').disabled).toBe(false)
 
     await waitFor(() => expect(saves).toBe(3), { timeout: 3000 })
     expect(shapes.map((s) => s.id)).toEqual(['shape-held'])
@@ -881,7 +903,7 @@ const REMOVALS = [
 ]
 
 describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }) => {
-  it('removes a pin with its record and its note box, and out of undo and redo', async () => {
+  it('removes a pin with its record and its note box, and undo brings both back', async () => {
     seedPin()
     await openViewer()
     fireEvent.click(screen.getByText('pin 1 at 50'))
@@ -893,9 +915,17 @@ describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }
     await waitFor(() => expect(pins).toEqual([]))
     expect(deletePin).toHaveBeenCalledWith('held')
     expect(deletePin).toHaveBeenCalledTimes(1)
-    expect(button('Undo').disabled).toBe(true)
-    expect(button('Redo').disabled).toBe(true)
     expect(button('Delete selected shape').disabled).toBe(true)
+    expect(screen.getByTestId('annotation-delete-toast').textContent).toContain(
+      'Pin 1 deleted. Its number is retired.'
+    )
+
+    fireEvent.click(button('Undo'))
+    expect(markers()).toEqual(['pin 1 at 50'])
+    await waitFor(() =>
+      expect(pins.map((p) => [p.id, p.number, p.body])).toEqual([['held', 1, 'Held note']])
+    )
+    expect(restorePin).toHaveBeenCalledWith('held')
   })
 
   it('restores a drawn shape on undo and deletes no record', async () => {
@@ -921,7 +951,11 @@ describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }
     await act(async () => {})
     expect(markers()).toEqual([])
     expect(pins.map((p) => p.id)).toEqual(['held'])
-    expect(button('Undo').disabled).toBe(true)
+    // Undo puts the marker back over the record that was never deleted.
+    fireEvent.click(button('Undo'))
+    expect(markers()).toEqual(['pin 1 at 50'])
+    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('held'))
+    expect(pins.map((p) => p.id)).toEqual(['held'])
   })
 })
 

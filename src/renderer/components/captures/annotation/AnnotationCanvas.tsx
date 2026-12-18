@@ -607,14 +607,64 @@ export function AnnotationCanvas(props: Props) {
     }
   }, [handleShift])
 
+  // Touch and pen run the same gestures through their pointer events (#2571 review). A touch
+  // drag sends no mouse events at all, and Konva cancels the touch that presses a shape, so a
+  // tap on one sends none either. One pointer at a time, as one mouse button is.
+  const touchRef = useRef<{ id: number; button: number } | null>(null)
+
   // On the window, not the stage: the stage hears a move or a release only over
-  // its own element, so a drag released past the viewer's edge would never end.
+  // its own element, so a drag released past the viewer's edge would never end. The mouse
+  // leaves a gesture a finger holds alone: a move with no button held would read as its release.
   useEffect(() => {
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleMouseUp)
+    const move = (evt: MouseEvent) => {
+      if (!touchRef.current) handleMouseMove(evt)
+    }
+    const release = (evt: MouseEvent) => {
+      if (!touchRef.current) handleMouseUp(evt)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', release)
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleMouseUp)
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', release)
+    }
+  }, [handleMouseMove, handleMouseUp])
+  const handlePointerDown = (e: Konva.KonvaEventObject<PointerEvent>) => {
+    if (e.evt.pointerType === 'mouse') return
+    // Cancelled, so no mouse events follow the touch and press the stage a second time.
+    e.evt.preventDefault()
+    const held = touchRef.current
+    if (held) {
+      // A second finger does nothing while the first holds a gesture.
+      if (!e.evt.isPrimary) return
+      // A first finger again means the last one's release went unheard: its gesture ends here,
+      // as a mouse gesture does on the first move after a release the window missed.
+      touchRef.current = null
+      handleMouseUp({ button: held.button } as MouseEvent)
+    }
+    touchRef.current = { id: e.evt.pointerId, button: e.evt.button }
+    handleMouseDown(e)
+  }
+  useEffect(() => {
+    const owned = (evt: PointerEvent) =>
+      evt.pointerType !== 'mouse' && touchRef.current?.id === evt.pointerId
+    const move = (evt: PointerEvent) => {
+      if (owned(evt)) handleMouseMove(evt)
+    }
+    // A cancelled touch, as when the system takes it over, ends the gesture as a release does.
+    const release = (evt: PointerEvent) => {
+      const touch = touchRef.current
+      if (!touch || !owned(evt)) return
+      touchRef.current = null
+      handleMouseUp(evt.type === 'pointercancel' ? ({ button: touch.button } as MouseEvent) : evt)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
     }
   }, [handleMouseMove, handleMouseUp])
 
@@ -700,7 +750,10 @@ export function AnnotationCanvas(props: Props) {
       scaleY={scale}
       x={panX}
       y={panY}
+      // While annotating, a touch on the screenshot draws or moves; the browser does not scroll.
+      style={editable ? { touchAction: 'none' } : undefined}
       onMouseDown={handleMouseDown}
+      onPointerDown={handlePointerDown}
       onWheel={handleWheel}
       onDblClick={handleDblClick}
     >
@@ -739,7 +792,7 @@ export function AnnotationCanvas(props: Props) {
         ))}
         <DeleteGhosts deletion={deletion} draw={(s) => drawShape(s, false)} />
       </Layer>
-      {/* While reading, a selection comes only from the pin legend, whose open row rings its pin. */}
+      {/* While reading, a selection comes only from the Pins tab and its keys, and rings its pin. */}
       {(editable || selectedIds.length > 0) && (
         <Layer listening={editable}>
           <SelectionOverlay

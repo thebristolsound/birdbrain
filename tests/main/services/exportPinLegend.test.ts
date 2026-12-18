@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import sharp from 'sharp'
 import type { AnnotationPin, AnnotationShape } from '@shared/types'
-import { closeDatabase, initDatabase } from '@main/services/db/core'
+import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { insertCapture } from '@main/services/db/captureRepo'
 import { ensureCaseDir, getStorageRoot, initStorage } from '@main/services/storage'
@@ -155,5 +155,26 @@ describe('the report around a removed pin', () => {
     expect(html).not.toContain('Annotation legend')
     expect(html).not.toContain('Only note')
     expect(pixel(25, 50 - OFFSET)).toEqual(WHITE)
+  })
+
+  // #2538 keeps a deleted pin's record in every Case, as a Shared Case already does: the record
+  // is kept, marked deleted, and neither the pin nor its note prints.
+  it('prints and draws neither a deleted pin nor its note in a Shared Case, whose record is kept', async () => {
+    getDb()
+      .prepare("UPDATE cases SET shared_at = '2026-10-01T00:00:00.000Z' WHERE id = ?")
+      .run(caseId)
+    const first = upsertPin({ captureId, body: 'First note' })
+    const second = upsertPin({ captureId, body: 'Second note' })
+    save([marker(first, 25), marker(second, 75)])
+
+    deletePin(second.id)
+    save([marker(first, 25)])
+
+    expect(getDb().prepare('SELECT COUNT(*) FROM annotation_pins').pluck().get()).toBe(2)
+    const { html, legend, pixel } = await report()
+    expect(legend).toBe('<ol class="pins"><li value="1">First note</li></ol>')
+    expect(html).not.toContain('Second note')
+    expect(pixel(25, 50 - OFFSET)).toEqual(PIN_ACCENT)
+    expect(pixel(75, 50 - OFFSET)).toEqual(WHITE)
   })
 })

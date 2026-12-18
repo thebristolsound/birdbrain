@@ -6,7 +6,9 @@ import type { AnnotationShape } from '@shared/types'
 import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
 import { PinCommentPopover } from '@renderer/components/captures/annotation/PinCommentPopover'
-import { PinLegend, type PinLegendRow } from '@renderer/components/captures/annotation/PinLegend'
+import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
+import { PIN_FILTER_ATTRIBUTE } from '@renderer/components/captures/annotation/PinsTab'
+import { stepPin } from '@renderer/components/captures/annotation/pinsTabModel'
 import {
   isPin,
   pinPopoverStyle,
@@ -49,6 +51,8 @@ interface Props {
   zoomBy: (delta: number) => void
   fit: () => void
   oneToOne: () => void
+  // Brings an image point into view, for a pin chosen from the Pins tab or with ] and [.
+  reveal: (x: number, y: number) => void
 }
 
 const EMPTY_ANNOTATIONS_VERSION_MARKER = '__empty__'
@@ -74,7 +78,8 @@ export function AnnotationEditor(props: Props) {
     closeMenu,
     zoomBy,
     fit,
-    oneToOne
+    oneToOne,
+    reveal
   } = props
 
   const { data: bundle } = useQuery(annotationsQueryOptions(captureId))
@@ -84,12 +89,14 @@ export function AnnotationEditor(props: Props) {
   const [popoverPinShapeId, setPopoverPinShapeId] = useState<string | null>(null)
   // The pin dropped in this sitting whose note has not been added yet.
   const [draftPinShapeId, setDraftPinShapeId] = useState<string | null>(null)
-  const [legendOpenShapeId, setLegendOpenShapeId] = useState<string | null>(null)
   const syncedAnnotationsVersionRef = useRef<string | null>(null)
   const annotationsVersion = bundle?.annotations?.updatedAt ?? EMPTY_ANNOTATIONS_VERSION_MARKER
   // Not the query's success: a read that fails after a failed save still leaves the stored layer
   // held, and the canvas has to go back to it.
   const held = bundle !== undefined
+  // Set in the same commit that puts the stored layer on the canvas, so an effect that reads
+  // the shapes runs again once they are there.
+  const [layerLoaded, setLayerLoaded] = useState(false)
 
   // In the commit itself, so no change can be made after the editor is marked clean
   // and then be lost to the layer loaded here.
@@ -98,6 +105,7 @@ export function AnnotationEditor(props: Props) {
     if (syncedAnnotationsVersionRef.current === annotationsVersion) return
     setShapes(bundle?.annotations?.shapes ?? [])
     syncedAnnotationsVersionRef.current = annotationsVersion
+    setLayerLoaded(true)
   }, [held, dirty, setShapes, bundle?.annotations?.shapes, annotationsVersion])
 
   const closePopover = () => {
@@ -109,10 +117,7 @@ export function AnnotationEditor(props: Props) {
   const [wasAnnotating, setWasAnnotating] = useState(annotating)
   if (annotating !== wasAnnotating) {
     setWasAnnotating(annotating)
-    if (!annotating) {
-      closePopover()
-      setLegendOpenShapeId(null)
-    }
+    if (!annotating) closePopover()
   }
   // The preview has no notes open; one left open would come back over it.
   const [wasPreviewing, setWasPreviewing] = useState(previewing)
@@ -173,7 +178,6 @@ export function AnnotationEditor(props: Props) {
       }
       if (editor.selectedIds.length > 0) {
         editor.select(null)
-        setLegendOpenShapeId(null)
         return
       }
       onStopAnnotating()
@@ -215,8 +219,61 @@ export function AnnotationEditor(props: Props) {
     oneToOne: () => {
       closePopover()
       oneToOne()
+    },
+    stepPin: (direction) => {
+      // Hidden annotations cannot be seen to be selected.
+      if (!overlayVisible) return
+      const pins = editor.shapes.filter(isPin)
+      // The preview selects nothing, so it steps from the pin it last brought into view.
+      const current = previewing
+        ? pins.find((p) => p.id === previewPinId)
+        : pins.find((p) => editor.selectedIds.includes(p.id))
+      const next = stepPin(pins, current?.id ?? null, direction)
+      if (next) showPin(next)
+    },
+    focusPinFilter: () => {
+      const field = document.querySelector<HTMLInputElement>(`[${PIN_FILTER_ATTRIBUTE}]`)
+      if (!field) return false
+      field.focus()
+      field.select()
+      return true
     }
   })
+
+  // Selects a pin and brings it into view, closing a note open on another pin. The preview draws
+  // no selection, and one it hid would be left for a Delete after it, so there it only shows it.
+  const [shownPin, setShownPin] = useState<{ id: string; inPreview: boolean } | null>(null)
+  const previewPinId = previewing && shownPin?.inPreview ? shownPin.id : null
+  const showPin = (shape: PinAnnotation) => {
+    if (popoverPinShapeId !== shape.id) closePopover()
+    setShownPin({ id: shape.id, inPreview: previewing })
+    if (!previewing) editor.select(shape.id)
+    reveal(shape.x, shape.y)
+  }
+
+  // The Pins tab marks the rows of the pins selected here, and in the preview the pin it showed
+  // (#2541).
+  const { setSelected, clearSelected, handled } = usePinFocusStore.getState()
+  const markedIds = previewing ? (previewPinId ? [previewPinId] : []) : editor.selectedIds
+  const selectedPinIds = editor.shapes
+    .filter(isPin)
+    .filter((s) => markedIds.includes(s.id))
+    .map((s) => s.pinId)
+    .join(' ')
+  useEffect(() => {
+    setSelected(captureId, selectedPinIds ? selectedPinIds.split(' ') : [])
+  }, [captureId, selectedPinIds, setSelected])
+  useEffect(() => () => clearSelected(captureId), [captureId, clearSelected])
+
+  // A row chosen in the Pins tab selects its pin here, once the stored layer has loaded.
+  const request = usePinFocusStore((s) => (s.request?.captureId === captureId ? s.request : null))
+  useEffect(() => {
+    if (!request || !layerLoaded) return
+    handled(request.seq)
+    const shape = editor.shapes.filter(isPin).find((s) => s.pinId === request.pinId)
+    if (shape && overlayVisible) showPin(shape)
+    // Only a new request acts; the editor and view it reads are the ones current then.
+  }, [request, layerLoaded])
 
   const onPinDrop = async (x: number, y: number) => {
     const tempPinId = crypto.randomUUID()
@@ -241,21 +298,6 @@ export function AnnotationEditor(props: Props) {
     const when = pin ? formatRelativeTime(pin.createdAt) : ''
     return when ? `Pin ${shape.number} · ${when}` : `Pin ${shape.number}`
   }
-  const legendRows: PinLegendRow[] = pinShapes.map((shape) => ({
-    shapeId: shape.id,
-    number: shape.number,
-    body: bundle?.pins.find((p) => p.id === shape.pinId)?.body ?? '',
-    meta: pinMeta(shape)
-  }))
-  const toggleLegendRow = (shapeId: string) => {
-    const next = legendOpenShapeId === shapeId ? null : shapeId
-    setLegendOpenShapeId(next)
-    // Selecting the pin draws its ring on the canvas, which is how the open
-    // row points at the mark it describes. The preview draws no ring, and a
-    // selection it hid would be left for a Delete after it.
-    if (!previewing) editor.select(next)
-  }
-
   const warnedPins = pinsUnderRedaction(editor.shapes)
   const popoverShape = pinShapes.find((s) => s.id === popoverPinShapeId)
   const popoverPin = popoverShape
@@ -278,8 +320,12 @@ export function AnnotationEditor(props: Props) {
         selectedIds={previewing ? NO_IDS : editor.selectedIds}
         onSelect={(ids) => {
           // A click on the canvas selects nothing while reading, where a selection would be the
-          // start of an edit.
-          if (!editing) return
+          // start of an edit, and nothing in the preview. While reading, a click on empty space
+          // still lets go of a pin chosen in the Pins tab.
+          if (!editing) {
+            if (!annotating && ids.length === 0) editor.select(null)
+            return
+          }
           editor.selectMany(ids)
           if (ids.length === 0) closePopover()
         }}
@@ -311,9 +357,6 @@ export function AnnotationEditor(props: Props) {
         onPan={handlePan}
         onResetView={handleResetView}
       />
-      {overlayVisible && legendRows.length > 0 && (
-        <PinLegend rows={legendRows} openShapeId={legendOpenShapeId} onToggle={toggleLegendRow} />
-      )}
       <PinCommentPopover
         // Remounted per pin, so moving straight from one pin to another never
         // carries the first one's half-typed note or edit state across.
@@ -339,7 +382,7 @@ export function AnnotationEditor(props: Props) {
           closePopover()
         }}
         onDelete={() => {
-          if (popoverShape) editor.removeShape(popoverShape.id)
+          if (popoverShape) editor.deleteShape(popoverShape.id)
           closePopover()
         }}
         onClose={closePopover}

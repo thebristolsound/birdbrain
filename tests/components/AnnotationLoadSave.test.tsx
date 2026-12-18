@@ -101,7 +101,8 @@ function bundle(): AnnotationsBundle {
             updatedAt: `save-${saves}`,
             updatedBy: null
           },
-    pins: []
+    pins: [],
+    deletedPins: []
   }
 }
 

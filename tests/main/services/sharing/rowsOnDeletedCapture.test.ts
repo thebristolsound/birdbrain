@@ -123,7 +123,7 @@ const deletedCaptures = (): Array<{ id: string; case_id: string }> =>
 
 // What every screen reader returns for a deleted Capture: nothing.
 function expectHidden(w: Written): void {
-  expect(getAnnotations(w.captureId)).toEqual({ annotations: null, pins: [] })
+  expect(getAnnotations(w.captureId)).toEqual({ annotations: null, pins: [], deletedPins: [] })
   expect(getTagsForCapture(w.captureId)).toEqual([])
   expect(getTagCountsForCaptures([w.captureId])).toEqual({})
   expect(getTagUsageCountsForCase(CASE_ID)[w.tagId]).toBeUndefined()

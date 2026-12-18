@@ -101,6 +101,7 @@ import {
 import { createTimestampWorker } from '@main/services/timestampWorker'
 import { runExhibitBackfill, runHeldSigningWork } from '@main/services/exhibitBackfill'
 import { runImportedPathRepair } from '@main/services/importedPathRepair'
+import { emptyUnsharedDeletedPinText } from '@main/services/annotations'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { createRecaptureService } from '@main/services/recapture'
 import { resolveBackgroundWorkers } from '@main/services/backgroundJobPool'
@@ -869,6 +870,10 @@ if (!gotSingleInstanceLock) {
       // Imported rows left naming the Case folder (#1610). After storage init for
       // the reason the backfill above gives; it changes only row paths.
       runImportedPathRepair()
+      // A deleted pin's note in a Case nobody shared, kept only so Undo can bring it back within
+      // the sitting (#2538). After the signing key, which re-signs the emptied rows, and before
+      // the sync service, which offers rows to members.
+      emptyUnsharedDeletedPinText()
 
       // Build the Selector Lifecycle. Its emitter broadcasts rematched events
       // to every renderer; injecting via factory keeps Electron out of the

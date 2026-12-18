@@ -11,8 +11,12 @@ import {
   deleteAnnotations,
   upsertPin,
   deletePin,
-  restorePin
+  restorePin,
+  collectAnnotationPinsForCase
 } from '@main/services/annotations'
+import { readRow } from '@main/services/db/workingRowRepo'
+import { toWireRows, verifyWireRow } from '@main/services/sharing/workingRows'
+import { getPublicKeyPem } from '@main/services/signingKey'
 import { addTagToCapture, createTag } from '@main/services/db/tagRepo'
 import { listCaseMembers, upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import {
@@ -512,6 +516,44 @@ describe('annotations service', () => {
       deletePin(pin.id)
       deleteCapture(cap.id)
       expect(record()).toEqual([])
+    })
+  })
+
+  // Known answers for the storage design's rule that deleted text must not travel (#2538): what
+  // that rule leaves as it is. A live pin's note, and a Shared Case's deleted pin with its note.
+  describe('pin text the deleted-text rule leaves alone', () => {
+    let dir: string
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'birdbrain-pin-text-'))
+      initStorage(join(dir, 'captures'))
+      resetInstallationId()
+      initInstallationId(dir)
+    })
+    afterEach(() => {
+      resetInstallationId()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    const verifies = (id: string): boolean => {
+      const [wire] = toWireRows([readRow('annotation_pins', { id }, null)!], getInstallationId())
+      return wire !== undefined && verifyWireRow(wire, getPublicKeyPem())
+    }
+    const archived = (caseId: string) =>
+      collectAnnotationPinsForCase(caseId).map((p) => [p.number, p.body, p.deleted_at !== null])
+
+    it("a Case Archive carries a live pin's note, and a Shared Case's deleted pin with its note", () => {
+      const cap = makeCapture()
+      const live = upsertPin({ captureId: cap.id, body: 'live' })
+      const shared = makeCapture()
+      getDb()
+        .prepare("UPDATE cases SET shared_at = '2026-10-01T00:00:00.000Z' WHERE id = ?")
+        .run(shared.caseId)
+      const gone = upsertPin({ captureId: shared.id, body: 'deleted after the share' })
+      deletePin(gone.id)
+
+      expect(archived(cap.caseId)).toEqual([[1, 'live', false]])
+      expect(archived(shared.caseId)).toEqual([[1, 'deleted after the share', true]])
+      expect([verifies(live.id), verifies(gone.id)]).toEqual([true, true])
     })
   })
 })

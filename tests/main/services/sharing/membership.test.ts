@@ -37,6 +37,10 @@ import {
   shareCase
 } from '@main/services/sharing/membership'
 import { MEMBERS_FILENAME, resetSyncStateMemory } from '@main/services/sharing/syncState'
+import { toWireRows, verifyWireRow } from '@main/services/sharing/workingRows'
+import { insertCapture } from '@main/services/db/captureRepo'
+import { readRow } from '@main/services/db/workingRowRepo'
+import { upsertPin } from '@main/services/annotations'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { ExportOptions } from '@shared/types'
@@ -200,6 +204,24 @@ describe('roster writers (#1810)', () => {
       expect(ownChainText(caseId)).toBe(bytes)
       expect(getCase(caseId)!.sharedAt).toBe(row.sharedAt)
       expect(listCaseMembers(caseId)).toHaveLength(1)
+    })
+
+    // A known answer for the storage design's rule that deleted text must not travel (#2538): the
+    // first share leaves a live pin's note as written, and its row still verifies.
+    it("leaves a live pin's note as written, signed", async () => {
+      const cap = insertCapture({
+        caseId,
+        url: 'https://example.com/pin',
+        title: 'Pin',
+        hash: 'abc',
+        timestamp: new Date().toISOString()
+      })
+      const pin = upsertPin({ captureId: cap.id, body: 'live' })
+      await shareCase(caseId, { nodeId: 'node-alice' })
+      const row = readRow('annotation_pins', { id: pin.id }, null)!
+      expect([row.fields.body, row.deletedAt]).toEqual(['live', null])
+      const [wire] = toWireRows([row], A.installationId)
+      expect(verifyWireRow(wire, A.publicKeyPem)).toBe(true)
     })
 
     it('takes the Owner Member Code given, and refuses one memberCodeProblem rejects', async () => {

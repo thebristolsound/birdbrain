@@ -523,6 +523,18 @@ describe('Preview report', () => {
     expect(button('Undo').disabled).toBe(false)
   })
 
+  it('ends the offer of the delete toast, whose Undo would change what is stored', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('select saved'))
+    fireEvent.click(button('Delete selected shape'))
+    expect(screen.getByTestId('annotation-delete-toast')).toBeTruthy()
+    fireEvent.click(previewSwitch())
+    expect(screen.queryByTestId('annotation-delete-toast')).toBeNull()
+    fireEvent.click(previewSwitch())
+    expect(screen.queryByTestId('annotation-delete-toast')).toBeNull()
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('')
+  })
+
   it('shows the annotations that were hidden', async () => {
     await startAnnotating()
     fireEvent.click(button('Hide annotations'))

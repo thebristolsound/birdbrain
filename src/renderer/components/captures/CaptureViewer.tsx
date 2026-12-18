@@ -590,7 +590,8 @@ function ScreenshotTabPanel({
     onStopAnnotating()
   }
 
-  const deleteToast = useDeleteToast(editor, annotating)
+  // The preview undoes nothing, so it ends the toast's offer as leaving annotating does.
+  const deleteToast = useDeleteToast(editor, annotating && !previewing)
 
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)

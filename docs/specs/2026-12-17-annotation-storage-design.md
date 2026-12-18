@@ -273,6 +273,10 @@ The new tables never appear in a `rows` answer. A new request asks for one named
 - **The acceptance rules do not change.** `verifyRemoteRows` and `applyRows` check these rows as
   they check the others, in a transaction of their own. A missing Exhibit then rolls back only these
   rows.
+- **Two refusals are added.** Correction made by #2552. A row on an Exhibit this copy holds as a
+  document is refused by rule, as one on a Capture is, because the local write refuses it too. A pin
+  whose id the other pin table holds is refused as a collision, in a `rows` answer as well, because
+  the editor names a pin by its id alone.
 - **Only rows that members can place are offered.** An Exhibit from before an archive import never
   reaches members, and one row on it would roll back every session's image annotations for good. The
   listener must apply the `membersHold` test that `rowsSince` in `session.ts` applies today. The
@@ -387,6 +391,10 @@ This design adds no file to an Evidence Package, and changes no digest or manife
   row belongs to. That is not enough here. An archive from before this design can carry a pin whose
   id is free among pins and taken in `notes`, by the Note that outlived the pin in another Case. So
   the import must look for a pin's id and a Note's id in `notes` and in both pin tables.
+  #2552 looks for a pin's id in both pin tables, and #2540 adds `notes`.
+- **A restored image layer draws the renamed pins.** A pin's shape names its pin by id, so the import
+  gives each shape the id it gave the pin's row. Otherwise the note's editor and Delete on the copy
+  would act on the original's pin.
 - **An earlier archive still restores.** After the notes are imported, in the same transaction, the
   import writes a Note for each live pin that has no author and no Note. Such a Note is unsigned,
   like the Notes the startup step writes for imported pins. Another member's pin in the archive

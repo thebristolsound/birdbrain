@@ -495,8 +495,8 @@ export function upsertPinOf(params: UpsertAnnotationPinParams): AnnotationPin {
   return writesToExhibit(params.captureId) ? upsertExhibitPin(params) : upsertPin(params)
 }
 
-// The editor mints each pin id new, so a pin it made is in one of the two pin tables. A received
-// or imported pin can reuse an id from the other table, which nothing here refuses yet (#2577).
+// A pin's id is in one of the two pin tables at most: the editor mints each id new, the receive
+// step refuses an id the other table holds, and an archive import renames it (#2577).
 function onExhibit(pinId: string): boolean {
   return (
     getDb().prepare('SELECT 1 FROM exhibit_annotation_pins WHERE id = ?').get(pinId) !== undefined
@@ -612,6 +612,29 @@ export function collectExhibitAnnotationPinsForCase(caseId: string): Record<stri
   )
 }
 
+// A layer's shapes with each pin under the id the import gave its row: left naming the old id, the
+// note's editor and Delete on this copy would act on the pin it was copied from. Text that holds no
+// list of shapes is kept as it is, for the reader to report.
+function remapShapePins(shapesJson: unknown, ctx: ImportCtx): unknown {
+  if (typeof shapesJson !== 'string') return shapesJson
+  let shapes: unknown
+  try {
+    shapes = JSON.parse(shapesJson)
+  } catch {
+    return shapesJson
+  }
+  if (!Array.isArray(shapes)) return shapesJson
+  let renamed = false
+  const next = shapes.map((shape: { kind?: unknown; pinId?: unknown } | null) => {
+    if (shape?.kind !== 'pin' || typeof shape.pinId !== 'string') return shape
+    const pinId = ctx.mapId(shape.pinId)
+    if (pinId === shape.pinId) return shape
+    renamed = true
+    return { ...shape, pinId }
+  })
+  return renamed ? JSON.stringify(next) : shapesJson
+}
+
 export function importExhibitAnnotationRows(rows: Record<string, unknown>[], ctx: ImportCtx): void {
   const insert = getDb().prepare(
     `INSERT INTO exhibit_annotations (exhibit_id, schema_version, shapes_json, image_width, image_height, updated_at, updated_by,
@@ -626,7 +649,7 @@ export function importExhibitAnnotationRows(rows: Record<string, unknown>[], ctx
     insert.run(
       exhibitId,
       a.schema_version ?? null,
-      a.shapes_json ?? null,
+      remapShapePins(a.shapes_json, ctx) ?? null,
       a.image_width ?? null,
       a.image_height ?? null,
       a.updated_at ?? null,

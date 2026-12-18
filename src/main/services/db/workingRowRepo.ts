@@ -1,4 +1,4 @@
-import { getDb, withTransaction } from '@main/services/db/core'
+import { getDb, isPinTable, PIN_TABLES, withTransaction } from '@main/services/db/core'
 import { rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
 import { extractNoteMentions, type NoteMention } from '@shared/noteDoc'
 import { parseNoteAnchor } from '@shared/noteAnchor'
@@ -868,14 +868,23 @@ function conflictTarget(table: RowTable): string {
 
 // An id-keyed row cannot take an id already held by another author, including an archive's
 // local copy. An archive header cannot establish authorship, so the held row stays untouched.
+// Nor can a pin take an id held in the other pin table, whoever holds it (#2577).
 export function rowIdCollision(row: RemoteRow): string | null {
   const { table, author, fields } = row
   if (conflictTarget(table) !== 'id') return null
   const holder = getDb()
     .prepare(`SELECT author_installation_id FROM ${table} WHERE id = ?`)
     .get(fields.id) as { author_installation_id: string | null } | undefined
-  return holder && holder.author_installation_id !== author
-    ? `${table} row ${fields.id} of ${author} collides with a row of ${holder.author_installation_id ?? 'this installation'}`
+  if (holder && holder.author_installation_id !== author) {
+    return `${table} row ${fields.id} of ${author} collides with a row of ${holder.author_installation_id ?? 'this installation'}`
+  }
+  if (!isPinTable(table)) return null
+  const [other] = PIN_TABLES.filter((t) => t !== table)
+  const pin = getDb()
+    .prepare(`SELECT author_installation_id FROM ${other} WHERE id = ?`)
+    .get(fields.id) as { author_installation_id: string | null } | undefined
+  return pin
+    ? `${table} row ${fields.id} of ${author} collides with a pin of ${pin.author_installation_id ?? 'this installation'} in ${other}`
     : null
 }
 

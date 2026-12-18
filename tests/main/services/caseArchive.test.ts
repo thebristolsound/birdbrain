@@ -76,7 +76,12 @@ import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 import { insertDerivedFile, listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import { listExhibits } from '@main/services/db/exhibitRepo'
-import { getAnnotationsOf, saveAnnotationsOf, upsertPinOf } from '@main/services/annotations'
+import {
+  deletePinOf,
+  getAnnotationsOf,
+  saveAnnotationsOf,
+  upsertPinOf
+} from '@main/services/annotations'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
 import {
   downgradeToVersion10,
@@ -3520,6 +3525,126 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     expect(image.id).not.toBe(exhibitId)
     expect(getAnnotationsOf(image.id).pins.map(({ body }) => body)).toEqual(['Moored', 'Gangway'])
     expect(getAnnotationsOf(exhibitId).pins.map(({ body }) => body)).toEqual(['Moored', 'Gangway'])
+  })
+
+  // The layer's shape names its pin by id. Left naming the original's, the note's editor and Delete
+  // on the copy would act on the Case it was copied from.
+  it('points the pins of the restored layer at the renamed pins, and leaves the original alone', async () => {
+    const { caseId, exhibitId } = await annotatedImage()
+    const [moored] = getAnnotationsOf(exhibitId).pins
+    const drawn = { kind: 'pin', id: 's2', pinId: moored.id, x: 0, y: 0, number: 1 } as const
+    saveAnnotationsOf({
+      captureId: exhibitId,
+      shapes: [...SHAPES, drawn],
+      imageWidth: 1,
+      imageHeight: 1
+    })
+    const archive = join(tempDir, 'images.birdbrain')
+    await exportCaseArchive(caseId, archive)
+
+    const { newCaseId } = await importCaseArchive(archive)
+
+    const copy = getAnnotationsOf(listExhibits(newCaseId).find((row) => row.kind === 'image')!.id)
+    expect(copy.pins[0].id).not.toBe(moored.id)
+    expect(copy.annotations?.shapes).toEqual([...SHAPES, { ...drawn, pinId: copy.pins[0].id }])
+    deletePinOf(copy.pins[0].id)
+    expect(getAnnotationsOf(exhibitId).pins.map(({ body }) => body)).toEqual(['Moored', 'Gangway'])
+    expect(getAnnotationsOf(exhibitId).annotations?.shapes).toEqual([...SHAPES, drawn])
+  })
+
+  // #2577: an id in both pin tables would make Delete on one pin act on the other.
+  describe('a pin id this installation holds in the other pin table', () => {
+    function pinnedCapture(): { captureId: string; pinId: string } {
+      const held = createCase({ name: 'Held', description: '' }).id
+      const captureId = insertCapture({
+        caseId: held,
+        url: 'https://example.com',
+        title: 'Page',
+        hash: 'a'.repeat(64),
+        timestamp: '2026-12-18T00:00:00.000Z'
+      }).id
+      return { captureId, pinId: upsertPinOf({ captureId, body: 'Held pin' }).id }
+    }
+
+    it('is renamed when an archive brings it on an image', async () => {
+      const { caseId } = await annotatedImage()
+      const archive = join(tempDir, 'images.birdbrain')
+      await exportCaseArchive(caseId, archive)
+      const { captureId, pinId } = pinnedCapture()
+      rewriteDataJson(archive, (data) => ({
+        ...data,
+        exhibitAnnotationPins: (data.exhibitAnnotationPins as Record<string, unknown>[])
+          .slice(0, 1)
+          .map((row) => ({ ...row, id: pinId }))
+      }))
+
+      const { newCaseId } = await importCaseArchive(archive)
+
+      const image = listExhibits(newCaseId).find((row) => row.kind === 'image')!
+      const [imported] = getAnnotationsOf(image.id).pins
+      expect(imported).toMatchObject({ body: 'Moored' })
+      expect(imported.id).not.toBe(pinId)
+      deletePinOf(pinId)
+      expect(getAnnotationsOf(captureId).pins).toEqual([])
+      expect(getAnnotationsOf(image.id).pins).toHaveLength(1)
+    })
+
+    it('is renamed when an archive brings it on a Capture', async () => {
+      const { captureId, pinId } = pinnedCapture()
+      const { case_id: held } = getDb()
+        .prepare('SELECT case_id FROM captures WHERE id = ?')
+        .get(captureId) as { case_id: string }
+      ensureCaseDir(held)
+      initManifest(join(getStorageRoot(), held))
+      const { exhibitId } = await annotatedImage()
+      const [moored] = getAnnotationsOf(exhibitId).pins
+      const archive = join(tempDir, 'held.birdbrain')
+      await exportCaseArchive(held, archive)
+      rewriteDataJson(archive, (data) => ({
+        ...data,
+        annotationPins: (data.annotationPins as Record<string, unknown>[]).map((row) => ({
+          ...row,
+          id: moored.id
+        }))
+      }))
+
+      const { newCaseId } = await importCaseArchive(archive)
+
+      const [copy] = listCaptures(newCaseId)
+      const [imported] = getAnnotationsOf(copy.id).pins
+      expect(imported).toMatchObject({ body: 'Held pin' })
+      expect([moored.id, pinId]).not.toContain(imported.id)
+      deletePinOf(moored.id)
+      expect(getAnnotationsOf(exhibitId).pins.map(({ body }) => body)).toEqual(['Gangway'])
+      expect(getAnnotationsOf(copy.id).pins).toHaveLength(1)
+    })
+
+    it('is refused when one archive brings it on both a Capture and an image', async () => {
+      const { caseId, exhibitId } = await annotatedImage()
+      const captureId = insertCapture({
+        caseId,
+        url: 'https://example.com',
+        title: 'Page',
+        hash: 'a'.repeat(64),
+        timestamp: '2026-12-18T00:00:00.000Z'
+      }).id
+      upsertPinOf({ captureId, body: 'On the page' })
+      const [moored] = getAnnotationsOf(exhibitId).pins
+      const archive = join(tempDir, 'images.birdbrain')
+      await exportCaseArchive(caseId, archive)
+      rewriteDataJson(archive, (data) => ({
+        ...data,
+        annotationPins: (data.annotationPins as Record<string, unknown>[]).map((row) => ({
+          ...row,
+          id: moored.id
+        }))
+      }))
+      const cases = () => getDb().prepare('SELECT COUNT(*) FROM cases').pluck().get()
+      const before = cases()
+
+      await expect(importCaseArchive(archive)).rejects.toThrow(/one pin id on a Capture and/)
+      expect(cases()).toBe(before)
+    })
   })
 
   it('refuses an archive whose layer names a Capture as its image', async () => {

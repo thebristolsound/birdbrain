@@ -1137,6 +1137,14 @@ export async function importCaseArchive(
     own_identifiers: data.ownIdentifiers ?? [],
     investigation_runs: data.investigationRuns ?? []
   }
+  // No export writes one: a pin is on a Capture or on an image, and the remap below would give both
+  // rows one new id (#2577).
+  const onCaptures = new Set(tableRows.annotation_pins.map((row) => row.id))
+  if (tableRows.exhibit_annotation_pins.some((row) => onCaptures.has(row.id))) {
+    throw new Error(
+      'Not a valid Birdbrain archive: one pin id on a Capture and on an image Exhibit'
+    )
+  }
   for (const table of ID_PROBE_TABLES) {
     for (const row of tableRows[table]) {
       const oldId = row.id as string | undefined

@@ -34,7 +34,9 @@ import {
 import {
   deleteAnnotations,
   deletePin,
+  deletePinOf,
   getAnnotations,
+  getAnnotationsOf,
   saveAnnotations,
   saveExhibitAnnotations,
   upsertExhibitPin,
@@ -586,6 +588,69 @@ describe('working-layer rows (#1512)', () => {
       ])
       applyVerifiedTableRows('exhibit_annotation_pins', accepted, caseId, refusedByRule)
       expect(getDb().prepare('SELECT * FROM table_row_cursors').all()).toEqual([])
+    })
+
+    // #2577: an id in both pin tables would make Delete on one pin act on the other.
+    it('refuses an image pin under the id of a pin on a Capture, and the cursor moves past it', () => {
+      share()
+      const captureId = capture()
+      const mine = upsertPin({ captureId, body: 'Mine' })
+      const exhibitId = image()
+      const { accepted } = verifyTableRows(
+        [
+          remoteTableRow('exhibit_annotation_pins', pinFields(mine.id, exhibitId), 18),
+          remoteTableRow('exhibit_annotation_pins', pinFields('p7', exhibitId, 2), 17)
+        ],
+        'exhibit_annotation_pins',
+        roster(),
+        REMOTE_ID,
+        caseId
+      )
+      const outcome = applyVerifiedTableRows('exhibit_annotation_pins', accepted, caseId)
+      expect(outcome.applied).toBe(1)
+      expect(outcome.refused.map(({ detail }) => detail)).toEqual([
+        expect.stringContaining('collides with a pin of this installation in annotation_pins')
+      ])
+      expect(getDb().prepare('SELECT id FROM exhibit_annotation_pins').all()).toEqual([
+        { id: 'p7' }
+      ])
+      expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotation_pins')).toBe(18)
+      deletePinOf(mine.id)
+      expect(getAnnotations(captureId).pins).toEqual([])
+    })
+
+    it('refuses a Capture pin under the id of a pin on an image, and takes the rest', () => {
+      share()
+      const captureId = capture()
+      const exhibitId = image()
+      const mine = upsertExhibitPin({ captureId: exhibitId, body: 'Mine' })
+      const onCapture = (id: string, number: number): RowFields => ({
+        id,
+        capture_id: captureId,
+        number,
+        body: `Pin ${number}`,
+        created_at: '2026-12-18T00:00:00.000Z',
+        updated_at: '2026-12-18T00:00:00.000Z'
+      })
+      const outcome = applyRemoteRows(
+        [
+          remoteRow('annotation_pins', onCapture(mine.id, 1), 19),
+          remoteRow('annotation_pins', onCapture('p8', 2), 20)
+        ],
+        roster(),
+        new Set([REMOTE_ID]),
+        caseId
+      )
+      expect(outcome.applied).toBe(1)
+      expect(outcome.refused.map(({ detail }) => detail)).toEqual([
+        expect.stringContaining(
+          'collides with a pin of this installation in exhibit_annotation_pins'
+        )
+      ])
+      expect(getDb().prepare('SELECT id FROM annotation_pins').all()).toEqual([{ id: 'p8' }])
+      expect(maxAuthorVersionInCase(caseId, REMOTE_ID)).toBe(20)
+      deletePinOf(mine.id)
+      expect(getAnnotationsOf(exhibitId).deletedPins).toEqual([1])
     })
 
     it('rolls back the rows of the table alone when their Exhibit is missing', () => {

@@ -218,6 +218,15 @@ export const ID_PROBE_TABLES = [
   'investigation_runs'
 ] as const
 
+// The two tables of pins, on Captures and on image Exhibits (#2552). The editor names a pin by id
+// alone, so an id is held in one of them at most: the import remap and the receive step each look
+// for it in both (#2577).
+export const PIN_TABLES = ['annotation_pins', 'exhibit_annotation_pins'] as const
+
+export function isPinTable(table: string): table is (typeof PIN_TABLES)[number] {
+  return (PIN_TABLES as readonly string[]).includes(table)
+}
+
 // Id-existence probe for the archive import's collision remap. The id of a
 // Capture deleted from a Shared Case counts as held (#1877): another member's
 // rows kept on it still name it, so an imported Capture must not take it.
@@ -225,7 +234,9 @@ export function hasRowWithId(table: string, id: string): boolean {
   if (!(ID_PROBE_TABLES as readonly string[]).includes(table)) {
     throw new Error(`hasRowWithId: table "${table}" is not permitted`)
   }
-  if (getDb().prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id) !== undefined) return true
+  const probed = isPinTable(table) ? PIN_TABLES : [table]
+  if (probed.some((t) => getDb().prepare(`SELECT 1 FROM ${t} WHERE id = ?`).get(id) !== undefined))
+    return true
   return (
     (table === 'captures' || table === 'exhibits') &&
     getDb().prepare('SELECT 1 FROM deleted_captures WHERE id = ?').get(id) !== undefined

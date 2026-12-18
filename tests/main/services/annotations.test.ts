@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { insertCapture, deleteCapture } from '@main/services/db/captureRepo'
@@ -10,6 +13,13 @@ import {
   deletePin
 } from '@main/services/annotations'
 import { addTagToCapture, createTag } from '@main/services/db/tagRepo'
+import { listCaseMembers, upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import {
+  getInstallationId,
+  initInstallationId,
+  resetInstallationId
+} from '@main/services/installationId'
+import { hueFor } from '@shared/memberHues'
 import type { AnnotationShape } from '@shared/types'
 import { STORED_LAYER_JSON, STORED_SHAPES_JSON } from '../../helpers/storedAnnotationShapes'
 
@@ -261,5 +271,69 @@ describe('annotations service', () => {
     for (const table of ['annotations', 'annotation_pins', 'exhibit_tags']) {
       expect(getDb().prepare(`SELECT * FROM ${table}`).all(), table).toEqual([])
     }
+  })
+
+  // #2542: a layer's pins take its author's member color, by the Members screen's rule.
+  describe("the hue of a layer's author", () => {
+    let dir: string
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'birdbrain-author-hue-'))
+      resetInstallationId()
+      initInstallationId(dir)
+    })
+    afterEach(() => {
+      resetInstallationId()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    // This installation owns the Case; members A and B joined in that order.
+    function sharedCapture() {
+      const cap = makeCapture()
+      const member = (installationId: string, role: 'owner' | 'member', addedAtIndex: number) =>
+        upsertCaseMember({
+          caseId: cap.caseId,
+          installationId,
+          publicKeyPem: `key-${installationId}`,
+          memberCode: installationId === getInstallationId() ? 'OW' : installationId,
+          operatorName: installationId,
+          nodeId: `node-${installationId}`,
+          role,
+          addedAtIndex,
+          revokedAtIndex: null
+        })
+      member(getInstallationId(), 'owner', 0)
+      member('A', 'member', 1)
+      member('B', 'member', 2)
+      return cap
+    }
+
+    function storeAuthorLayer(captureId: string, author: string) {
+      storeLayer(captureId, JSON.stringify([RECT]))
+      getDb().prepare('UPDATE annotations SET author_installation_id = ?').run(author)
+    }
+
+    it("gives this installation's layer the accent", () => {
+      const cap = sharedCapture()
+      expect(save(cap.id, [RECT]).authorHue).toBe('accent')
+      expect(getAnnotations(cap.id).annotations?.authorHue).toBe('accent')
+    })
+
+    it.each([
+      ['A', 1],
+      ['B', 2],
+      ['an installation off the roster', 3]
+    ] as const)("gives %s's layer hue %s, as the Members screen does", (author, hue) => {
+      const cap = sharedCapture()
+      storeAuthorLayer(cap.id, author)
+      expect(getAnnotations(cap.id).annotations?.authorHue).toBe(hue)
+      expect(hue).toBe(hueFor(listCaseMembers(cap.caseId), getInstallationId(), author))
+    })
+
+    it("gives another member's layer its roster hue with no installation id loaded", () => {
+      const cap = sharedCapture()
+      storeAuthorLayer(cap.id, 'B')
+      resetInstallationId()
+      expect(getAnnotations(cap.id).annotations).toMatchObject({ shapes: [RECT], authorHue: 2 })
+    })
   })
 })

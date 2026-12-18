@@ -3,6 +3,7 @@ import useImage from 'use-image'
 import { useCallback, useEffect, useRef } from 'react'
 import type Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
+import type { RosterHue } from '@shared/memberHues'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { RectShape } from '@renderer/components/captures/annotation/shapes/RectShape'
 import { ArrowShape } from '@renderer/components/captures/annotation/shapes/ArrowShape'
@@ -27,6 +28,8 @@ interface Props {
   onDraftCommit?: () => void
   onPinDrop?: (x: number, y: number) => void
   onPinClick?: (pinId: string) => void
+  // The member hue of the layer's author, whose color every pin takes.
+  pinHue?: RosterHue
   containerWidth: number
   containerHeight: number
   scale: number
@@ -67,6 +70,7 @@ export function AnnotationCanvas(props: Props) {
     onDraftCommit,
     onPinDrop,
     onPinClick,
+    pinHue,
     containerWidth,
     containerHeight,
     scale,
@@ -316,6 +320,10 @@ export function AnnotationCanvas(props: Props) {
           <PinShape
             key={s.id}
             shape={s as Extract<AnnotationShape, { kind: 'pin' }>}
+            hue={pinHue}
+            scale={scale}
+            imageWidth={imageWidth}
+            imageHeight={imageHeight}
             selected={selectedId === s.id}
             listening={true}
             draggable={editable && selectedId === s.id}

@@ -1,9 +1,20 @@
 import { describe, it, expect } from 'vitest'
-import { renderAnnotationsSvg } from '@main/services/renderAnnotationsSvg'
+import { renderAnnotationsSvg as renderWithColor } from '@main/services/renderAnnotationsSvg'
 import type { AnnotationShape } from '@shared/types'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
 
 const REDACT = { kind: 'redact', id: 'r', x: 5, y: 5, w: 20, h: 20, mode: 'solid' }
+
+// This installation's pin color, the light-theme --color-accent.
+const ACCENT = '#4346d1'
+const renderAnnotationsSvg = (shapes: AnnotationShape[], width: number, height: number) =>
+  renderWithColor(shapes, width, height, ACCENT)
+
+const OUTLINE = '<path d="M0 0L-9.19-9.19A13 13 0 1 1 9.19-9.19Z" fill="#ffffff" />'
+const fill = (color: string) =>
+  `<path d="M0-2.83L-7.78-10.61A11 11 0 1 1 7.78-10.61Z" fill="${color}" />`
+const number = (x: number, y: number, n: number) =>
+  `<text x="${x}" y="${y}" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#ffffff">${n}</text>`
 
 describe('renderAnnotationsSvg', () => {
   it('returns empty SVG for empty shapes', () => {
@@ -63,16 +74,47 @@ describe('renderAnnotationsSvg', () => {
     expect(svg).toContain('marker-end="url(#arrow)"')
   })
 
-  it('renders a pin as numbered circle', () => {
-    const svg = renderAnnotationsSvg(
+  it("renders a pin as a teardrop in its author's color, tip on the point", () => {
+    const svg = renderWithColor(
       [{ kind: 'pin', id: 'p', x: 25, y: 35, number: 7, pinId: 'pin-7' }],
+      100,
+      100,
+      '#be123c'
+    )
+    expect(svg).toContain(
+      `<g transform="translate(25 35)">${OUTLINE}${fill('#be123c')}</g>${number(25, 20.6, 7)}`
+    )
+  })
+
+  it('escapes the pin color', () => {
+    const svg = renderWithColor(
+      [{ kind: 'pin', id: 'p', x: 50, y: 50, number: 1, pinId: 'p' }],
+      100,
+      100,
+      '"&<'
+    )
+    expect(svg).toContain('fill="&quot;&amp;&lt;"')
+  })
+
+  // A marker that would cross an edge of the image turns about its tip, so the
+  // report draws it whole, with the number upright at the center of its circle.
+  it.each([
+    ['the middle', 50, 50, '', 50, 35.6],
+    ['the top edge', 50, 10, ' rotate(180)', 50, 32.4],
+    ['the left edge', 5, 50, ' rotate(45)', 18.01, 40.99],
+    ['the right edge', 95, 50, ' rotate(-45)', 81.99, 40.99],
+    ['the top left corner', 0, 0, ' rotate(135)', 13.01, 17.01],
+    ['the top right corner', 100, 0, ' rotate(-135)', 86.99, 17.01],
+    ['the bottom edge', 50, 100, '', 50, 85.6]
+  ])('turns a pin at %s', (_where, x, y, rotate, textX, textY) => {
+    const svg = renderAnnotationsSvg(
+      [{ kind: 'pin', id: 'p', x, y, number: 3, pinId: 'p' }],
       100,
       100
     )
-    expect(svg).toContain('<circle')
-    expect(svg).toContain('cx="25"')
-    expect(svg).toContain('cy="35"')
-    expect(svg).toContain('>7</text>')
+    expect(svg).toContain(
+      `<g transform="translate(${x} ${y})${rotate}">${OUTLINE}${fill(ACCENT)}</g>${number(textX, textY, 3)}`
+    )
   })
 
   it.each([
@@ -92,6 +134,7 @@ describe('renderAnnotationsSvg', () => {
 
   // Known answer (ADR-0004): the report image is composited from these exact bytes. Written
   // against the renderer as it was before #2529 and not to be regenerated from a later one.
+  // The pins' bytes were rewritten once, for the marker #2542 approved.
   describe('known answer', () => {
     const svg = (body: string) =>
       '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="36" viewBox="0 0 48 36">' +
@@ -107,8 +150,8 @@ describe('renderAnnotationsSvg', () => {
             '<line x1="40" y1="30.5" x2="12.125" y2="8" stroke="#22c55e" stroke-width="5" marker-end="url(#arrow)" />' +
             '<rect x="0" y="0" width="16" height="4.5" fill="#facc15" fill-opacity="0.4" stroke="none" />' +
             '<rect x="8" y="8" width="12" height="12" fill="#000000" stroke="none" />' +
-            '<circle cx="33.5" cy="21" r="14" fill="#ef4444" stroke="#ffffff" stroke-width="2" />' +
-            '<text x="33.5" y="26" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">7</text>'
+            `<g transform="translate(33.5 21)">${OUTLINE}${fill(ACCENT)}</g>` +
+            number(33.5, 6.6, 7)
         )
       )
     })
@@ -137,8 +180,8 @@ describe('renderAnnotationsSvg', () => {
           '<rect x="-3" y="0" width="0" height="0" stroke="a&amp;&quot;&lt;b" stroke-width="0.5" fill="&quot;&amp;&lt;" />' +
             '<rect x="1" y="2" width="3" height="4" stroke="red" stroke-width="1" fill="none" />' +
             '<rect x="20" y="20" width="-8" height="-6" fill="#000000" stroke="none" />' +
-            '<circle cx="0" cy="-5" r="14" fill="#ef4444" stroke="#ffffff" stroke-width="2" />' +
-            '<text x="0" y="0" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">0</text>'
+            `<g transform="translate(0 -5) rotate(135)">${OUTLINE}${fill(ACCENT)}</g>` +
+            number(13.01, 12.01, 0)
         )
       )
     })

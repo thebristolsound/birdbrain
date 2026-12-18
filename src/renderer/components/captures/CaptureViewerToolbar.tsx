@@ -27,7 +27,25 @@ import { TOAST_OFFSET, TOAST_OFFSET_OVER_BAR } from '@renderer/components/ui/toa
 
 type IconComponent = ComponentType<{ size?: number; strokeWidth?: number }>
 
-// The two icons drawn for the annotation design, on lucide's 24 x 24 grid.
+function DrawIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
+  return (
+    <svg
+      aria-hidden
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3 17c3-3 4.5-9 8-9 3 0 1 7 4 7s4-4 6-5" />
+    </svg>
+  )
+}
+
+// The icons drawn for the annotation design, on lucide's 24 x 24 grid.
 function ArrowIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
   return (
     <svg
@@ -116,7 +134,8 @@ const TOOL_GROUPS: ToolSpec[][] = [
     spec('rect', 'Rectangle', 'R', Square),
     spec('arrow', 'Arrow', 'A', ArrowIcon),
     spec('highlight', 'Highlight', 'H', Highlighter),
-    spec('label', 'Text label', 'T', Type)
+    spec('label', 'Text label', 'T', Type),
+    spec('draw', 'Free-draw', 'D', DrawIcon)
   ],
   [spec('pin', 'Pin', 'P', MapPin)],
   [spec('redact', 'Redaction', 'X', RedactionIcon, 'Redaction: hidden in the report only')]
@@ -130,6 +149,7 @@ export const TOOL_HINTS: Record<AnnotationTool, string> = {
   arrow: 'Drag from tail to point. Shift snaps to 45°.',
   highlight: 'Drag across text',
   label: 'Click to place. Enter to finish.',
+  draw: 'Drag to draw',
   pin: 'Click to drop a pin',
   redact: 'Drag over what the report should hide. The Capture keeps the original.'
 }
@@ -246,6 +266,7 @@ interface BarProps {
   offersColor: boolean
   strokeWidth: number
   setStrokeWidth: (w: number) => void
+  showStroke?: boolean
   size?: LabelSize
   setSize?: (size: LabelSize) => void
   overlayVisible: boolean
@@ -320,6 +341,7 @@ function ToolbarContents({
   offersColor,
   strokeWidth,
   setStrokeWidth,
+  showStroke,
   size,
   setSize,
   overlayVisible,
@@ -452,7 +474,7 @@ function ToolbarContents({
                   </div>
                 </>
               )}
-              {size ? (
+              {size && (
                 <>
                   <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
                     Size
@@ -474,7 +496,8 @@ function ToolbarContents({
                     Label text adapts to stay readable.
                   </p>
                 </>
-              ) : (
+              )}
+              {(showStroke ?? !size) && (
                 <>
                   <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
                     Stroke

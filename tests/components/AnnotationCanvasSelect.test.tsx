@@ -165,6 +165,53 @@ function pick(tool: AnnotationTool) {
 
 const selectionBox = () => Konva.stages[0].findOne<Konva.Rect>('.selection-box')
 
+describe('freehand strokes', () => {
+  it('drops one and two samples, then selects a stroke and scales only its points', () => {
+    pick('draw')
+    click([10, 10], null)
+    drag([10, 10], [30, 20])
+    expect(editor.shapes).toEqual(LAYER)
+    expect(editor.canUndo).toBe(false)
+    press([10, 10])
+    move([30, 20])
+    move([50, 30])
+    release([50, 30])
+    const id = editor.selectedId!
+    expect(editor.shapes.at(-1)).toEqual({
+      id,
+      kind: 'draw',
+      points: [10, 10, 30, 20, 50, 30],
+      stroke: '#a855f7',
+      strokeWidth: 3
+    })
+    const stage = Konva.stages[0]
+    stage.draw()
+    expect(stage.find('.resize-handle')).toHaveLength(8)
+    expect(stage.findOne<Konva.Shape>('.freehand')?.lineCap()).toBe('round')
+    drag([60, 40], [100, 60], 'handle-se')
+    expect(editor.shapes.at(-1)).toMatchObject({ points: [10, 10, 50, 30, 90, 50], strokeWidth: 3 })
+    act(() => editor.undo())
+    expect(editor.shapes.at(-1)).toMatchObject({ points: [10, 10, 30, 20, 50, 30] })
+    pick('select')
+    drag([30, 20], [60, 40], id)
+    act(() => editor.setColor('#22c55e'))
+    act(() => editor.setStrokeWidth(10))
+    expect(editor.shapes.at(-1)).toMatchObject({
+      points: [40, 30, 60, 40, 80, 50],
+      stroke: '#22c55e',
+      strokeWidth: 10
+    })
+    act(() => editor.selectMany(['r', id]))
+    act(() => editor.moveSelected(1, 0))
+    expect(editor.shapes[0]).toMatchObject({ x: 101 })
+    expect(editor.shapes.at(-1)).toMatchObject({ points: [41, 30, 61, 40, 81, 50] })
+    act(() => editor.removeSelected())
+    expect(editor.shapes).toEqual(LAYER.slice(1))
+    act(() => editor.undo())
+    expect(editor.shapes.at(-1)?.id).toBe(id)
+  })
+})
+
 describe('labels', () => {
   const field = () => document.querySelector('textarea')!
   const type = (value: string) => fireEvent.change(field(), { target: { value } })
@@ -230,6 +277,13 @@ describe('labels', () => {
     act(() => editor.setColor('#facc15'))
     expect(editor.shapes.at(-1)).toMatchObject({ x: 20, y: 50, size: 'S', color: '#facc15' })
     expect(node.findOne<Konva.Text>('Text')?.fill()).toBe('#09090b')
+    expect(editor.showStroke).toBe(false)
+    act(() => editor.selectMany([id, 'r']))
+    expect(editor.showStroke).toBe(true)
+    act(() => editor.setSize('M'))
+    act(() => editor.setStrokeWidth(6))
+    expect(editor.shapes[0]).toMatchObject({ strokeWidth: 6 })
+    expect(editor.shapes.at(-1)).toMatchObject({ size: 'M' })
   })
 })
 

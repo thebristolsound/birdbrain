@@ -1843,6 +1843,13 @@ export type LabelSize = 'S' | 'M' | 'L'
 
 export type AnnotationShape =
   | {
+      kind: 'draw'
+      id: string
+      points: number[]
+      stroke: string
+      strokeWidth: number
+    }
+  | {
       kind: 'label'
       id: string
       x: number

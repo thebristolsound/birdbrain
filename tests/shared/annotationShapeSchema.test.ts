@@ -5,6 +5,30 @@ import type { AnnotationShape } from '@shared/types'
 import { STORED_SHAPES_JSON } from '../helpers/storedAnnotationShapes'
 
 describe('AnnotationShapeSchema', () => {
+  it('rejects incomplete or unsafe strokes and labels', () => {
+    const draw = {
+      kind: 'draw',
+      id: 'd',
+      points: [1, 2, 3, 4, 5, 6],
+      stroke: '#a855f7',
+      strokeWidth: 3
+    }
+    const label = { kind: 'label', id: 't', x: 2, y: 3, color: '#f97316', size: 'M', text: 'x' }
+    for (const patch of [
+      { points: [1, 2, 3, 4] },
+      { points: [1, 2, 3, 4, 5, 6, 7] },
+      { points: Array(8194).fill(0) },
+      { stroke: 'url(#x)' },
+      { strokeWidth: 0 },
+      { strokeWidth: 11 },
+      { strokeWidth: 1.5 }
+    ]) {
+      expect(AnnotationShapeSchema.safeParse({ ...draw, ...patch }).success).toBe(false)
+    }
+    for (const patch of [{ size: 'XL' }, { wrapWidth: 59 }, { text: ' ' }, { color: 'url(#x)' }]) {
+      expect(AnnotationShapeSchema.safeParse({ ...label, ...patch }).success).toBe(false)
+    }
+  })
   // `pnpm typecheck` fails here when a kind or a field is in one of the two and not the other.
   it('describes the shapes the AnnotationShape type does', () => {
     expectTypeOf<z.infer<typeof AnnotationShapeSchema>>().toEqualTypeOf<AnnotationShape>()

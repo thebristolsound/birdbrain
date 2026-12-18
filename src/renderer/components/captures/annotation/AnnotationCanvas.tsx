@@ -3,11 +3,13 @@ import useImage from 'use-image'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type Konva from 'konva'
 import { LabelField } from './LabelField'
+import { DrawShape } from './shapes/DrawShape'
 import { TextShape } from './shapes/TextShape'
 import type { AnnotationShape, LabelSize } from '@shared/types'
 import type { RosterHue } from '@shared/memberHues'
 import type {
   AnnotationTool,
+  DraftPatch,
   Deletion
 } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { RectShape } from '@renderer/components/captures/annotation/shapes/RectShape'
@@ -60,7 +62,7 @@ interface Props {
   onLabelFinish?: (text: string) => void
   onDraftCancel?: () => void
   onDraftBegin?: (shape: AnnotationShape) => void
-  onDraftExtend?: (patch: Partial<Omit<AnnotationShape, 'kind' | 'id'>>) => void
+  onDraftExtend?: (patch: DraftPatch) => void
   // Stores the draft, and returns what was stored: nothing when it was too small to keep.
   onDraftCommit?: () => AnnotationShape | null | void
   onPinDrop?: (x: number, y: number) => void
@@ -340,7 +342,9 @@ export function AnnotationCanvas(props: Props) {
     const pos = pointer(stage, evt as MouseEvent)
     if (!pos) return
     // Shift keeps a rectangle square and an arrow on 45 degree steps.
-    if (draft.kind === 'arrow') {
+    if (draft.kind === 'draw') {
+      onDraftExtend?.({ point: pos })
+    } else if (draft.kind === 'arrow') {
       const end = evt.shiftKey ? snap45(start, pos) : pos
       onDraftExtend?.({ x2: end.x, y2: end.y })
       setReadoutHandle('end')
@@ -454,7 +458,9 @@ export function AnnotationCanvas(props: Props) {
         drawButtonRef.current = e.evt.button
         onDraftBegin?.(shape)
       }
-      if (tool === 'rect') {
+      if (tool === 'draw') {
+        beginDraft({ kind: 'draw', id: uid(), points: [x, y], stroke: color, strokeWidth })
+      } else if (tool === 'rect') {
         beginDraft({
           kind: 'rect',
           id: uid(),
@@ -673,13 +679,19 @@ export function AnnotationCanvas(props: Props) {
   const allShapes = draft ? [...placed.filter((s) => s.id !== draft.id), draft] : placed
   const redacts = allShapes.filter((s) => s.kind === 'redact')
   const markup = allShapes.filter(
-    (s) => s.kind === 'rect' || s.kind === 'highlight' || s.kind === 'arrow' || s.kind === 'label'
+    (s) =>
+      s.kind === 'rect' ||
+      s.kind === 'highlight' ||
+      s.kind === 'arrow' ||
+      s.kind === 'label' ||
+      s.kind === 'draw'
   )
   const pins = allShapes.filter((s) => s.kind === 'pin')
   const view = { scale, imageWidth, imageHeight }
   const onHover = editable ? setHoverId : undefined
 
   const drawShape = (s: AnnotationShape, listening: boolean) => {
+    if (s.kind === 'draw') return <DrawShape shape={s} listening={listening} />
     if (s.kind === 'label')
       return s === draft ? null : <TextShape shape={s} listening={listening} />
     if (s.kind === 'redact') return <RedactShape shape={s} listening={listening} />

@@ -24,6 +24,23 @@ const DRY_MS = 450
  * settles to its size, an arrow's head pops, a highlight dries.
  */
 function enter(group: Konva.Group, shape: AnnotationShape): (() => void) | undefined {
+  if (shape.kind === 'draw') {
+    const line = group.findOne<Konva.Shape>('.freehand')
+    if (!line) return
+    let width = shape.strokeWidth + 2
+    line.strokeWidth(width)
+    return run({
+      from: width,
+      to: shape.strokeWidth,
+      duration: SETTLE_MS / 1000,
+      onUpdate: (value) => {
+        // Leave a width the Operator picked during the animation alone.
+        if (line.strokeWidth() !== width) return
+        width = value
+        line.strokeWidth(value)
+      }
+    })
+  }
   if (shape.kind === 'highlight') {
     const rect = group.findOne('Rect')
     if (!rect) return

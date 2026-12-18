@@ -20,7 +20,10 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     <div>
       <span data-testid="canvas-shapes">
         {props.shapes
-          .map((s) => `${s.id}@${'x' in s ? `${s.x},${s.y}` : `${s.x1},${s.y1}`}`)
+          .map(
+            (s) =>
+              `${s.id}@${s.kind === 'draw' ? s.points.slice(0, 2).join(',') : 'x' in s ? `${s.x},${s.y}` : `${s.x1},${s.y1}`}`
+          )
           .join(' ')}
       </span>
       <span data-testid="canvas-selected">{(props.selectedIds ?? []).join(',')}</span>

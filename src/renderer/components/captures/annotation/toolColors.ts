@@ -16,10 +16,16 @@ export const ANNOTATION_COLORS = [
 const OFFERED = new Set<string>(ANNOTATION_COLORS.map(({ value }) => value))
 
 // The drawing tools that take a color. A pin takes its author's color and a Redaction none.
-export type ColorTool = 'rect' | 'arrow' | 'highlight' | 'label'
+export type ColorTool = 'rect' | 'arrow' | 'highlight' | 'label' | 'draw'
 
 export function isColorTool(tool: AnnotationTool): tool is ColorTool {
-  return tool === 'rect' || tool === 'arrow' || tool === 'highlight' || tool === 'label'
+  return (
+    tool === 'rect' ||
+    tool === 'arrow' ||
+    tool === 'highlight' ||
+    tool === 'label' ||
+    tool === 'draw'
+  )
 }
 
 // Each tool's color on a fresh installation.
@@ -27,7 +33,8 @@ export const STARTING_COLORS: Record<ColorTool, string> = {
   rect: '#ef4444',
   arrow: '#f97316',
   highlight: '#facc15',
-  label: '#ef4444'
+  label: '#ef4444',
+  draw: '#a855f7'
 }
 
 export type ToolColors = Record<ColorTool, string>
@@ -63,7 +70,8 @@ export function readToolColors(): ToolColors {
     rect: pick('rect'),
     arrow: pick('arrow'),
     highlight: pick('highlight'),
-    label: pick('label')
+    label: pick('label'),
+    draw: pick('draw')
   }
 }
 
@@ -73,20 +81,20 @@ export function writeToolColors(colors: ToolColors): void {
 
 /** The color a stored shape is drawn in, for the shapes that take one. */
 export function shapeColor(shape: AnnotationShape): string | null {
-  if (shape.kind === 'rect' || shape.kind === 'arrow') return shape.stroke
+  if ('stroke' in shape) return shape.stroke
   if (shape.kind === 'highlight' || shape.kind === 'label') return shape.color
   return null
 }
 
 /** The shape in a new color; a shape that takes none comes back as it was. */
 export function withColor(shape: AnnotationShape, color: string): AnnotationShape {
-  if (shape.kind === 'rect' || shape.kind === 'arrow') return { ...shape, stroke: color }
+  if ('stroke' in shape) return { ...shape, stroke: color }
   if (shape.kind === 'highlight' || shape.kind === 'label') return { ...shape, color }
   return shape
 }
 
-/** The shape with a new stroke width; only rectangles and arrows have one. */
+/** The shape with a new stroke width; rectangles, arrows and freehand strokes have one. */
 export function withStroke(shape: AnnotationShape, strokeWidth: number): AnnotationShape {
-  if (shape.kind === 'rect' || shape.kind === 'arrow') return { ...shape, strokeWidth }
+  if ('stroke' in shape) return { ...shape, strokeWidth }
   return shape
 }

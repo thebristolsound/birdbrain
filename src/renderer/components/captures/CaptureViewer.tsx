@@ -669,6 +669,7 @@ function ScreenshotTabPanel({
     offersColor: editor.offersColor,
     strokeWidth: editor.strokeWidth,
     setStrokeWidth: editor.setStrokeWidth,
+    showStroke: editor.showStroke,
     size: editor.size,
     setSize: editor.setSize,
     overlayVisible,

@@ -7,6 +7,7 @@ import {
   pinNumberCenter,
   pinTilt
 } from '@shared/pinMarker'
+import { strokePath } from '@shared/freehand'
 import { labelLayout, LABEL_PAD_X, LABEL_PAD_Y, type Label } from '@shared/annotationLabel'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import type { AnnotationShape } from '@shared/types'
@@ -80,6 +81,9 @@ function labelToSvg(s: Label): string {
 }
 
 function shapeToSvg(s: AnnotationShape, ctx: PinContext): string {
+  if (s.kind === 'draw') {
+    return `<path d="${strokePath(s.points)}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" fill="none" stroke-linecap="round" stroke-linejoin="round" />`
+  }
   if (s.kind === 'label') return labelToSvg(s)
   if (s.kind === 'rect') {
     return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" fill="${s.fill ? escape(s.fill) : 'none'}" />`

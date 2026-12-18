@@ -17,6 +17,24 @@ const number = (x: number, y: number, n: number) =>
   `<text x="${x}" y="${y}" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#ffffff">${n}</text>`
 
 describe('renderAnnotationsSvg', () => {
+  it('uses each inner sample as the control point up to the next midpoint', () => {
+    const svg = renderAnnotationsSvg(
+      [
+        {
+          kind: 'draw',
+          id: 'd',
+          points: [10, 20, 20, 0, 30, 31, 50, 40],
+          stroke: '#a855f7',
+          strokeWidth: 4
+        }
+      ],
+      100,
+      100
+    )
+    expect(svg.split('</defs>')[1]).toBe(
+      '<path d="M10 20 Q20 0 25 15.5 Q30 31 40 35.5 L50 40" stroke="#a855f7" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>'
+    )
+  })
   it('places wrapped label lines and explicit breaks at the same baselines, escaping XML', () => {
     const svg = renderAnnotationsSvg(
       [

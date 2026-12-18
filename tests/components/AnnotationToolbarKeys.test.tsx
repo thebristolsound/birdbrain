@@ -371,6 +371,21 @@ describe('each tool keeps its own color (#2534)', () => {
       .filter((b) => b.getAttribute('aria-current') === 'true')
       .map((b) => b.getAttribute('aria-label'))
 
+  it('uses D for freehand strokes, starting in violet with a separate color', async () => {
+    await startAnnotating()
+    fireEvent.keyDown(window, { key: 'd' })
+    expect(button('Free-draw').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe('Drag to draw')
+    openPanel()
+    expect(chosen()).toEqual(['Violet'])
+    fireEvent.click(button('Orange'))
+    fireEvent.click(button('Text label'))
+    expect(chosen()).toEqual(['Red'])
+    fireEvent.click(button('Free-draw'))
+    expect(chosen()).toEqual(['Orange'])
+    expect(within(panel()).getByRole('slider').getAttribute('max')).toBe('10')
+  })
+
   it('uses T for labels and offers size instead of stroke width', async () => {
     await startAnnotating()
     fireEvent.keyDown(window, { key: 't' })
@@ -560,6 +575,11 @@ describe('hiding and showing the annotations (#2543)', () => {
     fireEvent.keyDown(window, { key: 'v' })
     expect(button('Select').getAttribute('aria-pressed')).toBe('true')
     expect(nudges()).toBe(2)
+    for (const key of ['t', 'd']) fireEvent.keyDown(window, { key })
+    fireEvent.click(button('Text label'))
+    fireEvent.click(button('Free-draw'))
+    expect(nudges()).toBe(6)
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('starts annotating with the annotations still hidden after hiding them to read', async () => {

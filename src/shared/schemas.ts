@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MAX_STROKE_POINTS } from './freehand'
 import { MIN_LABEL_WIDTH } from '@shared/annotationLabel'
 import { DEFAULT_TSA_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import {
@@ -1555,6 +1556,17 @@ export const WorkingCopyMarkerSchema = z.object({
 const annotationBox = { x: z.number(), y: z.number(), w: z.number(), h: z.number() }
 
 export const AnnotationShapeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('draw'),
+    id: z.string(),
+    points: z
+      .array(z.number())
+      .min(6)
+      .max(2 * MAX_STROKE_POINTS)
+      .refine((points) => points.length % 2 === 0),
+    stroke: z.string().regex(/^#[\da-f]{6}$/i),
+    strokeWidth: z.number().int().min(1).max(10)
+  }),
   z.object({
     kind: z.literal('label'),
     id: z.string(),

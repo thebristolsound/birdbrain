@@ -61,6 +61,7 @@ describe('annotations service', () => {
       'label',
       '{"kind":"label","id":"l","x":2,"y":3,"text":"WW WW","color":"#ef4444","size":"S","wrapWidth":60}'
     ],
+    ['draw', '{"kind":"draw","id":"d","points":[1,3,4,0,6,8],"stroke":"#a855f7","strokeWidth":4}'],
     ['all five', STORED_LAYER_JSON.slice(1, -1)]
   ])('loads and saves a stored layer of kind %s without changing its text', (_kind, shapeJson) => {
     const cap = makeCapture()

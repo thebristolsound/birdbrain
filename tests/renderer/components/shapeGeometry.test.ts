@@ -17,6 +17,33 @@ import {
 const view = { scale: 1, imageWidth: 1000, imageHeight: 1000 }
 const PIN = { kind: 'pin' as const, id: 'p', pinId: 'q', number: 1, x: 5, y: 5 }
 
+describe('freehand geometry', () => {
+  const draw: AnnotationShape = {
+    kind: 'draw',
+    id: 'd',
+    points: [2, 22, 12, 2, 22, 22],
+    stroke: '#a855f7',
+    strokeWidth: 4
+  }
+  it('selects a curve through the box but misses empty space in its bounds', () => {
+    expect(touchesBox(draw, { x: 12, y: 8, w: 2, h: 1 }, view)).toBe(true)
+    expect(touchesBox(draw, { x: 12, y: 17, w: 2, h: 1 }, view)).toBe(false)
+    expect(touchesBox(draw, { x: 21, y: 21, w: 1, h: 1 }, view)).toBe(true)
+  })
+  it('scales a line along its one axis without changing the pen', () => {
+    const flat = { ...draw, points: [0, 5, 5, 5, 10, 5] }
+    expect(resizeShape(flat, 'nw', -10, -10, false)).toEqual({
+      ...flat,
+      points: [-10, 5, 0, 5, 10, 5]
+    })
+    expect(resizeShape({ ...draw, points: [5, 0, 5, 5, 5, 10] }, 'se', 12, 10, false)).toEqual({
+      ...draw,
+      points: [5, 0, 5, 10, 5, 20]
+    })
+    expect(readout(draw)).toBe('24 × 24')
+  })
+})
+
 describe('translateShape', () => {
   it('moves each kind and keeps every other field', () => {
     const arrow: AnnotationShape = {

@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { AnnotationsBundle } from '@shared/types'
+import type Konva from 'konva'
 import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
 import { createCase, SCREENSHOT_PNG_BASE64, seedCapture, serverToken } from './fixtures/seed'
@@ -364,11 +365,30 @@ test.describe('Annotations', () => {
     const open = (page: Page, title: string) =>
       page.getByTestId('capture-item').filter({ hasText: title }).first().click()
 
+    async function fitEditor(page: Page, count: number) {
+      await page.getByRole('button', { name: 'Fit', exact: true }).click()
+      // Let the Fit animation and any saved layer finish loading before a drag.
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+            const center = stage.getAbsoluteTransform().point({ x: 300, y: 200 })
+            if (
+              Math.abs(center.x - stage.width() / 2) > 1 ||
+              Math.abs(center.y - stage.height() / 2) > 1
+            )
+              return -1
+            return stage.find('.annotation').length
+          })
+        )
+        .toBe(count)
+    }
+
     async function blankEditor(page: Page) {
       const { second } = await seedTwo(page)
       await open(page, 'Blank Page')
       await page.getByTestId('annotate-button').click()
-      await page.getByRole('button', { name: 'Fit', exact: true }).click()
+      await fitEditor(page, 0)
       const stage = page.locator('.konvajs-content').first()
       await expect(stage).toBeVisible()
       const box = (await stage.boundingBox())!
@@ -383,6 +403,66 @@ test.describe('Annotations', () => {
         }, second)
       return { x, y, stored }
     }
+
+    test('draws, scales, reloads, moves and undoes a freehand stroke', async ({ page }) => {
+      const { x, y, stored } = await blankEditor(page)
+      const press = (key: string) => page.keyboard.press(key)
+      const stroke = async () => {
+        const s = (await stored())[0]
+        return s?.kind === 'draw' ? s : undefined
+      }
+      await press('d')
+      await expect(page.getByRole('button', { name: 'Free-draw' })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      )
+      await page.mouse.move(x - 80, y - 40)
+      await page.mouse.down()
+      await page.mouse.move(x, y + 40, { steps: 12 })
+      await page.mouse.move(x + 80, y - 40, { steps: 12 })
+      await page.mouse.up()
+      await expect.poll(stroke).toMatchObject({ stroke: '#a855f7', strokeWidth: 3 })
+      const original = (await stroke())!
+      expect(original.points.length).toBeGreaterThan(4)
+      await press('v')
+      // The browser may coalesce moves around the turn, changing the sample bounds.
+      const grip = await page.evaluate(() => {
+        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+        const box = stage.container().getBoundingClientRect()
+        const handles = stage.find('.resize-handle')
+        const corner = stage.findOne('#handle-se')!.getAbsolutePosition()
+        return { count: handles.length, x: box.left + corner.x, y: box.top + corner.y }
+      })
+      expect(grip.count).toBe(8)
+      await page.mouse.move(grip.x, grip.y)
+      await page.mouse.down()
+      await page.mouse.move(grip.x + 40, grip.y + 20, { steps: 6 })
+      await page.mouse.up()
+      await expect
+        .poll(async () => (await stroke())?.points.at(-2))
+        .toBeGreaterThan(original.points.at(-2)! + 30)
+      const scaled = (await stroke())!
+      expect(scaled.strokeWidth).toBe(3)
+      expect(Math.abs(scaled.points[0] - original.points[0])).toBeLessThanOrEqual(1)
+      await press('Control+z')
+      await expect.poll(stroke).toEqual(original)
+      await page.getByRole('button', { name: /^Done/ }).click()
+      await page.getByRole('tab', { name: 'Text', exact: true }).click()
+      await page.getByRole('tab', { name: 'Screenshot' }).click()
+      await page.getByTestId('annotate-button').click()
+      await fitEditor(page, 1)
+      await press('v')
+      await page.mouse.click(x - 40, y)
+      await expect(page.getByRole('button', { name: 'Delete selected shape' })).toBeEnabled()
+      await press('Shift+ArrowRight')
+      await expect
+        .poll(async () => Math.abs(((await stroke())?.points[0] ?? 0) - original.points[0] - 10))
+        .toBeLessThanOrEqual(1)
+      await press('Delete')
+      await expect.poll(stored).toEqual([])
+      await press('Control+z')
+      await expect.poll(stroke).toMatchObject({ id: original.id })
+    })
 
     test('places, edits, reloads and clears a text label', async ({ page }) => {
       const { x, y, stored } = await blankEditor(page)
@@ -423,32 +503,8 @@ test.describe('Annotations', () => {
       await page.getByRole('tab', { name: 'Text', exact: true }).click()
       await page.getByRole('tab', { name: 'Screenshot' }).click()
       await page.getByTestId('annotate-button').click()
-      await button('Fit').click()
+      await fitEditor(page, 1)
       await page.keyboard.press('t')
-      // Wait for the stored label to paint again on the remounted stage.
-      await expect
-        .poll(() =>
-          page.evaluate(
-            ({ x, y }) => {
-              const canvas =
-                document.querySelectorAll<HTMLCanvasElement>('.konvajs-content canvas')[1]
-              if (!canvas) return false
-              const box = canvas.getBoundingClientRect()
-              return (
-                canvas
-                  .getContext('2d')!
-                  .getImageData(
-                    ((x + 12 - box.left) * canvas.width) / box.width,
-                    ((y + 12 - box.top) * canvas.height) / box.height,
-                    1,
-                    1
-                  ).data[3] > 0
-              )
-            },
-            { x, y }
-          )
-        )
-        .toBe(true)
       await page.mouse.click(x + 12, y + 12)
       await expect(field).toHaveValue(original.text)
       await field.fill('')

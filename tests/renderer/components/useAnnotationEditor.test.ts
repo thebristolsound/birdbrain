@@ -177,7 +177,7 @@ describe('useAnnotationEditor', () => {
   })
 
   it('undoing a pin keeps another shape selected', () => {
-    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 2, h: 2, color: '#ff0' }
+    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 20, h: 20, color: '#ff0' }
     const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
     const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [box], onPinRemoved }))
     act(() => result.current.beginDraft(gone))
@@ -191,7 +191,7 @@ describe('useAnnotationEditor', () => {
 
   it('removing a pin keeps the redo step of another shape', () => {
     const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
-    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 2, h: 2, color: '#ff0' }
+    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 20, h: 20, color: '#ff0' }
     const { result } = renderHook(() =>
       useAnnotationEditor({ initialShapes: [gone], onPinRemoved })
     )
@@ -273,8 +273,8 @@ describe('useAnnotationEditor', () => {
         id: 's1',
         x: 0,
         y: 0,
-        w: 1,
-        h: 1,
+        w: 10,
+        h: 10,
         stroke: '#000',
         strokeWidth: 1
       })
@@ -314,7 +314,7 @@ describe('useAnnotationEditor', () => {
       h: 8,
       mode: 'solid' as const
     }
-    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 2, h: 2, color: '#ff0' }
+    const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 20, h: 20, color: '#ff0' }
     const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [pin], onPinRemoved }))
     const draw = (shape: AnnotationShape) =>
       act(() => {

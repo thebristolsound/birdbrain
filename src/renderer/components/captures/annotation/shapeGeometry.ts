@@ -289,7 +289,8 @@ export function resizeShape(
       minW: MIN_LABEL_WIDTH,
       minH: 0
     })
-    return { ...shape, x, wrapWidth: w }
+    // Subtracting fractional edges can land just under the minimum, which the schema refuses.
+    return { ...shape, x, wrapWidth: Math.max(MIN_LABEL_WIDTH, w) }
   }
   if (shape.kind === 'draw') {
     const from = strokeBox(shape)

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { AnnotationShapeSchema } from '@shared/schemas'
 import type { AnnotationShape } from '@shared/types'
 import {
   boxFromPoints,
@@ -212,6 +213,25 @@ describe('resizeBox', () => {
 })
 
 describe('resizeShape', () => {
+  it('stops a label at 60 px wide from any position, and the schema takes what it stores', () => {
+    const label = {
+      kind: 'label' as const,
+      id: 'l',
+      y: 10,
+      text: 'WW WW',
+      color: '#ef4444',
+      size: 'M' as const
+    }
+    for (let i = 0; i < 200; i++) {
+      for (const handle of ['e', 'w'] as const) {
+        const x = i * 7.3 + 1 / 3
+        const next = resizeShape({ ...label, x }, handle, handle === 'e' ? -500 : 500, 0, false)
+        expect(next).toMatchObject({ wrapWidth: expect.closeTo(60, 9) })
+        expect(AnnotationShapeSchema.safeParse(next).success).toBe(true)
+      }
+    }
+  })
+
   it('squares only a rectangle under Shift', () => {
     expect(resizeShape(RECT, 'se', 0, 0, true)).toEqual({ ...RECT, w: 200, h: 200 })
     const redact = { kind: 'redact' as const, id: 'x', ...BOX, mode: 'solid' as const }

@@ -28,9 +28,13 @@ export const XML_FORBIDDEN =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 /* eslint-enable no-control-regex */
 
+// Line ends other than a newline. The SVG engine starts a new line at U+2028 and U+2029 itself,
+// below the label's fill.
+const LINE_ENDS = /\r\n?|[\u2028\u2029]/g
+
 /** Label text as it may be stored: what XML forbids removed, and every line end a newline. */
 export function cleanLabelText(text: string): string {
-  return text.replace(new RegExp(XML_FORBIDDEN.source, 'g'), '').replace(/\r\n?/g, '\n')
+  return text.replace(new RegExp(XML_FORBIDDEN.source, 'g'), '').replace(LINE_ENDS, '\n')
 }
 
 function advanceOf(segment: string, fontSize: number): number {
@@ -50,14 +54,16 @@ export function labelLayout(label: Label) {
   const limit = (label.wrapWidth ?? Infinity) - 2 * LABEL_PAD_X
   const lines: string[] = []
   let widest = 0
-  for (const paragraph of label.text.replaceAll('\t', '    ').split(/\r?\n/)) {
+  const text = label.text.replaceAll('\t', '    ').replace(LINE_ENDS, '\n')
+  for (const paragraph of text.split('\n')) {
     let line = ''
     let width = 0
     let breakAt = 0
     let breakWidth = 0
     for (const { segment } of graphemes.segment(paragraph)) {
       const advance = advanceOf(segment, fontSize)
-      if (width + advance > limit && segment !== ' ') {
+      // Twice when the word carried past a space still leaves no room for this character.
+      while (width + advance > limit && segment !== ' ' && line) {
         // Break at a space when possible, otherwise split a long word.
         lines.push(line.slice(0, breakAt || line.length).trimEnd())
         line = line.slice(breakAt || line.length)

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { labelLayout, type Label } from '@shared/annotationLabel'
+import { cleanLabelText, labelLayout, type Label } from '@shared/annotationLabel'
 import { AnnotationShapeSchema } from '@shared/schemas'
 
 const label: Label = {
@@ -28,6 +28,19 @@ it('lays out the same words for Konva and the report, without storing the soft b
   expect(labelLayout({ ...label, wrapWidth: 60, size: 'L', text: 'WWWW\n\n👩‍💻👩‍💻👩‍💻' }).lines).toEqual(
     ['WW', 'WW', '', '👩‍💻👩‍💻', '👩‍💻']
   )
+})
+
+it('keeps every wrapped line inside the width, a word carried past a space too', () => {
+  const { lines, widths } = labelLayout({ ...label, wrapWidth: 60, text: 'i iiiWWW' })
+  expect(lines).toEqual(['i', 'iiiWW', 'W'])
+  // 60 px less the 8 px at each side.
+  for (const width of widths) expect(width).toBeLessThanOrEqual(44)
+})
+
+it('starts a new line at every line end, the two Unicode separators included', () => {
+  const text = 'a\u2028b\u2029c\r\nd\re\nf'
+  expect(labelLayout({ ...label, text }).lines).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+  expect(cleanLabelText(text)).toBe('a\nb\nc\nd\ne\nf')
 })
 
 it.each(['#f97316', '#22c55e', '#facc15'])('uses black on %s', (color) => {

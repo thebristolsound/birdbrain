@@ -187,6 +187,7 @@ export function AnnotationEditor(props: Props) {
         imageUrl={imageUrl}
         imageWidth={imageWidth}
         imageHeight={imageHeight}
+        pinHue={bundle?.annotations?.authorHue}
         shapes={overlayVisible ? editor.shapes : []}
         draft={overlayVisible ? editor.draft : null}
         selectedId={editor.selectedId}

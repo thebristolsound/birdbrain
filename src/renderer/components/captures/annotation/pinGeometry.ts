@@ -1,11 +1,8 @@
 import type { CSSProperties } from 'react'
+import { PIN_HEIGHT, pinHangsBelow } from '@shared/pinMarker'
 import type { AnnotationShape } from '@shared/types'
 
 export type PinAnnotation = Extract<AnnotationShape, { kind: 'pin' }>
-
-// The drawn pin's radius in image pixels. The popover offset reads it too, so
-// the popover clears the pin at every zoom.
-export const PIN_RADIUS = 14
 
 // Half the popover's 224px width plus a margin, so it never hangs off an edge.
 const POPOVER_HALF_WIDTH = 112
@@ -31,8 +28,11 @@ export function pinPopoverStyle(
   const minX = POPOVER_HALF_WIDTH + POPOVER_EDGE
   const maxX = containerWidth - minX
   const left = maxX > minX ? Math.min(Math.max(x, minX), maxX) : x
-  const offset = PIN_RADIUS * scale + POPOVER_GAP
   const above = shape.y > imageHeight * FLIP_ABOVE_AT
+  // The marker keeps its screen size at every zoom, so the popover clears its
+  // full height on the side it hangs, and only the gap on the other.
+  const onMarkerSide = above !== pinHangsBelow(shape.y, imageHeight, scale)
+  const offset = (onMarkerSide ? PIN_HEIGHT : 0) + POPOVER_GAP
   return {
     left,
     top: shape.y * scale + panY,

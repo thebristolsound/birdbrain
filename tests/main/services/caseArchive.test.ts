@@ -878,6 +878,17 @@ describe('caseArchive import', () => {
   })
 
   // Version 17 changed no archive content, so the version before it imports unchanged.
+  // A known answer for the pin notes of #2540: the archive above is what the release before them
+  // writes, a pin with its text in its own row and no Note, and the restored pin shows that text.
+  it("restores an earlier release's pin with its text", async () => {
+    const { newCaseId } = await importCaseArchive(archivePath)
+
+    const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
+    expect(getAnnotations(restored.id).pins.map((p) => [p.number, p.body])).toEqual([
+      [1, 'Pin body']
+    ])
+  })
+
   it('imports a version-16 archive as it did before the bump to 17', async () => {
     rewritePackageJson(archivePath, (header) => ({ ...header, schemaVersion: 16 }))
 

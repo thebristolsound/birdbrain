@@ -11,6 +11,7 @@ import {
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import * as noteRepo from '@main/services/db/noteRepo'
+import { casePins } from '@main/services/db/pinNoteRepo'
 import * as waybackRefRepo from '@main/services/db/waybackRefRepo'
 import { getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
@@ -541,7 +542,8 @@ export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
  *
  * A Capture Mention in the note's body is a third pointer, read the same way:
  * it prints the Capture's label into notes.md, so one naming a Case Capture
- * outside the selection withholds the note on the same ground.
+ * outside the selection withholds the note on the same ground. So does a Mention
+ * of a pin's Note, whose label names the Capture or image the pin is on (#2540).
  *
  * An anchor or Mention naming a Capture the Case no longer holds is ignored
  * rather than treated as outside the selection. `anchor_json` and `body_doc`
@@ -561,39 +563,48 @@ export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
  *
  * The Note of a pin on an image Exhibit has no `capture_id`, so the test reads the image its pin
  * is on (#2540, storage design "One rule for a pin's note"). `selectedIds` holds the selected
- * Captures and the selected Exhibits of every other kind.
+ * Captures and the selected Exhibits of every other kind, `caseIds` those of the whole Case, and
+ * `pinnedOn` the Capture or image each pin of the Case is on, by the id the pin shares with its Note.
  */
 export function noteTravelsWithSelection(
   note: Note,
   selectedIds: ReadonlySet<string>,
-  caseCaptureIds: ReadonlySet<string>
+  caseIds: ReadonlySet<string>,
+  pinnedOn: ReadonlyMap<string, string>
 ): boolean {
   const attachedTo = note.pin?.onImage ? note.pin.captureId : note.captureId
   if (attachedTo === undefined || !selectedIds.has(attachedTo)) return false
-  const mentioned = note.bodyDoc
-    ? extractNoteMentions(note.bodyDoc)
-        .filter((mention) => mention.targetType === 'capture')
-        .map((mention) => mention.targetId)
-    : []
-  const pointers = [note.anchor?.captureId, ...mentioned]
-  return pointers.every((id) => id === undefined || !caseCaptureIds.has(id) || selectedIds.has(id))
+  const pointers = [note.anchor?.captureId, ...mentionedExhibits(note.bodyDoc, pinnedOn)]
+  return pointers.every((id) => id === undefined || !caseIds.has(id) || selectedIds.has(id))
+}
+
+// The Captures and images a note's Mentions name: a Capture Mention's own, and for a Mention of a
+// pin's Note the one the pin is on.
+function mentionedExhibits(
+  bodyDoc: string | undefined,
+  pinnedOn: ReadonlyMap<string, string>
+): Array<string | undefined> {
+  if (!bodyDoc) return []
+  return extractNoteMentions(bodyDoc).map(({ targetType, targetId }) =>
+    targetType === 'capture' ? targetId : targetType === 'note' ? pinnedOn.get(targetId) : undefined
+  )
 }
 
 /**
  * Whether a pin's note may leave with a selection export (storage design 2026-12-17, "One rule for
- * a pin's note"; #2540): it has no Mention of a Capture of the Case outside the selection. The
- * legend and notes.md apply the same test, so neither prints what the other leaves out. The pin's
- * own Capture is selected, or the pin would not be printed.
+ * a pin's note"; #2540): it has no Mention of a Capture of the Case outside the selection, nor of a
+ * pin on one. The legend and notes.md apply the same test, so neither prints what the other leaves
+ * out. The pin's own Capture is selected, or the pin would not be printed.
  */
 export function pinNoteTravelsWithSelection(
   pin: Pick<AnnotationPin, 'bodyDoc'>,
-  selectedCaptureIds: ReadonlySet<string>,
-  caseCaptureIds: ReadonlySet<string>
+  selectedIds: ReadonlySet<string>,
+  caseIds: ReadonlySet<string>,
+  pinnedOn: ReadonlyMap<string, string>
 ): boolean {
-  if (!pin.bodyDoc) return true
-  return extractNoteMentions(pin.bodyDoc)
-    .filter((mention) => mention.targetType === 'capture')
-    .every(({ targetId }) => !caseCaptureIds.has(targetId) || selectedCaptureIds.has(targetId))
+  return mentionedExhibits(pin.bodyDoc ?? undefined, pinnedOn).every(
+    (id) => id === undefined || !caseIds.has(id) || selectedIds.has(id)
+  )
 }
 
 /** What the legend prints for a pin whose note the selection keeps back, after its number. */
@@ -661,22 +672,20 @@ export async function generateReport(
   // holds the rule and its grounds.
   //
   // A pin's note leaves only with its pin (#2540): with pins off, notes.md holds the other Notes
-  // and says how many pin notes it leaves out.
-  const listedNotes = options.include.notes ? noteRepo.listNotes(caseId) : null
+  // and says how many pin notes it leaves out. A pin whose Note is not written yet is listed by its
+  // own text, as the Notes screen lists it and the legend prints it.
+  const listedNotes = options.include.notes ? noteRepo.listShownNotes(caseId) : null
   const withPins = pinsIncluded(options.include)
   const caseNotes =
     listedNotes !== null && !withPins ? listedNotes.filter((note) => !isPinNote(note)) : listedNotes
   const pinNotesLeftOut =
     listedNotes !== null && caseNotes !== null ? listedNotes.length - caseNotes.length : 0
-  const selectedCaptureIds = new Set(captures.map((capture) => capture.id))
-  const caseCaptureIds = new Set(allCaptures.map((capture) => capture.id))
-  const selectedIds = new Set([
-    ...selectedCaptureIds,
-    ...scope.fileExhibits.map((exhibit) => exhibit.id)
-  ])
+  const caseIds = new Set([...allCaptures, ...allExhibits].map(({ id }) => id))
+  const selectedIds = new Set([...captures, ...scope.fileExhibits].map(({ id }) => id))
+  const pinnedOn = new Map(casePins(caseId).map((pin) => [pin.id, pin.captureId]))
   const notes =
     caseNotes !== null && scoped
-      ? caseNotes.filter((note) => noteTravelsWithSelection(note, selectedIds, caseCaptureIds))
+      ? caseNotes.filter((note) => noteTravelsWithSelection(note, selectedIds, caseIds, pinnedOn))
       : caseNotes
   // Stated rather than left to be counted, exactly as the excluded-Exhibit count
   // is: without it a notes.md holding three of the Case's ten notes reads as the
@@ -818,7 +827,7 @@ export async function generateReport(
             cap.id,
             scoped
               ? bundle.pins.map((pin) =>
-                  pinNoteTravelsWithSelection(pin, selectedCaptureIds, caseCaptureIds)
+                  pinNoteTravelsWithSelection(pin, selectedIds, caseIds, pinnedOn)
                     ? pin
                     : { ...pin, body: PIN_NOTE_LEFT_OUT }
                 )
@@ -1222,14 +1231,15 @@ export function resolveChainNames(
   return names
 }
 
-/** A note as notes.md states it: its Capture pointers in the ids the chain uses. */
+/** A note as notes.md states it: what it points at, in the ids the chain uses. */
 function noteNamedByChain(note: Note, chainIdOf: (id: string) => string): Note {
   return {
     ...note,
     ...(note.captureId ? { captureId: chainIdOf(note.captureId) } : {}),
     ...(note.anchor
       ? { anchor: { ...note.anchor, captureId: chainIdOf(note.anchor.captureId) } }
-      : {})
+      : {}),
+    ...(note.pin ? { pin: { ...note.pin, captureId: chainIdOf(note.pin.captureId) } } : {})
   }
 }
 

@@ -12,7 +12,7 @@ import {
   deleteNote,
   getNote,
   listNotes,
-  listNotesForScreen,
+  listShownNotes,
   searchNotes,
   searchPinNotes,
   updateNote
@@ -471,7 +471,7 @@ describe('pin notes (#2540)', () => {
         .run(cap.caseId)
       expect(writeOwnPinNotes()).toBe(0)
       expect(listNotes(cap.caseId)).toEqual([])
-      expect(listNotesForScreen(cap.caseId).map((n) => [n.id, n.body, n.pin])).toEqual([
+      expect(listShownNotes(cap.caseId).map((n) => [n.id, n.body, n.pin])).toEqual([
         [
           'theirs',
           'Their text',
@@ -493,7 +493,7 @@ describe('pin notes (#2540)', () => {
            VALUES ('theirs', ?, ?, '', 'Their Note', ?, ?, 'member-b')`
         )
         .run(cap.caseId, cap.id, OLDER, OLDER)
-      expect(listNotesForScreen(cap.caseId).map((n) => [n.id, n.body, n.pin?.readOnly])).toEqual([
+      expect(listShownNotes(cap.caseId).map((n) => [n.id, n.body, n.pin?.readOnly])).toEqual([
         ['theirs', 'Their Note', true]
       ])
       expect(() => upsertPin({ captureId: cap.id, id: 'theirs', body: 'x' })).toThrow(
@@ -572,6 +572,18 @@ describe('pin notes (#2540)', () => {
       expect(found(cap.caseId, 'secret')).toEqual([])
     })
 
+    it('never finds a deleted pin whose Note was left live', () => {
+      const cap = makeCapture()
+      share(cap.caseId)
+      const pin = upsertPin({ captureId: cap.id, body: 'left behind' })
+      // An older release deletes the pin alone, as it knows of no Note.
+      getDb()
+        .prepare('UPDATE annotation_pins SET deleted_at = ? WHERE id = ?')
+        .run('2026-12-18T00:00:00.000Z', pin.id)
+      expect(listNotes(cap.caseId).map((n) => n.body)).toEqual(['left behind'])
+      expect(found(cap.caseId, 'left')).toEqual([])
+    })
+
     it('finds a pin by the text it shows, not by a copy that differs', () => {
       const cap = makeCapture()
       upsertPin({ captureId: cap.id, body: 'shown' })
@@ -590,6 +602,11 @@ describe('pin notes (#2540)', () => {
         )
         .run(cap.caseId, OLDER, OLDER)
       expect(found(cap.caseId, 'text')).toEqual([[1, 'my text']])
+      expect(
+        listShownNotes(cap.caseId)
+          .filter((n) => n.pin)
+          .map((n) => [n.body, n.pin?.readOnly])
+      ).toEqual([['my text', true]])
     })
 
     it('finds a note whose Capture was deleted from a Shared Case, after the live ones', () => {

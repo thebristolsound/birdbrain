@@ -224,28 +224,26 @@ function liveNotes(caseId: string): Note[] {
 // A live pin on a live Capture whose author's Note is not there, so its own copy is its text.
 const showsOwnCopy = (pin: CasePinNote) => !pin.hasNote && !pin.pinDeleted && !pin.captureDeleted
 
-// The Notes screen's list: every Note, and in place of a Note, the text of each live pin of
-// another member whose installation has not written its Note yet (storage design, "Another
-// member's pins").
-export function listNotesForScreen(caseId: string): Note[] {
+// Every note as it is shown, on the Notes screen and in an export: each Note, and for a live pin
+// whose author's Note is not there, the pin's own text (storage design, "Another member's pins").
+export function listShownNotes(caseId: string): Note[] {
   const pins = casePins(caseId)
   const notes = withPins(caseId, liveNotes(caseId), pins)
-  const unwritten = pins.filter((pin) => pin.author !== null && showsOwnCopy(pin))
-  if (unwritten.length === 0) return notes
-  return [...notes, ...pinCopies(caseId, unwritten)].sort((a, b) =>
+  return [...notes, ...pinCopies(caseId, pins.filter(showsOwnCopy))].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt)
   )
 }
 
 // The pins of a Case whose note holds the text, whatever its case (#2548). It searches what each
 // pin shows by the storage design's read rule: its live Note, or its own copy when its author's
-// Note is not there. A deleted Note or pin has no text here, so neither is found, and the deleted
-// rows a Shared Case keeps are never read for their text. The newest Capture comes first and a
-// deleted one last; on a Capture this installation's pins come first, each author's by number.
+// Note is not there. A deleted Note or pin is not found, not even a pin an older release deleted
+// without its Note. Only a deleted Capture's pins, which went with it, are found by the Notes they
+// keep. The newest Capture comes first and a deleted one last; on a Capture this installation's
+// pins come first, each author's by number.
 export function searchPinNotes(caseId: string, query: string): Note[] {
   if (!query.trim()) return []
   const matches = textMatcher(query)
-  const pins = casePins(caseId)
+  const pins = casePins(caseId).filter((pin) => !pin.pinDeleted || pin.captureDeleted)
   const own = (pin: CasePinNote) => (pin.author === null ? 0 : 1)
   const order = new Map(
     [...pins]

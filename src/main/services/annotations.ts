@@ -534,11 +534,8 @@ export function writeOwnPinNotes(): number {
   // alone, which the step reports and does not settle, since copying `body` over a Note would drop
   // its Mentions.
   const differing = ownPinsDifferingFromNote()
-  if (written > 0)
-    logger.info('db', 'db.pin_notes_written', { count: written, reason: ident('written') })
-  if (differing > 0) {
-    logger.info('db', 'db.pin_notes_written', { count: differing, reason: ident('differing') })
-  }
+  if (written > 0) logger.info('db', 'db.pin_notes_written', { count: written })
+  if (differing > 0) logger.info('db', 'db.pin_notes_differ', { count: differing })
   return written
 }
 

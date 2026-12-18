@@ -1363,9 +1363,11 @@ export const LOG_CODES = [
   // Writing the Note of this installation's pins from before #2540 failed at startup for one
   // Case. Those pins show their own text until the next launch tries again.
   'db.pin_notes_failed',
-  // The startup step wrote Notes for this installation's pins (#2540), or found pins whose own
-  // copy differs from their Note, as an older release opened on this database leaves them.
+  // The startup step wrote Notes for this installation's pins (#2540).
   'db.pin_notes_written',
+  // The same step found pins whose own copy differs from their Note, as an older release opened
+  // on this database leaves them. The Note's text is the one shown.
+  'db.pin_notes_differ',
   // An imported row whose path the startup repair (#1610) could not point at
   // a file: none or several carry its id, or the directory could not be read.
   // The row keeps the bare Case id as its path and is retried next launch.

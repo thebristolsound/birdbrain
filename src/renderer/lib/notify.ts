@@ -253,6 +253,7 @@ const CODE_LABELS: Record<LogCode, string> = {
   'db.deleted_pin_text_failed': "Couldn't clear the note of a deleted pin in a case",
   'db.pin_notes_failed': "Couldn't add the notes of a case's pins to its Notes",
   'db.pin_notes_written': 'Added the notes of existing pins to Notes',
+  'db.pin_notes_differ': 'Found pins whose own text differs from their note in Notes',
   'exhibits.backfill_deferred':
     "Held back a case's exhibit migration until an operator name is set in Settings",
   'exhibits.path_unrepaired': "Couldn't repair the file location of an imported exhibit",

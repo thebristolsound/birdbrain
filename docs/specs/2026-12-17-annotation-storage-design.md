@@ -341,10 +341,13 @@ A pin's note leaves the app only when both of these hold, in the legend and in `
    annotations are burned in (`include.annotations`). From #2550 it means that the `Pins and notes`
    switch is on as well.
 2. **The selection allows it.** The pin's Capture or image Exhibit is in the selection, and the note
-   has no Mention of a Capture of the Case outside it. An export of the whole Case always passes.
+   has no Mention of a Capture of the Case outside it. A Mention of a pin's Note is labelled with the
+   title of the Capture or the name of the image the pin is on, so it counts as a Mention of that
+   Capture or image, for an ordinary Note too. An export of the whole Case always passes.
 
-`notes.md` also needs the Notes choice (`include.notes`) to be on, as for every Note. An ordinary
-Note keeps its present rule.
+`notes.md` also needs the Notes choice (`include.notes`) to be on, as for every Note. It holds what
+each pin shows by the read rule, so a pin whose Note is not written yet is there with its own copy,
+as the legend prints it. An ordinary Note otherwise keeps its present rule.
 
 | Pins | Notes | Legend           | `notes.md`                                                      |
 | ---- | ----- | ---------------- | --------------------------------------------------------------- |

@@ -17,17 +17,19 @@ export function pinsTabRows(pins: AnnotationPin[], deleted: number[], query: str
   return [...kept, ...gaps].sort((a, b) => numberOf(a) - numberOf(b))
 }
 
-// A note split around each match of the filter, for the tab to mark the matches.
+// A note split around each match of the filter, for the tab to mark the matches. The match runs on
+// the note as written: a lower-cased copy can differ in length (İ becomes two characters), and its
+// positions would then cut the note in the wrong places.
 export function matchParts(body: string, query: string): Array<{ text: string; match: boolean }> {
-  const q = query.trim().toLowerCase()
+  const q = query.trim()
   if (q === '') return [{ text: body, match: false }]
+  const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
   const parts: Array<{ text: string; match: boolean }> = []
-  const lower = body.toLowerCase()
   let at = 0
-  for (let found = lower.indexOf(q); found !== -1; found = lower.indexOf(q, at)) {
-    if (found > at) parts.push({ text: body.slice(at, found), match: false })
-    parts.push({ text: body.slice(found, found + q.length), match: true })
-    at = found + q.length
+  for (const found of body.matchAll(pattern)) {
+    if (found.index > at) parts.push({ text: body.slice(at, found.index), match: false })
+    parts.push({ text: found[0], match: true })
+    at = found.index + found[0].length
   }
   if (at < body.length) parts.push({ text: body.slice(at), match: false })
   return parts

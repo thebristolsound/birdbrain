@@ -74,13 +74,15 @@ const MEMBER: MemberLayerView = {
   name: 'B Member',
   hue: 1,
   shapes: [THEIR_RECT, THEIR_REDACTION, THEIR_PIN],
-  updatedAt: '2026-12-17T10:00:00.000Z'
+  updatedAt: '2026-12-17T10:00:00.000Z',
+  verified: true
 }
 
 let editor: ReturnType<typeof useAnnotationEditor>
 let preview: boolean
 let members: MemberLayerView[]
 let memberFade: Record<string, number> | undefined
+let ownFade: number | undefined
 const onMemberPress = vi.fn()
 
 function Harness() {
@@ -108,6 +110,7 @@ function Harness() {
       onDraftCommit={editor.commitDraft}
       members={members}
       memberFade={memberFade}
+      ownFade={ownFade}
       onMemberPress={onMemberPress}
       containerWidth={1000}
       containerHeight={800}
@@ -126,6 +129,7 @@ beforeEach(() => {
   preview = false
   members = [MEMBER]
   memberFade = undefined
+  ownFade = undefined
   under = null
   onMemberPress.mockReset()
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
@@ -175,10 +179,8 @@ describe("another member's annotations on the canvas", () => {
       [groupOf(THEIR_PIN), 0.45],
       [groupOf(THEIR_REDACTION), 0.45]
     ])
-    const own = Konva.stages[0].findOne('#own')!
-    const layer = own.getLayer()!
-    const index = (node: Konva.Node) => layer.getChildren().indexOf(node as Konva.Group)
-    for (const group of memberGroups()) expect(index(group)).toBeLessThan(index(own))
+    const ownLayer = Konva.stages[0].findOne('#own')!.getLayer()!
+    for (const group of memberGroups()) expect(group.getLayer()!.index).toBeLessThan(ownLayer.index)
   })
 
   it('comes up to full strength on hover, and its tag says who, what and when', () => {
@@ -201,9 +203,29 @@ describe("another member's annotations on the canvas", () => {
         redaction.fire('mouseenter')
       })
       expect(tags()).toEqual(['B Member', "B Member's Redaction. Read-only."])
+      act(() => {
+        redaction.fire('mouseleave')
+      })
+      // A pin carries its author's color, so it is named on hover alone.
+      const pin = Konva.stages[0].findOne<Konva.Group>(`#${groupOf(THEIR_PIN)}`)!
+      act(() => {
+        pin.fire('mouseenter')
+      })
+      expect(tags()).toEqual(['B Member', 'B Member', 'B Member · Pin · 1 day ago'])
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('marks the name of an author whose rows did not verify, at rest and on hover', () => {
+    members = [{ ...MEMBER, verified: false }]
+    rerender(<Harness />)
+    const tags = () => screen.getAllByTestId('member-annotation-tag').map((t) => t.textContent)
+    expect(tags()).toEqual(['B Member · not verified', 'B Member · not verified'])
+    act(() => {
+      Konva.stages[0].findOne<Konva.Group>(`#${groupOf(THEIR_REDACTION)}`)!.fire('mouseenter')
+    })
+    expect(tags()[1]).toBe("B Member's Redaction. Read-only. · not verified")
   })
 
   it('places each tag above the top left of its annotation', () => {
@@ -254,6 +276,18 @@ describe("another member's annotations on the canvas", () => {
     rerender(<Harness />)
     expect(memberGroups()).toHaveLength(0)
     expect(screen.queryAllByTestId('member-annotation-tag')).toHaveLength(0)
+  })
+
+  it("takes no press on this installation's while Layers fades them out", () => {
+    ownFade = 0.5
+    rerender(<Harness />)
+    const own = Konva.stages[0].findOne('#own')!
+    expect(own.getLayer()!.opacity()).toBe(0.5)
+    expect(own.isListening()).toBe(false)
+    expect(memberGroups().map((g) => g.opacity())).toEqual([0.45, 0.45, 0.45])
+    ownFade = 1
+    rerender(<Harness />)
+    expect(own.isListening()).toBe(true)
   })
 
   it('draws none of them, and no tag, in the preview', () => {

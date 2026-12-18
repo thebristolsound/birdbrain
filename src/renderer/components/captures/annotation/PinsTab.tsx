@@ -14,7 +14,7 @@ import {
   type PinsTabRow
 } from '@renderer/components/captures/annotation/pinsTabModel'
 import { LayersPanel } from '@renderer/components/captures/annotation/LayersPanel'
-import type { LayerRow } from '@renderer/components/captures/annotation/memberLayers'
+import { NOT_VERIFIED, type LayerRow } from '@renderer/components/captures/annotation/memberLayers'
 import {
   useLayersStore,
   type AnnotationsTab
@@ -31,6 +31,8 @@ export interface MemberPins {
   authorInstallationId: string
   name: string
   hue: RosterHue
+  // Whether every row of theirs here verifies under the roster's key for them.
+  verified: boolean
   pins: AnnotationPin[]
   deletedPins: number[]
 }
@@ -55,6 +57,7 @@ interface PinGroup {
   key: string
   name: string | null
   own: boolean
+  verified: boolean
   color: string
   pins: AnnotationPin[]
   rows: PinsTabRow[]
@@ -140,6 +143,7 @@ export function PinsTab({
       key: 'own',
       name: ownName ?? null,
       own: true,
+      verified: true,
       color,
       pins,
       rows: pinsTabRows(pins, deletedPins, query)
@@ -148,6 +152,7 @@ export function PinsTab({
       key: m.authorInstallationId,
       name: m.name,
       own: false,
+      verified: m.verified,
       color: pinColorFor(m.hue),
       pins: m.pins,
       rows: pinsTabRows(m.pins, m.deletedPins, query)
@@ -354,6 +359,7 @@ function PinGroupRows({
               Read-only
             </span>
           )}
+          {!group.verified && <span className="text-[10px] text-text-muted">{NOT_VERIFIED}</span>}
           <span className="flex-1" />
           <span className="font-mono text-[10px] text-text-muted tabular-nums">
             {group.pins.length}

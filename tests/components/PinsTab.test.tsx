@@ -210,6 +210,7 @@ describe("PinsTab with another member's pins", () => {
             authorInstallationId: 'B',
             name: 'B Member',
             hue: 1,
+            verified: true,
             pins: [theirs(1, 'Their login note'), theirs(3, 'Their footer')],
             deletedPins: [2]
           }
@@ -257,6 +258,30 @@ describe("PinsTab with another member's pins", () => {
     )
   })
 
+  it("says so beside an author's name when their rows did not verify", () => {
+    render(
+      <PinsTab
+        captureId="cap1"
+        pins={[]}
+        deletedPins={[]}
+        members={[
+          {
+            authorInstallationId: 'Z',
+            name: 'Unknown member',
+            hue: 1,
+            verified: false,
+            pins: [theirs(1, 'A restored note')],
+            deletedPins: []
+          }
+        ]}
+      />
+    )
+    expect(screen.getByTestId('pins-tab-group').textContent).toBe(
+      'Unknown memberRead-onlynot verified1'
+    )
+    expect(screen.getByTestId('pins-tab-note').textContent).toBe('A restored note')
+  })
+
   it('looks as before when no other member has a pin here', () => {
     render(
       <PinsTab
@@ -265,7 +290,14 @@ describe("PinsTab with another member's pins", () => {
         deletedPins={[2]}
         ownName="Owner Operator"
         members={[
-          { authorInstallationId: 'B', name: 'B Member', hue: 1, pins: [], deletedPins: [] }
+          {
+            authorInstallationId: 'B',
+            name: 'B Member',
+            hue: 1,
+            verified: true,
+            pins: [],
+            deletedPins: []
+          }
         ]}
       />
     )
@@ -278,13 +310,13 @@ describe("PinsTab with another member's pins", () => {
 describe('PinsTab with a Layers tab', () => {
   const rows: LayerRow[] = [
     {
-      key: 'inst-rv',
+      key: 'own',
       kind: 'self',
       name: 'R. Vance',
       code: 'RV',
       hue: 'accent',
       line: '6 annotations · 3 pins',
-      switchable: false,
+      switchable: true,
       hidden: false
     },
     {
@@ -340,7 +372,7 @@ describe('PinsTab with a Layers tab', () => {
       'JLJ. LindRead-only3 annotations · 2 pins',
       'MBM. BergRead-onlyNo annotations here'
     ])
-    expect(screen.getAllByRole('switch')).toHaveLength(1)
+    expect(screen.getAllByRole('switch')).toHaveLength(2)
     const toggle = screen.getByRole('switch', { name: "Show J. Lind's annotations" })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(toggle)
@@ -351,7 +383,7 @@ describe('PinsTab with a Layers tab', () => {
   it('reads a switched-off member as off, and switches them back on', () => {
     renderLayers(rows.map((r) => (r.key === 'inst-jl' ? { ...r, hidden: true } : r)))
     act(() => useLayersStore.getState().setTab('layers'))
-    const toggle = screen.getByRole('switch')
+    const toggle = screen.getByRole('switch', { name: "Show J. Lind's annotations" })
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(toggle)
     expect(onSwitch).toHaveBeenCalledWith('inst-jl', false)

@@ -113,6 +113,8 @@ export const TOOL_HINTS: Record<AnnotationTool, string> = {
 }
 
 export const HIDDEN_HINT = 'Annotations hidden'
+// Not approved yet: the same, when the Operator's own are switched off in Layers (#2547).
+export const OWN_HIDDEN_HINT = 'Your annotations are off in Layers'
 
 // The docked tools' rail, which the image is laid out beside.
 export const TOOL_RAIL_WIDTH = 44
@@ -225,6 +227,8 @@ interface BarProps {
   strokeWidth: number
   setStrokeWidth: (w: number) => void
   overlayVisible: boolean
+  // The Operator's own annotations are switched off in Layers, which dims the drawing tools too.
+  ownHidden?: boolean
   setOverlayVisible: (next: boolean) => void
   // Preview report is on, and nothing draws.
   previewing: boolean
@@ -302,6 +306,7 @@ function ToolbarContents({
   strokeWidth,
   setStrokeWidth,
   overlayVisible,
+  ownHidden = false,
   setOverlayVisible,
   previewing,
   eyeNudges,
@@ -325,7 +330,7 @@ function ToolbarContents({
             const active = tool === key
             // The preview draws nothing: its drawing tools are off, not dimmed to point at the eye.
             const off = previewing && isDrawingTool(key)
-            const dimmed = !off && !overlayVisible && isDrawingTool(key)
+            const dimmed = !off && (!overlayVisible || ownHidden) && isDrawingTool(key)
             return (
               <span key={key} className="group relative">
                 <button
@@ -579,6 +584,7 @@ export function hintBottom(docked: boolean, barHeight = BAR_ROW_HEIGHT): number 
 export function ToolHint({
   tool,
   overlayVisible,
+  ownHidden = false,
   drawing,
   docked,
   barHeight = BAR_ROW_HEIGHT,
@@ -586,6 +592,7 @@ export function ToolHint({
 }: {
   tool: AnnotationTool
   overlayVisible: boolean
+  ownHidden?: boolean
   drawing: boolean
   // With the tools on the rail the hint drops to where the bar would be.
   docked: boolean
@@ -598,9 +605,11 @@ export function ToolHint({
   // Hiding puts any drawing tool down, so while hidden the hint says why none will draw.
   const text = !overlayVisible
     ? HIDDEN_HINT
-    : selectedCount > 1
-      ? selectionHint(selectedCount)
-      : TOOL_HINTS[tool]
+    : ownHidden
+      ? OWN_HIDDEN_HINT
+      : selectedCount > 1
+        ? selectionHint(selectedCount)
+        : TOOL_HINTS[tool]
   return (
     <motion.div
       className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"

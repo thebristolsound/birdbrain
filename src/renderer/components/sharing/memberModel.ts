@@ -601,15 +601,6 @@ function revokeEntryOf(
   return null
 }
 
-// When a member left the Case, from the `member-revoke` entry; null when this replica's chain
-// does not hold it, as a member's does not.
-export function revokedAt(
-  snapshot: CaseManifestSnapshot | undefined,
-  member: CaseMember
-): string | null {
-  return revokeEntryOf(snapshot, member)?.timestamp || null
-}
-
 function pausedWith(syncState: SyncState | undefined, installationId: string): boolean {
   return (
     syncState?.peers.some(

@@ -317,7 +317,8 @@ export function captureHandlers({
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 
     // Annotations
-    'annotations:get': (_, captureId) => annotations.getCaptureAnnotations(captureId),
+    'annotations:get': (_, captureId) =>
+      annotations.getCaptureAnnotations(captureId, getStorageRoot()),
     // A save on a Capture another member deleted says who deleted it (#2535): the editor's banner
     // names them. The refusal's message is that member's name, or empty when no other member's
     // chain records the deletion.

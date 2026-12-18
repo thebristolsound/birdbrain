@@ -45,7 +45,7 @@ const member = (
   authorInstallationId: id,
   authorName: `${id} Member`,
   authorHue: 2,
-  left: false,
+  leftAt: null,
   hasLayer: shapes !== null,
   verified: true,
   layer: shapes ? layer(shapes) : null,
@@ -88,13 +88,10 @@ describe('reportLayer: what the report prints until #2549', () => {
     })
   })
 
-  it('is a member whose rows did not verify, and then draws nothing of theirs', () => {
-    const b = bundle(null, [
-      member('B', null, { hasLayer: true, verified: false }),
-      member('C', [RECT])
-    ])
+  it('is a member whose rows did not verify all the same, since the report prints them', () => {
+    const b = bundle(null, [member('B', [theirs], { verified: false }), member('C', [RECT])])
     expect(reportLayer(b, { shapes: [], unsaved: false })).toEqual({
-      shapes: [],
+      shapes: [theirs],
       hue: 2,
       authorInstallationId: 'B'
     })
@@ -110,17 +107,40 @@ describe('reportLayer: what the report prints until #2549', () => {
 })
 
 describe('memberLayerViews', () => {
-  it('draws verified members only, with their name, or a stand-in for none', () => {
+  it('draws every member, with a stand-in for a name the roster does not hold', () => {
     const views = memberLayerViews([
-      member('A', [RECT], { authorName: null }),
-      member('B', null, { hasLayer: true, verified: false })
+      member('A', [RECT], { authorName: null, verified: false }),
+      member('B', null)
     ])
     expect(views).toEqual([
-      { authorInstallationId: 'A', name: 'Unknown member', hue: 2, shapes: [RECT], updatedAt: 't' }
+      {
+        authorInstallationId: 'A',
+        name: 'Unknown member',
+        hue: 2,
+        shapes: [RECT],
+        updatedAt: 't',
+        verified: false
+      },
+      {
+        authorInstallationId: 'B',
+        name: 'B Member',
+        hue: 2,
+        shapes: [],
+        updatedAt: null,
+        verified: true
+      }
     ])
     expect(memberLayerViews(undefined)).toEqual([])
   })
+
+  it('leaves out a shape this version cannot draw, and keeps the rest', () => {
+    const later = { kind: 'cloud', id: 'c' } as unknown as AnnotationShape
+    const malformed = { ...RECT, w: 'wide' } as unknown as AnnotationShape
+    expect(memberLayerViews([member('A', [later, RECT, malformed])])[0].shapes).toEqual([RECT])
+  })
 })
+
+const VIEW = { scale: 1, imageWidth: 1000, imageHeight: 1000 }
 
 describe('the wording of another member’s annotations', () => {
   it('names each kind as the toolbar does', () => {
@@ -147,21 +167,30 @@ describe('the wording of another member’s annotations', () => {
     expect(readOnlyText('J. Lind', false)).toBe('Only J. Lind can change this.')
   })
 
-  it('puts a tag at the top left of what it names, and none on a pin', () => {
-    expect(tagAnchor(RECT)).toEqual({ x: 8, y: 18 })
+  it("puts a tag at the top left of what it names, and of a pin's head", () => {
+    expect(tagAnchor(RECT, VIEW)).toEqual({ x: 8, y: 18 })
     expect(
-      tagAnchor({
-        kind: 'arrow',
-        id: 'a',
-        x1: 50,
-        y1: 5,
-        x2: 10,
-        y2: 60,
-        stroke: '#000',
-        strokeWidth: 2
-      })
+      tagAnchor(
+        {
+          kind: 'arrow',
+          id: 'a',
+          x1: 50,
+          y1: 5,
+          x2: 10,
+          y2: 60,
+          stroke: '#000',
+          strokeWidth: 2
+        },
+        VIEW
+      )
     ).toEqual({ x: 10, y: 5 })
-    expect(tagAnchor({ kind: 'pin', id: 'p', pinId: 'p', number: 1, x: 1, y: 1 })).toBeNull()
+    const pin = { kind: 'pin', id: 'p', pinId: 'p', number: 1, x: 500, y: 500 } as const
+    const at = tagAnchor(pin, VIEW)
+    const zoomed = tagAnchor(pin, { ...VIEW, scale: 2 })
+    expect(at.x).toBeLessThan(500)
+    expect(at.y).toBeLessThan(500)
+    // The marker keeps its size on screen, so in image pixels it is half as far at twice the zoom.
+    expect(500 - zoomed.y).toBeCloseTo((500 - at.y) / 2)
   })
 })
 

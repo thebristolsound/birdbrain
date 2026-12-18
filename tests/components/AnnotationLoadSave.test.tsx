@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import { toast } from 'sonner'
 import type { AnnotationShape, AnnotationsBundle, Capture } from '@shared/types'
 import type { SaveAnnotationsParams } from '@shared/ipc'
 
@@ -22,8 +23,16 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     onPinDrop: (x: number, y: number) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
+    members?: MemberLayerView[]
   }) => (
     <div>
+      {props.members?.flatMap((m) =>
+        m.shapes.map((s) => (
+          <span key={s.id} data-testid="canvas-member-shape">
+            {s.id}
+          </span>
+        ))
+      )}
       <button disabled={!props.editable} onClick={() => props.onPinDrop(400, 100)}>
         drop pin
       </button>
@@ -54,6 +63,11 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { stubResizeObserver } from './resizeObserverStub'
+import type { MemberLayerView } from '@renderer/components/captures/annotation/memberLayers'
+import {
+  resetLayersStore,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
 
 const capture: Capture = {
   id: 'cap1',
@@ -490,6 +504,105 @@ describe('a save that fails', () => {
     await screen.findByRole('alert')
     await outwait()
     expect(toast).not.toHaveBeenCalled()
+  })
+})
+
+// #2546 and #2547: another member's annotations arrive in the same read, and are no part of the
+// layer this installation saves.
+describe("beside another member's annotations", () => {
+  const THEIRS: AnnotationShape = { ...STORED, id: 'theirs' }
+  let theirs: AnnotationShape[]
+  const withMember = (): AnnotationsBundle => ({
+    ...bundle(),
+    others: [
+      {
+        authorInstallationId: 'B',
+        authorName: 'B Member',
+        authorHue: 1,
+        leftAt: null,
+        verified: true,
+        hasLayer: true,
+        layer: { ...storedLayer(), shapes: theirs, updatedAt: `theirs-${theirs.length}` },
+        pins: [],
+        deletedPins: []
+      }
+    ]
+  })
+  const storedLayer = () => bundle().annotations!
+  const theirsDrawn = () =>
+    screen.queryAllByTestId('canvas-member-shape').map((el) => el.textContent)
+  const switchOff = (id: string, off = true) =>
+    act(() => useLayersStore.getState().setHidden('case1', id, off))
+
+  beforeEach(() => {
+    // A toast an earlier test left would stand in the hint's place.
+    toast.dismiss()
+    theirs = [THEIRS]
+    getAnnotations.mockImplementation(async () => withMember())
+    ;(window.birdbrain as { cases: unknown }).cases = {
+      get: vi.fn(async () => ({ id: 'case1', name: 'Case', sharedAt: '2026-12-10T00:00:00.000Z' }))
+    }
+  })
+  afterEach(() => {
+    localStorage.clear()
+    resetLayersStore()
+  })
+
+  it('draws theirs only once the stored layer loads, with the tools locked until then', async () => {
+    const answers: Array<() => void> = []
+    getAnnotations.mockImplementation(
+      () => new Promise((resolve) => answers.push(() => resolve(withMember())))
+    )
+    await openViewer()
+    expect(button('Rectangle').disabled).toBe(true)
+    expect(theirsDrawn()).toEqual([])
+    answers.splice(0).forEach((answer) => answer())
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    expect(drawn()).toEqual(['saved'])
+    expect(button('Rectangle').disabled).toBe(false)
+  })
+
+  it('counts neither a change of theirs nor a switch in Layers as a change to save', async () => {
+    const { client } = await openViewer()
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    theirs = [THEIRS, { ...THEIRS, id: 'theirs-2' }]
+    await act(() => client.invalidateQueries({ queryKey: queryKeys.annotations('cap1') }))
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs', 'theirs-2']))
+    switchOff('B')
+    switchOff('own')
+    await outwait()
+    expect(status()).toBe('')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it("saves this installation's annotations alone, and keeps theirs on screen", async () => {
+    await openViewer()
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    expect(save.mock.calls[0][0].shapes).toEqual([STORED, BOX])
+    await waitFor(() => expect(status()).toBe('Saved'))
+    expect(theirsDrawn()).toEqual(['theirs'])
+  })
+
+  it("dims the drawing tools while this Operator's own are off, and points at Layers", async () => {
+    await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    fireEvent.click(button('Rectangle'))
+    switchOff('own')
+    await waitFor(() => expect(drawn()).toEqual([]))
+    expect(theirsDrawn()).toEqual(['theirs'])
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Rectangle').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe(
+      'Your annotations are off in Layers'
+    )
+    fireEvent.click(button('Rectangle'))
+    expect(button('Rectangle').getAttribute('aria-pressed')).toBe('false')
+    expect(useLayersStore.getState().tab).toBe('layers')
+    switchOff('own', false)
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    expect(button('Rectangle').getAttribute('aria-disabled')).toBeNull()
   })
 })
 

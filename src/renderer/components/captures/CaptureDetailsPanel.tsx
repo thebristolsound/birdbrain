@@ -131,21 +131,16 @@ export function CaptureDetailsPanel({
   // The viewer's own query and test: a Capture with no screenshot has nothing to annotate.
   const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
   const annotationsKnown = !!screenshot && annotationsRead
-  // Every member's annotations shown here, verified ones only (#2546).
+  // Every other member's annotations shown here (#2546).
   const memberLayers = memberLayerViews(annotationBundle?.others)
-  const memberPins: MemberPins[] = (annotationBundle?.others ?? []).flatMap((m) =>
-    m.verified
-      ? [
-          {
-            authorInstallationId: m.authorInstallationId,
-            name: memberName(m),
-            hue: m.authorHue,
-            pins: m.pins,
-            deletedPins: m.deletedPins
-          }
-        ]
-      : []
-  )
+  const memberPins: MemberPins[] = (annotationBundle?.others ?? []).map((m) => ({
+    authorInstallationId: m.authorInstallationId,
+    name: memberName(m),
+    hue: m.authorHue,
+    verified: m.verified,
+    pins: m.pins,
+    deletedPins: m.deletedPins
+  }))
   const annotationCount =
     (annotationBundle?.annotations?.shapes.length ?? 0) +
     memberLayers.reduce((n, m) => n + m.shapes.length, 0)
@@ -167,7 +162,6 @@ export function CaptureDetailsPanel({
       ? {
           rows: layerRows({
             roster: sharing.members,
-            snapshot: sharing.snapshot,
             others: annotationBundle.others ?? [],
             own: {
               shapes: annotationBundle.annotations?.shapes ?? [],

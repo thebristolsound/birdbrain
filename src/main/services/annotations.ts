@@ -12,6 +12,7 @@ import { getInstallationIdIfSet } from '@main/services/installationId'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
 import { assertDrawable } from '@main/services/renderAnnotationsSvg'
+import { memberLeftAt } from '@main/services/sharing/memberLeft'
 import {
   deleteLocalRow,
   rewriteLocalRow,
@@ -197,11 +198,27 @@ function verifiesAsMember(
   return wire !== undefined && verifyWireRow(wire, publicKeyPem)
 }
 
+// Another author's shapes as stored, or null when this version cannot read them. One member's
+// layer that cannot be read must not keep this Operator from their own annotations, as it does
+// not while only their own is read.
+function memberLayer(row: AnnotationRow): CaptureAnnotations | null {
+  try {
+    const layer = rowToAnnotations(row)
+    const isShape = (shape: unknown) => typeof shape === 'object' && shape !== null
+    return { ...layer, shapes: layer.shapes.filter(isShape) }
+  } catch (err) {
+    logger.warn('db', 'db.member_annotations_unreadable', { captureId: ident(row.capture_id) }, err)
+    return null
+  }
+}
+
 // The editor's read (#2546): this installation's layer and pins alone, which it edits and saves,
-// and beside them every other author's, which it shows and never writes. Another author's rows
-// are shown only when each verifies under the roster's key for them; the report keeps reading
-// getAnnotations, which prints one layer, until #2549.
-export function getCaptureAnnotations(captureId: string): AnnotationsBundle {
+// and beside them every other author's, which it shows and never writes. `verified` says whether
+// each of an author's rows verifies under the roster's key for them; rows that do not are marked
+// so wherever they are shown. They are not left out, since an archive restored as a new Case has
+// no roster to check its members' rows against. The report keeps reading getAnnotations, which
+// prints one layer, until #2549.
+export function getCaptureAnnotations(captureId: string, storageRoot: string): AnnotationsBundle {
   const own = authorRows(captureId, '')
   const authors = getDb()
     .prepare(
@@ -223,25 +240,18 @@ export function getCaptureAnnotations(captureId: string): AnnotationsBundle {
     const member = members.find((m) => m.installationId === author)
     const { layer, pins, deleted } = authorRows(captureId, author)
     const key = member?.publicKeyPem
-    const verified =
-      (!layer || verifiesAsMember('annotations', { capture_id: captureId }, author, key)) &&
-      [...pins, ...deleted].every((pin) =>
-        verifiesAsMember('annotation_pins', { id: pin.id }, author, key)
-      )
-    const shared = {
+    return {
       authorInstallationId: author,
       authorName: member?.operatorName ?? null,
       authorHue: hueFor(members, self, author),
-      left: member !== undefined && member.revokedAtIndex !== null,
-      hasLayer: layer !== undefined
-    }
-    if (!verified) {
-      return { ...shared, verified: false, layer: null, pins: [], deletedPins: [] }
-    }
-    return {
-      ...shared,
-      verified: true,
-      layer: layer ? rowToAnnotations(layer) : null,
+      leftAt: member ? memberLeftAt(member, members, storageRoot) : null,
+      verified:
+        (!layer || verifiesAsMember('annotations', { capture_id: captureId }, author, key)) &&
+        [...pins, ...deleted].every((pin) =>
+          verifiesAsMember('annotation_pins', { id: pin.id }, author, key)
+        ),
+      hasLayer: layer !== undefined,
+      layer: layer ? memberLayer(layer) : null,
       pins: pins.map(rowToPin),
       deletedPins: deleted.map((pin) => pin.number)
     }

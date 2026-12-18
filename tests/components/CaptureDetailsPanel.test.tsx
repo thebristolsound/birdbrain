@@ -993,7 +993,7 @@ describe('CaptureDetailsPanel Layers tab', () => {
               authorInstallationId: 'inst-jl',
               authorName: 'J. Lind',
               authorHue: 1,
-              left: false,
+              leftAt: null,
               hasLayer: true,
               verified: true,
               layer: {
@@ -1036,7 +1036,7 @@ describe('CaptureDetailsPanel Layers tab', () => {
     const section = await screen.findByTestId('capture-details-annotations')
     fireEvent.click(await within(section).findByRole('tab', { name: /Layers/ }))
     const rows = await within(section).findAllByTestId('layers-row')
-    expect(rows.map((r) => r.getAttribute('data-member'))).toEqual(['inst-rv', 'inst-jl'])
+    expect(rows.map((r) => r.getAttribute('data-member'))).toEqual(['own', 'inst-jl'])
     expect(within(rows[0]).getByTestId('layers-row-line').textContent).toBe('No annotations here')
     expect(within(rows[1]).getByTestId('layers-row-line').textContent).toBe('1 annotation · 0 pins')
     fireEvent.click(within(rows[1]).getByRole('switch'))

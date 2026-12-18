@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSign, generateKeyPairSync } from 'crypto'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import type { AnnotationShape } from '@shared/types'
@@ -19,7 +19,7 @@ import { getPublicKeyPem, initSigningKey } from '@main/services/signingKey'
 import { rowDigest } from '@main/services/sharing/workingRows'
 
 // #2546: the editor reads this installation's annotations to edit, and every other author's to
-// show read-only. Another author's rows are shown only when each verifies under the key the
+// show read-only. An author's rows are marked verified only when each verifies under the key the
 // Case roster holds for them.
 
 const B = 'B-member'
@@ -183,7 +183,7 @@ describe("the editor's read of every author's annotations", () => {
       imageHeight: 100
     })
 
-    const bundle = getCaptureAnnotations(captureId)
+    const bundle = getCaptureAnnotations(captureId, tempDir)
     expect(bundle.annotations?.shapes).toEqual([rect('o', 10), mine.shape])
     expect(bundle.annotations?.authorHue).toBe('accent')
     expect(bundle.pins.map((p) => [p.number, p.body])).toEqual([[1, 'My note']])
@@ -192,7 +192,7 @@ describe("the editor's read of every author's annotations", () => {
         authorInstallationId: B,
         authorName: 'B Member',
         authorHue: 1,
-        left: false,
+        leftAt: null,
         hasLayer: true,
         verified: true,
         layer: expect.objectContaining({ shapes: [rect('b', 60)], authorHue: 1 }),
@@ -204,7 +204,7 @@ describe("the editor's read of every author's annotations", () => {
 
   it("never hands another member's layer to the editor as this installation's", () => {
     receive(B, [rect('b', 60)], [{ number: 1, body: 'B note' }])
-    const bundle = getCaptureAnnotations(captureId)
+    const bundle = getCaptureAnnotations(captureId, tempDir)
     expect(bundle.annotations).toBeNull()
     expect(bundle.pins).toEqual([])
     expect(bundle.deletedPins).toEqual([])
@@ -221,57 +221,65 @@ describe("the editor's read of every author's annotations", () => {
       ]
     )
     ownPin('Mine one')
-    const bundle = getCaptureAnnotations(captureId)
+    const bundle = getCaptureAnnotations(captureId, tempDir)
     expect(bundle.pins.map((p) => [p.number, p.body])).toEqual([[1, 'Mine one']])
     expect(bundle.deletedPins).toEqual([])
     expect(bundle.others?.[0].pins.map((p) => [p.number, p.body])).toEqual([[1, 'B one']])
     expect(bundle.others?.[0].deletedPins).toEqual([2])
   })
 
-  it('lists the authors in installation id order, and says when one has left', () => {
+  it('lists the authors in installation id order', () => {
     receive(C, [rect('c', 40)])
     receive(B, [rect('b', 60)])
-    const others = getCaptureAnnotations(captureId).others ?? []
-    expect(others.map((o) => [o.authorInstallationId, o.left, o.verified])).toEqual([
-      [B, false, true],
+    const others = getCaptureAnnotations(captureId, tempDir).others ?? []
+    expect(others.map((o) => [o.authorInstallationId, o.hasLayer, o.verified])).toEqual([
+      [B, true, true],
       [C, true, true]
     ])
-    expect(others.map((o) => o.hasLayer)).toEqual([true, true])
   })
 
-  it('says an author with pins alone has no layer, and one with a withheld layer has one', () => {
+  it('says an author with pins alone has no layer', () => {
     receive(B, [], [{ number: 1, body: 'B note' }])
     getDb().prepare('DELETE FROM annotations WHERE author_installation_id = ?').run(B)
-    receive(C, [rect('c', 40)])
+    const [theirs] = getCaptureAnnotations(captureId, tempDir).others ?? []
+    expect([theirs.hasLayer, theirs.layer, theirs.verified]).toEqual([false, null, true])
+    expect(theirs.pins).toHaveLength(1)
+  })
+
+  it("opens this installation's annotations beside a layer it cannot read", () => {
+    receive(B, [rect('b', 60)], [{ number: 1, body: 'B note' }])
     getDb()
-      .prepare('UPDATE annotations SET row_signature = NULL WHERE author_installation_id = ?')
-      .run(C)
-    const others = getCaptureAnnotations(captureId).others ?? []
-    expect(others.map((o) => [o.authorInstallationId, o.hasLayer, o.verified])).toEqual([
-      [B, false, true],
-      [C, true, false]
+      .prepare("UPDATE annotations SET shapes_json = '{}' WHERE author_installation_id = ?")
+      .run(B)
+    const mine = ownPin('My note')
+    saveAnnotations({ captureId, shapes: [mine.shape], imageWidth: 100, imageHeight: 100 })
+    const bundle = getCaptureAnnotations(captureId, tempDir)
+    expect(bundle.annotations?.shapes).toEqual([mine.shape])
+    expect(bundle.others).toEqual([
+      expect.objectContaining({ authorInstallationId: B, hasLayer: true, layer: null })
     ])
   })
 
-  describe('withholds every row of an author when one does not verify', () => {
-    const withheld = (author: string, name: string | null) =>
-      expect(getCaptureAnnotations(captureId).others).toEqual([
+  describe('marks an author not verified, and still returns their annotations, for', () => {
+    const notVerified = (author: string, name: string | null, shapes: AnnotationShape[]) => {
+      const others = getCaptureAnnotations(captureId, tempDir).others ?? []
+      expect(others).toEqual([
         expect.objectContaining({
           authorInstallationId: author,
           authorName: name,
           verified: false,
-          layer: null,
-          pins: [],
-          deletedPins: []
+          hasLayer: true
         })
       ])
+      expect(others[0].layer?.shapes).toEqual(shapes)
+    }
 
     it('a layer changed after it was signed', () => {
       receive(B, [rect('b', 60)], [{ number: 1, body: 'B note' }])
       getDb()
         .prepare('UPDATE annotations SET shapes_json = ? WHERE author_installation_id = ?')
         .run(JSON.stringify([rect('b', 61)]), B)
-      withheld(B, 'B Member')
+      notVerified(B, 'B Member', [rect('b', 61)])
     })
 
     it('a pin changed after it was signed', () => {
@@ -279,7 +287,7 @@ describe("the editor's read of every author's annotations", () => {
       getDb()
         .prepare("UPDATE annotation_pins SET body = 'Rewritten' WHERE author_installation_id = ?")
         .run(B)
-      withheld(B, 'B Member')
+      notVerified(B, 'B Member', [rect('b', 60)])
     })
 
     it("a deleted pin's record changed after it was signed", () => {
@@ -287,7 +295,7 @@ describe("the editor's read of every author's annotations", () => {
       getDb()
         .prepare('UPDATE annotation_pins SET number = 3 WHERE author_installation_id = ?')
         .run(B)
-      withheld(B, 'B Member')
+      notVerified(B, 'B Member', [rect('b', 60)])
     })
 
     it('a row with no signature', () => {
@@ -295,7 +303,7 @@ describe("the editor's read of every author's annotations", () => {
       getDb()
         .prepare('UPDATE annotations SET row_signature = NULL WHERE author_installation_id = ?')
         .run(B)
-      withheld(B, 'B Member')
+      notVerified(B, 'B Member', [rect('b', 60)])
     })
 
     it("a row signed with another member's key", () => {
@@ -313,12 +321,59 @@ describe("the editor's read of every author's annotations", () => {
       getDb()
         .prepare('UPDATE annotations SET row_signature = ? WHERE author_installation_id = ?')
         .run(forged, B)
-      withheld(B, 'B Member')
+      notVerified(B, 'B Member', [rect('b', 60)])
     })
 
+    // An archive of a Shared Case restores as a Case with no roster, and keeps its members' rows.
     it('an author the roster does not hold', () => {
       receive(OFF_ROSTER, [rect('z', 60)], [{ number: 1, body: 'Z note' }])
-      withheld(OFF_ROSTER, null)
+      notVerified(OFF_ROSTER, null, [rect('z', 60)])
+      expect(getCaptureAnnotations(captureId, tempDir).others?.[0].pins[0].body).toBe('Z note')
+    })
+  })
+
+  // Layers prints `left {date}`, on a member's copy as on the Owner's.
+  describe('when a member left', () => {
+    const revoke = {
+      operatorId: 'owner',
+      operatorName: 'Owner Operator',
+      toolVersion: '1.0.1',
+      prevHash: 'p',
+      entryHash: 'e',
+      schemaVersion: 4,
+      type: 'member-revoke',
+      timestamp: '2026-12-13T08:11:19.000Z'
+    }
+    const chain = (index = 5) =>
+      [
+        JSON.stringify({ ...revoke, caseId, memberInstallationId: B, index: 4 }),
+        'a torn line about a member-revoke',
+        JSON.stringify({ ...revoke, caseId, memberInstallationId: C, index })
+      ].join('\n') + '\n'
+    const write = (name: string, text: string) => {
+      mkdirSync(join(tempDir, caseId), { recursive: true })
+      writeFileSync(join(tempDir, caseId, name), text)
+    }
+    const leftAt = () => getCaptureAnnotations(captureId, tempDir).others?.[0].leftAt
+
+    beforeEach(() => receive(C, [rect('c', 40)]))
+
+    it("is read from this installation's own chain when it owns the Case", () => {
+      write('manifest.jsonl', chain())
+      expect(leftAt()).toBe('2026-12-13T08:11:19.000Z')
+    })
+
+    it("is read from the Owner's chain on a member's copy", () => {
+      getDb().prepare("UPDATE case_members SET role = 'member'").run()
+      getDb().prepare("UPDATE case_members SET role = 'owner' WHERE installation_id = ?").run(B)
+      write(`manifest.${B}.jsonl`, chain())
+      expect(leftAt()).toBe('2026-12-13T08:11:19.000Z')
+    })
+
+    it('is unknown when the chain does not hold the entry the roster names', () => {
+      expect(leftAt()).toBeNull()
+      write('manifest.jsonl', chain(6))
+      expect(leftAt()).toBeNull()
     })
   })
 
@@ -328,7 +383,7 @@ describe("the editor's read of every author's annotations", () => {
       .prepare("UPDATE cases SET shared_at = '2026-12-01T00:00:00.000Z' WHERE id = ?")
       .run(caseId)
     deleteCapture(captureId)
-    expect(getCaptureAnnotations(captureId)).toEqual({
+    expect(getCaptureAnnotations(captureId, tempDir)).toEqual({
       annotations: null,
       pins: [],
       deletedPins: [],

@@ -23,7 +23,11 @@ import { MhtmlViewer } from '@renderer/components/captures/MhtmlViewer'
 import { CaptureTextPanel } from '@renderer/components/captures/CaptureTextPanel'
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
-import { useLayersStore } from '@renderer/components/captures/annotation/layersStore'
+import {
+  useHiddenMembers,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
+import { OWN_LAYER } from '@renderer/components/captures/annotation/memberLayers'
 import { caseQueryOptions } from '@renderer/lib/api/cases'
 import {
   ReadOnlyToast,
@@ -658,6 +662,20 @@ function ScreenshotTabPanel({
     setOverlayVisible(next)
   }
 
+  // The Layers tab is there only in a Shared Case (#2547). Its first row can switch this Operator's
+  // own annotations off, and then, as behind the eye, nothing of theirs can be drawn or changed.
+  const { data: caseRecord } = useQuery(caseQueryOptions(caseId))
+  const hasLayers = !!caseRecord?.sharedAt
+  const ownHidden = useHiddenMembers(caseId).includes(OWN_LAYER) && hasLayers
+  const canEdit = overlayVisible && !ownHidden && !previewing
+  useEffect(() => {
+    if (!ownHidden) return
+    if (isDrawingTool(editor.tool)) editor.setTool('select')
+    editor.cancelDraft()
+    editor.select(null)
+    // Only the switch acts; the editor it reads is the one current then.
+  }, [ownHidden])
+
   // Lets go of what editing holds: the color panel, the selection and the shape half drawn.
   const putEditingDown = () => {
     setStyleOpen(false)
@@ -727,18 +745,19 @@ function ScreenshotTabPanel({
   // The preview undoes nothing, so it ends the toast's offer as leaving annotating does.
   const deleteToast = useDeleteToast(editor, annotating && !previewing)
   // Its Undo would bring back a shape the Operator cannot see, so it waits while hidden (#2565).
-  const deleteOffer = overlayVisible ? deleteToast.deletion : null
+  const deleteOffer = overlayVisible && !ownHidden ? deleteToast.deletion : null
   // A try at changing another member's annotation (#2546). The delete toast, newer or older, is
   // the one shown: its Undo stands for six seconds and this message adds nothing to act on.
   const readOnlyToast = useReadOnlyToast(annotating && !previewing && overlayVisible)
-  // The Layers tab, which the message points at, is there only in a Shared Case (#2547).
-  const { data: caseRecord } = useQuery(caseQueryOptions(caseId))
-  const openLayers = caseRecord?.sharedAt
-    ? () => {
-        readOnlyToast.dismiss()
-        useLayersStore.getState().openLayers()
-      }
-    : undefined
+  const openLayers = () => {
+    readOnlyToast.dismiss()
+    useLayersStore.getState().openLayers()
+  }
+  // A dimmed tool points at what hid the annotations: the eye, or the switch in Layers.
+  const pointAtHidden = () => {
+    if (overlayVisible && ownHidden) openLayers()
+    else nudgeEye()
+  }
 
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)
@@ -754,10 +773,11 @@ function ScreenshotTabPanel({
     strokeWidth: editor.strokeWidth,
     setStrokeWidth: editor.setStrokeWidth,
     overlayVisible,
+    ownHidden,
     setOverlayVisible: requestOverlayVisible,
     previewing,
     eyeNudges,
-    onDimmedTool: nudgeEye,
+    onDimmedTool: pointAtHidden,
     styleOpen,
     setStyleOpen,
     disabled: !loaded
@@ -771,13 +791,13 @@ function ScreenshotTabPanel({
           onBack={() => useAppStore.getState().setSelectedCaptureId(null)}
           // Nothing hidden changes where the Operator cannot see it (#2565), and the preview changes
           // nothing stored.
-          canUndo={overlayVisible && !previewing && editor.canUndo}
-          canRedo={overlayVisible && !previewing && editor.canRedo}
+          canUndo={canEdit && editor.canUndo}
+          canRedo={canEdit && editor.canRedo}
           onUndo={editor.undo}
           onRedo={editor.redo}
-          canDelete={overlayVisible && !previewing && editor.selectedIds.length > 0}
+          canDelete={canEdit && editor.selectedIds.length > 0}
           onDelete={() => {
-            if (overlayVisible && !previewing) editor.removeSelected()
+            if (canEdit) editor.removeSelected()
           }}
           previewing={previewing}
           onPreviewChange={requestPreview}
@@ -828,6 +848,7 @@ function ScreenshotTabPanel({
                 key={captureId}
                 captureId={captureId}
                 caseId={caseId}
+                ownVisible={!ownHidden}
                 imageUrl={imageUrl}
                 imageWidth={dims.w}
                 imageHeight={dims.h}
@@ -837,7 +858,7 @@ function ScreenshotTabPanel({
                 zoomPan={zoomPan}
                 overlayVisible={overlayVisible}
                 toggleOverlay={() => requestOverlayVisible(!overlayVisible)}
-                nudgeHidden={nudgeEye}
+                nudgeHidden={pointAtHidden}
                 annotating={annotating}
                 previewing={previewing}
                 onStartAnnotating={onStartAnnotating}
@@ -857,6 +878,7 @@ function ScreenshotTabPanel({
                   key="hint"
                   tool={editor.tool}
                   overlayVisible={overlayVisible}
+                  ownHidden={ownHidden}
                   drawing={
                     editor.draft !== null || deleteOffer !== null || readOnlyToast.shown !== null
                   }
@@ -870,7 +892,7 @@ function ScreenshotTabPanel({
                   key={`read-only-${readOnlyToast.shown.seq}`}
                   name={readOnlyToast.shown.name}
                   bottom={hintBottom(docked, barHeight)}
-                  onOpenLayers={openLayers}
+                  onOpenLayers={hasLayers ? openLayers : undefined}
                 />
               )}
               {deleteOffer && (

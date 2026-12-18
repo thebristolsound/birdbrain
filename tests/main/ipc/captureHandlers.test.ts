@@ -246,7 +246,7 @@ describe('captureHandlers', () => {
       pins: [],
       others: []
     })
-    expect(annotations.getCaptureAnnotations).toHaveBeenCalledWith('cap-1')
+    expect(annotations.getCaptureAnnotations).toHaveBeenCalledWith('cap-1', '/storage')
     expect(
       handlers['annotations:save'](caller, {
         captureId: 'cap-1',

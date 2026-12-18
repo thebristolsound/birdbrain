@@ -1,6 +1,4 @@
 import { describe, it, expect } from 'vitest'
-import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
-import type { ManifestEntry } from '@shared/schemas'
 import type {
   AnnotationPin,
   AnnotationShape,
@@ -14,7 +12,8 @@ import {
   LAYERS_HEADER,
   layerRows,
   NO_ANNOTATIONS_HERE,
-  NOT_VERIFIED_LINE
+  OWN_LAYER,
+  UNREADABLE_LINE
 } from '@renderer/components/captures/annotation/memberLayers'
 
 // #2547: the Layers tab lists this Operator first, then every member with access, each with the
@@ -90,7 +89,7 @@ const author = (
   authorInstallationId: id,
   authorName: ROSTER.members.find((m) => m.installationId === id)?.operatorName ?? null,
   authorHue: 1,
-  left: false,
+  leftAt: null,
   hasLayer: true,
   verified: true,
   layer: {
@@ -107,29 +106,6 @@ const author = (
   ...overrides
 })
 
-const REVOKE: ManifestEntry = {
-  operatorId: 'inst-rv',
-  operatorName: 'R. Vance',
-  toolVersion: '1.0.1',
-  prevHash: 'p',
-  entryHash: 'e',
-  schemaVersion: 4,
-  caseId: 'case-1',
-  type: 'member-revoke',
-  memberInstallationId: 'inst-tv',
-  timestamp: '2026-12-13T08:11:19.000Z',
-  index: 7
-}
-
-const snapshot = (entries: ManifestEntry[]): CaseManifestSnapshot => ({
-  caseId: 'case-1',
-  entries: entries.map((entry) => ({ index: entry.index, parsed: true, entry })),
-  chain: { valid: true },
-  signers: [],
-  head: null,
-  citationRule: { prefixed: true, localMemberCode: 'RV' }
-})
-
 const OWN = {
   shapes: [rect('a'), rect('b'), pinShape('p1', 1)],
   pins: 1
@@ -144,7 +120,7 @@ describe('layerRows', () => {
       hidden: []
     })
     expect(rows.map((r) => [r.kind, r.name, r.code, r.line, r.switchable])).toEqual([
-      ['self', 'R. Vance', 'RV', '2 annotations · 1 pin', false],
+      ['self', 'R. Vance', 'RV', '2 annotations · 1 pin', true],
       ['member', 'J. Lind', 'JL', '1 annotation · 1 pin', true],
       ['none', 'M. Berg', 'MB', NO_ANNOTATIONS_HERE, false]
     ])
@@ -165,52 +141,73 @@ describe('layerRows', () => {
     })
   })
 
-  it('says when a member who left made their annotations, and leaves out one with none', () => {
-    const others = [author('inst-tv', [rect('t1'), rect('t2'), pinShape('t3', 1)], [pin('t', 1)])]
-    const rows = layerRows({
-      roster: ROSTER,
-      snapshot: snapshot([REVOKE]),
-      others,
-      own: OWN,
-      hidden: []
-    })
-    expect(rows.at(-1)).toMatchObject({
+  it('says when a member who has annotations here left, and leaves out one with none', () => {
+    const left = (leftAt: string | null) =>
+      layerRows({
+        roster: ROSTER,
+        others: [
+          author('inst-tv', [rect('t1'), rect('t2'), pinShape('t3', 1)], [pin('t', 1)], { leftAt })
+        ],
+        own: OWN,
+        hidden: []
+      }).at(-1)
+    expect(left('2026-12-13T08:11:19.000Z')).toMatchObject({
       kind: 'left',
       name: 'T. Vos',
       line: '3 annotations · left 13 Dec',
       switchable: true
     })
-    // A chain without the revoke entry, as a member's is, gives no date.
-    expect(layerRows({ roster: ROSTER, others, own: OWN, hidden: [] }).at(-1)?.line).toBe(
-      '3 annotations · left'
-    )
+    // No chain here holds the entry, so no date is made up.
+    expect(left(null)?.line).toBe('3 annotations · left')
     expect(
       layerRows({ roster: ROSTER, others: [], own: OWN, hidden: [] }).map((r) => r.name)
     ).toEqual(['R. Vance', 'J. Lind', 'M. Berg'])
   })
 
-  it('gives a member whose rows did not verify a row that says so, with no switch', () => {
+  it('marks an author whose rows did not verify, on the roster or not, and keeps the switch', () => {
     const rows = layerRows({
       roster: ROSTER,
       others: [
-        author('inst-jl', [], [], { verified: false, layer: null }),
-        author('inst-zz', [], [], { verified: false, layer: null, authorName: null })
+        author('inst-jl', [rect('j')], [], { verified: false }),
+        author('inst-zz', [rect('z')], [pin('zp', 1)], { verified: false, authorName: null })
       ],
       own: OWN,
       hidden: ['inst-jl']
     })
     expect(rows.map((r) => [r.kind, r.name, r.line, r.switchable, r.hidden])).toEqual([
-      ['self', 'R. Vance', '2 annotations · 1 pin', false, false],
-      ['withheld', 'J. Lind', NOT_VERIFIED_LINE, false, false],
+      ['self', 'R. Vance', '2 annotations · 1 pin', true, false],
+      ['member', 'J. Lind', '1 annotation · 0 pins · not verified · hidden', true, true],
       ['none', 'M. Berg', NO_ANNOTATIONS_HERE, false, false],
-      ['withheld', 'Unknown member', NOT_VERIFIED_LINE, false, false]
+      ['member', 'Unknown member', '1 annotation · 1 pin · not verified', true, false]
     ])
     expect(rows[3].code).toBe('?')
   })
 
+  it('says when this version cannot read a member’s annotations', () => {
+    const rows = layerRows({
+      roster: ROSTER,
+      others: [author('inst-jl', [], [], { layer: null })],
+      own: OWN,
+      hidden: []
+    })
+    expect(rows[1]).toMatchObject({ kind: 'unreadable', line: UNREADABLE_LINE, switchable: false })
+  })
+
+  it("can switch this Operator's own off, and back on with none here", () => {
+    const own = (shapes: AnnotationShape[]) =>
+      layerRows({ roster: ROSTER, others: [], own: { shapes, pins: 0 }, hidden: [OWN_LAYER] })[0]
+    expect(own([rect('a')])).toMatchObject({
+      key: OWN_LAYER,
+      line: '1 annotation · 0 pins · hidden',
+      switchable: true,
+      hidden: true
+    })
+    expect(own([])).toMatchObject({ line: `${NO_ANNOTATIONS_HERE} · hidden`, switchable: true })
+  })
+
   it('says this Operator has no annotations here when they have none', () => {
     const rows = layerRows({ roster: ROSTER, others: [], own: { shapes: [], pins: 0 }, hidden: [] })
-    expect(rows[0].line).toBe(NO_ANNOTATIONS_HERE)
+    expect(rows[0]).toMatchObject({ line: NO_ANNOTATIONS_HERE, switchable: false })
   })
 
   it('quotes the approved wording', () => {

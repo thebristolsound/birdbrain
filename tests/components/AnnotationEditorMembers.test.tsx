@@ -17,6 +17,7 @@ let canvas: {
   shapes: AnnotationShape[]
   members?: MemberLayerView[]
   memberFade?: Record<string, number>
+  ownFade?: number
   pinHue?: unknown
   preview?: boolean
   warningMember?: string | null
@@ -39,6 +40,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
 
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import { useLayerAutosave } from '@renderer/components/captures/annotation/useLayerAutosave'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import {
@@ -105,7 +107,7 @@ function member(overrides: Partial<MemberAnnotations> = {}): MemberAnnotations {
     authorInstallationId: 'B',
     authorName: 'B Member',
     authorHue: 1,
-    left: false,
+    leftAt: null,
     hasLayer: true,
     verified: true,
     layer: { ...layer([THEIR_RECT, THEIR_REDACTION, THEIR_PIN], 'their-v1'), authorHue: 1 },
@@ -123,10 +125,13 @@ const onReadOnly = vi.fn()
 const reveal = vi.fn()
 let editorApi: ReturnType<typeof useAnnotationEditor>
 let setPreview: (on: boolean) => void
+let showOwn: (on: boolean) => void
 
 function Harness() {
   const [previewing, setPreviewing] = useState(false)
   setPreview = setPreviewing
+  const [ownVisible, setOwnVisible] = useState(true)
+  showOwn = setOwnVisible
   const { deletePin, restorePin } = useAnnotationsMutations('cap1')
   const editor = useAnnotationEditor({
     initialShapes: [],
@@ -134,6 +139,13 @@ function Harness() {
     onPinRestored: restorePin.mutate
   })
   editorApi = editor
+  useLayerAutosave({
+    captureId: 'cap1',
+    editor,
+    imageWidth: 1000,
+    imageHeight: 1000,
+    loaded: true
+  })
   const zoomPan = useZoomPan({
     imageWidth: 1000,
     imageHeight: 1000,
@@ -144,6 +156,7 @@ function Harness() {
     <AnnotationEditor
       captureId="cap1"
       caseId="case-1"
+      ownVisible={ownVisible}
       imageUrl="data:image/png;base64,"
       imageWidth={1000}
       imageHeight={1000}
@@ -220,7 +233,8 @@ describe("the editor beside another member's annotations", () => {
         name: 'B Member',
         hue: 1,
         shapes: [THEIR_RECT, THEIR_REDACTION, THEIR_PIN],
-        updatedAt: 'their-v1'
+        updatedAt: 'their-v1',
+        verified: true
       }
     ])
     act(() => editorApi.selectAll())
@@ -326,16 +340,17 @@ describe("the editor beside another member's annotations", () => {
     expect(canvas.pinHue).toBeUndefined()
   })
 
-  it('draws nothing of an author whose rows did not verify', async () => {
-    held = {
-      ...held,
-      others: [member({ verified: false, layer: null, pins: [] })]
-    }
+  // The report prints that layer, so the preview must (#2546 leaves the report as it is).
+  it('draws an author whose rows did not verify, marked, and previews them as printed', async () => {
+    held = { ...held, others: [member({ verified: false })] }
     renderEditor()
-    await waitFor(() => expect(canvas).toBeDefined())
-    await waitFor(() => expect(canvas.members).toEqual([]))
+    await loaded()
+    expect(canvas.members?.[0].verified).toBe(false)
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+    const popover = await screen.findByTestId('pin-popover')
+    expect(popover.textContent).toMatch(/Note by B Member · .* · not verified/)
     act(() => setPreview(true))
-    expect(canvas.shapes).toEqual([])
+    expect(canvas.shapes).toEqual([THEIR_RECT, THEIR_REDACTION, THEIR_PIN])
   })
 })
 
@@ -357,10 +372,10 @@ describe('a member switched off in Layers', () => {
     renderEditor()
     await loaded()
     await waitFor(() => expect(canvas.shapes).toHaveLength(1))
-    expect(canvas.memberFade).toEqual({ B: 1 })
+    expect(canvas.memberFade).toMatchObject({ B: 1 })
     hideB(true)
     // Motion is reduced here, so the switch takes effect at once.
-    expect(canvas.memberFade).toEqual({ B: 0 })
+    expect(canvas.memberFade).toMatchObject({ B: 0 })
     act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_RECT))
     act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
     expect(onReadOnly).not.toHaveBeenCalled()
@@ -375,7 +390,7 @@ describe('a member switched off in Layers', () => {
       [100, 100]
     ])
     hideB(false)
-    expect(canvas.memberFade).toEqual({ B: 1 })
+    expect(canvas.memberFade).toMatchObject({ B: 1 })
   })
 
   it('closes their open note when switched off', async () => {
@@ -403,9 +418,9 @@ describe('a member switched off in Layers', () => {
     await loaded()
     const started = performance.now()
     hideB(true)
-    expect(canvas.memberFade).toEqual({ B: 1 })
+    expect(canvas.memberFade).toMatchObject({ B: 1 })
     await waitFor(() => expect(canvas.memberFade?.B).toBeLessThan(1))
-    await waitFor(() => expect(canvas.memberFade).toEqual({ B: 0 }))
+    await waitFor(() => expect(canvas.memberFade).toMatchObject({ B: 0 }))
     expect(performance.now() - started).toBeGreaterThanOrEqual(200)
   })
 
@@ -413,6 +428,40 @@ describe('a member switched off in Layers', () => {
     act(() => useLayersStore.getState().setHidden('case-2', 'B', true))
     renderEditor()
     await loaded()
-    expect(canvas.memberFade).toEqual({ B: 1 })
+    expect(canvas.memberFade).toMatchObject({ B: 1 })
+  })
+
+  // The design's first Layers row has a switch too, for the Operator's own annotations.
+  it("switches this Operator's own off, and nothing of theirs can be changed or stepped to", async () => {
+    const ownPin: AnnotationShape = { ...THEIR_PIN, id: 'own-pin', pinId: 'own-p', x: 100, y: 100 }
+    held = {
+      annotations: layer([OWN_RECT, ownPin], 'own-v1'),
+      pins: [{ ...theirPin, id: 'own-p', body: 'Mine' }],
+      deletedPins: [],
+      others: [member()]
+    }
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toHaveLength(2))
+    act(() => {
+      showOwn(false)
+      useLayersStore.getState().setHidden('case-1', 'own', true)
+    })
+    expect(canvas.shapes).toEqual([])
+    expect(canvas.memberFade).toMatchObject({ B: 1 })
+    fireEvent.keyDown(window, { key: 'a', ctrlKey: true })
+    expect(editorApi.selectedIds).toEqual([])
+    fireEvent.keyDown(window, { key: 'r' })
+    expect(editorApi.tool).toBe('select')
+    act(() => usePinFocusStore.getState().choose('cap1', 'own-p'))
+    await waitFor(() => expect(usePinFocusStore.getState().request).toBeNull())
+    expect(reveal).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: ']' })
+    expect(reveal).toHaveBeenLastCalledWith(600, 600)
+    // The report ignores Layers, and so does the preview of it.
+    act(() => setPreview(true))
+    expect(canvas.shapes).toEqual([OWN_RECT, ownPin])
+    expect(canvas.ownFade).toBe(1)
+    expect(save).not.toHaveBeenCalled()
   })
 })

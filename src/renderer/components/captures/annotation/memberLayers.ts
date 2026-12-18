@@ -4,10 +4,14 @@ import type {
   MemberAnnotations,
   SharingMembers
 } from '@shared/types'
-import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
 import { hueFor, type RosterHue } from '@shared/memberHues'
-import { revokedAt } from '@renderer/components/sharing/memberModel'
-import { paintedBox, type Point } from '@renderer/components/captures/annotation/shapeGeometry'
+import { AnnotationShapeSchema } from '@shared/schemas'
+import {
+  paintedBox,
+  pinHead,
+  type PinView,
+  type Point
+} from '@renderer/components/captures/annotation/shapeGeometry'
 
 // Other members' annotations on a Capture (#2546): drawn dimmed with a name, never selected,
 // moved, resized, deleted or saved by this installation.
@@ -23,33 +27,39 @@ export interface MemberLayerView {
   shapes: AnnotationShape[]
   // When their layer was last written, for the hover tag; null when they have pins alone.
   updatedAt: string | null
+  // Whether every row of theirs here verifies under the roster's key for them.
+  verified: boolean
 }
 
-// The name a member is shown by when the roster holds none: only a verified author is drawn, and
-// verifying needs the roster, so this is for rows that say why nothing is drawn.
+// The name of an author the roster does not hold, as in a Case restored from an archive, which
+// starts a roster of its own.
 export const UNKNOWN_MEMBER = 'Unknown member'
+// Not approved yet: what follows the name of an author whose rows did not all verify.
+export const NOT_VERIFIED = 'not verified'
 
 export function memberName(member: Pick<MemberAnnotations, 'authorName'>): string {
   return member.authorName ?? UNKNOWN_MEMBER
 }
 
-// The members whose annotations are drawn: verified ones, in the order the read returns them.
+// A text followed by the mark of an author whose rows did not all verify.
+export const marked = (text: string, verified: boolean): string =>
+  verified ? text : `${text} · ${NOT_VERIFIED}`
+
+// Every other member's annotations as drawn, in the order the read returns them. One this version
+// cannot draw is left out, since a malformed one would stop the canvas; the report refuses it.
 export function memberLayerViews(
   others: readonly MemberAnnotations[] | undefined
 ): MemberLayerView[] {
-  return (others ?? []).flatMap((member) =>
-    member.verified
-      ? [
-          {
-            authorInstallationId: member.authorInstallationId,
-            name: memberName(member),
-            hue: member.authorHue,
-            shapes: member.layer?.shapes ?? [],
-            updatedAt: member.layer?.updatedAt ?? null
-          }
-        ]
-      : []
-  )
+  return (others ?? []).map((member) => ({
+    authorInstallationId: member.authorInstallationId,
+    name: memberName(member),
+    hue: member.authorHue,
+    shapes: (member.layer?.shapes ?? []).filter(
+      (shape) => AnnotationShapeSchema.safeParse(shape).success
+    ),
+    updatedAt: member.layer?.updatedAt ?? null,
+    verified: member.verified
+  }))
 }
 
 const KIND_NAMES: Record<string, string> = {
@@ -77,18 +87,16 @@ export const readOnlyText = (name: string, layers: boolean): string =>
     ? `Only ${name} can change this. You can hide it in Layers.`
     : `Only ${name} can change this.`
 
-// Where a shape's name tag stands: its top left corner, in image pixels. A pin has none, since
-// it carries its author's color and the Pins tab names its author.
-export function tagAnchor(shape: AnnotationShape): Point | null {
-  if (shape.kind === 'pin') return null
+// Where a shape's name tag stands: its top left corner, in image pixels, or a pin's head's.
+export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
+  if (shape.kind === 'pin') {
+    const head = pinHead(shape, view)
+    return { x: head.x - head.r, y: head.y - head.r }
+  }
   if (shape.kind === 'arrow')
     return { x: Math.min(shape.x1, shape.x2), y: Math.min(shape.y1, shape.y2) }
-  if ('w' in shape && 'h' in shape) {
-    const box = paintedBox(shape)
-    return { x: Math.min(box.x, box.x + box.w), y: Math.min(box.y, box.y + box.h) }
-  }
-  const at = shape as { x?: unknown; y?: unknown }
-  return typeof at.x === 'number' && typeof at.y === 'number' ? { x: at.x, y: at.y } : null
+  const { x, y } = paintedBox(shape)
+  return { x, y }
 }
 
 // The layer the report prints, which Preview report shows and the Redaction warning reads: this
@@ -108,15 +116,14 @@ export function reportLayer(
   own: { shapes: AnnotationShape[]; unsaved: boolean }
 ): ReportLayer {
   const ownHeld = bundle?.annotations != null || own.unsaved || own.shapes.length > 0
-  if (ownHeld) return { shapes: own.shapes, authorInstallationId: null }
-  // The read orders the authors by installation id. One whose rows did not verify is printed by
-  // the report all the same, and is drawn here as nothing: no row that does not verify is shown.
-  const first = bundle?.others?.find((member) => member.hasLayer)
+  // The read orders the authors by installation id.
+  const first = ownHeld ? undefined : bundle?.others?.find((member) => member.hasLayer)
   if (!first) return { shapes: own.shapes, authorInstallationId: null }
+  const [view] = memberLayerViews([first])
   return {
-    shapes: first.layer?.shapes ?? [],
-    hue: first.authorHue,
-    authorInstallationId: first.authorInstallationId
+    shapes: view.shapes,
+    hue: view.hue,
+    authorInstallationId: view.authorInstallationId
   }
 }
 
@@ -126,13 +133,16 @@ export function reportLayer(
 export const LAYERS_HEADER = 'Yours at full strength. Others dimmed, with a name.'
 export const LAYERS_FOOTER = 'Hiding changes only your view, not the report.'
 export const NO_ANNOTATIONS_HERE = 'No annotations here'
-// Not approved yet: the row of an author whose annotations are withheld because a row of theirs
-// did not verify under the key the roster holds for them.
-export const NOT_VERIFIED_LINE = 'Not shown. Their annotations here did not verify.'
+// Not approved yet: the row of an author whose layer this version cannot read.
+export const UNREADABLE_LINE = 'Not shown. This version of Birdbrain cannot read them.'
 
-export type LayerRowKind = 'self' | 'member' | 'none' | 'left' | 'withheld'
+// This installation's entry among the members switched off in a Case, which no installation id is.
+export const OWN_LAYER = 'own'
+
+export type LayerRowKind = 'self' | 'member' | 'none' | 'left' | 'unreadable'
 
 export interface LayerRow {
+  // The installation id, or OWN_LAYER.
   key: string
   kind: LayerRowKind
   name: string
@@ -140,14 +150,13 @@ export interface LayerRow {
   code: string
   hue: RosterHue
   line: string
-  // Only a member whose annotations are drawn has a switch.
+  // Only a row with annotations to hide has a switch, or one that is already off.
   switchable: boolean
   hidden: boolean
 }
 
 interface LayerRowsInput {
   roster: SharingMembers
-  snapshot?: CaseManifestSnapshot
   others: readonly MemberAnnotations[]
   // This installation's annotations on the Capture.
   own: { shapes: readonly AnnotationShape[]; pins: number }
@@ -177,95 +186,74 @@ export function dayMonth(iso: string): string | null {
 /**
  * The rows of the Layers tab: this Operator first, then every member with access in the order
  * the Owner added them, then each member who has left and has annotations here, then any author
- * the roster does not hold. A member whose rows did not verify has a row that says so and no
- * switch, since nothing of theirs is drawn.
+ * the roster does not hold.
  */
-export function layerRows({ roster, snapshot, others, own, hidden }: LayerRowsInput): LayerRow[] {
+export function layerRows({ roster, others, own, hidden }: LayerRowsInput): LayerRow[] {
   const self = roster.installationId
-  const byAuthor = new Map(others.map((member) => [member.authorInstallationId, member]))
   const ordered = [...roster.members].sort((a, b) => a.addedAtIndex - b.addedAtIndex)
-  const rows: LayerRow[] = []
+  const off = (key: string) => hidden.includes(key)
+  const withHidden = (line: string, key: string) => (off(key) ? `${line} · hidden` : line)
 
   const me = ordered.find((member) => member.installationId === self)
   const mine = tally(own.shapes, own.pins)
-  rows.push({
-    key: self,
+  const ownRow: LayerRow = {
+    key: OWN_LAYER,
     kind: 'self',
     name: me?.operatorName ?? 'You',
     code: me?.memberCode ?? '?',
     hue: 'accent',
-    line: mine.marks + mine.pins === 0 ? NO_ANNOTATIONS_HERE : countsLine(mine),
-    switchable: false,
-    hidden: false
-  })
+    line: withHidden(
+      mine.marks + mine.pins === 0 ? NO_ANNOTATIONS_HERE : countsLine(mine),
+      OWN_LAYER
+    ),
+    switchable: mine.marks + mine.pins > 0 || off(OWN_LAYER),
+    hidden: off(OWN_LAYER)
+  }
 
-  const rowOf = (installationId: string, name: string, code: string, left: string | false) => {
-    const author = byAuthor.get(installationId)
+  const rowOf = (key: string, name: string, code: string, left: boolean): LayerRow[] => {
+    const author = others.find((member) => member.authorInstallationId === key)
     const base = {
-      key: installationId,
+      key,
       name,
       code,
-      hue: author?.authorHue ?? hueFor(roster.members, self, installationId),
+      hue: author?.authorHue ?? hueFor(roster.members, self, key),
       hidden: false,
       switchable: false
     }
-    if (author && !author.verified)
-      return { ...base, kind: 'withheld' as const, line: NOT_VERIFIED_LINE }
+    const unreadable = author !== undefined && author.hasLayer && author.layer === null
     const counts = tally(author?.layer?.shapes ?? [], author?.pins.length ?? 0)
-    if (counts.marks + counts.pins === 0) {
-      return left === false ? { ...base, kind: 'none' as const, line: NO_ANNOTATIONS_HERE } : null
-    }
-    const off = hidden.includes(installationId)
-    const tail = off ? ' · hidden' : ''
-    if (left === false) {
-      return {
-        ...base,
-        kind: 'member' as const,
-        line: countsLine(counts) + tail,
-        switchable: true,
-        hidden: off
-      }
-    }
     const total = counts.marks + counts.pins
-    const when = left ? ` ${left}` : ''
-    return {
-      ...base,
-      kind: 'left' as const,
-      line: `${counted(total, 'annotation')} · left${when}${tail}`,
-      switchable: true,
-      hidden: off
+    if (unreadable && total === 0) return [{ ...base, kind: 'unreadable', line: UNREADABLE_LINE }]
+    if (!author || total === 0) {
+      return left ? [] : [{ ...base, kind: 'none', line: NO_ANNOTATIONS_HERE }]
     }
+    const when = author.leftAt && dayMonth(author.leftAt)
+    const line = left
+      ? `${counted(total, 'annotation')} · left${when ? ` ${when}` : ''}`
+      : countsLine(counts)
+    return [
+      {
+        ...base,
+        kind: left ? 'left' : 'member',
+        line: withHidden(marked(line, author.verified), key),
+        switchable: true,
+        hidden: off(key)
+      }
+    ]
   }
 
-  for (const member of ordered) {
-    if (member.installationId === self || member.revokedAtIndex !== null) continue
-    const row = rowOf(member.installationId, member.operatorName, member.memberCode, false)
-    if (row) rows.push(row)
-  }
-  for (const member of ordered) {
-    if (member.installationId === self || member.revokedAtIndex === null) continue
-    const at = revokedAt(snapshot, member)
-    const row = rowOf(
-      member.installationId,
-      member.operatorName,
-      member.memberCode,
-      (at && dayMonth(at)) ?? ''
-    )
-    if (row) rows.push(row)
-  }
-  const onRoster = new Set(ordered.map((member) => member.installationId))
-  for (const author of others) {
-    if (onRoster.has(author.authorInstallationId) || author.authorInstallationId === self) continue
-    rows.push({
-      key: author.authorInstallationId,
-      kind: 'withheld',
-      name: memberName(author),
-      code: '?',
-      hue: author.authorHue,
-      line: NOT_VERIFIED_LINE,
-      switchable: false,
-      hidden: false
-    })
-  }
-  return rows
+  const members = ordered.filter((member) => member.installationId !== self)
+  const rowsOf = (left: boolean) =>
+    members
+      .filter((member) => (member.revokedAtIndex !== null) === left)
+      .flatMap((m) => rowOf(m.installationId, m.operatorName, m.memberCode, left))
+  const offRoster = others.filter(
+    (author) => !ordered.some((m) => m.installationId === author.authorInstallationId)
+  )
+  return [
+    ownRow,
+    ...rowsOf(false),
+    ...rowsOf(true),
+    ...offRoster.flatMap((a) => rowOf(a.authorInstallationId, memberName(a), '?', false))
+  ]
 }

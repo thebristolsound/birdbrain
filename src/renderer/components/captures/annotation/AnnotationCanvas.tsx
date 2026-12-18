@@ -27,6 +27,7 @@ import { DeleteGhosts } from '@renderer/components/captures/annotation/DeleteGho
 import {
   MEMBER_OPACITY,
   hoverTagText,
+  marked,
   memberRedactionText,
   tagAnchor,
   type MemberLayerView
@@ -82,6 +83,9 @@ interface Props {
   members?: MemberLayerView[]
   // How far each member's annotations have faded in or out, 0 to 1, by installation id.
   memberFade?: Record<string, number>
+  // How far this installation's have, which Layers can switch off too (#2547). Below 1 they hear
+  // no press, so none is taken while they go.
+  ownFade?: number
   // A press on another member's annotation, which this installation cannot change.
   onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
   // The member whose layer the report prints in place of this installation's, whose pins the
@@ -194,6 +198,7 @@ export function AnnotationCanvas(props: Props) {
     pinHue,
     members = NO_MEMBERS,
     memberFade,
+    ownFade = 1,
     onMemberPress,
     warningMember = null,
     focusedMemberPin = null,
@@ -852,85 +857,92 @@ export function AnnotationCanvas(props: Props) {
           />
         )}
       </Layer>
-      <Layer opacity={shapesOpacity}>
-        {/* Beneath this installation's, in the editor's order. A pin listens in every tool, so a
+      {/* Other members' stand in a layer of their own, beneath this installation's, which Layers
+          fades apart from them. */}
+      {shownMembers.length > 0 && (
+        <Layer opacity={shapesOpacity}>
+          {/* Beneath this installation's, in the editor's order. A pin listens in every tool, so a
             press opens its note; the rest listen with Select, or while reading, for their tag,
             and let a drawing tool draw over them. */}
-        {shownMembers.map((member) => {
-          const fade = fadeOf(member.authorInstallationId)
-          if (fade <= 0) return null
-          const markupFirst = [
-            ...member.shapes.filter((s) => s.kind !== 'pin' && s.kind !== 'redact'),
-            ...member.shapes.filter((s) => s.kind === 'pin'),
-            ...member.shapes.filter((s) => s.kind === 'redact')
-          ]
-          return markupFirst.map((s) => {
-            const key = memberKey(member, s)
-            const listening = s.kind === 'pin' || !editable || tool === 'select'
-            return (
-              <Group
-                key={key}
-                id={memberGroupId(member, s)}
-                name="member-annotation"
-                opacity={(memberHover === key ? 1 : MEMBER_OPACITY) * fade}
-                listening={listening}
-                onMouseEnter={() => setMemberHover(key)}
-                onMouseLeave={() => setMemberHover((held) => (held === key ? null : held))}
-              >
-                {s.kind === 'pin' ? (
-                  <PinShape
-                    shape={s}
-                    hue={member.hue}
-                    scale={scale}
-                    imageWidth={imageWidth}
-                    imageHeight={imageHeight}
-                  />
-                ) : s.kind === 'redact' ? (
-                  <RedactShape shape={s} scale={scale} />
-                ) : s.kind === 'arrow' ? (
-                  <ArrowShape shape={s} />
-                ) : s.kind === 'rect' || s.kind === 'highlight' ? (
-                  <RectShape shape={s} />
-                ) : null}
-              </Group>
-            )
-          })
-        })}
-        {/* A pin listens while reading too, to keep its pointer, though not in the preview. */}
-        {drawn.map((s) => slot(s, s.kind === 'pin' ? !preview : editable))}
-        {/* Each in a slot of its pin's, so a press on it takes the pin as a press on the pin does. */}
-        {warnedPins.map((s) => {
-          const badge = (
-            <PinWarningBadge
-              shape={s}
-              scale={scale}
-              imageWidth={imageWidth}
-              imageHeight={imageHeight}
-            />
-          )
-          // Another member's pin is never an annotation a press can select.
-          if (warned) {
-            return (
+          {shownMembers.map((member) => {
+            const fade = fadeOf(member.authorInstallationId)
+            if (fade <= 0) return null
+            const markupFirst = [
+              ...member.shapes.filter((s) => s.kind !== 'pin' && s.kind !== 'redact'),
+              ...member.shapes.filter((s) => s.kind === 'pin'),
+              ...member.shapes.filter((s) => s.kind === 'redact')
+            ]
+            return markupFirst.map((s) => {
+              const key = memberKey(member, s)
+              const listening = s.kind === 'pin' || !editable || tool === 'select'
+              return (
+                <Group
+                  key={key}
+                  id={memberGroupId(member, s)}
+                  name="member-annotation"
+                  opacity={(memberHover === key ? 1 : MEMBER_OPACITY) * fade}
+                  listening={listening}
+                  onMouseEnter={() => setMemberHover(key)}
+                  onMouseLeave={() => setMemberHover((held) => (held === key ? null : held))}
+                >
+                  {s.kind === 'pin' ? (
+                    <PinShape
+                      shape={s}
+                      hue={member.hue}
+                      scale={scale}
+                      imageWidth={imageWidth}
+                      imageHeight={imageHeight}
+                    />
+                  ) : s.kind === 'redact' ? (
+                    <RedactShape shape={s} scale={scale} />
+                  ) : s.kind === 'arrow' ? (
+                    <ArrowShape shape={s} />
+                  ) : s.kind === 'rect' || s.kind === 'highlight' ? (
+                    <RectShape shape={s} />
+                  ) : null}
+                </Group>
+              )
+            })
+          })}
+          {/* The warning reads another member's layer only while this installation has none. Their
+            pin is never an annotation a press can select. */}
+          {warned &&
+            warnedPins.map((s) => (
               <Group
                 key={`warning-${s.id}`}
                 listening={false}
                 opacity={MEMBER_OPACITY * fadeOf(warned.authorInstallationId)}
               >
-                {badge}
+                <PinWarningBadge
+                  shape={s}
+                  scale={scale}
+                  imageWidth={imageWidth}
+                  imageHeight={imageHeight}
+                />
               </Group>
-            )
-          }
-          return (
+            ))}
+        </Layer>
+      )}
+      <Layer opacity={shapesOpacity * ownFade} listening={ownFade === 1}>
+        {/* A pin listens while reading too, to keep its pointer, though not in the preview. */}
+        {drawn.map((s) => slot(s, s.kind === 'pin' ? !preview : editable))}
+        {/* Each in a slot of its pin's, so a press on it takes the pin as a press on the pin does. */}
+        {!warned &&
+          warnedPins.map((s) => (
             <ShapeSlot
               key={`warning-${s.id}`}
               shape={s}
               lifted={offset !== null && selected.has(s.id)}
               onHover={onHover}
             >
-              {badge}
+              <PinWarningBadge
+                shape={s}
+                scale={scale}
+                imageWidth={imageWidth}
+                imageHeight={imageHeight}
+              />
             </ShapeSlot>
-          )
-        })}
+          ))}
         <DeleteGhosts deletion={deletion} draw={(s) => drawShape(s, false)} />
       </Layer>
       {/* While reading, a selection comes only from the Pins tab and its keys, and rings its pin. */}
@@ -955,15 +967,20 @@ export function AnnotationCanvas(props: Props) {
   const flipX = corner !== null && corner.x + READOUT_GAP + READOUT_ROOM_X > containerWidth
   const flipY = corner !== null && corner.y + READOUT_GAP + READOUT_ROOM_Y > containerHeight
   // Over each of another member's annotations, its author's name; on hover, what it is and when.
+  // A pin, which carries its author's color, has its tag on hover alone.
   const tags = shownMembers.flatMap((member) =>
     member.shapes.flatMap((s) => {
-      const anchor = tagAnchor(s)
       const fade = fadeOf(member.authorInstallationId) * shapesOpacity
-      if (!anchor || fade <= 0) return []
       const key = memberKey(member, s)
       const hovered = memberHover === key
+      if (fade <= 0 || (s.kind === 'pin' && !hovered)) return []
       const when = member.updatedAt ? formatRelativeTime(member.updatedAt) : ''
-      const at = screenAt(anchor)
+      const at = screenAt(tagAnchor(s, view))
+      const text = !hovered
+        ? member.name
+        : s.kind === 'redact'
+          ? memberRedactionText(member.name)
+          : hoverTagText(member.name, s.kind, when)
       return [
         <div
           key={key}
@@ -986,13 +1003,7 @@ export function AnnotationCanvas(props: Props) {
               style={{ backgroundColor: pinColorFor(member.hue) }}
             />
           )}
-          <span className="truncate">
-            {hovered
-              ? s.kind === 'redact'
-                ? memberRedactionText(member.name)
-                : hoverTagText(member.name, s.kind, when)
-              : member.name}
-          </span>
+          <span className="truncate">{marked(text, member.verified)}</span>
         </div>
       ]
     })

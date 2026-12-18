@@ -21,6 +21,7 @@ import {
 } from '@main/services/installationId'
 import { hueFor } from '@shared/memberHues'
 import type { AnnotationShape } from '@shared/types'
+import { initStorage } from '@main/services/storage'
 import { STORED_LAYER_JSON, STORED_SHAPES_JSON } from '../../helpers/storedAnnotationShapes'
 
 describe('annotations service', () => {
@@ -334,6 +335,63 @@ describe('annotations service', () => {
       storeAuthorLayer(cap.id, 'B')
       resetInstallationId()
       expect(getAnnotations(cap.id).annotations).toMatchObject({ shapes: [RECT], authorHue: 2 })
+    })
+  })
+
+  // Known answers for #2538: a Shared Case already keeps a deleted pin's record, so its number is
+  // retired and the same id brings it back. A Case nobody shared is to behave the same.
+  describe('a deleted pin in a Shared Case', () => {
+    let dir: string
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'birdbrain-deleted-pin-'))
+      initStorage(join(dir, 'captures'))
+      resetInstallationId()
+      initInstallationId(dir)
+    })
+    afterEach(() => {
+      resetInstallationId()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    function sharedCapture() {
+      const cap = makeCapture()
+      getDb()
+        .prepare("UPDATE cases SET shared_at = '2026-10-01T00:00:00.000Z' WHERE id = ?")
+        .run(cap.caseId)
+      return cap
+    }
+
+    it('retires its number: deleting pin 2 and adding a pin gives 3', () => {
+      const cap = sharedCapture()
+      upsertPin({ captureId: cap.id, body: 'one' })
+      const second = upsertPin({ captureId: cap.id, body: 'two' })
+      deletePin(second.id)
+      expect(getAnnotations(cap.id).pins.map((p) => p.number)).toEqual([1])
+      expect(upsertPin({ captureId: cap.id, body: 'three' }).number).toBe(3)
+    })
+
+    it('keeps the record, marked deleted, with its note', () => {
+      const cap = sharedCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'The note' })
+      deletePin(pin.id)
+      expect(
+        getDb()
+          .prepare('SELECT number, body, deleted_at IS NOT NULL AS gone FROM annotation_pins')
+          .all()
+      ).toEqual([{ number: 1, body: 'The note', gone: 1 }])
+    })
+
+    it('comes back with its number and note when its id is written again', () => {
+      const cap = sharedCapture()
+      upsertPin({ captureId: cap.id, body: 'one' })
+      const second = upsertPin({ captureId: cap.id, body: 'two' })
+      deletePin(second.id)
+      const back = upsertPin({ captureId: cap.id, id: second.id, body: 'two' })
+      expect(back).toMatchObject({ id: second.id, number: 2, body: 'two' })
+      expect(getAnnotations(cap.id).pins.map((p) => [p.number, p.body])).toEqual([
+        [1, 'one'],
+        [2, 'two']
+      ])
     })
   })
 })

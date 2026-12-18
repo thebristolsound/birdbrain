@@ -1,7 +1,9 @@
 import { randomUUID } from 'crypto'
 // eslint-disable-next-line no-restricted-imports -- owns the annotations/annotation_pins aggregate's SQL; repo home resolved by 2026-07-11-capture-row-ownership plan
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
+import { listCaseMembers } from '@main/services/db/caseMemberRepo'
 import { assertLiveReference } from '@main/services/db/workingRowRepo'
+import { getInstallationId } from '@main/services/installationId'
 import { assertDrawable } from '@main/services/renderAnnotationsSvg'
 import { deleteLocalRow, signLocalRow } from '@main/services/sharing/workingRows'
 import type {
@@ -11,6 +13,7 @@ import type {
   CaptureAnnotations
 } from '@shared/types'
 import type { SaveAnnotationsParams, UpsertAnnotationPinParams } from '@shared/ipc'
+import { hueFor, type RosterHue } from '@shared/memberHues'
 
 const SCHEMA_VERSION = 1
 
@@ -49,6 +52,17 @@ function parseShapes(shapesJson: string): AnnotationShape[] {
   return shapes
 }
 
+// A NULL author is this installation, whose hue is always the accent. Any other
+// author takes the hue the Members screen gives it.
+function authorHue(row: AnnotationRow): RosterHue {
+  if (row.author_installation_id === null) return 'accent'
+  const capture = getDb()
+    .prepare('SELECT case_id FROM captures WHERE id = ?')
+    .get(row.capture_id) as { case_id: string } | undefined
+  const members = capture ? listCaseMembers(capture.case_id) : []
+  return hueFor(members, getInstallationId(), row.author_installation_id)
+}
+
 function rowToAnnotations(row: AnnotationRow): CaptureAnnotations {
   return {
     captureId: row.capture_id,
@@ -57,7 +71,8 @@ function rowToAnnotations(row: AnnotationRow): CaptureAnnotations {
     imageWidth: row.image_width,
     imageHeight: row.image_height,
     updatedAt: row.updated_at,
-    updatedBy: row.updated_by
+    updatedBy: row.updated_by,
+    authorHue: authorHue(row)
   }
 }
 

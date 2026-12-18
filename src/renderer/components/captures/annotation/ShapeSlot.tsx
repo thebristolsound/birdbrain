@@ -52,7 +52,7 @@ function enter(group: Konva.Group, shape: AnnotationShape): (() => void) | undef
       onComplete: () => size(1)
     })
   }
-  if (shape.kind !== 'rect' && shape.kind !== 'redact') return
+  if (shape.kind !== 'rect' && shape.kind !== 'redact' && shape.kind !== 'label') return
   // Scaled about its middle, then put back where it was.
   const box = paintedBox(shape)
   const cx = box.x + box.w / 2

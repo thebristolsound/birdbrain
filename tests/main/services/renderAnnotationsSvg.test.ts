@@ -17,6 +17,31 @@ const number = (x: number, y: number, n: number) =>
   `<text x="${x}" y="${y}" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" font-weight="bold" fill="#ffffff">${n}</text>`
 
 describe('renderAnnotationsSvg', () => {
+  it('places wrapped label lines and explicit breaks at the same baselines, escaping XML', () => {
+    const svg = renderAnnotationsSvg(
+      [
+        {
+          kind: 'label',
+          id: 't',
+          x: 7,
+          y: 5,
+          text: 'WW WW\n<&"',
+          color: '#f97316',
+          size: 'M',
+          wrapWidth: 60
+        }
+      ],
+      100,
+      100
+    )
+    expect(svg.split('</defs>')[1]).toBe(
+      '<rect x="7" y="5" width="60" height="60.65" rx="4" fill="#f97316" />' +
+        '<g font-family="Inter Variable, Arial, sans-serif" font-size="13" font-weight="600" fill="#09090b">' +
+        '<text x="15" y="22.455" xml:space="preserve">WW</text>' +
+        '<text x="15" y="40.005" xml:space="preserve">WW</text>' +
+        '<text x="15" y="57.555" xml:space="preserve">&lt;&amp;&quot;</text></g></svg>'
+    )
+  })
   it('returns empty SVG for empty shapes', () => {
     const svg = renderAnnotationsSvg([], 100, 80)
     expect(svg).toContain('<svg')

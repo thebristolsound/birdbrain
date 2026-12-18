@@ -295,6 +295,9 @@ export function AnnotationEditor(props: Props) {
         tool={editor.tool}
         color={editor.drawColor}
         strokeWidth={editor.drawStroke}
+        labelSize={editor.labelSize}
+        onLabelFinish={editor.finishLabel}
+        onDraftCancel={editor.cancelDraft}
         onDraftBegin={editor.beginDraft}
         onDraftExtend={editor.extendDraft}
         onDraftCommit={editor.commitDraft}

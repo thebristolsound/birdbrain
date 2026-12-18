@@ -1,3 +1,4 @@
+import { labelLayout, MIN_LABEL_WIDTH } from '@shared/annotationLabel'
 import { PIN_WIDTH, pinNumberCenter, pinTilt } from '@shared/pinMarker'
 import type { AnnotationShape } from '@shared/types'
 
@@ -79,7 +80,10 @@ export function pinHead(
 }
 
 /** The area a box shape covers, its stroke included. */
-export function paintedBox(shape: Extract<AnnotationShape, { w: number }>): Box {
+export type BoxShape = Exclude<AnnotationShape, { kind: 'arrow' | 'pin' }>
+
+export function paintedBox(shape: BoxShape): Box {
+  if (shape.kind === 'label') return labelLayout(shape)
   const half = shape.kind === 'rect' ? shape.strokeWidth / 2 : 0
   return { x: shape.x - half, y: shape.y - half, w: shape.w + 2 * half, h: shape.h + 2 * half }
 }
@@ -223,6 +227,15 @@ export function resizeShape(
       : shape
   }
   if (shape.kind === 'pin' || handle === 'start' || handle === 'end') return shape
+  if (shape.kind === 'label') {
+    if (handle !== 'w' && handle !== 'e') return shape
+    const { x, w } = resizeBox(paintedBox(shape), handle, dx, 0, {
+      square: false,
+      minW: MIN_LABEL_WIDTH,
+      minH: 0
+    })
+    return { ...shape, x, wrapWidth: w }
+  }
   const box = resizeBox(shape, handle, dx, dy, {
     square: shift && shape.kind === 'rect',
     minW: MIN_SIZE,
@@ -269,7 +282,7 @@ export function handleAt(shape: AnnotationShape, handle: Handle): Point {
   if (shape.kind === 'pin' || handle === 'start' || handle === 'end') {
     return { x: shape.x, y: shape.y }
   }
-  return handlePoint(shape, handle)
+  return handlePoint(shape.kind === 'label' ? paintedBox(shape) : shape, handle)
 }
 
 /** The size readout: width by height, or an arrow's length and angle, in image pixels. */
@@ -282,5 +295,6 @@ export function readout(shape: AnnotationShape): string | null {
     return `${Math.round(Math.hypot(dx, dy))} px · ${angle}°`
   }
   if (shape.kind === 'pin') return null
-  return `${Math.round(shape.w)} × ${Math.round(shape.h)}`
+  const box = shape.kind === 'label' ? paintedBox(shape) : shape
+  return `${Math.round(box.w)} × ${Math.round(box.h)}`
 }

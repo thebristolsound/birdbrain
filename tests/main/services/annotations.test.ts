@@ -55,17 +55,21 @@ describe('annotations service', () => {
   const storedText = () =>
     getDb().prepare('SELECT shapes_json FROM annotations').pluck().all() as string[]
 
-  it.each([...Object.entries(STORED_SHAPES_JSON), ['all five', STORED_LAYER_JSON.slice(1, -1)]])(
-    'loads and saves a stored layer of kind %s without changing its text',
-    (_kind, shapeJson) => {
-      const cap = makeCapture()
-      storeLayer(cap.id, `[${shapeJson}]`)
-      const { shapes } = getAnnotations(cap.id).annotations!
-      expect(shapes).toEqual(JSON.parse(`[${shapeJson}]`))
-      saveAnnotations({ captureId: cap.id, shapes, imageWidth: 48, imageHeight: 36 })
-      expect(storedText()).toEqual([`[${shapeJson}]`])
-    }
-  )
+  it.each([
+    ...Object.entries(STORED_SHAPES_JSON),
+    [
+      'label',
+      '{"kind":"label","id":"l","x":2,"y":3,"text":"WW WW","color":"#ef4444","size":"S","wrapWidth":60}'
+    ],
+    ['all five', STORED_LAYER_JSON.slice(1, -1)]
+  ])('loads and saves a stored layer of kind %s without changing its text', (_kind, shapeJson) => {
+    const cap = makeCapture()
+    storeLayer(cap.id, `[${shapeJson}]`)
+    const { shapes } = getAnnotations(cap.id).annotations!
+    expect(shapes).toEqual(JSON.parse(`[${shapeJson}]`))
+    saveAnnotations({ captureId: cap.id, shapes, imageWidth: 48, imageHeight: 36 })
+    expect(storedText()).toEqual([`[${shapeJson}]`])
+  })
 
   const UNKNOWN_KIND_LAYER =
     '[{"kind":"redact","id":"r","x":1,"y":1,"w":9,"h":9,"mode":"solid"}, {"kind":"text","id":"t","text":"Aa"}]'

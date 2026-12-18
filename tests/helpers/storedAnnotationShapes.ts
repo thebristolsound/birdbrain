@@ -3,7 +3,7 @@ import type { AnnotationShape } from '@shared/types'
 // One layer as `annotations.shapes_json` holds it, key order included, with a shape of each kind
 // the editor has written since v1.0.1-beta.7, the first release with annotations. Every release
 // since wrote the same keys.
-export const STORED_SHAPES_JSON: Record<AnnotationShape['kind'], string> = {
+export const STORED_SHAPES_JSON: Record<Exclude<AnnotationShape['kind'], 'label'>, string> = {
   rect: '{"kind":"rect","id":"s-rect","x":4.25,"y":6.5,"w":20.75,"h":10,"stroke":"#ef4444","strokeWidth":3}',
   arrow:
     '{"kind":"arrow","id":"s-arrow","x1":40,"y1":30.5,"x2":12.125,"y2":8,"stroke":"#22c55e","strokeWidth":5}',

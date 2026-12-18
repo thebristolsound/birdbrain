@@ -364,6 +364,98 @@ test.describe('Annotations', () => {
     const open = (page: Page, title: string) =>
       page.getByTestId('capture-item').filter({ hasText: title }).first().click()
 
+    async function blankEditor(page: Page) {
+      const { second } = await seedTwo(page)
+      await open(page, 'Blank Page')
+      await page.getByTestId('annotate-button').click()
+      await page.getByRole('button', { name: 'Fit', exact: true }).click()
+      const stage = page.locator('.konvajs-content').first()
+      await expect(stage).toBeVisible()
+      const box = (await stage.boundingBox())!
+      const x = Math.floor(box.x + box.width / 2)
+      const y = Math.floor(box.y + box.height / 2)
+      const stored = () =>
+        page.evaluate(async (id) => {
+          const w = window as unknown as {
+            birdbrain: { annotations: { get: (id: string) => Promise<AnnotationsBundle> } }
+          }
+          return (await w.birdbrain.annotations.get(id)).annotations?.shapes ?? []
+        }, second)
+      return { x, y, stored }
+    }
+
+    test('places, edits, reloads and clears a text label', async ({ page }) => {
+      const { x, y, stored } = await blankEditor(page)
+      await page.keyboard.press('t')
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      await expect(button('Text label')).toHaveAttribute('aria-pressed', 'true')
+      await button('Color and stroke').click()
+      await button('Orange').click()
+      await button('L').click()
+      await page.keyboard.press('Escape')
+      await page.mouse.click(x, y)
+      const field = page.getByRole('textbox', { name: 'Label text' })
+      await expect(field).toBeFocused()
+      const first = (await field.boundingBox())!
+      await page.keyboard.insertText('Departure change')
+      await page.keyboard.press('Shift+Enter')
+      await page.keyboard.insertText('<&"')
+      const grown = (await field.boundingBox())!
+      expect(grown.width).toBeGreaterThan(first.width)
+      expect(grown.height).toBeGreaterThan(first.height)
+      await page.keyboard.press('Enter')
+      const original = { kind: 'label', text: 'Departure change\n<&"', color: '#f97316', size: 'L' }
+      await expect.poll(stored).toMatchObject([original])
+      await page.mouse.click(x + 12, y + 12)
+      await expect(field).toHaveValue(original.text)
+      await page.keyboard.insertText('discard')
+      await expect(field).toHaveValue('discard')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('v')
+      await page.mouse.dblclick(x + 12, y + 12)
+      await expect(field).toHaveValue(original.text)
+      await page.keyboard.insertText('edited')
+      await page.mouse.click(x - 60, y)
+      await expect.poll(stored).toMatchObject([{ text: 'edited' }])
+      await page.keyboard.press('Control+z')
+      await expect.poll(stored).toMatchObject([original])
+      await page.getByRole('button', { name: /^Done/ }).click()
+      await page.getByRole('tab', { name: 'Text', exact: true }).click()
+      await page.getByRole('tab', { name: 'Screenshot' }).click()
+      await page.getByTestId('annotate-button').click()
+      await button('Fit').click()
+      await page.keyboard.press('t')
+      // Wait for the stored label to paint again on the remounted stage.
+      await expect
+        .poll(() =>
+          page.evaluate(
+            ({ x, y }) => {
+              const canvas =
+                document.querySelectorAll<HTMLCanvasElement>('.konvajs-content canvas')[1]
+              if (!canvas) return false
+              const box = canvas.getBoundingClientRect()
+              return (
+                canvas
+                  .getContext('2d')!
+                  .getImageData(
+                    ((x + 12 - box.left) * canvas.width) / box.width,
+                    ((y + 12 - box.top) * canvas.height) / box.height,
+                    1,
+                    1
+                  ).data[3] > 0
+              )
+            },
+            { x, y }
+          )
+        )
+        .toBe(true)
+      await page.mouse.click(x + 12, y + 12)
+      await expect(field).toHaveValue(original.text)
+      await field.fill('')
+      await page.keyboard.press('Enter')
+      await expect.poll(stored).toEqual([])
+    })
+
     test('opens for reading, and starts and leaves from the keys and the buttons', async ({
       page
     }) => {
@@ -377,7 +469,7 @@ test.describe('Annotations', () => {
 
       // Reading: no tools, and none of the editing keys does anything.
       await expect(bar).toHaveCount(0)
-      for (const key of ['v', 'r', 'a', 'h', 'x', 'p', 'Delete', 'Space']) {
+      for (const key of ['v', 'r', 'a', 'h', 't', 'x', 'p', 'Delete', 'Space']) {
         await page.keyboard.press(key)
       }
       await expect(bar).toHaveCount(0)

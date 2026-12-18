@@ -42,6 +42,38 @@ async function burnPin(authorHue: RosterHue | undefined, number = 8) {
 }
 
 describe('burnAnnotations', () => {
+  it('burns three lines of white text on the label fill, including the wrapped line', async () => {
+    const at = await pixels(
+      await burnAnnotations(await makeWhitePng(100, 100), {
+        captureId: 'cap',
+        schemaVersion: 1,
+        shapes: [
+          {
+            kind: 'label',
+            id: 'l',
+            x: 10,
+            y: 10,
+            text: 'WW WW\n<&"',
+            size: 'M',
+            color: '#18181b',
+            wrapWidth: 60
+          }
+        ],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: null
+      })
+    )
+    expect(at(14, 20)).toEqual([24, 24, 27])
+    expect(at(71, 20)).toEqual(WHITE)
+    for (const top of [14, 32, 50]) {
+      let bright = 0
+      for (let y = top; y < top + 17; y++)
+        for (let x = 18; x < 57; x++) if (at(x, y)[0] > 128) bright++
+      expect(bright).toBeGreaterThan(15)
+    }
+  })
   it('returns the original PNG unchanged when there are no shapes', async () => {
     const orig = await makeWhitePng(100, 100)
     const annotations: CaptureAnnotations = {

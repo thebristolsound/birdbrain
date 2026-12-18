@@ -84,6 +84,11 @@ function Harness() {
       onDraftBegin={editor.beginDraft}
       onDraftExtend={editor.extendDraft}
       onDraftCommit={editor.commitDraft}
+      onDraftCancel={editor.cancelDraft}
+      onLabelFinish={editor.finishLabel}
+      labelSize={editor.labelSize}
+      color={editor.drawColor}
+      strokeWidth={editor.drawStroke}
       containerWidth={1000}
       containerHeight={800}
       scale={SCALE}
@@ -159,6 +164,74 @@ function pick(tool: AnnotationTool) {
 }
 
 const selectionBox = () => Konva.stages[0].findOne<Konva.Rect>('.selection-box')
+
+describe('labels', () => {
+  const field = () => document.querySelector('textarea')!
+  const type = (value: string) => fireEvent.change(field(), { target: { value } })
+  it('places a label on Escape, cancels an edit, and keeps or removes text in one step', () => {
+    pick('label')
+    click([20, 40], null)
+    expect(document.activeElement).toBe(field())
+    type('   ')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(editor.shapes).toEqual(LAYER)
+    click([20, 40], null)
+    type('WW WW\n<&"')
+    fireEvent.keyDown(field(), { key: 'Escape' })
+    const label = editor.shapes.at(-1)!
+    expect(label).toMatchObject({
+      kind: 'label',
+      x: 20,
+      y: 40,
+      color: '#ef4444',
+      size: 'M',
+      text: 'WW WW\n<&"'
+    })
+    expect(editor.selectedIds).toEqual([label.id])
+    expect(Konva.stages[0].find('.resize-handle').map((h) => h.id())).toEqual([
+      'handle-e',
+      'handle-w'
+    ])
+    click([25, 45], label.id)
+    expect(field().selectionEnd).toBe(field().value.length)
+    type('discard')
+    fireEvent.keyDown(field(), { key: 'Escape' })
+    expect(editor.shapes.at(-1)).toEqual(label)
+    click([25, 45], label.id)
+    type('changed')
+    fireEvent.blur(field())
+    expect(editor.shapes.at(-1)).toMatchObject({ text: 'changed' })
+    act(() => editor.undo())
+    expect(editor.shapes.at(-1)).toEqual(label)
+    click([25, 45], label.id)
+    type('')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(editor.shapes).toEqual(LAYER)
+    act(() => editor.undo())
+    expect(editor.shapes.at(-1)).toEqual(label)
+  })
+
+  it('wraps at 60 px, moves and restyles the selected label', () => {
+    pick('label')
+    act(() => editor.setSize('L'))
+    click([20, 40], null)
+    type('WW WW\n<&"')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    pick('select')
+    drag([110, 60], [30, 60], 'handle-e')
+    expect(editor.shapes.at(-1)).toMatchObject({ x: 20, size: 'L', wrapWidth: 60 })
+    const id = editor.selectedId!
+    const node = Konva.stages[0].findOne<Konva.Group>('#' + id)!
+    expect(node.findOne<Konva.Text>('Text')?.text()).toBe('WW\nWW\n<&"')
+    drag([20, 60], [0, 60], 'handle-w')
+    expect(editor.shapes.at(-1)).toMatchObject({ x: 0, wrapWidth: 80 })
+    drag([20, 60], [40, 70], id)
+    act(() => editor.setSize('S'))
+    act(() => editor.setColor('#facc15'))
+    expect(editor.shapes.at(-1)).toMatchObject({ x: 20, y: 50, size: 'S', color: '#facc15' })
+    expect(node.findOne<Konva.Text>('Text')?.fill()).toBe('#09090b')
+  })
+})
 
 describe('clicking annotations', () => {
   it('selects one, and Shift-click adds and removes', () => {

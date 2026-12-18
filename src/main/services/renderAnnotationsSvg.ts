@@ -7,6 +7,7 @@ import {
   pinNumberCenter,
   pinTilt
 } from '@shared/pinMarker'
+import { labelLayout, LABEL_PAD_X, LABEL_PAD_Y, type Label } from '@shared/annotationLabel'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import type { AnnotationShape } from '@shared/types'
 
@@ -65,7 +66,21 @@ function pinToSvg(s: Extract<AnnotationShape, { kind: 'pin' }>, ctx: PinContext)
   ].join('')
 }
 
+function labelToSvg(s: Label): string {
+  const { w, h, lines, fontSize, lineHeight, ink } = labelLayout(s)
+  const text = lines.map((line, i) => {
+    const baseline =
+      Math.round((s.y + LABEL_PAD_Y + (i + 0.5) * lineHeight + fontSize * 0.36) * 1000) / 1000
+    return `<text x="${s.x + LABEL_PAD_X}" y="${baseline}" xml:space="preserve">${escape(line).replaceAll('>', '&gt;')}</text>`
+  })
+  return (
+    `<rect x="${s.x}" y="${s.y}" width="${w}" height="${h}" rx="4" fill="${escape(s.color)}" />` +
+    `<g font-family="Inter Variable, Arial, sans-serif" font-size="${fontSize}" font-weight="600" fill="${ink}">${text.join('')}</g>`
+  )
+}
+
 function shapeToSvg(s: AnnotationShape, ctx: PinContext): string {
+  if (s.kind === 'label') return labelToSvg(s)
   if (s.kind === 'rect') {
     return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" fill="${s.fill ? escape(s.fill) : 'none'}" />`
   }

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { renderAnnotationsSvg } from '@main/services/renderAnnotationsSvg'
+import { renderAnnotationsSvg } from '../../src/main/services/renderAnnotationsSvg'
 import { resizeShape, translateShape } from '@renderer/components/captures/annotation/shapeGeometry'
 import type { AnnotationShape } from '@shared/types'
 

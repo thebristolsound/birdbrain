@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import type { AnnotationShape } from '@shared/types'
+import type { AnnotationShape, LabelSize } from '@shared/types'
 import { isPin } from '@renderer/components/captures/annotation/pinGeometry'
 import {
   isColorTool,
@@ -13,7 +13,8 @@ import {
 } from '@renderer/components/captures/annotation/toolColors'
 import { finishDrawn, translateShape } from '@renderer/components/captures/annotation/shapeGeometry'
 
-export type AnnotationTool = 'select' | 'rect' | 'arrow' | 'highlight' | 'redact' | 'pin' | 'hand'
+export type AnnotationTool =
+  'select' | 'rect' | 'arrow' | 'highlight' | 'redact' | 'pin' | 'hand' | 'label'
 
 const STROKE_KEY = 'birdbrain.annotation.strokeWidth'
 const DEFAULT_STROKE = 3
@@ -73,6 +74,7 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   const [toolColors, setToolColors] = useState<ToolColors>(() => readToolColors())
   // The swatch speaks for this tool while Select, Hand, a pin or a Redaction is in hand.
   const [lastColorTool, setLastColorTool] = useState<ColorTool>('rect')
+  const [labelSize, setLabelSize] = useState<LabelSize>('M')
   const [strokeWidth, setStrokeWidthState] = useState<number>(() => readStroke())
   const [history, setHistoryState] = useState<History>({
     shapes: initialShapes,
@@ -239,6 +241,26 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
 
   const removeShape = useCallback((id: string) => void remove(new Set([id])), [remove])
 
+  // Keystrokes stay in the field. A label enters the history once, on finish.
+  const finishLabel = useCallback(
+    (text: string) => {
+      const d = draftRef.current
+      if (d?.kind !== 'label') return
+      setDraft(null)
+      const { shapes } = historyRef.current
+      const original = shapes.find((s) => s.id === d.id)
+      if (!text.trim()) {
+        if (original) removeShape(d.id)
+        return
+      }
+      if (!original) edit([...shapes, { ...d, text }])
+      else if (original.kind === 'label' && original.text !== text)
+        updateShape({ ...original, text })
+      select(d.id)
+    },
+    [setDraft, removeShape, edit, updateShape, select]
+  )
+
   const removeSelected = useCallback(() => {
     const gone = remove(new Set(selectedIdsRef.current))
     if (!gone) return
@@ -304,6 +326,12 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     [edit]
   )
 
+  const selectedLabel = selected.find((s) => s.kind === 'label')
+  const setSize = (size: LabelSize) => {
+    if (selectedLabel) restyleSelected((s) => (s.kind === 'label' ? { ...s, size } : s), null)
+    else setLabelSize(size)
+  }
+
   const setColor = useCallback(
     (c: string) => {
       if (selectedColors.length > 0) restyleSelected((s) => withColor(s, c), null)
@@ -340,6 +368,10 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     strokeWidth: selectedStrokes[0] ?? strokeWidth,
     setStrokeWidth,
     // What the tool in hand draws with.
+    finishLabel,
+    labelSize,
+    size: selectedLabel?.size ?? (tool === 'label' ? labelSize : undefined),
+    setSize,
     drawColor: toolColors[colorTarget],
     drawStroke: strokeWidth,
     shapes: history.shapes,

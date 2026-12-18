@@ -3,6 +3,7 @@ import type Konva from 'konva'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { AnnotationShape } from '@shared/types'
 import type { Deletion } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import { paintedBox } from './shapeGeometry'
 import { motionReduced, run } from '@renderer/components/captures/annotation/canvasMotion'
 
 const SHRINK_TO = 0.94
@@ -11,7 +12,8 @@ const SHRINK_MS = 170
 function centerOf(shape: AnnotationShape) {
   if (shape.kind === 'arrow') return { x: (shape.x1 + shape.x2) / 2, y: (shape.y1 + shape.y2) / 2 }
   if (shape.kind === 'pin') return { x: shape.x, y: shape.y }
-  return { x: shape.x + shape.w / 2, y: shape.y + shape.h / 2 }
+  const box = paintedBox(shape)
+  return { x: box.x + box.w / 2, y: box.y + box.h / 2 }
 }
 
 /** A deleted shape, drawn once more as it shrinks and fades. */

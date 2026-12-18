@@ -32,6 +32,7 @@ export const TOOL_KEYS: Record<string, AnnotationTool> = {
   r: 'rect',
   a: 'arrow',
   h: 'highlight',
+  t: 'label',
   x: 'redact',
   p: 'pin'
 }

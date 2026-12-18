@@ -371,6 +371,26 @@ describe('each tool keeps its own color (#2534)', () => {
       .filter((b) => b.getAttribute('aria-current') === 'true')
       .map((b) => b.getAttribute('aria-label'))
 
+  it('uses T for labels and offers size instead of stroke width', async () => {
+    await startAnnotating()
+    fireEvent.keyDown(window, { key: 't' })
+    expect(button('Text label').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe(
+      'Click to place. Enter to finish.'
+    )
+    openPanel()
+    expect(chosen()).toEqual(['Red'])
+    expect(within(panel()).queryByRole('slider')).toBeNull()
+    expect(button('M').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(button('L'))
+    expect(button('L').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(button('Green'))
+    fireEvent.click(button('Rectangle'))
+    expect(chosen()).toEqual(['Red'])
+    fireEvent.click(button('Text label'))
+    expect(chosen()).toEqual(['Green'])
+  })
+
   it('offers the seven colors in order, with the tool’s own color chosen', async () => {
     await startAnnotating()
     fireEvent.click(button('Arrow'))

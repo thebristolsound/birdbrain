@@ -1839,7 +1839,19 @@ export interface NoteReferenceEdge {
   mentionCount: number
 }
 
+export type LabelSize = 'S' | 'M' | 'L'
+
 export type AnnotationShape =
+  | {
+      kind: 'label'
+      id: string
+      x: number
+      y: number
+      text: string
+      color: string
+      size: LabelSize
+      wrapWidth?: number
+    }
   | {
       kind: 'rect'
       id: string

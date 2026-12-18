@@ -2,7 +2,9 @@ import { Stage, Layer, Image as KonvaImage, Text } from 'react-konva'
 import useImage from 'use-image'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type Konva from 'konva'
-import type { AnnotationShape } from '@shared/types'
+import { LabelField } from './LabelField'
+import { TextShape } from './shapes/TextShape'
+import type { AnnotationShape, LabelSize } from '@shared/types'
 import type { RosterHue } from '@shared/memberHues'
 import type {
   AnnotationTool,
@@ -54,6 +56,9 @@ interface Props {
   tool?: AnnotationTool
   color?: string
   strokeWidth?: number
+  labelSize?: LabelSize
+  onLabelFinish?: (text: string) => void
+  onDraftCancel?: () => void
   onDraftBegin?: (shape: AnnotationShape) => void
   onDraftExtend?: (patch: Partial<Omit<AnnotationShape, 'kind' | 'id'>>) => void
   // Stores the draft, and returns what was stored: nothing when it was too small to keep.
@@ -153,6 +158,9 @@ export function AnnotationCanvas(props: Props) {
     tool = 'select',
     color = '#ef4444',
     strokeWidth = 3,
+    labelSize = 'M',
+    onLabelFinish,
+    onDraftCancel,
     onDraftBegin,
     onDraftExtend,
     onDraftCommit,
@@ -380,6 +388,8 @@ export function AnnotationCanvas(props: Props) {
         if (e.target === stage) onSelect?.([])
         return
       }
+      // A click away finishes the field on blur without starting a second label.
+      if (draft?.kind === 'label') return
       // One gesture at a time: a second button pressed during a move or a box does nothing.
       if (moveRef.current || boxRef.current || resizeRef.current) return
       const pos = stage.getRelativePointerPosition()
@@ -387,6 +397,8 @@ export function AnnotationCanvas(props: Props) {
       // A Shift press before the first move redoes the step from here, not from an older gesture.
       lastPointerRef.current = { clientX: e.evt.clientX, clientY: e.evt.clientY }
       const left = e.evt.button === 0
+      // Otherwise the press blurs the field that just took focus.
+      if (left && tool === 'label') e.evt.preventDefault()
       const handle = (e.target as Konva.Node).getAttr('handle') as Handle | undefined
       const sized = selectedIds.length === 1 && shapes.find((s) => s.id === selectedIds[0])
       if (handle && sized) {
@@ -404,7 +416,13 @@ export function AnnotationCanvas(props: Props) {
       }
       if (e.target !== stage) {
         const slot = e.target.findAncestor('.annotation', true)
-        if (slot && left) pressShape(slot.id(), e, pos)
+        if (slot && left) {
+          const hit = shapes.find((s) => s.id === slot.id())
+          if (tool === 'label' && hit?.kind === 'label') {
+            onSelect?.([])
+            onDraftBegin?.(hit)
+          } else pressShape(slot.id(), e, pos)
+        }
         return
       }
       if (tool === 'select') {
@@ -422,6 +440,11 @@ export function AnnotationCanvas(props: Props) {
       onSelect?.([])
       const x = pos.x
       const y = pos.y
+      if (tool === 'label') {
+        if (left)
+          onDraftBegin?.({ kind: 'label', id: uid(), x, y, size: labelSize, color, text: '' })
+        return
+      }
       if (tool === 'pin') {
         onPinDrop?.(x, y)
         return
@@ -459,7 +482,19 @@ export function AnnotationCanvas(props: Props) {
         })
       }
     },
-    [editable, tool, color, strokeWidth, selectedIds, shapes, onSelect, onDraftBegin, onPinDrop]
+    [
+      editable,
+      tool,
+      color,
+      strokeWidth,
+      labelSize,
+      draft,
+      selectedIds,
+      shapes,
+      onSelect,
+      onDraftBegin,
+      onPinDrop
+    ]
   )
 
   const handleMouseMove = useCallback(
@@ -612,10 +647,20 @@ export function AnnotationCanvas(props: Props) {
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
       if (!stage) return
-      if (e.target !== stage) return
+      if (e.target !== stage) {
+        if (editable && tool === 'select') {
+          const id = e.target.findAncestor('.annotation', true)?.id()
+          const hit = shapes.find((s) => s.id === id)
+          if (hit?.kind === 'label') {
+            onSelect?.([])
+            onDraftBegin?.(hit)
+          }
+        }
+        return
+      }
       onResetView?.()
     },
-    [onResetView]
+    [onResetView, editable, tool, shapes, onSelect, onDraftBegin]
   )
 
   // While a drag moves the selection or resizes it, it is drawn where it would land.
@@ -625,16 +670,18 @@ export function AnnotationCanvas(props: Props) {
     if (offset && selected.has(s.id)) return translateShape(s, offset.x, offset.y)
     return s
   })
-  const allShapes = draft ? [...placed, draft] : placed
+  const allShapes = draft ? [...placed.filter((s) => s.id !== draft.id), draft] : placed
   const redacts = allShapes.filter((s) => s.kind === 'redact')
   const markup = allShapes.filter(
-    (s) => s.kind === 'rect' || s.kind === 'highlight' || s.kind === 'arrow'
+    (s) => s.kind === 'rect' || s.kind === 'highlight' || s.kind === 'arrow' || s.kind === 'label'
   )
   const pins = allShapes.filter((s) => s.kind === 'pin')
   const view = { scale, imageWidth, imageHeight }
   const onHover = editable ? setHoverId : undefined
 
   const drawShape = (s: AnnotationShape, listening: boolean) => {
+    if (s.kind === 'label')
+      return s === draft ? null : <TextShape shape={s} listening={listening} />
     if (s.kind === 'redact') return <RedactShape shape={s} listening={listening} />
     if (s.kind === 'arrow') return <ArrowShape shape={s} listening={listening} />
     if (s.kind === 'pin') {
@@ -721,6 +768,16 @@ export function AnnotationCanvas(props: Props) {
   return (
     <>
       {stageElement}
+      {editable && draft?.kind === 'label' && onLabelFinish && onDraftCancel && (
+        <LabelField
+          key={draft.id}
+          label={draft}
+          scale={scale}
+          at={screenAt(draft)}
+          onFinish={onLabelFinish}
+          onCancel={onDraftCancel}
+        />
+      )}
       {sizeText && corner && (
         <div
           data-testid="annotation-size-readout"

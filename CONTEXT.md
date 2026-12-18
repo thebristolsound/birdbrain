@@ -269,7 +269,7 @@ An Operator's per-Capture bookmark, used to filter the capture list. Purely orga
 _Avoid_: pin, star.
 
 **Annotation**:
-A geometric shape drawn over a Capture's screenshot - rectangle, arrow, highlight, redaction, or pin.
+A mark on a Capture's screenshot, such as a rectangle, arrow, highlight, text label, Redaction or Pin.
 _Avoid_: markup, drawing, note.
 
 **Pin**:

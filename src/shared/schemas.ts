@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MIN_LABEL_WIDTH } from '@shared/annotationLabel'
 import { DEFAULT_TSA_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import {
   BOUND_TLS_ABSENCES,
@@ -1554,6 +1555,16 @@ export const WorkingCopyMarkerSchema = z.object({
 const annotationBox = { x: z.number(), y: z.number(), w: z.number(), h: z.number() }
 
 export const AnnotationShapeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('label'),
+    id: z.string(),
+    x: z.number(),
+    y: z.number(),
+    text: z.string().refine((value) => value.trim().length > 0),
+    color: z.string().regex(/^#[\da-f]{6}$/i),
+    size: z.enum(['S', 'M', 'L']),
+    wrapWidth: z.number().min(MIN_LABEL_WIDTH).optional()
+  }),
   z.object({
     kind: z.literal('rect'),
     id: z.string(),

@@ -645,7 +645,7 @@ describe('fixes from review', () => {
     expect(editor.shapes).toEqual(LAYER)
   })
 
-  it('rings a pin the legend selects while reading, with no handles', () => {
+  it('rings a pin the Pins tab selects while reading, with no handles', () => {
     editable = false
     rerender(<Harness />)
     act(() => editor.select('p'))
@@ -703,5 +703,138 @@ describe('where the readout sits', () => {
     // The corner goes to (-490, -490), (-245, -245) on screen, before the viewer starts.
     expect(placed()).toEqual(['0px', '0px', 'translate(0, 0)'])
     release([-490, -490])
+  })
+})
+
+// #2571 review: a touchscreen sends pointer events, and mouse events only for some taps. Each
+// gesture a mouse makes, a finger makes the same way.
+describe('touch', () => {
+  const touch = (p: Point, init: PointerEventInit = {}) => ({
+    ...at(p),
+    pointerType: 'touch',
+    pointerId: 7,
+    isPrimary: true,
+    button: 0,
+    buttons: 1,
+    ...init
+  })
+  // The value fireEvent returns: false when the handler cancelled the event.
+  const touchDown = (p: Point, on: string | null = null, init: PointerEventInit = {}) => {
+    under = on
+    return fireEvent.pointerDown(content(), touch(p, init))
+  }
+  const touchMove = (p: Point, init: PointerEventInit = {}) =>
+    fireEvent.pointerMove(content(), touch(p, init))
+  const touchUp = (p: Point, init: PointerEventInit = {}) =>
+    fireEvent.pointerUp(content(), touch(p, { buttons: 0, ...init }))
+  const tap = (p: Point, on: string | null) => {
+    touchDown(p, on)
+    touchUp(p)
+  }
+
+  it('selects an annotation on a tap, and clears the selection on a tap on empty space', () => {
+    tap([150, 100], 'r')
+    expect(editor.selectedIds).toEqual(['r'])
+    tap([1000, 1000], null)
+    expect(editor.selectedIds).toEqual([])
+  })
+
+  it('moves the selection with a drag, as one undo step', () => {
+    act(() => editor.selectMany(['r', 'a']))
+    touchDown([150, 100], 'r')
+    touchMove([170, 120])
+    touchMove([190, 140])
+    expect(editor.shapes).toEqual(LAYER)
+    touchUp([190, 140])
+    expect(editor.shapes.slice(0, 2)).toEqual([
+      { ...RECT, x: 140, y: 140 },
+      { ...ARROW, x1: 640, y1: 640, x2: 840, y2: 740 }
+    ])
+    act(() => editor.undo())
+    expect(editor.shapes).toEqual(LAYER)
+  })
+
+  it('opens a pin on a tap, and moves it on a drag', () => {
+    tap([1500, 990], 'p')
+    expect(onPinClick.mock.calls).toEqual([['pin-1']])
+    touchDown([1500, 990], 'p')
+    touchMove([1540, 990])
+    touchUp([1540, 990])
+    expect(onPinClick).toHaveBeenCalledTimes(1)
+    expect(editor.shapes.find((s) => s.id === 'p')).toMatchObject({ x: 1540, y: 1000 })
+  })
+
+  it('draws a shape with a drag', () => {
+    pick('rect')
+    touchDown([50, 50])
+    touchMove([250, 150])
+    touchUp([250, 150])
+    expect(editor.shapes[LAYER.length]).toMatchObject({
+      kind: 'rect',
+      x: 50,
+      y: 50,
+      w: 200,
+      h: 100
+    })
+  })
+
+  it('draws a box from empty space that selects what it touches', () => {
+    touchDown([50, 50])
+    touchMove([700, 650])
+    touchUp([700, 650])
+    expect(editor.selectedIds).toEqual(['r', 'a'])
+  })
+
+  it('cancels the press, so the mouse events a browser sends after a tap press nothing', () => {
+    expect(touchDown([150, 100], 'r')).toBe(false)
+    touchUp([150, 100])
+    expect(touchDown([1000, 1000], null)).toBe(false)
+    touchUp([1000, 1000])
+  })
+
+  it('ends a move on a cancelled touch, as a release does', () => {
+    touchDown([150, 100], 'r')
+    touchMove([150, 140])
+    fireEvent.pointerCancel(content(), touch([150, 140], { buttons: 0, button: -1 }))
+    expect(editor.shapes[0]).toEqual({ ...RECT, y: 140 })
+    // The next touch starts a gesture of its own.
+    tap([700, 650], 'a')
+    expect(editor.selectedIds).toEqual(['a'])
+  })
+
+  it('follows one finger at a time', () => {
+    touchDown([150, 100], 'r')
+    touchDown([700, 650], 'a', { pointerId: 8, isPrimary: false })
+    touchMove([150, 140], { pointerId: 8 })
+    touchUp([700, 650], { pointerId: 8 })
+    expect(editor.selectedIds).toEqual(['r'])
+    touchMove([150, 140])
+    touchUp([150, 140])
+    expect(editor.shapes[0]).toEqual({ ...RECT, y: 140 })
+  })
+
+  it('leaves a mouse to its mouse events, and a pen draws as a finger does', () => {
+    const mouse = fireEvent.pointerDown(content(), { ...at([150, 100]), pointerType: 'mouse' })
+    expect(mouse).toBe(true)
+    expect(editor.selectedIds).toEqual([])
+    click([1500, 990], 'p')
+    expect(onPinClick).toHaveBeenCalledTimes(1)
+
+    tap([150, 100], 'r')
+    touchDown([150, 100], 'r', { pointerType: 'pen' })
+    touchMove([150, 140], { pointerType: 'pen' })
+    touchUp([150, 140], { pointerType: 'pen' })
+    expect(editor.shapes[0]).toEqual({ ...RECT, y: 140 })
+  })
+
+  it('clears a selection on a tap on empty space while reading, and keeps the page scrollable', () => {
+    const stageBox = () => content().parentElement as HTMLElement
+    expect(stageBox().style.touchAction).toBe('none')
+    editable = false
+    rerender(<Harness />)
+    expect(stageBox().style.touchAction).toBe('')
+    act(() => editor.select('p'))
+    tap([1000, 1000], null)
+    expect(editor.selectedIds).toEqual([])
   })
 })

@@ -608,6 +608,41 @@ export function AnnotationCanvas(props: Props) {
     }
   }, [handleMouseMove, handleMouseUp])
 
+  // Touch and pen run the same gestures through their pointer events (#2571 review). A touch
+  // drag sends no mouse events at all, and Konva cancels the touch that presses a shape, so a
+  // tap on one sends none either. One pointer at a time, as one mouse button is.
+  const touchRef = useRef<{ id: number; button: number } | null>(null)
+  const handlePointerDown = (e: Konva.KonvaEventObject<PointerEvent>) => {
+    if (e.evt.pointerType === 'mouse') return
+    // Cancelled, so no mouse events follow the touch and press the stage a second time.
+    e.evt.preventDefault()
+    if (touchRef.current) return
+    touchRef.current = { id: e.evt.pointerId, button: e.evt.button }
+    handleMouseDown(e)
+  }
+  useEffect(() => {
+    const owned = (evt: PointerEvent) =>
+      evt.pointerType !== 'mouse' && touchRef.current?.id === evt.pointerId
+    const move = (evt: PointerEvent) => {
+      if (owned(evt)) handleMouseMove(evt)
+    }
+    // A cancelled touch, as when the system takes it over, ends the gesture as a release does.
+    const release = (evt: PointerEvent) => {
+      const touch = touchRef.current
+      if (!touch || !owned(evt)) return
+      touchRef.current = null
+      handleMouseUp(evt.type === 'pointercancel' ? ({ button: touch.button } as MouseEvent) : evt)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+    }
+  }, [handleMouseMove, handleMouseUp])
+
   const handleDblClick = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
@@ -672,7 +707,10 @@ export function AnnotationCanvas(props: Props) {
       scaleY={scale}
       x={panX}
       y={panY}
+      // While annotating, a touch on the screenshot draws or moves; the browser does not scroll.
+      style={editable ? { touchAction: 'none' } : undefined}
       onMouseDown={handleMouseDown}
+      onPointerDown={handlePointerDown}
       onWheel={handleWheel}
       onDblClick={handleDblClick}
     >

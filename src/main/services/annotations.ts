@@ -228,8 +228,34 @@ export function upsertPin(params: UpsertAnnotationPinParams): AnnotationPin {
   })
 }
 
+// A deleted pin's record stays in every Case, marked deleted, as a Shared Case already kept it
+// (#2538): its number is retired, and restorePin brings the same pin back with its number and
+// note. Deleting its Capture or its Case removes the record for good.
 export function deletePin(pinId: string): void {
-  deleteLocalRow('annotation_pins', { id: pinId })
+  withTransaction(() => {
+    const row = ownPin(pinId)
+    if (!row || row.deleted_at !== null) return
+    signLocalRow('annotation_pins', { id: pinId }, { deletedAt: new Date().toISOString() })
+  })
+}
+
+// Undo and redo of a pin's removal. A pin this installation does not hold, or another member's,
+// is refused: there is nothing of its own to bring back.
+export function restorePin(pinId: string): AnnotationPin {
+  return withTransaction(() => {
+    const row = ownPin(pinId)
+    if (!row) throw new Error(`Pin ${pinId} is not held, so it cannot be restored`)
+    if (row.deleted_at !== null) signLocalRow('annotation_pins', { id: pinId }, { deletedAt: null })
+    return rowToPin(
+      getDb().prepare('SELECT * FROM annotation_pins WHERE id = ?').get(pinId) as PinRow
+    )
+  })
+}
+
+function ownPin(pinId: string): (PinRow & { deleted_at: string | null }) | undefined {
+  return getDb()
+    .prepare('SELECT * FROM annotation_pins WHERE id = ? AND author_installation_id IS NULL')
+    .get(pinId) as (PinRow & { deleted_at: string | null }) | undefined
 }
 
 // --- Archive bulk ops (this service owns the annotations/annotation_pins SQL) ---

@@ -66,7 +66,11 @@ let editable: boolean
 const onPinClick = vi.fn()
 
 function Harness() {
-  editor = useAnnotationEditor({ initialShapes: LAYER, onPinRemoved: () => undefined })
+  editor = useAnnotationEditor({
+    initialShapes: LAYER,
+    onPinRemoved: () => undefined,
+    onPinRestored: () => undefined
+  })
   return (
     <AnnotationCanvas
       imageUrl=""

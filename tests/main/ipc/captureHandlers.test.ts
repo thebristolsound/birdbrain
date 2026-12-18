@@ -25,7 +25,8 @@ const annotations = vi.hoisted(() => ({
   saveAnnotations: vi.fn(),
   deleteAnnotations: vi.fn(),
   upsertPin: vi.fn(),
-  deletePin: vi.fn()
+  deletePin: vi.fn(),
+  restorePin: vi.fn()
 }))
 const defaultCaptureStore = vi.hoisted(() => ({
   readArtifact: vi.fn(),
@@ -249,9 +250,12 @@ describe('captureHandlers', () => {
       { id: 'pin-1' }
     )
     handlers['annotations:deletePin'](caller, 'pin-1')
+    annotations.restorePin.mockReturnValue({ id: 'pin-1', number: 1 })
+    expect(handlers['annotations:restorePin'](caller, 'pin-1')).toEqual({ id: 'pin-1', number: 1 })
     handlers['annotations:delete'](caller, 'cap-1')
 
     expect(annotations.deletePin).toHaveBeenCalledWith('pin-1')
+    expect(annotations.restorePin).toHaveBeenCalledWith('pin-1')
     expect(annotations.deleteAnnotations).toHaveBeenCalledWith('cap-1')
   })
 })

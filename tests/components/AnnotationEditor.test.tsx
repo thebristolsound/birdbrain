@@ -84,6 +84,7 @@ let pins: AnnotationPin[]
 let shapes: AnnotationShape[]
 let upsertPin: ReturnType<typeof vi.fn>
 let deletePin: ReturnType<typeof vi.fn>
+let restorePin: ReturnType<typeof vi.fn>
 let getAnnotations: ReturnType<typeof vi.fn>
 let save: ReturnType<typeof vi.fn>
 
@@ -118,8 +119,12 @@ function Harness({
   startAnnotating?: boolean
 }) {
   const [annotating, setAnnotating] = useState(startAnnotating)
-  const { deletePin } = useAnnotationsMutations('cap1')
-  const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
+  const { deletePin, restorePin } = useAnnotationsMutations('cap1')
+  const editor = useAnnotationEditor({
+    initialShapes: [],
+    onPinRemoved: deletePin.mutate,
+    onPinRestored: restorePin.mutate
+  })
   const zoomPan = useZoomPan({
     imageWidth: 1000,
     imageHeight: 1000,
@@ -186,6 +191,7 @@ beforeEach(() => {
     return created
   })
   deletePin = vi.fn(async () => undefined)
+  restorePin = vi.fn(async (id: string) => pins.find((p) => p.id === id))
   getAnnotations = vi.fn(async () => bundle())
   save = vi.fn(async () => bundle().annotations)
   fakeBridge({
@@ -193,7 +199,8 @@ beforeEach(() => {
       get: getAnnotations,
       save,
       upsertPin,
-      deletePin
+      deletePin,
+      restorePin
     }
   })
 })
@@ -612,71 +619,60 @@ describe('AnnotationEditor pin popover', () => {
     expect(screen.getByText('canvas pin 2')).toBeDefined()
   })
 
-  it('keeps a cancelled new pin out of undo, since its record is gone', async () => {
+  // #2538: the record of a removed pin is kept, so each removal is an undo step that brings the
+  // same pin back and restores its record.
+  it('brings a cancelled new pin back on undo, and takes it away on the next', async () => {
     renderEditor()
     await screen.findByTestId('pin-legend')
     fireEvent.click(screen.getByText('drop near bottom'))
 
     await screen.findByPlaceholderText('What does this pin mark?')
+    const newId = upsertPin.mock.calls[0][0].id as string
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(deletePin).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId))
+    expect(screen.queryByText('canvas pin 3')).toBeNull()
 
-    for (let i = 0; i < 2; i++) {
-      fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
-      expect(screen.queryByText('canvas pin 3')).toBeNull()
-      expect(screen.getByText('canvas pin 1')).toBeDefined()
-      expect(screen.getByText('canvas pin 2')).toBeDefined()
-    }
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.getByText('canvas pin 3')).toBeDefined()
+    await waitFor(() => expect(restorePin).toHaveBeenCalledWith(newId))
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.queryByText('canvas pin 3')).toBeNull()
+    await waitFor(() => expect(deletePin).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('canvas pin 1')).toBeDefined()
+    expect(screen.getByText('canvas pin 2')).toBeDefined()
   })
 
-  it('keeps a cancelled new pin out of undo after it was moved', async () => {
-    renderEditor()
-    await screen.findByTestId('pin-legend')
-    fireEvent.click(screen.getByText('drop near bottom'))
-    await screen.findByPlaceholderText('What does this pin mark?')
-
-    // Clicking the new pin keeps its note box a draft; dragging it then puts
-    // a snapshot holding it on the undo stack.
-    fireEvent.click(screen.getByText('canvas pin 3'))
-    fireEvent.click(screen.getByText('drag pin 3'))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(deletePin).toHaveBeenCalledTimes(1))
-
-    for (let i = 0; i < 2; i++) {
-      fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
-      expect(screen.queryByText('canvas pin 3')).toBeNull()
-      expect(screen.getByText('canvas pin 1')).toBeDefined()
-      expect(screen.getByText('canvas pin 2')).toBeDefined()
-    }
-  })
-
-  it('keeps a saved pin deleted from its popover out of undo and redo', async () => {
+  it('brings a saved pin deleted from its popover back on undo, and redo deletes it again', async () => {
     renderEditor()
     fireEvent.click(await screen.findByText('canvas pin 1'))
     fireEvent.click(screen.getByRole('button', { name: 'Delete pin' }))
     await waitFor(() => expect(deletePin).toHaveBeenCalledWith('p1'))
+    expect(screen.queryByText('canvas pin 1')).toBeNull()
 
-    for (const shiftKey of [false, false, true, true]) {
-      fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey })
-      expect(screen.queryByText('canvas pin 1')).toBeNull()
-      expect(screen.getByText('canvas pin 2')).toBeDefined()
-    }
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.getByText('canvas pin 1')).toBeDefined()
+    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('p1'))
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(screen.queryByText('canvas pin 1')).toBeNull()
+    await waitFor(() => expect(deletePin).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('canvas pin 2')).toBeDefined()
   })
 
-  it('keeps a saved pin deleted with the Delete key out of undo, after a move too', async () => {
+  it('brings a saved pin deleted with the Delete key after a move back on undo', async () => {
     renderEditor()
     fireEvent.click(await screen.findByText('canvas pin 1'))
-    // The move puts a snapshot holding the pin on the undo stack.
     fireEvent.click(screen.getByText('drag pin 1'))
     fireEvent.keyDown(window, { key: 'Delete' })
     await waitFor(() => expect(deletePin).toHaveBeenCalledWith('p1'))
     expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(screen.queryByText('canvas pin 1')).toBeNull()
 
-    for (const shiftKey of [false, false, true, true]) {
-      fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey })
-      expect(screen.queryByText('canvas pin 1')).toBeNull()
-      expect(screen.getByText('canvas pin 2')).toBeDefined()
-    }
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.getByText('canvas pin 1')).toBeDefined()
+    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('p1'))
+    expect(screen.getByText('canvas pin 2')).toBeDefined()
   })
 
   it('still restores a deleted rectangle or arrow on undo', async () => {

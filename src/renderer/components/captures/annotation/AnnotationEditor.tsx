@@ -342,7 +342,7 @@ export function AnnotationEditor(props: Props) {
           closePopover()
         }}
         onDelete={() => {
-          if (popoverShape) editor.removeShape(popoverShape.id)
+          if (popoverShape) editor.deleteShape(popoverShape.id)
           closePopover()
         }}
         onClose={closePopover}

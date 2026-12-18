@@ -582,8 +582,12 @@ function ScreenshotTabPanel({
     return () => ro.disconnect()
   }, [])
 
-  const { deletePin } = useAnnotationsMutations(captureId)
-  const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
+  const { deletePin, restorePin } = useAnnotationsMutations(captureId)
+  const editor = useAnnotationEditor({
+    initialShapes: [],
+    onPinRemoved: deletePin.mutate,
+    onPinRestored: restorePin.mutate
+  })
   const zoomPan = useZoomPan({
     imageWidth: dims?.w ?? 0,
     imageHeight: dims?.h ?? 0,

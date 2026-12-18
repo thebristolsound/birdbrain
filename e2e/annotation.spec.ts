@@ -265,10 +265,12 @@ test.describe('Annotations', () => {
     await page.keyboard.press('Control+z')
     await expect(legend).not.toContainText('Undone note')
     await expect.poll(stored).toEqual({ markers: [1], notes: ['Kept note'] })
-    await expect(tool('Redo')).toBeDisabled()
+    // #2538: the undone pin's record is kept, so Redo could bring it back, and its number is
+    // never used again.
+    await expect(tool('Redo')).toBeEnabled()
 
     await dropPin(60, 'Deleted note')
-    await expect.poll(stored).toEqual({ markers: [1, 2], notes: ['Kept note', 'Deleted note'] })
+    await expect.poll(stored).toEqual({ markers: [1, 3], notes: ['Kept note', 'Deleted note'] })
     // A pin's marker stands above its point (#2542), so the click lands on its head.
     await page.mouse.click(box.x + box.width / 2 + 60, box.y + box.height * 0.3 - 18)
     await expect(page.getByTestId('pin-popover')).toContainText('Deleted note')
@@ -298,6 +300,105 @@ test.describe('Annotations', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  // #2538: a deleted pin keeps its number, and Undo brings the same pin back.
+  test('a deleted pin keeps its number, and Undo brings it back', async ({ page }) => {
+    // It waits out the 6 second toast once.
+    test.setTimeout(90_000)
+    const caseId = await createCase(page, 'Retired pin numbers')
+    const screenshot = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 600
+      canvas.height = 400
+      return canvas.toDataURL('image/png').split(',')[1]
+    })
+    const captureId = await seedCapture(page, caseId, await serverToken(page), {
+      slug: 'retired-pins',
+      title: 'Retired Pins Page',
+      screenshot
+    })
+    await page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/captures`
+    }, caseId)
+    await page.locator('[role="button"]', { hasText: 'Retired Pins Page' }).first().click()
+
+    const stored = () =>
+      page.evaluate(async (id) => {
+        const w = window as unknown as {
+          birdbrain: { annotations: { get: (captureId: string) => Promise<AnnotationsBundle> } }
+        }
+        const { annotations, pins } = await w.birdbrain.annotations.get(id)
+        return {
+          markers: (annotations?.shapes ?? []).flatMap((s) =>
+            s.kind === 'pin' ? [`${s.number}@${Math.round(s.x)},${Math.round(s.y)}`] : []
+          ),
+          notes: pins.map((p) => `${p.number} ${p.body}`)
+        }
+      }, captureId)
+    const viewer = page.getByTestId('capture-viewer')
+    const tool = (name: string) => viewer.getByRole('button', { name, exact: true })
+    const toast = page.getByTestId('annotation-delete-toast')
+
+    await tool('Annotate').click({ timeout: 10000 })
+    await tool('Pin').click()
+    const box = await page.locator('.konvajs-content').first().boundingBox()
+    if (!box) throw new Error('Konva stage has no bounding box')
+    const at = (dx: number) => ({ x: box.x + box.width / 2 + dx, y: box.y + box.height * 0.3 })
+    const dropPin = async (dx: number, note: string) => {
+      await page.mouse.click(at(dx).x, at(dx).y)
+      await page.getByPlaceholder('What does this pin mark?').fill(note)
+      await tool('Add pin').click()
+      await expect(page.getByTestId('pin-popover')).toHaveCount(0)
+    }
+    // Opening the legend row selects its pin, wherever the view has moved it. A row left open
+    // from before the delete is closed first.
+    const selectPin = async (note: string) => {
+      const row = page.getByTestId('pin-legend').getByRole('button', { name: note })
+      if ((await row.getAttribute('aria-expanded')) === 'true') await row.click()
+      await row.click()
+      await expect(tool('Delete selected shape')).toBeEnabled()
+    }
+
+    await dropPin(-60, 'First note')
+    await expect.poll(stored).toMatchObject({ notes: ['1 First note'] })
+    await dropPin(60, 'Second note')
+    await expect.poll(stored).toMatchObject({ notes: ['1 First note', '2 Second note'] })
+    // The canvas autosaves after the note is stored.
+    await expect.poll(async () => (await stored()).markers).toHaveLength(2)
+    const both = await stored()
+
+    // Undo in the toast brings pin 2 back with its number, its place and its note.
+    await selectPin('Second note')
+    await tool('Delete selected shape').click()
+    await expect(toast).toContainText('Pin 2 deleted. Its number is retired.')
+    await expect.poll(stored).toEqual({ markers: [both.markers[0]], notes: ['1 First note'] })
+    await toast.getByRole('button', { name: /Undo/ }).click()
+    await expect.poll(stored).toEqual(both)
+
+    // Ctrl+Z does the same after the toast is gone.
+    await selectPin('Second note')
+    await page.keyboard.press('Delete')
+    await expect.poll(stored).toEqual({ markers: [both.markers[0]], notes: ['1 First note'] })
+    await expect(toast).toHaveCount(0, { timeout: 10000 })
+    await page.keyboard.press('Control+z')
+    await expect.poll(stored).toEqual(both)
+
+    // Deleting several, pins among them, and Undo restores all of them.
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Delete')
+    await expect(toast).toContainText('2 annotations deleted')
+    await expect.poll(stored).toEqual({ markers: [], notes: [] })
+    await toast.getByRole('button', { name: /Undo/ }).click()
+    await expect.poll(stored).toEqual(both)
+
+    // Once pin 2 is deleted for good, the next pin takes 3.
+    await selectPin('Second note')
+    await page.keyboard.press('Delete')
+    await expect.poll(stored).toEqual({ markers: [both.markers[0]], notes: ['1 First note'] })
+    await tool('Pin').click()
+    await dropPin(0, 'Third note')
+    await expect.poll(async () => (await stored()).notes).toEqual(['1 First note', '3 Third note'])
   })
 
   // #2530: the Screenshot view opens for reading, and E or Annotate starts the editor.

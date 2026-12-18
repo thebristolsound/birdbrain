@@ -10,7 +10,8 @@ import {
   saveAnnotations,
   deleteAnnotations,
   upsertPin,
-  deletePin
+  deletePin,
+  restorePin
 } from '@main/services/annotations'
 import { addTagToCapture, createTag } from '@main/services/db/tagRepo'
 import { listCaseMembers, upsertCaseMember } from '@main/services/db/caseMemberRepo'
@@ -392,6 +393,100 @@ describe('annotations service', () => {
         [1, 'one'],
         [2, 'two']
       ])
+    })
+  })
+
+  // #2538: a Case nobody shared keeps the record of a deleted pin too, so its number is never
+  // reused and Undo brings the same pin back.
+  describe('a deleted pin in a Case nobody shared', () => {
+    let dir: string
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'birdbrain-deleted-pin-'))
+      initStorage(join(dir, 'captures'))
+      resetInstallationId()
+      initInstallationId(dir)
+    })
+    afterEach(() => {
+      resetInstallationId()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    const record = () =>
+      getDb()
+        .prepare(
+          'SELECT number, body, deleted_at IS NOT NULL AS gone FROM annotation_pins ORDER BY number'
+        )
+        .all()
+
+    it('retires its number: deleting pin 2 and adding a pin gives 3', () => {
+      const cap = makeCapture()
+      upsertPin({ captureId: cap.id, body: 'one' })
+      const second = upsertPin({ captureId: cap.id, body: 'two' })
+      deletePin(second.id)
+      expect(getAnnotations(cap.id).pins.map((p) => p.number)).toEqual([1])
+      expect(upsertPin({ captureId: cap.id, body: 'three' }).number).toBe(3)
+    })
+
+    it('keeps the record, marked deleted, with its note', () => {
+      const cap = makeCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'The note' })
+      deletePin(pin.id)
+      expect(record()).toEqual([{ number: 1, body: 'The note', gone: 1 }])
+    })
+
+    it('restores the same pin with its number and note', () => {
+      const cap = makeCapture()
+      upsertPin({ captureId: cap.id, body: 'one' })
+      const second = upsertPin({ captureId: cap.id, body: 'two' })
+      deletePin(second.id)
+      expect(restorePin(second.id)).toMatchObject({ id: second.id, number: 2, body: 'two' })
+      expect(getAnnotations(cap.id).pins.map((p) => [p.number, p.body])).toEqual([
+        [1, 'one'],
+        [2, 'two']
+      ])
+      expect(record()).toEqual([
+        { number: 1, body: 'one', gone: 0 },
+        { number: 2, body: 'two', gone: 0 }
+      ])
+    })
+
+    it('restores a pin that was never deleted as it is', () => {
+      const cap = makeCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'kept' })
+      expect(restorePin(pin.id)).toEqual(pin)
+    })
+
+    it('refuses to restore a pin it does not hold, or one of another member', () => {
+      const cap = makeCapture()
+      expect(() => restorePin('no-such-pin')).toThrow('Pin no-such-pin is not held')
+      const pin = upsertPin({ captureId: cap.id, body: 'theirs' })
+      getDb().prepare("UPDATE annotation_pins SET author_installation_id = 'remote'").run()
+      expect(() => restorePin(pin.id)).toThrow(`Pin ${pin.id} is not held`)
+    })
+
+    it("leaves a deleted pin, and another member's pin, as they are when asked to delete them", () => {
+      const cap = makeCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'one' })
+      deletePin(pin.id)
+      const once = getDb().prepare('SELECT * FROM annotation_pins').get()
+      deletePin(pin.id)
+      expect(getDb().prepare('SELECT * FROM annotation_pins').get()).toEqual(once)
+      const theirs = upsertPin({ captureId: cap.id, body: 'theirs' })
+      getDb()
+        .prepare("UPDATE annotation_pins SET author_installation_id = 'remote' WHERE id = ?")
+        .run(theirs.id)
+      deletePin(theirs.id)
+      expect(
+        getDb().prepare('SELECT deleted_at FROM annotation_pins WHERE id = ?').get(theirs.id)
+      ).toEqual({ deleted_at: null })
+    })
+
+    it('removes the record for good when its Capture is deleted', () => {
+      const cap = makeCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'gone' })
+      deletePin(pin.id)
+      deleteCapture(cap.id)
+      expect(record()).toEqual([])
     })
   })
 })

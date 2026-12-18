@@ -31,6 +31,7 @@ vi.mock('@renderer/components/notes/useNoteEditor', () => ({
 }))
 
 import { CaptureDetailsPanel } from '@renderer/components/captures/CaptureDetailsPanel'
+import { useAppStore } from '@renderer/stores/appStore'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
@@ -757,5 +758,87 @@ describe('CaptureDetailsPanel How it was taken (#1816)', () => {
     expect((await screen.findByText(/MHTML Archive/)).textContent).toMatch(
       / · MHTML Archive · Launched browser$/
     )
+  })
+})
+
+// #2530: a Capture with nothing drawn on it says so, and offers the editor.
+describe('CaptureDetailsPanel with no annotations', () => {
+  function stubAnnotations(shapes: number, screenshot: string | null = 'AAAA') {
+    fakeBridge({
+      notes: { list: vi.fn(async () => []) },
+      tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
+      captures: {
+        listFavorites: vi.fn(async () => []),
+        toggleFavorite,
+        getContent: vi.fn(async () => screenshot)
+      },
+      settings: { get: settingsGet, update: settingsUpdate },
+      annotations: {
+        get: vi.fn(async () => ({
+          annotations:
+            shapes === 0
+              ? null
+              : {
+                  captureId: 'cap1',
+                  schemaVersion: 1,
+                  shapes: [
+                    {
+                      kind: 'rect',
+                      id: 'r1',
+                      x: 1,
+                      y: 1,
+                      w: 9,
+                      h: 9,
+                      stroke: '#000',
+                      strokeWidth: 2
+                    }
+                  ],
+                  imageWidth: 100,
+                  imageHeight: 100,
+                  updatedAt: 'now',
+                  updatedBy: null
+                },
+          pins: []
+        }))
+      }
+    })
+  }
+
+  afterEach(() => {
+    useAppStore.setState({ annotating: false, selectedCaptureId: null })
+  })
+
+  it('shows the empty state, whose Annotate opens the editor on the Screenshot view', async () => {
+    stubAnnotations(0)
+    useAppStore.getState().setSelectedCaptureId('cap1')
+    useAppStore.getState().setActiveViewerTab('page')
+    renderPanel()
+
+    const empty = await screen.findByTestId('capture-details-annotations-empty')
+    expect(empty.textContent).toContain('No annotations yet')
+    expect(empty.textContent).toContain('The stored screenshot never changes.')
+
+    fireEvent.click(within(empty).getByRole('button', { name: 'Annotate' }))
+    expect(useAppStore.getState().activeViewerTab).toBe('screenshot')
+    expect(useAppStore.getState().annotating).toBe(true)
+  })
+
+  it('offers no Annotate on a Capture with no screenshot to draw on', async () => {
+    stubAnnotations(0, null)
+    renderPanel()
+    await settingsSettled()
+    await waitFor(() => expect(window.birdbrain.captures.getContent).toHaveBeenCalled())
+    await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
+  })
+
+  it('says nothing about annotations on a Capture that has some', async () => {
+    stubAnnotations(1)
+    renderPanel()
+    await settingsSettled()
+    await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
   })
 })

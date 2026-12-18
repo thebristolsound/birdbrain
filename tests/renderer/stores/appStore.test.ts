@@ -34,6 +34,57 @@ describe('appStore', () => {
     })
   })
 
+  // Annotating holds only on the selected Capture's Screenshot tab (#2530).
+  describe('annotating', () => {
+    beforeEach(() => {
+      useAppStore.setState({ annotating: false, activeViewerTab: 'screenshot', viewerTabs: {} })
+    })
+
+    it('starts on the Screenshot tab of a selected Capture, and nowhere else', () => {
+      const { setAnnotating, selectCapture, setActiveViewerTab } = useAppStore.getState()
+      setAnnotating(true)
+      expect(useAppStore.getState().annotating).toBe(false)
+
+      selectCapture('cap-1')
+      setActiveViewerTab('page')
+      setAnnotating(true)
+      expect(useAppStore.getState().annotating).toBe(false)
+
+      setActiveViewerTab('screenshot')
+      setAnnotating(true)
+      expect(useAppStore.getState().annotating).toBe(true)
+      setAnnotating(false)
+      expect(useAppStore.getState().annotating).toBe(false)
+    })
+
+    it('ends when the tab changes, or when no Capture is selected', () => {
+      const { setAnnotating, selectCapture, setActiveViewerTab, setSelectedCaptureId } =
+        useAppStore.getState()
+      selectCapture('cap-1')
+      setAnnotating(true)
+      setActiveViewerTab('text')
+      expect(useAppStore.getState().annotating).toBe(false)
+
+      setActiveViewerTab('screenshot')
+      setAnnotating(true)
+      setSelectedCaptureId(null)
+      expect(useAppStore.getState().annotating).toBe(false)
+    })
+
+    it('carries on to the next Capture only when that one opens on its screenshot', () => {
+      const { setAnnotating, selectCapture, setActiveViewerTab } = useAppStore.getState()
+      selectCapture('cap-2')
+      setActiveViewerTab('links')
+      selectCapture('cap-1')
+      setAnnotating(true)
+
+      selectCapture('cap-3')
+      expect(useAppStore.getState().annotating).toBe(true)
+      selectCapture('cap-2')
+      expect(useAppStore.getState().annotating).toBe(false)
+    })
+  })
+
   describe('selectCapture', () => {
     it('sets selectedCaptureId', () => {
       useAppStore.getState().selectCapture('cap-1')

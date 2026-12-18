@@ -1,11 +1,17 @@
 import { useEffect, useRef } from 'react'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import { useAppStore } from '@renderer/stores/appStore'
 
 interface Bindings {
-  enabled: boolean
+  // Every key below E works only while annotating.
+  annotating: boolean
+  start: () => void
+  // Takes one step back: an open menu or pin note, then the selection, then annotating itself.
+  escape: () => void
   setTool: (t: AnnotationTool) => void
   getTool: () => AnnotationTool
-  deselect: () => void
+  // A drawing tool is disabled while annotations are hidden.
+  canUseTool: (t: AnnotationTool) => boolean
   removeSelected: () => void
   undo: () => void
   redo: () => void
@@ -15,7 +21,7 @@ interface Bindings {
   oneToOne: () => void
 }
 
-const TOOL_KEYS: Record<string, AnnotationTool> = {
+export const TOOL_KEYS: Record<string, AnnotationTool> = {
   v: 'select',
   r: 'rect',
   a: 'arrow',
@@ -24,28 +30,73 @@ const TOOL_KEYS: Record<string, AnnotationTool> = {
   p: 'pin'
 }
 
+// Inputs that take no typing. The stroke width's slider is one, so Escape on it still closes its
+// panel.
+const UNTYPED_INPUTS = new Set([
+  'range',
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'color',
+  'file',
+  'image'
+])
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  if (tag === 'INPUT') return !UNTYPED_INPUTS.has((el as HTMLInputElement).type)
+  return tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
+// A dialog that holds the focus, such as the pin note, closes itself on Escape, so one press
+// closes one layer.
+function insideDialog(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[role="dialog"]') !== null
+}
+
+// A dialog, the command palette, or a menu or popover that carries the guard attribute owns the
+// keyboard while it is open, Escape included: Escape closes it before it leaves the editor. Read
+// from the store and the DOM, as the Capture list's Escape does, so the answer does not depend on
+// which listener runs first.
+function overlayOwnsKeys(): boolean {
+  const { openDialogCount, commandPaletteOpen } = useAppStore.getState()
+  if (openDialogCount > 0 || commandPaletteOpen) return true
+  return document.querySelector('[data-selection-escape-guard]') !== null
+}
+
 export function useAnnotationKeyboardShortcuts(b: Bindings): void {
   const ref = useRef(b)
   ref.current = b
+  // The tool a held Space puts back when it is released.
+  const toolBeforeSpace = useRef<AnnotationTool | null>(null)
+  // Leaving puts the tool down, so a Space still held then has nothing to put back.
+  useEffect(() => {
+    if (!b.annotating) toolBeforeSpace.current = null
+  }, [b.annotating])
 
   useEffect(() => {
-    if (!b.enabled) return
-
-    let toolBeforeSpace: AnnotationTool | null = null
-
-    const isTypingTarget = (target: EventTarget | null) => {
-      const el = target as HTMLElement | null
-      if (!el) return false
-      const tag = el.tagName
-      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable
-    }
-
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return
+      if (e.defaultPrevented || isTypingTarget(e.target) || overlayOwnsKeys()) return
       const c = ref.current
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey
+
+      if (!c.annotating) {
+        if (plain && !e.repeat && (e.key === 'e' || e.key === 'E')) {
+          c.start()
+          e.preventDefault()
+        }
+        return
+      }
 
       if (e.key === 'Escape') {
-        c.deselect()
+        if (insideDialog(e.target)) return
+        c.escape()
+        // The Capture list clears its own selection on an Escape nobody handled.
+        e.preventDefault()
         return
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -60,8 +111,8 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
         return
       }
       if (e.key === ' ' && !e.repeat) {
-        if (toolBeforeSpace === null) {
-          toolBeforeSpace = c.getTool()
+        if (toolBeforeSpace.current === null) {
+          toolBeforeSpace.current = c.getTool()
           c.setTool('hand')
         }
         e.preventDefault()
@@ -87,26 +138,26 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
         e.preventDefault()
         return
       }
-      const lower = e.key.toLowerCase()
-      const tool = TOOL_KEYS[lower]
-      if (tool && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        c.setTool(tool)
-      }
+      const tool = TOOL_KEYS[e.key.toLowerCase()]
+      if (tool && plain && c.canUseTool(tool)) c.setTool(tool)
     }
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === ' ' && toolBeforeSpace !== null) {
-        ref.current.setTool(toolBeforeSpace)
-        toolBeforeSpace = null
-        e.preventDefault()
-      }
+      const held = toolBeforeSpace.current
+      if (e.key !== ' ' || held === null) return
+      toolBeforeSpace.current = null
+      // Hiding the annotations while Space was held disabled a drawing tool.
+      if (ref.current.canUseTool(held)) ref.current.setTool(held)
+      e.preventDefault()
     }
 
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('keyup', onKeyUp)
+    // In the capture phase, so the editor's Escape is seen and marked handled before the Capture
+    // list's listener on `window` would clear the list's selection with it.
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
     return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
     }
-  }, [b.enabled])
+  }, [])
 }

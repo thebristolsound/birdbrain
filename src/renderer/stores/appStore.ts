@@ -98,6 +98,10 @@ interface AppState {
   // capture's tab (the full-width Wayback tab above all) onto the next.
   activeViewerTab: CaptureViewerTab
   viewerTabs: Record<string, CaptureViewerTab>
+  // Whether the Operator is annotating the selected Capture's screenshot. The route folds the
+  // Capture list for it and the viewer swaps its header. It holds only on the Screenshot tab, so
+  // selecting no Capture, or one that opens on another tab, ends it.
+  annotating: boolean
   // Which archive.org snapshot the Wayback compare shows on the right (#401).
   // It lives here because the panel that picks it is an aside of the captures
   // route while the pane that replays it is inside the viewer, and neither is
@@ -139,6 +143,7 @@ interface AppState {
   unregisterOpenDialog: () => void
   setPanelCollapsedForced: (forced: boolean) => void
   setActiveViewerTab: (tab: CaptureViewerTab) => void
+  setAnnotating: (annotating: boolean) => void
   setWaybackSelection: (selection: WaybackSelection | null) => void
   setViewerHit: (hit: FieldHit | null) => void
   setSelectedCaptureId: (id: string | null) => void
@@ -172,10 +177,11 @@ function selectedCaptureState(
   captureTrail: string[] = [],
   unviewedTab: CaptureViewerTab = 'screenshot'
 ) {
-  return ({ viewerHit, viewerTabs }: AppState) => {
+  return ({ viewerHit, viewerTabs, annotating }: AppState) => {
     const activeViewerTab = (id && viewerTabs[id]) || unviewedTab
     return {
       selectedCaptureId: id,
+      annotating: annotating && id !== null && activeViewerTab === 'screenshot',
       viewerHit: viewerHit?.exhibitId === id ? viewerHit : null,
       activeViewerTab,
       // Recorded on open, not only on a tab click, so Back and a reselect return a
@@ -239,6 +245,7 @@ export const useAppStore = create<AppState>((set) => ({
   panelCollapsedForced: false,
   activeViewerTab: 'screenshot',
   viewerTabs: {},
+  annotating: false,
   waybackSelection: null,
   viewerHit: null,
   viewerHitOpening: 0,
@@ -271,9 +278,14 @@ export const useAppStore = create<AppState>((set) => ({
   unregisterOpenDialog: () => set((s) => ({ openDialogCount: Math.max(0, s.openDialogCount - 1) })),
   setPanelCollapsedForced: (forced) => set({ panelCollapsedForced: forced }),
   setActiveViewerTab: (tab) =>
-    set(({ selectedCaptureId, viewerTabs }) => ({
+    set(({ selectedCaptureId, viewerTabs, annotating }) => ({
       activeViewerTab: tab,
-      viewerTabs: selectedCaptureId ? { ...viewerTabs, [selectedCaptureId]: tab } : viewerTabs
+      viewerTabs: selectedCaptureId ? { ...viewerTabs, [selectedCaptureId]: tab } : viewerTabs,
+      annotating: annotating && tab === 'screenshot'
+    })),
+  setAnnotating: (annotating) =>
+    set(({ selectedCaptureId, activeViewerTab }) => ({
+      annotating: annotating && selectedCaptureId !== null && activeViewerTab === 'screenshot'
     })),
   setWaybackSelection: (selection) => set({ waybackSelection: selection }),
   setViewerHit: (hit) => set((s) => ({ viewerHit: hit, viewerHitOpening: s.viewerHitOpening + 1 })),

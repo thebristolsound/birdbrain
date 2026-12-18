@@ -20,6 +20,7 @@ async function openWithRedactTool(page: Page, name: string) {
   }, caseId)
   await page.locator('[role="button"]', { hasText: title }).first().click()
 
+  await page.getByTestId('annotate-button').click({ timeout: 10000 })
   const redactTool = page.getByRole('button', { name: 'Redact' })
   await expect(redactTool).toBeVisible({ timeout: 10000 })
   await page.getByRole('button', { name: 'Fit', exact: true }).click()
@@ -29,8 +30,10 @@ async function openWithRedactTool(page: Page, name: string) {
   await expect(stage).toBeVisible()
   const box = await stage.boundingBox()
   if (!box) throw new Error('Konva stage has no bounding box')
-  const left = box.x + (box.width - IMAGE_SIZE) / 2
-  const top = box.y + (box.height - IMAGE_SIZE) / 2
+  // Down to the whole pixel a mouse event reports: an odd stage, which annotating leaves at some
+  // window sizes, centers the image on half of one.
+  const left = Math.floor(box.x + (box.width - IMAGE_SIZE) / 2)
+  const top = Math.floor(box.y + (box.height - IMAGE_SIZE) / 2)
   return { captureId, box, left, top }
 }
 

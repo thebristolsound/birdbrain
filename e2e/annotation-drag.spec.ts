@@ -15,8 +15,10 @@ test('a Redaction dragged up and to the left covers the whole drag', async ({ pa
   }, caseId)
   await page.locator('[role="button"]', { hasText: title }).first().click()
 
-  const redactTool = page.getByRole('button', { name: 'Redact' })
-  await expect(redactTool).toBeVisible({ timeout: 10000 })
+  // The Screenshot view opens for reading; Annotate brings the tools (#2530).
+  await page.getByTestId('annotate-button').click({ timeout: 10000 })
+  const redactTool = page.getByRole('button', { name: 'Redaction' })
+  await expect(redactTool).toBeVisible()
   await page.getByRole('button', { name: 'Fit', exact: true }).click()
   await redactTool.click()
 

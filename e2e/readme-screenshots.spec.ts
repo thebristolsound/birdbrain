@@ -493,6 +493,8 @@ test.describe('README screenshots', () => {
     await shootBothThemes(page, 'screenshot-case')
 
     // --- 2. Annotate: rectangle + arrow + pinned comment --------------------
+    // The Screenshot view opens for reading; Annotate brings the tools (#2530).
+    await page.getByTestId('annotate-button').click()
     const rectangleTool = page.getByRole('button', { name: 'Rectangle' })
     await expect(rectangleTool).toBeVisible({ timeout: 10000 })
     await rectangleTool.click()
@@ -521,6 +523,8 @@ test.describe('README screenshots', () => {
     await shootBothThemes(page, 'screenshot-annotate')
     await page.getByRole('button', { name: 'Add pin' }).click()
     await page.waitForTimeout(1200)
+    // Annotating folds the list away; Done brings it back for the next step.
+    await page.getByRole('button', { name: /^Done/ }).click()
 
     // --- 3. Verify: chain of custody (clean capture, no annotations) -------
     await page.getByTestId('capture-item').filter({ hasText: 'Contact and Pay' }).first().click()

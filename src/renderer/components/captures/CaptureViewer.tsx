@@ -588,9 +588,7 @@ function ScreenshotTabPanel({
           onUndo={editor.undo}
           onRedo={editor.redo}
           canDelete={overlayVisible && editor.selectedIds.length > 0}
-          onDelete={() => {
-            if (overlayVisible) editor.removeSelected()
-          }}
+          onDelete={editor.removeSelected}
           scale={zoomPan.scale}
           zoomIn={() => zoomBy(1.25)}
           zoomOut={() => zoomBy(0.8)}

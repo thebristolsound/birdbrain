@@ -66,16 +66,32 @@ const settled = { timeout: 5000 }
 
 type Stored = Awaited<ReturnType<typeof stored>>
 
-/** The stored shapes once two are there, after the save that follows the last change. */
-async function storedPair(page: Page, captureId: string, other?: Stored): Promise<Stored> {
+/**
+ * The stored shapes once there are `count` of them and they differ from `before`, after the save
+ * that follows the last change.
+ */
+async function storedAfter(
+  page: Page,
+  captureId: string,
+  count: number,
+  before?: Stored
+): Promise<Stored> {
   let last: Stored = []
   await expect
     .poll(async () => {
       last = await stored(page, captureId)
-      return last.length === 2 && JSON.stringify(last) !== JSON.stringify(other)
+      return last.length === count && JSON.stringify(last) !== JSON.stringify(before)
     }, settled)
     .toBe(true)
   return last
+}
+
+/** Draws two Redactions and waits until both are stored. */
+async function drawTwoRedactions(page: Page, at: { left: number; top: number }, captureId: string) {
+  await page.getByRole('button', { name: 'Redaction', exact: true }).click()
+  await drag(page, at, [10, 10], [30, 30])
+  await drag(page, at, [50, 50], [80, 70])
+  return storedAfter(page, captureId, 2)
 }
 
 /** Each shape's position minus where it was, x and y. */
@@ -92,10 +108,7 @@ test('selects two Redactions with a box, moves, nudges, deletes and undoes them'
   const at = await openForAnnotating(page, 'Annotation select E2E')
   const { captureId } = at
 
-  await page.getByRole('button', { name: 'Redaction', exact: true }).click()
-  await drag(page, at, [10, 10], [30, 30])
-  await drag(page, at, [50, 50], [80, 70])
-  const drawn = await storedPair(page, captureId)
+  const drawn = await drawTwoRedactions(page, at, captureId)
 
   // A box from empty space selects both.
   await page.getByRole('button', { name: 'Select', exact: true }).click()
@@ -106,7 +119,7 @@ test('selects two Redactions with a box, moves, nudges, deletes and undoes them'
 
   // Dragging one moves both by the same distance, and keeps their sizes.
   await drag(page, at, [20, 20], [40, 50])
-  const moved = await storedPair(page, captureId, drawn)
+  const moved = await storedAfter(page, captureId, 2, drawn)
   const [first, second] = shift(drawn, moved)
   expect(first).toEqual(second)
   // Within the pixel a scaled display can round a pointer position to.
@@ -117,7 +130,7 @@ test('selects two Redactions with a box, moves, nudges, deletes and undoes them'
   // The arrow keys nudge 1 pixel, 10 with Shift, and stay on this Capture.
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Shift+ArrowUp')
-  const nudged = await storedPair(page, captureId, moved)
+  const nudged = await storedAfter(page, captureId, 2, moved)
   expect(shift(moved, nudged)).toEqual([
     [1, -10],
     [1, -10]
@@ -137,10 +150,7 @@ test('selects two Redactions with a box, moves, nudges, deletes and undoes them'
 test('Shift-click adds and removes, and Ctrl+A selects every annotation', async ({ page }) => {
   const at = await openForAnnotating(page, 'Annotation shift E2E')
   const { captureId } = at
-  await page.getByRole('button', { name: 'Redaction', exact: true }).click()
-  await drag(page, at, [10, 10], [30, 30])
-  await drag(page, at, [50, 50], [80, 70])
-  await expect.poll(() => stored(page, captureId), settled).toHaveLength(2)
+  await drawTwoRedactions(page, at, captureId)
   await page.getByRole('button', { name: 'Select', exact: true }).click()
 
   const hint = page.getByTestId('annotation-hint')
@@ -161,16 +171,9 @@ test('Shift-click adds and removes, and Ctrl+A selects every annotation', async 
   await expect(page.getByText(/^\d+ selected$/)).toHaveCount(0)
 })
 
-/** The last stored shape, once the save after the last change has a new one. */
-async function storedLast(page: Page, captureId: string, before: Stored, count: number) {
-  let last: Stored = []
-  await expect
-    .poll(async () => {
-      last = await stored(page, captureId)
-      return last.length === count && JSON.stringify(last) !== JSON.stringify(before)
-    }, settled)
-    .toBe(true)
-  return last[last.length - 1]
+/** The one stored shape, once the save after the last change has changed it. */
+async function storedOne(page: Page, captureId: string, before?: Stored) {
+  return (await storedAfter(page, captureId, 1, before))[0]
 }
 
 test('resizes a rectangle from its corner, square with Shift, and reads out its size', async ({
@@ -183,9 +186,8 @@ test('resizes a rectangle from its corner, square with Shift, and reads out its 
   // A drag shorter than 4 pixels draws nothing.
   await drag(page, at, [80, 10], [82, 11])
   await drag(page, at, [20, 20], [50, 40])
-  const drawn = await storedLast(page, captureId, [], 1)
+  const drawn = await storedOne(page, captureId)
   const [, x, y, w, h] = drawn.map(Number)
-  expect(await stored(page, captureId)).toHaveLength(1)
 
   // The rectangle just drawn is selected: its corner handle sits on the outline, 4 pixels
   // outside the 3 pixel stroke.
@@ -199,7 +201,7 @@ test('resizes a rectangle from its corner, square with Shift, and reads out its 
   await page.mouse.up()
   await expect(readout).toBeHidden()
 
-  const resized = await storedLast(page, captureId, [drawn], 1)
+  const resized = await storedOne(page, captureId, [drawn])
   // The opposite corner stays; the size is what the readout showed.
   expect(resized.slice(0, 3)).toEqual(drawn.slice(0, 3))
   expect(resized.slice(3)).toEqual(shown)
@@ -215,7 +217,7 @@ test('resizes a rectangle from its corner, square with Shift, and reads out its 
   await page.mouse.move(next.x + 4, next.y - 6, { steps: 6 })
   await page.mouse.up()
   await page.keyboard.up('Shift')
-  const squared = await storedLast(page, captureId, [resized], 1)
+  const squared = await storedOne(page, captureId, [resized])
   expect(squared[3]).toEqual(squared[4])
   expect(squared.slice(0, 3)).toEqual(drawn.slice(0, 3))
 })
@@ -232,14 +234,14 @@ test('snaps an arrow to 45 degrees with Shift, and drags its end', async ({ page
   await expect(page.getByTestId('annotation-size-readout')).toHaveText(/^\d+ px · 0°$/)
   await page.mouse.up()
   await page.keyboard.up('Shift')
-  const drawn = await storedLast(page, captureId, [], 1)
+  const drawn = await storedOne(page, captureId)
   // Level: the end is on the tail's row.
   expect(drawn[4]).toEqual(drawn[2])
 
   // The arrow is selected; its end handle moves the point and leaves the tail.
   const [, x1, y1, x2, y2] = drawn.map(Number)
   await drag(page, at, [x2, y2], [x2 + 10, y2 - 30])
-  const moved = await storedLast(page, captureId, [drawn], 1)
+  const moved = await storedOne(page, captureId, [drawn])
   expect(moved.slice(0, 3)).toEqual(['arrow', x1, y1])
   expect(Math.abs(Number(moved[3]) - (x2 + 10))).toBeLessThanOrEqual(1)
   expect(Math.abs(Number(moved[4]) - (y2 - 30))).toBeLessThanOrEqual(1)

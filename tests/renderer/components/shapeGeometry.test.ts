@@ -15,6 +15,7 @@ import {
 } from '@renderer/components/captures/annotation/shapeGeometry'
 
 const view = { scale: 1, imageWidth: 1000, imageHeight: 1000 }
+const PIN = { kind: 'pin' as const, id: 'p', pinId: 'q', number: 1, x: 5, y: 5 }
 
 describe('translateShape', () => {
   it('moves each kind and keeps every other field', () => {
@@ -115,7 +116,7 @@ describe('touchesBox', () => {
   })
 
   it('counts a pin by its tip or its marker, at the zoom it is drawn', () => {
-    const pin: AnnotationShape = { kind: 'pin', id: 'p', pinId: 'q', number: 1, x: 150, y: 230 }
+    const pin: AnnotationShape = { ...PIN, x: 150, y: 230 }
     // The marker stands 32 screen pixels tall above its tip, at 230.
     expect(touchesBox(pin, box, view)).toBe(true)
     expect(touchesBox(pin, box, { ...view, scale: 4 })).toBe(false)
@@ -125,7 +126,7 @@ describe('touchesBox', () => {
 
 describe('pinHead', () => {
   it('is the marker circle, at screen size whatever the zoom', () => {
-    const pin = { kind: 'pin' as const, id: 'p', pinId: 'q', number: 1, x: 500, y: 500 }
+    const pin = { ...PIN, x: 500, y: 500 }
     expect(pinHead(pin, view)).toEqual({ x: 500, y: 500 - 18.4, r: 13 })
     expect(pinHead(pin, { ...view, scale: 2 })).toEqual({ x: 500, y: 500 - 9.2, r: 6.5 })
   })
@@ -206,8 +207,7 @@ describe('resizeShape', () => {
   })
 
   it('leaves a pin, and a box dragged by an arrow end, as they are', () => {
-    const pin = { kind: 'pin' as const, id: 'p', pinId: 'q', number: 1, x: 5, y: 5 }
-    expect(resizeShape(pin, 'se', 10, 10, false)).toBe(pin)
+    expect(resizeShape(PIN, 'se', 10, 10, false)).toBe(PIN)
     expect(resizeShape(RECT, 'end', 10, 10, false)).toBe(RECT)
     expect(resizeShape(ARROW, 'se', 10, 10, false)).toBe(ARROW)
   })
@@ -246,8 +246,7 @@ describe('finishDrawn', () => {
   })
 
   it('keeps a pin', () => {
-    const pin = { kind: 'pin' as const, id: 'p', pinId: 'q', number: 1, x: 5, y: 5 }
-    expect(finishDrawn(pin)).toBe(pin)
+    expect(finishDrawn(PIN)).toBe(PIN)
   })
 })
 
@@ -263,6 +262,6 @@ describe('readout', () => {
   })
 
   it('gives a pin none', () => {
-    expect(readout({ kind: 'pin', id: 'p', pinId: 'q', number: 1, x: 5, y: 5 })).toBeNull()
+    expect(readout(PIN)).toBeNull()
   })
 })

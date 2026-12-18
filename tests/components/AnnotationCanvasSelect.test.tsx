@@ -141,6 +141,13 @@ const move = (p: Point, init: MouseEventInit = {}) =>
   fireEvent.mouseMove(content(), { ...at(p), buttons: 1, ...init })
 const release = (p: Point) => fireEvent.mouseUp(content(), { ...at(p), button: 0 })
 
+/** A press, one move and a release where the move ended. */
+function drag(from: Point, to: Point, on: string | null = null, init: MouseEventInit = {}) {
+  press(from, on, init)
+  move(to)
+  release(to)
+}
+
 function click(p: Point, on: string | null, init: MouseEventInit = {}) {
   press(p, on, init)
   release(p)
@@ -175,9 +182,7 @@ describe('clicking annotations', () => {
   it('opens a pin on a click, not after a drag', () => {
     click([1500, 990], 'p')
     expect(onPinClick.mock.calls).toEqual([['pin-1']])
-    press([1500, 990], 'p')
-    move([1540, 990])
-    release([1540, 990])
+    drag([1500, 990], [1540, 990], 'p')
     expect(onPinClick).toHaveBeenCalledTimes(1)
     expect(editor.shapes.find((s) => s.id === 'p')).toMatchObject({ x: 1540, y: 1000 })
   })
@@ -215,18 +220,14 @@ describe('dragging selected annotations', () => {
 
   it('selects and moves an annotation that was not selected', () => {
     act(() => editor.selectMany(['a']))
-    press([150, 100], 'r')
-    move([150, 140])
-    release([150, 140])
+    drag([150, 100], [150, 140], 'r')
     expect(editor.selectedIds).toEqual(['r'])
     expect(editor.shapes[0]).toEqual({ ...RECT, y: 140 })
     expect(editor.shapes[1]).toEqual(ARROW)
   })
 
   it('ignores a press that moves less than 3 screen pixels', () => {
-    press([150, 100], 'r')
-    move([153, 102])
-    release([153, 102])
+    drag([150, 100], [153, 102], 'r')
     expect(editor.shapes).toEqual(LAYER)
     expect(editor.canUndo).toBe(false)
   })
@@ -264,9 +265,7 @@ describe('dragging selected annotations', () => {
 
   it('moves the selection with any tool but the Hand', () => {
     pick('rect')
-    press([150, 100], 'r')
-    move([150, 200])
-    release([150, 200])
+    drag([150, 100], [150, 200], 'r')
     expect(editor.shapes[0]).toEqual({ ...RECT, y: 200 })
     expect(editor.draft).toBeNull()
   })
@@ -287,25 +286,19 @@ describe('dragging a box from empty space', () => {
 
   it('adds to the selection with Shift', () => {
     act(() => editor.selectMany(['p']))
-    press([1100, 150], null, { shiftKey: true })
-    move([1450, 260])
-    release([1450, 260])
+    drag([1100, 150], [1450, 260], null, { shiftKey: true })
     expect(editor.selectedIds).toEqual(['p', 'x'])
   })
 
   it('replaces the selection without Shift', () => {
     act(() => editor.selectMany(['p', 'r']))
-    press([1100, 150])
-    move([1450, 260])
-    release([1450, 260])
+    drag([1100, 150], [1450, 260])
     expect(editor.selectedIds).toEqual(['x'])
   })
 
   it('is drawn only with Select: another tool draws its shape, which is selected', () => {
     pick('redact')
-    press([50, 50])
-    move([1000, 650])
-    release([1000, 650])
+    drag([50, 50], [1000, 650])
     expect(selectionBox()).toBeUndefined()
     expect(editor.shapes).toHaveLength(LAYER.length + 1)
     expect(editor.selectedIds).toEqual([editor.shapes[LAYER.length].id])
@@ -315,23 +308,21 @@ describe('dragging a box from empty space', () => {
 describe('outlines', () => {
   it('outlines each selected annotation 4 screen pixels out, 1.5 wide, at any zoom', () => {
     act(() => editor.selectMany(['r', 'x']))
-    const outlines = Konva.stages[0]
-      .getLayers()[2]
-      .find<Konva.Rect>('Rect')
-      .map((r) => ({ x: r.x(), y: r.y(), w: r.width(), h: r.height(), line: r.strokeWidth() }))
+    const outlines = Konva.stages[0].getLayers()[2].find<Konva.Rect>('Rect')
     // At two image pixels a screen pixel, 4 px is 8 and 1.5 px is 3. The rectangle's stroke adds 2.
-    expect(outlines).toEqual([
+    expect(
+      outlines.map((r) => ({
+        x: r.x(),
+        y: r.y(),
+        w: r.width(),
+        h: r.height(),
+        line: r.strokeWidth()
+      }))
+    ).toEqual([
       { x: 90, y: 90, w: 220, h: 120, line: 3 },
       { x: 1192, y: 192, w: 216, h: 96, line: 3 }
     ])
-    expect(
-      new Set(
-        Konva.stages[0]
-          .getLayers()[2]
-          .find<Konva.Rect>('Rect')
-          .map((r) => r.stroke())
-      )
-    ).toEqual(new Set(['#4f52e0']))
+    expect(new Set(outlines.map((r) => r.stroke()))).toEqual(new Set(['#4f52e0']))
   })
 
   it('rings a selected pin around its head', () => {
@@ -402,9 +393,7 @@ describe('resizing from a handle', () => {
   })
 
   it('stops at the minimum when dragged past the opposite corner', () => {
-    press([90, 90], 'handle-nw')
-    move([900, 900])
-    release([900, 900])
+    drag([90, 90], [900, 900], 'handle-nw')
     expect(editor.shapes[0]).toEqual({ ...RECT, x: 294, y: 194, w: 6, h: 6 })
   })
 
@@ -417,9 +406,7 @@ describe('resizing from a handle', () => {
 
   it('moves one end of an arrow', () => {
     act(() => editor.select('a'))
-    press([800, 700], 'handle-end')
-    move([900, 640])
-    release([900, 640])
+    drag([800, 700], [900, 640], 'handle-end')
     expect(editor.shapes[1]).toEqual({ ...ARROW, x2: 900, y2: 640 })
   })
 
@@ -445,9 +432,7 @@ describe('resizing from a handle', () => {
 describe('drawing', () => {
   it('discards a rectangle smaller than 4 by 4, and selects one that is kept', () => {
     pick('rect')
-    press([50, 50])
-    move([53, 90])
-    release([53, 90])
+    drag([50, 50], [53, 90])
     expect(editor.shapes).toEqual(LAYER)
     expect(editor.selectedIds).toEqual([])
     press([50, 50])
@@ -481,9 +466,7 @@ describe('drawing', () => {
 
   it('grows a thin highlight to 12 pixels tall', () => {
     pick('highlight')
-    press([100, 100])
-    move([300, 104])
-    release([300, 104])
+    drag([100, 100], [300, 104])
     expect(editor.shapes[LAYER.length]).toMatchObject({ x: 100, y: 96, w: 200, h: 12 })
   })
 })

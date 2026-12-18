@@ -340,7 +340,7 @@ export function CaptureViewerToolbar({
   )
 }
 
-export function selectionHint(count: number): string {
+function selectionHint(count: number): string {
   return `${count} selected. Drag to move. Delete removes.`
 }
 

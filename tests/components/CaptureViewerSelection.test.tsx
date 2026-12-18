@@ -154,6 +154,7 @@ async function startAnnotating() {
 
 const shapes = () => screen.getByTestId('canvas-shapes').textContent
 const selected = () => screen.getByTestId('canvas-selected').textContent
+const boxBoth = () => fireEvent.click(screen.getByText('box both rectangles'))
 const hint = () => screen.queryByTestId('annotation-hint')?.textContent ?? null
 const toastText = () => screen.queryByTestId('annotation-delete-toast')?.textContent ?? null
 const press = (key: string, init: Partial<KeyboardEventInit> = {}) =>
@@ -178,7 +179,7 @@ describe('Ctrl+A', () => {
 describe('the arrow keys', () => {
   it('move the selection 1 image pixel, or 10 with Shift, and never page', async () => {
     await startAnnotating()
-    fireEvent.click(screen.getByText('box both rectangles'))
+    boxBoth()
     press('ArrowRight')
     press('ArrowDown', { shiftKey: true })
     press('ArrowLeft')
@@ -207,7 +208,7 @@ describe('several selected', () => {
   it('says how many, and how to move and remove them', async () => {
     await startAnnotating()
     expect(hint()).toBe('Click to select. Drag to move.')
-    fireEvent.click(screen.getByText('box both rectangles'))
+    boxBoth()
     expect(hint()).toBe('2 selected. Drag to move. Delete removes.')
     fireEvent.click(screen.getByText('select r1'))
     expect(hint()).toBe('Click to select. Drag to move.')
@@ -215,7 +216,7 @@ describe('several selected', () => {
 
   it('are all let go by one Escape', async () => {
     await startAnnotating()
-    fireEvent.click(screen.getByText('box both rectangles'))
+    boxBoth()
     press('Escape')
     expect(selected()).toBe('')
     expect(useAppStore.getState().annotating).toBe(true)
@@ -225,7 +226,7 @@ describe('several selected', () => {
 describe('deleting the selection', () => {
   it('removes all of it with Delete, and the toast undoes it', async () => {
     await startAnnotating()
-    fireEvent.click(screen.getByText('box both rectangles'))
+    boxBoth()
     press('Delete')
     expect(shapes()).toBe('p@500,500')
     expect(toastText()).toBe('2 annotations deleted' + 'UndoCtrl Z')
@@ -246,7 +247,7 @@ describe('deleting the selection', () => {
 
   it('deletes all of it from the header button', async () => {
     await startAnnotating()
-    fireEvent.click(screen.getByText('box both rectangles'))
+    boxBoth()
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected shape' }))
     expect(shapes()).toBe('p@500,500')
     expect(toastText()).toBe('2 annotations deleted' + 'UndoCtrl Z')

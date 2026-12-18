@@ -150,6 +150,49 @@ describe('a Redaction in the editor', () => {
   })
 })
 
+describe('what the editor draws', () => {
+  const ARROW: AnnotationShape = {
+    kind: 'arrow',
+    id: 'w',
+    x1: 400,
+    y1: 400,
+    x2: 500,
+    y2: 450,
+    stroke: '#3b82f6',
+    strokeWidth: 3
+  }
+  const HIGHLIGHT: AnnotationShape = {
+    kind: 'highlight',
+    id: 'h',
+    x: 400,
+    y: 500,
+    w: 100,
+    h: 20,
+    color: '#facc15'
+  }
+  // Clear of the Redaction.
+  const PIN_CLEAR: AnnotationShape = { ...PIN, id: 'p2', x: 600, y: 600 }
+
+  /** The kind of each mark on the marks layer, bottom first. The Redaction's tag is left out. */
+  function drawnKinds(): string[] {
+    return marks()
+      .getChildren()
+      .flatMap((node) => {
+        if (node instanceof Konva.Arrow) return ['arrow']
+        if (node instanceof Konva.Rect) return [node.fill() === '#facc15' ? 'highlight' : 'rect']
+        if (node instanceof Konva.Group && node.findOne('Path')) return ['pin']
+        if (node instanceof Konva.Group && node.findOne((n: Konva.Node) => n === redactionBox()))
+          return ['redact']
+        return []
+      })
+  }
+
+  it('draws the markup as stored, then the pins, then the Redactions', () => {
+    draw([REDACTION, ARROW, PIN_CLEAR, HIGHLIGHT, RECT])
+    expect(drawnKinds()).toEqual(['arrow', 'highlight', 'rect', 'pin', 'redact'])
+  })
+})
+
 describe('releasing a Redaction', () => {
   function canvas(shapes: AnnotationShape[], draft: AnnotationShape | null) {
     return (

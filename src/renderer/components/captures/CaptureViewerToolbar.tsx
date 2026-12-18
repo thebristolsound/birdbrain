@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import type { ToolbarPosition } from '@renderer/components/captures/annotation/toolbarPosition'
+import { ANNOTATION_COLORS } from '@renderer/components/captures/annotation/toolColors'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 
 type IconComponent = ComponentType<{ size?: number; strokeWidth?: number }>
@@ -140,7 +141,8 @@ export function isDrawingTool(tool: AnnotationTool): boolean {
   return tool !== 'hand' && tool !== 'select'
 }
 
-const COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#000000', '#ffffff']
+// The design system's spring, for the ring that moves to the chosen color.
+const SPRING = [0.34, 1.56, 0.64, 1] as const
 
 const RISE = [0.16, 0.84, 0.32, 1] as const
 
@@ -222,6 +224,8 @@ interface BarProps {
   setTool: (t: AnnotationTool) => void
   color: string
   setColor: (c: string) => void
+  // No color for a pin or a Redaction, nor for selected annotations that take none.
+  offersColor: boolean
   strokeWidth: number
   setStrokeWidth: (w: number) => void
   overlayVisible: boolean
@@ -280,6 +284,7 @@ function ToolbarContents({
   setTool,
   color,
   setColor,
+  offersColor,
   strokeWidth,
   setStrokeWidth,
   overlayVisible,
@@ -365,30 +370,48 @@ function ToolbarContents({
               initial={reduce ? false : rail ? { opacity: 0, x: -6 } : { opacity: 0, y: 6 }}
               animate={{ opacity: 1, x: 0, y: 0 }}
               transition={reduce ? { duration: 0 } : { duration: 0.15, ease: RISE }}
-              className={`absolute w-60 rounded-lg border border-border-strong bg-elevated p-3 shadow-[var(--shadow-menu)] ${rail ? 'bottom-0 left-full ml-3' : 'bottom-full left-1/2 mb-3 -translate-x-1/2'}`}
+              className={`absolute w-56 rounded-lg border border-border-strong bg-elevated p-3 shadow-[var(--shadow-menu)] ${rail ? 'bottom-0 left-full ml-3' : 'bottom-full left-1/2 mb-3 -translate-x-1/2'}`}
             >
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                Color
-              </div>
-              <div className="mb-3 flex items-center gap-1.5">
-                {COLORS.map((c) => {
-                  const selected = c === color
-                  return (
-                    <button
-                      key={c}
-                      type="button"
-                      aria-label={`Color ${c}`}
-                      aria-current={selected ? 'true' : undefined}
-                      onClick={() => setColor(c)}
-                      className={[
-                        'h-5 w-5 rounded-full border border-border',
-                        selected ? 'ring-2 ring-accent ring-offset-1 ring-offset-elevated' : ''
-                      ].join(' ')}
-                      style={{ backgroundColor: c }}
-                    />
-                  )
-                })}
-              </div>
+              {offersColor && (
+                <>
+                  <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                    Color
+                  </div>
+                  <div className="mb-3 flex items-center gap-[9px]">
+                    {ANNOTATION_COLORS.map(({ name, value }) => {
+                      const selected = value === color
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-label={name}
+                          aria-current={selected ? 'true' : undefined}
+                          onClick={() => setColor(value)}
+                          className={`relative h-[18px] w-[18px] shrink-0 rounded-full ${reduce ? '' : 'transition-[scale] duration-[140ms] ease-[cubic-bezier(.34,1.56,.64,1)] hover:scale-115'}`}
+                        >
+                          {selected && (
+                            <motion.span
+                              aria-hidden
+                              layoutId={`annotation-color-ring-${position}`}
+                              transition={
+                                reduce ? { duration: 0 } : { duration: 0.14, ease: SPRING }
+                              }
+                              className="absolute -inset-[3px] rounded-full border-2 border-accent"
+                            />
+                          )}
+                          <span
+                            className="absolute inset-0 rounded-full"
+                            style={{
+                              backgroundColor: value,
+                              boxShadow: 'inset 0 0 0 1px rgb(0 0 0 / 0.15)'
+                            }}
+                          />
+                        </button>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
               <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
                 Stroke
               </div>

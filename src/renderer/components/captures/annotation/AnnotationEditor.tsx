@@ -251,8 +251,8 @@ export function AnnotationEditor(props: Props) {
         onShapeChange={editor.updateShape}
         editable={overlayVisible && annotating}
         tool={editor.tool}
-        color={editor.color}
-        strokeWidth={editor.strokeWidth}
+        color={editor.drawColor}
+        strokeWidth={editor.drawStroke}
         onDraftBegin={editor.beginDraft}
         onDraftExtend={editor.extendDraft}
         onDraftCommit={editor.commitDraft}

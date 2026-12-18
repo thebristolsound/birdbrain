@@ -1,22 +1,28 @@
 import { useCallback, useRef, useState } from 'react'
 import type { AnnotationShape } from '@shared/types'
 import { isPin } from '@renderer/components/captures/annotation/pinGeometry'
+import {
+  isColorTool,
+  readToolColors,
+  shapeColor,
+  withColor,
+  withStroke,
+  writeToolColors,
+  type ColorTool,
+  type ToolColors
+} from '@renderer/components/captures/annotation/toolColors'
 
 export type AnnotationTool = 'select' | 'rect' | 'arrow' | 'highlight' | 'redact' | 'pin' | 'hand'
 
-const COLOR_KEY = 'birdbrain.annotation.color'
 const STROKE_KEY = 'birdbrain.annotation.strokeWidth'
-const DEFAULT_COLOR = '#ef4444'
 const DEFAULT_STROKE = 3
 
-function readColor(): string {
-  return localStorage.getItem(COLOR_KEY) ?? DEFAULT_COLOR
-}
+// Shared by rectangle and arrow, from 1 to 10 pixels.
 function readStroke(): number {
   const raw = localStorage.getItem(STROKE_KEY)
   if (!raw) return DEFAULT_STROKE
   const n = Number(raw)
-  return Number.isFinite(n) && n > 0 ? n : DEFAULT_STROKE
+  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : DEFAULT_STROKE
 }
 
 // By value, because the layer read back after a save holds copies of its shapes.
@@ -49,9 +55,15 @@ interface Options {
 }
 
 export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
-  const [tool, setTool] = useState<AnnotationTool>('select')
-  const [color, setColorState] = useState<string>(() => readColor())
+  const [tool, setToolState] = useState<AnnotationTool>('select')
+  const [toolColors, setToolColors] = useState<ToolColors>(() => readToolColors())
+  // The swatch speaks for this tool while Select, Hand, a pin or a Redaction is in hand.
+  const [lastColorTool, setLastColorTool] = useState<ColorTool>('rect')
   const [strokeWidth, setStrokeWidthState] = useState<number>(() => readStroke())
+  const setTool = useCallback((next: AnnotationTool) => {
+    setToolState(next)
+    if (isColorTool(next)) setLastColorTool(next)
+  }, [])
   const [history, setHistoryState] = useState<History>({
     shapes: initialShapes,
     undoStack: [],
@@ -79,11 +91,14 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   }, [])
   const [dirty, setDirty] = useState(false)
 
-  const setColor = useCallback((c: string) => {
-    setColorState(c)
-    localStorage.setItem(COLOR_KEY, c)
+  const setToolColor = useCallback((target: ColorTool, c: string) => {
+    setToolColors((prev) => {
+      const next = { ...prev, [target]: c }
+      writeToolColors(next)
+      return next
+    })
   }, [])
-  const setStrokeWidth = useCallback((w: number) => {
+  const setSharedStroke = useCallback((w: number) => {
     setStrokeWidthState(w)
     localStorage.setItem(STROKE_KEY, String(w))
   }, [])
@@ -127,11 +142,17 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     [setHistory, onPinRemoved]
   )
 
-  // An edit the Operator can undo.
+  // The last edit that later ones of the same run fold into, such as one drag of the stroke slider.
+  const runRef = useRef<string | null>(null)
+
+  // An edit the Operator can undo. Edits of one run make one undo step.
   const edit = useCallback(
-    (shapes: AnnotationShape[]) => {
-      const { shapes: before, undoStack } = historyRef.current
-      show({ shapes, undoStack: [...undoStack, before], redoStack: [] })
+    (shapes: AnnotationShape[], run: string | null = null) => {
+      const { shapes: before, undoStack, redoStack } = historyRef.current
+      const fold = run !== null && runRef.current === run
+      runRef.current = run
+      if (fold) show({ shapes, undoStack, redoStack })
+      else show({ shapes, undoStack: [...undoStack, before], redoStack: [] })
     },
     [show]
   )
@@ -164,6 +185,7 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   const undo = useCallback(() => {
     const { shapes, undoStack, redoStack } = historyRef.current
     const prev = undoStack.at(-1)
+    runRef.current = null
     if (!prev) return
     show({ shapes: prev, undoStack: undoStack.slice(0, -1), redoStack: [...redoStack, shapes] })
   }, [show])
@@ -171,11 +193,55 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   const redo = useCallback(() => {
     const { shapes, undoStack, redoStack } = historyRef.current
     const next = redoStack.at(-1)
+    runRef.current = null
     if (!next) return
     show({ shapes: next, undoStack: [...undoStack, shapes], redoStack: redoStack.slice(0, -1) })
   }, [show])
 
-  const select = useCallback((id: string | null) => setSelectedId(id), [])
+  const select = useCallback((id: string | null) => {
+    runRef.current = null
+    setSelectedId(id)
+  }, [])
+
+  // With annotations selected, the swatch speaks for them; otherwise for the tool in hand.
+  const selected = history.shapes.filter((s) => s.id === selectedId)
+  const selectedColors = selected.map(shapeColor).filter((c): c is string => c !== null)
+  const selectedStrokes = selected.flatMap((s) =>
+    s.kind === 'rect' || s.kind === 'arrow' ? [s.strokeWidth] : []
+  )
+  const colorTarget: ColorTool = isColorTool(tool) ? tool : lastColorTool
+  const offersColor =
+    selected.length > 0
+      ? selectedColors.length > 0
+      : isColorTool(tool) || tool === 'select' || tool === 'hand'
+
+  // A change to the selected annotations is one undo step; another pick of the same kind on the
+  // same annotations folds into it.
+  const restyleSelected = useCallback(
+    (change: (s: AnnotationShape) => AnnotationShape, run: string) => {
+      const ids = new Set(selectedId === null ? [] : [selectedId])
+      const { shapes } = historyRef.current
+      const next = shapes.map((s) => (ids.has(s.id) ? change(s) : s))
+      if (next.every((s, i) => s === shapes[i] || sameShape(s, shapes[i]))) return
+      edit(next, `${run}:${[...ids].join(',')}`)
+    },
+    [selectedId, edit]
+  )
+
+  const setColor = useCallback(
+    (c: string) => {
+      if (selectedColors.length > 0) restyleSelected((s) => withColor(s, c), 'color')
+      else if (offersColor) setToolColor(colorTarget, c)
+    },
+    [selectedColors.length, offersColor, colorTarget, restyleSelected, setToolColor]
+  )
+  const setStrokeWidth = useCallback(
+    (w: number) => {
+      if (selectedStrokes.length > 0) restyleSelected((s) => withStroke(s, w), 'stroke')
+      else setSharedStroke(w)
+    },
+    [selectedStrokes.length, restyleSelected, setSharedStroke]
+  )
   // Takes the shapes that were saved: a change made during the save still has to
   // be saved, even one React has not drawn yet.
   const clearDirty = useCallback((saved: AnnotationShape[]) => {
@@ -191,10 +257,15 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   return {
     tool,
     setTool,
-    color,
+    // What the swatch shows and changes: the selected annotations' style, or the tool's.
+    color: selectedColors[0] ?? toolColors[colorTarget],
     setColor,
-    strokeWidth,
+    offersColor,
+    strokeWidth: selectedStrokes[0] ?? strokeWidth,
     setStrokeWidth,
+    // What the tool in hand draws with.
+    drawColor: toolColors[colorTarget],
+    drawStroke: strokeWidth,
     shapes: history.shapes,
     setShapes,
     selectedId,

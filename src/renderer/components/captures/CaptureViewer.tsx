@@ -554,6 +554,9 @@ function ScreenshotTabPanel({
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
   const [container, setContainer] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const [styleOpen, setStyleOpen] = useState(false)
+  const [previewOn, setPreviewOn] = useState(false)
+  // Only while annotating, so annotating again starts outside the preview.
+  const previewing = annotating && previewOn
   // Counts the presses of a drawing tool while annotations are hidden; each nudges the eye.
   const [eyeNudges, setEyeNudges] = useState(0)
   const nudgeEye = () => setEyeNudges((n) => n + 1)
@@ -604,6 +607,24 @@ function ScreenshotTabPanel({
     setOverlayVisible(next)
   }
 
+  // Lets go of what editing holds: the color panel, the selection and the shape half drawn.
+  const putEditingDown = () => {
+    setStyleOpen(false)
+    editor.cancelDraft()
+    editor.select(null)
+  }
+
+  // The preview draws every annotation, hidden ones too, and edits none, so it also puts any
+  // drawing tool down.
+  const requestPreview = (next: boolean) => {
+    if (next) {
+      putEditingDown()
+      setOverlayVisible(true)
+      if (isDrawingTool(editor.tool)) editor.setTool('select')
+    }
+    setPreviewOn(next)
+  }
+
   const closeMenu = () => {
     if (!styleOpen) return false
     setStyleOpen(false)
@@ -613,10 +634,9 @@ function ScreenshotTabPanel({
   // Reading starts with no tool, nothing selected and no shape half drawn. Hidden annotations stay
   // hidden: reading has its own eye button and Shift+A.
   const leave = () => {
-    setStyleOpen(false)
+    putEditingDown()
     setMovedTools(false)
-    editor.cancelDraft()
-    editor.select(null)
+    setPreviewOn(false)
     editor.setTool('select')
     onStopAnnotating()
   }
@@ -652,7 +672,8 @@ function ScreenshotTabPanel({
     setToolbarPosition(toolbarPosition === 'rail' ? 'bar' : 'rail')
   }
 
-  const deleteToast = useDeleteToast(editor, annotating)
+  // The preview undoes nothing, so it ends the toast's offer as leaving annotating does.
+  const deleteToast = useDeleteToast(editor, annotating && !previewing)
   // Its Undo would bring back a shape the Operator cannot see, so it waits while hidden (#2565).
   const deleteOffer = overlayVisible ? deleteToast.deletion : null
 
@@ -674,6 +695,7 @@ function ScreenshotTabPanel({
     setSize: editor.setSize,
     overlayVisible,
     setOverlayVisible: requestOverlayVisible,
+    previewing,
     eyeNudges,
     onDimmedTool: nudgeEye,
     styleOpen,
@@ -686,15 +708,18 @@ function ScreenshotTabPanel({
         <AnnotatingHeader
           title={title}
           onBack={() => useAppStore.getState().setSelectedCaptureId(null)}
-          // Nothing hidden changes where the Operator cannot see it (#2565).
-          canUndo={overlayVisible && editor.canUndo}
-          canRedo={overlayVisible && editor.canRedo}
+          // Nothing hidden changes where the Operator cannot see it (#2565), and the preview changes
+          // nothing stored.
+          canUndo={overlayVisible && !previewing && editor.canUndo}
+          canRedo={overlayVisible && !previewing && editor.canRedo}
           onUndo={editor.undo}
           onRedo={editor.redo}
-          canDelete={overlayVisible && editor.selectedIds.length > 0}
+          canDelete={overlayVisible && !previewing && editor.selectedIds.length > 0}
           onDelete={() => {
-            if (overlayVisible) editor.removeSelected()
+            if (overlayVisible && !previewing) editor.removeSelected()
           }}
+          previewing={previewing}
+          onPreviewChange={requestPreview}
           scale={zoomPan.scale}
           zoomIn={() => zoomBy(1.25)}
           zoomOut={() => zoomBy(0.8)}
@@ -727,6 +752,7 @@ function ScreenshotTabPanel({
                 toggleOverlay={() => requestOverlayVisible(!overlayVisible)}
                 nudgeHidden={nudgeEye}
                 annotating={annotating}
+                previewing={previewing}
                 onStartAnnotating={onStartAnnotating}
                 onStopAnnotating={leave}
                 closeMenu={closeMenu}
@@ -737,7 +763,7 @@ function ScreenshotTabPanel({
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}
             <AnimatePresence>
-              {annotating && (
+              {annotating && !previewing && (
                 <ToolHint
                   key="hint"
                   tool={editor.tool}

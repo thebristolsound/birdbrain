@@ -1,3 +1,4 @@
+import { coveredPixels, inDrawingOrder } from '@shared/annotationOrder'
 import {
   PIN_BORDER_COLOR,
   PIN_FILL_PATH,
@@ -92,7 +93,9 @@ function shapeToSvg(s: AnnotationShape, ctx: PinContext): string {
     return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${escape(s.color)}" fill-opacity="0.4" stroke="none" />`
   }
   if (s.kind === 'redact') {
-    return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="#000000" stroke="none" />`
+    const [x, w] = coveredPixels(s.x, s.w)
+    const [y, h] = coveredPixels(s.y, s.h)
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#000000" stroke="none" />`
   }
   if (s.kind === 'arrow') {
     return `<line x1="${s.x1}" y1="${s.y1}" x2="${s.x2}" y2="${s.y2}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" marker-end="url(#arrow)" />`
@@ -112,7 +115,9 @@ export function renderAnnotationsSvg(
 ): string {
   assertDrawable(shapes)
   const ctx: PinContext = { width, height, pinColor }
-  const body = shapes.map((shape) => shapeToSvg(shape, ctx)).join('')
+  const body = inDrawingOrder(shapes)
+    .map((shape) => shapeToSvg(shape, ctx))
+    .join('')
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">`,

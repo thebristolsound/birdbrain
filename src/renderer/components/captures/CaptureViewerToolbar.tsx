@@ -22,11 +22,13 @@ import type { LabelSize } from '@shared/types'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import type { ToolbarPosition } from '@renderer/components/captures/annotation/toolbarPosition'
 import { ANNOTATION_COLORS } from '@renderer/components/captures/annotation/toolColors'
+import { RedactionIcon } from '@renderer/components/captures/annotation/RedactionIcon'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import { TOAST_OFFSET, TOAST_OFFSET_OVER_BAR } from '@renderer/components/ui/toaster'
 
 type IconComponent = ComponentType<{ size?: number; strokeWidth?: number }>
 
+// Drawn for the annotation design, on lucide's 24 x 24 grid, as RedactionIcon is.
 function DrawIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
   return (
     <svg
@@ -45,7 +47,6 @@ function DrawIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?:
   )
 }
 
-// The icons drawn for the annotation design, on lucide's 24 x 24 grid.
 function ArrowIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
   return (
     <svg
@@ -60,25 +61,6 @@ function ArrowIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?
       strokeLinejoin="round"
     >
       <path d="M6 18 18 6M9 6h9v9" />
-    </svg>
-  )
-}
-
-function RedactionIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
-  return (
-    <svg
-      aria-hidden
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="3" y="6" width="18" height="12" rx="1.5" />
-      <path d="M7 18 13 6M12 18 18 6" />
     </svg>
   )
 }
@@ -271,6 +253,8 @@ interface BarProps {
   setSize?: (size: LabelSize) => void
   overlayVisible: boolean
   setOverlayVisible: (next: boolean) => void
+  // Preview report is on, and nothing draws.
+  previewing: boolean
   // How many times a dimmed tool was pressed; each nudges the eye.
   eyeNudges: number
   onDimmedTool: () => void
@@ -346,6 +330,7 @@ function ToolbarContents({
   setSize,
   overlayVisible,
   setOverlayVisible,
+  previewing,
   eyeNudges,
   onDimmedTool,
   styleOpen,
@@ -364,7 +349,9 @@ function ToolbarContents({
           {i > 0 && <Divider across={rail} />}
           {group.map(({ tool: key, label, tooltip, shortcut, Icon }) => {
             const active = tool === key
-            const dimmed = !overlayVisible && isDrawingTool(key)
+            // The preview draws nothing: its drawing tools are off, not dimmed to point at the eye.
+            const off = previewing && isDrawingTool(key)
+            const dimmed = !off && !overlayVisible && isDrawingTool(key)
             return (
               <span key={key} className="group relative">
                 <button
@@ -372,12 +359,13 @@ function ToolbarContents({
                   aria-label={label}
                   aria-pressed={active}
                   aria-keyshortcuts={shortcut}
+                  disabled={off}
                   aria-disabled={dimmed || undefined}
                   onClick={() => {
                     if (dimmed) onDimmedTool()
                     else setTool(active && key === 'hand' ? 'select' : key)
                   }}
-                  className={toolButtonClass(active, reduce, dimmed)}
+                  className={toolButtonClass(active, reduce, dimmed || off)}
                 >
                   {active && (
                     <motion.span
@@ -396,7 +384,7 @@ function ToolbarContents({
                 </button>
                 <Tooltip
                   label={dimmed ? HIDDEN_TOOL_TOOLTIP : tooltip}
-                  shortcut={dimmed ? undefined : shortcut}
+                  shortcut={dimmed || off ? undefined : shortcut}
                   side={side}
                 />
               </span>
@@ -527,6 +515,7 @@ function ToolbarContents({
             type="button"
             aria-label={eyeLabel}
             aria-pressed={!overlayVisible}
+            disabled={previewing}
             aria-keyshortcuts="Shift+A"
             data-nudges={eyeNudges}
             onClick={() => setOverlayVisible(!overlayVisible)}
@@ -723,6 +712,8 @@ interface HeaderProps {
   onRedo: () => void
   canDelete: boolean
   onDelete: () => void
+  previewing: boolean
+  onPreviewChange: (next: boolean) => void
   scale: number
   zoomIn: () => void
   zoomOut: () => void
@@ -740,6 +731,8 @@ export function AnnotatingHeader({
   onRedo,
   canDelete,
   onDelete,
+  previewing,
+  onPreviewChange,
   scale,
   zoomIn,
   zoomOut,
@@ -765,6 +758,31 @@ export function AnnotatingHeader({
           <Pencil aria-hidden className="h-3 w-3" />
           Annotating
         </span>
+      </div>
+      {/* Its own item, so in a narrow viewer it stays by the title and the controls wrap below. */}
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 @xl/viewer:gap-2.5">
+        <span className="group relative shrink-0">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={previewing}
+            aria-label="Preview report"
+            onClick={() => onPreviewChange(!previewing)}
+            className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-primary"
+          >
+            <span
+              aria-hidden
+              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full ${previewing ? 'bg-accent-fill' : 'bg-control'} ${reduce ? '' : 'transition-colors'}`}
+            >
+              <span
+                className={`inline-block h-3 w-3 rounded-full bg-white ${previewing ? 'translate-x-[14px]' : 'translate-x-0.5'} ${reduce ? '' : 'transition-transform'}`}
+              />
+            </span>
+            <span className="hidden @xl/viewer:inline">Preview report</span>
+          </button>
+          <Tooltip label="As report.html will show it" side="bottom" />
+        </span>
+        <Divider />
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1.5 @xl/viewer:gap-2.5">
         <HeaderIconButton label="Undo" title="Undo (Ctrl+Z)" onClick={onUndo} disabled={!canUndo}>

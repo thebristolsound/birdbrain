@@ -163,7 +163,7 @@ describe('useAnnotationEditor', () => {
     expect(result.current.canUndo).toBe(false)
   })
 
-  it('lets go of the selection when a drawing tool is picked, so a color goes to the tool', () => {
+  it('gives a pick to the drawing tool in hand, not to the shape still selected', () => {
     const rect: AnnotationShape = {
       kind: 'rect',
       id: 'r',
@@ -177,15 +177,18 @@ describe('useAnnotationEditor', () => {
     const { result } = renderHook(() =>
       useAnnotationEditor({ initialShapes: [rect], onPinRemoved })
     )
+    act(() => result.current.setTool('rect'))
     act(() => result.current.select('r'))
-    act(() => result.current.setTool('hand'))
-    act(() => result.current.setTool('select'))
-    expect(result.current.selectedIds).toEqual(['r'])
-    act(() => result.current.setTool('arrow'))
-    expect(result.current.selectedIds).toEqual([])
+    expect(result.current.color).toBe(result.current.drawColor)
     act(() => result.current.setColor('#3b82f6'))
+    act(() => result.current.setStrokeWidth(7))
     expect(result.current.shapes[0]).toEqual(rect)
+    expect(result.current.selectedIds).toEqual(['r'])
     expect(result.current.drawColor).toBe('#3b82f6')
+    expect(result.current.strokeWidth).toBe(7)
+    act(() => result.current.setTool('select'))
+    act(() => result.current.setColor('#ef4444'))
+    expect(result.current.shapes[0]).toEqual({ ...rect, stroke: '#ef4444' })
   })
 
   it('makes each color pick on the selection its own undo step', () => {

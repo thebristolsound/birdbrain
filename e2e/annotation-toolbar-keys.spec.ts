@@ -170,19 +170,31 @@ test.describe('a color for each tool (#2534)', () => {
     await panel.getByRole('button', { name: 'Blue' }).click()
     await tool(page, 'Color and stroke').click()
     await drag(page, [left + 20, top + 20], [left + 80, top + 80])
+
+    // The rectangle just drawn stays selected; with the tool in hand, a pick is still the tool's.
+    await tool(page, 'Color and stroke').click()
+    await panel.getByRole('button', { name: 'Green' }).click()
+    await tool(page, 'Color and stroke').click()
+    await drag(page, [left + 100, top + 90], [left + 150, top + 130])
     await tool(page, 'Arrow').click()
     await drag(page, [left + 70, top + 10], [left + 90, top + 60])
 
     await expect
       .poll(() => storedColors(page, captureId), { timeout: 5000 })
-      .toEqual(['arrow #f97316', 'highlight #facc15', 'rect #3b82f6', 'arrow #f97316'])
+      .toEqual([
+        'arrow #f97316',
+        'highlight #facc15',
+        'rect #3b82f6',
+        'rect #22c55e',
+        'arrow #f97316'
+      ])
 
     await page.reload()
     await page.locator('[role="button"]', { hasText: title }).first().click()
     await startAnnotating(page)
     await tool(page, 'Rectangle').click()
     await tool(page, 'Color and stroke').click()
-    await expect(panel.getByRole('button', { name: 'Blue' })).toHaveAttribute(
+    await expect(panel.getByRole('button', { name: 'Green' })).toHaveAttribute(
       'aria-current',
       'true'
     )

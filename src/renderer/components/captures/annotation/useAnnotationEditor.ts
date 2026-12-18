@@ -102,17 +102,10 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     (id: string | null) => selectMany(id === null ? [] : [id]),
     [selectMany]
   )
-  // Picking a drawing tool lets go of the selection, so the swatch then speaks for that tool and a
-  // color picked next is the tool's, not that of the shape drawn last (#2534). Select and Hand
-  // keep it.
-  const setTool = useCallback(
-    (next: AnnotationTool) => {
-      setToolState(next)
-      if (isColorTool(next)) setLastColorTool(next)
-      if (next !== 'select' && next !== 'hand') selectMany([])
-    },
-    [selectMany]
-  )
+  const setTool = useCallback((next: AnnotationTool) => {
+    setToolState(next)
+    if (isColorTool(next)) setLastColorTool(next)
+  }, [])
   const selectAll = useCallback(
     () => selectMany(historyRef.current.shapes.map((s) => s.id)),
     [selectMany]
@@ -284,8 +277,10 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     show({ shapes: next, undoStack: [...undoStack, shapes], redoStack: redoStack.slice(0, -1) })
   }, [show])
 
-  // With annotations selected, the swatch speaks for them; otherwise for the tool in hand.
-  const selected = history.shapes.filter((s) => selectedIds.includes(s.id))
+  // With annotations selected and no drawing tool in hand, the swatch speaks for them; otherwise
+  // for the tool. A drawn shape stays selected, so a pick right after drawing goes to the tool.
+  const styling = tool === 'select' || tool === 'hand'
+  const selected = styling ? history.shapes.filter((s) => selectedIds.includes(s.id)) : []
   const selectedColors = selected.map(shapeColor).filter((c): c is string => c !== null)
   const selectedStrokes = selected.flatMap((s) =>
     s.kind === 'rect' || s.kind === 'arrow' ? [s.strokeWidth] : []

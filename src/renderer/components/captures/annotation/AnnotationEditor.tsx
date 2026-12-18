@@ -3,7 +3,8 @@ import { AnnotationShapeSchema } from '@shared/schemas'
 import { useQuery } from '@tanstack/react-query'
 import { animate } from 'motion/react'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
-import type { AnnotationShape } from '@shared/types'
+import type { AnnotationPin, AnnotationShape } from '@shared/types'
+import { copyRowKey } from '@renderer/components/notes/notesWorkspaceModel'
 import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { caseQueryOptions } from '@renderer/lib/api/cases'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
@@ -82,6 +83,8 @@ interface Props {
   onReadOnly?: (memberName: string) => void
   // Ends the report preview, for a pin the report does not print.
   endPreview?: () => void
+  // Leaves for Notes with the note of this pin open, by its row there.
+  onOpenInNotes?: (rowKey: string) => void
 }
 
 // Another member's pin: whose, and which shape on the screenshot.
@@ -135,7 +138,8 @@ export function AnnotationEditor(props: Props) {
     redaction = true,
     reveal,
     onReadOnly,
-    endPreview
+    endPreview,
+    onOpenInNotes
   } = props
 
   const { data: bundle } = useQuery(annotationsQueryOptions(captureId))
@@ -460,6 +464,7 @@ export function AnnotationEditor(props: Props) {
 
   // The note that is open, this installation's or another member's: one is open at a time.
   const openNoteId = popoverPinShapeId ?? memberPopover?.shapeId ?? null
+  const drops = useRef(0)
   const openNote = useRef(openNoteId)
   useLayoutEffect(() => {
     openNote.current = openNoteId
@@ -472,7 +477,10 @@ export function AnnotationEditor(props: Props) {
 
   const onPinDrop = async (x: number, y: number) => {
     const tempPinId = crypto.randomUUID()
-    const noteBefore = openNote.current
+    const drop = ++drops.current
+    // The note open now gives way at once, so nothing more is typed in it to be lost.
+    closePopover()
+    openNote.current = null
     const pin = await mutations.upsertPin.mutateAsync({ captureId, id: tempPinId, body: '' })
     const dropped: AnnotationShape = {
       kind: 'pin',
@@ -485,8 +493,8 @@ export function AnnotationEditor(props: Props) {
     editor.addShape(dropped)
     // A pin whose record was slow to save opens no note over a label or another pin's note opened
     // meanwhile: it would take the caret, and the label would finish half typed or the note be lost.
-    if (editor.typingLabel()) return
-    if (openNote.current !== null && openNote.current !== noteBefore) return
+    // Of two pins dropped in a row, the last opens its note.
+    if (editor.typingLabel() || openNote.current !== null || drop !== drops.current) return
     openOwnNote(dropped.id)
     setDraftPinShapeId(dropped.id)
   }
@@ -543,6 +551,11 @@ export function AnnotationEditor(props: Props) {
     }
     if (editor.tool === 'select') onReadOnly?.(member.name)
   }
+  // A pin whose Note was deleted has no row in Notes.
+  const openInNotes = (pin: AnnotationPin | undefined) =>
+    pin && onOpenInNotes && pin.noteState !== 'deleted'
+      ? () => onOpenInNotes(pin.noteState === 'note' ? pin.id : copyRowKey(pin.id))
+      : undefined
   const popoverShape = pinShapes.find((s) => s.id === popoverPinShapeId)
   const popoverPin = popoverShape
     ? bundle?.pins.find((p) => p.id === popoverShape.pinId)
@@ -631,6 +644,7 @@ export function AnnotationEditor(props: Props) {
         // Another row holds the id of this pin's Note, so its text is stored as plain text.
         plainText={popoverPin?.noteState === 'taken'}
         readOnly={popoverPin?.readOnly === true}
+        onOpenInNotes={openInNotes(popoverPin)}
         meta={popoverShape ? pinMeta(popoverShape) : ''}
         warning={popoverShape && warnedPins.has(popoverShape.id) ? PIN_UNDER_REDACTION : undefined}
         style={
@@ -671,6 +685,7 @@ export function AnnotationEditor(props: Props) {
               : undefined
           }
           style={pinPopoverStyle(openMember.shape, zoomPan, imageHeight, containerWidth)}
+          onOpenInNotes={openInNotes(openMember.note)}
           onSave={() => undefined}
           onCancelDraft={closePopover}
           onDelete={() => undefined}

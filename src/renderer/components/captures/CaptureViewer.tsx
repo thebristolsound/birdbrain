@@ -603,6 +603,7 @@ export function ScreenshotTabPanel({
   backLeaves = false,
   placeAtFit = false
 }: ScreenshotTabPanelProps) {
+  const navigate = useNavigate()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
   const [container, setContainer] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -787,6 +788,11 @@ export function ScreenshotTabPanel({
     else nudgeEye()
   }
 
+  const openInNotes = (rowKey: string) => {
+    useAppStore.getState().setSelectedNoteId(rowKey)
+    void navigate({ to: '/cases/$caseId/notes', params: { caseId } })
+  }
+
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)
   const oneToOne = () => zoomPan.actualSize(zoomMs)
@@ -904,6 +910,7 @@ export function ScreenshotTabPanel({
                 reveal={(x, y) => zoomPan.reveal(x, y, zoomMs)}
                 onReadOnly={readOnlyToast.show}
                 endPreview={() => setPreviewOn(false)}
+                onOpenInNotes={openInNotes}
               />
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}

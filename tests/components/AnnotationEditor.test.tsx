@@ -825,6 +825,39 @@ describe('AnnotationEditor pin popover', () => {
     expect((await noteField()).textContent).toBe('Half typed')
   })
 
+  it('closes the note open when a pin is dropped, so no typing in it is lost later', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 2'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await noteField()
+    let store = () => {}
+    upsertPin.mockImplementationOnce(
+      ({ id }: { id: string }) => new Promise((resolve) => (store = () => resolve(pin(id, 3, ''))))
+    )
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
+    await act(async () => store())
+    expect(await screen.findByRole('button', { name: 'Add pin' })).toBeDefined()
+  })
+
+  it('opens the note of the last of two pins dropped in a row', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    const stores: Array<() => void> = []
+    upsertPin.mockImplementation(({ id }: { id: string }) => {
+      const number = 3 + stores.length
+      return new Promise((resolve) => stores.push(() => resolve(pin(id, number, ''))))
+    })
+    fireEvent.click(screen.getByText('drop near top'))
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(stores).toHaveLength(2))
+    await act(async () => stores[0]())
+    expect(await screen.findByText('canvas pin 3')).toBeDefined()
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    await act(async () => stores[1]())
+    expect((await screen.findByTestId('pin-popover')).textContent).toContain('Add pin')
+  })
+
   it('takes no typing in a note still being written after another pin was saved', async () => {
     renderEditor()
     const stores: Record<string, () => void> = {}
@@ -886,22 +919,26 @@ describe('AnnotationEditor pin popover', () => {
     await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
   })
 
-  // A `#` or `@` word that matches nothing draws no list, so no key belongs to one.
-  it.each(['Invoice #7', 'Ask @q'])('saves %s on Enter', async (text) => {
-    listNotes.mockResolvedValue([pinNote('p2', 2)])
-    renderEditor()
-    await screen.findByText('canvas pin 1')
-    fireEvent.click(screen.getByText('drop near top'))
-    await notesLoaded()
-    await typeNote(text)
-    expect(screen.queryByTestId('mention-popup')).toBeNull()
+  // A `#` or `@` word that matches nothing draws no list, so no key belongs to one. The Notes
+  // editor offers to create what a longer word names; here Enter would take that row, not save.
+  it.each(['Invoice #7', 'Ask @q', 'Invoice #4471', 'Ask @harbormaster'])(
+    'saves %s on Enter',
+    async (text) => {
+      listNotes.mockResolvedValue([pinNote('p2', 2)])
+      renderEditor()
+      await screen.findByText('canvas pin 1')
+      fireEvent.click(screen.getByText('drop near top'))
+      await notesLoaded()
+      await typeNote(text)
+      expect(screen.queryByTestId('mention-popup')).toBeNull()
 
-    fireEvent.keyDown(await noteField(), { key: 'Enter' })
-    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
-    const [sent] = upsertPin.mock.calls[1] as [{ bodyDoc: string }]
-    expect(noteDocToText(JSON.parse(sent.bodyDoc))).toBe(text)
-    await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
-  })
+      fireEvent.keyDown(await noteField(), { key: 'Enter' })
+      await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
+      const [sent] = upsertPin.mock.calls[1] as [{ bodyDoc: string }]
+      expect(noteDocToText(JSON.parse(sent.bodyDoc))).toBe(text)
+      await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
+    }
+  )
 
   it('takes Escape in one press after a # word that matches nothing, and two with a list open', async () => {
     listNotes.mockResolvedValue([pinNote('p2', 2)])

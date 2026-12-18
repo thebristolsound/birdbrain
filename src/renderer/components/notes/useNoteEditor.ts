@@ -33,6 +33,11 @@ export interface UseNoteEditorArgs {
   noteId?: string
   /** False for a text stored as plain text alone, which cannot hold a Mention. */
   offerMentions?: boolean
+  /**
+   * False where Enter saves: the list then offers what exists and no `Create …` row, which Enter
+   * would take, and the Case would gain a record nobody asked for (#2540).
+   */
+  offerCreate?: boolean
 }
 
 /**
@@ -86,7 +91,8 @@ export function useNoteEditor({
   onChange,
   testId,
   noteId,
-  offerMentions = true
+  offerMentions = true,
+  offerCreate = true
 }: UseNoteEditorArgs): Editor | null {
   const { ref: sourcesRef } = useMentionSources(caseId)
   const createTarget = useMentionCreate(caseId)
@@ -108,10 +114,10 @@ export function useNoteEditor({
         caseId,
         getSources: () => sourcesRef.current,
         getExcludeNoteId: () => excludeRef.current,
-        createTarget,
+        createTarget: offerCreate ? createTarget : null,
         offerMentions
       }),
-    [caseId, sourcesRef, createTarget, offerMentions]
+    [caseId, sourcesRef, createTarget, offerMentions, offerCreate]
   )
 
   return useEditor(

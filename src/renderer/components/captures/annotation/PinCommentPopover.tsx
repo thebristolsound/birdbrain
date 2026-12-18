@@ -40,6 +40,8 @@ interface Props {
   onCancelDraft: () => void
   onDelete: () => void
   onClose: () => void
+  // Goes to the note in Notes, offered under a note that is read-only here.
+  onOpenInNotes?: () => void
 }
 
 export const PIN_NOTE_PLACEHOLDER = 'Add a note. @ to mention.'
@@ -64,7 +66,8 @@ export function PinCommentPopover({
   onDiscardUnsaved,
   onCancelDraft,
   onDelete,
-  onClose
+  onClose,
+  onOpenInNotes
 }: Props) {
   const [editing, setEditing] = useState(false)
 
@@ -157,6 +160,15 @@ export function PinCommentPopover({
               )}
               <span className="text-[10px] text-text-faint">{meta}</span>
               <span className="flex-1" />
+              {readOnly && onOpenInNotes && (
+                <button
+                  type="button"
+                  onClick={onOpenInNotes}
+                  className="shrink-0 rounded px-1 py-0.5 text-[10px] text-accent hover:bg-accent-subtle"
+                >
+                  Open in Notes
+                </button>
+              )}
               {!readOnly && (
                 <button
                   type="button"
@@ -216,7 +228,8 @@ function PinNoteComposer({
     bodyDoc,
     plainText: body,
     testId: 'pin-note-input',
-    offerMentions: !plainText
+    offerMentions: !plainText,
+    offerCreate: false
   })
   const empty = useNoteEditorState(editor, (e) => e.isEmpty, true)
 

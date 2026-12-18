@@ -8,6 +8,7 @@ import type { SaveAnnotationsParams, UpsertAnnotationPinParams } from '@shared/i
 import { noteDocToText } from '@shared/noteDoc'
 
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
   useParams: () => ({ caseId: 'case1' })
 }))
 

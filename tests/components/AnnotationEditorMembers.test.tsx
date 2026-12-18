@@ -127,6 +127,7 @@ let save: ReturnType<typeof vi.fn>
 let upsertPin: ReturnType<typeof vi.fn>
 let deletePin: ReturnType<typeof vi.fn>
 const onReadOnly = vi.fn()
+const onOpenInNotes = vi.fn()
 const reveal = vi.fn()
 let editorApi: ReturnType<typeof useAnnotationEditor>
 let setPreview: (on: boolean) => void
@@ -189,6 +190,7 @@ function Harness() {
       reveal={reveal}
       onReadOnly={onReadOnly}
       endPreview={() => setPreviewing(false)}
+      onOpenInNotes={onOpenInNotes}
     />
   )
 }
@@ -205,6 +207,7 @@ beforeEach(() => {
   stubMatchMedia(true)
   usePinFocusStore.setState({ selected: null, request: null })
   onReadOnly.mockReset()
+  onOpenInNotes.mockReset()
   reveal.mockReset()
   held = { annotations: null, pins: [], deletedPins: [], others: [member()] }
   save = vi.fn(async ({ shapes }: { shapes: AnnotationShape[] }) => layer(shapes, 'own-v1'))
@@ -300,6 +303,26 @@ describe("the editor beside another member's annotations", () => {
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     expect(upsertPin).not.toHaveBeenCalled()
   })
+
+  // #2540: the note of another member's pin is a Note of theirs, unless its Note has not arrived.
+  it.each([
+    ['note', 'b-pin'],
+    ['pin', 'copy:b-pin'],
+    ['taken', 'copy:b-pin'],
+    ['deleted', null]
+  ] as const)(
+    'leads from their pin to its row in Notes when its text is a %s',
+    async (state, row) => {
+      held = { ...held, others: [member({ pins: [{ ...theirPin, noteState: state }] })] }
+      renderEditor()
+      await loaded()
+      act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+      await screen.findByTestId('pin-popover')
+      const link = screen.queryByRole('button', { name: 'Open in Notes' })
+      if (link) fireEvent.click(link)
+      expect(onOpenInNotes.mock.calls).toEqual(row === null ? [] : [[row]])
+    }
+  )
 
   it('brings their pin into view from the Pins tab, and steps past it with ] and [', async () => {
     held = {

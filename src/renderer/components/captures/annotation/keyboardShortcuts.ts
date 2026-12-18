@@ -13,6 +13,9 @@ interface Bindings {
   // A drawing tool is disabled while annotations are hidden.
   canUseTool: (t: AnnotationTool) => boolean
   removeSelected: () => void
+  selectAll: () => void
+  // Moves the selection by this many image pixels.
+  nudge: (dx: number, dy: number) => void
   undo: () => void
   redo: () => void
   zoomIn: () => void
@@ -29,6 +32,15 @@ export const TOOL_KEYS: Record<string, AnnotationTool> = {
   x: 'redact',
   p: 'pin'
 }
+
+// Each arrow key's direction. A press moves the selection 1 image pixel, or 10 with Shift.
+const NUDGES: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1]
+}
+const NUDGE_SHIFT = 10
 
 // Inputs that take no typing. The stroke width's slider is one, so Escape on it still closes its
 // panel.
@@ -102,6 +114,22 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         c.removeSelected()
         e.preventDefault()
+        return
+      }
+      // Marked handled, so the Capture list behind the editor does not select its Captures.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+        c.selectAll()
+        e.preventDefault()
+        return
+      }
+      const nudge = NUDGES[e.key]
+      if (nudge) {
+        // Annotating keeps the arrow keys, with or without a selection: they never page to
+        // another Capture.
+        e.preventDefault()
+        if (!plain) return
+        const step = e.shiftKey ? NUDGE_SHIFT : 1
+        c.nudge(nudge[0] * step, nudge[1] * step)
         return
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {

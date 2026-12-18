@@ -17,7 +17,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     shapes: AnnotationShape[]
     draft: AnnotationShape | null
     editable: boolean
-    onSelect: (id: string | null) => void
+    onSelect: (ids: string[]) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
   }) => (
@@ -26,7 +26,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       <span data-testid="canvas-draft">{props.draft?.id ?? ''}</span>
       <span data-testid="canvas-editable">{String(props.editable)}</span>
       {props.shapes.map((s) => (
-        <button key={s.id} onClick={() => props.onSelect(s.id)}>{`select ${s.id}`}</button>
+        <button key={s.id} onClick={() => props.onSelect([s.id])}>{`select ${s.id}`}</button>
       ))}
       <button
         onClick={() =>

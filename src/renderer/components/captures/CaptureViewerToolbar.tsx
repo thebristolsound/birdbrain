@@ -340,24 +340,35 @@ export function CaptureViewerToolbar({
   )
 }
 
+export function selectionHint(count: number): string {
+  return `${count} selected. Drag to move. Delete removes.`
+}
+
 /**
- * The active tool's gesture, in a pill above the bar. It steps aside while a shape is being
- * drawn and while a toast shows, which sits in the same place.
+ * The active tool's gesture, in a pill above the bar, or what several selected annotations take.
+ * It steps aside while a shape is being drawn and while a toast shows, which sits in the same
+ * place.
  */
 export function ToolHint({
   tool,
   overlayVisible,
-  drawing
+  drawing,
+  selectedCount = 0
 }: {
   tool: AnnotationTool
   overlayVisible: boolean
   drawing: boolean
+  selectedCount?: number
 }) {
   const reduce = useReduceMotion()
   const { toasts } = useSonner()
   if (drawing || toasts.length > 0) return null
   // Hiding puts any drawing tool down, so while hidden the hint says why none will draw.
-  const text = overlayVisible ? TOOL_HINTS[tool] : HIDDEN_HINT
+  const text = !overlayVisible
+    ? HIDDEN_HINT
+    : selectedCount > 1
+      ? selectionHint(selectedCount)
+      : TOOL_HINTS[tool]
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-[74px] z-20 flex justify-center px-3">
       <motion.div

@@ -15,10 +15,10 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
   AnnotationCanvas: (props: {
     shapes: AnnotationShape[]
-    onSelect: (id: string | null) => void
+    onSelect: (ids: string[]) => void
     onPinDrop: (x: number, y: number) => void
     onPinClick: (pinId: string) => void
-    onShapeChange: (next: AnnotationShape) => void
+    onMove: (dx: number, dy: number) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
   }) => (
@@ -47,18 +47,23 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
               data-testid="canvas-pin"
               data-pin-id={s.pinId}
               onClick={() => {
-                props.onSelect(s.id)
+                props.onSelect([s.id])
                 props.onPinClick(s.pinId)
               }}
             >
               {`pin ${s.number} at ${s.x}`}
             </button>
-            <button onClick={() => props.onShapeChange({ ...s, x: s.x + 20 })}>
+            <button
+              onClick={() => {
+                props.onSelect([s.id])
+                props.onMove(20, 0)
+              }}
+            >
               {`drag pin ${s.number}`}
             </button>
           </div>
         ) : (
-          <button key={s.id} data-testid="canvas-box" onClick={() => props.onSelect(s.id)}>
+          <button key={s.id} data-testid="canvas-box" onClick={() => props.onSelect([s.id])}>
             {s.id}
           </button>
         )

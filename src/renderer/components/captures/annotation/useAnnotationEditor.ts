@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import type { AnnotationShape } from '@shared/types'
 import { isPin } from '@renderer/components/captures/annotation/pinGeometry'
-import { translateShape } from '@renderer/components/captures/annotation/shapeGeometry'
+import { finishDrawn, translateShape } from '@renderer/components/captures/annotation/shapeGeometry'
 
 export type AnnotationTool = 'select' | 'rect' | 'arrow' | 'highlight' | 'redact' | 'pin' | 'hand'
 
@@ -184,11 +184,15 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     [show]
   )
 
-  const commitDraft = useCallback(() => {
+  // Stores the draft as release leaves it, and returns what was stored: a shape
+  // too small to mean anything is discarded.
+  const commitDraft = useCallback((): AnnotationShape | null => {
     const d = draftRef.current
-    if (!d) return
+    if (!d) return null
     setDraft(null)
-    edit([...historyRef.current.shapes, d])
+    const drawn = finishDrawn(d)
+    if (drawn) edit([...historyRef.current.shapes, drawn])
+    return drawn
   }, [edit, setDraft])
 
   const updateShape = useCallback(

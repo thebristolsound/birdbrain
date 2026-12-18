@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
@@ -79,6 +79,7 @@ function Harness() {
       selectedIds={editor.selectedIds}
       onSelect={editor.selectMany}
       onMove={editor.moveSelected}
+      onShapeChange={editor.updateShape}
       onPinClick={onPinClick}
       onDraftBegin={editor.beginDraft}
       onDraftExtend={editor.extendDraft}
@@ -110,6 +111,8 @@ beforeEach(() => {
     this: Konva.Stage
   ) {
     if (under === null) return null
+    // A handle is hit itself; an annotation by any of its parts.
+    if (under.startsWith('handle-')) return this.findOne<Konva.Shape>(`#${under}`) ?? null
     const slot = this.findOne(`#${under}`) as Konva.Group | undefined
     return (slot?.findOne((n: Konva.Node) => n instanceof Konva.Shape) as Konva.Shape) ?? null
   })
@@ -134,7 +137,8 @@ function press(p: Point, on: string | null = null, init: MouseEventInit = {}) {
   under = on
   fireEvent.mouseDown(content(), { ...at(p), button: 0, buttons: 1, ...init })
 }
-const move = (p: Point) => fireEvent.mouseMove(content(), { ...at(p), buttons: 1 })
+const move = (p: Point, init: MouseEventInit = {}) =>
+  fireEvent.mouseMove(content(), { ...at(p), buttons: 1, ...init })
 const release = (p: Point) => fireEvent.mouseUp(content(), { ...at(p), button: 0 })
 
 function click(p: Point, on: string | null, init: MouseEventInit = {}) {
@@ -297,14 +301,14 @@ describe('dragging a box from empty space', () => {
     expect(editor.selectedIds).toEqual(['x'])
   })
 
-  it('is drawn only with Select: another tool draws its shape', () => {
+  it('is drawn only with Select: another tool draws its shape, which is selected', () => {
     pick('redact')
     press([50, 50])
     move([1000, 650])
     release([1000, 650])
     expect(selectionBox()).toBeUndefined()
-    expect(editor.selectedIds).toEqual([])
     expect(editor.shapes).toHaveLength(LAYER.length + 1)
+    expect(editor.selectedIds).toEqual([editor.shapes[LAYER.length].id])
   })
 })
 
@@ -334,5 +338,200 @@ describe('outlines', () => {
     act(() => editor.selectMany(['p']))
     const ring = Konva.stages[0].getLayers()[2].findOne<Konva.Circle>('Circle')
     expect([ring?.x(), ring?.y(), ring?.radius()]).toEqual([1500, 1000 - 36.8, 26 + 8])
+  })
+})
+
+const handles = () => Konva.stages[0].find<Konva.Shape>('.resize-handle')
+const readoutText = () => document.querySelector('[data-testid="annotation-size-readout"]')
+
+describe('handles', () => {
+  it('shows eight on the outline of the one selected box, 9 screen pixels square', () => {
+    act(() => editor.select('r'))
+    // The outline runs from (90, 90) to (310, 210) in image pixels; 9 px at this zoom is 18.
+    expect(
+      handles().map((h) => [h.getAttr('handle'), h.x(), h.y(), h.width(), h.height()])
+    ).toEqual([
+      ['nw', 90, 90, 18, 18],
+      ['n', 200, 90, 18, 18],
+      ['ne', 310, 90, 18, 18],
+      ['e', 310, 150, 18, 18],
+      ['se', 310, 210, 18, 18],
+      ['s', 200, 210, 18, 18],
+      ['sw', 90, 210, 18, 18],
+      ['w', 90, 150, 18, 18]
+    ])
+  })
+
+  it('shows two round ends on an arrow, none on a pin, and none on several', () => {
+    act(() => editor.select('a'))
+    expect(
+      handles().map((h) => [h.getAttr('handle'), h.className, h.x(), h.y(), h.width()])
+    ).toEqual([
+      ['start', 'Circle', 600, 600, 22],
+      ['end', 'Circle', 800, 700, 22]
+    ])
+    act(() => editor.select('p'))
+    expect(handles()).toHaveLength(0)
+    act(() => editor.selectMany(['r', 'x']))
+    expect(handles()).toHaveLength(0)
+  })
+
+  it('hides while the selection is moved', () => {
+    act(() => editor.select('r'))
+    press([150, 100], 'r')
+    move([200, 150])
+    expect(handles()).toHaveLength(0)
+    release([200, 150])
+    expect(handles()).toHaveLength(8)
+  })
+})
+
+describe('resizing from a handle', () => {
+  beforeEach(() => act(() => editor.select('r')))
+
+  it('stores the new size as one step, keeping the opposite corner', () => {
+    press([310, 210], 'handle-se')
+    move([410, 260])
+    // Drawn at the new size before the release stores it.
+    expect(editor.shapes[0]).toEqual(RECT)
+    release([410, 260])
+    expect(editor.shapes[0]).toEqual({ ...RECT, w: 300, h: 150 })
+    expect(editor.selectedIds).toEqual(['r'])
+    act(() => editor.undo())
+    expect(editor.shapes[0]).toEqual(RECT)
+  })
+
+  it('stops at the minimum when dragged past the opposite corner', () => {
+    press([90, 90], 'handle-nw')
+    move([900, 900])
+    release([900, 900])
+    expect(editor.shapes[0]).toEqual({ ...RECT, x: 294, y: 194, w: 6, h: 6 })
+  })
+
+  it('keeps a rectangle square with Shift', () => {
+    press([310, 210], 'handle-se')
+    move([410, 220], { shiftKey: true })
+    release([410, 220])
+    expect(editor.shapes[0]).toEqual({ ...RECT, w: 300, h: 300 })
+  })
+
+  it('moves one end of an arrow', () => {
+    act(() => editor.select('a'))
+    press([800, 700], 'handle-end')
+    move([900, 640])
+    release([900, 640])
+    expect(editor.shapes[1]).toEqual({ ...ARROW, x2: 900, y2: 640 })
+  })
+
+  it('stores nothing for a press on a handle that does not move', () => {
+    const step = editor.step
+    click([310, 210], 'handle-se')
+    expect(editor.step).toBe(step)
+    expect(editor.shapes).toEqual(LAYER)
+  })
+
+  it('reads out the size in image pixels beside the pointer, until the release', () => {
+    press([310, 210], 'handle-se')
+    move([410, 260])
+    const box = readoutText() as HTMLElement
+    expect(box.textContent).toBe('300 × 150')
+    // The pointer is at (205, 130) on screen; the readout sits 10 px below and right of it.
+    expect([box.style.left, box.style.top]).toEqual(['215px', '140px'])
+    release([410, 260])
+    expect(readoutText()).toBeNull()
+  })
+})
+
+describe('drawing', () => {
+  it('discards a rectangle smaller than 4 by 4, and selects one that is kept', () => {
+    pick('rect')
+    press([50, 50])
+    move([53, 90])
+    release([53, 90])
+    expect(editor.shapes).toEqual(LAYER)
+    expect(editor.selectedIds).toEqual([])
+    press([50, 50])
+    move([250, 150])
+    expect(readoutText()?.textContent).toBe('200 × 100')
+    release([250, 150])
+    expect(editor.shapes).toHaveLength(LAYER.length + 1)
+    expect(editor.selectedIds).toEqual([editor.shapes[LAYER.length].id])
+    expect(handles()).toHaveLength(8)
+  })
+
+  it('draws a square with Shift', () => {
+    pick('rect')
+    press([50, 50])
+    move([250, 100], { shiftKey: true })
+    release([250, 100])
+    expect(editor.shapes[LAYER.length]).toMatchObject({ x: 50, y: 50, w: 200, h: 200 })
+  })
+
+  it('snaps an arrow to 45 degree steps with Shift, and reads out its length and angle', () => {
+    pick('arrow')
+    press([100, 100])
+    move([300, 300], { shiftKey: true })
+    expect(readoutText()?.textContent).toBe('283 px · 315°')
+    move([300, 110], { shiftKey: true })
+    release([300, 110])
+    const arrow = editor.shapes[LAYER.length] as typeof ARROW
+    expect(arrow.x2).toBeCloseTo(100 + Math.hypot(200, 10))
+    expect(arrow.y2).toBeCloseTo(100)
+  })
+
+  it('grows a thin highlight to 12 pixels tall', () => {
+    pick('highlight')
+    press([100, 100])
+    move([300, 104])
+    release([300, 104])
+    expect(editor.shapes[LAYER.length]).toMatchObject({ x: 100, y: 96, w: 200, h: 12 })
+  })
+})
+
+describe('the entrance of a shape just drawn', () => {
+  const slotOf = (id: string) => Konva.stages[0].findOne<Konva.Group>(`#${id}`)!
+
+  it('shows a highlight wet while drawn, and dries it to 40 percent', async () => {
+    pick('highlight')
+    press([100, 100])
+    move([300, 140])
+    const id = editor.draft!.id
+    expect(slotOf(id).findOne('Rect')!.opacity()).toBe(0.8)
+    release([300, 140])
+    await waitFor(() => expect(slotOf(id).findOne('Rect')!.opacity()).toBe(0.4))
+  })
+
+  it('settles a rectangle to its size, and puts it back where it was drawn', async () => {
+    pick('rect')
+    press([100, 100])
+    move([300, 200])
+    const id = editor.draft!.id
+    release([300, 200])
+    const group = slotOf(id)
+    expect(group.scaleX()).toBe(0.97)
+    await waitFor(() => expect(group.scaleX()).toBe(1))
+    expect([group.x(), group.y(), group.offsetX(), group.offsetY()]).toEqual([0, 0, 0, 0])
+  })
+
+  it('pops an arrow head and leaves it at its size', async () => {
+    pick('arrow')
+    press([100, 100])
+    move([300, 200])
+    const id = editor.draft!.id
+    release([300, 200])
+    const head = slotOf(id).findOne<Konva.Arrow>('Arrow')!
+    // The head of a 3 px arrow is 12 long; it starts at 0.4 of that.
+    expect(head.pointerLength()).toBeCloseTo(4.8)
+    await waitFor(() => expect(head.pointerLength()).toBe(12))
+  })
+
+  it('stands still under reduced motion', () => {
+    localStorage.setItem('reduceMotion', 'true')
+    pick('rect')
+    press([100, 100])
+    move([300, 200])
+    const id = editor.draft!.id
+    release([300, 200])
+    expect(slotOf(id).scaleX()).toBe(1)
   })
 })

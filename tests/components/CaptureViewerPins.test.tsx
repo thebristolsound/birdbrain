@@ -26,7 +26,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       <button onClick={() => props.onPinDrop(400, 100)}>drop pin</button>
       <button
         onClick={() => {
-          props.onDraftBegin({ kind: 'redact', id: 'box', x: 1, y: 2, w: 3, h: 4, mode: 'solid' })
+          props.onDraftBegin({ kind: 'redact', id: 'box', x: 1, y: 2, w: 30, h: 40, mode: 'solid' })
           props.onDraftCommit()
         }}
       >

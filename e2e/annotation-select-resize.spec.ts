@@ -160,3 +160,87 @@ test('Shift-click adds and removes, and Ctrl+A selects every annotation', async 
   // The Capture list behind the editor selects no Captures.
   await expect(page.getByText(/^\d+ selected$/)).toHaveCount(0)
 })
+
+/** The last stored shape, once the save after the last change has a new one. */
+async function storedLast(page: Page, captureId: string, before: Stored, count: number) {
+  let last: Stored = []
+  await expect
+    .poll(async () => {
+      last = await stored(page, captureId)
+      return last.length === count && JSON.stringify(last) !== JSON.stringify(before)
+    }, settled)
+    .toBe(true)
+  return last[last.length - 1]
+}
+
+test('resizes a rectangle from its corner, square with Shift, and reads out its size', async ({
+  page
+}) => {
+  const at = await openForAnnotating(page, 'Annotation resize E2E')
+  const { captureId } = at
+  await page.getByRole('button', { name: 'Rectangle', exact: true }).click()
+
+  // A drag shorter than 4 pixels draws nothing.
+  await drag(page, at, [80, 10], [82, 11])
+  await drag(page, at, [20, 20], [50, 40])
+  const drawn = await storedLast(page, captureId, [], 1)
+  const [, x, y, w, h] = drawn.map(Number)
+  expect(await stored(page, captureId)).toHaveLength(1)
+
+  // The rectangle just drawn is selected: its corner handle sits on the outline, 4 pixels
+  // outside the 3 pixel stroke.
+  const corner = { x: at.left + x + w + 5.5, y: at.top + y + h + 5.5 }
+  await page.mouse.move(corner.x, corner.y)
+  await page.mouse.down()
+  await page.mouse.move(corner.x + 20, corner.y + 10, { steps: 6 })
+  const readout = page.getByTestId('annotation-size-readout')
+  await expect(readout).toHaveText(/^\d+ × \d+$/)
+  const shown = (await readout.textContent())!.split(' × ').map(Number)
+  await page.mouse.up()
+  await expect(readout).toBeHidden()
+
+  const resized = await storedLast(page, captureId, [drawn], 1)
+  // The opposite corner stays; the size is what the readout showed.
+  expect(resized.slice(0, 3)).toEqual(drawn.slice(0, 3))
+  expect(resized.slice(3)).toEqual(shown)
+  expect(Math.abs(Number(resized[3]) - (w + 20))).toBeLessThanOrEqual(1)
+  expect(Math.abs(Number(resized[4]) - (h + 10))).toBeLessThanOrEqual(1)
+
+  // With Shift the corner keeps it square, the larger side winning.
+  const [, , , w2, h2] = resized.map(Number)
+  const next = { x: at.left + x + w2 + 5.5, y: at.top + y + h2 + 5.5 }
+  await page.mouse.move(next.x, next.y)
+  await page.mouse.down()
+  await page.keyboard.down('Shift')
+  await page.mouse.move(next.x + 4, next.y - 6, { steps: 6 })
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  const squared = await storedLast(page, captureId, [resized], 1)
+  expect(squared[3]).toEqual(squared[4])
+  expect(squared.slice(0, 3)).toEqual(drawn.slice(0, 3))
+})
+
+test('snaps an arrow to 45 degrees with Shift, and drags its end', async ({ page }) => {
+  const at = await openForAnnotating(page, 'Annotation arrow E2E')
+  const { captureId } = at
+  await page.getByRole('button', { name: 'Arrow', exact: true }).click()
+
+  await page.mouse.move(at.left + 10, at.top + 80)
+  await page.mouse.down()
+  await page.keyboard.down('Shift')
+  await page.mouse.move(at.left + 60, at.top + 86, { steps: 8 })
+  await expect(page.getByTestId('annotation-size-readout')).toHaveText(/^\d+ px · 0°$/)
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  const drawn = await storedLast(page, captureId, [], 1)
+  // Level: the end is on the tail's row.
+  expect(drawn[4]).toEqual(drawn[2])
+
+  // The arrow is selected; its end handle moves the point and leaves the tail.
+  const [, x1, y1, x2, y2] = drawn.map(Number)
+  await drag(page, at, [x2, y2], [x2 + 10, y2 - 30])
+  const moved = await storedLast(page, captureId, [drawn], 1)
+  expect(moved.slice(0, 3)).toEqual(['arrow', x1, y1])
+  expect(Math.abs(Number(moved[3]) - (x2 + 10))).toBeLessThanOrEqual(1)
+  expect(Math.abs(Number(moved[4]) - (y2 - 30))).toBeLessThanOrEqual(1)
+})

@@ -412,7 +412,9 @@ test.describe('Annotations', () => {
       await page.keyboard.press('r')
       const rectangle = bar.getByRole('button', { name: 'Rectangle' })
       await expect(rectangle).toHaveAttribute('aria-pressed', 'true')
-      await expect(page.getByTestId('annotation-hint')).toHaveText('Drag to draw.')
+      await expect(page.getByTestId('annotation-hint')).toHaveText(
+        'Drag to draw. Shift for a square.'
+      )
       await rectangle.hover()
       await expect(rectangle.locator('xpath=..').getByTestId('annotation-tooltip')).toHaveCSS(
         'opacity',

@@ -255,6 +255,7 @@ export function AnnotationEditor(props: Props) {
           if (ids.length === 0) closePopover()
         }}
         onMove={editor.moveSelected}
+        onShapeChange={editor.updateShape}
         deletion={editor.deletion}
         editable={overlayVisible && annotating}
         tool={editor.tool}

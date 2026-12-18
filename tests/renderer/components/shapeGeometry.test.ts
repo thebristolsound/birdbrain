@@ -2,7 +2,14 @@ import { describe, it, expect } from 'vitest'
 import type { AnnotationShape } from '@shared/types'
 import {
   boxFromPoints,
+  finishDrawn,
+  handlePoint,
   pinHead,
+  readout,
+  resizeBox,
+  resizeShape,
+  snap45,
+  squareCorner,
   touchesBox,
   translateShape
 } from '@renderer/components/captures/annotation/shapeGeometry'
@@ -121,5 +128,141 @@ describe('pinHead', () => {
     const pin = { kind: 'pin' as const, id: 'p', pinId: 'q', number: 1, x: 500, y: 500 }
     expect(pinHead(pin, view)).toEqual({ x: 500, y: 500 - 18.4, r: 13 })
     expect(pinHead(pin, { ...view, scale: 2 })).toEqual({ x: 500, y: 500 - 9.2, r: 6.5 })
+  })
+})
+
+const BOX = { x: 100, y: 100, w: 200, h: 100 }
+const FREE = { square: false, minW: 6, minH: 6 }
+const RECT = { kind: 'rect' as const, id: 'r', ...BOX, stroke: '#000', strokeWidth: 2 }
+const ARROW = {
+  kind: 'arrow' as const,
+  id: 'a',
+  x1: 0,
+  y1: 0,
+  x2: 100,
+  y2: 0,
+  stroke: '#000',
+  strokeWidth: 2
+}
+
+describe('handlePoint', () => {
+  it('puts a handle on each corner and the middle of each edge', () => {
+    expect(handlePoint(BOX, 'nw')).toEqual({ x: 100, y: 100 })
+    expect(handlePoint(BOX, 'n')).toEqual({ x: 200, y: 100 })
+    expect(handlePoint(BOX, 'e')).toEqual({ x: 300, y: 150 })
+    expect(handlePoint(BOX, 'se')).toEqual({ x: 300, y: 200 })
+    expect(handlePoint(BOX, 'sw')).toEqual({ x: 100, y: 200 })
+  })
+})
+
+describe('resizeBox', () => {
+  it('moves the dragged edges and keeps the opposite ones', () => {
+    expect(resizeBox(BOX, 'se', 50, 20, FREE)).toEqual({ x: 100, y: 100, w: 250, h: 120 })
+    expect(resizeBox(BOX, 'nw', -10, 30, FREE)).toEqual({ x: 90, y: 130, w: 210, h: 70 })
+    // An edge handle moves one axis only.
+    expect(resizeBox(BOX, 'e', 50, 999, FREE)).toEqual({ x: 100, y: 100, w: 250, h: 100 })
+    expect(resizeBox(BOX, 'n', 999, -40, FREE)).toEqual({ x: 100, y: 60, w: 200, h: 140 })
+  })
+
+  it('stops at the minimum instead of turning inside out', () => {
+    expect(resizeBox(BOX, 'nw', 500, 500, FREE)).toEqual({ x: 294, y: 194, w: 6, h: 6 })
+    expect(resizeBox(BOX, 's', 0, -500, { ...FREE, minH: 12 })).toEqual({
+      x: 100,
+      y: 100,
+      w: 200,
+      h: 12
+    })
+  })
+
+  it('keeps a square: a corner takes the larger side, an edge keeps the other axis centered', () => {
+    const square = { ...FREE, square: true }
+    expect(resizeBox(BOX, 'se', 0, 0, square)).toEqual({ x: 100, y: 100, w: 200, h: 200 })
+    expect(resizeBox(BOX, 'nw', 0, 0, square)).toEqual({ x: 100, y: 0, w: 200, h: 200 })
+    expect(resizeBox(BOX, 'e', -50, 0, square)).toEqual({ x: 100, y: 75, w: 150, h: 150 })
+    expect(resizeBox(BOX, 's', 0, 50, square)).toEqual({ x: 125, y: 100, w: 150, h: 150 })
+  })
+})
+
+describe('resizeShape', () => {
+  it('squares only a rectangle under Shift', () => {
+    expect(resizeShape(RECT, 'se', 0, 0, true)).toEqual({ ...RECT, w: 200, h: 200 })
+    const redact = { kind: 'redact' as const, id: 'x', ...BOX, mode: 'solid' as const }
+    expect(resizeShape(redact, 'se', 0, 0, true)).toEqual(redact)
+  })
+
+  it('keeps a highlight at least 12 tall', () => {
+    const band = { kind: 'highlight' as const, id: 'h', ...BOX, color: '#ff0' }
+    expect(resizeShape(band, 's', 0, -500, false)).toEqual({ ...band, h: 12 })
+  })
+
+  it('moves one end of an arrow, on 45 degree steps under Shift, never closer than 6', () => {
+    expect(resizeShape(ARROW, 'end', 0, 30, false)).toEqual({ ...ARROW, x2: 100, y2: 30 })
+    expect(resizeShape(ARROW, 'start', 10, -5, false)).toEqual({ ...ARROW, x1: 10, y1: -5 })
+    const snapped = resizeShape(ARROW, 'end', -10, 80, true) as typeof ARROW
+    expect(snapped.x2).toBeCloseTo(Math.hypot(90, 80) / Math.SQRT2)
+    expect(snapped.y2).toBeCloseTo(Math.hypot(90, 80) / Math.SQRT2)
+    expect(resizeShape(ARROW, 'end', -98, 0, false)).toEqual({ ...ARROW, x2: 6 })
+    expect(resizeShape(ARROW, 'end', -100, 0, false)).toEqual({ ...ARROW, x2: 6 })
+  })
+
+  it('leaves a pin, and a box dragged by an arrow end, as they are', () => {
+    const pin = { kind: 'pin' as const, id: 'p', pinId: 'q', number: 1, x: 5, y: 5 }
+    expect(resizeShape(pin, 'se', 10, 10, false)).toBe(pin)
+    expect(resizeShape(RECT, 'end', 10, 10, false)).toBe(RECT)
+    expect(resizeShape(ARROW, 'se', 10, 10, false)).toBe(ARROW)
+  })
+})
+
+describe('Shift while drawing', () => {
+  it('makes the far corner of a square, in the direction dragged', () => {
+    expect(squareCorner({ x: 10, y: 10 }, { x: 50, y: 20 })).toEqual({ x: 50, y: 50 })
+    expect(squareCorner({ x: 10, y: 10 }, { x: 0, y: -30 })).toEqual({ x: -30, y: -30 })
+  })
+
+  it('keeps the length of a line and turns it to the nearest 45 degrees', () => {
+    const end = snap45({ x: 0, y: 0 }, { x: 100, y: 10 })
+    expect(end.x).toBeCloseTo(Math.hypot(100, 10))
+    expect(end.y).toBeCloseTo(0)
+    const diagonal = snap45({ x: 0, y: 0 }, { x: -30, y: 40 })
+    expect(diagonal.x).toBeCloseTo(-50 / Math.SQRT2)
+    expect(diagonal.y).toBeCloseTo(50 / Math.SQRT2)
+  })
+})
+
+describe('finishDrawn', () => {
+  it('discards a box under 4 by 4 and an arrow under 10', () => {
+    expect(finishDrawn({ ...RECT, w: 3, h: 50 })).toBeNull()
+    expect(finishDrawn({ ...RECT, w: 50, h: 3 })).toBeNull()
+    expect(finishDrawn({ ...RECT, w: 4, h: 4 })).toEqual({ ...RECT, w: 4, h: 4 })
+    expect(finishDrawn({ ...ARROW, x2: 6, y2: 7 })).toBeNull()
+    expect(finishDrawn({ ...ARROW, x2: 6, y2: 8 })).toEqual({ ...ARROW, x2: 6, y2: 8 })
+  })
+
+  it('grows a thin highlight to 12 about its middle, and discards a narrow one', () => {
+    const band = { kind: 'highlight' as const, id: 'h', x: 0, y: 100, w: 80, h: 4, color: '#ff0' }
+    expect(finishDrawn(band)).toEqual({ ...band, y: 96, h: 12 })
+    expect(finishDrawn({ ...band, h: 20 })).toEqual({ ...band, h: 20 })
+    expect(finishDrawn({ ...band, w: 3 })).toBeNull()
+  })
+
+  it('keeps a pin', () => {
+    const pin = { kind: 'pin' as const, id: 'p', pinId: 'q', number: 1, x: 5, y: 5 }
+    expect(finishDrawn(pin)).toBe(pin)
+  })
+})
+
+describe('readout', () => {
+  it('gives a box its width by height, rounded', () => {
+    expect(readout({ ...RECT, w: 200.4, h: 99.6 })).toBe('200 × 100')
+  })
+
+  it('gives an arrow its length and its angle counterclockwise from pointing right', () => {
+    expect(readout(ARROW)).toBe('100 px · 0°')
+    expect(readout({ ...ARROW, x2: 30, y2: -40 })).toBe('50 px · 53°')
+    expect(readout({ ...ARROW, x2: 0, y2: 100 })).toBe('100 px · 270°')
+  })
+
+  it('gives a pin none', () => {
+    expect(readout({ kind: 'pin', id: 'p', pinId: 'q', number: 1, x: 5, y: 5 })).toBeNull()
   })
 })

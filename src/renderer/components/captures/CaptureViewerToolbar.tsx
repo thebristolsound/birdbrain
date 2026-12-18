@@ -94,8 +94,8 @@ const TOOL_GROUPS: ToolSpec[][] = [
 export const TOOL_HINTS: Record<AnnotationTool, string> = {
   hand: 'Drag to pan',
   select: 'Click to select. Drag to move.',
-  rect: 'Drag to draw.',
-  arrow: 'Drag from tail to point.',
+  rect: 'Drag to draw. Shift for a square.',
+  arrow: 'Drag from tail to point. Shift snaps to 45°.',
   highlight: 'Drag across text',
   pin: 'Click to drop a pin',
   redact: 'Drag over what the report should hide. The Capture keeps the original.'

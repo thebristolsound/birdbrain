@@ -260,6 +260,9 @@ interface BarProps {
   onDimmedTool: () => void
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
+  // Every tool, the style button and the eye dimmed, as while the stored annotations are loading;
+  // the dock button still moves the tools.
+  disabled?: boolean
 }
 
 /**
@@ -334,7 +337,8 @@ function ToolbarContents({
   eyeNudges,
   onDimmedTool,
   styleOpen,
-  setStyleOpen
+  setStyleOpen,
+  disabled: locked = false
 }: BarProps) {
   const reduce = useReduceMotion()
   const { eyeLabel, EyeIcon } = eyeFor(overlayVisible)
@@ -359,13 +363,13 @@ function ToolbarContents({
                   aria-label={label}
                   aria-pressed={active}
                   aria-keyshortcuts={shortcut}
-                  disabled={off}
+                  disabled={off || locked}
                   aria-disabled={dimmed || undefined}
                   onClick={() => {
                     if (dimmed) onDimmedTool()
                     else setTool(active && key === 'hand' ? 'select' : key)
                   }}
-                  className={toolButtonClass(active, reduce, dimmed || off)}
+                  className={toolButtonClass(active, reduce, dimmed || off || locked)}
                 >
                   {active && (
                     <motion.span
@@ -404,8 +408,9 @@ function ToolbarContents({
             type="button"
             aria-label="Color and stroke"
             aria-expanded={styleOpen}
+            disabled={locked}
             onClick={() => setStyleOpen(!styleOpen)}
-            className={`flex shrink-0 items-center rounded-md text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary ${rail ? 'w-8 flex-col gap-0.5 py-1 text-[10px]' : 'h-8 gap-1.5 px-1.5 text-[11px]'} ${styleOpen ? 'bg-hover' : ''}`}
+            className={`flex shrink-0 items-center rounded-md text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-35 ${rail ? 'w-8 flex-col gap-0.5 py-1 text-[10px]' : 'h-8 gap-1.5 px-1.5 text-[11px]'} ${styleOpen ? 'bg-hover' : ''}`}
           >
             <span
               className="h-4 w-4 rounded-full border-2 border-card"
@@ -515,11 +520,11 @@ function ToolbarContents({
             type="button"
             aria-label={eyeLabel}
             aria-pressed={!overlayVisible}
-            disabled={previewing}
+            disabled={previewing || locked}
             aria-keyshortcuts="Shift+A"
             data-nudges={eyeNudges}
             onClick={() => setOverlayVisible(!overlayVisible)}
-            className={toolButtonClass(false, reduce)}
+            className={toolButtonClass(false, reduce, locked)}
           >
             <EyeNudge key={eyeNudges} nudged={eyeNudges > 0} reduce={reduce}>
               <EyeIcon size={16} strokeWidth={2} />
@@ -714,11 +719,17 @@ interface HeaderProps {
   onDelete: () => void
   previewing: boolean
   onPreviewChange: (next: boolean) => void
+  // Off until the stored annotations load: before then the preview would draw an empty layer.
+  canPreview: boolean
   scale: number
   zoomIn: () => void
   zoomOut: () => void
   fit: () => void
   onDone: () => void
+  // Whether the annotations are saved, shown before Done (#2535).
+  saveStatus?: ReactNode
+  // A save has failed, so Done waits until the work is safe.
+  waiting?: boolean
 }
 
 /** The viewer's header while annotating: history and zoom, and Done to go back to reading. */
@@ -733,11 +744,14 @@ export function AnnotatingHeader({
   onDelete,
   previewing,
   onPreviewChange,
+  canPreview,
   scale,
   zoomIn,
   zoomOut,
   fit,
-  onDone
+  onDone,
+  saveStatus,
+  waiting = false
 }: HeaderProps) {
   const reduce = useReduceMotion()
   return (
@@ -767,8 +781,9 @@ export function AnnotatingHeader({
             role="switch"
             aria-checked={previewing}
             aria-label="Preview report"
+            disabled={!canPreview}
             onClick={() => onPreviewChange(!previewing)}
-            className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-primary"
+            className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary enabled:hover:bg-hover enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-35"
           >
             <span
               aria-hidden
@@ -821,15 +836,20 @@ export function AnnotatingHeader({
           <Plus size={16} strokeWidth={2} />
         </HeaderIconButton>
         <Divider />
-        <button
-          type="button"
-          aria-keyshortcuts="Escape"
-          onClick={onDone}
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-control bg-card px-2.5 text-xs font-medium text-text-primary hover:bg-hover"
-        >
-          Done
-          <Kbd>Esc</Kbd>
-        </button>
+        {saveStatus}
+        <span className="group relative shrink-0">
+          <button
+            type="button"
+            aria-keyshortcuts="Escape"
+            onClick={onDone}
+            disabled={waiting}
+            className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-control bg-card px-2.5 text-xs font-medium text-text-primary enabled:hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50 ${reduce ? '' : 'transition-opacity duration-200'}`}
+          >
+            Done
+            <Kbd>Esc</Kbd>
+          </button>
+          {waiting && <Tooltip label="Waiting to save" side="bottom" />}
+        </span>
       </div>
     </motion.div>
   )

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { AnnotationPin, AnnotationShape, AnnotationsBundle } from '@shared/types'
 
@@ -60,10 +60,11 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
   )
 }))
 
-import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
+import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
+import { useLayerAutosave } from '@renderer/components/captures/annotation/useLayerAutosave'
 import { useAppStore } from '@renderer/stores/appStore'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { fakeBridge } from '../renderer/fakeBridge'
@@ -139,6 +140,15 @@ function Harness({
     imageHeight: 1000,
     containerWidth: 1000,
     containerHeight: 800
+  })
+  // The viewer saves the editor's layer; the editor itself saves nothing.
+  const { data } = useQuery(annotationsQueryOptions('cap1'))
+  useLayerAutosave({
+    captureId: 'cap1',
+    editor,
+    imageWidth: 1000,
+    imageHeight: 1000,
+    loaded: data !== undefined
   })
   return (
     <>

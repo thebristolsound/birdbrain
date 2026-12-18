@@ -1,4 +1,5 @@
 import type { CaseManifestSnapshot } from '@shared/manifestSnapshot'
+import { hueFor, nextFreeHue, type MemberHue } from '@shared/memberHues'
 import { MEMBER_CODE_PATTERN, type ManifestEntry } from '@shared/schemas'
 import type {
   CaseMember,
@@ -24,11 +25,8 @@ import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 
 // --- Hues -------------------------------------------------------------------
 
-// This installation is always the accent; every other member takes the hue
-// of its rank in the Owner's `member-add` order, revoked members included so
-// nobody's hue moves when one is revoked (assessment item 20). `faint` is the
-// chip of a revoked row and of the ledger's Timeline toggle.
-export type MemberHue = 'accent' | 'faint' | 1 | 2 | 3 | 4
+// The rule lives in @shared/memberHues, so the report draws pins by it too.
+export { hueFor, nextFreeHue, type MemberHue } from '@shared/memberHues'
 
 // Literal class strings so Tailwind sees every utility; a template would
 // emit classes the build never generated.
@@ -43,38 +41,6 @@ export const HUE_CLASSES: Record<MemberHue, { chip: string; dot: string; text: s
   2: { chip: 'bg-member-2/15 border-member-2/30', dot: 'bg-member-2', text: 'text-member-2' },
   3: { chip: 'bg-member-3/15 border-member-3/30', dot: 'bg-member-3', text: 'text-member-3' },
   4: { chip: 'bg-member-4/15 border-member-4/30', dot: 'bg-member-4', text: 'text-member-4' }
-}
-
-const HUE_COUNT = 4
-
-function rankHue(rank: number): MemberHue {
-  return (((rank - 1) % HUE_COUNT) + 1) as 1 | 2 | 3 | 4
-}
-
-function nonOwnersByAddition(members: readonly CaseMember[]): CaseMember[] {
-  return members.filter((m) => m.role !== 'owner').sort((a, b) => a.addedAtIndex - b.addedAtIndex)
-}
-
-export function hueFor(
-  members: readonly CaseMember[],
-  selfInstallationId: string,
-  installationId: string
-): MemberHue {
-  if (installationId === selfInstallationId) return 'accent'
-  const ranked = nonOwnersByAddition(members)
-  const rank = ranked.findIndex((m) => m.installationId === installationId)
-  if (rank >= 0) return rankHue(rank + 1)
-  // The Owner seen from a member's replica has no rank of its own (the mock
-  // draws the Owner's view only): it takes the slot after the last member.
-  // An installation off the roster takes the same slot, as a pending join
-  // does.
-  return rankHue(ranked.length + 1)
-}
-
-// The hue the next approved member takes: what a pending join's `JO?` chip
-// shows.
-export function nextFreeHue(members: readonly CaseMember[]): MemberHue {
-  return rankHue(nonOwnersByAddition(members).length + 1)
 }
 
 // The Connection cell's text, dot and pulse as literal classes, for the same

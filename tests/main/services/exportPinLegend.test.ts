@@ -23,8 +23,9 @@ import { initInstallationId, resetInstallationId } from '@main/services/installa
 
 const SIZE = 100
 const WHITE = [255, 255, 255]
-const PIN_RED = [239, 68, 68]
-// Inside the drawn pin of radius 14, clear of the number at its centre.
+// This installation's pins take the light-theme accent (#2542).
+const PIN_ACCENT = [67, 70, 209]
+// Inside the drawn pin, 10 px above its tip and clear of the number above that.
 const OFFSET = 10
 
 describe('the report around a removed pin', () => {
@@ -122,8 +123,8 @@ describe('the report around a removed pin', () => {
     expect(legend).toBe(
       '<ol class="pins"><li value="1">First note</li><li value="2">Second note</li></ol>'
     )
-    expect(pixel(25, 50 - OFFSET)).toEqual(PIN_RED)
-    expect(pixel(75, 50 - OFFSET)).toEqual(PIN_RED)
+    expect(pixel(25, 50 - OFFSET)).toEqual(PIN_ACCENT)
+    expect(pixel(75, 50 - OFFSET)).toEqual(PIN_ACCENT)
   })
 
   it('prints and draws the other pin alone once one is removed', async () => {
@@ -137,7 +138,7 @@ describe('the report around a removed pin', () => {
     const { html, legend, pixel } = await report()
     expect(legend).toBe('<ol class="pins"><li value="1">First note</li></ol>')
     expect(html).not.toContain('Second note')
-    expect(pixel(25, 50 - OFFSET)).toEqual(PIN_RED)
+    expect(pixel(25, 50 - OFFSET)).toEqual(PIN_ACCENT)
     expect(pixel(75, 50 - OFFSET)).toEqual(WHITE)
   })
 

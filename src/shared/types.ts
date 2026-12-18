@@ -4,6 +4,7 @@
 import type { NoteAnchor } from '@shared/noteAnchor'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { ClaimCheck } from '@shared/investigation'
+import type { RosterHue } from '@shared/memberHues'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 import type { ToolReport } from '../packages/tool-report/index'
 
@@ -1872,6 +1873,10 @@ export interface CaptureAnnotations {
   imageHeight: number
   updatedAt: string
   updatedBy: string | null
+  // The member hue of the layer's author, which its pins are drawn in on screen and in the
+  // report (#2542). The annotations service sets it on every layer it returns; a layer without
+  // one is drawn as this installation's.
+  authorHue?: RosterHue
 }
 
 export interface AnnotationPin {

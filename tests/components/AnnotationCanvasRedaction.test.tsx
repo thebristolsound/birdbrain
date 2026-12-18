@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
@@ -151,21 +151,16 @@ describe('a Redaction in the editor', () => {
 })
 
 describe('releasing a Redaction', () => {
-  function release(reduceMotion: boolean) {
-    stubMatchMedia(reduceMotion)
-    const view = draw([], REDACTION)
-    // The release ends the drag, and the editor then stores the draft.
-    act(() => {
-      stage().fire('mouseup')
-    })
-    view.rerender(
+  function canvas(shapes: AnnotationShape[], draft: AnnotationShape | null) {
+    return (
       <AnnotationCanvas
         imageUrl=""
         imageWidth={1000}
         imageHeight={800}
-        shapes={[REDACTION]}
-        draft={null}
+        shapes={shapes}
+        draft={draft}
         editable
+        tool="redact"
         containerWidth={1000}
         containerHeight={800}
         scale={0.5}
@@ -173,19 +168,35 @@ describe('releasing a Redaction', () => {
         panY={0}
       />
     )
+  }
+
+  /** Drags a Redaction out, ends the drag with `end`, and stores it as the editor does. */
+  function release(reduceMotion: boolean, end: () => void) {
+    stubMatchMedia(reduceMotion)
+    const view = render(canvas([], null))
+    const content = document.querySelector('.konvajs-content')!
+    fireEvent.mouseDown(content, { clientX: 50, clientY: 50, button: 0 })
+    view.rerender(canvas([], REDACTION))
+    end()
+    view.rerender(canvas([REDACTION], null))
     const clip = redactionBox().getParent() as Konva.Group
     const tag = textOf('Hidden in report')[0].getParent() as Konva.Group
     return { clipWidth: clip.clipWidth(), tagOpacity: tag.opacity() }
   }
+  const releaseButton = () => fireEvent.mouseUp(window, { button: 0 })
+  // A move with no button held, after the window missed the release.
+  const missedRelease = () => fireEvent.mouseMove(window, { buttons: 0 })
 
   it('wipes the hatching in from the left, and the tag fades in after it', () => {
-    const { clipWidth, tagOpacity } = release(false)
-    expect(clipWidth).toBe(0)
-    expect(tagOpacity).toBe(0)
+    expect(release(false, releaseButton)).toEqual({ clipWidth: 0, tagOpacity: 0 })
+  })
+
+  it('wipes in too when the window missed the release', () => {
+    expect(release(false, missedRelease)).toEqual({ clipWidth: 0, tagOpacity: 0 })
   })
 
   it('shows the hatching and the tag at once when motion is reduced', () => {
-    expect(release(true)).toEqual({ clipWidth: undefined, tagOpacity: 1 })
+    expect(release(true, releaseButton)).toEqual({ clipWidth: undefined, tagOpacity: 1 })
   })
 })
 

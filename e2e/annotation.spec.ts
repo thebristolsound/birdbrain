@@ -264,7 +264,8 @@ test.describe('Annotations', () => {
 
     await dropPin(60, 'Deleted note')
     await expect.poll(stored).toEqual({ markers: [1, 2], notes: ['Kept note', 'Deleted note'] })
-    await clickStage(60)
+    // A pin's marker stands above its point (#2542), so the click lands on its head.
+    await page.mouse.click(box.x + box.width / 2 + 60, box.y + box.height * 0.3 - 18)
     await expect(page.getByTestId('pin-popover')).toContainText('Deleted note')
     await tool('Delete selected shape').click()
     await expect(page.getByTestId('pin-popover')).toHaveCount(0)

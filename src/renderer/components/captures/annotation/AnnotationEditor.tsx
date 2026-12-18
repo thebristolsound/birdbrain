@@ -161,11 +161,16 @@ export function AnnotationEditor(props: Props) {
     setTool: editor.setTool,
     getTool: () => editor.tool,
     canUseTool: (tool) => overlayVisible || tool === 'select' || tool === 'hand',
+    // While hidden, no key changes what the Operator cannot see (#2565).
     removeSelected: () => {
-      if (editor.selectedId) editor.removeShape(editor.selectedId)
+      if (overlayVisible && editor.selectedId) editor.removeShape(editor.selectedId)
     },
-    undo: editor.undo,
-    redo: editor.redo,
+    undo: () => {
+      if (overlayVisible) editor.undo()
+    },
+    redo: () => {
+      if (overlayVisible) editor.redo()
+    },
     zoomIn: () => {
       closePopover()
       zoomBy(1.25)

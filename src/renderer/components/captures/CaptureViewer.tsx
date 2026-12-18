@@ -631,13 +631,14 @@ function ScreenshotTabPanel({
         <AnnotatingHeader
           title={title}
           onBack={() => useAppStore.getState().setSelectedCaptureId(null)}
-          canUndo={editor.canUndo}
-          canRedo={editor.canRedo}
+          // Nothing hidden changes where the Operator cannot see it (#2565).
+          canUndo={overlayVisible && editor.canUndo}
+          canRedo={overlayVisible && editor.canRedo}
           onUndo={editor.undo}
           onRedo={editor.redo}
-          canDelete={editor.selectedId !== null}
+          canDelete={overlayVisible && editor.selectedId !== null}
           onDelete={() => {
-            if (!editor.selectedId) return
+            if (!overlayVisible || !editor.selectedId) return
             editor.removeShape(editor.selectedId)
           }}
           scale={zoomPan.scale}

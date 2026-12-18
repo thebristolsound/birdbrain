@@ -387,7 +387,10 @@ test.describe('Annotations', () => {
       const search = page.getByTestId('global-search-input')
       await search.click()
       await page.keyboard.press('e')
+      await expect(search).toHaveValue('e')
       await expect(bar).toHaveCount(0)
+      // The results list stays open over the Annotate button while the field holds text.
+      await search.fill('')
       await search.blur()
 
       // E starts: the list folds to its rail, the header carries Done and the bar rises.

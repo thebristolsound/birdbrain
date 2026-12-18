@@ -258,7 +258,7 @@ describe('working-layer rows (#1512)', () => {
 
   // #2552 adds tables beside these two and must leave their envelopes as they are, so a layer or
   // pin an older release signed still verifies. Computed outside this module, as above.
-  it.each([
+  it.each<{ envelope: RowEnvelope; canonical: string; digest: string }>([
     {
       envelope: {
         table: 'annotations',
@@ -276,7 +276,7 @@ describe('working-layer rows (#1512)', () => {
           updated_at: '2026-10-01T00:00:00.000Z',
           updated_by: null
         }
-      } satisfies RowEnvelope,
+      },
       canonical:
         '{"author":"installation-fixed-0001","caseId":"case-fixed-0001","deletedAt":null,' +
         '"fields":{"capture_id":"capture-fixed-0001","image_height":600,"image_width":800,' +
@@ -301,7 +301,7 @@ describe('working-layer rows (#1512)', () => {
           created_at: '2026-10-01T00:00:00.000Z',
           updated_at: '2026-10-01T00:00:00.000Z'
         }
-      } satisfies RowEnvelope,
+      },
       canonical:
         '{"author":"installation-fixed-0001","caseId":"case-fixed-0001",' +
         '"deletedAt":"2026-10-02T00:00:00.000Z","fields":{"body":"Fixed pin",' +

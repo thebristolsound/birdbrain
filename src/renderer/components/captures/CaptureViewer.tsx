@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useAppStore, type CaptureViewerTab } from '@renderer/stores/appStore'
@@ -12,6 +13,7 @@ import {
   FileCode,
   FileText,
   History,
+  Info,
   Link as LinkIcon,
   ImageIcon,
   type LucideIcon
@@ -21,7 +23,13 @@ import { CaptureTextPanel } from '@renderer/components/captures/CaptureTextPanel
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
 import { Button } from '@renderer/components/ui'
-import { CaptureViewerToolbar } from '@renderer/components/captures/CaptureViewerToolbar'
+import {
+  AnnotateButton,
+  AnnotatingHeader,
+  CaptureViewerToolbar,
+  ToolHint,
+  isDrawingTool
+} from '@renderer/components/captures/CaptureViewerToolbar'
 import { CaptureDownloadMenu } from '@renderer/components/captures/CaptureDownloadMenu'
 import { WaybackCompare } from '@renderer/components/captures/WaybackCompare'
 import { LinksTab } from '@renderer/components/captures/LinksTab'
@@ -31,6 +39,10 @@ import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
+import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
+
+// How long a zoom from the buttons or keys takes to settle.
+const ZOOM_MS = 280
 
 // Source is gone: Page *is* the MHTML, so the two tabs rendered the same
 // artifact twice. The raw file is still one click away in the download menu.
@@ -67,6 +79,9 @@ export function CaptureViewer() {
   const viewerHitOpening = useAppStore((s) => s.viewerHitOpening)
   const captureTrail = useAppStore((s) => s.captureTrail)
   const goBackInTrail = useAppStore((s) => s.goBackInTrail)
+  const annotating = useAppStore((s) => s.annotating)
+  const setAnnotating = useAppStore((s) => s.setAnnotating)
+  const reduce = useReduceMotion()
   const capture = captures.find((item) => item.id === selectedCaptureId) ?? null
 
   // Determine content type based on active tab and capture format. Wayback
@@ -85,10 +100,21 @@ export function CaptureViewer() {
   // by file URL, so pulling the bytes across IPC as a string would be for nothing.
   const shouldFetchContent = selectedCaptureId && contentType && activeTab !== 'page'
 
-  const { data: content } = useQuery({
+  const { data: content, isFetched: contentFetched } = useQuery({
     ...captureContentQueryOptions(selectedCaptureId || '', contentType || 'html'),
     enabled: !!shouldFetchContent
   })
+
+  // A Capture with no screenshot has nothing to annotate, so moving to one ends annotating.
+  const nothingToAnnotate = activeTab === 'screenshot' && contentFetched && !content
+  useEffect(() => {
+    if (annotating && nothingToAnnotate) setAnnotating(false)
+  }, [annotating, nothingToAnnotate, setAnnotating])
+  // The header gives way to the annotation controls only once the screenshot is there to edit.
+  const editing = annotating && activeTab === 'screenshot' && !!content
+  // The viewer's header fades back in after annotating, not on every first open.
+  const [hasEdited, setHasEdited] = useState(false)
+  if (editing && !hasEdited) setHasEdited(true)
 
   // Navigation walks the list as displayed: its narrowings and its sort. With
   // no list mounted (collapsed to the rail) nothing is narrowed on screen, so
@@ -177,159 +203,170 @@ export function CaptureViewer() {
           here that flexes and the download error hangs below the trigger
           rather than sitting in the row, so from 340px up the tab strip, the
           download trigger and the pager all stay on screen. */}
-      <div className="flex h-11 items-center gap-1.5 border-b border-border px-3 @xl/viewer:gap-2.5">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0"
-          onClick={() => useAppStore.getState().setSelectedCaptureId(null)}
-          title="Back"
+      {!editing && (
+        <motion.div
+          initial={reduce || !hasEdited ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={reduce ? { duration: 0 } : { duration: 0.22 }}
+          className="flex h-11 items-center gap-1.5 border-b border-border px-3 @xl/viewer:gap-2.5"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
-        </Button>
-        {/* The title shortens to about eight characters and then hides, never to one letter
-            (design review of 2026-11-04); the links beside it give way first. */}
-        <div className="@container/title flex min-w-0 flex-1 items-center gap-2">
-          <span
-            data-testid="capture-viewer-title"
-            className="hidden min-w-16 truncate text-sm font-medium text-text-primary @min-[4rem]/title:block"
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0"
+            onClick={() => useAppStore.getState().setSelectedCaptureId(null)}
+            title="Back"
           >
-            {capture.title || hostname}
-          </span>
-          {CAPTURE_METHOD_LABELS[capture.method] && (
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </Button>
+          {/* The title shortens to about eight characters and then hides, never to one letter
+            (design review of 2026-11-04); the links beside it give way first. */}
+          <div className="@container/title flex min-w-0 flex-1 items-center gap-2">
             <span
-              data-testid="method-badge"
-              className="hidden shrink-0 rounded-lg bg-surface px-2 py-0.5 text-[11px] text-text-muted @2xl/viewer:inline-block"
+              data-testid="capture-viewer-title"
+              className="hidden min-w-16 truncate text-sm font-medium text-text-primary @min-[4rem]/title:block"
             >
-              {CAPTURE_METHOD_LABELS[capture.method]}
+              {capture.title || hostname}
             </span>
-          )}
-          {backTo && (
-            <button
-              data-testid="capture-trail-back"
-              className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
-              onClick={() => goBackInTrail(liveIds)}
-            >
-              ← Back to {backTo.title || backTo.url}
-            </button>
-          )}
-          {duplicateOf && (
-            <button
-              data-testid="duplicate-link-source"
-              className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
-              onClick={() => useAppStore.getState().setSelectedCaptureId(duplicateOf.id)}
-            >
-              ← Duplicate of {formatUtcTimestamp(duplicateOf.timestamp)}
-            </button>
-          )}
-          {linkedFrom && (
-            <button
-              data-testid="linked-from-source"
-              className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
-              onClick={() => useAppStore.getState().setSelectedCaptureId(linkedFrom.id)}
-            >
-              ← From a link in {linkedFrom.title || linkedFrom.url}
-            </button>
-          )}
-          {supersededOriginal && (
-            <button
-              data-testid="supersedes-link-original"
-              className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
-              onClick={() => useAppStore.getState().setSelectedCaptureId(supersededOriginal.id)}
-            >
-              ← Recapture of {formatUtcTimestamp(supersededOriginal.timestamp)}
-            </button>
-          )}
-          {recaptureOf && (
-            <button
-              data-testid="supersedes-link-recapture"
-              className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
-              onClick={() => useAppStore.getState().setSelectedCaptureId(recaptureOf.id)}
-            >
-              Recaptured {formatUtcTimestamp(recaptureOf.timestamp)} →
-            </button>
-          )}
-        </div>
-        <div
-          role="tablist"
-          data-tour="viewertabs"
-          className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5"
-        >
-          {TABS.map((tab) => {
-            const isActive = activeTab === tab
-            const Icon = TAB_ICONS[tab]
-            return (
-              <button
-                key={tab}
-                role="tab"
-                aria-label={TAB_LABELS[tab]}
-                title={TAB_LABELS[tab]}
-                aria-selected={isActive}
-                tabIndex={isActive ? 0 : -1}
-                onClick={() => setActiveTab(tab)}
-                onKeyDown={(e) => {
-                  const currentIndex = TABS.indexOf(tab)
-                  let nextIndex = currentIndex
-                  if (e.key === 'ArrowLeft') {
-                    e.stopPropagation()
-                    nextIndex = currentIndex > 0 ? currentIndex - 1 : TABS.length - 1
-                  } else if (e.key === 'ArrowRight') {
-                    e.stopPropagation()
-                    nextIndex = currentIndex < TABS.length - 1 ? currentIndex + 1 : 0
-                  } else if (e.key === 'Home') {
-                    e.stopPropagation()
-                    nextIndex = 0
-                  } else if (e.key === 'End') {
-                    e.stopPropagation()
-                    nextIndex = TABS.length - 1
-                  } else {
-                    return
-                  }
-                  const nextTab = TABS[nextIndex]
-                  setActiveTab(nextTab)
-                  // Focus the new button after state update
-                  requestAnimationFrame(() => {
-                    const buttons = document.querySelectorAll('[role="tab"]')
-                    ;(buttons[nextIndex] as HTMLButtonElement)?.focus()
-                  })
-                }}
-                className={`flex items-center rounded-md px-1.5 py-1 text-[11px] transition-colors @xl/viewer:px-2.5 ${
-                  isActive
-                    ? 'bg-card font-semibold text-text-primary shadow-sm'
-                    : 'font-medium text-text-muted hover:text-text-secondary'
-                }`}
+            {CAPTURE_METHOD_LABELS[capture.method] && (
+              <span
+                data-testid="method-badge"
+                className="hidden shrink-0 rounded-lg bg-surface px-2 py-0.5 text-[11px] text-text-muted @2xl/viewer:inline-block"
               >
-                <Icon aria-hidden className="h-3.5 w-3.5 @xl/viewer:hidden" />
-                <span className="hidden @xl/viewer:inline">{TAB_LABELS[tab]}</span>
+                {CAPTURE_METHOD_LABELS[capture.method]}
+              </span>
+            )}
+            {backTo && (
+              <button
+                data-testid="capture-trail-back"
+                className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
+                onClick={() => goBackInTrail(liveIds)}
+              >
+                ← Back to {backTo.title || backTo.url}
               </button>
-            )
-          })}
-        </div>
-        <CaptureDownloadMenu capture={capture} />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0"
-          onClick={goPrev}
-          disabled={currentIndex <= 0}
-          title="Previous capture (←)"
-        >
-          <ChevronLeft className="h-3.5 w-3.5" />
-        </Button>
-        <span data-testid="capture-pager-count" className="shrink-0 text-[11px] text-text-faint">
-          {currentIndex + 1} / {pagerIds.length}
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0"
-          onClick={goNext}
-          disabled={currentIndex >= pagerIds.length - 1}
-          title="Next capture (→)"
-        >
-          <ChevronRight className="h-3.5 w-3.5" />
-        </Button>
-      </div>
+            )}
+            {duplicateOf && (
+              <button
+                data-testid="duplicate-link-source"
+                className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
+                onClick={() => useAppStore.getState().setSelectedCaptureId(duplicateOf.id)}
+              >
+                ← Duplicate of {formatUtcTimestamp(duplicateOf.timestamp)}
+              </button>
+            )}
+            {linkedFrom && (
+              <button
+                data-testid="linked-from-source"
+                className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
+                onClick={() => useAppStore.getState().setSelectedCaptureId(linkedFrom.id)}
+              >
+                ← From a link in {linkedFrom.title || linkedFrom.url}
+              </button>
+            )}
+            {supersededOriginal && (
+              <button
+                data-testid="supersedes-link-original"
+                className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
+                onClick={() => useAppStore.getState().setSelectedCaptureId(supersededOriginal.id)}
+              >
+                ← Recapture of {formatUtcTimestamp(supersededOriginal.timestamp)}
+              </button>
+            )}
+            {recaptureOf && (
+              <button
+                data-testid="supersedes-link-recapture"
+                className="min-w-0 truncate text-xs text-accent underline underline-offset-2"
+                onClick={() => useAppStore.getState().setSelectedCaptureId(recaptureOf.id)}
+              >
+                Recaptured {formatUtcTimestamp(recaptureOf.timestamp)} →
+              </button>
+            )}
+          </div>
+          <div
+            role="tablist"
+            data-tour="viewertabs"
+            className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5"
+          >
+            {TABS.map((tab) => {
+              const isActive = activeTab === tab
+              const Icon = TAB_ICONS[tab]
+              return (
+                <button
+                  key={tab}
+                  role="tab"
+                  aria-label={TAB_LABELS[tab]}
+                  title={TAB_LABELS[tab]}
+                  aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
+                  onClick={() => setActiveTab(tab)}
+                  onKeyDown={(e) => {
+                    const currentIndex = TABS.indexOf(tab)
+                    let nextIndex = currentIndex
+                    if (e.key === 'ArrowLeft') {
+                      e.stopPropagation()
+                      nextIndex = currentIndex > 0 ? currentIndex - 1 : TABS.length - 1
+                    } else if (e.key === 'ArrowRight') {
+                      e.stopPropagation()
+                      nextIndex = currentIndex < TABS.length - 1 ? currentIndex + 1 : 0
+                    } else if (e.key === 'Home') {
+                      e.stopPropagation()
+                      nextIndex = 0
+                    } else if (e.key === 'End') {
+                      e.stopPropagation()
+                      nextIndex = TABS.length - 1
+                    } else {
+                      return
+                    }
+                    const nextTab = TABS[nextIndex]
+                    setActiveTab(nextTab)
+                    // Focus the new button after state update
+                    requestAnimationFrame(() => {
+                      const buttons = document.querySelectorAll('[role="tab"]')
+                      ;(buttons[nextIndex] as HTMLButtonElement)?.focus()
+                    })
+                  }}
+                  className={`flex items-center rounded-md px-1.5 py-1 text-[11px] transition-colors @xl/viewer:px-2.5 ${
+                    isActive
+                      ? 'bg-card font-semibold text-text-primary shadow-sm'
+                      : 'font-medium text-text-muted hover:text-text-secondary'
+                  }`}
+                >
+                  <Icon aria-hidden className="h-3.5 w-3.5 @xl/viewer:hidden" />
+                  <span className="hidden @xl/viewer:inline">{TAB_LABELS[tab]}</span>
+                </button>
+              )
+            })}
+          </div>
+          <AnnotateButton
+            disabled={activeTab !== 'screenshot' || !content}
+            onClick={() => setAnnotating(true)}
+          />
+          <CaptureDownloadMenu capture={capture} />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0"
+            onClick={goPrev}
+            disabled={currentIndex <= 0}
+            title="Previous capture (←)"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </Button>
+          <span data-testid="capture-pager-count" className="shrink-0 text-[11px] text-text-faint">
+            {currentIndex + 1} / {pagerIds.length}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0"
+            onClick={goNext}
+            disabled={currentIndex >= pagerIds.length - 1}
+            title="Next capture (→)"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Button>
+        </motion.div>
+      )}
 
       {/* Keyed by the opening, so an answer never outlives the opening it answers. */}
       {checkedHit && <FieldHitCheck key={viewerHitOpening} hit={checkedHit} />}
@@ -343,6 +380,10 @@ export function CaptureViewer() {
                 key={capture.id}
                 captureId={capture.id}
                 imageUrl={`data:image/png;base64,${content}`}
+                title={capture.title || hostname}
+                annotating={annotating}
+                onStartAnnotating={() => setAnnotating(true)}
+                onStopAnnotating={() => setAnnotating(false)}
               />
             ) : (
               <div className="flex flex-col items-center justify-center gap-1 p-8 text-center">
@@ -355,12 +396,13 @@ export function CaptureViewer() {
           {activeTab === 'page' ? (
             <div className="flex h-full w-full flex-col overflow-hidden">
               <ArchivedCopyBanner timestamp={capture.timestamp} />
-              <div className="min-h-0 flex-1 overflow-hidden">
+              <div className="relative min-h-0 flex-1 overflow-hidden">
                 {capture.format === 'mhtml' ? (
                   <MhtmlViewer captureId={capture.id} caseId={capture.caseId} linkClicks />
                 ) : (
                   <LegacyHtmlViewer captureId={capture.id} />
                 )}
+                <ScreenshotOnlyNote onOpen={() => setActiveTab('screenshot')} />
               </div>
             </div>
           ) : null}
@@ -428,11 +470,54 @@ function ArchivedCopyBanner({ timestamp }: { timestamp: string }) {
   )
 }
 
-function ScreenshotTabPanel({ captureId, imageUrl }: { captureId: string; imageUrl: string }) {
+/**
+ * Says where annotations live: the Page view shows the archived page, which takes none.
+ */
+function ScreenshotOnlyNote({ onOpen }: { onOpen: () => void }) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-3">
+      <div
+        data-testid="page-view-annotations-note"
+        className="pointer-events-auto flex items-center gap-2.5 rounded-full border border-border-strong bg-elevated py-1 pr-1 pl-3 text-xs text-text-secondary shadow-[var(--shadow-menu)]"
+      >
+        <Info aria-hidden className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+        <span>Annotations are drawn on the Screenshot view.</span>
+        <button
+          type="button"
+          onClick={onOpen}
+          className="h-6 shrink-0 rounded-full bg-accent-subtle px-2.5 text-xs font-medium text-accent hover:bg-accent/20"
+        >
+          Open Screenshot
+        </button>
+      </div>
+    </div>
+  )
+}
+
+interface ScreenshotTabPanelProps {
+  captureId: string
+  imageUrl: string
+  title: string
+  annotating: boolean
+  onStartAnnotating: () => void
+  onStopAnnotating: () => void
+}
+
+function ScreenshotTabPanel({
+  captureId,
+  imageUrl,
+  title,
+  annotating,
+  onStartAnnotating,
+  onStopAnnotating
+}: ScreenshotTabPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
   const [container, setContainer] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const [overlayVisible, setOverlayVisible] = useState(true)
+  const [styleOpen, setStyleOpen] = useState(false)
+  const reduce = useReduceMotion()
+  const zoomMs = reduce ? 0 : ZOOM_MS
 
   useEffect(() => {
     const img = new window.Image()
@@ -460,27 +545,55 @@ function ScreenshotTabPanel({ captureId, imageUrl }: { captureId: string; imageU
     containerHeight: container.h
   })
 
-  const drawing = editor.tool !== 'select' && editor.tool !== 'hand'
-
+  // The drawing tools are disabled while annotations are hidden, so hiding them puts a drawing
+  // tool down.
   const requestOverlayVisible = (next: boolean) => {
-    if (drawing && !next) return
+    if (!next && isDrawingTool(editor.tool)) editor.setTool('select')
     setOverlayVisible(next)
   }
 
-  useEffect(() => {
-    if (drawing && !overlayVisible) setOverlayVisible(true)
-  }, [drawing, overlayVisible])
+  const closeMenu = () => {
+    if (!styleOpen) return false
+    setStyleOpen(false)
+    return true
+  }
 
-  const cw = container.w
-  const ch = container.h
+  // Reading starts with no tool and nothing selected. It has no show or hide control, so it
+  // shows the annotations again rather than keep them hidden out of reach.
+  const leave = () => {
+    setStyleOpen(false)
+    setOverlayVisible(true)
+    editor.select(null)
+    editor.setTool('select')
+    onStopAnnotating()
+  }
 
-  const zoomIn = () => zoomPan.zoomAt(1.25, cw / 2, ch / 2)
-  const zoomOut = () => zoomPan.zoomAt(0.8, cw / 2, ch / 2)
-  const fit = () => zoomPan.reset()
-  const oneToOne = () => zoomPan.zoomAt(1 / zoomPan.fitScale / zoomPan.userScale, cw / 2, ch / 2)
+  const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
+  const fit = () => zoomPan.fit(zoomMs)
+  const oneToOne = () => zoomPan.actualSize(zoomMs)
 
   return (
     <div className="flex h-full w-full flex-col">
+      {annotating && (
+        <AnnotatingHeader
+          title={title}
+          onBack={() => useAppStore.getState().setSelectedCaptureId(null)}
+          canUndo={editor.canUndo}
+          canRedo={editor.canRedo}
+          onUndo={editor.undo}
+          onRedo={editor.redo}
+          canDelete={editor.selectedId !== null}
+          onDelete={() => {
+            if (!editor.selectedId) return
+            editor.removeShape(editor.selectedId)
+          }}
+          scale={zoomPan.scale}
+          zoomIn={() => zoomBy(1.25)}
+          zoomOut={() => zoomBy(0.8)}
+          fit={fit}
+          onDone={leave}
+        />
+      )}
       <div className="flex-1 min-h-0 p-3">
         <div className="h-full w-full overflow-hidden rounded-md border border-border bg-canvas">
           <div ref={containerRef} className="relative h-full w-full">
@@ -496,32 +609,41 @@ function ScreenshotTabPanel({ captureId, imageUrl }: { captureId: string; imageU
                 editor={editor}
                 zoomPan={zoomPan}
                 overlayVisible={overlayVisible}
+                annotating={annotating}
+                onStartAnnotating={onStartAnnotating}
+                onStopAnnotating={leave}
+                closeMenu={closeMenu}
+                zoomBy={zoomBy}
+                fit={fit}
+                oneToOne={oneToOne}
               />
             )}
-            <CaptureViewerToolbar
-              tool={editor.tool}
-              setTool={editor.setTool}
-              color={editor.color}
-              setColor={editor.setColor}
-              strokeWidth={editor.strokeWidth}
-              setStrokeWidth={editor.setStrokeWidth}
-              scale={zoomPan.scale}
-              zoomIn={zoomIn}
-              zoomOut={zoomOut}
-              fit={fit}
-              oneToOne={oneToOne}
-              overlayVisible={overlayVisible}
-              setOverlayVisible={requestOverlayVisible}
-              canUndo={editor.canUndo}
-              canRedo={editor.canRedo}
-              onUndo={editor.undo}
-              onRedo={editor.redo}
-              selectedId={editor.selectedId}
-              onDeleteSelected={() => {
-                if (!editor.selectedId) return
-                editor.removeShape(editor.selectedId)
-              }}
-            />
+            {/* Leaving plays the bar's rise backwards before it goes. */}
+            <AnimatePresence>
+              {annotating && (
+                <ToolHint
+                  key="hint"
+                  tool={editor.tool}
+                  overlayVisible={overlayVisible}
+                  drawing={editor.draft !== null}
+                />
+              )}
+              {annotating && (
+                <CaptureViewerToolbar
+                  key="bar"
+                  tool={editor.tool}
+                  setTool={editor.setTool}
+                  color={editor.color}
+                  setColor={editor.setColor}
+                  strokeWidth={editor.strokeWidth}
+                  setStrokeWidth={editor.setStrokeWidth}
+                  overlayVisible={overlayVisible}
+                  setOverlayVisible={requestOverlayVisible}
+                  styleOpen={styleOpen}
+                  setStyleOpen={setStyleOpen}
+                />
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </div>

@@ -169,6 +169,8 @@ async function readBundle() {
 }
 
 const getAnnotations = vi.fn(readBundle)
+// The Case's Captures, in list order.
+let captureList: Capture[]
 
 beforeEach(() => {
   stubMatchMedia(false)
@@ -191,6 +193,7 @@ beforeEach(() => {
   saves = 0
   readAt = -1
   onDrawn = () => {}
+  captureList = [capture]
   getAnnotations.mockReset().mockImplementation(readBundle)
   upsertPin = vi.fn(async (params: UpsertAnnotationPinParams) => storePin(params))
   deletePin = vi.fn(async (id: string) => {
@@ -198,7 +201,7 @@ beforeEach(() => {
   })
   save = vi.fn(async (params: SaveAnnotationsParams) => storeLayer(params))
   fakeBridge({
-    captures: { list: vi.fn(async () => [capture]), getContent: vi.fn(async () => 'AAAA') },
+    captures: { list: vi.fn(async () => captureList), getContent: vi.fn(async () => 'AAAA') },
     annotations: {
       get: getAnnotations,
       save,
@@ -219,8 +222,8 @@ afterEach(() => {
 
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 
-// Opens the viewer with the Pin tool picked, which is what shows Undo, Redo
-// and the delete button on the toolbar.
+// Opens the viewer, starts annotating, which is what shows Undo, Redo and the
+// delete button, and picks the Pin tool.
 async function openViewer() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(<CaptureViewer />, {
@@ -233,6 +236,7 @@ async function openViewer() {
     )
   })
   await screen.findByText('drop pin')
+  fireEvent.click(button('Annotate'))
   fireEvent.click(button('Pin'))
   if (pins.length > 0) await screen.findByText(/^pin 1 at/)
   return view
@@ -464,7 +468,10 @@ describe('a pin dropped before the saved canvas has loaded', () => {
         <CaptureViewer />
       </QueryClientProvider>
     )
-    fireEvent.click(await screen.findByText('drop pin'))
+    await screen.findByText('drop pin')
+    // The history keys work only while annotating.
+    fireEvent.click(button('Annotate'))
+    fireEvent.click(screen.getByText('drop pin'))
     await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(1))
     load()
     await screen.findByText('pin 1 at 50')
@@ -487,6 +494,19 @@ describe('the autosave', () => {
     // Longer than the 800 ms an unsaved canvas waits for its next save.
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1200)))
     expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a change made just before the Operator moves to the next Capture', async () => {
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    act(() => useAppStore.getState().selectCapture('cap2'))
+
+    // Saved on the way out, well inside the 800 ms the autosave would have waited.
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+    expect(save.mock.calls[0][0]).toMatchObject({ captureId: 'cap1', shapes: [{ id: 'box' }] })
+    // The next Capture opens with the editor still up.
+    expect(await screen.findByRole('button', { name: /^Done/ })).toBeDefined()
   })
 })
 

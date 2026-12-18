@@ -395,7 +395,9 @@ This design adds no file to an Evidence Package, and changes no digest or manife
   #2552 looks for a pin's id in both pin tables, and #2540 adds `notes`.
 - **A restored image layer draws the renamed pins.** A pin's shape names its pin by id, so the import
   gives each shape the id it gave the pin's row. Otherwise the note's editor and Delete on the copy
-  would act on the original's pin.
+  would act on the original's pin. A pin shape whose row the archive does not carry on that image,
+  such as one a sync refused, gets an id of its own, since another Case here may hold the one it
+  names.
 - **An archived annotation stays in its own Case.** The import refuses an archive whose layer or pin,
   on a Capture or an image, names an Exhibit the archive does not carry. The id map leaves such an id
   as it is, so the row would otherwise land on an Exhibit another Case here holds under it.

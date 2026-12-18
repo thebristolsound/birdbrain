@@ -3584,6 +3584,48 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     expect(getAnnotationsOf(exhibitId).annotations?.shapes).toEqual([...SHAPES, drawn])
   })
 
+  // A layer can draw a pin whose row a sync refused, so the archive restores. Kept as it is, the id
+  // would let the note's editor and Delete on the copy act on whatever pin is held under it.
+  it.each(['a Capture', 'an image'])(
+    'gives a pin shape a new id when the archive lacks its row and %s of another Case holds the id',
+    async (surface) => {
+      const { caseId, exhibitId } = await annotatedImage()
+      const other = await commitImage()
+      const held = upsertPinOf({
+        captureId:
+          surface === 'an image'
+            ? other.exhibitId
+            : insertCapture({
+                caseId: other.caseId,
+                url: 'https://example.com',
+                title: 'Page',
+                hash: 'a'.repeat(64),
+                timestamp: '2026-12-18T00:00:00.000Z'
+              }).id,
+        body: 'Held elsewhere'
+      })
+      const drawn = { kind: 'pin', id: 's2', pinId: held.id, x: 0, y: 0, number: 1 } as const
+      saveAnnotationsOf({
+        captureId: exhibitId,
+        shapes: [...SHAPES, drawn],
+        imageWidth: 1,
+        imageHeight: 1
+      })
+      const archive = join(tempDir, 'images.birdbrain')
+      await exportCaseArchive(caseId, archive)
+
+      const { newCaseId } = await importCaseArchive(archive)
+
+      const image = listExhibits(newCaseId).find((row) => row.kind === 'image')!
+      const shape = getAnnotationsOf(image.id).annotations!.shapes.at(-1) as typeof drawn
+      expect(shape).toEqual({ ...drawn, pinId: expect.any(String) })
+      expect(shape.pinId).not.toBe(held.id)
+      upsertPinOf({ captureId: image.id, id: shape.pinId, body: 'On the copy' })
+      deletePinOf(shape.pinId)
+      expect(getAnnotationsOf(held.captureId).pins).toEqual([held])
+    }
+  )
+
   // #2577: an id in both pin tables would make Delete on one pin act on the other.
   describe('a pin id this installation holds in the other pin table', () => {
     function pinnedCapture(): { captureId: string; pinId: string } {

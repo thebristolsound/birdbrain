@@ -1376,8 +1376,9 @@ function insertImportedRows(
   importAnnotationRows(data.annotations, ctx)
   importAnnotationPinRows(data.annotationPins, ctx)
   // After the Exhibits, whose image rows they name. Absent before schemaVersion 18.
-  importExhibitAnnotationRows(data.exhibitAnnotations ?? [], ctx)
-  importExhibitAnnotationPinRows(data.exhibitAnnotationPins ?? [], ctx)
+  const imagePins = data.exhibitAnnotationPins ?? []
+  importExhibitAnnotationRows(data.exhibitAnnotations ?? [], imagePins, ctx)
+  importExhibitAnnotationPinRows(imagePins, ctx)
   extractedDataRepo.importExtractedDataRows(data.extractedData, ctx)
   waybackRefRepo.importWaybackRefRows(data.captureArchiveRefs, ctx)
   noteRepo.importNoteRows(data.notes, ctx)

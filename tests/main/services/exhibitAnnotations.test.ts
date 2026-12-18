@@ -120,6 +120,21 @@ describe('annotations on an image Exhibit (#2552)', () => {
     expect(await verifyExhibit(caseId, exhibit.id)).toMatchObject({ status: 'verified' })
   })
 
+  it('saves and loads a text label and a freehand stroke, and refuses malformed ones', async () => {
+    const { id } = await commit('pier.png', PNG)
+    const shapes: AnnotationShape[] = [
+      { kind: 'label', id: 'l', x: 2, y: 3, text: 'Gate 4', color: '#ef4444', size: 'S' },
+      { kind: 'draw', id: 'd', points: [1, 3, 4, 0, 6, 8], stroke: '#a855f7', strokeWidth: 4 }
+    ]
+    const save = (next: AnnotationShape[]) =>
+      saveAnnotationsOf({ captureId: id, shapes: next, imageWidth: 9, imageHeight: 9 })
+    save(shapes)
+    expect(getAnnotationsOf(id).annotations?.shapes).toEqual(shapes)
+    expect(() => save([{ ...shapes[0], text: ' ' } as AnnotationShape])).toThrow(/"label"/)
+    expect(() => save([{ ...shapes[1], points: [1, 3] } as AnnotationShape])).toThrow(/"draw"/)
+    expect(getAnnotationsOf(id).annotations?.shapes).toEqual(shapes)
+  })
+
   it('numbers pins from 1 on each image, keeps gaps after a delete, and edits a pin in place', async () => {
     const first = await commit('a.png', PNG)
     const second = await commit('b.png', Buffer.concat([PNG, Buffer.from([0])]))

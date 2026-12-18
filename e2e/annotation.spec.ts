@@ -9,6 +9,36 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
 import { createCase, SCREENSHOT_PNG_BASE64, seedCapture, serverToken } from './fixtures/seed'
 
+// Fits the 600 by 400 picture and waits until the stage holds `count` annotations.
+async function fitEditor(page: Page, count: number) {
+  await page.getByRole('button', { name: 'Fit', exact: true }).click()
+  // Let the Fit animation and any saved layer finish loading before a drag.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+        const center = stage.getAbsoluteTransform().point({ x: 300, y: 200 })
+        if (
+          Math.abs(center.x - stage.width() / 2) > 1 ||
+          Math.abs(center.y - stage.height() / 2) > 1
+        )
+          return -1
+        return stage.find('.annotation').length
+      })
+    )
+    .toBe(count)
+}
+
+function handlePosition(page: Page, handle: string) {
+  return page.evaluate((name) => {
+    const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+    const box = stage.container().getBoundingClientRect()
+    const handles = stage.find('.resize-handle')
+    const at = stage.findOne('#handle-' + name)!.getAbsolutePosition()
+    return { count: handles.length, x: box.left + at.x, y: box.top + at.y }
+  }, handle)
+}
+
 test.describe('Annotations', () => {
   test('draw, persist, and reload annotations', async ({ page }) => {
     // Create a case via the hash router.
@@ -575,35 +605,6 @@ test.describe('Annotations', () => {
     const open = (page: Page, title: string) =>
       page.getByTestId('capture-item').filter({ hasText: title }).first().click()
 
-    async function fitEditor(page: Page, count: number) {
-      await page.getByRole('button', { name: 'Fit', exact: true }).click()
-      // Let the Fit animation and any saved layer finish loading before a drag.
-      await expect
-        .poll(() =>
-          page.evaluate(() => {
-            const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
-            const center = stage.getAbsoluteTransform().point({ x: 300, y: 200 })
-            if (
-              Math.abs(center.x - stage.width() / 2) > 1 ||
-              Math.abs(center.y - stage.height() / 2) > 1
-            )
-              return -1
-            return stage.find('.annotation').length
-          })
-        )
-        .toBe(count)
-    }
-
-    function handlePosition(page: Page, handle: string) {
-      return page.evaluate((name) => {
-        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
-        const box = stage.container().getBoundingClientRect()
-        const handles = stage.find('.resize-handle')
-        const at = stage.findOne('#handle-' + name)!.getAbsolutePosition()
-        return { count: handles.length, x: box.left + at.x, y: box.top + at.y }
-      }, handle)
-    }
-
     async function blankEditor(page: Page) {
       const { second } = await seedTwo(page)
       await open(page, 'Blank Page')
@@ -1115,6 +1116,96 @@ test.describe('Annotations on an image Exhibit', () => {
     await page.getByTestId('row-verify').click()
     await openNode(page, 'integrity-exceptions')
     await expect(page.getByTestId('bucket-verified')).toHaveText('1 verified')
+  })
+
+  test('takes text labels and freehand strokes, and shows them while reading', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(90000)
+    const caseId = await createCase(page, 'Harbor Signs')
+    const bytes = Buffer.from(await paint(page, 600, 400, 'image/png'), 'base64')
+    const ids = await commitImages(electronApp, page, caseId, { 'sign.png': bytes })
+    const shapes = async () => (await stored(page, ids['sign.png'])).annotations?.shapes ?? []
+    const stroke = async () => (await shapes()).find((s) => s.kind === 'draw')
+    const label = async () => (await shapes()).find((s) => s.kind === 'label')
+    const grab = async (handle: string, dx: number, dy: number) => {
+      const grip = await handlePosition(page, handle)
+      await drag(page, grip, { x: grip.x + dx, y: grip.y + dy })
+      return grip.count
+    }
+    await showImage(page, 'sign.png')
+    await page.getByTestId('annotate-button').click()
+    await fitEditor(page, 0)
+    const at = await onScreen(page, 600, 400)
+    // Within a screen pixel, which the browser may drop from a mouse position.
+    const expectNear = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      expect(Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))).toBeLessThanOrEqual(1)
+
+    // A stroke, drawn and then scaled by a corner: its points move and its width stays.
+    await page.keyboard.press('d')
+    const [start, turn, end] = [at(120, 80), at(200, 200), at(280, 80)]
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(turn.x, turn.y, { steps: 12 })
+    await page.mouse.move(end.x, end.y, { steps: 12 })
+    await page.mouse.up()
+    await expect.poll(stroke).toMatchObject({ stroke: '#a855f7', strokeWidth: 3 })
+    const drawn = (await stroke())!
+    expectNear(at(drawn.points[0], drawn.points[1]), start)
+    await page.keyboard.press('v')
+    expect(await grab('se', 40, 20)).toBe(8)
+    await expect
+      .poll(async () => (await stroke())?.points.at(-2))
+      .toBeGreaterThan(drawn.points.at(-2)! + 30)
+    expect((await stroke())!.strokeWidth).toBe(3)
+
+    // A label, placed and then wrapped by a side handle and moved by the keys.
+    await page.keyboard.press('t')
+    const place = at(360, 280)
+    await page.mouse.click(place.x, place.y)
+    await expect(page.getByRole('textbox', { name: 'Label text' })).toBeFocused()
+    await page.keyboard.insertText('Gate 4 is closed today')
+    await page.keyboard.press('Enter')
+    const text = { kind: 'label', text: 'Gate 4 is closed today' }
+    await expect.poll(label).toMatchObject(text)
+    const placed = (await label())!
+    expect(placed.wrapWidth).toBeUndefined()
+    expectNear(at(placed.x, placed.y), place)
+    await page.keyboard.press('v')
+    expect(await grab('e', -60, 0)).toBe(2)
+    await expect.poll(async () => (await label())?.wrapWidth).toBeGreaterThanOrEqual(60)
+    await page.keyboard.press('Shift+ArrowRight')
+    await expect
+      .poll(async () => Math.abs(((await label())?.x ?? 0) - placed.x - 10))
+      .toBeLessThanOrEqual(1)
+
+    // Reading shows both over the picture.
+    const kept = await shapes()
+    await page.getByTestId('annotating-header').getByRole('button', { name: /Done/ }).click()
+    await expect(page.getByTestId('image-tab-annotations')).toBeVisible()
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+          const words = stage.findOne<Konva.Text>('Text')?.text().replaceAll('\n', ' ')
+          return [stage.find('.annotation').length, stage.find('.freehand').length, words]
+        })
+      )
+      .toEqual([2, 1, text.text])
+    await page.screenshot({ path: test.info().outputPath('image-exhibit-label-stroke.png') })
+
+    // Reopened, both are as stored, and each can be taken out and brought back.
+    await page.getByTestId('annotate-button').click()
+    await fitEditor(page, 2)
+    expect(await shapes()).toEqual(kept)
+    await page.keyboard.press('v')
+    await page.mouse.click(place.x + 25, place.y + 12)
+    await expect(page.getByRole('button', { name: 'Delete selected shape' })).toBeEnabled()
+    await page.keyboard.press('Delete')
+    await expect.poll(async () => (await shapes()).map((s) => s.kind)).toEqual(['draw'])
+    await page.keyboard.press('Control+z')
+    await expect.poll(shapes).toEqual(kept)
   })
 
   test('annotates a photo with a rotation flag the way up it is shown', async ({

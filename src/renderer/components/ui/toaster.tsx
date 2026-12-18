@@ -8,9 +8,9 @@ import { useToolbarPosition } from '@renderer/components/captures/annotation/too
 // most 520px wide, sized to its content, gone after six seconds.
 export const TOAST_DURATION_MS = 6000
 const TOAST_MAX_WIDTH = 520
-const TOAST_OFFSET = 22
-// While annotating with the tools in a bar, toasts rise to clear it (#2531).
-const TOAST_OFFSET_OVER_BAR = 74
+export const TOAST_OFFSET = 22
+// While annotating with the tools in a bar, toasts and the tool hint rise to clear it (#2531).
+export const TOAST_OFFSET_OVER_BAR = 74
 
 function Medallion({ tone, children }: { tone: string; children: ReactNode }) {
   return (

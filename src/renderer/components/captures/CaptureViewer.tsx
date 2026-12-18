@@ -27,6 +27,7 @@ import {
   AnnotateButton,
   AnnotatingHeader,
   AnnotationsEyeButton,
+  TOOL_RAIL_WIDTH,
   CaptureViewerToolbar,
   ToolHint,
   isDrawingTool
@@ -48,8 +49,6 @@ import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 
 // How long a zoom from the buttons or keys takes to settle.
 const ZOOM_MS = 280
-// The docked tools' rail, which the image is laid out beside.
-const RAIL_WIDTH = 44
 
 // Source is gone: Page *is* the MHTML, so the two tabs rendered the same
 // artifact twice. The raw file is still one click away in the download menu.
@@ -651,7 +650,7 @@ function ScreenshotTabPanel({
       {/* Docked, the rail takes the left of this box and the image is laid out beside it. */}
       <div
         className={`relative flex-1 min-h-0 p-3 ${reduce ? '' : 'transition-[padding] duration-[280ms] ease-out'}`}
-        style={docked ? { paddingLeft: RAIL_WIDTH + 12 } : undefined}
+        style={docked ? { paddingLeft: TOOL_RAIL_WIDTH + 12 } : undefined}
       >
         <AnimatePresence initial={false}>
           {docked && <CaptureViewerToolbar key="rail" position="rail" {...toolbarProps} />}
@@ -696,7 +695,7 @@ function ScreenshotTabPanel({
                 <CaptureViewerToolbar
                   key="bar"
                   position="bar"
-                  rise={movedTools ? 12 : 24}
+                  fromRail={movedTools}
                   {...toolbarProps}
                 />
               )}

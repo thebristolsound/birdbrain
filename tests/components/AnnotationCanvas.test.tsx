@@ -9,6 +9,7 @@ import {
   type AnnotationTool
 } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
+import { stubMatchMedia } from './matchMediaStub'
 
 type Point = [x: number, y: number]
 type BoxKind = 'rect' | 'highlight' | 'redact'
@@ -115,6 +116,7 @@ const BOX_KINDS: BoxKind[] = ['rect', 'highlight', 'redact']
 
 beforeEach(() => {
   localStorage.clear()
+  stubMatchMedia(false)
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
     this: HTMLCanvasElement
   ) {

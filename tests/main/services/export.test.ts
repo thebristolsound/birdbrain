@@ -62,6 +62,7 @@ import { saveAnnotations, upsertPin, deletePin } from '@main/services/annotation
 import { burnAnnotations } from '@main/services/burnAnnotations'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
+import { legendRows } from '../../helpers/annotatedCase'
 import {
   seedMixedKindCase,
   seedUnanchoredDerivedFile,
@@ -2693,7 +2694,7 @@ describe('export', () => {
     )
 
     const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('annotations burned in for legibility')
+    expect(html).toContain('This image differs from the original on purpose:')
     // The digest belongs to the unannotated original, not to the pixels shown,
     // and the caption must say so rather than inviting a false mismatch.
     expect(html).toContain('unannotated original SHA-256')
@@ -3231,8 +3232,10 @@ describe('export', () => {
     )
 
     const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('<li value="3">')
-    expect(html).toContain('<li value="4">')
+    expect(legendRows(html).map(([number, , , note]) => [number, note])).toEqual([
+      ['3', 'Third pin, first surviving entry.'],
+      ['4', 'Fourth pin.']
+    ])
   })
 
   it('does not make package claims on the cover of a standalone export', async () => {
@@ -4807,7 +4810,7 @@ describe('export', () => {
         'The chain claims captures this package does not contain',
         'neither listed as exhibits below nor enclosed as stored page archives. The chain and ' +
           'the contents of this package therefore disagree',
-        'digest-anchored copy in the package',
+        'The original is in the Evidence Package.',
         'Birdbrain did not retrieve, hash or package the archived content',
         'this package contains no copy of it',
         'A reviewer holding the evidence package can reproduce every integrity claim it makes',
@@ -4821,7 +4824,7 @@ describe('export', () => {
         'The chain claims captures this case does not hold',
         'whose captures the case does not hold, so none is listed as an exhibit below. The ' +
           'chain and the case therefore disagree',
-        'digest-anchored copy held by the tool',
+        'The original is held by the tool.',
         'Birdbrain did not retrieve or hash the archived content',
         'this report contains no copy of it',
         'A reviewer holding an evidence package exported from this case can reproduce every ' +

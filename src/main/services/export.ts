@@ -16,8 +16,8 @@ import { getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
 import { IpcFailure } from '@main/ipcWrap'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
-import { getAnnotations } from '@main/services/annotations'
-import { burnAnnotations } from '@main/services/burnAnnotations'
+import { getAnnotationsByAuthor } from '@main/services/annotations'
+import { annotateScreenshot } from '@main/services/reportAnnotations'
 import { getSettings } from '@main/services/settings'
 import { getInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem } from '@main/services/signingKey'
@@ -649,7 +649,7 @@ export async function generateReport(
     captures,
     verifications: [],
     screenshots: new Map(),
-    pins: new Map(),
+    annotations: new Map(),
     installationId: getInstallationId(),
     operatorName: settings.operatorName,
     operatorRole: settings.operatorRole ?? '',
@@ -734,10 +734,8 @@ export async function generateReport(
   // this, once, for its hash. The report's screenshot and the zip's bytes are
   // read again, and a read that differs from the first stops the export.
   const source = readOnce(caseDirectoryByteSource())
-  // captureId -> sha256 of the raw on-disk screenshot, and whether the copy
-  // reproduced in the report had annotations burned into its pixels.
+  // captureId -> sha256 of the raw on-disk screenshot.
   const screenshotDigests = new Map<string, string>()
-  const annotatedCaptureIds = new Set<string>()
 
   if (options.include.screenshots) {
     onProgress?.('Loading screenshots...', 60)
@@ -756,15 +754,13 @@ export async function generateReport(
       let finalBuffer: Buffer = screenshotBuffer
       if (options.include.annotations === 'burned') {
         try {
-          const bundle = getAnnotations(cap.id)
-          if (bundle.annotations) {
-            finalBuffer = await burnAnnotations(screenshotBuffer, bundle.annotations)
-            // Shapes are what burnAnnotations actually draws; pins are numbered
-            // notes that may exist without any. Only shapes change the pixels, so
-            // only shapes make the reproduced image differ from the packaged copy.
-            if (bundle.annotations.shapes.length > 0) annotatedCaptureIds.add(cap.id)
-          }
-          data.pins.set(cap.id, bundle.pins)
+          const annotated = await annotateScreenshot(
+            screenshotBuffer,
+            getAnnotationsByAuthor(cap.id),
+            settings.operatorName
+          )
+          finalBuffer = annotated.image
+          data.annotations.set(cap.id, annotated.annotations)
         } catch (err) {
           // Nothing is written before every image is ready, so stopping here leaves
           // no file and no export entry.
@@ -850,11 +846,7 @@ export async function generateReport(
           // Recorded regardless of format: the exhibit reproduces the image
           // either way, so it must be able to label it with the digest of
           // what it shows.
-          screenshotDigest: screenshotDigests.get(capture.id) ?? screenshot?.sha256 ?? null,
-          // Not gated on the format either: burning happens whenever
-          // annotations are set to 'burned', so a standalone HTML report
-          // must disclose it just as loudly as a packaged one.
-          imageAnnotated: annotatedCaptureIds.has(capture.id)
+          screenshotDigest: screenshotDigests.get(capture.id) ?? screenshot?.sha256 ?? null
         }
       ]
     })

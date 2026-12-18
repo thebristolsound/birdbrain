@@ -1,16 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import type {
-  AnnotationShape,
-  AnnotationsBundle,
-  CaptureAnnotations,
-  MemberAnnotations
-} from '@shared/types'
+import type { AnnotationShape, CaptureAnnotations, MemberAnnotations } from '@shared/types'
 import {
   hoverTagText,
   memberLayerViews,
   memberRedactionText,
   readOnlyText,
-  reportLayer,
+  printedMembers,
   tagAnchor
 } from '@renderer/components/captures/annotation/memberLayers'
 import { stepThrough } from '@renderer/components/captures/annotation/pinsTabModel'
@@ -53,85 +48,14 @@ const member = (
   ...overrides
 })
 
-const bundle = (own: AnnotationShape[] | null, others: MemberAnnotations[]): AnnotationsBundle => ({
-  annotations: own ? layer(own) : null,
-  pins: [],
-  deletedPins: [],
-  others
-})
-
-describe('reportLayer: what the report prints until #2549', () => {
-  const theirs = { ...RECT, id: 'theirs' }
-
-  it("is this installation's layer when it holds one, even an empty one", () => {
-    expect(
-      reportLayer(bundle([], [member('B', [theirs])]), { shapes: [], unsaved: false })
-    ).toEqual({ shapes: [], authorInstallationId: null })
-  })
-
-  it('is this installation’s once it draws a first shape, saved or not', () => {
-    const b = bundle(null, [member('B', [theirs])])
-    expect(reportLayer(b, { shapes: [RECT], unsaved: true })).toEqual({
-      shapes: [RECT],
-      authorInstallationId: null
-    })
-  })
-
-  // No layer is stored for a change that leaves no annotation, so the report prints the member's.
-  it('is the member’s again once a change leaves no annotation, stored, being saved or not', () => {
-    const others = [member('B', [theirs])]
-    const author = (b: AnnotationsBundle, unsaved: boolean) =>
-      reportLayer(b, { shapes: [], unsaved }).authorInstallationId
-    expect(author(bundle(null, others), true)).toBe('B')
-    expect(author(bundle([RECT], others), true)).toBe('B')
-    const sent = bundle([], others)
-    sent.annotations!.updatedAt = 'pending:1'
-    expect(author(sent, false)).toBe('B')
-    // An archive brought this Operator's work back, and an empty layer is stored over it.
-    expect(author({ ...bundle([], others), keepsEmptyLayer: true }, true)).toBeNull()
-    expect(author({ ...sent, keepsEmptyLayer: true }, false)).toBeNull()
-  })
-
-  it('is the first member with a layer otherwise, in installation id order', () => {
-    const b = bundle(null, [member('A', null), member('B', [theirs]), member('C', [RECT])])
-    expect(reportLayer(b, { shapes: [], unsaved: false })).toEqual({
-      shapes: [theirs],
-      hue: 2,
-      authorInstallationId: 'B'
-    })
-  })
-
-  it('is a member whose rows did not verify all the same, since the report prints them', () => {
-    const b = bundle(null, [member('B', [theirs], { verified: false }), member('C', [RECT])])
-    expect(reportLayer(b, { shapes: [], unsaved: false })).toEqual({
-      shapes: [theirs],
-      hue: 2,
-      authorInstallationId: 'B'
-    })
-  })
-
-  // A colleague's archive brings this Operator's layer back under this installation's own id.
-  it('weighs a layer still stored under this installation’s id with the rest, until it is saved', () => {
-    const restored = (others: MemberAnnotations[]) => ({
-      ...bundle([RECT], others),
-      annotationsAuthor: 'M'
-    })
-    const lower = restored([member('A', null), member('B', [theirs])])
-    const own = { shapes: [RECT], unsaved: false }
-    expect(reportLayer(lower, own).authorInstallationId).toBe('B')
-    expect(reportLayer(lower, { ...own, unsaved: true }).authorInstallationId).toBeNull()
-    expect(reportLayer(restored([member('Z', [theirs])]), own)).toEqual({
-      shapes: [RECT],
-      authorInstallationId: null
-    })
-  })
-
-  it('is nothing while no author has a layer', () => {
-    expect(reportLayer(bundle(null, [member('A', null)]), { shapes: [], unsaved: false })).toEqual({
-      shapes: [],
-      authorInstallationId: null
-    })
-    expect(reportLayer(undefined, { shapes: [], unsaved: false }).shapes).toEqual([])
+describe('printedMembers', () => {
+  it('is every member the report prints: those whose rows all verify', () => {
+    const views = memberLayerViews([
+      member('A', [RECT]),
+      member('B', [RECT], { verified: false }),
+      member('C', null)
+    ])
+    expect(printedMembers(views).map((m) => m.authorInstallationId)).toEqual(['A', 'C'])
   })
 })
 

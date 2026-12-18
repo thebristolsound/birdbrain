@@ -32,11 +32,12 @@ import {
 } from '@main/services/installationId'
 import { getPublicKeyPem, initSigningKey } from '@main/services/signingKey'
 import { rowDigest, toWireRows, verifyWireRow } from '@main/services/sharing/workingRows'
+import { legendRows } from '../../helpers/annotatedCase'
 
 // Known answers committed before #2546 and #2547 show every member's annotations on screen
-// (ADR-0064). Until #2549 the report prints one layer for a Capture: this installation's when it
-// has one, and otherwise the layer with the lowest author id. Saving writes this installation's
-// layer alone, and another member's signed rows stay exactly as they were received.
+// (ADR-0064). Saving writes this installation's layer alone, and another member's signed rows stay
+// exactly as they were received. The report printed one layer for a Capture until #2549; these
+// answers changed with it, and it prints every member's.
 
 const SIZE = 100
 const WHITE = [255, 255, 255]
@@ -210,7 +211,7 @@ describe("another member's annotation rows beside this installation's", () => {
       .raw()
       .toBuffer({ resolveWithObject: true })
     return {
-      legend: html.match(/<ol class="pins">.*?<\/ol>/s)?.[0] ?? null,
+      legend: legendRows(html).map(([number, , author, note]) => [number, author, note]),
       // The middle of each Redaction this test draws.
       probes: Object.fromEntries(
         Object.entries({ own: 20, member: 80, other: 50 }).map(([name, x]) => {
@@ -241,7 +242,7 @@ describe("another member's annotation rows beside this installation's", () => {
     }
   })
 
-  it("prints this installation's layer alone when it has one", async () => {
+  it("prints this installation's layer and the member's", async () => {
     receiveLayer(MEMBER, MEMBER_REDACTION, 'Their note')
     const mine = upsertPin({ captureId, body: 'My note' })
     saveAnnotations({
@@ -252,21 +253,27 @@ describe("another member's annotation rows beside this installation's", () => {
     })
 
     const { legend, probes } = await report()
-    expect(legend).toBe('<ol class="pins"><li value="1">My note</li></ol>')
-    expect(probes).toEqual({ own: BLACK, member: WHITE, other: WHITE })
+    expect(legend).toEqual([
+      ['1', 'Test Operator', 'My note'],
+      ['1', 'B Member', 'Their note']
+    ])
+    expect(probes).toEqual({ own: BLACK, member: BLACK, other: WHITE })
     expect(getAnnotations(captureId)).toMatchObject({
       annotations: { shapes: [OWN_REDACTION, ownPinShape(mine.id, mine.number)] },
       pins: [{ id: mine.id, body: 'My note' }]
     })
   })
 
-  it('prints the layer with the lowest author id when this installation has none', async () => {
+  it("prints every member's layer when this installation has none, and reads the first alone", async () => {
     receiveLayer(OTHER_MEMBER, OTHER_MEMBER_REDACTION, 'Note of C')
     receiveLayer(MEMBER, MEMBER_REDACTION, 'Note of B')
 
     const { legend, probes } = await report()
-    expect(legend).toBe('<ol class="pins"><li value="1">Note of B</li></ol>')
-    expect(probes).toEqual({ own: WHITE, member: BLACK, other: WHITE })
+    expect(legend).toEqual([
+      ['1', 'B Member', 'Note of B'],
+      ['1', 'C Member', 'Note of C']
+    ])
+    expect(probes).toEqual({ own: WHITE, member: BLACK, other: BLACK })
     expect(getAnnotations(captureId)).toMatchObject({
       annotations: { shapes: [MEMBER_REDACTION], authorHue: 1 },
       pins: [{ id: `${MEMBER}-pin`, body: 'Note of B' }]
@@ -297,7 +304,7 @@ describe("another member's annotation rows beside this installation's", () => {
     ).toEqual(['[]'])
   })
 
-  // The editor's save (#2546): a layer left with no annotation is not stored, so it never prints in
+  // The editor's save (#2546): a layer left with no annotation is not stored, so it is never read in
   // place of the member's.
   describe('as the editor saves', () => {
     const edit = (...shapes: AnnotationShape[]) =>
@@ -314,7 +321,7 @@ describe("another member's annotation rows beside this installation's", () => {
         .prepare("UPDATE cases SET shared_at = '2026-12-10T00:00:00.000Z' WHERE id = ?")
         .run(caseId)
     const THEIR_REPORT = {
-      legend: '<ol class="pins"><li value="1">Their note</li></ol>',
+      legend: [['1', 'B Member', 'Their note']],
       probes: { own: WHITE, member: BLACK, other: WHITE }
     }
     const theirBundle = () =>
@@ -330,11 +337,11 @@ describe("another member's annotation rows beside this installation's", () => {
       theirBundle()
     })
 
-    it('prints its own layer alone with one annotation in it', async () => {
+    it("prints its own layer and the member's with one annotation in it", async () => {
       expect(edit(OWN_REDACTION)?.shapes).toEqual([OWN_REDACTION])
       expect(await report()).toEqual({
-        legend: null,
-        probes: { own: BLACK, member: WHITE, other: WHITE }
+        ...THEIR_REPORT,
+        probes: { own: BLACK, member: BLACK, other: WHITE }
       })
       expect(getAnnotations(captureId)).toMatchObject({
         annotations: { shapes: [OWN_REDACTION], authorHue: 'accent' },
@@ -375,10 +382,10 @@ describe("another member's annotation rows beside this installation's", () => {
         theirBundle()
         expect(storedRows()).toEqual(before)
 
-        // Undo brings the annotation back, and the report prints this installation's again.
+        // Undo brings the annotation back, and the report prints this installation's beside theirs.
         expect(edit(OWN_REDACTION)?.shapes).toEqual([OWN_REDACTION])
         expect(ownLayers()).toEqual([{ shapes_json: JSON.stringify([OWN_REDACTION]), deleted: 0 }])
-        expect((await report()).probes).toEqual({ own: BLACK, member: WHITE, other: WHITE })
+        expect((await report()).probes).toEqual({ own: BLACK, member: BLACK, other: WHITE })
       }
     )
 

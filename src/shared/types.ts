@@ -1928,15 +1928,9 @@ export interface AnnotationsBundle {
   // The numbers of the same author's deleted pins on the Capture, which no pin takes again
   // (#2538). The Pins tab shows a row for each.
   deletedPins: number[]
-  // This installation's id, when `annotations` is still stored under it, as an archive a colleague
-  // exported brings this Operator's work back. The report then chooses among the ids.
-  annotationsAuthor?: string
-  // Set when a save with no shapes is stored as an empty layer, because that work under this
-  // installation's id would show again without one. Any other such save removes the layer.
-  keepsEmptyLayer?: true
   // Every other author's annotations on the Capture, which this installation shows and never
   // writes (#2546). Only the editor's read fills it, and `annotations`, `pins` and `deletedPins`
-  // are then this installation's alone. The report's read leaves it out.
+  // are then this installation's alone.
   others?: MemberAnnotations[]
 }
 
@@ -1953,8 +1947,7 @@ export interface MemberAnnotations {
   // them: a row with no signature, or no key to check it with, does not pass. Their annotations
   // are shown either way, and say that they are not verified when this is false.
   verified: boolean
-  // A live layer row of theirs is held. With `layer` null, this version cannot read it. Until
-  // #2549 the report prints the first such author's layer when this installation has none.
+  // A live layer row of theirs is held. With `layer` null, this version cannot read it.
   hasLayer: boolean
   layer: CaptureAnnotations | null
   pins: AnnotationPin[]

@@ -795,18 +795,6 @@ describe('useAnnotationsMutations', () => {
         expect(version()).toBeNull()
       })
 
-      it('takes what a save stored as having no author, and a failed one as it was', async () => {
-        const held = { annotations: layer('stored'), annotationsAuthor: 'M', pins: [] }
-        const author = async (what: string) => {
-          const { client, answer } = await sendEach(held, 1)
-          await answer(what)
-          return client.getQueryData<{ annotationsAuthor?: string }>(queryKeys.annotations('cap1'))
-            ?.annotationsAuthor
-        }
-        expect(await author('1 ok')).toBeUndefined()
-        expect(await author('1 fails')).toBe('M')
-      })
-
       it('goes back to a layer first read after the first save was sent', async () => {
         const { client, send, answer, version } = await sendEach(undefined, 1)
         client.setQueryData(queryKeys.annotations('cap1'), {

@@ -44,7 +44,7 @@ export function refetchAnnotationsAfterSync(client: QueryClient): void {
 const PENDING = 'pending:'
 
 // Whether a cached layer is one being saved, not one read from the store.
-export const isPendingLayer = (layer: CaptureAnnotations | null | undefined): boolean =>
+const isPendingLayer = (layer: CaptureAnnotations | null | undefined): boolean =>
   layer?.updatedAt.startsWith(PENDING) ?? false
 
 // One save, by its number among those sent for its Capture.
@@ -80,13 +80,7 @@ export function useAnnotationsMutations(captureId: string) {
     if (!saves.unanswered.has(saves.newest)) {
       queryClient.setQueryData(
         annotationsQueryOptions(captureId).queryKey,
-        (held) =>
-          held && {
-            ...held,
-            annotations: saves.stored,
-            // What a save stores has no author.
-            ...(saves.storedBy > 0 && { annotationsAuthor: undefined })
-          }
+        (held) => held && { ...held, annotations: saves.stored }
       )
     }
     // Read again only now: a read would put the stored layer over a pending one.

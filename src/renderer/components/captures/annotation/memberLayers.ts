@@ -1,12 +1,6 @@
-import type {
-  AnnotationShape,
-  AnnotationsBundle,
-  MemberAnnotations,
-  SharingMembers
-} from '@shared/types'
+import type { AnnotationShape, MemberAnnotations, SharingMembers } from '@shared/types'
 import { hueFor, type MemberHue, type RosterHue } from '@shared/memberHues'
 import { AnnotationShapeSchema } from '@shared/schemas'
-import { isPendingLayer } from '@renderer/lib/api/annotations'
 import {
   paintedBox,
   pinHead,
@@ -97,44 +91,11 @@ export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
   return { x, y }
 }
 
-// The layer the report prints, which Preview report shows and the Redaction warning reads: this
-// installation's when it holds one, or is about to save one, and otherwise the layer of the
-// author with the lowest installation id, as getAnnotations chooses it in the main process. A
-// change that leaves no annotation saves no layer (saveEditedLayer), so the report then prints
-// the other member's. From #2549 the report prints every member's.
-export interface ReportLayer {
-  shapes: AnnotationShape[]
-  // The author's member hue, or undefined for this installation's accent.
-  hue?: RosterHue
-  // The author, or null for this installation.
-  authorInstallationId: string | null
-}
-
-export function reportLayer(
-  bundle: AnnotationsBundle | undefined,
-  own: { shapes: AnnotationShape[]; unsaved: boolean }
-): ReportLayer {
-  // This installation's own work can be stored under its id, as a colleague's archive brings it
-  // back. Until a save stores it as this installation's, the report weighs that id with the rest.
-  const saving = own.unsaved || isPendingLayer(bundle?.annotations)
-  const storedAs = saving ? undefined : bundle?.annotationsAuthor
-  const stored = saving ? bundle?.keepsEmptyLayer === true : bundle?.annotations != null
-  const ownHeld = storedAs === undefined && (stored || own.shapes.length > 0)
-  // The read orders the authors by installation id.
-  const first = ownHeld
-    ? undefined
-    : bundle?.others?.find(
-        (member) =>
-          member.hasLayer && (storedAs === undefined || member.authorInstallationId < storedAs)
-      )
-  if (!first) return { shapes: own.shapes, authorInstallationId: null }
-  const [view] = memberLayerViews([first])
-  return {
-    shapes: view.shapes,
-    hue: view.hue,
-    authorInstallationId: view.authorInstallationId
-  }
-}
+// The members whose annotations the report prints beside this installation's (#2549), which Preview
+// report shows and the Redaction warning reads. The report leaves out an author whose rows do not
+// all verify (annotateScreenshot in the main process).
+export const printedMembers = (members: readonly MemberLayerView[]): MemberLayerView[] =>
+  members.filter((member) => member.verified)
 
 // --- Layers (#2547) -------------------------------------------------------------------------
 

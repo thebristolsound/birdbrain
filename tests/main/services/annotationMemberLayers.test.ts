@@ -274,7 +274,6 @@ describe("the editor's read of every author's annotations", () => {
       const bundle = getCaptureAnnotations(captureId, tempDir)
       expect(bundle.annotations).toEqual(before.annotations)
       expect(bundle.annotations?.authorHue).toBe('accent')
-      expect(bundle.annotationsAuthor).toBe(self)
       expect(bundle.pins).toEqual(before.pins)
       expect(bundle.pins.map((p) => p.body)).toEqual(['My note'])
       expect(bundle.deletedPins).toEqual([2])
@@ -287,7 +286,6 @@ describe("the editor's read of every author's annotations", () => {
       save([rect('mine', 20), pinShape()])
       const kept = getCaptureAnnotations(captureId, tempDir)
       expect(kept.annotations?.shapes).toEqual([rect('mine', 20), pinShape()])
-      expect(kept.annotationsAuthor).toBeUndefined()
       expect(kept.pins.map((p) => p.body)).toEqual(['My note'])
       expect(kept.others).toEqual([])
       save([rect('mine', 20)])
@@ -295,19 +293,12 @@ describe("the editor's read of every author's annotations", () => {
     })
 
     it('stays deleted once every annotation is, with an empty layer stored over it', () => {
-      expect(getCaptureAnnotations(captureId, tempDir).keepsEmptyLayer).toBe(true)
       const stored = saveEditedLayer({ captureId, shapes: [], imageWidth: 100, imageHeight: 100 })
       expect(stored?.shapes).toEqual([])
       const after = getCaptureAnnotations(captureId, tempDir)
       expect(after.annotations?.shapes).toEqual([])
-      expect(after.keepsEmptyLayer).toBe(true)
       expect(after.pins).toEqual([])
     })
-  })
-
-  it('keeps no empty layer where no archive brought this Operator’s work back', () => {
-    receive(B, [rect('b', 60)])
-    expect(getCaptureAnnotations(captureId, tempDir).keepsEmptyLayer).toBeUndefined()
   })
 
   it('lists the authors in installation id order', () => {

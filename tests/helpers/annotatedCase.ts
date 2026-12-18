@@ -279,6 +279,20 @@ export function reportImages(html: string): Buffer[] {
   )
 }
 
+/** The rows of each legend in a report, as [number, marker color, author, note]. */
+export function legendRows(html: string): string[][] {
+  return [...html.matchAll(/<table class="pins">.*?<\/table>/gs)]
+    .flatMap(([table]) => [
+      ...table.matchAll(/<tr><td>(.*?)<\/td><td>(.*?)<\/td><td>(.*?)<\/td><\/tr>/gs)
+    ])
+    .map(([, marker, author, note]) => [
+      marker.match(/<text[^>]*>([^<]*)</)![1],
+      marker.match(/<path[^>]*fill="([^"]*)"/)![1],
+      textOf(author).trim(),
+      note
+    ])
+}
+
 /** The words a reader sees. */
 export const textOf = (html: string): string =>
   html

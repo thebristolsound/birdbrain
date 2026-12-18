@@ -84,7 +84,7 @@ let members: MemberLayerView[]
 let memberFade: Record<string, number> | undefined
 let ownFade: number | undefined
 let reading: boolean
-let reportMember: string | null
+let memberRedactions: AnnotationShape[]
 const onMemberPress = vi.fn()
 const onReset = vi.fn()
 
@@ -102,7 +102,7 @@ function Harness() {
       shapes={editor.shapes}
       draft={editor.draft}
       editable={!preview && !reading}
-      reportMember={reportMember}
+      memberRedactions={memberRedactions}
       onResetView={onReset}
       preview={preview}
       tool={editor.tool}
@@ -138,7 +138,7 @@ beforeEach(() => {
   memberFade = undefined
   ownFade = undefined
   reading = false
-  reportMember = null
+  memberRedactions = []
   onReset.mockReset()
   under = null
   onMemberPress.mockReset()
@@ -300,13 +300,13 @@ describe("another member's annotations on the canvas", () => {
     expect(own.isListening()).toBe(true)
   })
 
-  // Until #2549 the report prints one author's layer, so the tag must not promise what it hides.
+  // The report leaves out an author whose rows do not verify, so the tag must not promise it hides.
   it('says a Redaction of theirs is hidden in the report only when the report prints it', () => {
     const said = () => theirTags().flatMap((g) => g.find<Konva.Text>('Text').map((t) => t.text()))
-    expect(said()).toEqual(['Not in report'])
-    reportMember = 'B'
-    rerender(<Harness />)
     expect(said()).toEqual(['Hidden in report'])
+    members = [{ ...MEMBER, verified: false }]
+    rerender(<Harness />)
+    expect(said()).toEqual(['Not in report'])
   })
 
   // It is the only warning that the report omits the Redaction, and 45% leaves it hard to read.
@@ -327,29 +327,27 @@ describe("another member's annotations on the canvas", () => {
     expect(strength()).toEqual([])
   })
 
-  // In a Case restored from an archive, the report can print a member's layer while this
-  // installation has one.
-  it("says the same of this installation's own Redactions and pins", () => {
-    const own = { ...THEIR_REDACTION, id: 'own-redaction' }
-    const pin = { ...THEIR_PIN, id: 'own-pin', x: own.x + 5, y: own.y + 5 }
-    act(() => editor.setShapes([own, pin]))
-    const texts = () =>
-      Konva.stages[0]
-        .findOne<Konva.Group>('#own-redaction')!
-        .find<Konva.Text>('Text')
-        .map((t) => t.text())
-    const warnings = () => Konva.stages[0].find('#own-pin').length
-    expect(texts()).toEqual(['Hidden in report'])
-    expect(warnings()).toBe(2)
-    reportMember = 'B'
+  it('warns on a pin under any printed Redaction, whoever made either', () => {
+    const pin = (id: string, x: number, y: number) => ({ ...THEIR_PIN, id, x, y })
+    const under = { x: THEIR_REDACTION.x + 5, y: THEIR_REDACTION.y + 5 }
+    const badges = () => Konva.stages[0].find('.pin-warning').length
+    act(() => editor.setShapes([pin('own-pin', under.x, under.y)]))
+    expect(badges()).toBe(0)
+    memberRedactions = [THEIR_REDACTION]
     rerender(<Harness />)
-    expect(texts()).toEqual(['Not in report'])
-    expect(warnings()).toBe(1)
-    // Switched off in Layers, that member's is still the layer the report prints.
+    expect(badges()).toBe(1)
+    // Switched off in Layers, the member's Redaction still prints.
     members = []
     rerender(<Harness />)
-    expect(texts()).toEqual(['Not in report'])
-    expect(warnings()).toBe(1)
+    expect(badges()).toBe(1)
+    // Their pin under this installation's Redaction.
+    members = [{ ...MEMBER, shapes: [pin('theirs', 100, 100)] }]
+    memberRedactions = []
+    act(() => editor.setShapes([{ ...THEIR_REDACTION, id: 'own-redaction', x: 90, y: 90 }]))
+    expect(badges()).toBe(1)
+    members = [{ ...members[0], verified: false }]
+    rerender(<Harness />)
+    expect(badges()).toBe(0)
   })
 
   it('takes a double-click on theirs while reading as one on the screenshot, but not on a pin', () => {
@@ -372,11 +370,26 @@ describe("another member's annotations on the canvas", () => {
     expect(onMemberPress).not.toHaveBeenCalled()
   })
 
-  it('draws none of them, and no tag, in the preview', () => {
+  it('draws theirs as the report prints them in the preview: undimmed, untagged, Redactions last', () => {
+    const own = { ...THEIR_RECT, id: 'own', x: 100 }
+    act(() => editor.setShapes([{ ...THEIR_REDACTION, id: 'own-redaction', x: 50 }, own]))
     preview = true
     rerender(<Harness />)
     expect(memberGroups()).toHaveLength(0)
     expect(screen.queryAllByTestId('member-annotation-tag')).toHaveLength(0)
+    const theirs = Konva.stages[0].find<Konva.Group>('.printed-member-annotation')
+    expect(theirs).toHaveLength(3)
+    expect(theirs.map((g) => g.getAbsoluteOpacity())).toEqual([1, 1, 1])
+    expect(theirs.every((g) => !g.isListening())).toBe(true)
+    // Bottom to top: their two marks, this installation's, then both Redactions.
+    const order = theirs[0].getParent()!.getChildren()
+    expect(order.map((node) => (theirs.includes(node as Konva.Group) ? 'theirs' : 'own'))).toEqual([
+      'theirs',
+      'theirs',
+      'own',
+      'theirs',
+      'own'
+    ])
   })
 })
 

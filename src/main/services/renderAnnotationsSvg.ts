@@ -17,6 +17,12 @@ const KNOWN_KINDS: ReadonlySet<unknown> = new Set(
   AnnotationShapeSchema.options.map((option) => option.shape.kind.value)
 )
 
+/** The kind of a stored annotation, well formed or not, or null when this version knows none. */
+export function kindOf(shape: unknown): AnnotationShape['kind'] | null {
+  const kind = (shape as { kind?: unknown } | null)?.kind
+  return KNOWN_KINDS.has(kind) ? (kind as AnnotationShape['kind']) : null
+}
+
 function cannotDraw(kind: unknown): Error {
   const named = typeof kind === 'string' ? `of kind "${kind}"` : 'with no kind'
   return new Error(`This version of Birdbrain cannot draw an annotation ${named}.`)
@@ -26,12 +32,14 @@ function cannotDraw(kind: unknown): Error {
  * Throws on the first shape AnnotationShapeSchema does not describe. A shape left out of the
  * report image could be a Redaction, so a shape that cannot be drawn is never skipped.
  */
-export function assertDrawable(shapes: readonly unknown[]): void {
+export function assertDrawable(
+  shapes: readonly unknown[]
+): asserts shapes is readonly AnnotationShape[] {
   for (const shape of shapes) {
     const { error } = AnnotationShapeSchema.safeParse(shape)
     if (!error) continue
-    const { kind } = (shape ?? {}) as { kind?: unknown }
-    if (!KNOWN_KINDS.has(kind)) throw cannotDraw(kind)
+    const kind = kindOf(shape)
+    if (kind === null) throw cannotDraw((shape as { kind?: unknown } | null)?.kind)
     throw new Error(
       `This version of Birdbrain cannot read the "${error.issues[0].path.join('.')}" ` +
         `of an annotation of kind "${kind}".`
@@ -43,26 +51,29 @@ function escape(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
 }
 
+type Pin = Extract<AnnotationShape, { kind: 'pin' }>
+
 // What a pin's marker depends on beyond the pin: the image it sits on, for the
 // tilt at an edge, and its author's color.
 interface PinContext {
   width: number
   height: number
-  pinColor: string
+  pinColor: string | ((pin: Pin) => string)
 }
 
 // The marker in image pixels, and the number upright on it. The text's
 // baseline sits 4 px below the center, which centers an 11 px digit.
-function pinToSvg(s: Extract<AnnotationShape, { kind: 'pin' }>, ctx: PinContext): string {
+function pinToSvg(s: Pin, ctx: PinContext): string {
   const tilt = pinTilt(s.x, s.y, ctx.width, ctx.height, 1)
   const center = pinNumberCenter(tilt)
+  const color = typeof ctx.pinColor === 'string' ? ctx.pinColor : ctx.pinColor(s)
   const rotate = tilt === 0 ? '' : ` rotate(${tilt})`
   const textX = Math.round((s.x + center.x) * 100) / 100
   const textY = Math.round((s.y + center.y + 4) * 100) / 100
   return [
     `<g transform="translate(${s.x} ${s.y})${rotate}">`,
     `<path d="${PIN_OUTLINE_PATH}" fill="${PIN_BORDER_COLOR}" />`,
-    `<path d="${PIN_FILL_PATH}" fill="${escape(ctx.pinColor)}" />`,
+    `<path d="${PIN_FILL_PATH}" fill="${escape(color)}" />`,
     `</g>`,
     `<text x="${textX}" y="${textY}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${PIN_NUMBER_SIZE}" font-weight="bold" fill="${PIN_NUMBER_COLOR}">${s.number}</text>`
   ].join('')
@@ -137,13 +148,13 @@ function shapeToSvg(s: AnnotationShape, ctx: PinContext, drawn: DrawnLabelWidths
   throw cannotDraw((undrawn as AnnotationShape).kind)
 }
 
-// `pinColor` is the color of the layer's author (pinColorFor in @shared/memberHues). `drawn`
-// holds every label line's measured width; a label line missing from it throws.
+// `pinColor` is the color of the pins' author (pinColorFor in @shared/memberHues), or gives it
+// for each pin when several authors' shapes are drawn together. `drawn` holds every label line's measured width; a label line missing from it throws.
 export function renderAnnotationsSvg(
-  shapes: AnnotationShape[],
+  shapes: readonly AnnotationShape[],
   width: number,
   height: number,
-  pinColor: string,
+  pinColor: PinContext['pinColor'],
   drawn: DrawnLabelWidths = new Map()
 ): string {
   assertDrawable(shapes)

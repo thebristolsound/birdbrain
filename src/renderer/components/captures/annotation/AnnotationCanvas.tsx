@@ -90,7 +90,8 @@ interface Props {
   // The member hue of the layer's author, whose color every pin takes.
   pinHue?: RosterHue
   // Other members' annotations (#2546), beneath this installation's: dimmed, each with its
-  // author's name, and outside every gesture that selects or changes an annotation.
+  // author's name, and outside every gesture that selects or changes an annotation. In the preview
+  // they are the members the report prints, drawn as it draws them.
   members?: MemberLayerView[]
   // How far each member's annotations have faded in or out, 0 to 1, by installation id.
   memberFade?: Record<string, number>
@@ -99,9 +100,9 @@ interface Props {
   ownFade?: number
   // A press on another member's annotation, which this installation cannot change.
   onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
-  // The member whose layer the report prints in place of this installation's. The tag of every
-  // Redaction and the warning on a pin follow it; absent, the report prints this installation's.
-  reportMember?: string | null
+  // Every Redaction of another member that the report prints, one switched off in Layers included:
+  // the warning on a pin reads them with this installation's.
+  memberRedactions?: readonly AnnotationShape[]
   // Another member's pin chosen in the Pins tab, by shape id, ringed as a selection is.
   focusedMemberPin?: { authorInstallationId: string; shapeId: string } | null
   containerWidth: number
@@ -131,6 +132,7 @@ const DRAG_SLOP = 3
 
 const NO_IDS: string[] = []
 const NO_MEMBERS: MemberLayerView[] = []
+const NO_SHAPES: readonly AnnotationShape[] = []
 
 // The name tag over another member's annotation: 10 px, 600, light text on near-black, with a
 // dot in the member's color (#2546).
@@ -214,7 +216,7 @@ export function AnnotationCanvas(props: Props) {
     memberFade,
     ownFade = 1,
     onMemberPress,
-    reportMember = null,
+    memberRedactions = NO_SHAPES,
     focusedMemberPin = null,
     containerWidth,
     containerHeight,
@@ -836,18 +838,28 @@ export function AnnotationCanvas(props: Props) {
   const pins = allShapes.filter((s) => s.kind === 'pin')
   const view = { scale, imageWidth, imageHeight }
   const onHover = editable ? setHoverId : undefined
+  const memberKey = (member: MemberLayerView, shape: AnnotationShape) =>
+    `${member.authorInstallationId}:${shape.id}`
+  const ownMark = (shape: AnnotationShape) => ({ kind: shape.kind, shape, member: undefined })
   // Both put the Redactions last, so a Redaction covers every other mark. The editor keeps the
-  // pins over the markup; the preview draws in inDrawingOrder, as the report prints.
-  const drawn = preview ? inDrawingOrder(allShapes) : [...markup, ...pins, ...redacts]
-  // The preview shows what the report prints, and draws no other member's layer beside it.
+  // pins over the markup; the preview draws as the report prints, every member's in one image with
+  // this installation's over them, in inDrawingOrder.
+  const drawn: Array<{ shape: AnnotationShape; member?: MemberLayerView }> = preview
+    ? inDrawingOrder([
+        ...members.flatMap((member) =>
+          member.shapes.map((shape) => ({ kind: shape.kind, shape, member }))
+        ),
+        ...allShapes.map(ownMark)
+      ])
+    : [...markup, ...pins, ...redacts].map(ownMark)
   const shownMembers = preview ? NO_MEMBERS : members
   const fadeOf = (author: string) => memberFade?.[author] ?? 1
-  const warned = shownMembers.find((m) => m.authorInstallationId === reportMember)
-  // The preview shows what the report prints, and the report prints no warning. The warning reads
-  // the layer the report prints: another member's, when this installation has none.
-  const warningShapes = reportMember === null ? allShapes : (warned?.shapes ?? [])
-  const underRedaction = preview ? new Set<string>() : pinsUnderRedaction(warningShapes)
-  const warnedPins = warningShapes.filter(isPin).filter((s) => underRedaction.has(s.id))
+  // The preview shows what the report prints, and the report prints no warning.
+  const warnedPinsOf = (shapes: readonly AnnotationShape[]) => {
+    if (preview) return []
+    const under = pinsUnderRedaction(shapes, [...redacts, ...memberRedactions])
+    return shapes.filter(isPin).filter((s) => under.has(s.id))
+  }
   const focusedMember = shownMembers.find(
     (m) => m.authorInstallationId === focusedMemberPin?.authorInstallationId
   )
@@ -855,8 +867,6 @@ export function AnnotationCanvas(props: Props) {
     selectedIds.length === 0
       ? focusedMember?.shapes.find((s) => s.id === focusedMemberPin?.shapeId)
       : undefined
-  const memberKey = (member: MemberLayerView, shape: AnnotationShape) =>
-    `${member.authorInstallationId}:${shape.id}`
 
   const drawShape = (
     s: AnnotationShape,
@@ -876,8 +886,6 @@ export function AnnotationCanvas(props: Props) {
           isDraft={s === draft}
           appear={s.id === appearingId}
           printed={preview}
-          // This installation's are in the report unless it prints another member's layer.
-          inReport={reportMember === null}
           tagged={member === undefined}
         />
       )
@@ -975,7 +983,7 @@ export function AnnotationCanvas(props: Props) {
             })
           })}
           {/* At full strength, since the dimmed tag is hard to read and it is the only word that the
-            report omits a Redaction. */}
+            report omits a Redaction whose author's signature does not verify. */}
           {shownMembers.map((member) => {
             const fade = fadeOf(member.authorInstallationId)
             if (fade <= 0) return null
@@ -987,23 +995,20 @@ export function AnnotationCanvas(props: Props) {
                   name="member-redaction-tag"
                   listening={false}
                 >
-                  <RedactionTag
-                    shape={s}
-                    scale={scale}
-                    inReport={member === warned}
-                    opacity={fade}
-                  />
+                  <RedactionTag shape={s} scale={scale} inReport={member.verified} opacity={fade} />
                 </Group>
               ))
           })}
-          {/* The warning reads another member's layer only while this installation has none. Their
-            pin is never an annotation a press can select. */}
-          {warned &&
-            warnedPins.map((s) => (
+          {/* Their pin is never an annotation a press can select. One whose author does not verify is
+            not in the report, so a Redaction hides nothing of it there. */}
+          {shownMembers
+            .filter((member) => member.verified)
+            .flatMap((member) => warnedPinsOf(member.shapes).map((s) => ({ member, s })))
+            .map(({ member, s }) => (
               <Group
-                key={`warning-${s.id}`}
+                key={`warning-${memberKey(member, s)}`}
                 listening={false}
-                opacity={MEMBER_OPACITY * fadeOf(warned.authorInstallationId)}
+                opacity={MEMBER_OPACITY * fadeOf(member.authorInstallationId)}
               >
                 <PinWarningBadge
                   shape={s}
@@ -1017,24 +1022,35 @@ export function AnnotationCanvas(props: Props) {
       )}
       <Layer opacity={shapesOpacity * ownFade} listening={ownFade === 1}>
         {/* A pin listens while reading too, to keep its pointer, though not in the preview. */}
-        {drawn.map((s) => slot(s, s.kind === 'pin' ? !preview : editable))}
-        {/* Each in a slot of its pin's, so a press on it takes the pin as a press on the pin does. */}
-        {!warned &&
-          warnedPins.map((s) => (
-            <ShapeSlot
-              key={`warning-${s.id}`}
-              shape={s}
-              lifted={offset !== null && selected.has(s.id)}
-              onHover={onHover}
+        {drawn.map(({ shape, member }) =>
+          member ? (
+            <Group
+              key={memberKey(member, shape)}
+              name="printed-member-annotation"
+              listening={false}
             >
-              <PinWarningBadge
-                shape={s}
-                scale={scale}
-                imageWidth={imageWidth}
-                imageHeight={imageHeight}
-              />
-            </ShapeSlot>
-          ))}
+              {drawShape(shape, false, member)}
+            </Group>
+          ) : (
+            slot(shape, shape.kind === 'pin' ? !preview : editable)
+          )
+        )}
+        {/* Each in a slot of its pin's, so a press on it takes the pin as a press on the pin does. */}
+        {warnedPinsOf(allShapes).map((s) => (
+          <ShapeSlot
+            key={`warning-${s.id}`}
+            shape={s}
+            lifted={offset !== null && selected.has(s.id)}
+            onHover={onHover}
+          >
+            <PinWarningBadge
+              shape={s}
+              scale={scale}
+              imageWidth={imageWidth}
+              imageHeight={imageHeight}
+            />
+          </ShapeSlot>
+        ))}
         <DeleteGhosts deletion={deletion} draw={(s) => drawShape(s, false)} />
       </Layer>
       {/* While reading, a selection comes only from the Pins tab and its keys, and rings its pin. */}

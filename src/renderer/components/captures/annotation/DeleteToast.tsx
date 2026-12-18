@@ -56,13 +56,18 @@ export function useDeleteToast(editor: EditorApi, annotating: boolean) {
 interface Props {
   deletion: Deletion
   onUndo: () => void
+  // Where the hint sits: above the bar, or lower with the tools on the rail.
+  bottom?: number
 }
 
 /** Above the tool bar, where the hint shows, which steps aside for it. */
-export function DeleteToast({ deletion, onUndo }: Props) {
+export function DeleteToast({ deletion, onUndo, bottom = 74 }: Props) {
   const reduce = useReduceMotion()
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[74px] z-30 flex justify-center px-3">
+    <div
+      className="pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3"
+      style={{ bottom }}
+    >
       <motion.div
         role="status"
         data-testid="annotation-delete-toast"

@@ -924,3 +924,63 @@ describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }
     expect(button('Undo').disabled).toBe(true)
   })
 })
+
+// #2565: hidden annotations cannot be seen, so no key may change them, a pin's note included.
+describe('editing keys while the annotations are hidden', () => {
+  const pressUndo = () => fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+  const pressRedo = () => fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true })
+
+  it('removes no pin and no note on Undo or Redo, and shows them again on Shift+A', async () => {
+    await openViewer()
+    await dropPin('A note to keep')
+    fireEvent.click(button('Hide annotations'))
+    // The layer fades out over 250 ms.
+    await waitFor(() => expect(markers()).toEqual([]))
+
+    pressUndo()
+    pressRedo()
+    pressUndo()
+    await settle()
+    expect(deletePin).not.toHaveBeenCalled()
+    expect(pins.map((p) => p.body)).toEqual(['A note to keep'])
+    expect(button('Undo').disabled).toBe(true)
+
+    fireEvent.keyDown(window, { key: 'A', shiftKey: true })
+    await waitFor(() => expect(markers()).toEqual(['pin 1 at 400']))
+    expect(deletePin).not.toHaveBeenCalled()
+    // Shown again, Undo works as it did.
+    pressUndo()
+    await waitFor(() => expect(markers()).toEqual([]))
+    expect(deletePin).toHaveBeenCalledTimes(1)
+  })
+
+  it('deletes no selected pin or shape on Delete, nor from the header', async () => {
+    await openViewer()
+    await dropPin('A note to keep')
+    fireEvent.click(screen.getByText('draw box'))
+    fireEvent.click(screen.getByText('box'))
+    fireEvent.click(button('Hide annotations'))
+
+    fireEvent.keyDown(window, { key: 'Delete' })
+    fireEvent.keyDown(window, { key: 'Backspace' })
+    expect(button('Delete selected shape').disabled).toBe(true)
+    fireEvent.click(button('Delete selected shape'))
+    await settle()
+
+    fireEvent.click(button('Show annotations'))
+    await waitFor(() => expect(boxes()).toEqual(['box']))
+    expect(markers()).toEqual(['pin 1 at 400'])
+    expect(deletePin).not.toHaveBeenCalled()
+    expect(pins.map((p) => p.body)).toEqual(['A note to keep'])
+  })
+
+  it('undoes no shape while hidden', async () => {
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    fireEvent.click(button('Hide annotations'))
+    pressUndo()
+    await settle()
+    fireEvent.click(button('Show annotations'))
+    await waitFor(() => expect(boxes()).toEqual(['box']))
+  })
+})

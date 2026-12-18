@@ -61,6 +61,7 @@ import { useAnnotationEditor } from '@renderer/components/captures/annotation/us
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
 
 const NOW = Date.parse('2026-09-20T12:00:00.000Z')
 
@@ -106,6 +107,8 @@ let menuOpen: boolean
 const zoomBy = vi.fn()
 const fit = vi.fn()
 const oneToOne = vi.fn()
+const toggleOverlay = vi.fn()
+const nudgeHidden = vi.fn()
 
 function Harness({
   overlayVisible = true,
@@ -135,6 +138,8 @@ function Harness({
         editor={editor}
         zoomPan={zoomPan}
         overlayVisible={overlayVisible}
+        toggleOverlay={toggleOverlay}
+        nudgeHidden={nudgeHidden}
         annotating={annotating}
         onStartAnnotating={() => setAnnotating(true)}
         onStopAnnotating={() => setAnnotating(false)}
@@ -165,6 +170,8 @@ function renderEditor(overlayVisible = true, startAnnotating = true) {
 }
 
 beforeEach(() => {
+  // The layer's fade is off under reduced motion, so hidden annotations leave at once.
+  stubMatchMedia(true)
   menuOpen = false
   zoomBy.mockReset()
   fit.mockReset()

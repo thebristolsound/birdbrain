@@ -90,6 +90,9 @@ test.describe('ScreenshotZoomBar', () => {
       'true'
     )
     await expect(rectangle).toBeDisabled()
+    // The hint steps aside for a toast, and the toasts that creating the Case raised last six
+    // seconds. They clear the bar, so nothing above has waited for them (#2531).
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10000 })
     await expect(page.getByTestId('annotation-hint')).toHaveText('Annotations hidden')
 
     // Show them again and the drawing tools come back.

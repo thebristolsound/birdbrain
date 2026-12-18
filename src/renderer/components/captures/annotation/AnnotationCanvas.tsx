@@ -38,6 +38,8 @@ interface Props {
   imageWidth: number
   imageHeight: number
   shapes: AnnotationShape[]
+  // The annotations' layer, faded as it is hidden and shown; the image keeps full strength.
+  shapesOpacity?: number
   draft: AnnotationShape | null
   selectedIds?: string[]
   // Replaces the selection.
@@ -140,6 +142,7 @@ export function AnnotationCanvas(props: Props) {
     imageWidth,
     imageHeight,
     shapes,
+    shapesOpacity = 1,
     draft,
     selectedIds = NO_IDS,
     onSelect,
@@ -687,7 +690,7 @@ export function AnnotationCanvas(props: Props) {
           />
         )}
       </Layer>
-      <Layer>
+      <Layer opacity={shapesOpacity}>
         {redacts.map((s) => slot(s, editable))}
         {markup.map((s) => slot(s, editable))}
         {/* A pin listens while reading too, to keep its pointer. */}

@@ -130,7 +130,8 @@ describe('known answers: drawing stores these values', () => {
 
   it('a highlight', () => {
     drawWith('highlight', [300, 200], [500, 240])
-    expect(stored()).toEqual({ kind: 'highlight', x: 300, y: 200, w: 200, h: 40, color: '#ef4444' })
+    // Each tool starts in its own color (#2534): a highlight in yellow.
+    expect(stored()).toEqual({ kind: 'highlight', x: 300, y: 200, w: 200, h: 40, color: '#facc15' })
   })
 
   it('a Redaction', () => {
@@ -146,12 +147,14 @@ describe('known answers: drawing stores these values', () => {
       y1: 200,
       x2: 500,
       y2: 360,
-      stroke: '#ef4444',
+      // An arrow starts in orange (#2534).
+      stroke: '#f97316',
       strokeWidth: 3
     })
   })
 
-  it('the picked color and stroke', () => {
+  it('the picked color for the tool in hand, and the stroke for every tool', () => {
+    act(() => editor.setTool('rect'))
     act(() => {
       editor.setColor('#3b82f6')
       editor.setStrokeWidth(5)
@@ -161,8 +164,9 @@ describe('known answers: drawing stores these values', () => {
     drawWith('highlight', [100, 900], [400, 940])
     expect([stored(0), stored(1), stored(2)]).toEqual([
       { kind: 'rect', x: 300, y: 200, w: 200, h: 160, stroke: '#3b82f6', strokeWidth: 5 },
-      { kind: 'arrow', x1: 600, y1: 600, x2: 700, y2: 650, stroke: '#3b82f6', strokeWidth: 5 },
-      { kind: 'highlight', x: 100, y: 900, w: 300, h: 40, color: '#3b82f6' }
+      // Each tool keeps its own color (#2534); the stroke is shared.
+      { kind: 'arrow', x1: 600, y1: 600, x2: 700, y2: 650, stroke: '#f97316', strokeWidth: 5 },
+      { kind: 'highlight', x: 100, y: 900, w: 300, h: 40, color: '#facc15' }
     ])
   })
 })

@@ -54,8 +54,8 @@ function storable({ editor, loaded, outcome }: Latest): boolean {
  * Saves the editor's layer on its own (#2535): about 0.8 s after the last change, again every 30
  * seconds after a failure until one succeeds, at once on Retry, and once more when the editor or
  * the window goes. A failure stays on screen as `failed` until a save succeeds, retries included,
- * so leaving stays held while one is sent; every annotation stays on the canvas meanwhile, because
- * the editor is left marked as changed.
+ * so Done and Esc stay held while one is sent; every annotation stays on the canvas meanwhile,
+ * because the editor is left marked as changed.
  */
 export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, loaded }: Options) {
   // The two `mutate` functions keep their identity across renders, so a save's progress does not

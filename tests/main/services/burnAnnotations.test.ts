@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import sharp from 'sharp'
-import { burnAnnotations } from '@main/services/burnAnnotations'
+import { burnAnnotations, measureLabelLines } from '@main/services/burnAnnotations'
+import { LABEL_FONT_ATTRIBUTES, labelLineKey } from '@main/services/renderAnnotationsSvg'
 import type { RosterHue } from '@shared/memberHues'
 import type { AnnotationShape, CaptureAnnotations } from '@shared/types'
 import { labelLayout, type Label } from '@shared/annotationLabel'
@@ -108,6 +109,52 @@ describe('burnAnnotations', () => {
       }
       expect(ink).toBeGreaterThan(40)
     }
+  })
+
+  // Each of these passed the schema and once stopped the export.
+  it.each([
+    { name: 'one line of 2,000 characters', text: 'Wi 1'.repeat(500) },
+    { name: '700 different lines', text: Array.from({ length: 700 }, (_, i) => `${i}`).join('\n') },
+    { name: 'one character drawn many times wider than it is reserved', text: '\uFDFD' },
+    {
+      name: 'an emoji sequence no font draws as one',
+      text: '👩\u200D🚀\u200D🌂\u200D🚗\u200D🎈\u200D🧊'
+    }
+  ])('burns a label holding $name, inside its fill', async ({ text }) => {
+    const label: Label = { kind: 'label', id: 'l', x: 10, y: 6, text, size: 'L', color: '#ef4444' }
+    const at = await pixels(
+      await burnAnnotations(await makeWhitePng(400, 40, 128), {
+        captureId: 'cap',
+        schemaVersion: 1,
+        shapes: [label],
+        imageWidth: 400,
+        imageHeight: 40,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: null
+      })
+    )
+    const right = label.x + labelLayout(label).w
+    expect(at(12, 20)).toEqual([239, 68, 68])
+    for (let y = 0; y < 40; y++) {
+      for (let x = right; x < 400; x++) expect(at(x, y)).toEqual(GREY)
+    }
+  })
+
+  it('measures a line as wide as the report draws it', async () => {
+    const text = 'Illinois 1111'
+    const label: Label = { kind: 'label', id: 'l', x: 0, y: 0, text, size: 'L', color: '#ef4444' }
+    const width = (await measureLabelLines([label])).get(labelLineKey(16, text))!
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40"><text x="0" y="20" ${LABEL_FONT_ATTRIBUTES} font-weight="600" font-size="16">${text}</text></svg>`
+    const { data, info } = await sharp(Buffer.from(svg))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    let right = 0
+    for (let i = 0; i < info.width * info.height; i++) {
+      if (data[i * info.channels + 3] > 0) right = Math.max(right, (i % info.width) + 1)
+    }
+    expect(right).toBeGreaterThan(50)
+    expect(Math.abs(width - right)).toBeLessThanOrEqual(1)
   })
 
   it('returns the original PNG unchanged when there are no shapes', async () => {

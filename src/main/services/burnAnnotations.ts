@@ -11,59 +11,37 @@ import {
 import { labelLayout } from '@shared/annotationLabel'
 import { pinColorFor } from '@shared/memberHues'
 
-// Each line is drawn in its own band, from this far in, on a strip three times as wide as the
-// line is in Inter: no font draws that much wider, and ink at the strip's edge fails the export.
-const BAND = 48
-const START = 8
+// Measured at eight times the size, because the engine reports whole pixels.
+const FINE = 8
+
+// How far right of its start a line puts ink. The engine lays the text out to size an SVG that
+// states no size of its own, and draws nothing, so a line of any length can be measured.
+async function inkedWidth(line: string, fontSize: number): Promise<number> {
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg"><g transform="scale(${FINE})" ${LABEL_FONT_ATTRIBUTES} font-weight="600">` +
+    // Holds the left edge at the text's start, whatever the first letter's own edge.
+    '<rect width="1" height="1" />' +
+    `<text x="0" y="20" font-size="${fontSize}" xml:space="preserve">${labelTextXml(line)}</text></g></svg>`
+  const { width } = await sharp(Buffer.from(svg), { limitInputPixels: false }).metadata()
+  return (width + 1) / FINE
+}
 
 /**
- * Draws every line of label text once, in the same font and engine as the report, and returns
- * how far right of its start each line puts ink. The report narrows a line wider than the box
- * was laid out for (renderAnnotationsSvg), since the rasteriser may not have Inter.
+ * Measures every line of label text once, in the same font and engine as the report. The report
+ * narrows a line wider than the box was laid out for (renderAnnotationsSvg), since the
+ * rasteriser may not have Inter.
  */
 export async function measureLabelLines(shapes: AnnotationShape[]): Promise<DrawnLabelWidths> {
   assertDrawable(shapes)
-  const lines = new Map<string, { line: string; fontSize: number; width: number }>()
+  const drawn = new Map<string, number>()
   for (const shape of shapes) {
     if (shape.kind !== 'label') continue
-    const { lines: texts, widths, fontSize } = labelLayout(shape)
-    texts.forEach((line, i) => {
-      if (line.trim()) lines.set(labelLineKey(fontSize, line), { line, fontSize, width: widths[i] })
-    })
+    const { lines, fontSize } = labelLayout(shape)
+    for (const line of lines) {
+      const key = labelLineKey(fontSize, line)
+      if (line.trim() && !drawn.has(key)) drawn.set(key, await inkedWidth(line, fontSize))
+    }
   }
-  const drawn = new Map<string, number>()
-  if (lines.size === 0) return drawn
-  const rows = [...lines.entries()]
-  const width = Math.ceil(Math.max(...rows.map(([, row]) => row.width)) * 3) + 2 * START
-  const height = rows.length * BAND
-  const body = rows
-    .map(
-      ([, row], i) =>
-        `<text x="${START}" y="${i * BAND + BAND * 0.7}" font-size="${row.fontSize}" xml:space="preserve">${labelTextXml(row.line)}</text>`
-    )
-    .join('')
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
-    `<g ${LABEL_FONT_ATTRIBUTES} font-weight="600" fill="#000000">${body}</g></svg>`
-  const { data, info } = await sharp(Buffer.from(svg))
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true })
-  rows.forEach(([key], i) => {
-    let right = -1
-    for (let y = i * BAND; y < (i + 1) * BAND; y++) {
-      for (let x = info.width - 1; x > right; x--) {
-        if (data[(y * info.width + x) * info.channels + info.channels - 1] > 0) {
-          right = x
-          break
-        }
-      }
-    }
-    if (right >= info.width - 1) {
-      throw new Error('A label line is too wide for the report to measure.')
-    }
-    drawn.set(key, Math.max(0, right + 1 - START))
-  })
   return drawn
 }
 

@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from 'react'
+import { useEffect, useRef, type ComponentType, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { useSonner } from 'sonner'
 import {
@@ -134,6 +134,9 @@ export const HIDDEN_HINT = 'Annotations hidden'
 
 // The docked tools' rail, which the image is laid out beside.
 export const TOOL_RAIL_WIDTH = 44
+// One row of the bar: its 32 px buttons, 6 px of padding and a 1 px border on each side. In a
+// narrow viewer the bar wraps to more rows, and the hint rises with its top.
+const BAR_ROW_HEIGHT = 46
 export const HIDDEN_TOOL_TOOLTIP = 'Show annotations to draw'
 
 // Hand and Select work on hidden annotations; the drawing tools do not.
@@ -230,6 +233,7 @@ interface BarProps {
   onTogglePosition: () => void
   // The bar rises from the edge when annotating starts, and a short way when it comes off the rail.
   fromRail?: boolean
+  onBarHeight?: (height: number) => void
   tool: AnnotationTool
   setTool: (t: AnnotationTool) => void
   color: string
@@ -252,9 +256,17 @@ interface BarProps {
  * 44 pixels wide down the viewer's left side. The rail is laid out beside the image, not over it.
  */
 export function CaptureViewerToolbar(props: BarProps) {
-  const { position, fromRail = false } = props
+  const { position, fromRail = false, onBarHeight } = props
   const rise = fromRail ? 12 : 24
   const reduce = useReduceMotion()
+  const barRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const bar = barRef.current
+    if (!bar || !onBarHeight) return
+    const observer = new ResizeObserver(() => onBarHeight(bar.offsetHeight))
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [onBarHeight])
   if (position === 'rail') {
     return (
       <motion.div
@@ -276,6 +288,7 @@ export function CaptureViewerToolbar(props: BarProps) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-3">
       <motion.div
+        ref={barRef}
         role="toolbar"
         aria-label="Annotation tools"
         data-testid="annotation-bar"
@@ -283,7 +296,7 @@ export function CaptureViewerToolbar(props: BarProps) {
         animate={{ opacity: 1, y: 0 }}
         exit={reduce ? undefined : { opacity: 0, y: rise }}
         transition={reduce ? { duration: 0 } : { duration: 0.32, ease: RISE }}
-        className="pointer-events-auto flex h-[46px] max-w-full items-center gap-0.5 rounded-lg border border-border-strong bg-elevated px-[7px] shadow-[var(--shadow-menu)]"
+        className="pointer-events-auto flex min-h-[46px] max-w-full flex-wrap items-center justify-center gap-x-0.5 gap-y-1 rounded-lg border border-border-strong bg-elevated px-[7px] py-[6px] shadow-[var(--shadow-menu)]"
       >
         <ToolbarContents {...props} />
       </motion.div>
@@ -563,13 +576,15 @@ export function ToolHint({
   tool,
   overlayVisible,
   drawing,
-  docked
+  docked,
+  barHeight = BAR_ROW_HEIGHT
 }: {
   tool: AnnotationTool
   overlayVisible: boolean
   drawing: boolean
   // With the tools on the rail the hint drops to where the bar would be.
   docked: boolean
+  barHeight?: number
 }) {
   const reduce = useReduceMotion()
   const { toasts } = useSonner()
@@ -580,7 +595,9 @@ export function ToolHint({
     <motion.div
       className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
       initial={false}
-      animate={{ bottom: docked ? TOAST_OFFSET : TOAST_OFFSET_OVER_BAR }}
+      animate={{
+        bottom: docked ? TOAST_OFFSET : TOAST_OFFSET_OVER_BAR + barHeight - BAR_ROW_HEIGHT
+      }}
       transition={reduce ? { duration: 0 } : { duration: 0.28, ease: 'easeOut' }}
     >
       <motion.div
@@ -665,63 +682,66 @@ export function AnnotatingHeader({
       initial={reduce ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={reduce ? { duration: 0 } : { duration: 0.22 }}
-      className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border px-3 @xl/viewer:gap-2.5"
+      className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-1.5 @xl/viewer:gap-x-2.5"
     >
       <HeaderIconButton label="Back" onClick={onBack}>
         <ArrowLeft className="h-3.5 w-3.5" />
       </HeaderIconButton>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      {/* The title keeps room for the badge: in a narrow viewer the controls wrap below it. */}
+      <div className="flex min-w-0 flex-1 basis-32 items-center gap-2">
         <span className="min-w-0 truncate text-sm font-medium text-text-primary">{title}</span>
         <span className="flex shrink-0 items-center gap-1 rounded-full bg-accent-subtle px-2 py-0.5 text-[11px] font-medium text-accent">
           <Pencil aria-hidden className="h-3 w-3" />
           Annotating
         </span>
       </div>
-      <HeaderIconButton label="Undo" title="Undo (Ctrl+Z)" onClick={onUndo} disabled={!canUndo}>
-        <Undo2 size={16} strokeWidth={2} />
-      </HeaderIconButton>
-      <HeaderIconButton
-        label="Redo"
-        title="Redo (Ctrl+Shift+Z)"
-        onClick={onRedo}
-        disabled={!canRedo}
-      >
-        <Redo2 size={16} strokeWidth={2} />
-      </HeaderIconButton>
-      <HeaderIconButton
-        label="Delete selected shape"
-        title="Delete selected (Del/Backspace)"
-        onClick={onDelete}
-        disabled={!canDelete}
-      >
-        <Trash2 size={16} strokeWidth={2} />
-      </HeaderIconButton>
-      <Divider />
-      <HeaderIconButton label="Zoom out" title="Zoom out (−)" onClick={zoomOut}>
-        <Minus size={16} strokeWidth={2} />
-      </HeaderIconButton>
-      <button
-        type="button"
-        aria-label="Fit"
-        title="Fit width (0)"
-        onClick={fit}
-        className="h-7 min-w-[3rem] shrink-0 rounded-md px-1.5 text-xs tabular-nums text-text-secondary hover:bg-hover hover:text-text-primary"
-      >
-        {Math.round(scale * 100)}%
-      </button>
-      <HeaderIconButton label="Zoom in" title="Zoom in (+)" onClick={zoomIn}>
-        <Plus size={16} strokeWidth={2} />
-      </HeaderIconButton>
-      <Divider />
-      <button
-        type="button"
-        aria-keyshortcuts="Escape"
-        onClick={onDone}
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-control bg-card px-2.5 text-xs font-medium text-text-primary hover:bg-hover"
-      >
-        Done
-        <Kbd>Esc</Kbd>
-      </button>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 @xl/viewer:gap-2.5">
+        <HeaderIconButton label="Undo" title="Undo (Ctrl+Z)" onClick={onUndo} disabled={!canUndo}>
+          <Undo2 size={16} strokeWidth={2} />
+        </HeaderIconButton>
+        <HeaderIconButton
+          label="Redo"
+          title="Redo (Ctrl+Shift+Z)"
+          onClick={onRedo}
+          disabled={!canRedo}
+        >
+          <Redo2 size={16} strokeWidth={2} />
+        </HeaderIconButton>
+        <HeaderIconButton
+          label="Delete selected shape"
+          title="Delete selected (Del/Backspace)"
+          onClick={onDelete}
+          disabled={!canDelete}
+        >
+          <Trash2 size={16} strokeWidth={2} />
+        </HeaderIconButton>
+        <Divider />
+        <HeaderIconButton label="Zoom out" title="Zoom out (−)" onClick={zoomOut}>
+          <Minus size={16} strokeWidth={2} />
+        </HeaderIconButton>
+        <button
+          type="button"
+          aria-label="Fit"
+          title="Fit width (0)"
+          onClick={fit}
+          className="h-7 min-w-[3rem] shrink-0 rounded-md px-1.5 text-xs tabular-nums text-text-secondary hover:bg-hover hover:text-text-primary"
+        >
+          {Math.round(scale * 100)}%
+        </button>
+        <HeaderIconButton label="Zoom in" title="Zoom in (+)" onClick={zoomIn}>
+          <Plus size={16} strokeWidth={2} />
+        </HeaderIconButton>
+        <Divider />
+        <button
+          type="button"
+          aria-keyshortcuts="Escape"
+          onClick={onDone}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-control bg-card px-2.5 text-xs font-medium text-text-primary hover:bg-hover"
+        >
+          Done
+          <Kbd>Esc</Kbd>
+        </button>
+      </div>
     </motion.div>
   )
 }

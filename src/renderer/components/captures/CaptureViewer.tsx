@@ -544,6 +544,7 @@ function ScreenshotTabPanel({
   const docked = annotating && toolbarPosition === 'rail'
   // Set once the Operator moves the tools, so the bar then rises a short way, not from the edge.
   const [movedTools, setMovedTools] = useState(false)
+  const [barHeight, setBarHeight] = useState<number>()
   const reduce = useReduceMotion()
   const zoomMs = reduce ? 0 : ZOOM_MS
 
@@ -689,6 +690,7 @@ function ScreenshotTabPanel({
                   overlayVisible={overlayVisible}
                   drawing={editor.draft !== null}
                   docked={docked}
+                  barHeight={barHeight}
                 />
               )}
               {annotating && !docked && (
@@ -696,6 +698,7 @@ function ScreenshotTabPanel({
                   key="bar"
                   position="bar"
                   fromRail={movedTools}
+                  onBarHeight={setBarHeight}
                   {...toolbarProps}
                 />
               )}

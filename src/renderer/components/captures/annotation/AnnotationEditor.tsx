@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { AnnotationShapeSchema } from '@shared/schemas'
 import { useQuery } from '@tanstack/react-query'
 import { animate } from 'motion/react'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
@@ -58,6 +59,16 @@ interface Props {
 const EMPTY_ANNOTATIONS_VERSION_MARKER = '__empty__'
 const NO_IDS: string[] = []
 
+// A stored label or stroke the schema refuses, such as one with no text or no points, would
+// throw while it is drawn, so the editor reads the layer without it.
+export function readableShapes(shapes: AnnotationShape[]): AnnotationShape[] {
+  return shapes.filter(
+    (shape) =>
+      (shape.kind !== 'label' && shape.kind !== 'draw') ||
+      AnnotationShapeSchema.safeParse(shape).success
+  )
+}
+
 export function AnnotationEditor(props: Props) {
   const {
     captureId,
@@ -103,7 +114,7 @@ export function AnnotationEditor(props: Props) {
   useLayoutEffect(() => {
     if (!held || dirty) return
     if (syncedAnnotationsVersionRef.current === annotationsVersion) return
-    setShapes(bundle?.annotations?.shapes ?? [])
+    setShapes(readableShapes(bundle?.annotations?.shapes ?? []))
     syncedAnnotationsVersionRef.current = annotationsVersion
     setLayerLoaded(true)
   }, [held, dirty, setShapes, bundle?.annotations?.shapes, annotationsVersion])
@@ -278,7 +289,7 @@ export function AnnotationEditor(props: Props) {
   const onPinDrop = async (x: number, y: number) => {
     const tempPinId = crypto.randomUUID()
     const pin = await mutations.upsertPin.mutateAsync({ captureId, id: tempPinId, body: '' })
-    const draft: AnnotationShape = {
+    const dropped: AnnotationShape = {
       kind: 'pin',
       id: crypto.randomUUID(),
       pinId: pin.id,
@@ -286,10 +297,9 @@ export function AnnotationEditor(props: Props) {
       y,
       number: pin.number
     }
-    editor.beginDraft(draft)
-    editor.commitDraft()
-    setPopoverPinShapeId(draft.id)
-    setDraftPinShapeId(draft.id)
+    editor.addShape(dropped)
+    setPopoverPinShapeId(dropped.id)
+    setDraftPinShapeId(dropped.id)
   }
 
   const pinShapes = editor.shapes.filter(isPin).sort((a, b) => a.number - b.number)
@@ -337,6 +347,9 @@ export function AnnotationEditor(props: Props) {
         tool={editor.tool}
         color={editor.drawColor}
         strokeWidth={editor.drawStroke}
+        labelSize={editor.labelSize}
+        onLabelFinish={editor.finishLabel}
+        onDraftCancel={editor.cancelDraft}
         onDraftBegin={editor.beginDraft}
         onDraftExtend={editor.extendDraft}
         onDraftCommit={editor.commitDraft}

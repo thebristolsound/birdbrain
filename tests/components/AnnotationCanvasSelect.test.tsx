@@ -88,6 +88,11 @@ function Harness() {
       onDraftBegin={editor.beginDraft}
       onDraftExtend={editor.extendDraft}
       onDraftCommit={editor.commitDraft}
+      onDraftCancel={editor.cancelDraft}
+      onLabelFinish={editor.finishLabel}
+      labelSize={editor.labelSize}
+      color={editor.drawColor}
+      strokeWidth={editor.drawStroke}
       containerWidth={1000}
       containerHeight={800}
       scale={SCALE}
@@ -163,6 +168,235 @@ function pick(tool: AnnotationTool) {
 }
 
 const selectionBox = () => Konva.stages[0].findOne<Konva.Rect>('.selection-box')
+
+describe('freehand strokes', () => {
+  it('drops one and two samples, then selects a stroke and scales only its points', () => {
+    pick('draw')
+    click([10, 10], null)
+    drag([10, 10], [30, 20])
+    expect(editor.shapes).toEqual(LAYER)
+    expect(editor.canUndo).toBe(false)
+    press([10, 10])
+    move([30, 20])
+    move([50, 30])
+    release([50, 30])
+    const id = editor.selectedId!
+    expect(editor.shapes.at(-1)).toEqual({
+      id,
+      kind: 'draw',
+      points: [10, 10, 30, 20, 50, 30],
+      stroke: '#a855f7',
+      strokeWidth: 3
+    })
+    const stage = Konva.stages[0]
+    stage.draw()
+    expect(stage.find('.resize-handle')).toHaveLength(8)
+    expect(stage.findOne<Konva.Shape>('.freehand')?.lineCap()).toBe('round')
+    drag([60, 40], [100, 60], 'handle-se')
+    expect(editor.shapes.at(-1)).toMatchObject({ points: [10, 10, 50, 30, 90, 50], strokeWidth: 3 })
+    act(() => editor.undo())
+    expect(editor.shapes.at(-1)).toMatchObject({ points: [10, 10, 30, 20, 50, 30] })
+    pick('select')
+    drag([30, 20], [60, 40], id)
+    act(() => editor.setColor('#22c55e'))
+    act(() => editor.setStrokeWidth(10))
+    expect(editor.shapes.at(-1)).toMatchObject({
+      points: [40, 30, 60, 40, 80, 50],
+      stroke: '#22c55e',
+      strokeWidth: 10
+    })
+    act(() => editor.selectMany(['r', id]))
+    act(() => editor.moveSelected(1, 0))
+    expect(editor.shapes[0]).toMatchObject({ x: 101 })
+    expect(editor.shapes.at(-1)).toMatchObject({ points: [41, 30, 61, 40, 81, 50] })
+    act(() => editor.removeSelected())
+    expect(editor.shapes).toEqual(LAYER.slice(1))
+    act(() => editor.undo())
+    expect(editor.shapes.at(-1)?.id).toBe(id)
+  })
+})
+
+describe('labels', () => {
+  const field = () => document.querySelector('textarea')!
+  const type = (value: string) => fireEvent.change(field(), { target: { value } })
+  it('places a label on Escape, cancels an edit, and keeps or removes text in one step', () => {
+    pick('label')
+    click([20, 40], null)
+    expect(document.activeElement).toBe(field())
+    type('   ')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(editor.shapes).toEqual(LAYER)
+    click([20, 40], null)
+    type('WW WW\n<&"')
+    fireEvent.keyDown(field(), { key: 'Escape' })
+    const label = editor.shapes.at(-1)!
+    expect(label).toMatchObject({
+      kind: 'label',
+      x: 20,
+      y: 40,
+      color: '#ef4444',
+      size: 'M',
+      text: 'WW WW\n<&"'
+    })
+    expect(editor.selectedIds).toEqual([label.id])
+    expect(Konva.stages[0].find('.resize-handle').map((h) => h.id())).toEqual([
+      'handle-e',
+      'handle-w'
+    ])
+    click([25, 45], label.id)
+    expect(field().selectionEnd).toBe(field().value.length)
+    type('discard')
+    fireEvent.keyDown(field(), { key: 'Escape' })
+    expect(editor.shapes.at(-1)).toEqual(label)
+    click([25, 45], label.id)
+    type('change')
+    type('changed')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(editor.shapes.at(-1)).toMatchObject({ text: 'changed' })
+    act(() => editor.undo())
+    expect(editor.shapes.at(-1)).toEqual(label)
+    click([25, 45], label.id)
+    type('')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect(editor.shapes).toEqual(LAYER)
+    act(() => editor.undo())
+    expect(editor.shapes.at(-1)).toEqual(label)
+  })
+
+  it('reopens a label on the platform double-click, not on two quick single clicks', () => {
+    pick('label')
+    click([20, 40], null)
+    type('Gate')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    const id = editor.shapes.at(-1)!.id
+    pick('select')
+    click([25, 45], id, { detail: 1 })
+    click([25, 45], id, { detail: 1 })
+    expect(document.querySelector('textarea')).toBeNull()
+    expect(editor.selectedIds).toEqual([id])
+    // Konva pairs clicks, so the pair it hears as one double-click starts here.
+    click([25, 45], id, { detail: 1 })
+    press([25, 45], id, { detail: 2 })
+    release([25, 45], { detail: 2 })
+    expect(field().value).toBe('Gate')
+    expect(editor.selectedIds).toEqual([])
+  })
+
+  it('keeps characters the report cannot draw out of a pasted label', () => {
+    pick('label')
+    click([20, 40], null)
+    type('log\u001b[0m\fpage\u0000\r\nend￿')
+    expect(field().value).toBe('log[0mpage\nend')
+    fireEvent.blur(field())
+    expect(editor.shapes.at(-1)).toMatchObject({ kind: 'label', text: 'log[0mpage\nend' })
+  })
+
+  it('places an open label after a drag that annotating ended before its release', () => {
+    pick('rect')
+    press([10, 10])
+    move([40, 40])
+    editable = false
+    rerender(<Harness />)
+    act(() => editor.cancelDraft())
+    release([40, 40])
+    editable = true
+    rerender(<Harness />)
+    pick('label')
+    click([20, 40], null)
+    expect(document.activeElement).toBe(field())
+    expect(editor.shapes).toEqual(LAYER)
+    expect(editor.canUndo).toBe(false)
+  })
+
+  it('wraps at 60 px, moves and restyles the selected label', () => {
+    pick('label')
+    act(() => editor.setSize('L'))
+    click([20, 40], null)
+    type('WW WW\n<&"')
+    fireEvent.blur(field())
+    pick('select')
+    drag([110, 60], [30, 60], 'handle-e')
+    expect(editor.shapes.at(-1)).toMatchObject({ x: 20, size: 'L', wrapWidth: 60 })
+    const id = editor.selectedId!
+    const node = Konva.stages[0].findOne<Konva.Group>('#' + id)!
+    expect(node.findOne<Konva.Text>('Text')?.text()).toBe('WW\nWW\n<&"')
+    drag([20, 60], [0, 60], 'handle-w')
+    expect(editor.shapes.at(-1)).toMatchObject({ x: 0, wrapWidth: 80 })
+    drag([20, 60], [40, 70], id)
+    act(() => editor.setSize('S'))
+    act(() => editor.setColor('#facc15'))
+    expect(editor.shapes.at(-1)).toMatchObject({ x: 20, y: 50, size: 'S', color: '#facc15' })
+    expect(node.findOne<Konva.Text>('Text')?.fill()).toBe('#09090b')
+    expect(editor.showStroke).toBe(false)
+    act(() => editor.selectMany([id, 'r']))
+    expect(editor.showStroke).toBe(true)
+    act(() => editor.setSize('M'))
+    act(() => editor.setStrokeWidth(6))
+    expect(editor.shapes[0]).toMatchObject({ strokeWidth: 6 })
+    expect(editor.shapes.at(-1)).toMatchObject({ size: 'M' })
+  })
+})
+
+// The stored annotations have not loaded, or the Operator is reading.
+describe('a canvas that is locked', () => {
+  const lock = (locked: boolean) => {
+    editable = !locked
+    rerender(<Harness />)
+  }
+  const field = () => document.querySelector('textarea')
+  const drawStroke = () => {
+    press([10, 10])
+    move([30, 20])
+    move([50, 30])
+    release([50, 30])
+  }
+
+  it('opens no label field with the Text label tool, and does once unlocked', () => {
+    pick('label')
+    lock(true)
+    click([20, 40], null)
+    expect(field()).toBeNull()
+    expect(editor.draft).toBeNull()
+    lock(false)
+    click([20, 40], null)
+    expect(field()).not.toBeNull()
+  })
+
+  it('reopens no placed label on a click with Text label or on a double-click', () => {
+    pick('label')
+    click([20, 40], null)
+    fireEvent.change(field()!, { target: { value: 'Gate' } })
+    fireEvent.keyDown(field()!, { key: 'Enter' })
+    const { id } = editor.shapes.at(-1)!
+    const doubleClick = () => {
+      click([25, 45], id, { detail: 1 })
+      press([25, 45], id, { detail: 2 })
+      release([25, 45], { detail: 2 })
+    }
+    lock(true)
+    click([25, 45], id)
+    expect(field()).toBeNull()
+    pick('select')
+    doubleClick()
+    expect(editor.draft).toBeNull()
+    expect(field()).toBeNull()
+    lock(false)
+    doubleClick()
+    expect(field()?.value).toBe('Gate')
+  })
+
+  it('draws no stroke, and does once unlocked', () => {
+    pick('draw')
+    lock(true)
+    drawStroke()
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toEqual(LAYER)
+    expect(editor.canUndo).toBe(false)
+    lock(false)
+    drawStroke()
+    expect(editor.shapes.at(-1)).toMatchObject({ kind: 'draw', points: [10, 10, 30, 20, 50, 30] })
+  })
+})
 
 describe('clicking annotations', () => {
   it('selects one, and Shift-click adds and removes', () => {
@@ -776,6 +1010,85 @@ describe('touch', () => {
       w: 200,
       h: 100
     })
+  })
+
+  it('draws a freehand stroke with a drag, through every sample', () => {
+    pick('draw')
+    touchDown([50, 50])
+    touchMove([90, 70])
+    touchMove([130, 60])
+    touchUp([130, 60])
+    expect(editor.shapes[LAYER.length]).toMatchObject({
+      kind: 'draw',
+      points: [50, 50, 90, 70, 130, 60],
+      strokeWidth: 3
+    })
+    expect(editor.selectedIds).toEqual([editor.shapes[LAYER.length].id])
+  })
+
+  it('places a label on a tap, keeps its field open past the release, and reopens it on a tap', () => {
+    const field = () => document.querySelector('textarea')
+    pick('label')
+    tap([60, 80], null)
+    expect(document.activeElement).toBe(field())
+    expect(editor.shapes).toEqual(LAYER)
+    fireEvent.change(field()!, { target: { value: 'Gate 4' } })
+    fireEvent.keyDown(field()!, { key: 'Enter' })
+    const label = editor.shapes.at(-1)!
+    expect(label).toMatchObject({ kind: 'label', x: 60, y: 80, text: 'Gate 4' })
+    tap([65, 85], label.id)
+    expect(field()?.value).toBe('Gate 4')
+  })
+
+  it.each(['touch', 'pen'])('finishes an open label on a %s tap away from it', (pointerType) => {
+    pick('label')
+    touchDown([60, 80], null, { pointerType })
+    touchUp([60, 80], { pointerType })
+    const field = document.querySelector('textarea')!
+    fireEvent.change(field, { target: { value: 'Gate 4' } })
+    touchDown([400, 400], null, { pointerType })
+    touchUp([400, 400], { pointerType })
+    expect(document.querySelector('textarea')).toBeNull()
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toHaveLength(LAYER.length + 1)
+    expect(editor.shapes.at(-1)).toMatchObject({ kind: 'label', x: 60, y: 80, text: 'Gate 4' })
+  })
+
+  it('reopens a label on a double tap with Select, and not while reading', () => {
+    const field = () => document.querySelector('textarea')
+    pick('label')
+    tap([60, 80], null)
+    fireEvent.change(field()!, { target: { value: 'Gate 4' } })
+    fireEvent.keyDown(field()!, { key: 'Enter' })
+    const { id } = editor.shapes.at(-1)!
+    pick('select')
+    tap([65, 85], id)
+    expect(field()).toBeNull()
+    expect(editor.selectedIds).toEqual([id])
+    tap([65, 85], id)
+    expect(field()?.value).toBe('Gate 4')
+    expect(editor.selectedIds).toEqual([])
+    fireEvent.keyDown(field()!, { key: 'Escape' })
+    editable = false
+    rerender(<Harness />)
+    tap([65, 85], id)
+    tap([65, 85], id)
+    expect(field()).toBeNull()
+  })
+
+  it('opens no label field and draws no stroke on a locked canvas', () => {
+    editable = false
+    rerender(<Harness />)
+    pick('label')
+    tap([60, 80], null)
+    expect(document.querySelector('textarea')).toBeNull()
+    pick('draw')
+    touchDown([50, 50])
+    touchMove([90, 70])
+    touchMove([130, 60])
+    touchUp([130, 60])
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toEqual(LAYER)
   })
 
   it('draws a box from empty space that selects what it touches', () => {

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { MAX_STROKE_POINTS } from '@shared/freehand'
+import { MIN_LABEL_WIDTH, XML_FORBIDDEN } from '@shared/annotationLabel'
 import { DEFAULT_TSA_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import {
   BOUND_TLS_ABSENCES,
@@ -1554,6 +1556,30 @@ export const WorkingCopyMarkerSchema = z.object({
 const annotationBox = { x: z.number(), y: z.number(), w: z.number(), h: z.number() }
 
 export const AnnotationShapeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('draw'),
+    id: z.string(),
+    points: z
+      .array(z.number())
+      .min(6)
+      .max(2 * MAX_STROKE_POINTS)
+      .refine((points) => points.length % 2 === 0),
+    stroke: z.string().regex(/^#[\da-f]{6}$/i),
+    strokeWidth: z.number().int().min(1).max(10)
+  }),
+  z.object({
+    kind: z.literal('label'),
+    id: z.string(),
+    x: z.number(),
+    y: z.number(),
+    text: z
+      .string()
+      .refine((value) => value.trim().length > 0)
+      .refine((value) => !XML_FORBIDDEN.test(value), 'holds a character XML forbids'),
+    color: z.string().regex(/^#[\da-f]{6}$/i),
+    size: z.enum(['S', 'M', 'L']),
+    wrapWidth: z.number().min(MIN_LABEL_WIDTH).optional()
+  }),
   z.object({
     kind: z.literal('rect'),
     id: z.string(),

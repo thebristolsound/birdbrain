@@ -2,11 +2,15 @@ import { Stage, Layer, Image as KonvaImage, Text } from 'react-konva'
 import useImage from 'use-image'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type Konva from 'konva'
-import type { AnnotationShape } from '@shared/types'
+import { LabelField } from '@renderer/components/captures/annotation/LabelField'
+import { DrawShape } from '@renderer/components/captures/annotation/shapes/DrawShape'
+import { TextShape } from '@renderer/components/captures/annotation/shapes/TextShape'
+import type { AnnotationShape, LabelSize } from '@shared/types'
 import { inDrawingOrder } from '@shared/annotationOrder'
 import type { RosterHue } from '@shared/memberHues'
 import type {
   AnnotationTool,
+  DraftPatch,
   Deletion
 } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { RectShape } from '@renderer/components/captures/annotation/shapes/RectShape'
@@ -59,8 +63,11 @@ interface Props {
   tool?: AnnotationTool
   color?: string
   strokeWidth?: number
+  labelSize?: LabelSize
+  onLabelFinish?: (text: string) => void
+  onDraftCancel?: () => void
   onDraftBegin?: (shape: AnnotationShape) => void
-  onDraftExtend?: (patch: Partial<Omit<AnnotationShape, 'kind' | 'id'>>) => void
+  onDraftExtend?: (patch: DraftPatch) => void
   // Stores the draft, and returns what was stored: nothing when it was too small to keep.
   onDraftCommit?: () => AnnotationShape | null | void
   onPinDrop?: (x: number, y: number) => void
@@ -159,6 +166,9 @@ export function AnnotationCanvas(props: Props) {
     tool = 'select',
     color = '#ef4444',
     strokeWidth = 3,
+    labelSize = 'M',
+    onLabelFinish,
+    onDraftCancel,
     onDraftBegin,
     onDraftExtend,
     onDraftCommit,
@@ -251,6 +261,8 @@ export function AnnotationCanvas(props: Props) {
     moveRef.current = null
     boxRef.current = null
     resizeRef.current = null
+    // A drag cut short by Esc or Shift+A hears no release; the next label must not take it.
+    drawButtonRef.current = null
     offsetRef.current = null
     marqueeRef.current = null
     resizedRef.current = null
@@ -340,7 +352,9 @@ export function AnnotationCanvas(props: Props) {
     const pos = pointer(stage, evt as MouseEvent)
     if (!pos) return
     // Shift keeps a rectangle square and an arrow on 45 degree steps.
-    if (draft.kind === 'arrow') {
+    if (draft.kind === 'draw') {
+      onDraftExtend?.({ point: pos })
+    } else if (draft.kind === 'arrow') {
       const end = evt.shiftKey ? snap45(start, pos) : pos
       onDraftExtend?.({ x2: end.x, y2: end.y })
       setReadoutHandle('end')
@@ -390,6 +404,8 @@ export function AnnotationCanvas(props: Props) {
         if (e.target === stage) onSelect?.([])
         return
       }
+      // A click away finishes the field on blur without starting a second label.
+      if (draft?.kind === 'label') return
       // One gesture at a time: a second button pressed during a move or a box does nothing.
       if (moveRef.current || boxRef.current || resizeRef.current) return
       const pos = stage.getRelativePointerPosition()
@@ -397,6 +413,8 @@ export function AnnotationCanvas(props: Props) {
       // A Shift press before the first move redoes the step from here, not from an older gesture.
       lastPointerRef.current = { clientX: e.evt.clientX, clientY: e.evt.clientY }
       const left = e.evt.button === 0
+      // Otherwise the press blurs the field that just took focus.
+      if (left && tool === 'label') e.evt.preventDefault()
       const handle = (e.target as Konva.Node).getAttr('handle') as Handle | undefined
       const sized = selectedIds.length === 1 && shapes.find((s) => s.id === selectedIds[0])
       if (handle && sized) {
@@ -414,7 +432,13 @@ export function AnnotationCanvas(props: Props) {
       }
       if (e.target !== stage) {
         const slot = e.target.findAncestor('.annotation', true)
-        if (slot && left) pressShape(slot.id(), e, pos)
+        if (slot && left) {
+          const hit = shapes.find((s) => s.id === slot.id())
+          if (tool === 'label' && hit?.kind === 'label') {
+            onSelect?.([])
+            onDraftBegin?.(hit)
+          } else pressShape(slot.id(), e, pos)
+        }
         return
       }
       if (tool === 'select') {
@@ -432,6 +456,12 @@ export function AnnotationCanvas(props: Props) {
       onSelect?.([])
       const x = pos.x
       const y = pos.y
+      if (tool === 'label') {
+        drawButtonRef.current = null
+        if (left)
+          onDraftBegin?.({ kind: 'label', id: uid(), x, y, size: labelSize, color, text: '' })
+        return
+      }
       if (tool === 'pin') {
         onPinDrop?.(x, y)
         return
@@ -441,7 +471,9 @@ export function AnnotationCanvas(props: Props) {
         drawButtonRef.current = e.evt.button
         onDraftBegin?.(shape)
       }
-      if (tool === 'rect') {
+      if (tool === 'draw') {
+        beginDraft({ kind: 'draw', id: uid(), points: [x, y], stroke: color, strokeWidth })
+      } else if (tool === 'rect') {
         beginDraft({
           kind: 'rect',
           id: uid(),
@@ -469,7 +501,19 @@ export function AnnotationCanvas(props: Props) {
         })
       }
     },
-    [editable, tool, color, strokeWidth, selectedIds, shapes, onSelect, onDraftBegin, onPinDrop]
+    [
+      editable,
+      tool,
+      color,
+      strokeWidth,
+      labelSize,
+      draft,
+      selectedIds,
+      shapes,
+      onSelect,
+      onDraftBegin,
+      onPinDrop
+    ]
   )
 
   const handleMouseMove = useCallback(
@@ -566,7 +610,9 @@ export function AnnotationCanvas(props: Props) {
         finishResize()
         return
       }
-      if (!editable || !draft || drawButtonRef.current !== evt.button) return
+      // A label ends in its field, never on a release.
+      if (!editable || !draft || draft.kind === 'label' || drawButtonRef.current !== evt.button)
+        return
       commitDrawn()
     },
     [
@@ -643,6 +689,8 @@ export function AnnotationCanvas(props: Props) {
       handleMouseUp({ button: held.button } as MouseEvent)
     }
     touchRef.current = { id: e.evt.pointerId, button: e.evt.button }
+    // The cancelled press moves no focus, so an open label is finished here, as a click away does.
+    if (draft?.kind === 'label') (document.activeElement as HTMLElement | null)?.blur()
     handleMouseDown(e)
   }
   useEffect(() => {
@@ -668,14 +716,34 @@ export function AnnotationCanvas(props: Props) {
     }
   }, [handleMouseMove, handleMouseUp])
 
+  const reopenLabel = (target: Konva.Node) => {
+    const id = target.findAncestor('.annotation', true)?.id()
+    const hit = shapes.find((s) => s.id === id)
+    if (hit?.kind !== 'label') return
+    onSelect?.([])
+    onDraftBegin?.(hit)
+  }
+
+  // A cancelled touch sends no double-click, so two taps on a label are heard here.
+  const handlePointerDblClick = (e: Konva.KonvaEventObject<PointerEvent>) => {
+    if (e.evt.pointerType !== 'mouse' && editable && tool === 'select') reopenLabel(e.target)
+  }
+
   const handleDblClick = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
       if (!stage) return
-      if (e.target !== stage) return
+      if (e.target !== stage) {
+        // Konva counts any two clicks on one shape within 400 ms, even with a key press and a
+        // tool change between them. The platform's own count says it was one double-click.
+        if (editable && tool === 'select' && e.evt.detail >= 2) {
+          reopenLabel(e.target)
+        }
+        return
+      }
       onResetView?.()
     },
-    [onResetView]
+    [onResetView, editable, tool, shapes, onSelect, onDraftBegin]
   )
 
   // While a drag moves the selection or resizes it, it is drawn where it would land.
@@ -685,10 +753,15 @@ export function AnnotationCanvas(props: Props) {
     if (offset && selected.has(s.id)) return translateShape(s, offset.x, offset.y)
     return s
   })
-  const allShapes = draft ? [...placed, draft] : placed
+  const allShapes = draft ? [...placed.filter((s) => s.id !== draft.id), draft] : placed
   const redacts = allShapes.filter((s) => s.kind === 'redact')
   const markup = allShapes.filter(
-    (s) => s.kind === 'rect' || s.kind === 'highlight' || s.kind === 'arrow'
+    (s) =>
+      s.kind === 'rect' ||
+      s.kind === 'highlight' ||
+      s.kind === 'arrow' ||
+      s.kind === 'label' ||
+      s.kind === 'draw'
   )
   const pins = allShapes.filter((s) => s.kind === 'pin')
   const view = { scale, imageWidth, imageHeight }
@@ -701,6 +774,9 @@ export function AnnotationCanvas(props: Props) {
   const warnedPins = pins.filter((s) => underRedaction.has(s.id))
 
   const drawShape = (s: AnnotationShape, listening: boolean) => {
+    if (s.kind === 'draw') return <DrawShape shape={s} listening={listening} />
+    if (s.kind === 'label')
+      return s === draft ? null : <TextShape shape={s} listening={listening} />
     if (s.kind === 'redact') {
       return (
         <RedactShape
@@ -756,6 +832,7 @@ export function AnnotationCanvas(props: Props) {
       onPointerDown={handlePointerDown}
       onWheel={handleWheel}
       onDblClick={handleDblClick}
+      onPointerDblClick={handlePointerDblClick}
     >
       <Layer listening={false}>
         {image && <KonvaImage image={image} x={0} y={0} width={imageWidth} height={imageHeight} />}
@@ -816,6 +893,16 @@ export function AnnotationCanvas(props: Props) {
   return (
     <>
       {stageElement}
+      {editable && draft?.kind === 'label' && onLabelFinish && onDraftCancel && (
+        <LabelField
+          key={draft.id}
+          label={draft}
+          scale={scale}
+          at={screenAt(draft)}
+          onFinish={onLabelFinish}
+          onCancel={onDraftCancel}
+        />
+      )}
       {sizeText && corner && (
         <div
           data-testid="annotation-size-readout"

@@ -5547,6 +5547,34 @@ describe('export', () => {
       return outputPath
     }
 
+    it('prints a stored label and freehand curve in the HTML report image', async () => {
+      storeLayer(
+        JSON.stringify([
+          { kind: 'label', id: 't', text: 'A', size: 'S', color: '#ef4444', x: 0, y: 0 },
+          {
+            kind: 'draw',
+            id: 'd',
+            points: [2, 22, 12, 2, 22, 22],
+            stroke: '#a855f7',
+            strokeWidth: 4
+          }
+        ])
+      )
+      const html = readFileSync(await exportLayer(), 'utf-8')
+      const image = Buffer.from(
+        html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)![1],
+        'base64'
+      )
+      const { data, info } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+      const pixel = (x: number, y: number) => {
+        const i = (y * info.width + x) * info.channels
+        return [...data.subarray(i, i + 3)]
+      }
+      expect(pixel(4, 4)).toEqual([239, 68, 68])
+      // At t = 2/3 the smoothed curve from (2,22) to (17,12) is at (13.11,8.67).
+      expect(pixel(13, 8)).toEqual([168, 85, 247])
+    })
+
     it('burns a stored layer holding all five kinds into the report image', async () => {
       storeLayer(STORED_LAYER_JSON)
       const html = readFileSync(await exportLayer(), 'utf-8')

@@ -15,8 +15,10 @@ import {
   Redo2,
   Square,
   Trash2,
+  Type,
   Undo2
 } from 'lucide-react'
+import type { LabelSize } from '@shared/types'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import type { ToolbarPosition } from '@renderer/components/captures/annotation/toolbarPosition'
 import { ANNOTATION_COLORS } from '@renderer/components/captures/annotation/toolColors'
@@ -27,6 +29,24 @@ import { TOAST_OFFSET, TOAST_OFFSET_OVER_BAR } from '@renderer/components/ui/toa
 type IconComponent = ComponentType<{ size?: number; strokeWidth?: number }>
 
 // Drawn for the annotation design, on lucide's 24 x 24 grid, as RedactionIcon is.
+function DrawIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
+  return (
+    <svg
+      aria-hidden
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3 17c3-3 4.5-9 8-9 3 0 1 7 4 7s4-4 6-5" />
+    </svg>
+  )
+}
+
 function ArrowIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWidth?: number }) {
   return (
     <svg
@@ -95,7 +115,9 @@ const TOOL_GROUPS: ToolSpec[][] = [
   [
     spec('rect', 'Rectangle', 'R', Square),
     spec('arrow', 'Arrow', 'A', ArrowIcon),
-    spec('highlight', 'Highlight', 'H', Highlighter)
+    spec('highlight', 'Highlight', 'H', Highlighter),
+    spec('label', 'Text label', 'T', Type),
+    spec('draw', 'Free-draw', 'D', DrawIcon)
   ],
   [spec('pin', 'Pin', 'P', MapPin)],
   [spec('redact', 'Redaction', 'X', RedactionIcon, 'Redaction: hidden in the report only')]
@@ -108,6 +130,8 @@ export const TOOL_HINTS: Record<AnnotationTool, string> = {
   rect: 'Drag to draw. Shift for a square.',
   arrow: 'Drag from tail to point. Shift snaps to 45°.',
   highlight: 'Drag across text',
+  label: 'Click to place. Enter to finish.',
+  draw: 'Drag to draw',
   pin: 'Click to drop a pin',
   redact: 'Drag over what the report should hide. The Capture keeps the original.'
 }
@@ -224,6 +248,9 @@ interface BarProps {
   offersColor: boolean
   strokeWidth: number
   setStrokeWidth: (w: number) => void
+  showStroke?: boolean
+  size?: LabelSize
+  setSize?: (size: LabelSize) => void
   overlayVisible: boolean
   setOverlayVisible: (next: boolean) => void
   // Preview report is on, and nothing draws.
@@ -301,6 +328,9 @@ function ToolbarContents({
   offersColor,
   strokeWidth,
   setStrokeWidth,
+  showStroke,
+  size,
+  setSize,
   overlayVisible,
   setOverlayVisible,
   previewing,
@@ -386,7 +416,7 @@ function ToolbarContents({
               className="h-4 w-4 rounded-full border-2 border-card"
               style={{ backgroundColor: color, boxShadow: '0 0 0 1px var(--color-border-strong)' }}
             />
-            <span className="tabular-nums">{strokeWidth} px</span>
+            <span className="tabular-nums">{size ?? `${strokeWidth} px`}</span>
           </button>
           {!styleOpen && <Tooltip label="Color and stroke" side={side} />}
           {styleOpen && (
@@ -437,21 +467,48 @@ function ToolbarContents({
                   </div>
                 </>
               )}
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                Stroke
-              </div>
-              <label className="flex items-center gap-2 text-xs text-text-muted">
-                <span>Stroke</span>
-                <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  value={strokeWidth}
-                  onChange={(e) => setStrokeWidth(Number(e.target.value))}
-                  className="w-24 accent-accent"
-                />
-                <span className="tabular-nums text-text-secondary">{strokeWidth} px</span>
-              </label>
+              {size && (
+                <>
+                  <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                    Size
+                  </div>
+                  <div className="flex rounded-md border border-border bg-surface p-0.5">
+                    {(['S', 'M', 'L'] as const).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={size === value}
+                        onClick={() => setSize?.(value)}
+                        className="flex-1 rounded py-1 text-xs text-text-secondary hover:bg-hover aria-pressed:bg-elevated aria-pressed:font-semibold aria-pressed:text-text-primary"
+                      >
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[11px] text-text-muted">
+                    Label text adapts to stay readable.
+                  </p>
+                </>
+              )}
+              {(showStroke ?? !size) && (
+                <>
+                  <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                    Stroke
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-text-muted">
+                    <span>Stroke</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={10}
+                      value={strokeWidth}
+                      onChange={(e) => setStrokeWidth(Number(e.target.value))}
+                      className="w-24 accent-accent"
+                    />
+                    <span className="tabular-nums text-text-secondary">{strokeWidth} px</span>
+                  </label>
+                </>
+              )}
             </motion.div>
           )}
         </span>
@@ -582,6 +639,7 @@ export function ToolHint({
   drawing,
   docked,
   barHeight = BAR_ROW_HEIGHT,
+  labelHint,
   selectedCount = 0
 }: {
   tool: AnnotationTool
@@ -590,6 +648,7 @@ export function ToolHint({
   // With the tools on the rail the hint drops to where the bar would be.
   docked: boolean
   barHeight?: number
+  labelHint?: string
   selectedCount?: number
 }) {
   const reduce = useReduceMotion()
@@ -598,9 +657,7 @@ export function ToolHint({
   // Hiding puts any drawing tool down, so while hidden the hint says why none will draw.
   const text = !overlayVisible
     ? HIDDEN_HINT
-    : selectedCount > 1
-      ? selectionHint(selectedCount)
-      : TOOL_HINTS[tool]
+    : (labelHint ?? (selectedCount > 1 ? selectionHint(selectedCount) : TOOL_HINTS[tool]))
   return (
     <motion.div
       className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"

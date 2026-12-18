@@ -2,10 +2,16 @@ import { randomUUID } from 'crypto'
 // eslint-disable-next-line no-restricted-imports -- owns the annotations/annotation_pins aggregate's SQL; repo home resolved by 2026-07-11-capture-row-ownership plan
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
 import { listCaseMembers } from '@main/services/db/caseMemberRepo'
-import { assertLiveReference, isCaptureExhibit } from '@main/services/db/workingRowRepo'
+import {
+  assertLiveReference,
+  isCaptureExhibit,
+  isSharedCaseId
+} from '@main/services/db/workingRowRepo'
 import { getInstallationIdIfSet } from '@main/services/installationId'
+import { logger } from '@main/services/logger'
+import { ident } from '@main/services/logSafe'
 import { assertDrawable } from '@main/services/renderAnnotationsSvg'
-import { deleteLocalRow, signLocalRow } from '@main/services/sharing/workingRows'
+import { deleteLocalRow, rewriteLocalRow, signLocalRow } from '@main/services/sharing/workingRows'
 import type {
   AnnotationsBundle,
   AnnotationPin,
@@ -142,9 +148,20 @@ function readBundle(surface: Surface, id: string): AnnotationsBundle {
         ORDER BY number ASC`
     )
     .all({ id, author }) as PinRow[]
+  // The numbers alone: a deleted pin's note is never sent for display (#2541).
+  const deletedPins = getDb()
+    .prepare(
+      `SELECT number FROM ${pins}
+        WHERE ${column} = @id AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NOT NULL AND ${held}
+        ORDER BY number ASC`
+    )
+    .pluck()
+    .all({ id, author }) as number[]
   return {
     annotations: annRow ? rowToAnnotations(surface, id, annRow) : null,
-    pins: pinRows.map((row) => rowToPin(id, row))
+    pins: pinRows.map((row) => rowToPin(id, row)),
+    deletedPins
   }
 }
 
@@ -278,8 +295,113 @@ export function upsertPin(params: UpsertAnnotationPinParams): AnnotationPin {
   return writePin(CAPTURE, params)
 }
 
+// A deleted pin's record stays in every Case, marked deleted, as a Shared Case already kept it
+// (#2538): its number is retired, and restorePin brings the same pin back with its number and
+// note. In a Case nobody shared the note is kept only for that, within the sitting: the startup
+// step and the first share empty it, and a Case Archive carries the record without it
+// (emptyDeletedPinText). In a Case nobody shared, deleting the Capture or the Case removes the
+// record for good. In a Shared Case the Capture's rows stay as tombstones, unless no other member
+// reads that Capture, when this installation's own rows are removed.
+// An image Exhibit's pins keep the same record, by the same rules (#2552): the storage design's
+// deleting and restoring rules name pins, not the table that holds them.
 export function deletePin(pinId: string): void {
-  deleteLocalRow('annotation_pins', { id: pinId })
+  deleteOwnPin(CAPTURE, pinId)
+}
+
+// Undo and redo of a pin's removal. A pin this installation does not hold, or another member's,
+// is refused: there is nothing of its own to bring back.
+export function restorePin(pinId: string): AnnotationPin {
+  return restoreOwnPin(CAPTURE, pinId)
+}
+
+function deleteOwnPin(surface: Surface, pinId: string): void {
+  withTransaction(() => {
+    const row = ownPin(surface, pinId)
+    if (!row || row.deleted_at !== null) return
+    signLocalRow(surface.pins, { id: pinId }, { deletedAt: new Date().toISOString() })
+  })
+}
+
+function restoreOwnPin(surface: Surface, pinId: string): AnnotationPin {
+  return withTransaction(() => {
+    const row = ownPin(surface, pinId)
+    if (!row) throw new Error(`Pin ${pinId} is not held, so it cannot be restored`)
+    if (row.deleted_at !== null) signLocalRow(surface.pins, { id: pinId }, { deletedAt: null })
+    const stored = ownPin(surface, pinId)!
+    return rowToPin(stored.owner_id, stored)
+  })
+}
+
+// This installation's deleted pins whose note is not yet emptied. Deleted text must not travel
+// because the record is kept (storage design, 2026-12-17): a Case nobody shared would offer it to
+// members at its first share, and a Case Archive would carry it.
+const OWN_DELETED_PIN_TEXT = `p.author_installation_id IS NULL AND p.deleted_at IS NOT NULL
+  AND p.body <> ''`
+
+// This installation's deleted pins with a note on the Case's Captures or image Exhibits.
+function ownDeletedPinTextIn(surface: Surface, caseId: string): string[] {
+  const { pins, column, holder } = surface
+  return getDb()
+    .prepare(
+      `SELECT p.id FROM ${pins} p JOIN ${holder} h ON h.id = p.${column}
+        WHERE h.case_id = ? AND ${OWN_DELETED_PIN_TEXT}`
+    )
+    .pluck()
+    .all(caseId) as string[]
+}
+
+// Empties the note of this installation's deleted pins on the Case's Captures and image Exhibits,
+// signing each row again when it verified before. The first share calls it in the transaction
+// that marks the Case shared, before any row is offered. Returns the number of pins emptied.
+export function emptyDeletedPinText(caseId: string): number {
+  return withTransaction(() => {
+    let emptied = 0
+    for (const surface of [CAPTURE, EXHIBIT]) {
+      const empty = getDb().prepare(`UPDATE ${surface.pins} SET body = '' WHERE id = ?`)
+      for (const id of ownDeletedPinTextIn(surface, caseId)) {
+        rewriteLocalRow(surface.pins, { id }, () => empty.run(id))
+        emptied++
+      }
+    }
+    return emptied
+  })
+}
+
+// The startup step: Undo does not outlast the sitting, so nothing needs a deleted pin's note by
+// the next launch. One Case at a time, in every Case nobody shared; a failure in one Case is
+// logged and the rest go on.
+export function emptyUnsharedDeletedPinText(): number {
+  const unshared = ({ pins, column, holder }: Surface): string =>
+    `SELECT h.case_id FROM ${pins} p
+       JOIN ${holder} h ON h.id = p.${column}
+       JOIN cases k ON k.id = h.case_id
+      WHERE k.shared_at IS NULL AND ${OWN_DELETED_PIN_TEXT}`
+  const caseIds = getDb()
+    .prepare(`${unshared(CAPTURE)} UNION ${unshared(EXHIBIT)}`)
+    .pluck()
+    .all() as string[]
+  let emptied = 0
+  for (const caseId of caseIds) {
+    try {
+      emptied += emptyDeletedPinText(caseId)
+    } catch (err) {
+      logger.error('db', 'db.deleted_pin_text_failed', { caseId: ident(caseId) }, err)
+    }
+  }
+  return emptied
+}
+
+// This installation's own pin, deleted or not, with the id of what it is on.
+function ownPin(
+  surface: Surface,
+  pinId: string
+): (PinRow & { deleted_at: string | null; owner_id: string }) | undefined {
+  return getDb()
+    .prepare(
+      `SELECT *, ${surface.column} AS owner_id FROM ${surface.pins}
+        WHERE id = ? AND author_installation_id IS NULL`
+    )
+    .get(pinId) as (PinRow & { deleted_at: string | null; owner_id: string }) | undefined
 }
 
 // --- Image Exhibits (#2552) ---
@@ -327,7 +449,11 @@ export function upsertExhibitPin(params: UpsertAnnotationPinParams): AnnotationP
 }
 
 export function deleteExhibitPin(pinId: string): void {
-  deleteLocalRow('exhibit_annotation_pins', { id: pinId })
+  deleteOwnPin(EXHIBIT, pinId)
+}
+
+export function restoreExhibitPin(pinId: string): AnnotationPin {
+  return restoreOwnPin(EXHIBIT, pinId)
 }
 
 // --- One editor for both (#2552) ---
@@ -371,11 +497,19 @@ export function upsertPinOf(params: UpsertAnnotationPinParams): AnnotationPin {
 
 // A pin id is held in one of the two pin tables, never both: both are keyed by id, and the
 // editor mints each one new.
-export function deletePinOf(pinId: string): void {
-  const onExhibit =
+function onExhibit(pinId: string): boolean {
+  return (
     getDb().prepare('SELECT 1 FROM exhibit_annotation_pins WHERE id = ?').get(pinId) !== undefined
-  if (onExhibit) deleteExhibitPin(pinId)
+  )
+}
+
+export function deletePinOf(pinId: string): void {
+  if (onExhibit(pinId)) deleteExhibitPin(pinId)
   else deletePin(pinId)
+}
+
+export function restorePinOf(pinId: string): AnnotationPin {
+  return onExhibit(pinId) ? restoreExhibitPin(pinId) : restorePin(pinId)
 }
 
 // --- Archive bulk ops (this service owns the annotations/annotation_pins SQL) ---
@@ -390,14 +524,20 @@ export function collectAnnotationsForCase(caseId: string): Record<string, unknow
     .all(caseId) as Record<string, unknown>[]
 }
 
+// A Case nobody shared writes this installation's deleted pins with no note: the record keeps
+// the number retired, and its text is the Operator's only until the sitting ends.
 export function collectAnnotationPinsForCase(caseId: string): Record<string, unknown>[] {
-  return getDb()
+  const rows = getDb()
     .prepare(
       `SELECT p.* FROM annotation_pins p
        JOIN captures c ON c.id = p.capture_id
        WHERE c.case_id = ?`
     )
     .all(caseId) as Record<string, unknown>[]
+  if (isSharedCaseId(caseId)) return rows
+  return rows.map((p) =>
+    p.author_installation_id === null && p.deleted_at !== null ? { ...p, body: '' } : p
+  )
 }
 
 export function importAnnotationRows(rows: Record<string, unknown>[], ctx: ImportCtx): void {
@@ -456,14 +596,20 @@ export function collectExhibitAnnotationsForCase(caseId: string): Record<string,
     .all(caseId) as Record<string, unknown>[]
 }
 
+// As collectAnnotationPinsForCase: a Case nobody shared writes this installation's deleted pins
+// with no note.
 export function collectExhibitAnnotationPinsForCase(caseId: string): Record<string, unknown>[] {
-  return getDb()
+  const rows = getDb()
     .prepare(
       `SELECT p.* FROM exhibit_annotation_pins p
        JOIN exhibits e ON e.id = p.exhibit_id
        WHERE e.case_id = ? ORDER BY p.rowid`
     )
     .all(caseId) as Record<string, unknown>[]
+  if (isSharedCaseId(caseId)) return rows
+  return rows.map((p) =>
+    p.author_installation_id === null && p.deleted_at !== null ? { ...p, body: '' } : p
+  )
 }
 
 export function importExhibitAnnotationRows(rows: Record<string, unknown>[], ctx: ImportCtx): void {

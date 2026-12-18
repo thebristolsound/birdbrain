@@ -48,7 +48,11 @@ const SCALE = 0.5
 let editor: ReturnType<typeof useAnnotationEditor>
 
 function Harness() {
-  editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: () => undefined })
+  editor = useAnnotationEditor({
+    initialShapes: [],
+    onPinRemoved: () => undefined,
+    onPinRestored: () => undefined
+  })
   return (
     <AnnotationCanvas
       imageUrl=""
@@ -214,10 +218,14 @@ const LAYER = [RECT, ARROW, HIGHLIGHT, REDACT, PIN]
 
 describe('known answers: an edit stores these values', () => {
   const onPinRemoved = vi.fn()
+  const onPinRestored = vi.fn()
 
   function loaded() {
     onPinRemoved.mockReset()
-    const hook = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    onPinRestored.mockReset()
+    const hook = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     act(() => hook.result.current.setShapes(LAYER))
     return hook.result
   }
@@ -267,12 +275,23 @@ describe('known answers: an edit stores these values', () => {
     expect(result.current.shapes).toEqual([RECT, HIGHLIGHT, REDACT, PIN])
   })
 
-  it('deletes a pin with its record, and no undo brings the marker back', () => {
+  // Changed by #2538, which keeps a deleted pin's record: undo now puts the marker back in its
+  // place, with the same pin id and number, and restores the record.
+  it('deletes a pin with its record, and undo puts the same pin back in its place', () => {
     const result = loaded()
     act(() => result.current.removeShape('p'))
     expect(result.current.shapes).toEqual([RECT, ARROW, HIGHLIGHT, REDACT])
     expect(onPinRemoved.mock.calls).toEqual([['pin-1']])
     act(() => result.current.undo())
-    expect(result.current.shapes).toEqual([RECT, ARROW, HIGHLIGHT, REDACT])
+    expect(result.current.shapes).toEqual(LAYER)
+    expect(result.current.shapes[4]).toEqual({
+      kind: 'pin',
+      id: 'p',
+      pinId: 'pin-1',
+      number: 1,
+      x: 900,
+      y: 120
+    })
+    expect(onPinRestored.mock.calls).toEqual([['pin-1']])
   })
 })

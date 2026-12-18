@@ -69,6 +69,7 @@ import {
 } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { findOrphans } from '@main/services/db/dbAdmin'
+import { deletePin, getAnnotations, upsertPin } from '@main/services/annotations'
 import { ensureCaseFields } from '@main/services/search/fieldIndex'
 import { getExhibitSearchBuild } from '@main/services/db/searchFieldRepo'
 import { appendFutureEntry } from '../../helpers/futureManifestEntry'
@@ -285,6 +286,31 @@ describe('caseArchive export', () => {
   // 18 since annotations on image Exhibits (#2552): a pre-18 build drops both tables.
   it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 18 since annotations on image Exhibits travel', () => {
     expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(18)
+  })
+
+  // #2538: the record of a deleted pin travels marked deleted, so its number stays retired.
+  it('restores a Case whose pin was deleted with that number still retired', async () => {
+    const second = upsertPin({ captureId: mhtmlCaptureId, body: 'Second' })
+    expect(second.number).toBe(2)
+    deletePin(second.id)
+    const path = join(tempDir, 'deleted-pin.birdbrain')
+    await exportCaseArchive(caseId, path)
+    deleteCase(caseId)
+
+    const { newCaseId } = await importCaseArchive(path)
+    const imported = listCaptures(newCaseId).find((c) => c.url === 'https://example.com/mhtml')!
+    expect(getAnnotations(imported.id).pins.map((p) => [p.number, p.body])).toEqual([
+      [1, 'Pin body']
+    ])
+    // The Case was never shared, so its deleted pin travels with no note (storage design).
+    expect(
+      getDb()
+        .prepare(
+          'SELECT number, body FROM annotation_pins WHERE capture_id = ? AND deleted_at IS NOT NULL'
+        )
+        .all(imported.id)
+    ).toEqual([{ number: 2, body: '' }])
+    expect(upsertPin({ captureId: imported.id, body: 'Third' }).number).toBe(3)
   })
 
   it('exports a .birdbrain archive with header, data, manifest, and files', async () => {

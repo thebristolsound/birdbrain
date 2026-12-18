@@ -140,6 +140,19 @@ export function signLocalRow(table: RowTable, key: RowKey, options: SignOptions 
   })
 }
 
+// Changes this installation's row under `key` through `write`, and signs it again only when its
+// signature verified before, as a member's copy would check it. A row that did not verify keeps
+// the signature it had (storage design, "Clearing a link must not break a signature").
+export function rewriteLocalRow(table: RowTable, key: RowKey, write: () => void): void {
+  withTransaction(() => {
+    const row = readRow(table, key, null)
+    if (!row) throw new Error(`${table} row to rewrite is missing`)
+    const verified = verifiesAsOwn(row)
+    write()
+    if (verified) signLocalRow(table, key)
+  })
+}
+
 // Deletes this installation's live row under `key`: a tombstone, re-signed,
 // when the row belongs to a Shared Case; removed outright otherwise. False
 // when there is no live local row to delete.
@@ -216,10 +229,13 @@ const PARENT_ROWS: Partial<Record<RowTable, Array<{ parent: RowTable; column: st
 
 // Whether this installation's stored row verifies as a member's copy checks it once offered.
 // An archive import keeps a signature made over the source Case, and #1877 clears a note's
-// link without re-signing it, so a signed row can fail.
+// link without re-signing it, so a signed row can fail. A row of a table asked for by name is
+// checked as that request checks it (#2552).
 function verifiesAsOwn(row: StoredRow): boolean {
   const [wire] = toWireRows([row], getInstallationId())
-  return wire !== undefined && verifyWireRow(wire, getPublicKeyPem())
+  if (wire === undefined) return false
+  const accepts = isTableSyncedTable(wire.table) ? isTableSyncedTable : isSyncedTable
+  return verifyWireRow(wire, getPublicKeyPem(), accepts)
 }
 
 // The Owner's rows a Case held before rows were signed (#1910, rulings of 21 and 22 October

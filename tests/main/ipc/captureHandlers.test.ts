@@ -25,7 +25,8 @@ const annotations = vi.hoisted(() => ({
   saveAnnotationsOf: vi.fn(),
   deleteAnnotationsOf: vi.fn(),
   upsertPinOf: vi.fn(),
-  deletePinOf: vi.fn()
+  deletePinOf: vi.fn(),
+  restorePinOf: vi.fn()
 }))
 const defaultCaptureStore = vi.hoisted(() => ({
   readArtifact: vi.fn(),
@@ -230,7 +231,7 @@ describe('captureHandlers', () => {
     })
   })
 
-  it('forwards all five annotations:* channels to the annotations module, which routes by id', () => {
+  it('forwards all six annotations:* channels to the annotations module, which routes by id', () => {
     const { handlers } = setup()
     annotations.getAnnotationsOf.mockReturnValue({ annotations: null, pins: [] })
     annotations.saveAnnotationsOf.mockReturnValue({ id: 'ann-1' })
@@ -249,9 +250,12 @@ describe('captureHandlers', () => {
       { id: 'pin-1' }
     )
     handlers['annotations:deletePin'](caller, 'pin-1')
+    annotations.restorePinOf.mockReturnValue({ id: 'pin-1', number: 1 })
+    expect(handlers['annotations:restorePin'](caller, 'pin-1')).toEqual({ id: 'pin-1', number: 1 })
     handlers['annotations:delete'](caller, 'cap-1')
 
     expect(annotations.deletePinOf).toHaveBeenCalledWith('pin-1')
+    expect(annotations.restorePinOf).toHaveBeenCalledWith('pin-1')
     expect(annotations.deleteAnnotationsOf).toHaveBeenCalledWith('cap-1')
   })
 })

@@ -11,16 +11,27 @@ import { getExhibit } from '@main/services/db/exhibitRepo'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
 import { verifyExhibit } from '@main/services/exhibits'
 import { initManifest } from '@main/services/manifest'
-import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+import {
+  getInstallationId,
+  initInstallationId,
+  resetInstallationId
+} from '@main/services/installationId'
 import { initSettings, updateSettings } from '@main/services/settings'
 import {
+  collectExhibitAnnotationPinsForCase,
   deleteAnnotationsOf,
   deletePinOf,
+  emptyDeletedPinText,
+  emptyUnsharedDeletedPinText,
   getAnnotations,
   getAnnotationsOf,
+  restorePinOf,
   saveAnnotationsOf,
   upsertPinOf
 } from '@main/services/annotations'
+import { isTableSyncedTable, readRow } from '@main/services/db/workingRowRepo'
+import { toWireRows, verifyWireRow } from '@main/services/sharing/workingRows'
+import { getPublicKeyPem } from '@main/services/signingKey'
 import type { AnnotationShape, Exhibit } from '@shared/types'
 
 // Annotations on an image Exhibit (#2552) are kept in tables of their own, beside the file and
@@ -199,5 +210,79 @@ describe('annotations on an image Exhibit (#2552)', () => {
     deleteCase(caseId)
     expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotations').pluck().get()).toBe(0)
     expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+  })
+
+  // The storage design's deleting rules name pins, not the table that holds them, so a deleted pin
+  // on an image keeps its record as one on a Capture does (#2538): its number is retired, Undo
+  // brings it back, and in a Case nobody shared its note does not outlast the sitting.
+  describe('a deleted pin on an image, as on a Capture', () => {
+    const held = (id: string) =>
+      getDb()
+        .prepare(
+          'SELECT number, body, deleted_at IS NOT NULL AS gone FROM exhibit_annotation_pins WHERE id = ?'
+        )
+        .get(id)
+    const verifies = (id: string): boolean => {
+      const [wire] = toWireRows(
+        [readRow('exhibit_annotation_pins', { id }, null)!],
+        getInstallationId()
+      )
+      return wire !== undefined && verifyWireRow(wire, getPublicKeyPem(), isTableSyncedTable)
+    }
+
+    it('retires its number, keeps the record with its note, and comes back with Undo', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      upsertPinOf({ captureId: exhibit.id, body: 'one' })
+      const second = upsertPinOf({ captureId: exhibit.id, body: 'two' })
+      deletePinOf(second.id)
+      expect(held(second.id)).toEqual({ number: 2, body: 'two', gone: 1 })
+      expect(getAnnotationsOf(exhibit.id).deletedPins).toEqual([2])
+      expect(restorePinOf(second.id)).toMatchObject({ id: second.id, number: 2, body: 'two' })
+      deletePinOf(second.id)
+      expect(upsertPinOf({ captureId: exhibit.id, body: 'three' }).number).toBe(3)
+    })
+
+    it('loses its note at startup, signed again, and keeps it in a Shared Case', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      const pin = upsertPinOf({ captureId: exhibit.id, body: 'Deleted note' })
+      deletePinOf(pin.id)
+      const otherCase = createCase({ name: 'Shared' }).id
+      ensureCaseDir(otherCase)
+      initManifest(join(storageRoot, otherCase))
+      const mainCase = caseId
+      caseId = otherCase
+      const sharedExhibit = await commit('dock.png', PNG)
+      caseId = mainCase
+      getDb()
+        .prepare("UPDATE cases SET shared_at = '2026-12-18T00:00:00.000Z' WHERE id = ?")
+        .run(otherCase)
+      const kept = upsertPinOf({ captureId: sharedExhibit.id, body: 'Deleted after the share' })
+      deletePinOf(kept.id)
+
+      expect(emptyUnsharedDeletedPinText()).toBe(1)
+      expect(held(pin.id)).toEqual({ number: 1, body: '', gone: 1 })
+      expect(verifies(pin.id)).toBe(true)
+      expect(held(kept.id)).toEqual({ number: 1, body: 'Deleted after the share', gone: 1 })
+      // The first share runs the same step for its Case; nothing is left to empty.
+      expect(emptyDeletedPinText(caseId)).toBe(0)
+    })
+
+    it('goes into a Case Archive empty, the record still there', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      upsertPinOf({ captureId: exhibit.id, body: 'one' })
+      const gone = upsertPinOf({ captureId: exhibit.id, body: 'Deleted note' })
+      deletePinOf(gone.id)
+      expect(
+        collectExhibitAnnotationPinsForCase(caseId).map((p) => [
+          p.number,
+          p.body,
+          p.deleted_at !== null
+        ])
+      ).toEqual([
+        [1, 'one', false],
+        [2, '', true]
+      ])
+      expect(held(gone.id)).toEqual({ number: 2, body: 'Deleted note', gone: 1 })
+    })
   })
 })

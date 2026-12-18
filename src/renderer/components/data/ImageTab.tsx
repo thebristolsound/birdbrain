@@ -12,6 +12,7 @@ import type { StoredImageRefusal, StoredImageResult } from '@shared/ipc'
 import { MIN_VISIBLE_PX, useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
 import { overlayOwnsKeys } from '@renderer/components/captures/annotation/keyboardShortcuts'
+import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
 import {
   AnnotateButton,
   AnnotationsEyeButton
@@ -416,6 +417,7 @@ export function ImageExhibitEditor({
   onDone: () => void
 }) {
   const { data, isError } = useQuery(storedImageQueryOptions(caseId, exhibitId))
+  const { data: bundle } = useQuery(annotationsQueryOptions(exhibitId))
   const unreadable = isError || data?.status === 'refused'
   useEffect(() => {
     if (unreadable) onDone()
@@ -423,22 +425,41 @@ export function ImageExhibitEditor({
   if (data?.status !== 'read') {
     return <p className="p-4 text-xs text-text-muted">Reading the stored image…</p>
   }
+  // The Capture's Pins tab sits in its details panel beside the viewer (#2541); the Data screen
+  // has none, so the image's tab sits beside its editor, where the editor's legend was.
   return (
-    <div className="@container/viewer flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
-      <ScreenshotTabPanel
-        key={exhibitId}
-        captureId={exhibitId}
-        imageUrl={data.dataUrl}
-        title={name}
-        annotating
-        onStartAnnotating={() => {}}
-        onStopAnnotating={onDone}
-        overlayVisible={overlayVisible}
-        setOverlayVisible={setOverlayVisible}
-        redaction={false}
-        onBack={onDone}
-        placeAtFit
-      />
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="@container/viewer flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+        <ScreenshotTabPanel
+          key={exhibitId}
+          captureId={exhibitId}
+          imageUrl={data.dataUrl}
+          title={name}
+          annotating
+          onStartAnnotating={() => {}}
+          onStopAnnotating={onDone}
+          overlayVisible={overlayVisible}
+          setOverlayVisible={setOverlayVisible}
+          redaction={false}
+          onBack={onDone}
+          placeAtFit
+        />
+      </div>
+      {bundle && (
+        <aside
+          data-testid="image-pins"
+          className="w-72 shrink-0 overflow-y-auto border-l border-border bg-surface"
+        >
+          <PinsTab
+            key={exhibitId}
+            captureId={exhibitId}
+            pins={bundle.pins}
+            deletedPins={bundle.deletedPins}
+            hue={bundle.annotations?.authorHue}
+            subject="image"
+          />
+        </aside>
+      )}
     </div>
   )
 }

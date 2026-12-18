@@ -3,6 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 export const MIN_USER_SCALE = 0.5
 export const MAX_ABS_SCALE = 8
 export const MIN_VISIBLE_PX = 64
+// Screen pixels a revealed point keeps from the view's edges: more above, where a pin's marker
+// stands over its point, and below, where the annotation toolbar floats over the view.
+const REVEAL_MARGIN = 24
+const REVEAL_MARGIN_TOP = 56
+const REVEAL_MARGIN_BOTTOM = 80
 
 interface View {
   userScale: number
@@ -171,6 +176,33 @@ export function useZoomPan(opts: Options) {
     [imageWidth, imageHeight, containerWidth, containerHeight, scale, stopAnimation]
   )
 
+  // Brings an image point into view, as a pin chosen from the Pins tab is: the view stays where
+  // it is when the point already shows with room for its marker, and otherwise centres on it at
+  // the same zoom.
+  const reveal = useCallback(
+    (x: number, y: number, durationMs: number) => {
+      const from = targetRef.current ?? { userScale, panX, panY }
+      const at = from.userScale * fitScale
+      const sx = x * at + from.panX
+      const sy = y * at + from.panY
+      const inside =
+        sx >= REVEAL_MARGIN &&
+        sx <= containerWidth - REVEAL_MARGIN &&
+        sy >= REVEAL_MARGIN_TOP &&
+        sy <= containerHeight - REVEAL_MARGIN_BOTTOM
+      if (inside) return
+      moveTo(
+        {
+          userScale: from.userScale,
+          panX: containerWidth / 2 - x * at,
+          panY: containerHeight / 2 - y * at
+        },
+        durationMs
+      )
+    },
+    [userScale, panX, panY, fitScale, containerWidth, containerHeight, moveTo]
+  )
+
   const reset = useCallback(() => {
     stopAnimation()
     setUserScale(1)
@@ -192,6 +224,7 @@ export function useZoomPan(opts: Options) {
     zoomStep,
     actualSize,
     fit,
+    reveal,
     reset
   }
 }

@@ -277,6 +277,7 @@ export const IPC_CHANNELS = {
   ANNOTATIONS_DELETE: 'annotations:delete',
   ANNOTATIONS_UPSERT_PIN: 'annotations:upsertPin',
   ANNOTATIONS_DELETE_PIN: 'annotations:deletePin',
+  ANNOTATIONS_RESTORE_PIN: 'annotations:restorePin',
 
   // Extension
   EXTENSION_PATH: 'extension:path',
@@ -1479,6 +1480,7 @@ export interface IpcInvokeContract {
   'annotations:delete': { args: [captureId: string]; result: void }
   'annotations:upsertPin': { args: [params: UpsertAnnotationPinParams]; result: AnnotationPin }
   'annotations:deletePin': { args: [pinId: string]; result: void }
+  'annotations:restorePin': { args: [pinId: string]; result: AnnotationPin }
 
   'extractedData:categories': { args: [caseId: string]; result: ExtractedDataCategory[] }
   'extractedData:subcategories': {

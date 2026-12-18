@@ -7,21 +7,27 @@ import { useAnnotationEditor } from '@renderer/components/captures/annotation/us
 
 describe('useAnnotationEditor', () => {
   const onPinRemoved = vi.fn()
+  const onPinRestored = vi.fn()
 
   beforeEach(() => {
     onPinRemoved.mockReset()
+    onPinRestored.mockReset()
     localStorage.clear()
   })
 
   it('initialises with select tool and given shapes', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     expect(result.current.tool).toBe('select')
     expect(result.current.shapes).toEqual([])
     expect(result.current.dirty).toBe(false)
   })
 
   it('beginDraft + commitDraft adds a shape and pushes to undo stack', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     act(() => result.current.setTool('rect'))
     act(() =>
       result.current.beginDraft({
@@ -43,7 +49,9 @@ describe('useAnnotationEditor', () => {
   })
 
   it('undo restores previous shape state, redo re-applies', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     act(() =>
       result.current.beginDraft({
         kind: 'rect',
@@ -66,7 +74,7 @@ describe('useAnnotationEditor', () => {
 
   it('keeps a color for each drawing tool and one shared stroke, across a remount', () => {
     const { result, unmount } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [], onPinRemoved })
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
     )
     expect(result.current.drawColor).toBe('#ef4444')
     act(() => result.current.setTool('arrow'))
@@ -80,7 +88,9 @@ describe('useAnnotationEditor', () => {
     expect(result.current.drawStroke).toBe(7)
     unmount()
 
-    const again = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const again = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     act(() => again.result.current.setTool('arrow'))
     expect(again.result.current.drawColor).toBe('#3b82f6')
     expect(again.result.current.drawStroke).toBe(7)
@@ -95,7 +105,9 @@ describe('useAnnotationEditor', () => {
     'starts each tool from the earlier shared color %s only when it is still offered',
     (shared, rect, arrow, highlight) => {
       localStorage.setItem('birdbrain.annotation.color', shared)
-      const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+      const { result } = renderHook(() =>
+        useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+      )
       const drawn = (tool: 'rect' | 'arrow' | 'highlight') => {
         act(() => result.current.setTool(tool))
         return result.current.drawColor
@@ -107,7 +119,9 @@ describe('useAnnotationEditor', () => {
   it('keeps the color a tool has of its own over the earlier shared one', () => {
     localStorage.setItem('birdbrain.annotation.color', '#22c55e')
     localStorage.setItem('birdbrain.annotation.toolColors', JSON.stringify({ arrow: '#a855f7' }))
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     act(() => result.current.setTool('arrow'))
     expect(result.current.drawColor).toBe('#a855f7')
     act(() => result.current.setTool('rect'))
@@ -116,12 +130,16 @@ describe('useAnnotationEditor', () => {
 
   it.each(['0', '11', '2.5', 'wide'])('reads a stored stroke of %s as the 3 px default', (raw) => {
     localStorage.setItem('birdbrain.annotation.strokeWidth', raw)
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     expect(result.current.drawStroke).toBe(3)
   })
 
   it('offers no color while a pin or a Redaction is in hand', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     for (const tool of ['pin', 'redact'] as const) {
       act(() => result.current.setTool(tool))
       expect(result.current.offersColor).toBe(false)
@@ -143,7 +161,7 @@ describe('useAnnotationEditor', () => {
       strokeWidth: 2
     }
     const { result } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [rect], onPinRemoved })
+      useAnnotationEditor({ initialShapes: [rect], onPinRemoved, onPinRestored })
     )
     act(() => result.current.select('r'))
     expect(result.current.color).toBe('#f59e0b')
@@ -175,7 +193,7 @@ describe('useAnnotationEditor', () => {
       strokeWidth: 3
     }
     const { result } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [rect], onPinRemoved })
+      useAnnotationEditor({ initialShapes: [rect], onPinRemoved, onPinRestored })
     )
     act(() => result.current.setTool('rect'))
     act(() => result.current.select('r'))
@@ -203,7 +221,7 @@ describe('useAnnotationEditor', () => {
       strokeWidth: 3
     }
     const { result } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [rect], onPinRemoved })
+      useAnnotationEditor({ initialShapes: [rect], onPinRemoved, onPinRestored })
     )
     act(() => result.current.select('r'))
     act(() => result.current.setColor('#22c55e'))
@@ -225,7 +243,7 @@ describe('useAnnotationEditor', () => {
       mode: 'solid'
     }
     const { result } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [redact], onPinRemoved })
+      useAnnotationEditor({ initialShapes: [redact], onPinRemoved, onPinRestored })
     )
     act(() => result.current.select('x'))
     expect(result.current.offersColor).toBe(false)
@@ -240,7 +258,8 @@ describe('useAnnotationEditor', () => {
         initialShapes: [
           { kind: 'rect', id: 's1', x: 0, y: 0, w: 1, h: 1, stroke: '#000', strokeWidth: 1 }
         ],
-        onPinRemoved
+        onPinRemoved,
+        onPinRestored
       })
     )
     act(() => result.current.select('s1'))
@@ -251,16 +270,17 @@ describe('useAnnotationEditor', () => {
     expect(result.current.shapes).toHaveLength(1)
   })
 
-  it('removeShape takes a pin off the canvas and out of undo and redo', () => {
+  // #2538: a pin's record is kept when its marker goes, so removing a pin is an undo step like
+  // any other, and undo or redo restores the record it had.
+  it('removeShape takes a pin off as an undo step, and undo restores the same pin', () => {
     const keep = { kind: 'pin' as const, id: 'keep', pinId: 'p1', number: 1, x: 0, y: 0 }
     const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
     const { result } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [keep], onPinRemoved })
+      useAnnotationEditor({ initialShapes: [keep], onPinRemoved, onPinRestored })
     )
     act(() => result.current.beginDraft(gone))
     act(() => result.current.commitDraft())
     act(() => result.current.updateShape({ ...gone, x: 9 }))
-    act(() => result.current.undo())
     act(() => result.current.select('gone'))
     act(() => result.current.removeShape('gone'))
 
@@ -268,52 +288,31 @@ describe('useAnnotationEditor', () => {
     expect(result.current.shapes).toEqual([keep])
     expect(result.current.selectedId).toBeNull()
     expect(result.current.dirty).toBe(true)
+
+    act(() => result.current.undo())
+    expect(result.current.shapes).toEqual([keep, { ...gone, x: 9 }])
+    expect(onPinRestored.mock.calls).toEqual([['p2']])
     act(() => result.current.redo())
     expect(result.current.shapes).toEqual([keep])
-    act(() => result.current.undo())
-    act(() => result.current.undo())
-    expect(result.current.shapes).toEqual([keep])
+    expect(onPinRemoved.mock.calls).toEqual([['p2'], ['p2']])
   })
 
-  it('removeShape keeps a moved pin out of undo and re-marks a saved editor dirty', () => {
+  it('removeShape of a pin re-marks a saved editor dirty', () => {
     const keep = { kind: 'pin' as const, id: 'keep', pinId: 'p1', number: 1, x: 0, y: 0 }
     const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
     const { result } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [keep], onPinRemoved })
+      useAnnotationEditor({ initialShapes: [keep, gone], onPinRemoved, onPinRestored })
     )
-    act(() => result.current.beginDraft(gone))
-    act(() => result.current.commitDraft())
-    act(() => result.current.updateShape({ ...gone, x: 9 }))
     act(() => result.current.clearDirty(result.current.shapes))
     act(() => result.current.removeShape('gone'))
-
     expect(result.current.dirty).toBe(true)
-    act(() => result.current.undo())
-    expect(result.current.shapes).toEqual([keep])
   })
 
-  it('removeShape of a pin leaves no undo step that changes nothing', () => {
-    const keep = { kind: 'pin' as const, id: 'keep', pinId: 'p1', number: 1, x: 0, y: 0 }
-    const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
-    const { result } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [keep], onPinRemoved })
-    )
-    act(() => result.current.updateShape({ ...keep, x: 3 }))
-    act(() => result.current.beginDraft(gone))
-    act(() => result.current.commitDraft())
-    act(() => result.current.removeShape('gone'))
-
-    // One press undoes the move made before the pin was dropped.
-    act(() => result.current.undo())
-    expect(result.current.shapes).toEqual([keep])
-    expect(result.current.canUndo).toBe(false)
-  })
-
-  it('undoing a pin reports its record once under StrictMode, and redo has no step for it', () => {
+  it('undoing a dropped pin removes its record once under StrictMode, and redo restores it once', () => {
     const keep = { kind: 'pin' as const, id: 'keep', pinId: 'p1', number: 1, x: 0, y: 0 }
     const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
     const { result } = renderHook(
-      () => useAnnotationEditor({ initialShapes: [keep], onPinRemoved }),
+      () => useAnnotationEditor({ initialShapes: [keep], onPinRemoved, onPinRestored }),
       { wrapper: StrictMode }
     )
     act(() => result.current.beginDraft(gone))
@@ -322,18 +321,49 @@ describe('useAnnotationEditor', () => {
     // A save reads the layer back as copies.
     act(() => result.current.setShapes([{ ...keep }, { ...gone }]))
     expect(onPinRemoved).not.toHaveBeenCalled()
+    expect(onPinRestored).not.toHaveBeenCalled()
 
     act(() => result.current.undo())
     expect(onPinRemoved.mock.calls).toEqual([['p2']])
     expect(result.current.shapes).toEqual([keep])
     expect(result.current.selectedId).toBeNull()
-    expect(result.current.canRedo).toBe(false)
+    expect(result.current.canRedo).toBe(true)
+
+    act(() => result.current.redo())
+    expect(onPinRestored.mock.calls).toEqual([['p2']])
+    expect(result.current.shapes).toEqual([keep, gone])
+  })
+
+  it('an undo or redo that only moves a pin restores and removes no record', () => {
+    const pin = { kind: 'pin' as const, id: 'p', pinId: 'p1', number: 1, x: 0, y: 0 }
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [pin], onPinRemoved, onPinRestored })
+    )
+    act(() => result.current.updateShape({ ...pin, x: 7 }))
+    act(() => result.current.undo())
+    act(() => result.current.redo())
+    expect(result.current.shapes).toEqual([{ ...pin, x: 7 }])
+    expect(onPinRemoved).not.toHaveBeenCalled()
+    expect(onPinRestored).not.toHaveBeenCalled()
+  })
+
+  it('a dropped pin restores no record: it was just stored', () => {
+    const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
+    act(() => result.current.beginDraft(gone))
+    act(() => result.current.commitDraft())
+    expect(result.current.shapes).toEqual([gone])
+    expect(onPinRestored).not.toHaveBeenCalled()
   })
 
   it('undoing a pin keeps another shape selected', () => {
     const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 20, h: 20, color: '#ff0' }
     const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [box], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [box], onPinRemoved, onPinRestored })
+    )
     act(() => result.current.beginDraft(gone))
     act(() => result.current.commitDraft())
     act(() => result.current.select('h'))
@@ -343,26 +373,29 @@ describe('useAnnotationEditor', () => {
     expect(result.current.selectedId).toBe('h')
   })
 
-  it('removing a pin keeps the redo step of another shape', () => {
+  it('removing a pin is an edit, so it ends the redo of another shape', () => {
     const gone = { kind: 'pin' as const, id: 'gone', pinId: 'p2', number: 2, x: 5, y: 5 }
     const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 20, h: 20, color: '#ff0' }
     const { result } = renderHook(() =>
-      useAnnotationEditor({ initialShapes: [gone], onPinRemoved })
+      useAnnotationEditor({ initialShapes: [gone], onPinRemoved, onPinRestored })
     )
     act(() => result.current.beginDraft(box))
     act(() => result.current.commitDraft())
     act(() => result.current.undo())
     act(() => result.current.removeShape('gone'))
     expect(result.current.shapes).toEqual([])
-    expect(result.current.canRedo).toBe(true)
+    expect(result.current.canRedo).toBe(false)
 
-    act(() => result.current.redo())
-    expect(result.current.shapes).toEqual([box])
+    act(() => result.current.undo())
+    expect(result.current.shapes).toEqual([gone])
+    expect(onPinRestored.mock.calls).toEqual([['p2']])
   })
 
   it('setShapes, which loads the stored layer, reports no pin as removed', () => {
     const pin = { kind: 'pin' as const, id: 'p', pinId: 'p1', number: 1, x: 0, y: 0 }
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [pin], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [pin], onPinRemoved, onPinRestored })
+    )
     act(() => result.current.setShapes([]))
     expect(result.current.shapes).toEqual([])
     expect(result.current.dirty).toBe(false)
@@ -370,7 +403,9 @@ describe('useAnnotationEditor', () => {
   })
 
   it('cancelDraft clears the draft without committing', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     act(() =>
       result.current.beginDraft({
         kind: 'rect',
@@ -396,7 +431,8 @@ describe('useAnnotationEditor', () => {
         initialShapes: [
           { kind: 'rect', id: 's1', x: 0, y: 0, w: 10, h: 10, stroke: '#000', strokeWidth: 1 }
         ],
-        onPinRemoved
+        onPinRemoved,
+        onPinRestored
       })
     )
     act(() =>
@@ -418,7 +454,9 @@ describe('useAnnotationEditor', () => {
   })
 
   it('canUndo and canRedo reflect stack state', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     expect(result.current.canUndo).toBe(false)
     expect(result.current.canRedo).toBe(false)
     act(() =>
@@ -444,9 +482,12 @@ describe('useAnnotationEditor', () => {
   // The pin drop begins and commits its draft in one batch, so the commit runs
   // during render, where StrictMode calls state updaters twice.
   it('commits a draft begun in the same batch once under StrictMode', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }), {
-      wrapper: StrictMode
-    })
+    const { result } = renderHook(
+      () => useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored }),
+      {
+        wrapper: StrictMode
+      }
+    )
     act(() => {
       result.current.beginDraft({ kind: 'pin', id: 'p1', pinId: 'pin-1', x: 1, y: 1, number: 1 })
       result.current.commitDraft()
@@ -469,7 +510,9 @@ describe('useAnnotationEditor', () => {
       mode: 'solid' as const
     }
     const box = { kind: 'highlight' as const, id: 'h', x: 1, y: 1, w: 20, h: 20, color: '#ff0' }
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [pin], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [pin], onPinRemoved, onPinRestored })
+    )
     const draw = (shape: AnnotationShape) =>
       act(() => {
         result.current.beginDraft(shape)
@@ -501,7 +544,9 @@ describe('useAnnotationEditor', () => {
   })
 
   it('accepts the hand tool', () => {
-    const { result } = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+    )
     act(() => result.current.setTool('hand'))
     expect(result.current.tool).toBe('hand')
   })

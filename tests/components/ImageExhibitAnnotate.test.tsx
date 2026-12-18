@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import type { AnnotationShape, InventoryExhibitRow } from '@shared/types'
@@ -106,7 +106,9 @@ beforeEach(() => {
             updatedBy: null
           }
         : null,
-    pins: []
+    pins: [],
+    // A pin deleted earlier: its number stays retired (#2538).
+    deletedPins: id === 'img-a' ? [1] : []
   }))
   fakeBridge({
     exhibits: {
@@ -137,7 +139,8 @@ beforeEach(() => {
       get: getAnnotations,
       save: vi.fn(async () => null),
       upsertPin: vi.fn(),
-      deletePin: vi.fn()
+      deletePin: vi.fn(),
+      restorePin: vi.fn()
     }
   })
 })
@@ -211,6 +214,12 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     // The editor takes the table's and the strip's place.
     expect(screen.queryByTestId('artifact-tabs')).toBeNull()
     expect((await screen.findByTestId('editor-canvas')).textContent).toBe('saved')
+    // The Capture's Pins tab, beside the editor, for this image.
+    const pinsTab = within(await screen.findByTestId('image-pins'))
+    expect(pinsTab.getByPlaceholderText('Search pins on this image')).toBeTruthy()
+    expect(pinsTab.getByTestId('pins-tab-deleted').textContent).toBe(
+      'Pin 1 deleted. Numbers are never reused.'
+    )
     const tools = [...bar.querySelectorAll('button[aria-pressed]')].map((b) =>
       b.getAttribute('aria-label')
     )

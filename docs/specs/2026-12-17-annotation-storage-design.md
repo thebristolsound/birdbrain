@@ -273,8 +273,13 @@ The new tables never appear in a `rows` answer. A new request asks for one named
 - **Only rows that members can place are offered.** An Exhibit from before an archive import never
   reaches members, and one row on it would roll back every session's image annotations for good. The
   listener must apply the `membersHold` test that `rowsSince` in `session.ts` applies today. The
-  Note of a pin on such an Exhibit is held back by the same test, since it has no `capture_id` to
-  test.
+  Note of a pin on such an Exhibit is held back by the same test. It has no `capture_id`, so the
+  test reads the Exhibit of the image pin that shares the Note's id.
+- **A tag applied to that Note is held back with it.** Correction made by #2552: this document
+  first held back the Note alone. The `note_tags` test read only the Note's `capture_id`, which is
+  empty here, so the tag application was offered. A member that holds no such Note then fails the
+  `note_tags` foreign key, and `applyRows` rolls back every ordinary row of every session. The
+  `note_tags` test now reads what the Note needs, as the Note's own test does.
 
 A member who updates asks for the new tables with a cursor of 0, and so receives every row any
 updated member holds. Nothing has to be repaired, because an older release never saw the rows and no
@@ -409,6 +414,8 @@ Tests that #2552 must add:
 - An updated member receives every row after an older relay.
 - An image pin received while a `rows` answer rolled back does not move the cursor for `rows`.
 - An image Exhibit that members cannot hold stops no other row.
+- A tagged pin Note on an image Exhibit that members cannot hold stops no other row, and neither
+  the Note nor its tag application reaches them.
 - A known-answer test fixes the signed envelope of both new tables.
 - The answer `protocol-error` from an older listener is not reported as a failure.
 - A row that names a Capture is refused.

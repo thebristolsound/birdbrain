@@ -269,7 +269,7 @@ An Operator's per-Capture bookmark, used to filter the capture list. Purely orga
 _Avoid_: pin, star.
 
 **Annotation**:
-A geometric shape drawn over a Capture's screenshot - rectangle, arrow, highlight, redaction, or pin.
+A geometric shape drawn over a Capture's screenshot or an image Exhibit - rectangle, arrow, highlight, redaction, or pin. The image is never changed. An image Exhibit takes no Redaction until the report prints image Exhibits.
 _Avoid_: markup, drawing, note.
 
 **Pin**:

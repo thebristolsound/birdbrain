@@ -6,10 +6,19 @@ import {
   type PointerEvent,
   type WheelEvent
 } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Minus, Plus } from 'lucide-react'
 import type { StoredImageRefusal, StoredImageResult } from '@shared/ipc'
 import { MIN_VISIBLE_PX, useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
+import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
+import {
+  AnnotateButton,
+  AnnotationsEyeButton
+} from '@renderer/components/captures/CaptureViewerToolbar'
+import { ScreenshotTabPanel } from '@renderer/components/captures/CaptureViewer'
 import { countText } from '@renderer/components/data/mhtmlPartsModel'
+import { annotationsQueryOptions } from '@renderer/lib/api/annotations'
+import { storedImageQueryOptions } from '@renderer/lib/api/exhibits'
 
 // The Data screen's Image tab (#2551): the stored file of an image Exhibit or a pooled image,
 // with the zoom and pan of a Capture's Screenshot view. It shows the bytes main read and makes
@@ -79,13 +88,65 @@ function Notice({ children }: { children: string }) {
 const BUTTON =
   'flex h-8 items-center justify-center rounded-lg text-text-muted hover:bg-elevated hover:text-text-primary'
 
-function StoredImage({ name, dataUrl }: { name: string; dataUrl: string }) {
+// The annotations of an image Exhibit (#2552), shown over its picture while reading. A pooled
+// image is no Exhibit yet and takes none.
+export interface ImageAnnotations {
+  exhibitId: string
+  overlayVisible: boolean
+  toggleOverlay: () => void
+  // Opens the Capture's editor on the picture, which reads the stored file again.
+  onAnnotate: () => void
+}
+
+/**
+ * An image Exhibit's annotations as stored, over its picture and moving with it. It takes no
+ * pointer, so the picture still pans and zooms under it.
+ */
+function AnnotationLayer({
+  exhibitId,
+  ...view
+}: {
+  exhibitId: string
+  imageWidth: number
+  imageHeight: number
+  containerWidth: number
+  containerHeight: number
+  scale: number
+  panX: number
+  panY: number
+}) {
+  const { data: bundle } = useQuery(annotationsQueryOptions(exhibitId))
+  const shapes = bundle?.annotations?.shapes ?? []
+  if (shapes.length === 0) return null
+  return (
+    <div className="pointer-events-none absolute inset-0" data-testid="image-tab-annotations">
+      <AnnotationCanvas
+        {...view}
+        shapes={shapes}
+        draft={null}
+        pinHue={bundle?.annotations?.authorHue}
+      />
+    </div>
+  )
+}
+
+function StoredImage({
+  name,
+  dataUrl,
+  annotations
+}: {
+  name: string
+  dataUrl: string
+  annotations?: ImageAnnotations
+}) {
   const surface = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number } | null>(null)
   const [container, setContainer] = useState<Size>({ width: 0, height: 0 })
   const [image, setImage] = useState<Size | null>(null)
   const [undecodable, setUndecodable] = useState(false)
-  const [incomplete, setIncomplete] = useState(false)
+  // Whether the decoder read the picture to its end; null until it answers.
+  const [decoded, setDecoded] = useState<boolean | null>(null)
+  const incomplete = decoded === false
 
   const { width: cw, height: ch } = container
   const iw = image?.width ?? 0
@@ -128,7 +189,7 @@ function StoredImage({ name, dataUrl }: { name: string; dataUrl: string }) {
     if (!shown) return
     let current = true
     void decodesInFull(dataUrl).then((whole) => {
-      if (current) setIncomplete(!whole)
+      if (current) setDecoded(whole)
     })
     return () => {
       current = false
@@ -146,6 +207,8 @@ function StoredImage({ name, dataUrl }: { name: string; dataUrl: string }) {
   const zoomIn = () => zoomCentre(1.25)
   const zoomOut = () => zoomCentre(0.8)
   const oneToOne = () => zoomCentre(1 / fitScale / userScale)
+  // Only a picture read to its end is annotated, so no annotation is placed on part of one.
+  const canAnnotate = annotations !== undefined && shown && decoded === true
 
   // The Screenshot view's zoom keys. Attached on every render, so they act on the current view.
   useEffect(() => {
@@ -158,7 +221,12 @@ function StoredImage({ name, dataUrl }: { name: string; dataUrl: string }) {
       else if (event.key === '-') zoomOut()
       else if (event.key === '0') reset()
       else if (event.key === '1') oneToOne()
-      else return
+      // A Capture's screenshot keys for its annotations: Shift+A hides and shows them, E edits.
+      else if (annotations && event.shiftKey && (event.key === 'A' || event.key === 'a')) {
+        if (!event.repeat) annotations.toggleOverlay()
+      } else if (canAnnotate && !event.shiftKey && (event.key === 'e' || event.key === 'E')) {
+        if (!event.repeat) annotations.onAnnotate()
+      } else return
       event.preventDefault()
     }
     window.addEventListener('keydown', onKeyDown)
@@ -202,7 +270,7 @@ function StoredImage({ name, dataUrl }: { name: string; dataUrl: string }) {
     )
   }
   return (
-    <div className="flex h-full flex-col" data-testid="image-tab">
+    <div className="@container/viewer flex h-full flex-col" data-testid="image-tab">
       {incomplete && (
         <p
           role="alert"
@@ -247,6 +315,28 @@ function StoredImage({ name, dataUrl }: { name: string; dataUrl: string }) {
             onError={() => setUndecodable(true)}
           />
         </div>
+        {shown && annotations?.overlayVisible && (
+          <AnnotationLayer
+            exhibitId={annotations.exhibitId}
+            imageWidth={iw}
+            imageHeight={ih}
+            containerWidth={cw}
+            containerHeight={ch}
+            scale={scale}
+            panX={left + panX}
+            panY={panY}
+          />
+        )}
+        {shown && annotations && (
+          <div className="absolute right-3 top-3 z-20 flex items-center gap-1 rounded-lg border border-border-strong bg-card p-1 shadow-[var(--shadow-menu)]">
+            <AnnotationsEyeButton
+              visible={annotations.overlayVisible}
+              disabled={false}
+              onToggle={annotations.toggleOverlay}
+            />
+            <AnnotateButton disabled={!canAnnotate} onClick={annotations.onAnnotate} />
+          </div>
+        )}
         {shown && (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
             <div
@@ -289,7 +379,63 @@ function StoredImage({ name, dataUrl }: { name: string; dataUrl: string }) {
   )
 }
 
-export function ImageTab({ name, result }: { name: string; result: StoredImageResult }) {
+export function ImageTab({
+  name,
+  result,
+  annotations
+}: {
+  name: string
+  result: StoredImageResult
+  annotations?: ImageAnnotations
+}) {
   if (result.status === 'refused') return <Notice>{refusalSentence(result.refusal)}</Notice>
-  return <StoredImage name={name} dataUrl={result.dataUrl} />
+  return <StoredImage name={name} dataUrl={result.dataUrl} annotations={annotations} />
+}
+
+/**
+ * A Capture's editor on an image Exhibit (#2552), with the Redaction tool left out until the
+ * report prints these images. It reads the stored file again, and leaves when the file no longer
+ * reads as an image.
+ */
+export function ImageExhibitEditor({
+  caseId,
+  exhibitId,
+  name,
+  overlayVisible,
+  setOverlayVisible,
+  onDone
+}: {
+  caseId: string
+  exhibitId: string
+  name: string
+  overlayVisible: boolean
+  setOverlayVisible: (next: boolean) => void
+  onDone: () => void
+}) {
+  const { data, isError } = useQuery(storedImageQueryOptions(caseId, exhibitId))
+  const unreadable = isError || data?.status === 'refused'
+  useEffect(() => {
+    if (unreadable) onDone()
+  }, [unreadable, onDone])
+  if (data?.status !== 'read') {
+    return <p className="p-4 text-xs text-text-muted">Reading the stored image…</p>
+  }
+  return (
+    <div className="@container/viewer flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+      <ScreenshotTabPanel
+        key={exhibitId}
+        captureId={exhibitId}
+        imageUrl={data.dataUrl}
+        title={name}
+        annotating
+        onStartAnnotating={() => {}}
+        onStopAnnotating={onDone}
+        overlayVisible={overlayVisible}
+        setOverlayVisible={setOverlayVisible}
+        redaction={false}
+        onBack={onDone}
+        placeAtFit
+      />
+    </div>
+  )
 }

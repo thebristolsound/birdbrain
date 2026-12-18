@@ -43,6 +43,9 @@ interface Props {
   zoomBy: (delta: number) => void
   fit: () => void
   oneToOne: () => void
+  // False on an image Exhibit, whose report does not print it yet, so a Redaction would hide
+  // nothing (#2552): its key X then does nothing.
+  redaction?: boolean
 }
 
 const EMPTY_ANNOTATIONS_VERSION_MARKER = '__empty__'
@@ -66,7 +69,8 @@ export function AnnotationEditor(props: Props) {
     closeMenu,
     zoomBy,
     fit,
-    oneToOne
+    oneToOne,
+    redaction = true
   } = props
 
   const { data: bundle } = useQuery(annotationsQueryOptions(captureId))
@@ -160,6 +164,7 @@ export function AnnotationEditor(props: Props) {
     setTool: editor.setTool,
     getTool: () => editor.tool,
     canUseTool: (tool) => overlayVisible || tool === 'select' || tool === 'hand',
+    offersTool: (tool) => redaction || tool !== 'redact',
     // While hidden, no key changes what the Operator cannot see (#2565): hidden annotations
     // cannot be seen to be selected, moved or deleted.
     removeSelected: () => {

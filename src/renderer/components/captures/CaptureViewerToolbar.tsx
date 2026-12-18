@@ -249,6 +249,9 @@ interface BarProps {
   onDimmedTool: () => void
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
+  // False on an image Exhibit (#2552): the report does not print it yet, so the tool and its
+  // promise to hide are left out.
+  redaction?: boolean
 }
 
 /**
@@ -319,17 +322,21 @@ function ToolbarContents({
   eyeNudges,
   onDimmedTool,
   styleOpen,
-  setStyleOpen
+  setStyleOpen,
+  redaction = true
 }: BarProps) {
   const reduce = useReduceMotion()
   const { eyeLabel, EyeIcon } = eyeFor(overlayVisible)
+  const groups = redaction
+    ? TOOL_GROUPS
+    : TOOL_GROUPS.filter((group) => group.every(({ tool: key }) => key !== 'redact'))
   const rail = position === 'rail'
   const side = rail ? 'right' : 'top'
   const next: ToolbarPosition = rail ? 'bar' : 'rail'
 
   return (
     <>
-      {TOOL_GROUPS.map((group, i) => (
+      {groups.map((group, i) => (
         <div key={group[0].tool} className={`flex items-center gap-0.5 ${rail ? 'flex-col' : ''}`}>
           {i > 0 && <Divider across={rail} />}
           {group.map(({ tool: key, label, tooltip, shortcut, Icon }) => {

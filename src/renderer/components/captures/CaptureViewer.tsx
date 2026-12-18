@@ -530,6 +530,7 @@ function ScreenshotOnlyNote({ onOpen }: { onOpen: () => void }) {
 }
 
 interface ScreenshotTabPanelProps {
+  // The Capture whose screenshot this is, or an image Exhibit (#2552): its id names the layer.
   captureId: string
   imageUrl: string
   title: string
@@ -538,9 +539,17 @@ interface ScreenshotTabPanelProps {
   onStopAnnotating: () => void
   overlayVisible: boolean
   setOverlayVisible: (next: boolean) => void
+  // False on an image Exhibit, where the Redaction tool is left out (#2552).
+  redaction?: boolean
+  // The header's Back while annotating. A Capture's closes the Capture.
+  onBack?: () => void
+  // Placed at Fit, in the middle, once its size and the box's are known, as an image Exhibit
+  // is (#2552). A Capture's screenshot stays where it first showed, at the top left.
+  placeAtFit?: boolean
 }
 
-function ScreenshotTabPanel({
+/** A Capture's screenshot, or an image Exhibit's picture, with its annotations and their editor. */
+export function ScreenshotTabPanel({
   captureId,
   imageUrl,
   title,
@@ -548,7 +557,10 @@ function ScreenshotTabPanel({
   onStartAnnotating,
   onStopAnnotating,
   overlayVisible,
-  setOverlayVisible
+  setOverlayVisible,
+  redaction = true,
+  onBack = () => useAppStore.getState().setSelectedCaptureId(null),
+  placeAtFit = false
 }: ScreenshotTabPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
@@ -630,6 +642,12 @@ function ScreenshotTabPanel({
     if (refitRef.current) fitNow(0)
   }, [fitNow])
   useEffect(() => () => clearTimeout(refitRef.current ?? undefined), [])
+  const placed = useRef(false)
+  useLayoutEffect(() => {
+    if (!placeAtFit || placed.current || !dims || container.w === 0) return
+    placed.current = true
+    fitNow(0)
+  }, [placeAtFit, dims, container.w, fitNow])
   const fitX = Math.max(0, (container.w - (dims?.w ?? 0) * zoomPan.fitScale) / 2)
   const fitY = Math.max(0, (container.h - (dims?.h ?? 0) * zoomPan.fitScale) / 2)
   const atFit =
@@ -674,7 +692,8 @@ function ScreenshotTabPanel({
     eyeNudges,
     onDimmedTool: nudgeEye,
     styleOpen,
-    setStyleOpen
+    setStyleOpen,
+    redaction
   }
 
   return (
@@ -682,7 +701,7 @@ function ScreenshotTabPanel({
       {annotating && (
         <AnnotatingHeader
           title={title}
-          onBack={() => useAppStore.getState().setSelectedCaptureId(null)}
+          onBack={onBack}
           // Nothing hidden changes where the Operator cannot see it (#2565).
           canUndo={overlayVisible && editor.canUndo}
           canRedo={overlayVisible && editor.canRedo}
@@ -730,6 +749,7 @@ function ScreenshotTabPanel({
                 zoomBy={zoomBy}
                 fit={fit}
                 oneToOne={oneToOne}
+                redaction={redaction}
               />
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}

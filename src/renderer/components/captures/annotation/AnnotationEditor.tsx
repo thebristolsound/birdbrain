@@ -77,7 +77,6 @@ export function AnnotationEditor(props: Props) {
   // The pin dropped in this sitting whose note has not been added yet.
   const [draftPinShapeId, setDraftPinShapeId] = useState<string | null>(null)
   const [legendOpenShapeId, setLegendOpenShapeId] = useState<string | null>(null)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncedAnnotationsVersionRef = useRef<string | null>(null)
   const annotationsVersion = bundle?.annotations?.updatedAt ?? EMPTY_ANNOTATIONS_VERSION_MARKER
   // Not the query's success: a read that fails after a failed save still leaves the stored layer
@@ -195,42 +194,6 @@ export function AnnotationEditor(props: Props) {
       oneToOne()
     }
   })
-
-  // The latest editor state, for callbacks that outlive the render they were made in.
-  const editorRef = useRef(editor)
-  editorRef.current = editor
-  const heldRef = useRef(held)
-  useEffect(() => {
-    heldRef.current = held
-  }, [held])
-
-  // Nothing is saved before the stored layer has loaded, because a save replaces it.
-  useEffect(() => {
-    if (!editor.dirty || !held) return
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => {
-      mutations.save.mutate(
-        { captureId, shapes: editor.shapes, imageWidth, imageHeight },
-        {
-          onSuccess: () => editor.clearDirty(editor.shapes)
-        }
-      )
-    }, 800)
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-    }
-  }, [editor.dirty, held, editor.shapes, captureId, imageWidth, imageHeight, mutations.save])
-
-  // Flush on unmount if dirty. Intentional empty deps: this effect's cleanup must run only on unmount.
-  // The cleanup reads the latest editor state via editorRef to avoid stale closure.
-  useEffect(() => {
-    return () => {
-      const e = editorRef.current
-      if (e.dirty && heldRef.current) {
-        mutations.save.mutate({ captureId, shapes: e.shapes, imageWidth, imageHeight })
-      }
-    }
-  }, [])
 
   const onPinDrop = async (x: number, y: number) => {
     const tempPinId = crypto.randomUUID()

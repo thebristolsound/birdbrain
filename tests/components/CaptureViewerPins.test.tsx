@@ -634,7 +634,7 @@ describe('a save that fails after the Operator has moved to the next Capture', (
     }
   )
 
-  // The autosave sends again while a save is unanswered, and leaving sends once more.
+  // The autosave sends once, and leaving sends once more while the first is unanswered.
   it.each(LAYERS.flatMap((c) => ['before', 'after'].map((order) => ({ ...c, order }))))(
     'shows what is stored when every one of several saves fails, reopened $order, $layer',
     async ({ stored, order }) => {
@@ -651,7 +651,7 @@ describe('a save that fails after the Operator has moved to the next Capture', (
       await openViewer({ staleTime })
       await waitFor(() => expect(boxes()).toEqual(stored))
       fireEvent.click(screen.getByText('draw box'))
-      await waitFor(() => expect(fails.length).toBeGreaterThanOrEqual(2), { timeout: 4000 })
+      await waitFor(() => expect(fails.length).toBeGreaterThanOrEqual(1), { timeout: 4000 })
       const sentByAutosave = fails.length
       act(() => useAppStore.getState().selectCapture('cap2'))
       await waitFor(() => expect(fails.length).toBeGreaterThan(sentByAutosave))

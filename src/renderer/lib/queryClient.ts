@@ -35,6 +35,9 @@ export const queryClient = new QueryClient({
     onError: (error, _vars, _ctx, mutation) => {
       // The Operator stopped it at the VPN warning; nothing failed.
       if (error instanceof ContactStoppedError) return
+      // The screen that sent it says so itself, as the annotation editor's banner does.
+      const meta = mutation.options.meta
+      if (meta && typeof meta === 'object' && 'toast' in meta && meta.toast === false) return
       notify.error(failureMessage(mutation), { code: 'mutation.failed', cause: error })
     }
   }),

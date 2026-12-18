@@ -6,8 +6,10 @@ import type { ReactNode } from 'react'
 import type { AnnotationShape, AnnotationsBundle, Capture } from '@shared/types'
 import type { SaveAnnotationsParams } from '@shared/ipc'
 
+const navigate = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-router', () => ({
-  useParams: () => ({ caseId: 'case1' })
+  useParams: () => ({ caseId: 'case1' }),
+  useNavigate: () => navigate
 }))
 
 // Konva draws to a canvas jsdom does not have. The stub has one control per gesture, and like the
@@ -44,6 +46,10 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
 }))
 
 import { CaptureViewer } from '@renderer/components/captures/CaptureViewer'
+import { RETRY_MS } from '@renderer/components/captures/annotation/useLayerAutosave'
+import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
+import { notify } from '@renderer/lib/notify'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
@@ -77,6 +83,8 @@ const BOX: AnnotationShape = { kind: 'redact', id: 'box', x: 1, y: 2, w: 30, h: 
 let shapes: AnnotationShape[]
 let saves: number
 let save: ReturnType<typeof vi.fn>
+// The Case's Captures, in list order.
+let captureList: Capture[]
 const getAnnotations = vi.fn()
 
 function bundle(): AnnotationsBundle {
@@ -131,10 +139,12 @@ beforeEach(() => {
   )
   shapes = [STORED]
   saves = 1
+  captureList = [capture]
+  navigate.mockReset()
   getAnnotations.mockReset().mockImplementation(async () => bundle())
   save = vi.fn(async (params: SaveAnnotationsParams) => storeLayer(params))
   fakeBridge({
-    captures: { list: vi.fn(async () => [capture]), getContent: vi.fn(async () => 'AAAA') },
+    captures: { list: vi.fn(async () => captureList), getContent: vi.fn(async () => 'AAAA') },
     annotations: {
       get: getAnnotations,
       save,
@@ -154,14 +164,18 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   useAppStore.getState().setSelectedCaptureId(null)
+  appQueryClient.clear()
 })
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
 const drawn = () => screen.queryAllByTestId('canvas-shape').map((el) => el.textContent)
 
-// Opens the viewer on the Capture and starts annotating.
-async function openViewer() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+// Opens the viewer on the Capture and starts annotating. `app` uses the app's own client, whose
+// failed mutations toast.
+async function openViewer({ app = false } = {}) {
+  const client = app
+    ? appQueryClient
+    : new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(<CaptureViewer />, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -300,5 +314,232 @@ describe('when the stored annotations cannot be loaded', () => {
     expect(copied).toContain('Annotations not loaded')
     expect(copied).toContain('Capture: cap1')
     expect(copied).toContain('Error: database is locked')
+  })
+})
+
+// A refusal as the bridge rebuilds it: main's message and code.
+const refusal = (code: string, message = 'refused') => Object.assign(new Error(message), { code })
+const status = () => screen.getByTestId('annotation-save-status').textContent
+const done = () => button(/^Done/)
+
+// Draws a box on the loaded Capture, which starts the 800 ms wait for its save.
+async function drawBox() {
+  await waitFor(() => expect(drawn()).toEqual(['saved']))
+  fireEvent.click(screen.getByText('draw box'))
+}
+
+const READ_ONLY = "Not saved. Birdbrain's data folder is read-only. Retrying every 30 seconds."
+const DISK_FULL = 'Not saved. The disk is full. Free some space, then retry.'
+
+// #2535: see whether annotations are saved, and retry a failed save.
+describe('the save state in the header', () => {
+  it('shows nothing before a change, Saving… while it is saved, then Saved', async () => {
+    let finish = () => {}
+    save.mockImplementationOnce(
+      (params: SaveAnnotationsParams) =>
+        new Promise((resolve) => {
+          finish = () => resolve(storeLayer(params))
+        })
+    )
+    await openViewer()
+    expect(status()).toBe('')
+    await drawBox()
+    expect(status()).toBe('Saving…')
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    expect(status()).toBe('Saving…')
+    act(() => finish())
+    await waitFor(() => expect(status()).toBe('Saved'))
+    expect(shapes).toEqual([STORED, BOX])
+  })
+})
+
+describe('a save that fails', () => {
+  it.each([
+    { code: 'SQLITE_READONLY', text: READ_ONLY, actions: ['Retry now', 'Copy details'] },
+    { code: 'SQLITE_READONLY_DIRECTORY', text: READ_ONLY, actions: ['Retry now', 'Copy details'] },
+    { code: 'SQLITE_FULL', text: DISK_FULL, actions: ['Retry now'] }
+  ])(
+    'on $code says Not saved with Retry, gives the reason, and keeps every annotation',
+    async ({ code, text, actions }) => {
+      save.mockRejectedValue(refusal(code))
+      await openViewer()
+      await drawBox()
+      expect(await message()).toBe(text)
+      const banner = screen.getByRole('alert')
+      expect([...banner.querySelectorAll('button')].map((b) => b.textContent)).toEqual(actions)
+      // After the 200 ms fade of Saving….
+      await waitFor(() => expect(status()).toBe('Not savedRetry'))
+      expect(drawn()).toEqual(['saved', 'box'])
+      expect(shapes).toEqual([STORED])
+    }
+  )
+
+  it('names no reason it cannot tell, and still retries', async () => {
+    save.mockRejectedValue(new Error('database is locked'))
+    await openViewer()
+    await drawBox()
+    expect(await message()).toBe('Not saved. Retrying every 30 seconds.')
+  })
+
+  it.each([
+    { control: 'Retry now', press: () => fireEvent.click(button('Retry now')) },
+    {
+      control: 'the header Retry',
+      press: async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    }
+  ])('tries again at once with $control, then shows Saved', async ({ press }) => {
+    save.mockRejectedValueOnce(refusal('SQLITE_FULL'))
+    await openViewer()
+    await drawBox()
+    await screen.findByRole('alert')
+    await press()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await waitFor(() => expect(status()).toBe('Saved'))
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(shapes).toEqual([STORED, BOX])
+  })
+
+  it('tries again every 30 seconds with no further change, until a save succeeds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] })
+    save.mockRejectedValue(refusal('SQLITE_READONLY'))
+    await openViewer()
+    await drawBox()
+    await screen.findByRole('alert')
+    expect(save).toHaveBeenCalledTimes(1)
+
+    await act(async () => vi.advanceTimersByTime(RETRY_MS - 1000))
+    expect(save).toHaveBeenCalledTimes(1)
+    await act(async () => vi.advanceTimersByTime(1000))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    await act(async () => vi.advanceTimersByTime(RETRY_MS))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(3))
+    expect(await message()).toBe(READ_ONLY)
+
+    save.mockImplementation(async (params: SaveAnnotationsParams) => storeLayer(params))
+    await act(async () => vi.advanceTimersByTime(RETRY_MS))
+    await waitFor(() => expect(status()).toBe('Saved'))
+    expect(shapes).toEqual([STORED, BOX])
+    await act(async () => vi.advanceTimersByTime(RETRY_MS * 3))
+    expect(save).toHaveBeenCalledTimes(4)
+  })
+
+  it('dims Done and keeps Esc from leaving until a save succeeds', async () => {
+    save.mockRejectedValueOnce(refusal('SQLITE_FULL'))
+    await openViewer()
+    await drawBox()
+    await screen.findByRole('alert')
+    expect(done().disabled).toBe(true)
+    expect(screen.getByText('Waiting to save')).toBeDefined()
+    fireEvent.click(done())
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.getByTestId('annotating-header')).toBeDefined()
+    expect(useAppStore.getState().annotating).toBe(true)
+
+    fireEvent.click(button('Retry now'))
+    await waitFor(() => expect(done().disabled).toBe(false))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(useAppStore.getState().annotating).toBe(false))
+  })
+
+  it('shows its banner rather than a toast', async () => {
+    const toast = vi.spyOn(notify, 'error')
+    save.mockRejectedValue(refusal('SQLITE_FULL'))
+    await openViewer({ app: true })
+    await drawBox()
+    await screen.findByRole('alert')
+    await outwait()
+    expect(toast).not.toHaveBeenCalled()
+  })
+})
+
+describe('a Capture another member deletes while it is annotated', () => {
+  async function deleteWhileOpen() {
+    save.mockRejectedValue(refusal('CAPTURE_DELETED', 'R. Vance'))
+    const view = await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    // A sync round takes the Capture out of the Case's list.
+    captureList = []
+    await act(() => view.client.invalidateQueries({ queryKey: queryKeys.captures('case1') }))
+    await outwait()
+    return view
+  }
+
+  it('stays open, names the member, and offers the Notes screen', async () => {
+    await deleteWhileOpen()
+    fireEvent.click(screen.getByText('draw box'))
+    expect(await message()).toBe('Not saved. R. Vance deleted this Capture.')
+    await waitFor(() => expect(status()).toBe('Not saved'))
+    expect(drawn()).toEqual(['saved', 'box'])
+
+    fireEvent.click(button('Open Notes'))
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/cases/$caseId/notes',
+      params: { caseId: 'case1' }
+    })
+    expect(useAppStore.getState().annotating).toBe(false)
+  })
+
+  it('says it was deleted when no other member is named', async () => {
+    save.mockRejectedValue(refusal('CAPTURE_DELETED', ''))
+    await openViewer()
+    await drawBox()
+    expect(await message()).toBe('Not saved. This Capture was deleted.')
+  })
+
+  it('does not try again, and sends nothing more when the editor goes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] })
+    const view = await deleteWhileOpen()
+    fireEvent.click(screen.getByText('draw box'))
+    await screen.findByRole('alert')
+    await act(async () => vi.advanceTimersByTime(RETRY_MS * 2))
+    view.unmount()
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('leaving with a change that is not stored', () => {
+  const beforeUnload = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event
+  }
+
+  it('sends it at once when the window closes, and lets the window close', async () => {
+    await openViewer()
+    await drawBox()
+    const event = beforeUnload()
+    expect(event.defaultPrevented).toBe(false)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save.mock.calls[0][0]).toMatchObject({ captureId: 'cap1', shapes: [STORED, BOX] })
+  })
+
+  it('keeps the window open while a save has failed, and tries again', async () => {
+    save.mockRejectedValue(refusal('SQLITE_FULL'))
+    await openViewer()
+    await drawBox()
+    await screen.findByRole('alert')
+    expect(beforeUnload().defaultPrevented).toBe(true)
+    expect(save).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets the window close with nothing to save', async () => {
+    await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    expect(beforeUnload().defaultPrevented).toBe(false)
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('toasts when the save sent on moving to another Capture fails', async () => {
+    const toast = vi.spyOn(notify, 'error')
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    save.mockRejectedValue(refusal('SQLITE_FULL'))
+    await openViewer({ app: true })
+    await drawBox()
+    act(() => useAppStore.getState().selectCapture('cap2'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+    expect(save.mock.calls[0][0]).toMatchObject({ captureId: 'cap1', shapes: [STORED, BOX] })
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith("Couldn't save annotations.", expect.anything())
+    )
   })
 })

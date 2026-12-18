@@ -677,6 +677,10 @@ interface HeaderProps {
   zoomOut: () => void
   fit: () => void
   onDone: () => void
+  // Whether the annotations are saved, shown before Done (#2535).
+  saveStatus?: ReactNode
+  // A save has failed, so Done waits until the work is safe.
+  waiting?: boolean
 }
 
 /** The viewer's header while annotating: history and zoom, and Done to go back to reading. */
@@ -693,7 +697,9 @@ export function AnnotatingHeader({
   zoomIn,
   zoomOut,
   fit,
-  onDone
+  onDone,
+  saveStatus,
+  waiting = false
 }: HeaderProps) {
   const reduce = useReduceMotion()
   return (
@@ -752,15 +758,20 @@ export function AnnotatingHeader({
           <Plus size={16} strokeWidth={2} />
         </HeaderIconButton>
         <Divider />
-        <button
-          type="button"
-          aria-keyshortcuts="Escape"
-          onClick={onDone}
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-control bg-card px-2.5 text-xs font-medium text-text-primary hover:bg-hover"
-        >
-          Done
-          <Kbd>Esc</Kbd>
-        </button>
+        {saveStatus}
+        <span className="group relative shrink-0">
+          <button
+            type="button"
+            aria-keyshortcuts="Escape"
+            onClick={onDone}
+            disabled={waiting}
+            className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-control bg-card px-2.5 text-xs font-medium text-text-primary enabled:hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50 ${reduce ? '' : 'transition-opacity duration-200'}`}
+          >
+            Done
+            <Kbd>Esc</Kbd>
+          </button>
+          {waiting && <Tooltip label="Waiting to save" side="bottom" />}
+        </span>
       </div>
     </motion.div>
   )

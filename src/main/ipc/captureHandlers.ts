@@ -7,6 +7,7 @@ import * as captureRepo from '@main/services/db/captureRepo'
 import * as exhibitRepo from '@main/services/db/exhibitRepo'
 import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as annotations from '@main/services/annotations'
+import { captureDeletion } from '@main/services/sharing/captureDeletedBy'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
 import { readMhtmlParts } from '@main/services/mhtmlParts'
@@ -316,7 +317,18 @@ export function captureHandlers({
 
     // Annotations
     'annotations:get': (_, captureId) => annotations.getAnnotations(captureId),
-    'annotations:save': (_, params) => annotations.saveAnnotations(params),
+    // A save on a Capture another member deleted says who deleted it (#2535): the editor's banner
+    // names them. The refusal's message is that member's name, or empty when no other member's
+    // chain records the deletion.
+    'annotations:save': (_, params) => {
+      try {
+        return annotations.saveAnnotations(params)
+      } catch (err) {
+        const deletion = captureDeletion(params.captureId, getStorageRoot())
+        if (deletion) throw new IpcFailure(deletion.deletedBy ?? '', 'CAPTURE_DELETED')
+        throw err
+      }
+    },
     'annotations:delete': (_, captureId) => {
       annotations.deleteAnnotations(captureId)
     },

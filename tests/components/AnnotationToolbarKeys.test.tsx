@@ -452,6 +452,16 @@ describe('hiding and showing the annotations (#2543)', () => {
     expect(shapesOnCanvas()).toBe('amber,white')
   })
 
+  it('offers the eye only on the Screenshot tab, and keeps the choice across tabs', async () => {
+    const readingEye = () => screen.queryByTestId('reading-eye-button')
+    await openViewer()
+    fireEvent.click(eye())
+    act(() => useAppStore.getState().setActiveViewerTab('text'))
+    expect(readingEye()).toBeNull()
+    act(() => useAppStore.getState().setActiveViewerTab('screenshot'))
+    await waitFor(() => expect(readingEye()?.getAttribute('aria-label')).toBe('Show annotations'))
+  })
+
   it('hides and shows with Shift+A while annotating, which A alone does not', async () => {
     await startAnnotating()
     shiftA()

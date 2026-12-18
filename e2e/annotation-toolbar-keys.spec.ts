@@ -37,6 +37,11 @@ async function startAnnotating(page: Page) {
   await page.getByRole('button', { name: 'Fit', exact: true }).click()
 }
 
+/** The hint steps aside for a toast, and the toasts that opening a Capture raises last 6 s. */
+async function toastsGone(page: Page) {
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10000 })
+}
+
 /** Where the image is drawn: the middle of the stage, at full size. */
 async function imageBox(page: Page) {
   const box = await page.locator('.konvajs-content').first().boundingBox()
@@ -82,12 +87,15 @@ test.describe('docking the tools (#2531)', () => {
     const rail = page.getByTestId('annotation-rail')
     const hint = page.getByTestId('annotation-hint')
 
-    // With the bar, the hint sits 74 pixels above the stage's bottom edge.
+    // With the bar, the hint sits 74 pixels above the stage's bottom edge, once it has risen in.
+    await toastsGone(page)
     const withBar = await imageBox(page)
-    const barHint = (await hint.boundingBox())!
-    expect(Math.round(withBar.stage.y + withBar.stage.height - (barHint.y + barHint.height))).toBe(
-      74
-    )
+    await expect
+      .poll(async () => {
+        const box = (await hint.boundingBox())!
+        return Math.round(withBar.stage.y + withBar.stage.height - (box.y + box.height))
+      })
+      .toBe(74)
 
     await page.getByRole('button', { name: 'Dock tools to the side' }).click()
     await expect(bar).toHaveCount(0)
@@ -102,10 +110,13 @@ test.describe('docking the tools (#2531)', () => {
     expect(docked.stage.x).toBeGreaterThanOrEqual(railBox.x + railBox.width)
     // The stage lost the rail's width, and the image is centered in what is left.
     expect(Math.round(withBar.stage.width - docked.stage.width)).toBe(44)
+    await expect
+      .poll(async () => {
+        const box = (await hint.boundingBox())!
+        return Math.round(docked.stage.y + docked.stage.height - (box.y + box.height))
+      })
+      .toBe(22)
     const dockedHint = (await hint.boundingBox())!
-    expect(
-      Math.round(docked.stage.y + docked.stage.height - (dockedHint.y + dockedHint.height))
-    ).toBe(22)
     expect(
       Math.abs(dockedHint.x + dockedHint.width / 2 - (docked.stage.x + docked.stage.width / 2))
     ).toBeLessThan(2)
@@ -199,6 +210,7 @@ test.describe('hiding the annotations (#2543, #2565)', () => {
     // Hidden, the layer draws nothing, the drawing tools are dimmed, and no key changes the shape.
     await page.keyboard.press('Shift+A')
     await expect.poll(() => layerInk(page)).toBe(0)
+    await toastsGone(page)
     await expect(page.getByTestId('annotation-hint')).toHaveText('Annotations hidden')
     await expect(tool(page, 'Rectangle')).toHaveAttribute('aria-disabled', 'true')
     await page.keyboard.press('Control+z')
@@ -212,9 +224,11 @@ test.describe('hiding the annotations (#2543, #2565)', () => {
     await expect.poll(() => layerInk(page)).toBeGreaterThan(0)
     expect(await storedShapes(page, captureId)).toHaveLength(1)
 
-    // Reading: the header's eye and Shift+A do the same.
+    // Reading: the header's eye and Shift+A do the same. The eye shows from a 448 pixel viewer.
     await page.getByRole('button', { name: /^Done/ }).click()
     const eye = page.getByTestId('reading-eye-button')
+    await expect(eye).toBeHidden()
+    await page.setViewportSize({ width: 1440, height: 900 })
     await expect(eye).toHaveAccessibleName('Hide annotations')
     await eye.click()
     await expect.poll(() => layerInk(page)).toBe(0)
@@ -283,9 +297,13 @@ test.describe('the viewer at its minimum size (#2531)', () => {
     await expectReachable(page, '[data-testid="annotation-bar"]')
     // The bar wraps to a second row here, and the hint stays 12 pixels above its top.
     const bar = (await page.getByTestId('annotation-bar').boundingBox())!
-    const hint = (await page.getByTestId('annotation-hint').boundingBox())!
     expect(bar.height).toBeGreaterThan(46)
-    expect(Math.round(bar.y - (hint.y + hint.height))).toBe(12)
+    await expect
+      .poll(async () => {
+        const hint = (await page.getByTestId('annotation-hint').boundingBox())!
+        return Math.round(bar.y - (hint.y + hint.height))
+      })
+      .toBe(12)
     await tool(page, 'Color and stroke').click()
     await expectReachable(page, '[data-testid="annotation-style-panel"]')
     await tool(page, 'Color and stroke').click()

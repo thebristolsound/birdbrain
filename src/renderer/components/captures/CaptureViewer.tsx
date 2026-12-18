@@ -348,11 +348,18 @@ export function CaptureViewer() {
               )
             })}
           </div>
-          <AnnotationsEyeButton
-            visible={overlayVisible}
-            disabled={activeTab !== 'screenshot' || !content}
-            onToggle={() => setOverlayVisible(!overlayVisible)}
-          />
+          {/* Only the Screenshot tab has annotations to hide. The eye waits for 28rem, so at the
+            default window the trail links keep the room they had before it (#2543); below that,
+            Shift+A still hides them. */}
+          {activeTab === 'screenshot' && (
+            <div className="hidden shrink-0 @md/viewer:flex">
+              <AnnotationsEyeButton
+                visible={overlayVisible}
+                disabled={!content}
+                onToggle={() => setOverlayVisible(!overlayVisible)}
+              />
+            </div>
+          )}
           <AnnotateButton
             disabled={activeTab !== 'screenshot' || !content}
             onClick={() => setAnnotating(true)}

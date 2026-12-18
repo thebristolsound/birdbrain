@@ -5,6 +5,7 @@ import Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
 import { INK, STRIPE_STRENGTHS } from '@renderer/components/captures/annotation/redactionStyle'
+import { PIN_UNDER_REDACTION } from '@renderer/components/captures/annotation/pinWarning'
 import { stubMatchMedia } from './matchMediaStub'
 import { LAYER, PRINTED_ORDER } from '../helpers/printedAnnotationOrder'
 
@@ -376,6 +377,31 @@ describe('a pin under a Redaction', () => {
     cleanup()
     draw([PIN])
     expect(badges()).toHaveLength(0)
+  })
+
+  it('says why on hover, and takes the words away when it goes from under the pointer', () => {
+    const view = draw([PIN, REDACTION])
+    const container = stage().container()
+    badges()[0].fire('mouseenter')
+    expect(container.title).toBe(PIN_UNDER_REDACTION)
+    // The pin is nudged off the Redaction by a key, so the pointer never leaves the warning.
+    view.rerender(
+      <AnnotationCanvas
+        imageUrl=""
+        imageWidth={1000}
+        imageHeight={800}
+        shapes={[{ ...PIN, x: 320 }, REDACTION]}
+        draft={null}
+        editable
+        containerWidth={1000}
+        containerHeight={800}
+        scale={0.5}
+        panX={0}
+        panY={0}
+      />
+    )
+    expect(badges()).toHaveLength(0)
+    expect(container.title).toBe('')
   })
 
   it('opens the covered pin when its warning is pressed', () => {

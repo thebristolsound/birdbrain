@@ -137,7 +137,9 @@ test('a Redaction is hatched in the editor and prints black over the pin made af
     window.location.hash = `/cases/${id}/captures`
   }, caseId)
   await page.locator('[role="button"]', { hasText: 'Redaction Page' }).first().click()
-  await expect(page.locator('.konvajs-content').first()).toBeVisible({ timeout: 10000 })
+  // The Screenshot view opens for reading; Annotate brings the tools (#2530).
+  await page.getByTestId('annotate-button').click({ timeout: 10000 })
+  await expect(page.locator('.konvajs-content').first()).toBeVisible()
 
   // On screen: hatched, over the pin and the rectangle, and tagged.
   await expect
@@ -166,7 +168,7 @@ test('a Redaction is hatched in the editor and prints black over the pin made af
   expect(levels.some((v) => Math.abs(v - 181) <= 8)).toBe(true)
 
   // A Redaction dragged out with the tool is stored and tagged too.
-  await page.getByTestId('capture-viewer').getByRole('button', { name: 'Redact' }).click()
+  await page.getByTestId('capture-viewer').getByRole('button', { name: 'Redaction', exact: true }).click()
   const box = await page.locator('.konvajs-content').first().boundingBox()
   if (!box) throw new Error('Konva stage has no bounding box')
   const toScreen = (x: number, y: number) => [

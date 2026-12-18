@@ -201,6 +201,14 @@ describe('what the editor draws', () => {
     draw([REDACTION, ARROW, PIN_CLEAR, HIGHLIGHT, RECT])
     expect(drawnKinds()).toEqual(['arrow', 'highlight', 'rect', 'pin', 'redact'])
   })
+
+  it('draws a pin at its screen size, turned for that size', () => {
+    // At 50% a marker is 64 image pixels tall, so one 40 pixels below the top edge hangs down.
+    draw([{ ...PIN_CLEAR, y: 40 }])
+    const pin = textOf('1')[0].getParent() as Konva.Group
+    const marker = pin.getChildren()[0] as Konva.Group
+    expect([pin.scaleX(), marker.rotation()]).toEqual([2, 180])
+  })
 })
 
 describe('releasing a Redaction', () => {

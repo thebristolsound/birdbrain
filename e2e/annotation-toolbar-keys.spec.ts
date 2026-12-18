@@ -225,3 +225,76 @@ test.describe('hiding the annotations (#2543, #2565)', () => {
     expect(await storedShapes(page, captureId)).toHaveLength(1)
   })
 })
+
+/**
+ * Every button and slider in `scope` lies wholly inside the viewer and is what a click at its middle
+ * lands on, so a mouse can reach it.
+ */
+async function expectReachable(page: Page, scope: string) {
+  const viewer = (await page.getByTestId('capture-viewer').boundingBox())!
+  const controls = page.locator(`${scope} :is(button, input)`)
+  const count = await controls.count()
+  expect(count).toBeGreaterThan(0)
+  for (let i = 0; i < count; i++) {
+    const control = controls.nth(i)
+    const name =
+      (await control.getAttribute('aria-label')) ||
+      (await control.textContent())?.trim() ||
+      (await control.getAttribute('type'))
+    const box = (await control.boundingBox())!
+    expect.soft(box.x, `${name} starts inside the viewer`).toBeGreaterThanOrEqual(viewer.x)
+    expect
+      .soft(box.x + box.width, `${name} ends inside the viewer`)
+      .toBeLessThanOrEqual(viewer.x + viewer.width)
+    expect
+      .soft(box.y + box.height, `${name} is above the viewer's bottom edge`)
+      .toBeLessThanOrEqual(viewer.y + viewer.height)
+    const hit = await control.evaluate(
+      (el, [x, y]) => {
+        const top = document.elementFromPoint(x, y)
+        return top !== null && (el === top || el.contains(top))
+      },
+      [box.x + box.width / 2, box.y + box.height / 2]
+    )
+    expect.soft(hit, `a click at the middle of ${name} reaches it`).toBe(true)
+  }
+}
+
+test.describe('the viewer at its minimum size (#2531)', () => {
+  test('every annotation control stays in reach at a 360 pixel viewer', async ({ page }) => {
+    // The window's least height, at a width that keeps the details panel open. Annotating folds the
+    // Capture list, so the details panel is widened until the viewer stops at its narrowest.
+    await page.setViewportSize({ width: 1140, height: 600 })
+    await openCapture(page, 'Narrow E2E')
+    // A toast rises over the tools for a while; this checks the tools, not the toast.
+    for (const dismiss of await page.getByRole('button', { name: 'Dismiss' }).all()) {
+      await dismiss.click()
+    }
+    await startAnnotating(page)
+    const viewer = page.getByTestId('capture-viewer')
+    const separator = (await page.getByRole('separator').last().boundingBox())!
+    const x = separator.x + separator.width / 2
+    const y = separator.y + separator.height / 2
+    await drag(page, [x, y], [x - 500, y])
+    await expect.poll(async () => Math.round((await viewer.boundingBox())!.width)).toBe(360)
+    await page.waitForTimeout(400)
+
+    await expectReachable(page, '[data-testid="annotating-header"]')
+    await expectReachable(page, '[data-testid="annotation-bar"]')
+    // The bar wraps to a second row here, and the hint stays 12 pixels above its top.
+    const bar = (await page.getByTestId('annotation-bar').boundingBox())!
+    const hint = (await page.getByTestId('annotation-hint').boundingBox())!
+    expect(bar.height).toBeGreaterThan(46)
+    expect(Math.round(bar.y - (hint.y + hint.height))).toBe(12)
+    await tool(page, 'Color and stroke').click()
+    await expectReachable(page, '[data-testid="annotation-style-panel"]')
+    await tool(page, 'Color and stroke').click()
+
+    await page.getByRole('button', { name: 'Dock tools to the side' }).click()
+    await expect(page.getByTestId('annotation-rail')).toBeVisible()
+    await page.waitForTimeout(500)
+    await expectReachable(page, '[data-testid="annotation-rail"]')
+    await tool(page, 'Color and stroke').click()
+    await expectReachable(page, '[data-testid="annotation-style-panel"]')
+  })
+})

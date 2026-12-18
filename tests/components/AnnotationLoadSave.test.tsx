@@ -248,6 +248,23 @@ describe('before the stored annotations have loaded', () => {
     expect(shapes).toEqual([STORED, BOX])
   })
 
+  // The preview would draw an empty layer under a tooltip that names the report.
+  it('keeps the Preview report off until the stored annotations load', async () => {
+    const answerReads = holdReads()
+    await openViewer()
+    const preview = () =>
+      screen.getByRole('switch', { name: 'Preview report' }) as HTMLButtonElement
+    expect(preview().disabled).toBe(true)
+    fireEvent.click(preview())
+    expect(preview().getAttribute('aria-checked')).toBe('false')
+
+    answerReads()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    expect(preview().disabled).toBe(false)
+    fireEvent.click(preview())
+    expect(preview().getAttribute('aria-checked')).toBe('true')
+  })
+
   it('stores nothing when the Operator leaves the Screenshot tab first', async () => {
     const answerReads = holdReads()
     await openViewer()

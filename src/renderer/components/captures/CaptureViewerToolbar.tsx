@@ -662,6 +662,8 @@ interface HeaderProps {
   onDelete: () => void
   previewing: boolean
   onPreviewChange: (next: boolean) => void
+  // Off until the stored annotations load: before then the preview would draw an empty layer.
+  canPreview: boolean
   scale: number
   zoomIn: () => void
   zoomOut: () => void
@@ -685,6 +687,7 @@ export function AnnotatingHeader({
   onDelete,
   previewing,
   onPreviewChange,
+  canPreview,
   scale,
   zoomIn,
   zoomOut,
@@ -721,8 +724,9 @@ export function AnnotatingHeader({
             role="switch"
             aria-checked={previewing}
             aria-label="Preview report"
+            disabled={!canPreview}
             onClick={() => onPreviewChange(!previewing)}
-            className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-primary"
+            className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary enabled:hover:bg-hover enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-35"
           >
             <span
               aria-hidden

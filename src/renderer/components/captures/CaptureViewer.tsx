@@ -761,6 +761,7 @@ function ScreenshotTabPanel({
           }}
           previewing={previewing}
           onPreviewChange={requestPreview}
+          canPreview={loaded}
           scale={zoomPan.scale}
           zoomIn={() => zoomBy(1.25)}
           zoomOut={() => zoomBy(0.8)}

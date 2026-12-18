@@ -441,6 +441,29 @@ describe('a save that fails', () => {
     await waitFor(() => expect(useAppStore.getState().annotating).toBe(false))
   })
 
+  it('keeps Done dimmed and the banner up while a retry is unanswered', async () => {
+    let answer = () => {}
+    save.mockRejectedValueOnce(refusal('SQLITE_FULL')).mockImplementationOnce(
+      (params: SaveAnnotationsParams) =>
+        new Promise((resolve) => {
+          answer = () => resolve(storeLayer(params))
+        })
+    )
+    await openViewer()
+    await drawBox()
+    await screen.findByRole('alert')
+    fireEvent.click(button('Retry now'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(done().disabled).toBe(true)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(useAppStore.getState().annotating).toBe(true)
+    expect(screen.getByRole('alert')).toBeDefined()
+
+    await act(async () => answer())
+    await waitFor(() => expect(done().disabled).toBe(false))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('shows its banner rather than a toast', async () => {
     const toast = vi.spyOn(notify, 'error')
     save.mockRejectedValue(refusal('SQLITE_FULL'))
@@ -453,20 +476,23 @@ describe('a save that fails', () => {
 })
 
 describe('a Capture another member deletes while it is annotated', () => {
+  // A sync round takes the Capture out of the Case's list.
+  async function deleteFromList(view: Awaited<ReturnType<typeof openViewer>>) {
+    captureList = []
+    await act(() => view.client.invalidateQueries({ queryKey: queryKeys.captures('case1') }))
+  }
+
+  // The Operator draws a box, and the Capture is deleted before its save is sent.
   async function deleteWhileOpen() {
     save.mockRejectedValue(refusal('CAPTURE_DELETED', 'R. Vance'))
     const view = await openViewer()
-    await waitFor(() => expect(drawn()).toEqual(['saved']))
-    // A sync round takes the Capture out of the Case's list.
-    captureList = []
-    await act(() => view.client.invalidateQueries({ queryKey: queryKeys.captures('case1') }))
-    await outwait()
+    await drawBox()
+    await deleteFromList(view)
     return view
   }
 
   it('stays open, names the member, and offers the Notes screen', async () => {
     await deleteWhileOpen()
-    fireEvent.click(screen.getByText('draw box'))
     expect(await message()).toBe('Not saved. R. Vance deleted this Capture.')
     await waitFor(() => expect(status()).toBe('Not saved'))
     expect(drawn()).toEqual(['saved', 'box'])
@@ -486,10 +512,18 @@ describe('a Capture another member deletes while it is annotated', () => {
     expect(await message()).toBe('Not saved. This Capture was deleted.')
   })
 
+  it('closes as it does when not annotated, with nothing waiting to be stored', async () => {
+    const view = await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    await deleteFromList(view)
+    await waitFor(() => expect(useAppStore.getState().annotating).toBe(false))
+    expect(screen.queryByTestId('annotating-header')).toBeNull()
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('does not try again, after another change, or when the editor goes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] })
     const view = await deleteWhileOpen()
-    fireEvent.click(screen.getByText('draw box'))
     await screen.findByRole('alert')
     await act(async () => vi.advanceTimersByTime(RETRY_MS * 2))
     fireEvent.click(screen.getByText('draw box'))
@@ -507,13 +541,28 @@ describe('leaving with a change that is not stored', () => {
     return event
   }
 
-  it('sends it at once when the window closes, and lets the window close', async () => {
+  it('holds the window while it is sent at once, then closes the window', async () => {
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
     await openViewer()
     await drawBox()
     const event = beforeUnload()
-    expect(event.defaultPrevented).toBe(false)
-    expect(save).toHaveBeenCalledTimes(1)
+    expect(event.defaultPrevented).toBe(true)
+    // Sent at once, not after the 0.8 s wait.
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
     expect(save.mock.calls[0][0]).toMatchObject({ captureId: 'cap1', shapes: [STORED, BOX] })
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1))
+    expect(shapes).toEqual([STORED, BOX])
+  })
+
+  it('keeps the window open and says why when the save sent on closing fails', async () => {
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    save.mockRejectedValue(refusal('SQLITE_FULL'))
+    await openViewer()
+    await drawBox()
+    expect(beforeUnload().defaultPrevented).toBe(true)
+    expect(await message()).toBe(DISK_FULL)
+    await outwait()
+    expect(close).not.toHaveBeenCalled()
   })
 
   it('keeps the window open while a save has failed, and tries again', async () => {
@@ -522,7 +571,7 @@ describe('leaving with a change that is not stored', () => {
     await drawBox()
     await screen.findByRole('alert')
     expect(beforeUnload().defaultPrevented).toBe(true)
-    expect(save).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
   })
 
   it('lets the window close with nothing to save', async () => {

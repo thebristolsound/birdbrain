@@ -324,7 +324,13 @@ export function captureHandlers({
       try {
         return annotations.saveAnnotations(params)
       } catch (err) {
-        const deletion = captureDeletion(params.captureId, getStorageRoot())
+        // A lookup that fails itself leaves the save's own error to answer.
+        let deletion: ReturnType<typeof captureDeletion>
+        try {
+          deletion = captureDeletion(params.captureId, getStorageRoot())
+        } catch {
+          throw err
+        }
         if (deletion) throw new IpcFailure(deletion.deletedBy ?? '', 'CAPTURE_DELETED')
         throw err
       }

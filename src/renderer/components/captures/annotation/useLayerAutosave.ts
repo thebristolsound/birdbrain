@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AnnotationShape } from '@shared/types'
 import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
-import { birdbrain } from '@renderer/lib/birdbrain'
 import { saveFailure, type SaveFailure } from '@renderer/components/captures/annotation/saveFailure'
 
 // The editor this saves for: what the canvas holds, and whether it has a change not yet stored.
@@ -53,8 +52,9 @@ function storable({ editor, loaded, outcome }: Latest): boolean {
 /**
  * Saves the editor's layer on its own (#2535): about 0.8 s after the last change, again every 30
  * seconds after a failure until one succeeds, at once on Retry, and once more when the editor
- * goes. A failure stays on screen as `failed` until the next save is sent; every annotation stays
- * on the canvas meanwhile, because the editor is left marked as changed.
+ * goes. A failure stays on screen as `failed` until a save succeeds, retries included, so leaving
+ * stays held while one is sent; every annotation stays on the canvas meanwhile, because the editor
+ * is left marked as changed.
  */
 export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, loaded }: Options) {
   // The two `mutate` functions keep their identity across renders, so a save's progress does not
@@ -63,6 +63,8 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
   const mutateLoudly = save.mutate
   const mutateQuietly = saveQuietly.mutate
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'none' })
+  // Set when the window was asked to close with a change not stored: it closes once that is.
+  const closeWhenSaved = useRef(false)
 
   // The latest of each, for timers and for the flushes that outlive the render they were made in.
   const latest = useRef({ editor, imageWidth, imageHeight, loaded, outcome })
@@ -83,15 +85,19 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
   const send = useCallback(() => {
     if (!storable(latest.current)) return
     const { shapes } = latest.current.editor
-    setOutcome({ kind: 'sending' })
+    if (latest.current.outcome.kind !== 'failed') setOutcome({ kind: 'sending' })
     // Its own banner says when it fails, so it does not toast. Only the newest send's answer
     // lands here: an older one's would describe a layer the canvas has moved past.
     mutateQuietly(params(shapes), {
       onSuccess: () => {
         latest.current.editor.clearDirty(shapes)
         setOutcome({ kind: 'saved' })
+        if (closeWhenSaved.current) window.close()
       },
-      onError: (error) => setOutcome({ kind: 'failed', failure: saveFailure(error) })
+      onError: (error) => {
+        closeWhenSaved.current = false
+        setOutcome({ kind: 'failed', failure: saveFailure(error) })
+      }
     })
   }, [params, mutateQuietly])
 
@@ -117,20 +123,19 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
     []
   )
 
-  // Closing the window: the change is sent at once, since the page may be gone before the wait
-  // ends. While a save has failed the window stays open, with the banner saying why.
+  // Closing the window with a change not stored: the window waits while the change is sent at
+  // once, closes when it is stored, and stays open with the banner saying why when it fails.
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!storable(latest.current)) return
-      void birdbrain.annotations.save(params(latest.current.editor.shapes)).catch(() => {})
-      if (latest.current.outcome.kind === 'failed') {
-        event.preventDefault()
-        event.returnValue = ''
-      }
+      event.preventDefault()
+      event.returnValue = ''
+      closeWhenSaved.current = true
+      send()
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [params])
+  }, [send])
 
   let status: SaveStatus
   if (outcome.kind === 'failed') status = { status: 'failed', failure: outcome.failure }

@@ -303,4 +303,23 @@ describe('captureHandlers', () => {
     expect(thrown).toBeInstanceOf(IpcFailure)
     expect(thrown).toMatchObject({ code: 'CAPTURE_DELETED', message: deletedBy ?? '' })
   })
+
+  it('passes the save refusal on when finding who deleted the Capture fails too', () => {
+    const { handlers } = setup()
+    const refused = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
+    annotations.saveAnnotations.mockImplementation(() => {
+      throw refused
+    })
+    captureDeletion.mockImplementationOnce(() => {
+      throw new Error('EACCES: permission denied')
+    })
+    expect(() =>
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    ).toThrow(refused)
+  })
 })

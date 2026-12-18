@@ -429,6 +429,7 @@ export function CaptureViewer() {
                 imageUrl={`data:image/png;base64,${content}`}
                 title={capture.title || hostname}
                 annotating={annotating}
+                gone={listed === null}
                 onStartAnnotating={() => setAnnotating(true)}
                 onStopAnnotating={() => setAnnotating(false)}
                 overlayVisible={overlayVisible}
@@ -548,6 +549,8 @@ interface ScreenshotTabPanelProps {
   imageUrl: string
   title: string
   annotating: boolean
+  // The Capture has left its Case's list while it is annotated: another member deleted it.
+  gone: boolean
   onStartAnnotating: () => void
   onStopAnnotating: () => void
   overlayVisible: boolean
@@ -559,6 +562,7 @@ function ScreenshotTabPanel({
   imageUrl,
   title,
   annotating,
+  gone,
   onStartAnnotating,
   onStopAnnotating,
   overlayVisible,
@@ -617,6 +621,13 @@ function ScreenshotTabPanel({
   })
   // Done and Esc wait while a save has failed, until the work is safe (#2535).
   const saveFailed = autosave.status.status === 'failed' ? autosave.status.failure : null
+
+  // A deleted Capture stays open only while a change to it is not stored, so the save's refusal
+  // can say who deleted it. With nothing to store it closes, as it does when not annotated.
+  const unsaved = autosave.status.status === 'saving' || saveFailed !== null
+  useEffect(() => {
+    if (gone && !unsaved) onStopAnnotating()
+  }, [gone, unsaved, onStopAnnotating])
 
   // The drawing tools are disabled while annotations are hidden, so hiding them puts a drawing
   // tool down.
@@ -823,7 +834,6 @@ function ScreenshotTabPanel({
   )
 }
 
-/** A failed save's reason and what to do, in the position of a failed load (#2535). */
 const isHere = (): true => true
 
 function copyDetails(what: string, captureId: string, error: unknown) {
@@ -833,6 +843,7 @@ function copyDetails(what: string, captureId: string, error: unknown) {
   }
 }
 
+/** A failed save's reason and what to do, in the position of a failed load (#2535). */
 function SaveFailedBanner({
   failure,
   captureId,

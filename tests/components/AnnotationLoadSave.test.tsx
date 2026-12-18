@@ -103,6 +103,7 @@ const BOX: AnnotationShape = { kind: 'redact', id: 'box', x: 1, y: 2, w: 30, h: 
 let shapes: AnnotationShape[]
 let saves: number
 let save: ReturnType<typeof vi.fn>
+let upsertPin: ReturnType<typeof vi.fn>
 // The Case's Captures, in list order.
 let captureList: Capture[]
 const getAnnotations = vi.fn()
@@ -164,14 +165,15 @@ beforeEach(() => {
   navigate.mockReset()
   getAnnotations.mockReset().mockImplementation(async () => bundle())
   save = vi.fn(async (params: SaveAnnotationsParams) => storeLayer(params))
+  upsertPin = vi.fn(async () => {
+    throw new Error('no pin is stored in this test')
+  })
   fakeBridge({
     captures: { list: vi.fn(async () => captureList), getContent: vi.fn(async () => 'AAAA') },
     annotations: {
       get: getAnnotations,
       save,
-      upsertPin: vi.fn(async () => {
-        throw new Error('no pin is stored in these tests')
-      }),
+      upsertPin,
       deletePin: vi.fn(async () => {})
     }
   })
@@ -394,6 +396,31 @@ describe('the save state in the header', () => {
     act(() => finish())
     await waitFor(() => expect(status()).toBe('Saved'))
     expect(shapes).toEqual([STORED, BOX])
+  })
+})
+
+describe('a pin whose record is slow to save', () => {
+  it('leaves a label opened meanwhile open, and both are kept', async () => {
+    let answer = () => {}
+    upsertPin.mockImplementation(
+      ({ id }: { id: string }) =>
+        new Promise((resolve) => {
+          answer = () => resolve({ id, captureId: 'cap1', number: 1, body: '' })
+        })
+    )
+    await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    fireEvent.click(screen.getByText('drop pin'))
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByText('open label'))
+    await act(async () => answer())
+    await waitFor(() => expect(drawn()).toHaveLength(2))
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('label')
+    fireEvent.click(screen.getByText('finish label'))
+    expect(drawn()).toEqual(['saved', expect.any(String), 'label'])
+    await waitFor(() => expect(shapes.map((s) => s.kind)).toEqual(['redact', 'pin', 'label']), {
+      timeout: 3000
+    })
   })
 })
 

@@ -216,6 +216,13 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
     return drawn
   }, [edit, setDraft])
 
+  // Stores a finished shape beside whatever is being drawn: a pin whose record was slow to save
+  // leaves a label opened meanwhile as it is.
+  const addShape = useCallback(
+    (shape: AnnotationShape) => edit([...historyRef.current.shapes, shape]),
+    [edit]
+  )
+
   const updateShape = useCallback(
     (next: AnnotationShape) =>
       edit(historyRef.current.shapes.map((s) => (s.id === next.id ? next : s))),
@@ -396,6 +403,7 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
     extendDraft,
     cancelDraft,
     commitDraft,
+    addShape,
     updateShape,
     removeShape,
     undo,

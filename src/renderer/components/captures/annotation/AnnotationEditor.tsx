@@ -289,7 +289,7 @@ export function AnnotationEditor(props: Props) {
   const onPinDrop = async (x: number, y: number) => {
     const tempPinId = crypto.randomUUID()
     const pin = await mutations.upsertPin.mutateAsync({ captureId, id: tempPinId, body: '' })
-    const draft: AnnotationShape = {
+    const dropped: AnnotationShape = {
       kind: 'pin',
       id: crypto.randomUUID(),
       pinId: pin.id,
@@ -297,10 +297,9 @@ export function AnnotationEditor(props: Props) {
       y,
       number: pin.number
     }
-    editor.beginDraft(draft)
-    editor.commitDraft()
-    setPopoverPinShapeId(draft.id)
-    setDraftPinShapeId(draft.id)
+    editor.addShape(dropped)
+    setPopoverPinShapeId(dropped.id)
+    setDraftPinShapeId(dropped.id)
   }
 
   const pinShapes = editor.shapes.filter(isPin).sort((a, b) => a.number - b.number)

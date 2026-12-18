@@ -813,6 +813,16 @@ describe('touch', () => {
     expect(editor.shapes[0]).toEqual({ ...RECT, y: 140 })
   })
 
+  it('ends a touch whose release went unheard when a first finger presses again', () => {
+    touchDown([150, 100], 'r')
+    touchMove([150, 140])
+    // No release, then a new first finger.
+    touchDown([700, 650], 'a', { pointerId: 9 })
+    expect(editor.shapes[0]).toEqual({ ...RECT, y: 140 })
+    touchUp([700, 650], { pointerId: 9 })
+    expect(editor.selectedIds).toEqual(['a'])
+  })
+
   it('leaves a mouse to its mouse events, and a pen draws as a finger does', () => {
     const mouse = fireEvent.pointerDown(content(), { ...at([150, 100]), pointerType: 'mouse' })
     expect(mouse).toBe(true)

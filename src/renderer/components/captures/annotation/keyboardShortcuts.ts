@@ -102,6 +102,8 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
       if (e.defaultPrevented || isTypingTarget(e.target) || overlayOwnsKeys()) return
       const c = ref.current
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey
+      // A character typed with AltGr, as [ and ] are on a German keyboard, reports Ctrl and Alt.
+      const typed = plain || (e.getModifierState?.('AltGraph') && !e.metaKey)
 
       if (plain && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
         if (!e.repeat) c.toggleOverlay()
@@ -109,12 +111,12 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
         return
       }
       // The Pins tab's keys work while reading as well as while annotating.
-      if (plain && (e.key === ']' || e.key === '[')) {
+      if (typed && (e.key === ']' || e.key === '[')) {
         c.stepPin(e.key === ']' ? 1 : -1)
         e.preventDefault()
         return
       }
-      if (plain && !e.repeat && e.key === '/') {
+      if (typed && !e.repeat && e.key === '/') {
         if (c.focusPinFilter()) e.preventDefault()
         return
       }

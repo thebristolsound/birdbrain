@@ -35,6 +35,8 @@ export function PinsTab({ captureId, pins, deletedPins, hue }: Props) {
     s.selected?.captureId === captureId ? s.selected : null
   )
   const choose = usePinFocusStore((s) => s.choose)
+  const drop = usePinFocusStore((s) => s.drop)
+  useEffect(() => () => drop(captureId), [captureId, drop])
   const color = pinColorFor(hue)
 
   // Pins that arrive while the tab shows flash once; the ones it opens with do not.

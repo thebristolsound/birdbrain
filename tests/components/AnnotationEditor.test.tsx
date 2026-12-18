@@ -553,6 +553,17 @@ describe('AnnotationEditor and the Pins tab', () => {
     }
   })
 
+  it('takes [, ] and / typed with AltGr, and leaves them alone with Ctrl or Alt', async () => {
+    renderEditor(true, false)
+    await screen.findByText('canvas pin 1')
+    // AltGr reports Ctrl and Alt both, as on a German keyboard.
+    press(']', { ctrlKey: true, altKey: true, modifierAltGraph: true } as KeyboardEventInit)
+    expect(selected()).toBe('shape-p1')
+    press(']', { ctrlKey: true })
+    press(']', { altKey: true })
+    expect(selected()).toBe('shape-p1')
+  })
+
   it('leaves ] and [ to a field being typed in', async () => {
     renderEditor()
     await screen.findByText('canvas pin 1')

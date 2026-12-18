@@ -616,7 +616,15 @@ export function AnnotationCanvas(props: Props) {
     if (e.evt.pointerType === 'mouse') return
     // Cancelled, so no mouse events follow the touch and press the stage a second time.
     e.evt.preventDefault()
-    if (touchRef.current) return
+    const held = touchRef.current
+    if (held) {
+      // A second finger does nothing while the first holds a gesture.
+      if (!e.evt.isPrimary) return
+      // A first finger again means the last one's release went unheard: its gesture ends here,
+      // as a mouse gesture does on the first move after a release the window missed.
+      touchRef.current = null
+      handleMouseUp({ button: held.button } as MouseEvent)
+    }
     touchRef.current = { id: e.evt.pointerId, button: e.evt.button }
     handleMouseDown(e)
   }

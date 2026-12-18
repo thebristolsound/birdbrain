@@ -241,7 +241,9 @@ export function upsertPin(params: UpsertAnnotationPinParams): AnnotationPin {
 
 // A deleted pin's record stays in every Case, marked deleted, as a Shared Case already kept it
 // (#2538): its number is retired, and restorePin brings the same pin back with its number and
-// note. Deleting its Capture or its Case removes the record for good.
+// note. The record keeps the note: a Case Archive carries it, and a Case shared later sends it to
+// members, as a Shared Case sends any tombstone. In a Case nobody shared, deleting the Capture or
+// the Case removes it for good; in a Shared Case the Capture's rows stay as tombstones.
 export function deletePin(pinId: string): void {
   withTransaction(() => {
     const row = ownPin(pinId)

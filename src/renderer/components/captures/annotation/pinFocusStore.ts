@@ -12,6 +12,8 @@ interface PinFocusState {
   // Called by a viewer that goes away, so its Capture shows nothing selected.
   clearSelected: (captureId: string) => void
   choose: (captureId: string, pinId: string) => void
+  // Called by a Pins tab that goes away, so a choice no viewer took cannot act on a later visit.
+  drop: (captureId: string) => void
   // Marks a request handled, unless a newer one has replaced it.
   handled: (seq: number) => void
 }
@@ -32,5 +34,7 @@ export const usePinFocusStore = create<PinFocusState>((set) => ({
   clearSelected: (captureId) =>
     set(({ selected }) => (selected?.captureId === captureId ? { selected: null } : {})),
   choose: (captureId, pinId) => set({ request: { captureId, pinId, seq: ++seq } }),
+  drop: (captureId) =>
+    set(({ request }) => (request?.captureId === captureId ? { request: null } : {})),
   handled: (done) => set(({ request }) => (request?.seq === done ? { request: null } : {}))
 }))

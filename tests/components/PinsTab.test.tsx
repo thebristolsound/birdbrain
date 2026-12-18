@@ -127,6 +127,19 @@ describe('PinsTab', () => {
     expect(usePinFocusStore.getState().request?.seq).toBeGreaterThan(first)
   })
 
+  it("drops a choice no viewer took when it goes, and leaves another Capture's", () => {
+    const { unmount } = renderTab()
+    fireEvent.click(screen.getAllByTestId('pins-tab-row')[0])
+    expect(usePinFocusStore.getState().request?.captureId).toBe('cap1')
+    unmount()
+    expect(usePinFocusStore.getState().request).toBeNull()
+
+    const again = renderTab()
+    act(() => usePinFocusStore.getState().choose('cap2', 'p9'))
+    again.unmount()
+    expect(usePinFocusStore.getState().request?.captureId).toBe('cap2')
+  })
+
   it('flashes the row of a pin that arrives, and not the rows it opened with', () => {
     const { rerender } = renderTab()
     const flash = (id: string) =>

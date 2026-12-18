@@ -94,6 +94,7 @@ let upsertPin: ReturnType<typeof vi.fn>
 let deletePin: ReturnType<typeof vi.fn>
 let restorePin: ReturnType<typeof vi.fn>
 let getAnnotations: ReturnType<typeof vi.fn>
+let listNotes: ReturnType<typeof vi.fn>
 let save: ReturnType<typeof vi.fn>
 
 function bundle(): AnnotationsBundle {
@@ -241,6 +242,7 @@ beforeEach(() => {
   deletePin = vi.fn(async () => undefined)
   restorePin = vi.fn(async (id: string) => pins.find((p) => p.id === id))
   getAnnotations = vi.fn(async () => bundle())
+  listNotes = vi.fn(async () => [])
   save = vi.fn(async () => bundle().annotations)
   fakeBridge({
     annotations: {
@@ -252,7 +254,7 @@ beforeEach(() => {
     },
     cases: { get: vi.fn(async () => ({ id: 'case1', name: 'Ferry Line' })) },
     captures: { list: vi.fn(async () => []) },
-    notes: { list: vi.fn(async () => []) },
+    notes: { list: listNotes },
     selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
     tags: { list: vi.fn(async () => []), usageCounts: vi.fn(async () => ({})) }
   })
@@ -264,6 +266,25 @@ afterEach(() => {
   document.querySelectorAll('[data-test-overlay]').forEach((el) => el.remove())
   useAppStore.setState({ openDialogCount: 0, commandPaletteOpen: false })
 })
+
+// A pin's Note as the Case lists it, which a Mention can point to.
+const pinNote = (id: string, number: number) => ({
+  id,
+  caseId: 'case1',
+  title: '',
+  body: '',
+  createdAt: '2026-12-18T00:00:00.000Z',
+  updatedAt: '2026-12-18T00:00:00.000Z',
+  pin: { number, captureId: 'cap1', captureTitle: 'Harbor', captureDeleted: false }
+})
+// The Mention list reads the notes already held, so a test that opens it waits for them.
+async function notesLoaded() {
+  await noteField()
+  await waitFor(() => expect(listNotes).toHaveBeenCalled())
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
 
 // The pin's note is the Notes editor. Text goes in as the editor takes a keystroke: a transaction.
 async function noteField(): Promise<HTMLElement> {
@@ -771,9 +792,11 @@ describe('AnnotationEditor pin popover', () => {
 
   it('offers no Mentions on a pin whose text has no Note to hold them', async () => {
     pins = [{ ...pin('p1', 1, 'Plain'), noteState: 'taken' }, pin('p2', 2, '')]
+    listNotes.mockResolvedValue([pinNote('p2', 2)])
     renderEditor()
     fireEvent.click(await screen.findByText('canvas pin 1'))
     fireEvent.click(screen.getByTitle('Edit note'))
+    await notesLoaded()
     await typeNote(' @')
     expect(screen.queryByTestId('mention-popup')).toBeNull()
     expect(screen.queryByTestId('pin-note-footer')).toBeNull()
@@ -795,6 +818,18 @@ describe('AnnotationEditor pin popover', () => {
     })
     expect(upsertPin).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('pin-popover')).toBeDefined()
+  })
+
+  it('offers the notes of other pins to a Mention, and not the one being written', async () => {
+    listNotes.mockResolvedValue([pinNote('p1', 1), pinNote('p2', 2)])
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await notesLoaded()
+    await typeNote(' @')
+    const list = await screen.findByTestId('mention-popup')
+    await waitFor(() => expect(list.textContent).toContain('Pin 2 · Harbor'))
+    expect(list.textContent).not.toContain('Pin 1 · Harbor')
   })
 
   it('shows No note for a pin whose note is empty', async () => {

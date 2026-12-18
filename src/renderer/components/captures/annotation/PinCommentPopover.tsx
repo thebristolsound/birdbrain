@@ -15,6 +15,8 @@ interface Props {
   // A pin dropped in this sitting and not yet given its note. Cancel discards
   // it; a saved pin opens on its note instead, with a delete control.
   isDraft: boolean
+  // The pin, whose Note has the same id: its note cannot mention itself.
+  pinId?: string
   // The Case the note is saved in, which its Mentions are offered from.
   caseId: string
   caseName: string
@@ -46,6 +48,7 @@ export const PIN_NOTE_PLAIN_PLACEHOLDER = 'Add a note.'
 export function PinCommentPopover({
   open,
   isDraft,
+  pinId,
   caseId,
   caseName,
   initialBody,
@@ -110,6 +113,7 @@ export function PinCommentPopover({
         )}
         {composing ? (
           <PinNoteComposer
+            pinId={pinId}
             caseId={caseId}
             caseName={caseName}
             body={unsaved ? unsaved.body : initialBody}
@@ -167,6 +171,7 @@ export function PinCommentPopover({
 }
 
 interface ComposerProps {
+  pinId?: string
   caseId: string
   caseName: string
   body: string
@@ -184,6 +189,7 @@ interface ComposerProps {
 // saves and Shift+Enter starts a new line; while a Mention list is open, Enter is the list's. The
 // text stays here until it is stored, so a write that fails loses none of it.
 function PinNoteComposer({
+  pinId,
   caseId,
   caseName,
   body,
@@ -198,6 +204,7 @@ function PinNoteComposer({
   const placeholder = plainText ? PIN_NOTE_PLAIN_PLACEHOLDER : PIN_NOTE_PLACEHOLDER
   const editor = useNoteEditor({
     caseId,
+    noteId: pinId,
     bodyDoc,
     plainText: body,
     testId: 'pin-note-input',

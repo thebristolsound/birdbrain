@@ -420,6 +420,7 @@ export function AnnotationEditor(props: Props) {
         key={popoverShape?.id ?? 'none'}
         open={editing && overlayVisible && popoverShape !== undefined}
         isDraft={popoverShape !== undefined && popoverShape.id === draftPinShapeId}
+        pinId={popoverShape?.pinId}
         caseId={caseId}
         caseName={caseRecord?.name ?? 'this Case'}
         initialBody={popoverPin?.body ?? ''}

@@ -1,4 +1,10 @@
-import { queryOptions, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  queryOptions,
+  useMutation,
+  useQueryClient,
+  type QueryClient
+} from '@tanstack/react-query'
 import type { CreateNoteParams, UpdateNoteParams } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
@@ -22,6 +28,18 @@ export const notesSearchQueryOptions = (caseId: string, query: string) =>
     queryKey: queryKeys.notesSearch(caseId, query),
     queryFn: () => birdbrain.notes.search(caseId, query),
     enabled: !!caseId && query.trim().length > 0
+  })
+
+// The pin notes of a Case that hold the text, grouped by Capture (#2548). The last results stay up
+// while the next ones are read, so the list does not blink at each key. They are read again each
+// time the search opens: a member's pin note can arrive by sync without this window's knowing.
+export const pinNoteSearchQueryOptions = (caseId: string, query: string) =>
+  queryOptions({
+    queryKey: queryKeys.pinNoteSearch(caseId, query),
+    queryFn: () => birdbrain.notes.searchPins(caseId, query),
+    enabled: !!caseId && query !== '',
+    placeholderData: keepPreviousData,
+    staleTime: 0
   })
 
 // The edge list behind the Overview backlink map (#402).

@@ -105,6 +105,9 @@ export interface CasePinNote {
   authorName: string | null
   // The Capture's title, or null once the Capture is deleted.
   captureTitle: string | null
+  // The Capture's address and when it was taken, or null once the Capture is deleted.
+  captureUrl: string | null
+  captureCreatedAt: string | null
   captureDeleted: boolean
   pinDeleted: boolean
   // The pin's own copy, and whether its author's Note exists for it.
@@ -123,6 +126,8 @@ export function casePins(caseId: string): CasePinNote[] {
               p.updated_at,
               p.deleted_at IS NOT NULL AS pin_deleted,
               (SELECT c.title FROM captures c WHERE c.id = p.capture_id) AS capture_title,
+              (SELECT c.url FROM captures c WHERE c.id = p.capture_id) AS capture_url,
+              (SELECT c.created_at FROM captures c WHERE c.id = p.capture_id) AS capture_created_at,
               (SELECT m.operator_name FROM case_members m
                 WHERE m.case_id = @case_id AND m.installation_id = p.author_installation_id)
                 AS author_name,
@@ -146,6 +151,8 @@ export function casePins(caseId: string): CasePinNote[] {
     updated_at: string
     pin_deleted: number
     capture_title: string | null
+    capture_url: string | null
+    capture_created_at: string | null
     author_name: string | null
     capture_deleted: number
     has_note: number
@@ -157,6 +164,8 @@ export function casePins(caseId: string): CasePinNote[] {
     author: r.author_installation_id,
     authorName: r.author_name,
     captureTitle: r.capture_title,
+    captureUrl: r.capture_url,
+    captureCreatedAt: r.capture_created_at,
     captureDeleted: r.capture_deleted === 1,
     pinDeleted: r.pin_deleted === 1,
     body: r.body,

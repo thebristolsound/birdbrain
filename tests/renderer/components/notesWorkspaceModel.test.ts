@@ -163,6 +163,7 @@ describe('pin notes in the Notes model', () => {
       captureId: 'cap',
       captureTitle: 'Booking page',
       authorName: null,
+      authorHue: 'accent',
       captureDeleted: false,
       readOnly: false
     }

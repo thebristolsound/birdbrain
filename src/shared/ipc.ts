@@ -254,6 +254,7 @@ export const IPC_CHANNELS = {
   NOTES_BACKLINK_COUNTS: 'notes:backlinkCounts',
   NOTES_REFERENCE_EDGES: 'notes:referenceEdges',
   NOTES_CAPTURE_DELETIONS: 'notes:captureDeletions',
+  NOTES_SEARCH_PINS: 'notes:searchPins',
 
   // Wayback Machine corroboration
   WAYBACK_LOOKUP: 'wayback:lookup',
@@ -1412,6 +1413,8 @@ export interface IpcInvokeContract {
   'notes:referenceEdges': { args: [caseId: string]; result: NoteReferenceEdge[] }
   // Who deleted each Capture of a Case, from the signed chains (#2540).
   'notes:captureDeletions': { args: [caseId: string]; result: CaptureDeletion[] }
+  // The pin notes of a Case that hold a text, grouped by Capture (#2548).
+  'notes:searchPins': { args: [caseId: string, query: string]; result: Note[] }
 
   'session:snapshot': { args: []; result: SessionStateEvent }
   'session:activateCase': { args: [caseId: string]; result: SessionStateEvent }

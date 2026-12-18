@@ -782,6 +782,7 @@ describe('CaptureDetailsPanel and the Notes of pins', () => {
             captureId: 'cap1',
             captureTitle: 'Example',
             authorName: null,
+            authorHue: 'accent',
             captureDeleted: false,
             readOnly: false
           }

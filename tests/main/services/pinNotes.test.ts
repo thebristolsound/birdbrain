@@ -12,6 +12,8 @@ import {
   getNote,
   listNotes,
   listNotesForScreen,
+  searchNotes,
+  searchPinNotes,
   updateNote
 } from '@main/services/db/noteRepo'
 import {
@@ -450,6 +452,7 @@ describe('pin notes (#2540)', () => {
             captureId: cap.id,
             captureTitle: 'Example',
             authorName: 'J. Lind',
+            authorHue: 1,
             captureDeleted: false,
             readOnly: true
           }
@@ -469,5 +472,117 @@ describe('pin notes (#2540)', () => {
         'belongs to another member'
       )
     })
+  })
+
+  // #2548: what the search may return is what each pin shows, and nothing a deleted row still holds.
+  describe('searching pin notes', () => {
+    const found = (caseId: string, query: string) =>
+      searchPinNotes(caseId, query).map((n) => [n.pin?.number, n.body])
+    const member = (caseId: string, id: string, name: string, at: number) =>
+      getDb()
+        .prepare(
+          `INSERT INTO case_members (case_id, installation_id, public_key_pem, member_code,
+             operator_name, node_id, role, added_at_index)
+           VALUES (?, ?, 'pem', ?, ?, ?, 'member', ?)`
+        )
+        .run(caseId, id, name[0], name, `node-${id}`, at)
+
+    it('finds the text whatever its case, in this Case and on pins only', () => {
+      const cap = makeCapture()
+      const elsewhere = makeCapture()
+      upsertPin({ captureId: cap.id, body: 'Failed Inspection' })
+      upsertPin({ captureId: cap.id, body: 'On time' })
+      upsertPin({ captureId: elsewhere.id, body: 'inspection of another Case' })
+      createNote({ caseId: cap.caseId, captureId: cap.id, title: '', body: 'inspection note' })
+
+      const [hit, ...rest] = searchPinNotes(cap.caseId, ' inspection ')
+      expect(rest).toEqual([])
+      expect(hit).toMatchObject({
+        body: 'Failed Inspection',
+        sourceUrl: 'https://example.com/page',
+        pin: { number: 1, captureId: cap.id, captureTitle: 'Example', authorHue: 'accent' }
+      })
+      expect(searchPinNotes(cap.caseId, '  ')).toEqual([])
+      expect(found(cap.caseId, '(inspection')).toEqual([])
+    })
+
+    it("keeps each Capture together, the newest first, with the own pins before a member's", () => {
+      const older = makeCapture()
+      const newer = makeCapture(older.caseId, 'https://example.com/newer')
+      const at = (id: string, when: string) =>
+        getDb().prepare('UPDATE captures SET created_at = ? WHERE id = ?').run(when, id)
+      at(older.id, '2026-12-01T00:00:00.000Z')
+      at(newer.id, '2026-12-02T00:00:00.000Z')
+      member(older.caseId, 'member-b', 'J. Lind', 1)
+      olderPin(newer.id, 'theirs', 'gate, theirs')
+      getDb().prepare("UPDATE annotation_pins SET author_installation_id = 'member-b'").run()
+      upsertPin({ captureId: older.id, body: 'gate, older' })
+      upsertPin({ captureId: newer.id, body: 'gate, first' })
+      upsertPin({ captureId: newer.id, body: 'gate, second' })
+
+      const hits = searchPinNotes(older.caseId, 'gate')
+      expect(hits.map((n) => [n.body, n.pin?.authorName, n.pin?.authorHue])).toEqual([
+        ['gate, first', null, 'accent'],
+        ['gate, second', null, 'accent'],
+        ['gate, theirs', 'J. Lind', 1],
+        ['gate, older', null, 'accent']
+      ])
+    })
+
+    it('never finds the text a deleted pin or a deleted Note still holds', () => {
+      const cap = makeCapture()
+      share(cap.caseId)
+      const pin = upsertPin({ captureId: cap.id, body: 'secret one' })
+      const noted = upsertPin({ captureId: cap.id, body: 'secret two' })
+      expect(found(cap.caseId, 'secret')).toHaveLength(2)
+
+      deletePin(pin.id)
+      deleteNote(noted.id)
+      // A row an older release or another member deleted can still hold its text.
+      getDb().prepare("UPDATE notes SET body = 'secret'").run()
+      getDb().prepare("UPDATE annotation_pins SET body = 'secret'").run()
+      expect(found(cap.caseId, 'secret')).toEqual([])
+    })
+
+    it('finds a pin by the text it shows, not by a copy that differs', () => {
+      const cap = makeCapture()
+      upsertPin({ captureId: cap.id, body: 'shown' })
+      getDb().prepare("UPDATE annotation_pins SET body = 'copy'").run()
+      expect(found(cap.caseId, 'copy')).toEqual([])
+      expect(found(cap.caseId, 'shown')).toEqual([[1, 'shown']])
+    })
+
+    it("finds an own pin whose id another author's Note holds by its own copy", () => {
+      const cap = makeCapture()
+      olderPin(cap.id, 'mine', 'my text')
+      getDb()
+        .prepare(
+          `INSERT INTO notes (id, case_id, title, body, created_at, updated_at, author_installation_id)
+           VALUES ('mine', ?, '', 'forged text', ?, ?, 'member-b')`
+        )
+        .run(cap.caseId, OLDER, OLDER)
+      expect(found(cap.caseId, 'text')).toEqual([[1, 'my text']])
+    })
+
+    it('finds a note whose Capture was deleted from a Shared Case, after the live ones', () => {
+      const gone = makeCapture()
+      share(gone.caseId)
+      upsertPin({ captureId: gone.id, body: 'kept note' })
+      deleteCapture(gone.id, true)
+      const live = makeCapture(gone.caseId, 'https://example.com/live')
+      upsertPin({ captureId: live.id, body: 'live note' })
+      expect(
+        searchPinNotes(gone.caseId, 'note').map((n) => [n.body, n.pin?.captureDeleted, n.sourceUrl])
+      ).toEqual([
+        ['live note', false, 'https://example.com/live'],
+        ['kept note', true, 'https://example.com/page']
+      ])
+    })
+  })
+
+  it("names the pin in the Case's own search", () => {
+    const cap = makeCapture()
+    upsertPin({ captureId: cap.id, body: 'lighthouse' })
+    expect(searchNotes(cap.caseId, 'lighthouse').map((n) => n.pin?.number)).toEqual([1])
   })
 })

@@ -15,6 +15,7 @@
  * scope label) and is the later artefact, so it wins.
  */
 import { MENTION_SIGIL, MENTION_SIGILS, type MentionSigil } from '@shared/noteDoc'
+import { pinNoteLabel } from '@shared/pinNoteLabel'
 import { classifySelection } from '@shared/selectionKind'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { Capture, Note, Selector, Tag } from '@shared/types'
@@ -243,22 +244,6 @@ export const EMPTY_MENTION_SOURCES: MentionSources = {
 }
 
 /**
- * The Capture a pin note is on, by name: its title, or once it is deleted the host of the address
- * the note kept (#2540).
- */
-export function pinCaptureName(note: Pick<Note, 'pin' | 'sourceUrl'>): string {
-  if (note.pin?.captureTitle) return note.pin.captureTitle
-  if (note.sourceUrl) {
-    try {
-      return new URL(note.sourceUrl).host || note.sourceUrl
-    } catch {
-      return note.sourceUrl
-    }
-  }
-  return 'Deleted capture'
-}
-
-/**
  * How a note is named in lists and Mentions. A pin's Note has no title, so it reads as its pin
  * and the Capture the pin is on: `Pin 2 · Schedule change notice` (#2540).
  */
@@ -266,7 +251,7 @@ export function noteLabel(
   note: Pick<Note, 'title' | 'pin' | 'sourceUrl'>,
   untitled = '(Untitled note)'
 ): string {
-  if (note.pin) return `Pin ${note.pin.number} · ${pinCaptureName(note)}`
+  if (note.pin) return pinNoteLabel({ pin: note.pin, sourceUrl: note.sourceUrl })
   return note.title || untitled
 }
 

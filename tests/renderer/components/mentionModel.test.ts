@@ -104,6 +104,7 @@ describe('a pin note in Mentions', () => {
     captureId: 'cap1',
     captureTitle: 'Schedule change notice',
     authorName: null,
+    authorHue: 'accent' as const,
     captureDeleted: false,
     readOnly: false
   }

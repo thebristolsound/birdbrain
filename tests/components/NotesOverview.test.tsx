@@ -463,6 +463,7 @@ describe('pin notes in Notes', () => {
     captureId: 'cap-1',
     captureTitle: 'Schedule change notice',
     authorName: null,
+    authorHue: 'accent',
     captureDeleted: false,
     readOnly: false,
     ...extra

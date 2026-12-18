@@ -1,4 +1,5 @@
 import type { AnnotationsBundle } from '@shared/types'
+import type { BirdbrainAPI } from '@shared/birdbrainApi'
 import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
 import { createCase, seedCapture, serverToken } from './fixtures/seed'
@@ -96,5 +97,101 @@ test.describe('A pin note', () => {
     await page.getByRole('menuitemcheckbox', { name: 'Pin notes' }).click()
     await expect(page.getByText('No pin notes yet')).toBeVisible()
     await expect(page.getByText('Drop a pin on a Capture to add one.')).toBeVisible()
+  })
+})
+
+// #2548: the search over every pin note in the Case.
+test.describe('The pin note search', () => {
+  // A Capture with one pin on its screenshot, written as the editor writes them.
+  async function captureWithPin(page: Page, caseId: string, slug: string, note: string) {
+    const captureId = await seedCapture(page, caseId, await serverToken(page), {
+      slug,
+      title: `Page ${slug}`,
+      screenshot: await blankScreenshot(page)
+    })
+    const pinId = await page.evaluate(
+      async ({ captureId, note }) => {
+        const { annotations } = (window as unknown as { birdbrain: BirdbrainAPI }).birdbrain
+        const pin = await annotations.upsertPin({ captureId, body: note })
+        await annotations.save({
+          captureId,
+          shapes: [
+            { kind: 'pin', id: `shape-${pin.id}`, x: 300, y: 200, number: 1, pinId: pin.id }
+          ],
+          imageWidth: 600,
+          imageHeight: 400
+        })
+        return pin.id
+      },
+      { captureId, note }
+    )
+    return { captureId, pinId }
+  }
+
+  test('finds pins across the Case and opens one at its pin, from the keyboard', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const caseId = await createCase(page, 'Pin search')
+    const first = await captureWithPin(page, caseId, 'first', 'Failed inspection on 9 Dec')
+    const second = await captureWithPin(page, caseId, 'second', 'The Inspection notice')
+    await captureWithPin(page, caseId, 'third', 'On time')
+    // Another screen of the Case than Captures.
+    await page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/notes`
+    }, caseId)
+    await expect(page.getByTestId(`note-row-${first.pinId}`)).toBeVisible({ timeout: 10000 })
+
+    // Ctrl+F is the Case's own search, and Ctrl+Shift+F this one alone.
+    await page.keyboard.press('Control+f')
+    await expect(page.getByTestId('global-search-input')).toBeFocused()
+    await page.keyboard.press('Control+Shift+F')
+    const dialog = page.getByRole('dialog', { name: 'Search pin notes' })
+    await expect(page.getByTestId('pin-note-search-input')).toBeFocused()
+    await expect(page.getByTestId('global-search-input')).not.toBeFocused()
+
+    // 640 px wide and 112 px from the top, once the opening motion has settled.
+    const geometry = async () => {
+      const box = await dialog.boundingBox()
+      return box && [box.x, box.y, box.width].map(Math.round)
+    }
+    await expect.poll(geometry).toEqual([400, 112, 640])
+
+    await page.keyboard.type('inspection')
+    const rows = page.getByTestId('pin-note-search-row')
+    await expect(rows).toHaveCount(2)
+    await expect(page.getByTestId('pin-note-search-group')).toHaveCount(2)
+    await expect(page.getByTestId('pin-note-search-summary')).toHaveText('2 pins in 2 Captures')
+    await expect(rows.nth(0)).toHaveAttribute('data-pin-id', second.pinId)
+    await page.keyboard.press('ArrowDown')
+    await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Enter')
+
+    await page.waitForURL(/\/captures/, { timeout: 10000 })
+    await expect(dialog).toHaveCount(0)
+    await expect(
+      page.locator(`[data-testid="pins-tab-row"][data-pin-id="${first.pinId}"]`)
+    ).toHaveAttribute('aria-current', 'true', { timeout: 10000 })
+  })
+
+  test('opens from the Pins tab, and hands its text to the Case search', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const caseId = await createCase(page, 'Pin search handover')
+    await captureWithPin(page, caseId, 'only', 'On time')
+    await page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/captures`
+    }, caseId)
+    await page.locator('[role="button"]', { hasText: 'Page only' }).first().click()
+    await page.getByTestId('pins-filter').fill('tern refit')
+    await page.getByTestId('pins-tab-search-case').click()
+
+    await expect(page.getByTestId('pin-note-search-input')).toHaveValue('tern refit')
+    const empty = page.getByTestId('pin-note-search-empty')
+    await expect(empty).toContainText('No pin notes match “tern refit”')
+    await expect(empty).toContainText('Only pin notes are searched.')
+    await empty.getByRole('button', { name: /^Search the whole case/ }).click()
+    await expect(page.getByTestId('global-search-input')).toHaveValue('tern refit')
+    await expect(page.getByTestId('global-search-input')).toBeFocused()
+    await expect(page.getByText('No matches in this case')).toBeVisible()
   })
 })

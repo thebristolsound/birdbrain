@@ -35,6 +35,7 @@ const noteRepo = vi.hoisted(() => ({
   updateNote: vi.fn(),
   deleteNote: vi.fn(),
   getNoteCount: vi.fn(),
+  searchPinNotes: vi.fn(),
   searchNotes: vi.fn()
 }))
 const noteReferenceRepo = vi.hoisted(() => ({
@@ -140,6 +141,16 @@ describe('noteHandlers', () => {
         expect(err).toMatchObject({ code: 'SEARCH_FAILED' })
       }
     }
+  })
+
+  it('searches pin notes, and refuses a payload that is not two strings', () => {
+    const { handlers } = setup()
+    noteRepo.searchPinNotes.mockReturnValueOnce([])
+    expect(handlers['notes:searchPins'](caller, 'c1', 'ferry')).toEqual([])
+    expect(noteRepo.searchPinNotes).toHaveBeenCalledWith('c1', 'ferry')
+    expect(() => handlers['notes:searchPins'](caller, 'c1', undefined as never)).toThrow(
+      'Invalid pin note search'
+    )
   })
 
   it('forwards extractedData:* channels including reprocess', async () => {

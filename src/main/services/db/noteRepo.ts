@@ -1,8 +1,12 @@
 import { v4 as uuid } from 'uuid'
 import type { Note, NotePin } from '@shared/types'
 import type { CreateNoteParams, UpdateNoteParams } from '@shared/ipc'
+import { hueFor } from '@shared/memberHues'
+import { textMatcher } from '@shared/textMatch'
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
+import { listCaseMembers } from '@main/services/db/caseMemberRepo'
 import { toFtsMatchQuery } from '@main/services/db/ftsQuery'
+import { getInstallationIdIfSet } from '@main/services/installationId'
 import {
   extractNoteMentions,
   noteDocToText,
@@ -150,61 +154,116 @@ function resolveBody(params: { body?: string; bodyDoc?: string }): {
   return { body: params.body ?? '', bodyDoc: null, mentions: [] }
 }
 
-function notePin(pin: CasePinNote, readOnly: boolean): NotePin {
-  return {
-    number: pin.number,
-    captureId: pin.captureId,
-    captureTitle: pin.captureTitle,
-    authorName: pin.authorName,
-    captureDeleted: pin.captureDeleted,
-    readOnly
-  }
+// The pins of a Case as Notes lists them, each with its author's color.
+function notePins(caseId: string, pins: CasePinNote[]): Map<string, NotePin> {
+  const members = listCaseMembers(caseId)
+  const self = getInstallationIdIfSet() ?? ''
+  return new Map(
+    pins.map((pin) => [
+      pin.id,
+      {
+        number: pin.number,
+        captureId: pin.captureId,
+        captureTitle: pin.captureTitle,
+        authorName: pin.authorName,
+        authorHue: pin.author === null ? 'accent' : hueFor(members, self, pin.author),
+        captureDeleted: pin.captureDeleted,
+        // Another member's pin, or a pin's own copy standing in for its Note.
+        readOnly: pin.author !== null || !pin.hasNote
+      }
+    ])
+  )
 }
 
-// Every reader skips tombstoned rows: a note deleted in a Shared Case keeps
-// its row so the deletion syncs (#1512), and is as gone to the app as one
-// removed outright.
-//
-// A pin's Note carries the pin it belongs to (#2540): a pin with its id and author on a Capture of
-// the Case, or on one deleted from it.
-export function listNotes(caseId: string): Note[] {
-  const rows = getDb()
-    .prepare(
-      'SELECT * FROM notes WHERE case_id = ? AND deleted_at IS NULL ORDER BY created_at DESC'
-    )
-    .all(caseId) as Array<Record<string, unknown>>
-  const pins = new Map<string, NotePin>()
-  for (const pin of casePins(caseId)) {
-    if (!pin.hasNote) continue
-    pins.set(pin.id, notePin(pin, pin.author !== null))
-  }
-  return rows.map((row) => {
-    const note = rowToNote(row)
+// Notes with the pin each belongs to (#2540): a pin with its id and author on a Capture of the
+// Case, or on one deleted from it.
+function withPins(caseId: string, notes: Note[], casePinNotes = casePins(caseId)): Note[] {
+  const pins = notePins(
+    caseId,
+    casePinNotes.filter((pin) => pin.hasNote)
+  )
+  return notes.map((note) => {
     const pin = pins.get(note.id)
     return pin ? { ...note, pin } : note
   })
 }
 
-// The Notes screen's list: every Note, and in place of a Note, the text of each live pin of
-// another member whose installation has not written its Note yet, read from the pin's own row and
-// stored nowhere (storage design, "Another member's pins").
-export function listNotesForScreen(caseId: string): Note[] {
-  const notes = listNotes(caseId)
-  const unwritten = casePins(caseId).filter(
-    (pin) => pin.author !== null && !pin.hasNote && !pin.pinDeleted && !pin.captureDeleted
-  )
-  if (unwritten.length === 0) return notes
-  const listed: Note[] = unwritten.map((pin) => ({
+// The given pins' own copies as Notes lists them, read from the pin rows and stored nowhere.
+function pinCopies(caseId: string, copies: CasePinNote[]): Note[] {
+  const pins = notePins(caseId, copies)
+  return copies.map((pin) => ({
     id: pin.id,
     caseId,
     captureId: pin.captureId,
     title: '',
     body: pin.body,
+    sourceUrl: pin.captureUrl ?? undefined,
     createdAt: pin.createdAt,
     updatedAt: pin.updatedAt,
-    pin: notePin(pin, true)
+    pin: pins.get(pin.id)
   }))
-  return [...notes, ...listed].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+// Every reader skips tombstoned rows: a note deleted in a Shared Case keeps
+// its row so the deletion syncs (#1512), and is as gone to the app as one
+// removed outright.
+export function listNotes(caseId: string): Note[] {
+  return withPins(caseId, liveNotes(caseId))
+}
+
+function liveNotes(caseId: string): Note[] {
+  const rows = getDb()
+    .prepare(
+      'SELECT * FROM notes WHERE case_id = ? AND deleted_at IS NULL ORDER BY created_at DESC'
+    )
+    .all(caseId) as Array<Record<string, unknown>>
+  return rows.map(rowToNote)
+}
+
+// A live pin on a live Capture whose author's Note is not there, so its own copy is its text.
+const showsOwnCopy = (pin: CasePinNote) => !pin.hasNote && !pin.pinDeleted && !pin.captureDeleted
+
+// The Notes screen's list: every Note, and in place of a Note, the text of each live pin of
+// another member whose installation has not written its Note yet (storage design, "Another
+// member's pins").
+export function listNotesForScreen(caseId: string): Note[] {
+  const pins = casePins(caseId)
+  const notes = withPins(caseId, liveNotes(caseId), pins)
+  const unwritten = pins.filter((pin) => pin.author !== null && showsOwnCopy(pin))
+  if (unwritten.length === 0) return notes
+  return [...notes, ...pinCopies(caseId, unwritten)].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt)
+  )
+}
+
+// The pins of a Case whose note holds the text, whatever its case (#2548). It searches what each
+// pin shows by the storage design's read rule: its live Note, or its own copy when its author's
+// Note is not there. A deleted Note or pin has no text here, so neither is found, and the deleted
+// rows a Shared Case keeps are never read for their text. The newest Capture comes first and a
+// deleted one last; on a Capture this installation's pins come first, each author's by number.
+export function searchPinNotes(caseId: string, query: string): Note[] {
+  if (!query.trim()) return []
+  const matches = textMatcher(query)
+  const pins = casePins(caseId)
+  const own = (pin: CasePinNote) => (pin.author === null ? 0 : 1)
+  const order = new Map(
+    [...pins]
+      .sort(
+        (a, b) =>
+          (b.captureCreatedAt ?? '').localeCompare(a.captureCreatedAt ?? '') ||
+          a.captureId.localeCompare(b.captureId) ||
+          own(a) - own(b) ||
+          (a.author ?? '').localeCompare(b.author ?? '') ||
+          a.number - b.number
+      )
+      .map((pin, at) => [pin.id, at])
+  )
+  return [
+    ...withPins(caseId, liveNotes(caseId), pins).filter((note) => note.pin),
+    ...pinCopies(caseId, pins.filter(showsOwnCopy))
+  ]
+    .filter((note) => matches(note.body))
+    .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
 }
 
 export function getNote(id: string): Note | undefined {
@@ -397,7 +456,7 @@ export function searchNotes(caseId: string, query: string): Note[] {
        ORDER BY rank`
     )
     .all(toFtsMatchQuery(query, NOTES_FTS_COLUMNS), caseId) as Array<Record<string, unknown>>
-  return rows.map(rowToNote)
+  return withPins(caseId, rows.map(rowToNote))
 }
 
 function rowToNote(row: Record<string, unknown>): Note {

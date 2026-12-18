@@ -23,7 +23,13 @@ let captureHits: Array<{
   hash: string
   exhibitCitation?: string
 }>
-let noteHits: Array<{ id: string; caseId: string; title: string; body: string }>
+let noteHits: Array<{
+  id: string
+  caseId: string
+  title: string
+  body: string
+  pin?: { number: number; captureTitle: string }
+}>
 let fieldResult: FieldSearchResult
 let captureSearchFails: boolean
 let noteSearchFails: boolean
@@ -261,6 +267,21 @@ describe('the top-bar search', () => {
     renderBar()
     type('   ')
     expect(screen.queryByTestId('global-search-results')).toBeNull()
+  })
+
+  it('names a pin note by its pin and Capture', async () => {
+    noteHits = [
+      {
+        id: 'p1',
+        caseId: 'case1',
+        title: '',
+        body: 'kestrel seen here',
+        pin: { number: 2, captureTitle: 'Booking page' }
+      }
+    ]
+    renderBar()
+    type('kestrel')
+    expect(await screen.findByText('Pin 2 · Booking page')).toBeTruthy()
   })
 
   it('closes and drops the pending search when cleared', async () => {

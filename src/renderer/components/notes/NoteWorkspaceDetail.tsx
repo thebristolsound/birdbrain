@@ -21,9 +21,10 @@ import { useMentionResolver } from '@renderer/components/notes/mention/useMentio
 import {
   mentionRoute,
   mentionSelection,
-  noteLabel,
-  pinCaptureName
+  noteLabel
 } from '@renderer/components/notes/mention/mentionModel'
+import { PinNumber } from '@renderer/components/notes/PinNumber'
+import { pinCaptureName } from '@shared/pinNoteLabel'
 
 export interface NoteWorkspaceDetailProps {
   requestDelete?: boolean
@@ -231,9 +232,7 @@ export function NoteWorkspaceDetail({
               data-testid="note-pin-card"
               className="mx-7 mt-4 flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-2"
             >
-              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-fill text-[10px] font-semibold text-white">
-                {note.pin.number}
-              </span>
+              <PinNumber number={note.pin.number} hue={note.pin.authorHue} />
               <span className="min-w-0 truncate text-xs font-semibold text-text-primary">
                 Pin {note.pin.number} on {pinCaptureName(note)}
               </span>

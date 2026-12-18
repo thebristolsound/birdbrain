@@ -39,6 +39,7 @@ type NoteChannel =
   | 'notes:backlinkCounts'
   | 'notes:referenceEdges'
   | 'notes:captureDeletions'
+  | 'notes:searchPins'
   | 'notes:search'
   | 'search:query'
   | 'extractedData:categories'
@@ -98,6 +99,12 @@ export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteC
         throw new IpcFailure('Invalid caseId: expected string')
       }
       return captureDeletions(caseId)
+    },
+    'notes:searchPins': (_, caseId, query) => {
+      if (typeof caseId !== 'string' || typeof query !== 'string') {
+        throw new IpcFailure('Invalid pin note search: expected a caseId and a query')
+      }
+      return noteRepo.searchPinNotes(caseId, query)
     },
     'notes:search': (_, caseId, query) => {
       try {

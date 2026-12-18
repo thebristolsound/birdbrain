@@ -61,6 +61,9 @@ export const queryKeys = {
   notes: (caseId: string) => ['notes', caseId] as const,
   noteCount: (caseId: string) => ['notes', 'count', caseId] as const,
   notesSearch: (caseId: string, query: string) => ['notes', 'search', caseId, query] as const,
+  // Under the note search's prefix, so whatever makes one stale makes the other stale too.
+  pinNoteSearch: (caseId: string, query: string) =>
+    ['notes', 'search', caseId, 'pins', query] as const,
   noteReferenceEdges: (caseId: string) => ['notes', 'referenceEdges', caseId] as const,
   captureDeletions: (caseId: string) => ['notes', 'captureDeletions', caseId] as const,
   extractedDataCategories: (caseId: string) => ['extractedData', 'categories', caseId] as const,

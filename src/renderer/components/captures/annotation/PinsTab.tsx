@@ -3,12 +3,13 @@ import { motion } from 'motion/react'
 import { Search } from 'lucide-react'
 import type { AnnotationPin } from '@shared/types'
 import { pinColorFor, type RosterHue } from '@shared/memberHues'
+import { matchParts } from '@shared/textMatch'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { useAppStore } from '@renderer/stores/appStore'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
-import { matchParts, pinsTabRows } from '@renderer/components/captures/annotation/pinsTabModel'
+import { pinsTabRows } from '@renderer/components/captures/annotation/pinsTabModel'
 
 // The attribute `/` finds the filter field by, from the viewer's keys.
 export const PIN_FILTER_ATTRIBUTE = 'data-pins-filter'
@@ -152,13 +153,23 @@ export function PinsTab({ captureId, pins, deletedPins, hue }: Props) {
             <p className="text-xs font-medium break-words text-text-primary">
               {`No pins match “${query.trim()}” here`}
             </p>
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="mt-1.5 -ml-2 rounded-md px-2 py-0.5 text-[11px] text-accent hover:bg-accent-subtle"
-            >
-              Clear search
-            </button>
+            <div className="mt-1.5 -ml-2 flex flex-wrap gap-1">
+              <button
+                type="button"
+                data-testid="pins-tab-search-case"
+                onClick={() => useAppStore.getState().openPinSearch(query.trim())}
+                className="rounded-md px-2 py-0.5 text-[11px] text-accent hover:bg-accent-subtle"
+              >
+                Search the Case
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="rounded-md px-2 py-0.5 text-[11px] text-text-muted hover:bg-elevated hover:text-text-primary"
+              >
+                Clear search
+              </button>
+            </div>
           </div>
         )}
 

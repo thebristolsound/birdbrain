@@ -51,6 +51,7 @@ describe('React Compiler in the jsdom tests', () => {
         onSave={vi.fn()}
         onCancelDraft={vi.fn()}
         onDelete={vi.fn()}
+        onDiscardUnsaved={vi.fn()}
         onClose={vi.fn()}
       />
     )

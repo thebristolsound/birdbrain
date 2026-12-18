@@ -1,11 +1,45 @@
-import { mkdtemp, readFile, rm } from 'fs/promises'
+import { createHash } from 'crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { AnnotationsBundle } from '@shared/types'
+import type { BirdbrainAPI } from '@shared/birdbrainApi'
 import type Konva from 'konva'
-import type { Page } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
 import { createCase, SCREENSHOT_PNG_BASE64, seedCapture, serverToken } from './fixtures/seed'
+
+// Fits the 600 by 400 picture and waits until the stage holds `count` annotations.
+async function fitEditor(page: Page, count: number) {
+  await page.getByRole('button', { name: 'Fit', exact: true }).click()
+  // Let the Fit animation and any saved layer finish loading before a drag.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)
+        // The header's Fit button is there before the canvas, which waits for the picture's size.
+        if (!stage) return -1
+        const center = stage.getAbsoluteTransform().point({ x: 300, y: 200 })
+        if (
+          Math.abs(center.x - stage.width() / 2) > 1 ||
+          Math.abs(center.y - stage.height() / 2) > 1
+        )
+          return -1
+        return stage.find('.annotation').length
+      })
+    )
+    .toBe(count)
+}
+
+function handlePosition(page: Page, handle: string) {
+  return page.evaluate((name) => {
+    const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+    const box = stage.container().getBoundingClientRect()
+    const handles = stage.find('.resize-handle')
+    const at = stage.findOne('#handle-' + name)!.getAbsolutePosition()
+    return { count: handles.length, x: box.left + at.x, y: box.top + at.y }
+  }, handle)
+}
 
 test.describe('Annotations', () => {
   test('draw, persist, and reload annotations', async ({ page }) => {
@@ -424,7 +458,7 @@ test.describe('Annotations', () => {
         birdbrain: {
           annotations: {
             upsertPin: (params: unknown) => Promise<{ id: string; number: number }>
-            deletePin: (pinId: string) => Promise<void>
+            deletePin: (pinId: string, captureId: string) => Promise<void>
             save: (params: unknown) => Promise<unknown>
           }
         }
@@ -451,7 +485,7 @@ test.describe('Annotations', () => {
           pinId: pins[i].id
         }))
       })
-      await w.birdbrain.annotations.deletePin(pins[1].id)
+      await w.birdbrain.annotations.deletePin(pins[1].id, id)
     }, captureId)
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`
@@ -572,35 +606,6 @@ test.describe('Annotations', () => {
 
     const open = (page: Page, title: string) =>
       page.getByTestId('capture-item').filter({ hasText: title }).first().click()
-
-    async function fitEditor(page: Page, count: number) {
-      await page.getByRole('button', { name: 'Fit', exact: true }).click()
-      // Let the Fit animation and any saved layer finish loading before a drag.
-      await expect
-        .poll(() =>
-          page.evaluate(() => {
-            const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
-            const center = stage.getAbsoluteTransform().point({ x: 300, y: 200 })
-            if (
-              Math.abs(center.x - stage.width() / 2) > 1 ||
-              Math.abs(center.y - stage.height() / 2) > 1
-            )
-              return -1
-            return stage.find('.annotation').length
-          })
-        )
-        .toBe(count)
-    }
-
-    function handlePosition(page: Page, handle: string) {
-      return page.evaluate((name) => {
-        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
-        const box = stage.container().getBoundingClientRect()
-        const handles = stage.find('.resize-handle')
-        const at = stage.findOne('#handle-' + name)!.getAbsolutePosition()
-        return { count: handles.length, x: box.left + at.x, y: box.top + at.y }
-      }, handle)
-    }
 
     async function blankEditor(page: Page) {
       const { second } = await seedTwo(page)
@@ -869,6 +874,385 @@ test.describe('Annotations', () => {
 
       await expect.poll(() => storedIds(page, first)).toHaveLength(2)
       await expect(page.getByTestId('annotation-bar')).toBeVisible()
+    })
+  })
+})
+
+// #2552: an image Exhibit takes the Capture's editor, without the Redaction tool, and its file
+// stays as it was committed.
+test.describe('Annotations on an image Exhibit', () => {
+  type Win = { birdbrain: BirdbrainAPI }
+  let dir: string
+
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 })
+    dir = await mkdtemp(join(tmpdir(), 'birdbrain-image-annotations-'))
+  })
+  test.afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  // A picture painted in the page: sky, water and a pier, `width` by `height`, as PNG or JPEG.
+  const paint = (page: Page, width: number, height: number, type: string) =>
+    page.evaluate(
+      ({ width, height, type }) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = '#7b93a8'
+        ctx.fillRect(0, 0, width, height * 0.4)
+        ctx.fillStyle = '#2e4657'
+        ctx.fillRect(0, height * 0.4, width, height * 0.6)
+        ctx.fillStyle = '#4b3a2a'
+        ctx.fillRect(0, height * 0.66, width * 0.55, height * 0.05)
+        ctx.fillStyle = '#e5e7eb'
+        ctx.fillRect(width * 0.45, height * 0.5, width * 0.35, height * 0.12)
+        // A mark in the top left corner, which a rotation moves.
+        ctx.fillStyle = '#dc2626'
+        ctx.fillRect(0, 0, width * 0.12, height * 0.12)
+        return canvas.toDataURL(type).split(',')[1]
+      },
+      { width, height, type }
+    )
+
+  // An EXIF segment whose only tag is the orientation: 6 shows the picture turned 90 degrees
+  // clockwise, so a stored 600 by 400 shows 400 by 600.
+  function withOrientation(jpeg: Buffer, orientation: number): Buffer {
+    const tiff = Buffer.from([
+      0x4d,
+      0x4d,
+      0x00,
+      0x2a,
+      0x00,
+      0x00,
+      0x00,
+      0x08,
+      0x00,
+      0x01,
+      0x01,
+      0x12,
+      0x00,
+      0x03,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0x00,
+      orientation,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x00
+    ])
+    const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff])
+    const header = Buffer.from([0xff, 0xe1, 0, 0])
+    header.writeUInt16BE(body.length + 2, 2)
+    return Buffer.concat([jpeg.subarray(0, 2), header, body, jpeg.subarray(2)])
+  }
+
+  const row = (page: Page, name: string) =>
+    page.locator('[data-testid^="artifact-row-"]').filter({ hasText: name })
+  const openNode = (page: Page, key: string) =>
+    page.getByTestId(`data-tree-node-${key}`).locator('button').last().click()
+
+  async function commitImages(
+    app: ElectronApplication,
+    page: Page,
+    caseId: string,
+    files: Record<string, Buffer>
+  ): Promise<Record<string, string>> {
+    const paths: string[] = []
+    for (const [name, bytes] of Object.entries(files)) {
+      paths.push(join(dir, name))
+      await writeFile(join(dir, name), bytes)
+    }
+    await app.evaluate(({ dialog }, filePaths) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths })
+    }, paths)
+    await page.getByRole('button', { name: 'Data', exact: true }).click()
+    await openNode(page, 'staging')
+    await page.getByTestId('staging-upload').click()
+    for (const name of Object.keys(files)) {
+      await row(page, name).locator('[data-testid^="staging-commit-"]').click()
+      await expect(row(page, name)).toHaveCount(0)
+    }
+    await openNode(page, 'kind:image')
+    const { rows } = await page.evaluate(
+      (id) => (window as unknown as Win).birdbrain.exhibits.inventory(id),
+      caseId
+    )
+    return Object.fromEntries(rows.map((r) => [r.name, r.id]))
+  }
+
+  async function showImage(page: Page, name: string): Promise<void> {
+    await row(page, name).getByText(name, { exact: true }).click()
+    await page.getByTestId('artifact-tabs').getByRole('tab', { name: 'Image' }).click()
+    await expect(page.getByRole('img', { name, exact: true })).toBeVisible()
+  }
+
+  const stored = (page: Page, id: string) =>
+    page.evaluate(
+      (exhibitId) => (window as unknown as Win).birdbrain.annotations.get(exhibitId),
+      id
+    )
+
+  // Where an image pixel shows at Fit: the editor fits the width, never past 100%, and centers.
+  async function onScreen(page: Page, width: number, height: number) {
+    const box = (await page.locator('.konvajs-content').first().boundingBox())!
+    const scale = Math.min(box.width / width, 1)
+    const left = box.x + Math.max(0, (box.width - width * scale) / 2)
+    const top = box.y + Math.max(0, (box.height - height * scale) / 2)
+    return (x: number, y: number) => ({ x: left + x * scale, y: top + y * scale })
+  }
+
+  async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 6 })
+    await page.mouse.up()
+  }
+
+  test('annotates with the Capture tools but Redaction, and the file still verifies', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(90000)
+    const caseId = await createCase(page, 'Ferry Line')
+    await page.evaluate(() =>
+      (window as unknown as Win).birdbrain.settings.update({ tsaEnabled: false })
+    )
+    const bytes = Buffer.from(await paint(page, 1200, 800, 'image/png'), 'base64')
+    const ids = await commitImages(electronApp, page, caseId, { 'pier.png': bytes })
+    const id = ids['pier.png']
+    await showImage(page, 'pier.png')
+
+    // Reading: the eye and Annotate sit over the picture, and E starts the editor.
+    await expect(page.getByTestId('annotate-button')).toBeEnabled()
+    await page.keyboard.press('e')
+    const header = page.getByTestId('annotating-header')
+    await expect(header).toContainText('pier.png')
+    const bar = page.getByTestId('annotation-bar')
+    await expect(bar).toBeVisible()
+    for (const tool of [
+      'Hand',
+      'Select',
+      'Rectangle',
+      'Arrow',
+      'Highlight',
+      'Text label',
+      'Free-draw',
+      'Pin'
+    ]) {
+      await expect(bar.getByRole('button', { name: tool, exact: true })).toBeVisible()
+    }
+    await expect(bar.getByRole('button', { name: 'Redaction' })).toHaveCount(0)
+    // Nothing in the tools, their tooltips included, promises that the report hides anything.
+    await expect(bar).not.toContainText(/report/i)
+    await expect(header).not.toContainText(/report/i)
+    await expect(page.getByRole('switch', { name: 'Preview report' })).toHaveCount(0)
+
+    // X picks nothing: the Rectangle stays in hand.
+    await page.keyboard.press('r')
+    await page.keyboard.press('x')
+    await expect(bar.getByRole('button', { name: 'Rectangle' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    const at = await onScreen(page, 1200, 800)
+    await drag(page, at(540, 380), at(960, 520))
+    await page.keyboard.press('a')
+    await drag(page, at(480, 300), at(150, 60))
+    await page.keyboard.press('p')
+    const pinAt = at(760, 300)
+    await page.mouse.click(pinAt.x, pinAt.y)
+    await page.getByPlaceholder('What does this pin mark?').fill('Ferry moored at North Pier')
+    await page.getByRole('button', { name: 'Add pin', exact: true }).click()
+    // The Pins tab sits beside the image's editor, where the Capture viewer's tabs are not shown.
+    await expect(page.getByTestId('image-pins').getByTestId('pins-tab-row')).toContainText(
+      'Ferry moored at North Pier'
+    )
+
+    await expect
+      .poll(async () => (await stored(page, id)).annotations?.shapes.map((s) => s.kind))
+      .toEqual(['rect', 'arrow', 'pin'])
+    const { annotations, pins } = await stored(page, id)
+    // In the image's own pixels, whatever the zoom.
+    expect(annotations).toMatchObject({ imageWidth: 1200, imageHeight: 800 })
+    const rect = annotations!.shapes[0] as { x: number; y: number; w: number; h: number }
+    expect(rect.x).toBeCloseTo(540, -1)
+    expect(rect.y).toBeCloseTo(380, -1)
+    expect(rect.x + rect.w).toBeCloseTo(960, -1)
+    expect(rect.y + rect.h).toBeCloseTo(520, -1)
+    expect(pins.map(({ number, body }) => [number, body])).toEqual([
+      [1, 'Ferry moored at North Pier']
+    ])
+    await page.screenshot({ path: test.info().outputPath('image-exhibit-annotating.png') })
+
+    // Done goes back to reading, where the layer shows over the picture, and Shift+A hides it.
+    await header.getByRole('button', { name: /Done/ }).click()
+    await expect(header).toHaveCount(0)
+    const layer = page.getByTestId('image-tab-annotations')
+    await expect(layer).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('image-exhibit-reading.png') })
+    await page.keyboard.press('Shift+A')
+    await expect(layer).toHaveCount(0)
+    await page.getByRole('button', { name: 'Show annotations' }).click()
+    await expect(layer).toBeVisible()
+
+    // The stored file and its digest are as committed, and verification passes.
+    const { storage } = await page.evaluate(() =>
+      (window as unknown as Win).birdbrain.diagnostics.get()
+    )
+    const { rows } = await page.evaluate(
+      (c) => (window as unknown as Win).birdbrain.exhibits.inventory(c),
+      caseId
+    )
+    const image = rows.find((r) => r.id === id)!
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    expect(image.contentHash).toBe(digest)
+    const onDisk = await readFile(join(storage.storageRoot, image.path!))
+    expect(createHash('sha256').update(onDisk).digest('hex')).toBe(digest)
+    await page.getByTestId('row-verify').click()
+    await openNode(page, 'integrity-exceptions')
+    await expect(page.getByTestId('bucket-verified')).toHaveText('1 verified')
+  })
+
+  test('takes text labels and freehand strokes, and shows them while reading', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(90000)
+    const caseId = await createCase(page, 'Harbor Signs')
+    const bytes = Buffer.from(await paint(page, 600, 400, 'image/png'), 'base64')
+    const ids = await commitImages(electronApp, page, caseId, { 'sign.png': bytes })
+    const shapes = async () => (await stored(page, ids['sign.png'])).annotations?.shapes ?? []
+    const stroke = async () => (await shapes()).find((s) => s.kind === 'draw')
+    const label = async () => (await shapes()).find((s) => s.kind === 'label')
+    const grab = async (handle: string, dx: number, dy: number) => {
+      const grip = await handlePosition(page, handle)
+      await drag(page, grip, { x: grip.x + dx, y: grip.y + dy })
+      return grip.count
+    }
+    await showImage(page, 'sign.png')
+    await page.getByTestId('annotate-button').click()
+    await fitEditor(page, 0)
+    const at = await onScreen(page, 600, 400)
+    // Within a screen pixel, which the browser may drop from a mouse position.
+    const expectNear = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      expect(Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))).toBeLessThanOrEqual(1)
+
+    // A stroke, drawn and then scaled by a corner: its points move and its width stays.
+    await page.keyboard.press('d')
+    const [start, turn, end] = [at(120, 80), at(200, 200), at(280, 80)]
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(turn.x, turn.y, { steps: 12 })
+    await page.mouse.move(end.x, end.y, { steps: 12 })
+    await page.mouse.up()
+    await expect.poll(stroke).toMatchObject({ stroke: '#a855f7', strokeWidth: 3 })
+    const drawn = (await stroke())!
+    expectNear(at(drawn.points[0], drawn.points[1]), start)
+    await page.keyboard.press('v')
+    expect(await grab('se', 40, 20)).toBe(8)
+    await expect
+      .poll(async () => (await stroke())?.points.at(-2))
+      .toBeGreaterThan(drawn.points.at(-2)! + 30)
+    expect((await stroke())!.strokeWidth).toBe(3)
+
+    // A label, placed and then wrapped by a side handle and moved by the keys.
+    await page.keyboard.press('t')
+    const place = at(360, 280)
+    await page.mouse.click(place.x, place.y)
+    await expect(page.getByRole('textbox', { name: 'Label text' })).toBeFocused()
+    await page.keyboard.insertText('Gate 4 is closed today')
+    await page.keyboard.press('Enter')
+    const text = { kind: 'label', text: 'Gate 4 is closed today' }
+    await expect.poll(label).toMatchObject(text)
+    const placed = (await label())!
+    expect(placed.wrapWidth).toBeUndefined()
+    expectNear(at(placed.x, placed.y), place)
+    await page.keyboard.press('v')
+    expect(await grab('e', -60, 0)).toBe(2)
+    await expect.poll(async () => (await label())?.wrapWidth).toBeGreaterThanOrEqual(60)
+    await page.keyboard.press('Shift+ArrowRight')
+    await expect
+      .poll(async () => Math.abs(((await label())?.x ?? 0) - placed.x - 10))
+      .toBeLessThanOrEqual(1)
+
+    // Reading shows both over the picture.
+    const kept = await shapes()
+    await page.getByTestId('annotating-header').getByRole('button', { name: /Done/ }).click()
+    await expect(page.getByTestId('image-tab-annotations')).toBeVisible()
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+          const words = stage.findOne<Konva.Text>('Text')?.text().replaceAll('\n', ' ')
+          return [stage.find('.annotation').length, stage.find('.freehand').length, words]
+        })
+      )
+      .toEqual([2, 1, text.text])
+    await page.screenshot({ path: test.info().outputPath('image-exhibit-label-stroke.png') })
+
+    // Reopened, both are as stored, and each can be taken out and brought back.
+    await page.getByTestId('annotate-button').click()
+    await fitEditor(page, 2)
+    expect(await shapes()).toEqual(kept)
+    await page.keyboard.press('v')
+    await page.mouse.click(place.x + 25, place.y + 12)
+    await expect(page.getByRole('button', { name: 'Delete selected shape' })).toBeEnabled()
+    await page.keyboard.press('Delete')
+    await expect.poll(async () => (await shapes()).map((s) => s.kind)).toEqual(['draw'])
+    await page.keyboard.press('Control+z')
+    await expect.poll(shapes).toEqual(kept)
+  })
+
+  test('annotates a photo with a rotation flag the way up it is shown', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(90000)
+    const caseId = await createCase(page, 'Rotated Photo')
+    const jpeg = Buffer.from(await paint(page, 600, 400, 'image/jpeg'), 'base64')
+    const ids = await commitImages(electronApp, page, caseId, {
+      'turned.jpg': withOrientation(jpeg, 6)
+    })
+    const id = ids['turned.jpg']
+    await showImage(page, 'turned.jpg')
+    const shown = await page
+      .getByRole('img', { name: 'turned.jpg', exact: true })
+      .evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])
+    expect(shown).toEqual([400, 600])
+
+    await page.getByTestId('annotate-button').click()
+    await page.keyboard.press('r')
+    // The stored picture's red top left corner, turned, shows at the top right: 352 to 400
+    // across and 0 to 48 down.
+    const at = await onScreen(page, 400, 600)
+    await drag(page, at(340, 10), at(395, 60))
+    await expect.poll(async () => (await stored(page, id)).annotations?.shapes.length).toBe(1)
+    const first = (await stored(page, id)).annotations!
+    expect(first).toMatchObject({ imageWidth: 400, imageHeight: 600 })
+    const rect = first.shapes[0] as { x: number; y: number; w: number; h: number }
+    expect(rect.x).toBeCloseTo(340, -1)
+    expect(rect.y).toBeCloseTo(10, -1)
+    expect(rect.x + rect.w).toBeCloseTo(395, -1)
+    expect(rect.y + rect.h).toBeCloseTo(60, -1)
+    await page.screenshot({ path: test.info().outputPath('image-exhibit-rotated.png') })
+
+    // Reopened, the layer is read back where it was drawn.
+    await page.getByTestId('annotating-header').getByRole('button', { name: /Done/ }).click()
+    await expect(page.getByTestId('image-tab-annotations')).toBeVisible()
+    await page.getByTestId('annotate-button').click()
+    await expect(page.getByTestId('annotating-header')).toBeVisible()
+    await page.keyboard.press('Escape')
+    expect((await stored(page, id)).annotations).toMatchObject({
+      imageWidth: 400,
+      imageHeight: 600,
+      shapes: first.shapes
     })
   })
 })

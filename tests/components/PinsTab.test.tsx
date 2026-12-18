@@ -127,6 +127,15 @@ describe('PinsTab', () => {
     expect(usePinFocusStore.getState().request?.seq).toBeGreaterThan(first)
   })
 
+  it("leaves the Capture viewer's tab alone for the pins on an image (#2552)", () => {
+    useAppStore.setState({ activeViewerTab: 'page' })
+    render(<PinsTab captureId="img1" pins={pins} deletedPins={[2]} subject="image" />)
+    expect(screen.getByPlaceholderText('Search pins on this image')).toBeTruthy()
+    fireEvent.click(screen.getAllByTestId('pins-tab-row')[1])
+    expect(useAppStore.getState().activeViewerTab).toBe('page')
+    expect(usePinFocusStore.getState().request).toMatchObject({ captureId: 'img1', pinId: 'p3' })
+  })
+
   it('keeps a choice when only the layout moves the tab, as docking the panel does', () => {
     useAppStore.setState({ selectedCaptureId: 'cap1' })
     const { unmount } = renderTab()

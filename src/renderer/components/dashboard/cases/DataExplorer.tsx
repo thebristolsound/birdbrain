@@ -39,7 +39,12 @@ import {
 } from '@renderer/components/data/toolReportModel'
 import { ExtractedTextTab } from '@renderer/components/data/ExtractedTextTab'
 import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
-import { IMAGE_TAB_HINT, ImageTab } from '@renderer/components/data/ImageTab'
+import {
+  IMAGE_TAB_HINT,
+  ImageExhibitEditor,
+  ImageTab,
+  type ImageAnnotations
+} from '@renderer/components/data/ImageTab'
 import { MhtmlPartsTab } from '@renderer/components/data/MhtmlPartsTab'
 import { PARTS_TAB_HINT } from '@renderer/components/data/mhtmlPartsModel'
 import {
@@ -165,11 +170,21 @@ function MhtmlPartsRead({ captureId, anchored }: { captureId: string; anchored: 
 }
 
 // Mounted only while its tab shows, as the parts read is.
-function StoredImageRead({ caseId, id, name }: { caseId: string; id: string; name: string }) {
+function StoredImageRead({
+  caseId,
+  id,
+  name,
+  annotations
+}: {
+  caseId: string
+  id: string
+  name: string
+  annotations?: ImageAnnotations
+}) {
   const { data, isPending, isError, error, refetch } = useQuery(storedImageQueryOptions(caseId, id))
   if (isError) return <ReadFailed what="the image" error={error} onRetry={() => void refetch()} />
   if (isPending) return <p className="p-4 text-xs text-text-muted">Reading the stored image…</p>
-  return <ImageTab name={name} result={data} />
+  return <ImageTab name={name} result={data} annotations={annotations} />
 }
 
 export function DataExplorer() {
@@ -330,6 +345,20 @@ export function DataExplorer() {
   // is empty.
   const shownRow = tableRows.find((row) => row.id === selectedId) ?? tableRows[0]
   const selectedRow = shownRow?.raw ?? null
+
+  // The image Exhibit being annotated (#2552), whose editor takes the table's and the strip's
+  // place. Another row, or another node, ends it.
+  const [annotatingId, setAnnotatingId] = useState<string | null>(null)
+  if (annotatingId !== null && annotatingId !== selectedRow?.id) setAnnotatingId(null)
+  const stopAnnotating = useCallback(() => setAnnotatingId(null), [])
+  // The image Exhibit whose annotations the Operator hid, as a Capture's are (#2543): reading
+  // and annotating share it, and another image opens with its own shown.
+  const [hiddenOn, setHiddenOn] = useState<string | null>(null)
+  const annotatedImage =
+    selectedRow?.entity === 'exhibit' && selectedRow.kind === 'image' ? selectedRow : null
+  const overlayVisible = annotatedImage === null || hiddenOn !== annotatedImage.id
+  const setOverlayVisible = (next: boolean) =>
+    setHiddenOn(next ? null : (annotatedImage?.id ?? null))
   const selectedCapture =
     selectedRow?.entity === 'exhibit' ? captureById.get(selectedRow.id) : undefined
   const { data: extractedText, isPending: textPending } = useQuery({
@@ -554,6 +583,21 @@ export function DataExplorer() {
             caseId={caseId}
             id={selectedRow.id}
             name={selectedRow.name}
+            annotations={
+              annotatedImage
+                ? {
+                    exhibitId: annotatedImage.id,
+                    overlayVisible,
+                    toggleOverlay: () => setOverlayVisible(!overlayVisible),
+                    // Selects it as well: unselected, it shows only while it is the first row, and
+                    // a row a sync brings above it would end the edit.
+                    onAnnotate: () => {
+                      setSelectedId(annotatedImage.id)
+                      setAnnotatingId(annotatedImage.id)
+                    }
+                  }
+                : undefined
+            }
           />
         )
       })
@@ -746,6 +790,15 @@ export function DataExplorer() {
           />
         ) : node === 'unreviewed' ? (
           <UnreviewedView caseId={caseId} onTotal={reportUnreviewed} />
+        ) : annotatedImage && annotatingId === annotatedImage.id ? (
+          <ImageExhibitEditor
+            caseId={caseId}
+            exhibitId={annotatedImage.id}
+            name={annotatedImage.name}
+            overlayVisible={overlayVisible}
+            setOverlayVisible={setOverlayVisible}
+            onDone={stopAnnotating}
+          />
         ) : (
           <>
             <section className="flex min-h-0 min-w-0 flex-1 flex-col">

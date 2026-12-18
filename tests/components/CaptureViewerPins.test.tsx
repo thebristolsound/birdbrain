@@ -913,7 +913,7 @@ describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }
     expect(markers()).toEqual([])
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     await waitFor(() => expect(pins).toEqual([]))
-    expect(deletePin).toHaveBeenCalledWith('held')
+    expect(deletePin).toHaveBeenCalledWith('held', 'cap1')
     expect(deletePin).toHaveBeenCalledTimes(1)
     expect(button('Delete selected shape').disabled).toBe(true)
     expect(screen.getByTestId('annotation-delete-toast').textContent).toContain(
@@ -925,7 +925,7 @@ describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }
     await waitFor(() =>
       expect(pins.map((p) => [p.id, p.number, p.body])).toEqual([['held', 1, 'Held note']])
     )
-    expect(restorePin).toHaveBeenCalledWith('held')
+    expect(restorePin).toHaveBeenCalledWith('held', 'cap1')
   })
 
   it('restores a drawn shape on undo and deletes no record', async () => {
@@ -954,7 +954,7 @@ describe.each(REMOVALS)('deleting the selected shape with $control', ({ remove }
     // Undo puts the marker back over the record that was never deleted.
     fireEvent.click(button('Undo'))
     expect(markers()).toEqual(['pin 1 at 50'])
-    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('held'))
+    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('held', 'cap1'))
     expect(pins.map((p) => p.id)).toEqual(['held'])
   })
 })

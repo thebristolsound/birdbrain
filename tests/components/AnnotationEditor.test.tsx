@@ -640,7 +640,7 @@ describe('AnnotationEditor pin popover', () => {
     fireEvent.click(await screen.findByText('canvas pin 1'))
     fireEvent.click(screen.getByRole('button', { name: 'Delete pin' }))
 
-    await waitFor(() => expect(deletePin).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(deletePin).toHaveBeenCalledWith('p1', 'cap1'))
     expect(deletePin).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     expect(screen.queryByText('canvas pin 1')).toBeNull()
@@ -718,7 +718,7 @@ describe('AnnotationEditor pin popover', () => {
     const newId = upsertPin.mock.calls[0][0].id as string
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId))
+    await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId, 'cap1'))
     expect(deletePin).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     expect(screen.queryByText('canvas pin 3')).toBeNull()
@@ -735,7 +735,7 @@ describe('AnnotationEditor pin popover', () => {
     fireEvent.keyDown(box, { key: 'Escape' })
 
     const newId = upsertPin.mock.calls[0][0].id as string
-    await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId))
+    await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId, 'cap1'))
     expect(deletePin).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('canvas pin 3')).toBeNull()
     expect(screen.getByText('canvas pin 1')).toBeDefined()
@@ -752,12 +752,12 @@ describe('AnnotationEditor pin popover', () => {
     await screen.findByPlaceholderText('What does this pin mark?')
     const newId = upsertPin.mock.calls[0][0].id as string
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId))
+    await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId, 'cap1'))
     expect(screen.queryByText('canvas pin 3')).toBeNull()
 
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
     expect(screen.getByText('canvas pin 3')).toBeDefined()
-    await waitFor(() => expect(restorePin).toHaveBeenCalledWith(newId))
+    await waitFor(() => expect(restorePin).toHaveBeenCalledWith(newId, 'cap1'))
 
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
     expect(screen.queryByText('canvas pin 3')).toBeNull()
@@ -770,12 +770,12 @@ describe('AnnotationEditor pin popover', () => {
     renderEditor()
     fireEvent.click(await screen.findByText('canvas pin 1'))
     fireEvent.click(screen.getByRole('button', { name: 'Delete pin' }))
-    await waitFor(() => expect(deletePin).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(deletePin).toHaveBeenCalledWith('p1', 'cap1'))
     expect(screen.queryByText('canvas pin 1')).toBeNull()
 
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
     expect(screen.getByText('canvas pin 1')).toBeDefined()
-    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('p1', 'cap1'))
 
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true })
     expect(screen.queryByText('canvas pin 1')).toBeNull()
@@ -788,13 +788,13 @@ describe('AnnotationEditor pin popover', () => {
     fireEvent.click(await screen.findByText('canvas pin 1'))
     fireEvent.click(screen.getByText('drag pin 1'))
     fireEvent.keyDown(window, { key: 'Delete' })
-    await waitFor(() => expect(deletePin).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(deletePin).toHaveBeenCalledWith('p1', 'cap1'))
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     expect(screen.queryByText('canvas pin 1')).toBeNull()
 
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
     expect(screen.getByText('canvas pin 1')).toBeDefined()
-    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(restorePin).toHaveBeenCalledWith('p1', 'cap1'))
     expect(screen.getByText('canvas pin 2')).toBeDefined()
   })
 

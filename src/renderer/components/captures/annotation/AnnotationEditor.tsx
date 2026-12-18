@@ -52,6 +52,9 @@ interface Props {
   zoomBy: (delta: number) => void
   fit: () => void
   oneToOne: () => void
+  // False on an image Exhibit, whose report does not print it yet, so a Redaction would hide
+  // nothing (#2552): its key X then does nothing.
+  redaction?: boolean
   // Brings an image point into view, for a pin chosen from the Pins tab or with ] and [.
   reveal: (x: number, y: number) => void
 }
@@ -90,6 +93,7 @@ export function AnnotationEditor(props: Props) {
     zoomBy,
     fit,
     oneToOne,
+    redaction = true,
     reveal
   } = props
 
@@ -198,6 +202,7 @@ export function AnnotationEditor(props: Props) {
     // No tool works until the stored layer is here: an edit before it would be saved over it.
     canUseTool: (tool) =>
       held && ((overlayVisible && !previewing) || tool === 'select' || tool === 'hand'),
+    offersTool: (tool) => redaction || tool !== 'redact',
     // While hidden, no key changes what the Operator cannot see (#2565): hidden annotations
     // cannot be seen to be selected, moved or deleted. The preview changes nothing stored.
     removeSelected: () => {

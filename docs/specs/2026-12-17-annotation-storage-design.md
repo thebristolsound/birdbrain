@@ -4,7 +4,10 @@
 
 **Status:** Draft. The maintainer chose the storage option on 2026-12-17. The maintainer has not yet
 reviewed this text, or the three rules listed under
-[Rules that need approval](#rules-that-need-approval). Nothing here is implemented.
+[Rules that need approval](#rules-that-need-approval). #2552 implements the image Exhibit
+tables, how their rows travel and their Case Archive keys. #2574 keeps a deleted pin's record and
+number, restores it, and in a Case nobody shared empties its text before it can travel; #2552
+applies the same to pins on an image Exhibit. Nothing else here is implemented.
 
 **Frame of reference:** `origin/main` at `8b5629809`. This spec cites code by symbol, per
 [`docs/README.md`](../README.md).
@@ -270,11 +273,21 @@ The new tables never appear in a `rows` answer. A new request asks for one named
 - **The acceptance rules do not change.** `verifyRemoteRows` and `applyRows` check these rows as
   they check the others, in a transaction of their own. A missing Exhibit then rolls back only these
   rows.
+- **Two refusals are added.** Correction made by #2552. A row on an Exhibit this copy holds as a
+  document is refused by rule, as one on a Capture is, because the local write refuses it too. A pin
+  whose id the other pin table holds is refused as a collision, in a `rows` answer as well, because
+  the editor names a pin by its id alone.
 - **Only rows that members can place are offered.** An Exhibit from before an archive import never
   reaches members, and one row on it would roll back every session's image annotations for good. The
   listener must apply the `membersHold` test that `rowsSince` in `session.ts` applies today. The
-  Note of a pin on such an Exhibit is held back by the same test, since it has no `capture_id` to
-  test.
+  Note of a pin on such an Exhibit is held back by the same test. It has no `capture_id`, so the
+  test reads the Exhibit of the image pin that shares the Note's id, author and Case. Correction
+  made by #2552: by the id alone, another member's pin in another Case could hold the Note back.
+- **A tag applied to that Note is held back with it.** Correction made by #2552: this document
+  first held back the Note alone. The `note_tags` test read only the Note's `capture_id`, which is
+  empty here, so the tag application was offered. A member that holds no such Note then fails the
+  `note_tags` foreign key, and `applyRows` rolls back every ordinary row of every session. The
+  `note_tags` test now reads what the Note needs, as the Note's own test does.
 
 A member who updates asks for the new tables with a cursor of 0, and so receives every row any
 updated member holds. Nothing has to be repaired, because an older release never saw the rows and no
@@ -379,6 +392,18 @@ This design adds no file to an Evidence Package, and changes no digest or manife
   row belongs to. That is not enough here. An archive from before this design can carry a pin whose
   id is free among pins and taken in `notes`, by the Note that outlived the pin in another Case. So
   the import must look for a pin's id and a Note's id in `notes` and in both pin tables.
+  #2552 looks for a pin's id in both pin tables, and #2540 adds `notes`.
+- **A restored image layer draws the renamed pins.** A pin's shape names its pin by id, so the import
+  gives each shape the id it gave the pin's row. Otherwise the note's editor and Delete on the copy
+  would act on the original's pin. A pin shape whose row the archive does not carry on that image,
+  such as one a sync refused, gets an id of its own, since another Case here may hold the one it
+  names.
+- **A pin write names what the pin is on.** A layer received from a member can draw a pin of another
+  Capture or image, so editing, deleting or restoring a pin gives the open Capture or image, and a
+  pin that is not on it is left as it is.
+- **An archived annotation stays in its own Case.** The import refuses an archive whose layer or pin
+  names a Capture or an image the archive does not carry. The id map leaves such an id as it is, so
+  the row would otherwise land on a Capture or an image another Case here holds under it.
 - **An earlier archive still restores.** After the notes are imported, in the same transaction, the
   import writes a Note for each live pin that has no author and no Note. Such a Note is unsigned,
   like the Notes the startup step writes for imported pins. Another member's pin in the archive
@@ -409,6 +434,8 @@ Tests that #2552 must add:
 - An updated member receives every row after an older relay.
 - An image pin received while a `rows` answer rolled back does not move the cursor for `rows`.
 - An image Exhibit that members cannot hold stops no other row.
+- A tagged pin Note on an image Exhibit that members cannot hold stops no other row, and neither
+  the Note nor its tag application reaches them.
 - A known-answer test fixes the signed envelope of both new tables.
 - The answer `protocol-error` from an older listener is not reported as a failure.
 - A row that names a Capture is refused.

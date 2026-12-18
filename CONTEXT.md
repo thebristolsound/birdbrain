@@ -269,8 +269,9 @@ An Operator's per-Capture bookmark, used to filter the capture list. Purely orga
 _Avoid_: pin, star.
 
 **Annotation**:
-A mark on a Capture's screenshot, such as a rectangle, arrow, highlight, text label, freehand stroke,
-Redaction or Pin.
+A mark on a Capture's screenshot or on an image Exhibit, such as a rectangle, arrow, highlight, text
+label, freehand stroke, Redaction or Pin. The image is never changed. An image Exhibit takes no
+Redaction until the report prints image Exhibits.
 _Avoid_: markup, drawing, note.
 
 **Pin**:

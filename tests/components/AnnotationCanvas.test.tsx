@@ -37,7 +37,11 @@ let editor: ReturnType<typeof useAnnotationEditor>
 let zoomPan: ReturnType<typeof useZoomPan>
 
 function Harness() {
-  editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: () => undefined })
+  editor = useAnnotationEditor({
+    initialShapes: [],
+    onPinRemoved: () => undefined,
+    onPinRestored: () => undefined
+  })
   // An image wider than its container, so one screen pixel is two image pixels.
   zoomPan = useZoomPan({
     imageWidth: 2000,

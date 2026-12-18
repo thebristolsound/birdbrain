@@ -32,14 +32,19 @@ const pin: AnnotationShape = { kind: 'pin', id: 'p', pinId: 'pin-1', number: 1, 
 
 const onPinRemoved = vi.fn()
 
+const onPinRestored = vi.fn()
+
 function editorWith(shapes: AnnotationShape[]) {
-  const hook = renderHook(() => useAnnotationEditor({ initialShapes: [], onPinRemoved }))
+  const hook = renderHook(() =>
+    useAnnotationEditor({ initialShapes: [], onPinRemoved, onPinRestored })
+  )
   act(() => hook.result.current.setShapes(shapes))
   return hook.result
 }
 
 beforeEach(() => {
   onPinRemoved.mockReset()
+  onPinRestored.mockReset()
   localStorage.clear()
 })
 
@@ -130,23 +135,30 @@ describe('deleting the selection', () => {
     expect(result.current.deletion).toMatchObject({
       gone: [rect('r1'), arrow],
       count: 2,
-      undoable: true,
       step: result.current.step
     })
     act(() => result.current.undo())
     expect(result.current.shapes).toEqual(shapes)
   })
 
-  it('deletes a selected pin with its record, and does not offer to bring it back', () => {
+  // #2538: the record is kept, so Undo brings the pin back with the rest of the delete.
+  it('deletes a selected pin with its record, and undo restores all of them', () => {
     const result = editorWith([rect('r1'), pin])
     act(() => result.current.selectAll())
     act(() => result.current.removeSelected())
     expect(result.current.shapes).toEqual([])
     expect(onPinRemoved.mock.calls).toEqual([['pin-1']])
-    expect(result.current.deletion).toMatchObject({ count: 2, undoable: false })
-    // Undo brings back the rectangle alone.
+    expect(result.current.deletion).toMatchObject({ gone: [rect('r1'), pin], count: 2 })
     act(() => result.current.undo())
+    expect(result.current.shapes).toEqual([rect('r1'), pin])
+    expect(onPinRestored.mock.calls).toEqual([['pin-1']])
+  })
+
+  it('reports a pin deleted alone, for the toast that names its number', () => {
+    const result = editorWith([rect('r1'), pin])
+    act(() => result.current.deleteShape(pin.id))
     expect(result.current.shapes).toEqual([rect('r1')])
+    expect(result.current.deletion).toMatchObject({ gone: [pin], count: 1 })
   })
 
   it('reports nothing when nothing is selected', () => {
@@ -193,7 +205,8 @@ describe('the delete toast', () => {
     const { result } = renderHook(() => {
       const editor = useAnnotationEditor({
         initialShapes: [rect('r1'), rect('r2', 100)],
-        onPinRemoved: () => undefined
+        onPinRemoved: () => undefined,
+        onPinRestored: () => undefined
       })
       return { editor, toast: useDeleteToast(editor, true) }
     })
@@ -213,7 +226,8 @@ describe('the delete toast', () => {
       ({ offered }) => {
         const editor = useAnnotationEditor({
           initialShapes: [rect('r1'), rect('r2', 100)],
-          onPinRemoved: () => undefined
+          onPinRemoved: () => undefined,
+          onPinRestored: () => undefined
         })
         return { editor, toast: useDeleteToast(editor, offered) }
       },

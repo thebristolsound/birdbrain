@@ -63,7 +63,7 @@ function RecentCaptureCard({
         ) : (
           <div className="h-full w-full bg-gradient-to-br from-accent-subtle to-elevated" />
         )}
-        {/* A card chip, as PinLegend uses over a screenshot: the mock's black/40 scrim
+        {/* A card chip over a screenshot: the mock's black/40 scrim
             over a white page left the red shield at 1.03:1. */}
         <span className="absolute right-1.5 top-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-border bg-card/95">
           <ShieldIcon

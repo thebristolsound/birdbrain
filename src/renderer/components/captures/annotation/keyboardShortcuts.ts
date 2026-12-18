@@ -25,6 +25,10 @@ interface Bindings {
   zoomOut: () => void
   resetView: () => void
   oneToOne: () => void
+  // ] and [, while reading too: select the next or the previous pin (#2541).
+  stepPin: (direction: 1 | -1) => void
+  // /, while reading too: moves to the Pins tab's filter, and says whether there was one.
+  focusPinFilter: () => boolean
 }
 
 export const TOOL_KEYS: Record<string, AnnotationTool> = {
@@ -100,10 +104,22 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
       if (e.defaultPrevented || isTypingTarget(e.target) || overlayOwnsKeys()) return
       const c = ref.current
       const plain = !e.ctrlKey && !e.metaKey && !e.altKey
+      // A character typed with AltGr, as [ and ] are on a German keyboard, reports Ctrl and Alt.
+      const typed = plain || (e.getModifierState?.('AltGraph') && !e.metaKey)
 
       if (plain && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
         if (!e.repeat) c.toggleOverlay()
         e.preventDefault()
+        return
+      }
+      // The Pins tab's keys work while reading as well as while annotating.
+      if (typed && (e.key === ']' || e.key === '[')) {
+        c.stepPin(e.key === ']' ? 1 : -1)
+        e.preventDefault()
+        return
+      }
+      if (typed && !e.repeat && e.key === '/') {
+        if (c.focusPinFilter()) e.preventDefault()
         return
       }
 

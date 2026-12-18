@@ -111,7 +111,8 @@ beforeEach(() => {
       })),
       save: vi.fn(async () => null),
       upsertPin: vi.fn(),
-      deletePin: vi.fn(async () => undefined)
+      deletePin: vi.fn(async () => undefined),
+      restorePin: vi.fn(async () => undefined)
     }
   })
   useAppStore.getState().setSelectedCaptureId('cap1')
@@ -256,12 +257,23 @@ describe('deleting the selection', () => {
     expect(toastText()).toBe('2 annotations deleted' + 'UndoCtrl Z')
   })
 
-  it('offers no Undo when a pin went, which Undo cannot bring back', async () => {
+  // #2538: a deleted pin's record is kept, so the toast's Undo brings the pins back too.
+  it('offers Undo when a pin went, and brings back all of it', async () => {
     await startAnnotating()
     press('a', { ctrlKey: true })
     press('Delete')
     expect(shapes()).toBe('')
-    expect(toastText()).toBe('3 annotations deleted')
+    expect(toastText()).toBe('3 annotations deleted' + 'UndoCtrl Z')
+    fireEvent.click(screen.getByRole('button', { name: /Undo\s*Ctrl Z/ }))
+    expect(shapes()).toBe('r1@10,10 r2@100,10 p@500,500')
+  })
+
+  it('names the number of a pin deleted alone, and says it is retired', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('select p'))
+    press('Delete')
+    expect(shapes()).toBe('r1@10,10 r2@100,10')
+    expect(toastText()).toBe('Pin 1 deleted. Its number is retired.' + 'UndoCtrl Z')
   })
 
   it('takes the offer away at the next change', async () => {

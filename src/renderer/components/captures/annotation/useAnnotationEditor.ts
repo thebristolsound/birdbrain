@@ -49,16 +49,6 @@ function sameShape(a: AnnotationShape, b: AnnotationShape): boolean {
   return fields.length === other.size && fields.every(([key, value]) => other.get(key) === value)
 }
 
-function sameShapes(a: AnnotationShape[], b: AnnotationShape[]): boolean {
-  return a.length === b.length && a.every((s, i) => sameShape(s, b[i]))
-}
-
-// Taking a shape out of every snapshot can leave a snapshot equal to the step
-// after it, or to the canvas, which would make an undo press that changes nothing.
-function pruneHistory(stack: AnnotationShape[][], current: AnnotationShape[]) {
-  return stack.filter((snap, i) => !sameShapes(snap, stack[i + 1] ?? current))
-}
-
 interface History {
   shapes: AnnotationShape[]
   undoStack: AnnotationShape[][]
@@ -70,19 +60,20 @@ export interface Deletion {
   // The shapes it took away.
   gone: AnnotationShape[]
   count: number
-  // Undo cannot bring a pin back (#2538 changes that), so the toast offers it only without one.
-  undoable: boolean
   // The editor's step after the delete. Any later change ends the toast's offer of Undo.
   step: number
 }
 
 interface Options {
   initialShapes: AnnotationShape[]
-  // Called for each pin an edit, undo or redo takes off the canvas, to delete its record.
+  // Called for each pin an edit, undo or redo takes off the canvas, to delete its record. The
+  // record is kept, marked deleted, so the pin's number is never used again (#2538).
   onPinRemoved: (pinId: string) => void
+  // Called for each pin an undo or redo puts back on the canvas, to bring its record back.
+  onPinRestored: (pinId: string) => void
 }
 
-export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
+export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored }: Options) {
   const [tool, setToolState] = useState<AnnotationTool>('select')
   const [toolColors, setToolColors] = useState<ToolColors>(() => readToolColors())
   // The swatch speaks for this tool while Select, Hand, a pin or a Redaction is in hand.
@@ -180,35 +171,26 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   )
   const cancelDraft = useCallback(() => setDraft(null), [setDraft])
 
-  // Every change the Operator makes to the canvas goes through here. A pin's
-  // record is deleted with its marker, so a pin that `next` no longer shows also
-  // leaves both stacks: no undo or redo can show a marker whose record is gone.
+  // Every change the Operator makes to the canvas goes through here. A pin that `next` no longer
+  // shows has its record deleted, and one an undo or redo puts back has its record restored: the
+  // record is kept, so the pin comes back with its number and its note.
   const show = useCallback(
-    (next: History) => {
-      const kept = new Set(next.shapes.map((s) => s.id))
-      const lost = historyRef.current.shapes.filter(isPin).filter((s) => !kept.has(s.id))
+    (next: History, restoring = false) => {
+      const ids = (shapes: AnnotationShape[]) => new Set(shapes.map((s) => s.id))
+      const before = historyRef.current.shapes
+      const kept = ids(next.shapes)
+      const held = ids(before)
+      const lost = before.filter(isPin).filter((s) => !kept.has(s.id))
+      const back = restoring ? next.shapes.filter(isPin).filter((s) => !held.has(s.id)) : []
       setDirty(true)
       stepRef.current += 1
       setStep(stepRef.current)
       keepSelected(next.shapes)
-      if (lost.length === 0) {
-        setHistory(next)
-        return
-      }
-      const lostIds = new Set(lost.map((s) => s.id))
-      const without = (stack: AnnotationShape[][]) =>
-        pruneHistory(
-          stack.map((shapes) => shapes.filter((s) => !lostIds.has(s.id))),
-          next.shapes
-        )
-      setHistory({
-        shapes: next.shapes,
-        undoStack: without(next.undoStack),
-        redoStack: without(next.redoStack)
-      })
+      setHistory(next)
       for (const { pinId } of lost) onPinRemoved(pinId)
+      for (const { pinId } of back) onPinRestored(pinId)
     },
-    [setHistory, keepSelected, onPinRemoved]
+    [setHistory, keepSelected, onPinRemoved, onPinRestored]
   )
 
   // An edit the Operator can undo. Edits of one run make one undo step.
@@ -240,21 +222,19 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     [edit]
   )
 
-  // Takes the shapes out in one undo step. Undo cannot bring a pin back, so
-  // removing only pins is not an undo step.
+  // Takes the shapes out in one undo step, pins included.
   const remove = useCallback(
     (ids: ReadonlySet<string>) => {
-      const { shapes, ...stacks } = historyRef.current
+      const { shapes } = historyRef.current
       const gone = shapes.filter((s) => ids.has(s.id))
       if (gone.length === 0) return null
-      const next = shapes.filter((s) => !ids.has(s.id))
-      if (gone.every(isPin)) show({ shapes: next, ...stacks })
-      else edit(next)
+      edit(shapes.filter((s) => !ids.has(s.id)))
       return gone
     },
-    [edit, show]
+    [edit]
   )
 
+  // Takes the shapes out with no toast, as cancelling a new pin's note does.
   const removeShape = useCallback((id: string) => void remove(new Set([id])), [remove])
 
   // Keystrokes stay in the field. A label enters the history once, on finish.
@@ -277,16 +257,19 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     [setDraft, removeShape, edit, updateShape, select]
   )
 
-  const removeSelected = useCallback(() => {
-    const gone = remove(new Set(selectedIdsRef.current))
-    if (!gone) return
-    setDeletion({
-      gone,
-      count: gone.length,
-      undoable: !gone.some(isPin),
-      step: stepRef.current
-    })
-  }, [remove])
+  // Takes the shapes out and raises the toast that offers Undo.
+  const removeReported = useCallback(
+    (ids: ReadonlySet<string>) => {
+      const gone = remove(ids)
+      if (gone) setDeletion({ gone, count: gone.length, step: stepRef.current })
+    },
+    [remove]
+  )
+  const removeSelected = useCallback(
+    () => removeReported(new Set(selectedIdsRef.current)),
+    [removeReported]
+  )
+  const deleteShape = useCallback((id: string) => removeReported(new Set([id])), [removeReported])
 
   // Moves every selected shape by the same distance, as one undo step.
   const moveSelected = useCallback(
@@ -304,7 +287,10 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     const prev = undoStack.at(-1)
     runRef.current = null
     if (!prev) return
-    show({ shapes: prev, undoStack: undoStack.slice(0, -1), redoStack: [...redoStack, shapes] })
+    show(
+      { shapes: prev, undoStack: undoStack.slice(0, -1), redoStack: [...redoStack, shapes] },
+      true
+    )
   }, [show])
 
   const redo = useCallback(() => {
@@ -312,7 +298,10 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     const next = redoStack.at(-1)
     runRef.current = null
     if (!next) return
-    show({ shapes: next, undoStack: [...undoStack, shapes], redoStack: redoStack.slice(0, -1) })
+    show(
+      { shapes: next, undoStack: [...undoStack, shapes], redoStack: redoStack.slice(0, -1) },
+      true
+    )
   }, [show])
 
   // With annotations selected and no drawing tool in hand, the swatch speaks for them; otherwise
@@ -399,6 +388,7 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     selectAll,
     moveSelected,
     removeSelected,
+    deleteShape,
     deletion,
     step,
     draft,

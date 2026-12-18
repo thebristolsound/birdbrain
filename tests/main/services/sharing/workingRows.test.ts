@@ -348,7 +348,8 @@ describe('working-layer rows (#1512)', () => {
     expect(raw('annotations', 'capture_id = ?', cap)!.deleted_at).not.toBeNull()
     deletePin(pin.id)
     expect(raw('annotation_pins', 'id = ?', pin.id)!.deleted_at).not.toBeNull()
-    expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [] })
+    // Only its number stays in sight, for the Pins tab's row of a retired number (#2541).
+    expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [], deletedPins: [pin.number] })
   })
 
   it('restores a tombstoned application or tag when it is applied or named again', () => {
@@ -1290,7 +1291,7 @@ describe('working-layer rows (#1512)', () => {
       ])
       // The tag still reaches the Case, through the kept application.
       expect(getTagUsageCountsForCase(caseId)).toEqual({})
-      expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [] })
+      expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [], deletedPins: [] })
     })
 
     it("offers and counts another member's rows on a deleted Capture under the Case it signed", () => {

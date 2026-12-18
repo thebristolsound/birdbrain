@@ -1356,6 +1356,10 @@ export const LOG_CODES = [
   // The same backfill holding a Case back because no operator name is set (X47): it signs
   // nothing for that Case and runs again once a name is saved.
   'exhibits.backfill_deferred',
+  // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
+  // startup for one Case (#2538). The note stays until the next launch tries again; the first
+  // share and a Case Archive still leave it out.
+  'db.deleted_pin_text_failed',
   // An imported row whose path the startup repair (#1610) could not point at
   // a file: none or several carry its id, or the directory could not be read.
   // The row keeps the bare Case id as its path and is retried next launch.
@@ -1910,6 +1914,9 @@ export interface AnnotationPin {
 export interface AnnotationsBundle {
   annotations: CaptureAnnotations | null
   pins: AnnotationPin[]
+  // The numbers of the same author's deleted pins on the Capture, which no pin takes again
+  // (#2538). The Pins tab shows a row for each.
+  deletedPins: number[]
 }
 
 export type AutoCaptureMode = 'auto' | 'notify' | 'per-case'

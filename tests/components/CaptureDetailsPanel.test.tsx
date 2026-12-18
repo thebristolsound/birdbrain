@@ -763,7 +763,11 @@ describe('CaptureDetailsPanel How it was taken (#1816)', () => {
 
 // #2530: a Capture with nothing drawn on it says so, and offers the editor.
 describe('CaptureDetailsPanel with no annotations', () => {
-  function stubAnnotations(shapes: number, screenshot: string | null = 'AAAA') {
+  function stubAnnotations(
+    shapes: number,
+    screenshot: string | null = 'AAAA',
+    deleted: number[] = shapes === 0 ? [] : [2]
+  ) {
     fakeBridge({
       notes: { list: vi.fn(async () => []) },
       tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
@@ -798,7 +802,20 @@ describe('CaptureDetailsPanel with no annotations', () => {
                   updatedAt: 'now',
                   updatedBy: null
                 },
-          pins: []
+          pins:
+            shapes === 0
+              ? []
+              : [
+                  {
+                    id: 'p1',
+                    captureId: 'cap1',
+                    number: 1,
+                    body: 'The login form',
+                    createdAt: '2026-08-01T12:00:00.000Z',
+                    updatedAt: '2026-08-01T12:00:00.000Z'
+                  }
+                ],
+          deletedPins: deleted
         }))
       }
     })
@@ -840,5 +857,65 @@ describe('CaptureDetailsPanel with no annotations', () => {
     await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
     await nextTurn()
     expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
+  })
+
+  // #2541: the Pins tab takes the place of the legend that floated over the screenshot.
+  it('lists the pins of a Capture that has annotations in the Pins tab', async () => {
+    stubAnnotations(1)
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    expect(within(section).getByRole('tab', { name: /Pins/ })).toBeDefined()
+    expect(within(section).getByTestId('pins-tab-row').textContent).toContain('The login form')
+    expect(within(section).getByTestId('pins-tab-deleted').textContent).toBe(
+      'Pin 2 deleted. Numbers are never reused.'
+    )
+  })
+
+  it('keeps the Pins tab for a Capture whose only annotation was a pin since deleted', async () => {
+    stubAnnotations(0, 'AAAA', [1])
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    expect(within(section).getByTestId('pins-tab-empty').textContent).toContain('No pins yet')
+    expect(within(section).getByTestId('pins-tab-deleted').textContent).toBe(
+      'Pin 1 deleted. Numbers are never reused.'
+    )
+    expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
+  })
+
+  it('starts the Pins tab filter empty on another Capture', async () => {
+    stubAnnotations(1)
+    const { rerender } = renderPanel()
+    const filter = await screen.findByTestId('pins-filter')
+    fireEvent.change(filter, { target: { value: 'zebra' } })
+    expect(screen.getByTestId('pins-tab-no-match')).toBeDefined()
+    rerender(panel({ capture: { ...capture, id: 'cap2' } }))
+    await waitFor(() =>
+      expect((screen.getByTestId('pins-filter') as HTMLInputElement).value).toBe('')
+    )
+    expect(screen.queryByTestId('pins-tab-no-match')).toBeNull()
+  })
+
+  // #2541 asks for the tab's own empty state. The rail's empty state stays above it: the design
+  // gives the two their own places, and no picture shows a Capture with neither.
+  it("shows the Pins tab with its empty state beside the rail's on a Capture with no annotations", async () => {
+    stubAnnotations(0)
+    renderPanel()
+    const empty = await screen.findByTestId('capture-details-annotations-empty')
+    expect(empty.textContent).toContain('No annotations yet')
+    const section = screen.getByTestId('capture-details-annotations')
+    expect(within(section).getByRole('tab', { name: /Pins/ })).toBeDefined()
+    expect(within(section).getByTestId('pins-tab-empty').textContent).toBe(
+      'No pins yetDrop a pin (P) to add a note.'
+    )
+  })
+
+  it('shows no Pins tab on a Capture with no screenshot', async () => {
+    stubAnnotations(1, null)
+    renderPanel()
+    await settingsSettled()
+    await waitFor(() => expect(window.birdbrain.captures.getContent).toHaveBeenCalled())
+    await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(screen.queryByTestId('capture-details-annotations')).toBeNull()
   })
 })

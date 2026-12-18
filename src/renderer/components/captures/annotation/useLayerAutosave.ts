@@ -38,6 +38,18 @@ export type SaveStatus =
   | { status: 'saved' }
   | { status: 'failed'; failure: SaveFailure }
 
+interface Latest {
+  editor: Editor
+  loaded: boolean
+  outcome: Outcome
+}
+
+// Whether a save could store the editor's change. Nothing can store one on a Capture that is gone.
+function storable({ editor, loaded, outcome }: Latest): boolean {
+  if (!loaded || !editor.dirty) return false
+  return !(outcome.kind === 'failed' && outcome.failure.kind === 'capture-deleted')
+}
+
 /**
  * Saves the editor's layer on its own (#2535): about 0.8 s after the last change, again every 30
  * seconds after a failure until one succeeds, at once on Retry, and once more when the editor
@@ -69,9 +81,8 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
   )
 
   const send = useCallback(() => {
-    const { editor: current, loaded: ready } = latest.current
-    if (!ready || !current.dirty) return
-    const { shapes } = current
+    if (!storable(latest.current)) return
+    const { shapes } = latest.current.editor
     setOutcome({ kind: 'sending' })
     // Its own banner says when it fails, so it does not toast. Only the newest send's answer
     // lands here: an older one's would describe a layer the canvas has moved past.
@@ -97,18 +108,11 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
     return () => clearTimeout(timer)
   }, [outcome, send])
 
-  // Nothing can store a change on a Capture that is gone, so neither flush tries.
-  const storable = () => {
-    const { editor: current, loaded: ready, outcome: last } = latest.current
-    if (!ready || !current.dirty) return false
-    return !(last.kind === 'failed' && last.failure.kind === 'capture-deleted')
-  }
-
   // The editor goes with its Capture or its tab: the change is sent once more, and a failure
   // then toasts, since the banner has gone with it. Intentional empty deps: unmount only.
   useEffect(
     () => () => {
-      if (storable()) mutateLoudly(params(latest.current.editor.shapes))
+      if (storable(latest.current)) mutateLoudly(params(latest.current.editor.shapes))
     },
     []
   )
@@ -117,7 +121,7 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
   // ends. While a save has failed the window stays open, with the banner saying why.
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!storable()) return
+      if (!storable(latest.current)) return
       void birdbrain.annotations.save(params(latest.current.editor.shapes)).catch(() => {})
       if (latest.current.outcome.kind === 'failed') {
         event.preventDefault()

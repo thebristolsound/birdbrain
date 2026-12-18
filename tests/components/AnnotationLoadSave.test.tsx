@@ -486,12 +486,15 @@ describe('a Capture another member deletes while it is annotated', () => {
     expect(await message()).toBe('Not saved. This Capture was deleted.')
   })
 
-  it('does not try again, and sends nothing more when the editor goes', async () => {
+  it('does not try again, after another change, or when the editor goes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] })
     const view = await deleteWhileOpen()
     fireEvent.click(screen.getByText('draw box'))
     await screen.findByRole('alert')
     await act(async () => vi.advanceTimersByTime(RETRY_MS * 2))
+    fireEvent.click(screen.getByText('draw box'))
+    await act(async () => vi.advanceTimersByTime(RETRY_MS * 2))
+    expect(save).toHaveBeenCalledTimes(1)
     view.unmount()
     expect(save).toHaveBeenCalledTimes(1)
   })

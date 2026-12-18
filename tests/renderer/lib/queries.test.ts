@@ -636,7 +636,14 @@ describe('useAnnotationsMutations', () => {
       }
       const { client } = await sendHeld({ annotations: stored, pins: [] })
       expect(client.getQueryData(queryKeys.annotations('cap1'))).toEqual({
-        annotations: { ...stored, shapes: [box], imageWidth: 640, imageHeight: 480 },
+        annotations: {
+          ...stored,
+          shapes: [box],
+          imageWidth: 640,
+          imageHeight: 480,
+          // Not the stored layer's: an editor takes a layer only when its version changes.
+          updatedAt: expect.stringMatching(/^pending:/)
+        },
         pins: []
       })
     })
@@ -651,6 +658,22 @@ describe('useAnnotationsMutations', () => {
       await vi.waitFor(() =>
         expect(invalidatedKeys(invalidate)).toContainEqual(['annotations', 'cap1'])
       )
+      expect(client.getQueryData(queryKeys.annotations('cap1'))).toEqual({
+        annotations: null,
+        pins: []
+      })
+    })
+
+    it('leaves a layer that replaced the failed one in the cache alone', async () => {
+      const { client, invalidate, fail } = await sendHeld({ annotations: null, pins: [] })
+      const newer = { annotations: { updatedAt: 'save-2', shapes: [] }, pins: [] }
+      client.setQueryData(queryKeys.annotations('cap1'), newer)
+      invalidate.mockClear()
+      await act(async () => fail(new Error('disk full')))
+      await vi.waitFor(() =>
+        expect(invalidatedKeys(invalidate)).toContainEqual(['annotations', 'cap1'])
+      )
+      expect(client.getQueryData(queryKeys.annotations('cap1'))).toEqual(newer)
     })
   })
 })

@@ -62,7 +62,7 @@ export function AnnotationEditor(props: Props) {
     oneToOne
   } = props
 
-  const { data: bundle, isSuccess } = useQuery(annotationsQueryOptions(captureId))
+  const { data: bundle } = useQuery(annotationsQueryOptions(captureId))
   const mutations = useAnnotationsMutations(captureId)
   const { setShapes, select, dirty } = editor
 
@@ -73,16 +73,19 @@ export function AnnotationEditor(props: Props) {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncedAnnotationsVersionRef = useRef<string | null>(null)
   const annotationsVersion = bundle?.annotations?.updatedAt ?? EMPTY_ANNOTATIONS_VERSION_MARKER
+  // Not the query's success: a read that fails after a failed save still leaves the stored layer
+  // held, and the canvas has to go back to it.
+  const held = bundle !== undefined
 
   // In the commit itself, so no change can be made after the editor is marked clean
   // and then be lost to the layer loaded here.
   useLayoutEffect(() => {
-    if (!isSuccess || dirty) return
+    if (!held || dirty) return
     if (syncedAnnotationsVersionRef.current === annotationsVersion) return
     setShapes(bundle?.annotations?.shapes ?? [])
     select(null)
     syncedAnnotationsVersionRef.current = annotationsVersion
-  }, [isSuccess, dirty, setShapes, select, bundle?.annotations?.shapes, annotationsVersion])
+  }, [held, dirty, setShapes, select, bundle?.annotations?.shapes, annotationsVersion])
 
   const closePopover = () => {
     setPopoverPinShapeId(null)

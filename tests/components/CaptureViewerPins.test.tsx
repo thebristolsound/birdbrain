@@ -168,6 +168,18 @@ function holdNextAnswer() {
   return () => answer()
 }
 
+// Holds the next save until the returned function is called, which refuses it and stores nothing.
+function holdNextFailure() {
+  let fail = () => {}
+  save.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new Error('database is locked'))
+      })
+  )
+  return () => fail()
+}
+
 // Holds every read from here on. Each has already read what was stored when it
 // was asked for, and answers with that when the returned function is called.
 function holdReads() {
@@ -245,8 +257,8 @@ const button = (name: string) => screen.getByRole('button', { name }) as HTMLBut
 
 // Opens the viewer, starts annotating, which is what shows Undo, Redo and the
 // delete button, and picks the Pin tool.
-async function openViewer() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+async function openViewer({ staleTime = 0 } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })
   const view = render(<CaptureViewer />, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>
@@ -263,6 +275,7 @@ async function openViewer() {
   return view
 }
 
+const boxes = () => screen.queryAllByTestId('canvas-box').map((el) => el.textContent)
 const markers = () => screen.queryAllByTestId('canvas-pin').map((el) => el.textContent)
 const markerPinIds = () => screen.queryAllByTestId('canvas-pin').map((el) => el.dataset.pinId)
 
@@ -551,6 +564,80 @@ describe('the autosave', () => {
     answer()
     await settle()
     expect(shapes.map((s) => s.id)).toEqual(['saved', 'box', 'box2'])
+  })
+})
+
+describe('a save that fails after the Operator has moved to the next Capture', () => {
+  // The app's own: a Capture returned to within it is drawn from the cache, with no read.
+  const staleTime = 30_000
+  const LAYERS = [
+    { layer: 'a stored layer', stored: ['saved'] },
+    { layer: 'no stored layer', stored: [] }
+  ]
+
+  // Draws a Redaction on the first Capture and leaves, which sends the save that will fail.
+  async function drawAndLeave(stored: string[]) {
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    shapes = stored.map((id) => ({ kind: 'redact', id, x: 1, y: 1, w: 1, h: 1, mode: 'solid' }))
+    saves = stored.length
+    await openViewer({ staleTime })
+    await waitFor(() => expect(boxes()).toEqual(stored))
+    const fail = holdNextFailure()
+    fireEvent.click(screen.getByText('draw box'))
+    act(() => useAppStore.getState().selectCapture('cap2'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+    return fail
+  }
+
+  const comeBack = async () => {
+    act(() => useAppStore.getState().selectCapture('cap1'))
+    await screen.findByText('draw box')
+  }
+
+  it.each(LAYERS)('shows what is stored to an editor reopened before it, $layer', async (c) => {
+    const fail = await drawAndLeave(c.stored)
+    await comeBack()
+    // Still being saved, so still on the canvas.
+    await waitFor(() => expect(boxes()).toEqual([...c.stored, 'box']))
+    fail()
+    await waitFor(() => expect(boxes()).toEqual(c.stored))
+    expect(shapes.map((s) => s.id)).toEqual(c.stored)
+  })
+
+  it.each(LAYERS)('shows what is stored to an editor reopened after it, $layer', async (c) => {
+    const fail = await drawAndLeave(c.stored)
+    fail()
+    await settle()
+    await comeBack()
+    await waitFor(() => expect(boxes()).toEqual(c.stored))
+    await settle()
+    expect(boxes()).toEqual(c.stored)
+    expect(shapes.map((s) => s.id)).toEqual(c.stored)
+  })
+
+  it.each(['before', 'after'])(
+    'does so when the layer cannot be read again either, reopened %s it',
+    async (order) => {
+      const fail = await drawAndLeave(['saved'])
+      getAnnotations.mockRejectedValue(new Error('database is locked'))
+      if (order === 'before') await comeBack()
+      fail()
+      await settle()
+      if (order === 'after') await comeBack()
+      await settle()
+      expect(boxes()).toEqual(['saved'])
+    }
+  )
+
+  it('sends its shape again with one drawn on the reopened canvas before it', async () => {
+    const fail = await drawAndLeave(['saved'])
+    await comeBack()
+    fireEvent.click(screen.getByText('draw another box'))
+    fail()
+    await waitFor(() => expect(shapes.map((s) => s.id)).toEqual(['saved', 'box', 'box2']), {
+      timeout: 3000
+    })
+    expect(boxes()).toEqual(['saved', 'box', 'box2'])
   })
 })
 

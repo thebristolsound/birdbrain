@@ -24,20 +24,36 @@ export function useAnnotationsMutations(captureId: string) {
       const { queryKey } = annotationsQueryOptions(captureId)
       // A read still in flight would answer with the layer before this save.
       await queryClient.cancelQueries({ queryKey })
-      queryClient.setQueryData(queryKey, (held) => {
-        if (!held) return held
-        // Stands in for a first layer until the save answers with the stored one.
-        const before = held.annotations ?? {
-          captureId,
-          schemaVersion: 1,
-          updatedAt: '',
-          updatedBy: null
-        }
-        return { ...held, annotations: { ...before, shapes, imageWidth, imageHeight } }
-      })
+      // A version of its own: an editor loads a layer only when the version changes, so under the
+      // stored layer's version one that loaded this would keep it after the save failed.
+      const pendingVersion = `pending:${crypto.randomUUID()}`
+      const before = queryClient.getQueryData(queryKey)?.annotations ?? null
+      queryClient.setQueryData(
+        queryKey,
+        (held) =>
+          held && {
+            ...held,
+            annotations: {
+              // Stands in for a first layer until the save answers with the stored one.
+              ...(before ?? { captureId, schemaVersion: 1, updatedBy: null }),
+              shapes,
+              imageWidth,
+              imageHeight,
+              updatedAt: pendingVersion
+            }
+          }
+      )
+      return { before, pendingVersion }
     },
-    // A failed save leaves the cache holding a layer that was never stored.
-    onError: invalidate,
+    // The layer that was never stored comes out again, even if the read after it fails too.
+    onError: (_error, _params, sent) => {
+      queryClient.setQueryData(annotationsQueryOptions(captureId).queryKey, (held) =>
+        held && sent && held.annotations?.updatedAt === sent.pendingVersion
+          ? { ...held, annotations: sent.before }
+          : held
+      )
+      invalidate()
+    },
     // The saved layer goes in before the editor is marked clean, or the editor would
     // load the layer read before this save. `invalidate` drops a read still in flight.
     onSuccess: (annotations) => {

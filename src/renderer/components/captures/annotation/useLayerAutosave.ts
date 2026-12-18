@@ -52,10 +52,10 @@ function storable({ editor, loaded, outcome }: Latest): boolean {
 
 /**
  * Saves the editor's layer on its own (#2535): about 0.8 s after the last change, again every 30
- * seconds after a failure until one succeeds, at once on Retry, and once more when the editor
- * goes. A failure stays on screen as `failed` until a save succeeds, retries included, so leaving
- * stays held while one is sent; every annotation stays on the canvas meanwhile, because the editor
- * is left marked as changed.
+ * seconds after a failure until one succeeds, at once on Retry, and once more when the editor or
+ * the window goes. A failure stays on screen as `failed` until a save succeeds, retries included,
+ * so leaving stays held while one is sent; every annotation stays on the canvas meanwhile, because
+ * the editor is left marked as changed.
  */
 export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, loaded }: Options) {
   // The two `mutate` functions keep their identity across renders, so a save's progress does not
@@ -118,24 +118,18 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
     []
   )
 
-  // Closing the window: the change is sent at once, straight to main, since the page may be gone
-  // before a save could start. The window is held only while a save has failed, with the banner
-  // saying why: a hold also cancels a quit after main has begun shutting down, so it is kept to
-  // the case where the change is known not to be stored. The retry it sends then lands here.
+  // Closing or reloading the window: the change is sent at once, straight to main, since the page
+  // is going before a save could start. Nothing holds the window, so a quit, a reload and the
+  // updater go on as they would with no editor open; a save that fails then is lost.
   useEffect(() => {
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!storable(latest.current)) return
-      if (latest.current.outcome.kind !== 'failed') {
+    const onPageHide = () => {
+      if (storable(latest.current)) {
         void birdbrain.annotations.save(params(latest.current.editor.shapes)).catch(() => {})
-        return
       }
-      event.preventDefault()
-      event.returnValue = ''
-      send()
     }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [params, send])
+    window.addEventListener('pagehide', onPageHide)
+    return () => window.removeEventListener('pagehide', onPageHide)
+  }, [params])
 
   let status: SaveStatus
   if (outcome.kind === 'failed') status = { status: 'failed', failure: outcome.failure }

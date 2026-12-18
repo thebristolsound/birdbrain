@@ -535,46 +535,38 @@ describe('a Capture another member deletes while it is annotated', () => {
 })
 
 describe('leaving with a change that is not stored', () => {
-  const beforeUnload = () => {
-    const event = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(event)
-    return event
+  // What the page sees when the window closes, reloads or the app quits: an unload it may refuse,
+  // then the page going. Returns the first, to read whether anything refused it.
+  const closeWindow = () => {
+    const unload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unload)
+    window.dispatchEvent(new Event('pagehide'))
+    return unload
   }
 
-  it('sends it at once when the window closes, and lets the window close', async () => {
+  it('sends it once when the window closes, and holds nothing', async () => {
     await openViewer()
     await drawBox()
-    const event = beforeUnload()
-    expect(event.defaultPrevented).toBe(false)
+    expect(closeWindow().defaultPrevented).toBe(false)
     expect(save).toHaveBeenCalledTimes(1)
     expect(save.mock.calls[0][0]).toMatchObject({ captureId: 'cap1', shapes: [STORED, BOX] })
   })
 
-  it('keeps the window open while a save has failed, and tries again', async () => {
+  it('holds no quit or reload while a save has failed, and sends the change once', async () => {
     save.mockRejectedValue(refusal('SQLITE_FULL'))
     await openViewer()
     await drawBox()
     await screen.findByRole('alert')
-    expect(beforeUnload().defaultPrevented).toBe(true)
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
-  })
-
-  it('shows Saved when the save sent on closing after a failure is stored', async () => {
-    save.mockRejectedValueOnce(refusal('SQLITE_FULL'))
-    await openViewer()
-    await drawBox()
-    await screen.findByRole('alert')
-    expect(beforeUnload().defaultPrevented).toBe(true)
-    await waitFor(() => expect(status()).toBe('Saved'))
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(shapes).toEqual([STORED, BOX])
-    expect(beforeUnload().defaultPrevented).toBe(false)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(closeWindow().defaultPrevented).toBe(false)
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(save.mock.calls[1][0]).toMatchObject({ captureId: 'cap1', shapes: [STORED, BOX] })
   })
 
   it('lets the window close with nothing to save', async () => {
     await openViewer()
     await waitFor(() => expect(drawn()).toEqual(['saved']))
-    expect(beforeUnload().defaultPrevented).toBe(false)
+    expect(closeWindow().defaultPrevented).toBe(false)
     expect(save).not.toHaveBeenCalled()
   })
 

@@ -1040,6 +1040,42 @@ describe('touch', () => {
     expect(field()?.value).toBe('Gate 4')
   })
 
+  it.each(['touch', 'pen'])('finishes an open label on a %s tap away from it', (pointerType) => {
+    pick('label')
+    touchDown([60, 80], null, { pointerType })
+    touchUp([60, 80], { pointerType })
+    const field = document.querySelector('textarea')!
+    fireEvent.change(field, { target: { value: 'Gate 4' } })
+    touchDown([400, 400], null, { pointerType })
+    touchUp([400, 400], { pointerType })
+    expect(document.querySelector('textarea')).toBeNull()
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toHaveLength(LAYER.length + 1)
+    expect(editor.shapes.at(-1)).toMatchObject({ kind: 'label', x: 60, y: 80, text: 'Gate 4' })
+  })
+
+  it('reopens a label on a double tap with Select, and not while reading', () => {
+    const field = () => document.querySelector('textarea')
+    pick('label')
+    tap([60, 80], null)
+    fireEvent.change(field()!, { target: { value: 'Gate 4' } })
+    fireEvent.keyDown(field()!, { key: 'Enter' })
+    const { id } = editor.shapes.at(-1)!
+    pick('select')
+    tap([65, 85], id)
+    expect(field()).toBeNull()
+    expect(editor.selectedIds).toEqual([id])
+    tap([65, 85], id)
+    expect(field()?.value).toBe('Gate 4')
+    expect(editor.selectedIds).toEqual([])
+    fireEvent.keyDown(field()!, { key: 'Escape' })
+    editable = false
+    rerender(<Harness />)
+    tap([65, 85], id)
+    tap([65, 85], id)
+    expect(field()).toBeNull()
+  })
+
   it('opens no label field and draws no stroke on a locked canvas', () => {
     editable = false
     rerender(<Harness />)

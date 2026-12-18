@@ -689,6 +689,8 @@ export function AnnotationCanvas(props: Props) {
       handleMouseUp({ button: held.button } as MouseEvent)
     }
     touchRef.current = { id: e.evt.pointerId, button: e.evt.button }
+    // The cancelled press moves no focus, so an open label is finished here, as a click away does.
+    if (draft?.kind === 'label') (document.activeElement as HTMLElement | null)?.blur()
     handleMouseDown(e)
   }
   useEffect(() => {
@@ -714,6 +716,19 @@ export function AnnotationCanvas(props: Props) {
     }
   }, [handleMouseMove, handleMouseUp])
 
+  const reopenLabel = (target: Konva.Node) => {
+    const id = target.findAncestor('.annotation', true)?.id()
+    const hit = shapes.find((s) => s.id === id)
+    if (hit?.kind !== 'label') return
+    onSelect?.([])
+    onDraftBegin?.(hit)
+  }
+
+  // A cancelled touch sends no double-click, so two taps on a label are heard here.
+  const handlePointerDblClick = (e: Konva.KonvaEventObject<PointerEvent>) => {
+    if (e.evt.pointerType !== 'mouse' && editable && tool === 'select') reopenLabel(e.target)
+  }
+
   const handleDblClick = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
@@ -722,12 +737,7 @@ export function AnnotationCanvas(props: Props) {
         // Konva counts any two clicks on one shape within 400 ms, even with a key press and a
         // tool change between them. The platform's own count says it was one double-click.
         if (editable && tool === 'select' && e.evt.detail >= 2) {
-          const id = e.target.findAncestor('.annotation', true)?.id()
-          const hit = shapes.find((s) => s.id === id)
-          if (hit?.kind === 'label') {
-            onSelect?.([])
-            onDraftBegin?.(hit)
-          }
+          reopenLabel(e.target)
         }
         return
       }
@@ -822,6 +832,7 @@ export function AnnotationCanvas(props: Props) {
       onPointerDown={handlePointerDown}
       onWheel={handleWheel}
       onDblClick={handleDblClick}
+      onPointerDblClick={handlePointerDblClick}
     >
       <Layer listening={false}>
         {image && <KonvaImage image={image} x={0} y={0} width={imageWidth} height={imageHeight} />}

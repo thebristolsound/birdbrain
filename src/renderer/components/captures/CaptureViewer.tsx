@@ -566,6 +566,8 @@ interface ScreenshotTabPanelProps {
   placeAtFit?: boolean
 }
 
+const closeCapture = () => useAppStore.getState().setSelectedCaptureId(null)
+
 /** A Capture's screenshot, or an image Exhibit's picture, with its annotations and their editor. */
 export function ScreenshotTabPanel({
   captureId,
@@ -578,7 +580,7 @@ export function ScreenshotTabPanel({
   overlayVisible,
   setOverlayVisible,
   redaction = true,
-  onBack = () => useAppStore.getState().setSelectedCaptureId(null),
+  onBack = closeCapture,
   placeAtFit = false
 }: ScreenshotTabPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)

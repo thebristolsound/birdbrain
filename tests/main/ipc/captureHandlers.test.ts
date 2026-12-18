@@ -267,7 +267,7 @@ describe('captureHandlers', () => {
     const refused = Object.assign(new Error('attempt to write a readonly database'), {
       code: 'SQLITE_READONLY'
     })
-    annotations.saveAnnotations.mockImplementation(() => {
+    annotations.saveAnnotationsOf.mockImplementation(() => {
       throw refused
     })
     expect(() =>
@@ -287,7 +287,7 @@ describe('captureHandlers', () => {
     ['names nobody when no other member did', null]
   ])('refuses a save of a Capture deleted from a Shared Case, and %s', (_title, deletedBy) => {
     const { handlers } = setup()
-    annotations.saveAnnotations.mockImplementation(() => {
+    annotations.saveAnnotationsOf.mockImplementation(() => {
       throw Object.assign(new Error('FOREIGN KEY constraint failed'), {
         code: 'SQLITE_CONSTRAINT_FOREIGNKEY'
       })
@@ -311,7 +311,7 @@ describe('captureHandlers', () => {
   it('passes the save refusal on when finding who deleted the Capture fails too', () => {
     const { handlers } = setup()
     const refused = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
-    annotations.saveAnnotations.mockImplementation(() => {
+    annotations.saveAnnotationsOf.mockImplementation(() => {
       throw refused
     })
     captureDeletion.mockImplementationOnce(() => {

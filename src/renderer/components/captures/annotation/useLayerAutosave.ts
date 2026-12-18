@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AnnotationShape } from '@shared/types'
 import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
+import { birdbrain } from '@renderer/lib/birdbrain'
 import { saveFailure, type SaveFailure } from '@renderer/components/captures/annotation/saveFailure'
 
 // The editor this saves for: what the canvas holds, and whether it has a change not yet stored.
@@ -63,8 +64,6 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
   const mutateLoudly = save.mutate
   const mutateQuietly = saveQuietly.mutate
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'none' })
-  // Set when the window was asked to close with a change not stored: it closes once that is.
-  const closeWhenSaved = useRef(false)
 
   // The latest of each, for timers and for the flushes that outlive the render they were made in.
   const latest = useRef({ editor, imageWidth, imageHeight, loaded, outcome })
@@ -92,12 +91,8 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
       onSuccess: () => {
         latest.current.editor.clearDirty(shapes)
         setOutcome({ kind: 'saved' })
-        if (closeWhenSaved.current) window.close()
       },
-      onError: (error) => {
-        closeWhenSaved.current = false
-        setOutcome({ kind: 'failed', failure: saveFailure(error) })
-      }
+      onError: (error) => setOutcome({ kind: 'failed', failure: saveFailure(error) })
     })
   }, [params, mutateQuietly])
 
@@ -123,19 +118,24 @@ export function useLayerAutosave({ captureId, editor, imageWidth, imageHeight, l
     []
   )
 
-  // Closing the window with a change not stored: the window waits while the change is sent at
-  // once, closes when it is stored, and stays open with the banner saying why when it fails.
+  // Closing the window: the change is sent at once, straight to main, since the page may be gone
+  // before a save could start. The window is held only while a save has failed, with the banner
+  // saying why: a hold also cancels a quit after main has begun shutting down, so it is kept to
+  // the case where the change is known not to be stored. The retry it sends then lands here.
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!storable(latest.current)) return
+      if (latest.current.outcome.kind !== 'failed') {
+        void birdbrain.annotations.save(params(latest.current.editor.shapes)).catch(() => {})
+        return
+      }
       event.preventDefault()
       event.returnValue = ''
-      closeWhenSaved.current = true
       send()
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [send])
+  }, [params, send])
 
   let status: SaveStatus
   if (outcome.kind === 'failed') status = { status: 'failed', failure: outcome.failure }

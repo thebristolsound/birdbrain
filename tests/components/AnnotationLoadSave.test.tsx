@@ -541,28 +541,13 @@ describe('leaving with a change that is not stored', () => {
     return event
   }
 
-  it('holds the window while it is sent at once, then closes the window', async () => {
-    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+  it('sends it at once when the window closes, and lets the window close', async () => {
     await openViewer()
     await drawBox()
     const event = beforeUnload()
-    expect(event.defaultPrevented).toBe(true)
-    // Sent at once, not after the 0.8 s wait.
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+    expect(event.defaultPrevented).toBe(false)
+    expect(save).toHaveBeenCalledTimes(1)
     expect(save.mock.calls[0][0]).toMatchObject({ captureId: 'cap1', shapes: [STORED, BOX] })
-    await waitFor(() => expect(close).toHaveBeenCalledTimes(1))
-    expect(shapes).toEqual([STORED, BOX])
-  })
-
-  it('keeps the window open and says why when the save sent on closing fails', async () => {
-    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
-    save.mockRejectedValue(refusal('SQLITE_FULL'))
-    await openViewer()
-    await drawBox()
-    expect(beforeUnload().defaultPrevented).toBe(true)
-    expect(await message()).toBe(DISK_FULL)
-    await outwait()
-    expect(close).not.toHaveBeenCalled()
   })
 
   it('keeps the window open while a save has failed, and tries again', async () => {
@@ -572,6 +557,18 @@ describe('leaving with a change that is not stored', () => {
     await screen.findByRole('alert')
     expect(beforeUnload().defaultPrevented).toBe(true)
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  })
+
+  it('shows Saved when the save sent on closing after a failure is stored', async () => {
+    save.mockRejectedValueOnce(refusal('SQLITE_FULL'))
+    await openViewer()
+    await drawBox()
+    await screen.findByRole('alert')
+    expect(beforeUnload().defaultPrevented).toBe(true)
+    await waitFor(() => expect(status()).toBe('Saved'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(shapes).toEqual([STORED, BOX])
+    expect(beforeUnload().defaultPrevented).toBe(false)
   })
 
   it('lets the window close with nothing to save', async () => {

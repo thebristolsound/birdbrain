@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { animate } from 'motion/react'
+import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import type { AnnotationShape } from '@shared/types'
 import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
@@ -28,6 +30,9 @@ interface Props {
   editor: EditorApi
   zoomPan: ZoomPanApi
   overlayVisible: boolean
+  // Shift+A, and a drawing tool's key pressed while the annotations are hidden.
+  toggleOverlay: () => void
+  nudgeHidden: () => void
   // Reading shows the annotations with no tool; annotating edits them.
   annotating: boolean
   onStartAnnotating: () => void
@@ -53,6 +58,8 @@ export function AnnotationEditor(props: Props) {
     editor,
     zoomPan,
     overlayVisible,
+    toggleOverlay,
+    nudgeHidden,
     annotating,
     onStartAnnotating,
     onStopAnnotating,
@@ -114,9 +121,30 @@ export function AnnotationEditor(props: Props) {
     zoomPan.reset()
   }
 
+  // The layer fades out and back in 250 ms; hidden, it draws nothing.
+  const reduce = useReduceMotion()
+  const [fade, setFade] = useState(overlayVisible ? 1 : 0)
+  // Where a fade starts: the opacity the last one reached, even one cut short.
+  const fadeRef = useRef(fade)
+  useEffect(() => {
+    if (reduce) return
+    const controls = animate(fadeRef.current, overlayVisible ? 1 : 0, {
+      duration: 0.25,
+      ease: 'easeOut',
+      onUpdate: (value) => {
+        fadeRef.current = value
+        setFade(value)
+      }
+    })
+    return () => controls.stop()
+  }, [overlayVisible, reduce])
+  const layerOpacity = reduce ? (overlayVisible ? 1 : 0) : fade
+
   useAnnotationKeyboardShortcuts({
     annotating,
     start: onStartAnnotating,
+    toggleOverlay,
+    nudgeHidden,
     escape: () => {
       if (closeMenu()) return
       if (popoverPinShapeId !== null) {
@@ -236,7 +264,8 @@ export function AnnotationEditor(props: Props) {
         imageWidth={imageWidth}
         imageHeight={imageHeight}
         pinHue={bundle?.annotations?.authorHue}
-        shapes={overlayVisible ? editor.shapes : []}
+        shapes={layerOpacity > 0 ? editor.shapes : []}
+        shapesOpacity={layerOpacity}
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
         // committed by the next release.
         draft={overlayVisible && annotating ? editor.draft : null}

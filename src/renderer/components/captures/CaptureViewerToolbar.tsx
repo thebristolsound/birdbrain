@@ -193,16 +193,20 @@ const TOOLTIP_PLACE = {
     'left-full top-1/2 ml-2 -translate-y-1/2 -translate-x-1 group-hover:translate-x-0 group-has-[:focus-visible]:translate-x-0'
 }
 
-function toolButtonClass(active: boolean, reduce: boolean): string {
+// A dimmed tool stays pressable, so pressing it can point at the eye; it is marked disabled for
+// assistive technology instead.
+function toolButtonClass(active: boolean, reduce: boolean, dimmed = false): string {
   return [
     'relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md',
-    'disabled:cursor-not-allowed disabled:opacity-35',
-    reduce
+    dimmed ? 'cursor-not-allowed opacity-35' : '',
+    reduce || dimmed
       ? ''
-      : 'transition-[background-color,color,scale] duration-150 active:scale-[0.92] active:duration-[120ms] disabled:active:scale-100',
+      : 'transition-[background-color,color,scale] duration-150 active:scale-[0.92] active:duration-[120ms]',
     active
       ? 'text-accent'
-      : 'text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary'
+      : dimmed
+        ? 'text-text-muted'
+        : 'text-text-muted hover:bg-hover hover:text-text-primary'
   ].join(' ')
 }
 
@@ -230,6 +234,9 @@ interface BarProps {
   setStrokeWidth: (w: number) => void
   overlayVisible: boolean
   setOverlayVisible: (next: boolean) => void
+  // How many times a dimmed tool was pressed; each nudges the eye.
+  eyeNudges: number
+  onDimmedTool: () => void
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
 }
@@ -289,6 +296,8 @@ function ToolbarContents({
   setStrokeWidth,
   overlayVisible,
   setOverlayVisible,
+  eyeNudges,
+  onDimmedTool,
   styleOpen,
   setStyleOpen
 }: BarProps & { rail: boolean }) {
@@ -305,7 +314,7 @@ function ToolbarContents({
           {i > 0 && <Divider across={rail} />}
           {group.map(({ tool: key, label, tooltip, shortcut, Icon }) => {
             const active = tool === key
-            const disabled = !overlayVisible && isDrawingTool(key)
+            const dimmed = !overlayVisible && isDrawingTool(key)
             return (
               <span key={key} className="group relative">
                 <button
@@ -313,9 +322,12 @@ function ToolbarContents({
                   aria-label={label}
                   aria-pressed={active}
                   aria-keyshortcuts={shortcut}
-                  disabled={disabled}
-                  onClick={() => setTool(active && key === 'hand' ? 'select' : key)}
-                  className={toolButtonClass(active, reduce)}
+                  aria-disabled={dimmed || undefined}
+                  onClick={() => {
+                    if (dimmed) onDimmedTool()
+                    else setTool(active && key === 'hand' ? 'select' : key)
+                  }}
+                  className={toolButtonClass(active, reduce, dimmed)}
                 >
                   {active && (
                     <motion.span
@@ -333,8 +345,8 @@ function ToolbarContents({
                   </span>
                 </button>
                 <Tooltip
-                  label={disabled ? HIDDEN_TOOL_TOOLTIP : tooltip}
-                  shortcut={disabled ? undefined : shortcut}
+                  label={dimmed ? HIDDEN_TOOL_TOOLTIP : tooltip}
+                  shortcut={dimmed ? undefined : shortcut}
                   side={side}
                 />
               </span>
@@ -438,12 +450,16 @@ function ToolbarContents({
             type="button"
             aria-label={eyeLabel}
             aria-pressed={!overlayVisible}
+            aria-keyshortcuts="Shift+A"
+            data-nudges={eyeNudges}
             onClick={() => setOverlayVisible(!overlayVisible)}
             className={toolButtonClass(false, reduce)}
           >
-            <EyeIcon size={16} strokeWidth={2} />
+            <EyeNudge key={eyeNudges} nudged={eyeNudges > 0} reduce={reduce}>
+              <EyeIcon size={16} strokeWidth={2} />
+            </EyeNudge>
           </button>
-          <Tooltip label={eyeLabel} side={side} />
+          <Tooltip label={eyeLabel} shortcut="Shift A" side={side} />
         </span>
 
         {!rail && <Divider />}
@@ -461,6 +477,75 @@ function ToolbarContents({
         </span>
       </div>
     </>
+  )
+}
+
+/**
+ * Points at the eye when a dimmed tool is pressed: it shakes sideways for 320 ms, tinted in the
+ * accent. Remounted per press, so each press plays it again. Under reduced motion only the tint
+ * shows, for the same time.
+ */
+function EyeNudge({
+  nudged,
+  reduce,
+  children
+}: {
+  nudged: boolean
+  reduce: boolean
+  children: ReactNode
+}) {
+  return (
+    <motion.span
+      className="relative flex h-8 w-8 items-center justify-center"
+      initial={false}
+      animate={nudged && !reduce ? { x: [0, -3, 3, -2, 2, 0] } : undefined}
+      transition={{ duration: 0.32, ease: 'easeOut' }}
+    >
+      {children}
+      {nudged && (
+        <motion.span
+          aria-hidden
+          data-testid="annotation-eye-nudge"
+          className="absolute inset-0 flex items-center justify-center rounded-md bg-accent-subtle text-accent"
+          initial={{ opacity: 1 }}
+          animate={{ opacity: [1, 1, 0] }}
+          transition={{ duration: 0.32, times: [0, 0.75, 1] }}
+        >
+          {children}
+        </motion.span>
+      )}
+    </motion.span>
+  )
+}
+
+/** Hides and shows the annotations while reading, as the eye in the tools does while annotating. */
+export function AnnotationsEyeButton({
+  visible,
+  disabled,
+  onToggle
+}: {
+  visible: boolean
+  disabled: boolean
+  onToggle: () => void
+}) {
+  const label = visible ? 'Hide annotations' : 'Show annotations'
+  const Icon = visible ? Eye : EyeOff
+  return (
+    <span className="group relative shrink-0">
+      <button
+        type="button"
+        data-testid="reading-eye-button"
+        aria-label={label}
+        aria-pressed={!visible}
+        aria-keyshortcuts="Shift+A"
+        onClick={onToggle}
+        disabled={disabled}
+        className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-hover hover:text-text-primary disabled:pointer-events-none disabled:opacity-50"
+      >
+        <Icon size={16} strokeWidth={2} />
+      </button>
+      {!disabled && <Tooltip label={label} shortcut="Shift A" side="bottom" />}
+    </span>
   )
 }
 

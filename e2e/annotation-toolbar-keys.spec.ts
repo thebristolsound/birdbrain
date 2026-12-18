@@ -24,6 +24,13 @@ async function openCapture(page: Page, name: string) {
   return { caseId, captureId, title }
 }
 
+/** A button of the annotation tools, wherever they sit. */
+function tool(page: Page, name: string) {
+  return page
+    .getByRole('toolbar', { name: 'Annotation tools' })
+    .getByRole('button', { name, exact: true })
+}
+
 async function startAnnotating(page: Page) {
   await page.getByTestId('annotate-button').click({ timeout: 10000 })
   await expect(page.getByRole('toolbar', { name: 'Annotation tools' })).toBeVisible()
@@ -105,10 +112,7 @@ test.describe('docking the tools (#2531)', () => {
 
     // A tool on the rail draws as it does on the bar.
     await page.keyboard.press('r')
-    await expect(page.getByRole('button', { name: 'Rectangle' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
+    await expect(tool(page, 'Rectangle')).toHaveAttribute('aria-pressed', 'true')
 
     // Leaving and starting again, and a restart, keep the rail.
     await page.getByRole('button', { name: /^Done/ }).click()
@@ -135,20 +139,20 @@ test.describe('a color for each tool (#2534)', () => {
     const { left, top } = await imageBox(page)
 
     // A fresh installation: the arrow starts orange and the highlight yellow.
-    await page.getByRole('button', { name: 'Arrow' }).click()
+    await tool(page, 'Arrow').click()
     await drag(page, [left + 10, top + 10], [left + 60, top + 40])
-    await page.getByRole('button', { name: 'Highlight' }).click()
+    await tool(page, 'Highlight').click()
     await drag(page, [left + 10, top + 50], [left + 60, top + 70])
 
     // Blue for the rectangle changes no other tool.
-    await page.getByRole('button', { name: 'Rectangle' }).click()
-    await page.getByRole('button', { name: 'Color and stroke' }).click()
+    await tool(page, 'Rectangle').click()
+    await tool(page, 'Color and stroke').click()
     const panel = page.getByTestId('annotation-style-panel')
     await expect(panel.getByRole('button')).toHaveText(['', '', '', '', '', '', ''])
     await panel.getByRole('button', { name: 'Blue' }).click()
-    await page.getByRole('button', { name: 'Color and stroke' }).click()
+    await tool(page, 'Color and stroke').click()
     await drag(page, [left + 20, top + 20], [left + 80, top + 80])
-    await page.getByRole('button', { name: 'Arrow' }).click()
+    await tool(page, 'Arrow').click()
     await drag(page, [left + 70, top + 10], [left + 90, top + 60])
 
     await expect
@@ -158,11 +162,62 @@ test.describe('a color for each tool (#2534)', () => {
     await page.reload()
     await page.locator('[role="button"]', { hasText: title }).first().click()
     await startAnnotating(page)
-    await page.getByRole('button', { name: 'Rectangle' }).click()
-    await page.getByRole('button', { name: 'Color and stroke' }).click()
+    await tool(page, 'Rectangle').click()
+    await tool(page, 'Color and stroke').click()
     await expect(panel.getByRole('button', { name: 'Blue' })).toHaveAttribute(
       'aria-current',
       'true'
     )
+  })
+})
+
+/** How many pixels the annotations' layer draws; Konva gives each layer a canvas of its own. */
+function layerInk(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const layer = document.querySelectorAll('.konvajs-content canvas')[1] as HTMLCanvasElement
+    const { data } = layer.getContext('2d')!.getImageData(0, 0, layer.width, layer.height)
+    let ink = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i] > 0) ink += 1
+    return ink
+  })
+}
+
+test.describe('hiding the annotations (#2543)', () => {
+  test('Shift+A and the eye hide and show them, and hiding stores nothing', async ({ page }) => {
+    const { captureId } = await openCapture(page, 'Hide E2E')
+    await startAnnotating(page)
+    const { left, top } = await imageBox(page)
+    await tool(page, 'Rectangle').click()
+    await drag(page, [left + 20, top + 20], [left + 80, top + 80])
+    await expect.poll(() => storedShapes(page, captureId), { timeout: 5000 }).toHaveLength(1)
+    await tool(page, 'Select').click()
+    await page.mouse.click(left + 20, top + 50)
+    expect(await layerInk(page)).toBeGreaterThan(0)
+
+    // Hidden, the layer draws nothing and the drawing tools are dimmed.
+    await page.keyboard.press('Shift+A')
+    await expect.poll(() => layerInk(page)).toBe(0)
+    await expect(page.getByTestId('annotation-hint')).toHaveText('Annotations hidden')
+    await expect(tool(page, 'Rectangle')).toHaveAttribute('aria-disabled', 'true')
+    await page.keyboard.press('r')
+    await expect(tool(page, 'Select')).toHaveAttribute('aria-pressed', 'true')
+    await page.waitForTimeout(1200)
+    expect(await storedShapes(page, captureId)).toHaveLength(1)
+
+    await page.keyboard.press('Shift+A')
+    await expect.poll(() => layerInk(page)).toBeGreaterThan(0)
+    expect(await storedShapes(page, captureId)).toHaveLength(1)
+
+    // Reading: the header's eye and Shift+A do the same.
+    await page.getByRole('button', { name: /^Done/ }).click()
+    const eye = page.getByTestId('reading-eye-button')
+    await expect(eye).toHaveAccessibleName('Hide annotations')
+    await eye.click()
+    await expect.poll(() => layerInk(page)).toBe(0)
+    await expect(eye).toHaveAccessibleName('Show annotations')
+    await page.keyboard.press('Shift+A')
+    await expect(eye).toHaveAccessibleName('Hide annotations')
+    await expect.poll(() => layerInk(page)).toBeGreaterThan(0)
+    expect(await storedShapes(page, captureId)).toHaveLength(1)
   })
 })

@@ -7,6 +7,7 @@ import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import {
   CURSOR_FREE_TABLES,
   applyRows,
+  captureIdsOfCases,
   caseOfRow,
   clearUnsharedNoteLinks,
   hardDeleteLocalRow,
@@ -24,6 +25,7 @@ import {
   referenceError,
   referenceOf,
   removeCaptureDependents,
+  removeCaseDependents,
   removeExhibitDependents,
   removeOwnRowsOnCapture,
   rowIdCollision,
@@ -227,6 +229,16 @@ export function clearNoteLinksSigned(
     clear()
     for (const id of verified) signLocalRow('notes', { id })
   })
+}
+
+// removeCaptureDependents and removeCaseDependents with that rule, for every path that deletes a
+// Capture or a Case row outside a Shared Case's own deletion.
+export function removeCaptureDependentsSigned(captureId: string): void {
+  clearNoteLinksSigned([captureId], () => removeCaptureDependents(captureId))
+}
+
+export function removeCaseDependentsSigned(caseIds: string[]): void {
+  clearNoteLinksSigned(captureIdsOfCases(caseIds), () => removeCaseDependents(caseIds), caseIds)
 }
 
 export interface OlderRowsReach {

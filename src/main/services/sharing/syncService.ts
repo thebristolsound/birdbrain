@@ -1,4 +1,4 @@
-import { listSharedCaseIds } from '@main/services/db/caseRepo'
+import { listSharedCaseIds } from '@main/services/db/workingRowRepo'
 import { ident } from '@main/services/logSafe'
 import { logger } from '@main/services/logger'
 import { SharingError } from '@main/services/sharing/errors'

@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
-import { createCase } from '@main/services/db/caseRepo'
+import { createCase, deleteCase, updateCase } from '@main/services/db/caseRepo'
+import { deleteRow, purgeArchived } from '@main/services/db/dbAdmin'
 import { insertCapture, deleteCapture } from '@main/services/db/captureRepo'
 import {
   createNote,
@@ -305,6 +306,33 @@ describe('pin notes (#2540)', () => {
       expect(noteRow(pin.id)).toMatchObject({ capture_id: null, body: 'Outlives the Capture' })
       expect(verifies('notes', pin.id)).toBe(true)
       expect(getNote(pin.id)?.body).toBe('Outlives the Capture')
+    })
+
+    it('signs a Note again whichever way its Capture or Case goes', () => {
+      // Settings > Database can move a note to another Case while it keeps its link.
+      const keeper = createCase({ name: 'Keeper' }).id
+      const linkedFrom = (title: string) => {
+        const cap = makeCapture()
+        const note = createNote({ caseId: cap.caseId, captureId: cap.id, title, body: 'x' })
+        getDb().prepare('UPDATE notes SET case_id = ? WHERE id = ?').run(keeper, note.id)
+        // Signed for the Case it is in now, as an edit there signs it.
+        updateNote({ id: note.id, body: 'y' })
+        expect(verifies('notes', note.id)).toBe(true)
+        return { cap, noteId: note.id }
+      }
+      const row = linkedFrom('row')
+      const caseRow = linkedFrom('case row')
+      const whole = linkedFrom('case')
+      const archived = linkedFrom('archived')
+      deleteRow('captures', { id: row.cap.id })
+      deleteRow('cases', { id: caseRow.cap.caseId })
+      deleteCase(whole.cap.caseId)
+      updateCase({ id: archived.cap.caseId, archived: true })
+      purgeArchived()
+      for (const { noteId } of [row, caseRow, whole, archived]) {
+        expect(noteRow(noteId)?.capture_id).toBeNull()
+        expect(verifies('notes', noteId)).toBe(true)
+      }
     })
 
     it('after a Capture is deleted and the Case is shared, the Note that was on it verifies as a member checks it', () => {

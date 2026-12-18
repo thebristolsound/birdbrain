@@ -342,6 +342,13 @@ export function ownNotesLinkingUnshared(
     .all(JSON.stringify(captureIds), JSON.stringify(exceptCaseIds)) as string[]
 }
 
+export function captureIdsOfCases(caseIds: string[]): string[] {
+  return getDb()
+    .prepare('SELECT id FROM captures WHERE case_id IN (SELECT value FROM json_each(?))')
+    .pluck()
+    .all(JSON.stringify(caseIds)) as string[]
+}
+
 export function clearUnsharedNoteLinks(id: string): void {
   getDb()
     .prepare(`UPDATE notes SET capture_id = NULL WHERE capture_id = ? AND ${UNSHARED_NOTE}`)
@@ -468,6 +475,15 @@ export function ownUnsignedRowsInCase(caseId: string): UnsignedLocalRow[] {
       needs: row.needs
     }))
   })
+}
+
+// Every Case with `shared_at` set, archived ones included: the Cases whose
+// rows and files other members hold copies of (#1512).
+export function listSharedCaseIds(): Set<string> {
+  const rows = getDb().prepare('SELECT id FROM cases WHERE shared_at IS NOT NULL').all() as Array<{
+    id: string
+  }>
+  return new Set(rows.map((row) => row.id))
 }
 
 export function isSharedCaseId(caseId: string): boolean {

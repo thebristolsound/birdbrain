@@ -826,7 +826,8 @@ describe('migration v40 (investigation records and the Case revision)', () => {
 
       expect(deleteCapture('cap-1')).toBe(true)
 
-      expect(revision(caseId).counter - mark).toBe(5)
+      // The note twice: its cleared link, and the signature made again over it (#2540).
+      expect(revision(caseId).counter - mark).toBe(6)
       const logged = logAfter(caseId, mark).map(({ kind, target_id }) => `${kind} ${target_id}`)
       expect(logged.sort()).toEqual(
         [
@@ -834,6 +835,7 @@ describe('migration v40 (investigation records and the Case revision)', () => {
           'search-build cap-1',
           'extracted-datum cap-1',
           'extracted-datum cap-1',
+          `note ${note.id}`,
           `note ${note.id}`
         ].sort()
       )

@@ -82,6 +82,7 @@ import {
 import { SELECTOR_ORIGINS, type SelectorOrigin } from '@shared/types'
 import { classifySelection } from '@shared/selectionKind'
 import { saveAnnotations, upsertPin } from '@main/services/annotations'
+import { initStorage } from '@main/services/storage'
 import { deleteRow, purgeArchived } from '@main/services/db/dbAdmin'
 import { windBackToV40 } from '../../helpers/windBackToV40'
 
@@ -2372,7 +2373,8 @@ describe('database', () => {
             .prepare('SELECT title FROM notes WHERE capture_id IS NULL ORDER BY title')
             .all() as Array<{ title: string }>
         ).map((n) => n.title)
-      ).toEqual(['Mine', 'Theirs'])
+      ).toEqual(['', 'Mine', 'Theirs'])
+      // The untitled one is the pin's Note (#2540).
       expect(getDb().prepare('SELECT * FROM deleted_captures').all()).toEqual([])
       // The other Capture keeps its rows.
       expect(countOn('annotations', 'capture_id', other.captureId)).toBe(2)
@@ -2431,8 +2433,16 @@ describe('database', () => {
         .prepare("UPDATE cases SET shared_at = '2026-10-01T00:00:00.000Z' WHERE id = ?")
         .run(shared.id)
 
-      expect(deleteCapture(viaDelete)).toBe(true)
-      expect(deleteRow('captures', { id: viaRow })).toBe(true)
+      // The pins' Notes there lose their link and are signed again, which reads a Shared Case's
+      // state for the next version.
+      const dir = mkdtempSync(join(tmpdir(), 'bb-moved-notes-'))
+      initStorage(dir)
+      try {
+        expect(deleteCapture(viaDelete)).toBe(true)
+        expect(deleteRow('captures', { id: viaRow })).toBe(true)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
 
       expect(moved.map((id) => getNote(id)?.captureId)).toEqual([viaDelete, viaRow])
       expect(countOn('notes', 'capture_id', viaDelete)).toBe(1)
@@ -2477,8 +2487,9 @@ describe('database', () => {
 })
 
 // The Case revision log a Capture delete writes in a Case nobody shared is the
-// one the foreign keys wrote before v41 (#1877): the same kinds and targets,
-// and the same counter increase.
+// one the foreign keys wrote before v41 (#1877): the same kinds and targets. Each of this
+// installation's signed notes is logged once more, for the signature made over its cleared link
+// (#2540).
 describe('a Capture delete in a Case never shared, against the v40 keys (#1877)', () => {
   let tempDir: string
 
@@ -2536,8 +2547,14 @@ describe('a Capture delete in a Case never shared, against the v40 keys (#1877)'
     deleteCapture(captureId)
     const byApp = { log: since(getDb(), appBefore), counter: counterOf(getDb()) - appBefore }
 
-    expect(byApp).toEqual(byKeys)
-    expect(byApp.log.map((row) => row.kind).sort()).toEqual(['exhibit', 'note', 'note'])
+    const once = (log: Logged[]): string[] => [
+      ...new Set(log.map(({ kind, target_id }) => `${kind} ${target_id}`))
+    ]
+    expect(once(byApp.log)).toEqual(once(byKeys.log))
+    // The pin's Note and the note titled Mine are signed; the other member's note is not ours.
+    expect(byKeys.log.map((row) => row.kind).sort()).toEqual(['exhibit', 'note', 'note', 'note'])
+    expect(byApp.counter).toBe(byKeys.counter + 2)
+    expect(byApp.log).toHaveLength(byApp.counter)
   })
 })
 

@@ -398,9 +398,9 @@ This design adds no file to an Evidence Package, and changes no digest or manife
   would act on the original's pin. A pin shape whose row the archive does not carry on that image,
   such as one a sync refused, gets an id of its own, since another Case here may hold the one it
   names.
-- **An archived annotation stays in its own Case.** The import refuses an archive whose layer or pin,
-  on a Capture or an image, names an Exhibit the archive does not carry. The id map leaves such an id
-  as it is, so the row would otherwise land on an Exhibit another Case here holds under it.
+- **An archived annotation stays in its own Case.** The import refuses an archive whose layer or pin
+  names a Capture or an image the archive does not carry. The id map leaves such an id as it is, so
+  the row would otherwise land on a Capture or an image another Case here holds under it.
 - **An earlier archive still restores.** After the notes are imported, in the same transaction, the
   import writes a Note for each live pin that has no author and no Note. Such a Note is unsigned,
   like the Notes the startup step writes for imported pins. Another member's pin in the archive

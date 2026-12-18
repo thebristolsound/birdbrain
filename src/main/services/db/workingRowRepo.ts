@@ -380,7 +380,7 @@ export function assertLiveReference(table: RowTable, fields: RowFields, what: st
 // new Case, which only the import itself writes. An id the archive does not carry would otherwise
 // land on whatever row another Case holds under it (see ImportCtx.mapId). `what` names the row.
 export function importedRowCheck(
-  table: 'exhibits' | 'notes',
+  table: 'captures' | 'exhibits' | 'notes',
   ctx: ImportCtx,
   what: string
 ): (id: string, noun: string) => void {

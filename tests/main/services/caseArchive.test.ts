@@ -1281,11 +1281,39 @@ describe('caseArchive import', () => {
         [key]: [{ ...row, capture_id: elsewhere, updated_at: at }]
       }))
       await expect(importCaseArchive(path)).rejects.toThrow(
-        `names Exhibit ${elsewhere}, which the archive does not carry`
+        `names Capture ${elsewhere}, which the archive does not carry`
       )
       expect(getAnnotations(elsewhere)).toEqual({ annotations: null, pins: [], deletedPins: [] })
     }
   )
+
+  // A Capture whose id another Case holds in `exhibits` gets no row there of its own, which a
+  // Capture moved between Cases in Settings > Database leads to.
+  it('restores the layer and pin of a Capture whose Exhibit row another Case holds', async () => {
+    const exhibit = getDb().prepare('SELECT * FROM exhibits WHERE id = ?').get(mhtmlCaptureId)
+    deleteCase(caseId)
+    const held = { ...(exhibit as Record<string, unknown>), case_id: createCase({ name: 'B' }).id }
+    const columns = Object.keys(held)
+    getDb()
+      .prepare(
+        `INSERT INTO exhibits (${columns.join(', ')}) VALUES (${columns.map((c) => `@${c}`).join(', ')})`
+      )
+      .run(held)
+    rewriteDataJson(archivePath, (data) => ({
+      ...data,
+      exhibits: (data.exhibits as Array<{ id: string }>).filter((row) => row.id !== mhtmlCaptureId),
+      captureTags: []
+    }))
+
+    const { newCaseId } = await importCaseArchive(archivePath)
+
+    const capture = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
+    expect(capture.id).toBe(mhtmlCaptureId)
+    expect(getAnnotations(capture.id)).toMatchObject({
+      annotations: { imageWidth: 100 },
+      pins: [{ body: 'Pin body' }]
+    })
+  })
 
   it('re-import remaps colliding capture ids consistently and records the map', async () => {
     const first = await importCaseArchive(archivePath)
@@ -3492,14 +3520,18 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     const caseId = createCase({ name: 'Images', description: '' }).id
     ensureCaseDir(caseId)
     initManifest(join(getStorageRoot(), caseId))
+    return { caseId, exhibitId: await addImage(caseId, PNG) }
+  }
+
+  async function addImage(caseId: string, bytes: Buffer): Promise<string> {
     const file = join(tempDir, 'pier.png')
-    writeFileSync(file, PNG)
+    writeFileSync(file, bytes)
     const [staged] = await uploadToStaging(caseId, [file])
     const {
       outcomes: [outcome]
     } = await commitStagedFiles(caseId, [staged.id])
     if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
-    return { caseId, exhibitId: outcome.exhibitId }
+    return outcome.exhibitId
   }
 
   async function annotatedImage(): Promise<{ caseId: string; exhibitId: string; hash: string }> {
@@ -3625,6 +3657,27 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
       expect(getAnnotationsOf(held.captureId).pins).toEqual([held])
     }
   )
+
+  it("gives a pin shape a new id when it names another image's pin in the same Case", async () => {
+    const { caseId, exhibitId } = await annotatedImage()
+    const second = await addImage(caseId, Buffer.concat([PNG, Buffer.from('second')]))
+    const held = upsertPinOf({ captureId: second, body: 'On the second image' })
+    const drawn = { kind: 'pin', id: 's2', pinId: held.id, x: 0, y: 0, number: 1 } as const
+    saveAnnotationsOf({ captureId: exhibitId, shapes: [drawn], imageWidth: 1, imageHeight: 1 })
+    const archive = join(tempDir, 'images.birdbrain')
+    await exportCaseArchive(caseId, archive)
+
+    const { newCaseId } = await importCaseArchive(archive)
+
+    const copies = listExhibits(newCaseId).map((row) => getAnnotationsOf(row.id))
+    const layer = copies.find((copy) => copy.annotations !== null)!.annotations!
+    const pins = copies.flatMap((copy) => copy.pins)
+    expect(pins.map((pin) => pin.body).sort()).toEqual(['Gangway', 'Moored', 'On the second image'])
+    expect(layer.shapes).toEqual([{ ...drawn, pinId: expect.any(String) }])
+    expect([held.id, ...pins.map((pin) => pin.id)]).not.toContain(
+      (layer.shapes[0] as typeof drawn).pinId
+    )
+  })
 
   // #2577: an id in both pin tables would make Delete on one pin act on the other.
   describe('a pin id this installation holds in the other pin table', () => {

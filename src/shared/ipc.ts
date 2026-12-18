@@ -27,6 +27,7 @@ import type {
   StagingFile,
   StagingToolReportResult,
   DiagnosticsSnapshot,
+  UndrawnCapture,
   UnreconciledDeletionReport,
   ExportOptions,
   ExportDialogPreflight,
@@ -454,10 +455,13 @@ export interface ExportProgressEvent {
 
 // Result of an export:generate invocation. `canceled` is true when the user
 // dismissed the native save dialog (no file written); `filePath` is the saved
-// path on success.
+// path on success. `undrawn` is set, and no file is written, when annotations on
+// those Captures cannot be drawn and the options did not accept exporting
+// without them (#2550).
 export interface ExportResult {
   canceled: boolean
   filePath?: string
+  undrawn?: UndrawnCapture[]
 }
 
 // Progress updates for cases:exportArchive / cases:importArchive. `caseId` is

@@ -755,11 +755,11 @@ const NO_ARTIFACTS: PackagedArtifacts = {
   screenshotDigest: null
 }
 
-const NO_ANNOTATIONS: ExhibitAnnotations = { drawn: [], legend: [], unverified: [] }
+const NO_ANNOTATIONS: ExhibitAnnotations = { drawn: [], legend: [], leftOut: [] }
 
 // Whether the report says anything about annotations on this exhibit.
-const hasAnnotations = ({ annotations: { drawn, legend, unverified } }: ExhibitView): boolean =>
-  drawn.length + legend.length + unverified.length > 0
+const hasAnnotations = ({ annotations: { drawn, legend, leftOut } }: ExhibitView): boolean =>
+  drawn.length + legend.length + leftOut.length > 0
 
 const NO_TRUSTED_TIME: TrustedTimeResult = { trustedTime: 'none' }
 
@@ -2888,8 +2888,8 @@ const KIND_NOUNS = [
   ['draw', 'free-draw stroke']
 ] as const
 
-/** What is drawn under the image: the legend of pins, what else is drawn, and who is left out. */
-function annotationsBlock({ drawn, legend, unverified }: ExhibitAnnotations): string {
+/** What is drawn under the image: the legend of pins, what else is drawn, and what is left out. */
+function annotationsBlock({ drawn, legend, leftOut }: ExhibitAnnotations): string {
   const table =
     legend.length > 0
       ? `<p class="micro-heading">Annotation legend</p>
@@ -2925,12 +2925,13 @@ function annotationsBlock({ drawn, legend, unverified }: ExhibitAnnotations): st
           sentences.length > 0 ? `<p class="fine">${sentences.join(' ')}</p>` : ''
         }</div>`
       : ''
-  const leftOut =
-    unverified.length > 0
-      ? `<div class="alert"><p class="alert-title">Some annotations are not in this report</p>
-    <p>The signatures of the annotations by ${esc(unverified.join(', '))} did not verify, so they are left out.</p></div>`
+  const missing =
+    leftOut.length > 0
+      ? `<div class="alert"><p class="alert-title">Left out of this report</p>${leftOut
+          .map((sentence) => `<p>${esc(sentence)}</p>`)
+          .join('')}</div>`
       : ''
-  return block + leftOut
+  return block + missing
 }
 
 // The marker as the image draws it, upright, with the number the pin was stored under.

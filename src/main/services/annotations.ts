@@ -336,6 +336,21 @@ export function getCaptureAnnotations(captureId: string, storageRoot: string): A
   }
 }
 
+/** The Captures of a Case that any author holds a layer or a pin on, live. */
+export function listAnnotatedCaptureIds(caseId: string): string[] {
+  return getDb()
+    .prepare(
+      `SELECT id FROM captures
+        WHERE case_id = @caseId
+          AND (EXISTS (SELECT 1 FROM annotations
+                        WHERE capture_id = captures.id AND deleted_at IS NULL)
+            OR EXISTS (SELECT 1 FROM annotation_pins
+                        WHERE capture_id = captures.id AND deleted_at IS NULL))`
+    )
+    .pluck()
+    .all({ caseId }) as string[]
+}
+
 // One author's annotations on a Capture as the report reads them (#2549).
 export interface AuthorAnnotations {
   // This installation's, which need no signature to be printed as the Operator's own.

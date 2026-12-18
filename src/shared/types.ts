@@ -5,6 +5,7 @@ import type { NoteAnchor } from '@shared/noteAnchor'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { ClaimCheck } from '@shared/investigation'
 import type { RosterHue } from '@shared/memberHues'
+import type { AnnotationGroup } from '@shared/annotationGroups'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 import type { ToolReport } from '../packages/tool-report/index'
 
@@ -1631,6 +1632,34 @@ export interface ExportOptions {
   // means whole-case. Every id must exist in the case — the export refuses to
   // silently narrow a selection.
   captureIds?: string[]
+  // The groups of annotations the Operator switched off (#2550), which no image, legend or copied
+  // screenshot then shows. Absent means none: every annotation is drawn. Read only where
+  // `include.annotations` is 'burned'.
+  withoutAnnotations?: AnnotationGroup[]
+  // The Captures whose annotations cannot all be drawn and which the Operator agreed to export
+  // without them. Any other such Capture stops the export before a file is written.
+  undrawnAccepted?: string[]
+}
+
+// One Capture whose annotations an export cannot draw as asked.
+export interface UndrawnCapture {
+  captureId: string
+  citation: string
+  title: string
+  reason: string
+  // A Redaction that should print is among them, so exporting leaves the image out.
+  redaction: boolean
+}
+
+// The annotations on the Captures an export would cover, counted as its report would print them
+// with every switch on.
+export interface AnnotationSummary {
+  // The Captures that have any.
+  captureCount: number
+  groups: Record<AnnotationGroup, number>
+  redactedCaptureCount: number
+  // The authors left out because their signatures do not verify.
+  unverifiedAuthors: string[]
 }
 
 export interface ExportPreflight {
@@ -1659,6 +1688,7 @@ export type DeletedCaptureSummary =
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
+  annotations: AnnotationSummary
 }
 
 export interface HashVerification {

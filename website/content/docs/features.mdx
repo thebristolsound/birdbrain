@@ -306,6 +306,13 @@ prove and what they do not.
   Records, and PDFs, the signed manifest, the public key, the timestamp tokens and authority
   chain, `VERIFY.md`, and a `verify.sh` script. `VERIFY.md` names the manifest schema version
   the package needs and the page where Birdbrain releases are published.
+- Choose what the report draws on its screenshots. The dialog has a switch for rectangles and
+  arrows, highlights, text labels, freehand strokes, pins with their notes, and redaction boxes.
+  All of them start on, and only the redaction switch leaves redaction boxes out. A working copy
+  applies the same switches to the screenshots it copies.
+- When an annotation cannot be drawn, the dialog names the capture and asks before it writes a
+  file. If you continue, the report says what it left out. An image whose redaction box cannot be
+  drawn is left out of the report.
 - Export a working copy for your own use. A working copy is not an evidence package: it has no
   certification, no signed manifest, no signing key and no verification material, and it cannot be
   verified.
@@ -372,8 +379,8 @@ you cannot afford to lose.
   decides this once, when it creates the key.
 - Deleting a capture removes its files, but its URL, capture time, and hashes stay in the
   append-only manifest and appear in exports that include the audit trail.
-- Redaction boxes hide text only in the report. The evidence package still contains the
-  original screenshot and the full saved page.
+- Redaction boxes hide text only in the report, and in the screenshots of a working copy. An
+  evidence package still contains the original screenshot, and both contain the full saved page.
 - Capture details show the result of the last verification run, not the state of the file now.
   Click **Re-verify** for a current result.
 - Export is the only backup that includes capture files. The in-app database backup copies the

@@ -16,8 +16,13 @@ import { getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
 import { IpcFailure } from '@main/ipcWrap'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
-import { getAnnotationsByAuthor } from '@main/services/annotations'
-import { annotateScreenshot } from '@main/services/reportAnnotations'
+import { getAnnotationsByAuthor, listAnnotatedCaptureIds } from '@main/services/annotations'
+import {
+  annotateScreenshot,
+  planAnnotations,
+  summarizeAnnotations,
+  type Undrawn
+} from '@main/services/reportAnnotations'
 import { getSettings } from '@main/services/settings'
 import { getInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem } from '@main/services/signingKey'
@@ -96,7 +101,8 @@ import type {
   ExportPreflight,
   HashVerification,
   Note,
-  TrustedTime
+  TrustedTime,
+  UndrawnCapture
 } from '@shared/types'
 
 // The report renderer owns this shape. Aliasing rather than restating it keeps
@@ -449,8 +455,68 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
     ...resolveExportTrustedTime(captures, index).preflight,
     // Never scoped to the selection: every export that carries the Manifest
     // carries all of it (ADR-0009), deleted Captures' entries included.
-    deletedCaptures: readDeletedCaptures(caseDir)
+    deletedCaptures: readDeletedCaptures(caseDir),
+    annotations: summarizeAnnotations(
+      annotatedAmong(caseId, captures).map(({ id }) => getAnnotationsByAuthor(id))
+    )
   }
+}
+
+function annotatedAmong(caseId: string, captures: Capture[]): Capture[] {
+  const annotated = new Set(listAnnotatedCaptureIds(caseId))
+  return captures.filter(({ id }) => annotated.has(id))
+}
+
+/**
+ * Stops an export that would leave out annotations the Operator did not agree to leave out
+ * (#2550). Nothing is written before every image is ready, so a stopped export leaves no file and
+ * no Manifest Entry. The dialog asks about every Capture listed; the message names the first.
+ */
+export class UndrawnAnnotations extends IpcFailure {
+  constructor(public readonly captures: [UndrawnCapture, ...UndrawnCapture[]]) {
+    const [{ title, citation, reason }] = captures
+    super(
+      `The export stopped at the Capture "${title}" (Exhibit ${citation}), ` +
+        `and no file was written. ${reason}`
+    )
+  }
+}
+
+function undrawnCapture(
+  capture: Capture,
+  citation: string | undefined,
+  undrawn: Undrawn
+): UndrawnCapture {
+  return {
+    captureId: capture.id,
+    citation: citation ?? 'number not recorded',
+    title: capture.title || capture.url,
+    ...undrawn
+  }
+}
+
+/**
+ * The Captures whose annotations this export could not draw, found from the stored annotations
+ * alone, so the dialog can ask before the Operator chooses a file. generateReport makes the same
+ * check and also meets the ones that fail only as they are drawn.
+ */
+export function findUndrawnAnnotations(caseId: string, options: ExportOptions): UndrawnCapture[] {
+  if (!options.include.screenshots || options.include.annotations !== 'burned') return []
+  const exhibits = listExhibits(caseId)
+  const { captures } = resolveScopedExhibits(
+    captureRepo.listCaptures(caseId),
+    exhibits,
+    options.captureIds
+  )
+  const cite = exhibitCitationResolver(caseId, 'export')
+  const without = new Set(options.withoutAnnotations)
+  const accepted = new Set(options.undrawnAccepted)
+  return annotatedAmong(caseId, captures).flatMap((capture) => {
+    if (accepted.has(capture.id)) return []
+    const { undrawn } = planAnnotations(getAnnotationsByAuthor(capture.id), '', without)
+    const exhibit = exhibits.find(({ id }) => id === capture.id)
+    return undrawn ? [undrawnCapture(capture, exhibit && cite(exhibit), undrawn)] : []
+  })
 }
 
 // Creating a Case writes no Case directory, and pooling a file writes only the
@@ -736,6 +802,9 @@ export async function generateReport(
   const source = readOnce(caseDirectoryByteSource())
   // captureId -> sha256 of the raw on-disk screenshot.
   const screenshotDigests = new Map<string, string>()
+  const withoutGroups = new Set(options.withoutAnnotations)
+  const undrawnAccepted = new Set(options.undrawnAccepted)
+  const undrawnCaptures: UndrawnCapture[] = []
 
   if (options.include.screenshots) {
     onProgress?.('Loading screenshots...', 60)
@@ -751,31 +820,29 @@ export async function generateReport(
       if (!screenshot) continue
       const screenshotBuffer = screenshot.bytes()
 
-      let finalBuffer: Buffer = screenshotBuffer
+      let finalBuffer: Buffer | null = screenshotBuffer
       if (options.include.annotations === 'burned') {
-        try {
-          const annotated = await annotateScreenshot(
-            screenshotBuffer,
-            getAnnotationsByAuthor(cap.id),
-            settings.operatorName
-          )
-          finalBuffer = annotated.image
-          data.annotations.set(cap.id, annotated.annotations)
-        } catch (err) {
-          // Nothing is written before every image is ready, so stopping here leaves
-          // no file and no export entry.
-          const citation = data.exhibitCitationByCaptureId.get(cap.id) ?? 'number not recorded'
-          throw new IpcFailure(
-            `The export stopped at the Capture "${cap.title || cap.url}" (Exhibit ${citation}), ` +
-              `and no file was written. ${err instanceof Error ? err.message : String(err)}`
-          )
+        const annotated = await annotateScreenshot(
+          screenshotBuffer,
+          getAnnotationsByAuthor(cap.id),
+          settings.operatorName,
+          { without: withoutGroups, undrawnAccepted: undrawnAccepted.has(cap.id) }
+        )
+        if ('undrawn' in annotated) {
+          const citation = data.exhibitCitationByCaptureId.get(cap.id)
+          undrawnCaptures.push(undrawnCapture(cap, citation, annotated.undrawn))
+          continue
         }
+        finalBuffer = annotated.image
+        data.annotations.set(cap.id, annotated.annotations)
       }
       // Digest the raw bytes, not the possibly-annotated copy: the package
       // content-addresses the unannotated original.
       screenshotDigests.set(cap.id, screenshot.sha256)
-      data.screenshots.set(cap.id, finalBuffer.toString('base64'))
+      if (finalBuffer) data.screenshots.set(cap.id, finalBuffer.toString('base64'))
     }
+    const [first, ...rest] = undrawnCaptures
+    if (first) throw new UndrawnAnnotations([first, ...rest])
   }
 
   // One manifest snapshot, taken after every awaited stage and shared by the
@@ -1812,6 +1879,7 @@ function buildWorkingCopyZip(
 
   const captureIndex = data.captures.map((capture) => {
     const { pageArchive, screenshot } = contents.ofCapture(capture.id)
+    const leftOut = data.annotations.get(capture.id)?.leftOut ?? []
     return {
       id: chainIdOf(capture.id),
       title: capture.title,
@@ -1819,6 +1887,8 @@ function buildWorkingCopyZip(
       capturedAt: capture.timestamp,
       pagePath: pageArchive?.path ?? null,
       screenshotPath: screenshot?.path ?? null,
+      // The only place a Working Copy can say it, having no report. Absent when nothing is missing.
+      ...(leftOut.length > 0 && { annotationsLeftOut: leftOut }),
       derivedFiles: derivedFileRows(data.derivedFilesByCaptureId.get(capture.id) ?? [])
     }
   })

@@ -45,6 +45,8 @@ import { useCaseExports } from '@renderer/components/export/useCaseExport'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
+import { NO_ANNOTATIONS } from '../renderer/annotationSummary'
 import { AR, JO, members, sync } from './sharingFixtures'
 import { isDisabledItem, nextTurn, press } from './menuKeys'
 import { exportIconSelector } from './exportIcon'
@@ -90,7 +92,8 @@ const QUIET_PREFLIGHT: ExportDialogPreflight = {
   unstampedCaptureCount: 0,
   pendingCaptureCount: 0,
   noneCaptureCount: 0,
-  deletedCaptures: { status: 'read', count: 0, sites: [] }
+  deletedCaptures: { status: 'read', count: 0, sites: [] },
+  annotations: NO_ANNOTATIONS
 }
 
 function setup(reads: Reads = {}) {
@@ -139,6 +142,7 @@ function theMenu(): HTMLElement {
 }
 
 beforeEach(() => {
+  stubMatchMedia(false)
   navigate.mockClear()
   notifySuccess.mockReset()
   notifyError.mockReset()

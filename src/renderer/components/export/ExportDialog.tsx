@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence, useIsPresent } from 'motion/react'
 import { useQuery } from '@tanstack/react-query'
 import { Archive, ChevronDown, CircleAlert, Clock } from 'lucide-react'
-import type { CaseWaybackRef, ExportClass, ExportOptions } from '@shared/types'
+import type { CaseWaybackRef, ExportClass, ExportOptions, UndrawnCapture } from '@shared/types'
+import { ANNOTATION_GROUPS, type AnnotationGroup } from '@shared/annotationGroups'
 import { safeFilename } from '@shared/safeFilename'
 import { presets } from '@renderer/lib/motion'
 import { cn } from '@renderer/lib/utils'
@@ -19,6 +20,10 @@ import {
   DeletedCapturesNotice,
   type DeletedCapturesState
 } from '@renderer/components/export/DeletedCapturesNotice'
+import { AnnotationChoices } from '@renderer/components/export/AnnotationChoices'
+import { captureCount } from '@renderer/components/export/captureCount'
+import { UndrawnPrompt, undrawnQuestion } from '@renderer/components/export/UndrawnPrompt'
+import { notify } from '@renderer/lib/notify'
 import { notifyExportWritten } from '@renderer/components/export/exportNotice'
 import { useCaseExport } from '@renderer/components/export/useCaseExport'
 import { exportPreflightQueryOptions, useExportMutations } from '@renderer/lib/api/export'
@@ -37,7 +42,7 @@ interface ExportDialogProps {
   onClose: () => void
 }
 
-type Phase = 'form' | 'exporting'
+type Phase = 'form' | 'exporting' | 'undrawn'
 
 // What the operator has selected: the export class plus the item set. The two
 // travel together because the class decides which items exist at all.
@@ -106,8 +111,6 @@ export function detectPreset(selection: ExportSelection): ExportPresetId | 'cust
   return match ?? 'custom'
 }
 
-const captureCount = (count: number): string => `${count} ${count === 1 ? 'Capture' : 'Captures'}`
-
 const CHOICE_CLASS = 'rounded-lg border px-3 py-2'
 const CHOICE_ON = 'border-accent bg-accent-subtle'
 const CHOICE_OFF = 'border-border hover:bg-elevated'
@@ -147,6 +150,15 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   // Whether the Evidence Package holds Operator notes, kept while another choice is selected so
   // that coming back to Evidence Package does not put left-out notes back in.
   const [evidenceNotes, setEvidenceNotes] = useState(true)
+  // The groups of annotations switched off. No choice of export changes them, so leaving Redactions
+  // out is only ever the press of their own switch (#2550).
+  const [withoutAnnotations, setWithoutAnnotations] = useState<ReadonlySet<AnnotationGroup>>(
+    new Set()
+  )
+  // The Captures the last export stopped at, while the Operator is asked about them.
+  const [undrawn, setUndrawn] = useState<UndrawnCapture[] | null>(null)
+  // Those agreed to before, kept for an export that stops again at others.
+  const [accepted, setAccepted] = useState<string[]>([])
   const [archiveRun, setArchiveRun] = useState(false)
   const [purposeOrAuthority, setPurposeOrAuthority] = useState('')
   const [showChecklist, setShowChecklist] = useState(false)
@@ -229,7 +241,8 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   // form. A written package closes the dialog, and `closing` holds the progress
   // view through the exit animation: the promise settles before the mutation's
   // own success render, which would otherwise flash the form on the way out.
-  const phase: Phase = generate.isPending || archiveExporting || closing ? 'exporting' : 'form'
+  const phase: Phase =
+    generate.isPending || archiveExporting || closing ? 'exporting' : undrawn ? 'undrawn' : 'form'
   const shownProgress = (archiveExporting && archive.progress) || progress
   const failure = archiveChosen ? archive.archiveError : (generate.error?.message ?? '')
   const exportError = failure ? `Error: ${failure}` : ''
@@ -257,11 +270,9 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
     })
   }
 
-  const handleExport = () => {
-    if (archiveChosen) {
-      handleArchiveExport()
-      return
-    }
+  // `undrawnAccepted` holds the Captures the Operator agreed to export without the annotations
+  // that cannot be drawn.
+  const startExport = (undrawnAccepted: string[]) => {
     const safeName = safeFilename(caseName, 'case')
     // The default filename already tells the two classes apart on disk.
     const outputPath = workingCopy ? `${safeName}_working_copy.zip` : `${safeName}_evidence.zip`
@@ -272,9 +283,14 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
       include: selection.include,
       ...(purposeOrAuthority.trim() ? { purposeOrAuthority: purposeOrAuthority.trim() } : {}),
       outputPath,
-      ...(selectedCaptureIds ? { captureIds: selectedCaptureIds } : {})
+      ...(selectedCaptureIds ? { captureIds: selectedCaptureIds } : {}),
+      ...(withoutAnnotations.size > 0
+        ? { withoutAnnotations: ANNOTATION_GROUPS.filter((group) => withoutAnnotations.has(group)) }
+        : {}),
+      ...(undrawnAccepted.length > 0 ? { undrawnAccepted } : {})
     }
 
+    setUndrawn(null)
     setProgress({ step: 'Preparing export…', percent: 0 })
     // The promise, not mutate's per-call onSuccess: React Query drops that
     // callback once the dialog unmounts, and Close mid-run unmounts it. The
@@ -282,7 +298,19 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
     // closed the dialog while the package was being written.
     generate
       .mutateAsync({ caseId, options })
-      .then(({ canceled, filePath }) => {
+      .then(({ canceled, filePath, undrawn: stoppedAt }) => {
+        if (stoppedAt) {
+          if (mounted.current) {
+            setAccepted(undrawnAccepted)
+            setUndrawn(stoppedAt)
+          } else {
+            // Nobody is left to ask, so the export stays stopped, and the question is not.
+            notify.error(
+              `Export stopped: no file was written. ${undrawnQuestion(stoppedAt.length)} Open Export to choose.`
+            )
+          }
+          return
+        }
         if (canceled || !filePath) return
         const kind = workingCopy ? 'Working Copy' : 'Evidence Package'
         notifyExportWritten('Export written', `${kind} · ${filePath}`, filePath)
@@ -293,6 +321,20 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
       // A failure is already surfaced: inline below while the dialog is open,
       // and by the app-wide mutation error toast whether or not it is.
       .catch(() => undefined)
+  }
+
+  const handleExport = () => {
+    if (archiveChosen) handleArchiveExport()
+    else startExport([])
+  }
+
+  const switchAnnotations = (group: AnnotationGroup, on: boolean) => {
+    setWithoutAnnotations((prev) => {
+      const next = new Set(prev)
+      if (on) next.delete(group)
+      else next.add(group)
+      return next
+    })
   }
 
   const applyPreset = (id: ExportPresetId) => {
@@ -343,6 +385,17 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                   Close
                 </Button>
               </div>
+            </motion.div>
+          ) : phase === 'undrawn' && undrawn ? (
+            <motion.div key="undrawn" className="flex min-h-0 flex-col" {...presets.fadeIn}>
+              <UndrawnPrompt
+                captures={undrawn}
+                workingCopy={workingCopy}
+                onCancel={() => setUndrawn(null)}
+                onContinue={() =>
+                  startExport([...accepted, ...undrawn.map(({ captureId }) => captureId)])
+                }
+              />
             </motion.div>
           ) : (
             // The heading and the actions stay in view; only the form between them scrolls.
@@ -543,28 +596,22 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                               <span className="text-sm text-text-secondary">{label}</span>
                             </label>
                           ))}
-                          <label className="flex cursor-pointer items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={selection.include.annotations === 'burned'}
-                              onChange={(e) =>
-                                setSelection((prev) => ({
-                                  ...prev,
-                                  include: {
-                                    ...prev.include,
-                                    annotations: e.target.checked ? 'burned' : 'none'
-                                  }
-                                }))
-                              }
-                              className="rounded"
-                            />
-                            <span className="text-sm text-text-secondary">
-                              Burn annotations into screenshots
-                            </span>
-                          </label>
                         </div>
                       )}
                     </div>
+
+                    {/* Annotations are drawn into screenshots, so there is nothing to choose
+                        without them. */}
+                    {selection.include.screenshots && (
+                      <AnnotationChoices
+                        summary={preflight?.annotations}
+                        total={preflight?.captureCount}
+                        without={withoutAnnotations}
+                        onSwitch={switchAnnotations}
+                        workingCopy={workingCopy}
+                        sharedCase={caseData?.sharedAt !== undefined}
+                      />
+                    )}
 
                     {/* Pinned Wayback snapshots: what the report will carry as
                         corroboration references, stated before the operator exports

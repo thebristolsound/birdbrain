@@ -329,7 +329,9 @@ function ToolbarContents({
   const { eyeLabel, EyeIcon } = eyeFor(overlayVisible)
   const groups = redaction
     ? TOOL_GROUPS
-    : TOOL_GROUPS.filter((group) => group.every(({ tool: key }) => key !== 'redact'))
+    : TOOL_GROUPS.map((group) => group.filter(({ tool: key }) => key !== 'redact')).filter(
+        (group) => group.length > 0
+      )
   const rail = position === 'rail'
   const side = rail ? 'right' : 'top'
   const next: ToolbarPosition = rail ? 'bar' : 'rail'

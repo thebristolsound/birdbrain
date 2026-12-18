@@ -40,7 +40,7 @@ import { MEMBERS_FILENAME, resetSyncStateMemory } from '@main/services/sharing/s
 import { toWireRows, verifyWireRow } from '@main/services/sharing/workingRows'
 import { insertCapture } from '@main/services/db/captureRepo'
 import { readRow } from '@main/services/db/workingRowRepo'
-import { upsertPin } from '@main/services/annotations'
+import { deletePin, upsertPin } from '@main/services/annotations'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { ExportOptions } from '@shared/types'
@@ -222,6 +222,32 @@ describe('roster writers (#1810)', () => {
       expect([row.fields.body, row.deletedAt]).toEqual(['live', null])
       const [wire] = toWireRows([row], A.installationId)
       expect(verifyWireRow(wire, A.publicKeyPem)).toBe(true)
+    })
+
+    // The storage design's rule that deleted text must not travel (#2538): the first share
+    // empties the note of a pin deleted before it, and signs the emptied row again.
+    it('empties the note of a pin deleted before it, signed again, and keeps the number', async () => {
+      const cap = insertCapture({
+        caseId,
+        url: 'https://example.com/pin',
+        title: 'Pin',
+        hash: 'abc',
+        timestamp: new Date().toISOString()
+      })
+      upsertPin({ captureId: cap.id, body: 'live' })
+      const gone = upsertPin({ captureId: cap.id, body: 'Deleted before the share' })
+      deletePin(gone.id)
+      await shareCase(caseId, { nodeId: 'node-alice' })
+      const row = readRow('annotation_pins', { id: gone.id }, null)!
+      expect([row.fields.number, row.fields.body, row.deletedAt !== null]).toEqual([2, '', true])
+      const [wire] = toWireRows([row], A.installationId)
+      expect(verifyWireRow(wire, A.publicKeyPem)).toBe(true)
+      // A pin deleted after the share keeps its note, as a Shared Case's always has.
+      const later = upsertPin({ captureId: cap.id, body: 'Deleted after the share' })
+      deletePin(later.id)
+      expect(readRow('annotation_pins', { id: later.id }, null)!.fields.body).toBe(
+        'Deleted after the share'
+      )
     })
 
     it('takes the Owner Member Code given, and refuses one memberCodeProblem rejects', async () => {

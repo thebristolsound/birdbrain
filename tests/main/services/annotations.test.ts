@@ -6,6 +6,8 @@ import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { insertCapture, deleteCapture } from '@main/services/db/captureRepo'
 import {
+  emptyDeletedPinText,
+  emptyUnsharedDeletedPinText,
   getAnnotations,
   saveAnnotations,
   deleteAnnotations,
@@ -554,6 +556,107 @@ describe('annotations service', () => {
       expect(archived(cap.caseId)).toEqual([[1, 'live', false]])
       expect(archived(shared.caseId)).toEqual([[1, 'deleted after the share', true]])
       expect([verifies(live.id), verifies(gone.id)]).toEqual([true, true])
+    })
+  })
+
+  // The storage design's rule that deleted text must not travel (#2538): in a Case nobody shared,
+  // this installation's deleted pin keeps its note for the sitting only.
+  describe('the note of a deleted pin in a Case nobody shared', () => {
+    let dir: string
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'birdbrain-deleted-text-'))
+      initStorage(join(dir, 'captures'))
+      resetInstallationId()
+      initInstallationId(dir)
+    })
+    afterEach(() => {
+      resetInstallationId()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    const verifies = (id: string): boolean => {
+      const [wire] = toWireRows([readRow('annotation_pins', { id }, null)!], getInstallationId())
+      return wire !== undefined && verifyWireRow(wire, getPublicKeyPem())
+    }
+    const held = (id: string) =>
+      getDb()
+        .prepare('SELECT body, deleted_at IS NOT NULL AS gone FROM annotation_pins WHERE id = ?')
+        .get(id)
+    const sharedCapture = () => {
+      const cap = makeCapture()
+      getDb()
+        .prepare("UPDATE cases SET shared_at = '2026-10-01T00:00:00.000Z' WHERE id = ?")
+        .run(cap.caseId)
+      return cap
+    }
+
+    it('comes back with Undo within the sitting, and the startup step empties it, signed again', () => {
+      const cap = makeCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'Deleted note' })
+      deletePin(pin.id)
+      expect(restorePin(pin.id).body).toBe('Deleted note')
+      deletePin(pin.id)
+
+      expect(emptyUnsharedDeletedPinText()).toBe(1)
+      expect(held(pin.id)).toEqual({ body: '', gone: 1 })
+      expect(verifies(pin.id)).toBe(true)
+      expect(getAnnotations(cap.id).deletedPins).toEqual([1])
+      expect(upsertPin({ captureId: cap.id, body: 'next' }).number).toBe(2)
+      // Run again, it finds nothing to empty.
+      expect(emptyUnsharedDeletedPinText()).toBe(0)
+    })
+
+    it("leaves a live pin, another member's pin and a Shared Case's deleted pin as they are", () => {
+      const cap = makeCapture()
+      const live = upsertPin({ captureId: cap.id, body: 'live' })
+      const theirs = upsertPin({ captureId: cap.id, body: 'theirs' })
+      getDb()
+        .prepare(
+          "UPDATE annotation_pins SET author_installation_id = 'remote', deleted_at = '2026-10-02T00:00:00.000Z' WHERE id = ?"
+        )
+        .run(theirs.id)
+      const shared = sharedCapture()
+      const after = upsertPin({ captureId: shared.id, body: 'deleted after the share' })
+      deletePin(after.id)
+
+      expect(emptyUnsharedDeletedPinText()).toBe(0)
+      expect([held(live.id), held(theirs.id), held(after.id)]).toEqual([
+        { body: 'live', gone: 0 },
+        { body: 'theirs', gone: 1 },
+        { body: 'deleted after the share', gone: 1 }
+      ])
+    })
+
+    it('keeps the signature a row had that did not verify', () => {
+      const cap = makeCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'imported' })
+      deletePin(pin.id)
+      getDb()
+        .prepare("UPDATE annotation_pins SET row_signature = 'c3RhbGU=' WHERE id = ?")
+        .run(pin.id)
+      expect(emptyDeletedPinText(cap.caseId)).toBe(1)
+      expect(
+        getDb().prepare('SELECT body, row_signature FROM annotation_pins WHERE id = ?').get(pin.id)
+      ).toEqual({ body: '', row_signature: 'c3RhbGU=' })
+    })
+
+    it('goes into a Case Archive empty, the record still there', () => {
+      const cap = makeCapture()
+      upsertPin({ captureId: cap.id, body: 'one' })
+      const gone = upsertPin({ captureId: cap.id, body: 'Deleted note' })
+      deletePin(gone.id)
+      expect(
+        collectAnnotationPinsForCase(cap.caseId).map((p) => [
+          p.number,
+          p.body,
+          p.deleted_at !== null
+        ])
+      ).toEqual([
+        [1, 'one', false],
+        [2, '', true]
+      ])
+      // The archive leaves the held record as it is, for Undo within the sitting.
+      expect(held(gone.id)).toEqual({ body: 'Deleted note', gone: 1 })
     })
   })
 })

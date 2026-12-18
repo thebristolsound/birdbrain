@@ -300,6 +300,14 @@ describe('caseArchive export', () => {
     expect(getAnnotations(imported.id).pins.map((p) => [p.number, p.body])).toEqual([
       [1, 'Pin body']
     ])
+    // The Case was never shared, so its deleted pin travels with no note (storage design).
+    expect(
+      getDb()
+        .prepare(
+          'SELECT number, body FROM annotation_pins WHERE capture_id = ? AND deleted_at IS NOT NULL'
+        )
+        .all(imported.id)
+    ).toEqual([{ number: 2, body: '' }])
     expect(upsertPin({ captureId: imported.id, body: 'Third' }).number).toBe(3)
   })
 

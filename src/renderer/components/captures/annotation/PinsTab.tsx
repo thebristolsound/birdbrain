@@ -50,6 +50,9 @@ interface Props {
   ownName?: string
   // The Layers tab's rows, in a Shared Case only (#2547); without them there is no Layers tab.
   layers?: { rows: LayerRow[]; onSwitch: (installationId: string, hidden: boolean) => void }
+  // What the pins are on. An image Exhibit's tab sits beside its editor on the Data screen, where
+  // the Capture viewer's tabs are not shown (#2552).
+  subject?: 'Capture' | 'image'
 }
 
 const TAB_ORDER: AnnotationsTab[] = ['pins', 'layers']
@@ -76,7 +79,8 @@ export function PinsTab({
   hue,
   members = NO_MEMBERS,
   ownName,
-  layers
+  layers,
+  subject = 'Capture'
 }: Props) {
   const reduce = useReduceMotion()
   const chosenTab = useLayersStore((s) => s.tab)
@@ -165,7 +169,7 @@ export function PinsTab({
   const rowCount = shownGroups.reduce((n, g) => n + g.rows.length, 0)
   const open = (pin: AnnotationPin) => {
     const { activeViewerTab, setActiveViewerTab } = useAppStore.getState()
-    if (activeViewerTab !== 'screenshot') setActiveViewerTab('screenshot')
+    if (subject === 'Capture' && activeViewerTab !== 'screenshot') setActiveViewerTab('screenshot')
     choose(captureId, pin.id)
   }
 
@@ -265,8 +269,8 @@ export function PinsTab({
                 if (query) setQuery('')
                 else e.currentTarget.blur()
               }}
-              aria-label="Search pins on this Capture"
-              placeholder="Search pins on this Capture"
+              aria-label={`Search pins on this ${subject}`}
+              placeholder={`Search pins on this ${subject}`}
               className="min-w-0 flex-1 bg-transparent text-xs text-text-primary outline-none placeholder:text-text-faint"
             />
             <kbd className="rounded border border-border px-1 font-mono text-[10px] text-text-muted">

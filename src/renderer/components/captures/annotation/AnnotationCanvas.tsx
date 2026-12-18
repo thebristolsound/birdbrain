@@ -55,7 +55,8 @@ import {
 } from '@renderer/components/captures/annotation/shapeGeometry'
 
 interface Props {
-  imageUrl: string
+  // Absent, the canvas draws the annotations alone, over a picture shown by other means (#2552).
+  imageUrl?: string
   imageWidth: number
   imageHeight: number
   shapes: AnnotationShape[]
@@ -224,7 +225,7 @@ export function AnnotationCanvas(props: Props) {
     onPan,
     onResetView
   } = props
-  const [image, imageStatus] = useImage(imageUrl)
+  const [image, imageStatus] = useImage(imageUrl ?? '')
 
   const handleWheel = useCallback(
     (e: Konva.KonvaEventObject<WheelEvent>) => {

@@ -54,7 +54,8 @@ describe('migration v48 (the Persona on a background job)', () => {
     ])
 
   it('adds one nullable TEXT column with no default and no foreign key', () => {
-    expect(LATEST_SCHEMA_VERSION).toBe(48)
+    // 48 added the column; a later migration moves the latest past it.
+    expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(48)
     expect(columns().filter(({ name }) => name === 'persona_id')).toEqual([
       {
         cid: expect.any(Number),
@@ -81,7 +82,7 @@ describe('migration v48 (the Persona on a background job)', () => {
     closeDatabase()
 
     await initDatabase(dbPath)
-    expect(getDb().pragma('user_version', { simple: true })).toBe(48)
+    expect(getDb().pragma('user_version', { simple: true })).toBe(LATEST_SCHEMA_VERSION)
     expect(schemaObjects()).toEqual(before)
     expect(columns().map(({ name }) => name)).toEqual([...columnsBefore, 'persona_id'])
     expect(getDb().prepare('SELECT * FROM background_jobs ORDER BY id').all()).toEqual(
@@ -100,7 +101,7 @@ describe('migration v48 (the Persona on a background job)', () => {
       getDb().pragma('user_version = 47')
       closeDatabase()
       await initDatabase(dbPath)
-      expect(getDb().pragma('user_version', { simple: true })).toBe(48)
+      expect(getDb().pragma('user_version', { simple: true })).toBe(LATEST_SCHEMA_VERSION)
     }
     expect(columns()).toEqual(columnsBefore)
     expect(schemaObjects()).toEqual(before)

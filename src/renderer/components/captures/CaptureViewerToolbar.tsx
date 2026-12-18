@@ -264,6 +264,9 @@ interface BarProps {
   onDimmedTool: () => void
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
+  // False on an image Exhibit (#2552): the report does not print it yet, so the tool and its
+  // promise to hide are left out.
+  redaction?: boolean
   // Every tool, the style button and the eye dimmed, as while the stored annotations are loading;
   // the dock button still moves the tools.
   disabled?: boolean
@@ -343,17 +346,23 @@ function ToolbarContents({
   onDimmedTool,
   styleOpen,
   setStyleOpen,
+  redaction = true,
   disabled: locked = false
 }: BarProps) {
   const reduce = useReduceMotion()
   const { eyeLabel, EyeIcon } = eyeFor(overlayVisible)
+  const groups = redaction
+    ? TOOL_GROUPS
+    : TOOL_GROUPS.map((group) => group.filter(({ tool: key }) => key !== 'redact')).filter(
+        (group) => group.length > 0
+      )
   const rail = position === 'rail'
   const side = rail ? 'right' : 'top'
   const next: ToolbarPosition = rail ? 'bar' : 'rail'
 
   return (
     <>
-      {TOOL_GROUPS.map((group, i) => (
+      {groups.map((group, i) => (
         <div key={group[0].tool} className={`flex items-center gap-0.5 ${rail ? 'flex-col' : ''}`}>
           {i > 0 && <Divider across={rail} />}
           {group.map(({ tool: key, label, tooltip, shortcut, Icon }) => {
@@ -720,6 +729,8 @@ function HeaderIconButton({
 interface HeaderProps {
   title: string
   onBack: () => void
+  // Back leaves the editor as Done does, so it waits with it.
+  backWaiting?: boolean
   canUndo: boolean
   canRedo: boolean
   onUndo: () => void
@@ -727,7 +738,9 @@ interface HeaderProps {
   canDelete: boolean
   onDelete: () => void
   previewing: boolean
-  onPreviewChange: (next: boolean) => void
+  // Absent where the report does not print the picture, such as an image Exhibit (#2552): the
+  // switch is left out, since it would preview a report that never shows it.
+  onPreviewChange?: (next: boolean) => void
   // Off until the stored annotations load: before then the preview would draw an empty layer.
   canPreview: boolean
   scale: number
@@ -745,6 +758,7 @@ interface HeaderProps {
 export function AnnotatingHeader({
   title,
   onBack,
+  backWaiting = false,
   canUndo,
   canRedo,
   onUndo,
@@ -771,7 +785,7 @@ export function AnnotatingHeader({
       transition={reduce ? { duration: 0 } : { duration: 0.22 }}
       className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-1.5 @xl/viewer:gap-x-2.5"
     >
-      <HeaderIconButton label="Back" onClick={onBack}>
+      <HeaderIconButton label="Back" onClick={onBack} disabled={backWaiting}>
         <ArrowLeft className="h-3.5 w-3.5" />
       </HeaderIconButton>
       {/* The title keeps room for the badge: in a narrow viewer the controls wrap below it. */}
@@ -783,31 +797,33 @@ export function AnnotatingHeader({
         </span>
       </div>
       {/* Its own item, so in a narrow viewer it stays by the title and the controls wrap below. */}
-      <div className="ml-auto flex shrink-0 items-center gap-1.5 @xl/viewer:gap-2.5">
-        <span className="group relative shrink-0">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={previewing}
-            aria-label="Preview report"
-            disabled={!canPreview}
-            onClick={() => onPreviewChange(!previewing)}
-            className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary enabled:hover:bg-hover enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            <span
-              aria-hidden
-              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full ${previewing ? 'bg-accent-fill' : 'bg-control'} ${reduce ? '' : 'transition-colors'}`}
+      {onPreviewChange && (
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 @xl/viewer:gap-2.5">
+          <span className="group relative shrink-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={previewing}
+              aria-label="Preview report"
+              disabled={!canPreview}
+              onClick={() => onPreviewChange(!previewing)}
+              className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary enabled:hover:bg-hover enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-35"
             >
               <span
-                className={`inline-block h-3 w-3 rounded-full bg-white ${previewing ? 'translate-x-[14px]' : 'translate-x-0.5'} ${reduce ? '' : 'transition-transform'}`}
-              />
-            </span>
-            <span className="hidden @xl/viewer:inline">Preview report</span>
-          </button>
-          <Tooltip label="As report.html will show it" side="bottom" />
-        </span>
-        <Divider />
-      </div>
+                aria-hidden
+                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full ${previewing ? 'bg-accent-fill' : 'bg-control'} ${reduce ? '' : 'transition-colors'}`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 rounded-full bg-white ${previewing ? 'translate-x-[14px]' : 'translate-x-0.5'} ${reduce ? '' : 'transition-transform'}`}
+                />
+              </span>
+              <span className="hidden @xl/viewer:inline">Preview report</span>
+            </button>
+            <Tooltip label="As report.html will show it" side="bottom" />
+          </span>
+          <Divider />
+        </div>
+      )}
       <div className="ml-auto flex shrink-0 items-center gap-1.5 @xl/viewer:gap-2.5">
         <HeaderIconButton label="Undo" title="Undo (Ctrl+Z)" onClick={onUndo} disabled={!canUndo}>
           <Undo2 size={16} strokeWidth={2} />

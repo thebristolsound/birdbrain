@@ -21,12 +21,12 @@ const captureRepo = vi.hoisted(() => ({
 const exhibitRepo = vi.hoisted(() => ({ getExhibit: vi.fn() }))
 const selectorRepo = vi.hoisted(() => ({ getCaptureMatchingSelectors: vi.fn() }))
 const annotations = vi.hoisted(() => ({
-  getCaptureAnnotations: vi.fn(),
-  saveEditedLayer: vi.fn(),
-  deleteAnnotations: vi.fn(),
-  upsertPin: vi.fn(),
-  deletePin: vi.fn(),
-  restorePin: vi.fn()
+  getAnnotationsOf: vi.fn(),
+  saveAnnotationsOf: vi.fn(),
+  deleteAnnotationsOf: vi.fn(),
+  upsertPinOf: vi.fn(),
+  deletePinOf: vi.fn(),
+  restorePinOf: vi.fn()
 }))
 const defaultCaptureStore = vi.hoisted(() => ({
   readArtifact: vi.fn(),
@@ -234,19 +234,19 @@ describe('captureHandlers', () => {
     })
   })
 
-  it('forwards all five annotations:* channels to the annotations module', () => {
+  it('forwards all six annotations:* channels to the annotations module, which routes by id', () => {
     const { handlers } = setup()
     // #2546: the editor's read carries every other author's layer beside this installation's.
-    annotations.getCaptureAnnotations.mockReturnValue({ annotations: null, pins: [], others: [] })
-    annotations.saveEditedLayer.mockReturnValue({ id: 'ann-1' })
-    annotations.upsertPin.mockReturnValue({ id: 'pin-1' })
+    annotations.getAnnotationsOf.mockReturnValue({ annotations: null, pins: [], others: [] })
+    annotations.saveAnnotationsOf.mockReturnValue({ id: 'ann-1' })
+    annotations.upsertPinOf.mockReturnValue({ id: 'pin-1' })
 
     expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({
       annotations: null,
       pins: [],
       others: []
     })
-    expect(annotations.getCaptureAnnotations).toHaveBeenCalledWith('cap-1', '/storage')
+    expect(annotations.getAnnotationsOf).toHaveBeenCalledWith('cap-1', '/storage')
     expect(
       handlers['annotations:save'](caller, {
         captureId: 'cap-1',
@@ -258,14 +258,17 @@ describe('captureHandlers', () => {
     expect(handlers['annotations:upsertPin'](caller, { captureId: 'cap-1', body: 'note' })).toEqual(
       { id: 'pin-1' }
     )
-    handlers['annotations:deletePin'](caller, 'pin-1')
-    annotations.restorePin.mockReturnValue({ id: 'pin-1', number: 1 })
-    expect(handlers['annotations:restorePin'](caller, 'pin-1')).toEqual({ id: 'pin-1', number: 1 })
+    handlers['annotations:deletePin'](caller, 'pin-1', 'cap-1')
+    annotations.restorePinOf.mockReturnValue({ id: 'pin-1', number: 1 })
+    expect(handlers['annotations:restorePin'](caller, 'pin-1', 'cap-1')).toEqual({
+      id: 'pin-1',
+      number: 1
+    })
     handlers['annotations:delete'](caller, 'cap-1')
 
-    expect(annotations.deletePin).toHaveBeenCalledWith('pin-1')
-    expect(annotations.restorePin).toHaveBeenCalledWith('pin-1')
-    expect(annotations.deleteAnnotations).toHaveBeenCalledWith('cap-1')
+    expect(annotations.deletePinOf).toHaveBeenCalledWith('pin-1', 'cap-1')
+    expect(annotations.restorePinOf).toHaveBeenCalledWith('pin-1', 'cap-1')
+    expect(annotations.deleteAnnotationsOf).toHaveBeenCalledWith('cap-1')
   })
 
   it('passes on a refused save of a Capture this database holds unchanged', () => {
@@ -273,7 +276,7 @@ describe('captureHandlers', () => {
     const refused = Object.assign(new Error('attempt to write a readonly database'), {
       code: 'SQLITE_READONLY'
     })
-    annotations.saveEditedLayer.mockImplementation(() => {
+    annotations.saveAnnotationsOf.mockImplementation(() => {
       throw refused
     })
     expect(() =>
@@ -293,7 +296,7 @@ describe('captureHandlers', () => {
     ['names nobody when no other member did', null]
   ])('refuses a save of a Capture deleted from a Shared Case, and %s', (_title, deletedBy) => {
     const { handlers } = setup()
-    annotations.saveEditedLayer.mockImplementation(() => {
+    annotations.saveAnnotationsOf.mockImplementation(() => {
       throw Object.assign(new Error('FOREIGN KEY constraint failed'), {
         code: 'SQLITE_CONSTRAINT_FOREIGNKEY'
       })
@@ -317,7 +320,7 @@ describe('captureHandlers', () => {
   it('passes the save refusal on when finding who deleted the Capture fails too', () => {
     const { handlers } = setup()
     const refused = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
-    annotations.saveEditedLayer.mockImplementation(() => {
+    annotations.saveAnnotationsOf.mockImplementation(() => {
       throw refused
     })
     captureDeletion.mockImplementationOnce(() => {

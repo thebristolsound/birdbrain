@@ -2023,4 +2023,57 @@ export function runMigrations(db: Database.Database): void {
       db.pragma('user_version = 48')
     })()
   }
+
+  if (version < 49) {
+    db.transaction(() => {
+      // Annotations on an image Exhibit (#2552, docs/specs/2026-12-17-annotation-storage-
+      // design.md): an annotation layer per Exhibit per author and its pins, with the columns of
+      // `annotations` and `annotation_pins` keyed by the Exhibit, and the four sync columns.
+      // No key names `exhibits`, as none has named it since v41 (#1877): the writers check it.
+      // `table_row_cursors` is each member's sync cursor for one such table in one Case. It is
+      // local, never synced, and moves past a row only when a rule of this release refuses it.
+      // No existing table changes.
+      //
+      // IF NOT EXISTS, because a restored copy marked one version back runs this block again.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS exhibit_annotations (
+          exhibit_id TEXT NOT NULL,
+          schema_version INTEGER NOT NULL,
+          shapes_json TEXT NOT NULL,
+          image_width INTEGER NOT NULL,
+          image_height INTEGER NOT NULL,
+          updated_at TEXT NOT NULL,
+          updated_by TEXT,
+          author_installation_id TEXT,
+          version INTEGER NOT NULL DEFAULT 0,
+          deleted_at TEXT,
+          row_signature TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_exhibit_annotations_exhibit_author
+          ON exhibit_annotations(exhibit_id, COALESCE(author_installation_id, ''));
+        CREATE TABLE IF NOT EXISTS exhibit_annotation_pins (
+          id TEXT PRIMARY KEY,
+          exhibit_id TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          author_installation_id TEXT,
+          version INTEGER NOT NULL DEFAULT 0,
+          deleted_at TEXT,
+          row_signature TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_exhibit_annotation_pins_exhibit
+          ON exhibit_annotation_pins(exhibit_id, number);
+        CREATE TABLE IF NOT EXISTS table_row_cursors (
+          case_id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+          author_installation_id TEXT NOT NULL,
+          table_name TEXT NOT NULL,
+          version INTEGER NOT NULL CHECK (version >= 0),
+          PRIMARY KEY (case_id, author_installation_id, table_name)
+        );
+      `)
+      db.pragma('user_version = 49')
+    })()
+  }
 }

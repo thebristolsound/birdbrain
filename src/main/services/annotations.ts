@@ -4,6 +4,8 @@ import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/
 import { listCaseMembers } from '@main/services/db/caseMemberRepo'
 import {
   assertLiveReference,
+  importedRowCheck,
+  isCaptureExhibit,
   isSharedCaseId,
   readRow,
   type RowKey
@@ -32,8 +34,33 @@ import { hueFor, type RosterHue } from '@shared/memberHues'
 
 const SCHEMA_VERSION = 1
 
+// What an annotation layer is drawn on, and where its rows are kept: a Capture's screenshot in
+// `annotations` and `annotation_pins`, an image Exhibit in `exhibit_annotations` and
+// `exhibit_annotation_pins` (#2552, docs/specs/2026-12-17-annotation-storage-design.md). The two
+// pairs have the same columns, keyed by `capture_id` and `exhibit_id`.
+interface Surface {
+  layers: 'annotations' | 'exhibit_annotations'
+  pins: 'annotation_pins' | 'exhibit_annotation_pins'
+  column: 'capture_id' | 'exhibit_id'
+  // The table that holds the Capture or Exhibit itself, with its Case.
+  holder: 'captures' | 'exhibits'
+}
+
+const CAPTURE: Surface = {
+  layers: 'annotations',
+  pins: 'annotation_pins',
+  column: 'capture_id',
+  holder: 'captures'
+}
+
+const EXHIBIT: Surface = {
+  layers: 'exhibit_annotations',
+  pins: 'exhibit_annotation_pins',
+  column: 'exhibit_id',
+  holder: 'exhibits'
+}
+
 interface AnnotationRow {
-  capture_id: string
   schema_version: number
   shapes_json: string
   image_width: number
@@ -45,7 +72,6 @@ interface AnnotationRow {
 
 interface PinRow {
   id: string
-  capture_id: string
   number: number
   body: string
   created_at: string
@@ -70,32 +96,32 @@ function parseShapes(shapesJson: string): AnnotationShape[] {
 // A NULL author is this installation, whose hue is always the accent. Any other
 // author takes the hue the Members screen gives it. With no id loaded, as in the
 // MCP server, that author is not this installation, so the read does not fail.
-function authorHue(row: AnnotationRow): RosterHue {
+function authorHue(surface: Surface, id: string, row: AnnotationRow): RosterHue {
   if (row.author_installation_id === null) return 'accent'
-  const capture = getDb()
-    .prepare('SELECT case_id FROM captures WHERE id = ?')
-    .get(row.capture_id) as { case_id: string } | undefined
-  const members = capture ? listCaseMembers(capture.case_id) : []
+  const held = getDb().prepare(`SELECT case_id FROM ${surface.holder} WHERE id = ?`).get(id) as
+    { case_id: string } | undefined
+  const members = held ? listCaseMembers(held.case_id) : []
   return hueFor(members, getInstallationIdIfSet() ?? '', row.author_installation_id)
 }
 
-function rowToAnnotations(row: AnnotationRow): CaptureAnnotations {
+// `captureId` is the Capture's or the image Exhibit's id, whichever the layer is drawn on.
+function rowToAnnotations(surface: Surface, id: string, row: AnnotationRow): CaptureAnnotations {
   return {
-    captureId: row.capture_id,
+    captureId: id,
     schemaVersion: row.schema_version,
     shapes: parseShapes(row.shapes_json),
     imageWidth: row.image_width,
     imageHeight: row.image_height,
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
-    authorHue: authorHue(row)
+    authorHue: authorHue(surface, id, row)
   }
 }
 
-function rowToPin(row: PinRow): AnnotationPin {
+function rowToPin(id: string, row: PinRow): AnnotationPin {
   return {
     id: row.id,
-    captureId: row.capture_id,
+    captureId: id,
     number: row.number,
     body: row.body,
     createdAt: row.created_at,
@@ -107,49 +133,53 @@ function rowToPin(row: PinRow): AnnotationPin {
 // installation's layer is the one burned into exports and read by the MCP
 // server; when it has none, the layer with the lowest author installation id
 // is read, so the choice does not depend on row order. The editor reads every
-// author's through getCaptureAnnotations (#2546); the report prints every
+// author's on a Capture through getCaptureAnnotations (#2546); the report prints every
 // author's from #2549. The pins returned are the layer's
 // author's: a drawing's pins are numbered within it, and listing another
 // member's pins beside it would cite numbers the drawing does not carry.
 // Tombstoned layers and pins (#1512) are skipped like removed ones, and so is
 // every row on a Capture this database no longer holds: another member's rows
-// on a deleted Capture are kept as signed (#1877) and hidden with it.
-const CAPTURE_HELD = 'EXISTS (SELECT 1 FROM captures WHERE id = @captureId)'
-
-export function getAnnotations(captureId: string): AnnotationsBundle {
+// on a deleted Capture are kept as signed (#1877) and hidden with it. An image
+// Exhibit's layers are read by the same rules, by the editor too: #2546 and
+// #2547 show every member's annotations on a Capture only.
+function readBundle(surface: Surface, id: string): AnnotationsBundle {
+  const { layers, pins, column, holder } = surface
+  const held = `EXISTS (SELECT 1 FROM ${holder} WHERE id = @id)`
   const annRow = getDb()
     .prepare(
-      `SELECT * FROM annotations
-        WHERE capture_id = @captureId AND deleted_at IS NULL AND ${CAPTURE_HELD}
+      `SELECT * FROM ${layers}
+        WHERE ${column} = @id AND deleted_at IS NULL AND ${held}
        ORDER BY COALESCE(author_installation_id, '')
        LIMIT 1`
     )
-    .get({ captureId }) as AnnotationRow | undefined
+    .get({ id }) as AnnotationRow | undefined
   const author = annRow?.author_installation_id ?? ''
   const pinRows = getDb()
     .prepare(
-      `SELECT * FROM annotation_pins
-        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
-          AND deleted_at IS NULL AND ${CAPTURE_HELD}
+      `SELECT * FROM ${pins}
+        WHERE ${column} = @id AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NULL AND ${held}
         ORDER BY number ASC`
     )
-    .all({ captureId, author }) as PinRow[]
+    .all({ id, author }) as PinRow[]
   // The numbers alone: a deleted pin's note is never sent for display (#2541).
   const deletedPins = getDb()
     .prepare(
-      `SELECT number FROM annotation_pins
-        WHERE capture_id = @captureId AND COALESCE(author_installation_id, '') = @author
-          AND deleted_at IS NOT NULL AND ${CAPTURE_HELD}
+      `SELECT number FROM ${pins}
+        WHERE ${column} = @id AND COALESCE(author_installation_id, '') = @author
+          AND deleted_at IS NOT NULL AND ${held}
         ORDER BY number ASC`
     )
     .pluck()
-    .all({ captureId, author }) as number[]
+    .all({ id, author }) as number[]
   return {
-    annotations: annRow ? rowToAnnotations(annRow) : null,
-    pins: pinRows.map(rowToPin),
+    annotations: annRow ? rowToAnnotations(surface, id, annRow) : null,
+    pins: pinRows.map((row) => rowToPin(id, row)),
     deletedPins
   }
 }
+
+const CAPTURE_HELD = 'EXISTS (SELECT 1 FROM captures WHERE id = @captureId)'
 
 // One author's live layer, live pins and deleted pin numbers on a Capture it holds. '' is this
 // installation.
@@ -192,7 +222,7 @@ function ownRows(captureId: string, self: string) {
   const restored = authorRows(captureId, self)
   const layer = own.layer ?? restored.layer
   const kept = own.layer
-    ? new Set(rowToAnnotations(own.layer).shapes.map((s) => (s?.kind === 'pin' ? s.pinId : null)))
+    ? new Set(parseShapes(own.layer.shapes_json).map((s) => (s?.kind === 'pin' ? s.pinId : null)))
     : null
   const byNumber = (a: { number: number }, b: { number: number }) => a.number - b.number
   return {
@@ -222,13 +252,13 @@ function verifiesAsMember(
 // Another author's shapes as stored, or null when this version cannot read them. One member's
 // layer that cannot be read must not keep this Operator from their own annotations, as it does
 // not while only their own is read.
-function memberLayer(row: AnnotationRow): CaptureAnnotations | null {
+function memberLayer(captureId: string, row: AnnotationRow): CaptureAnnotations | null {
   try {
-    const layer = rowToAnnotations(row)
+    const layer = rowToAnnotations(CAPTURE, captureId, row)
     const isShape = (shape: unknown) => typeof shape === 'object' && shape !== null
     return { ...layer, shapes: layer.shapes.filter(isShape) }
   } catch (err) {
-    logger.warn('db', 'db.member_annotations_unreadable', { captureId: ident(row.capture_id) }, err)
+    logger.warn('db', 'db.member_annotations_unreadable', { captureId: ident(captureId) }, err)
     return null
   }
 }
@@ -274,26 +304,29 @@ export function getCaptureAnnotations(captureId: string, storageRoot: string): A
             verifiesAsMember('annotation_pins', { id: pin.id }, author, key)
           ),
         hasLayer: layer !== undefined,
-        layer: layer ? memberLayer(layer) : null,
-        pins: pins.map(rowToPin),
+        layer: layer ? memberLayer(captureId, layer) : null,
+        pins: pins.map((pin) => rowToPin(captureId, pin)),
         deletedPins: deleted.map((pin) => pin.number)
       }
     })
   return {
-    annotations: own.layer ? rowToAnnotations(own.layer) : null,
+    annotations: own.layer ? rowToAnnotations(CAPTURE, captureId, own.layer) : null,
     ...(own.layer?.author_installation_id != null && { annotationsAuthor: self }),
     ...(own.restored && { keepsEmptyLayer: true as const }),
-    pins: own.pins.map(rowToPin),
+    pins: own.pins.map((pin) => rowToPin(captureId, pin)),
     deletedPins: own.deleted.map((pin) => pin.number),
     others
   }
 }
 
-export function saveAnnotations(
+function writeLayer(
+  surface: Surface,
   params: SaveAnnotationsParams,
-  updatedBy: string | null = null
+  updatedBy: string | null
 ): CaptureAnnotations {
   assertDrawable(params.shapes)
+  const { layers, column } = surface
+  const id = params.captureId
   const now = new Date().toISOString()
   return withTransaction(() => {
     // The upsert replaces the whole layer, so a stored one this version cannot
@@ -301,18 +334,18 @@ export function saveAnnotations(
     // to keep, and is replaced.
     const stored = getDb()
       .prepare(
-        `SELECT shapes_json FROM annotations
-          WHERE capture_id = ? AND COALESCE(author_installation_id, '') = ''
+        `SELECT shapes_json FROM ${layers}
+          WHERE ${column} = ? AND COALESCE(author_installation_id, '') = ''
             AND deleted_at IS NULL`
       )
-      .get(params.captureId) as Pick<AnnotationRow, 'shapes_json'> | undefined
+      .get(id) as Pick<AnnotationRow, 'shapes_json'> | undefined
     if (stored) assertDrawable(parseShapes(stored.shapes_json))
     // Upserts this installation's layer, restoring it when it was deleted.
     getDb()
       .prepare(
-        `INSERT INTO annotations (capture_id, schema_version, shapes_json, image_width, image_height, updated_at, updated_by)
+        `INSERT INTO ${layers} (${column}, schema_version, shapes_json, image_width, image_height, updated_at, updated_by)
        VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(capture_id, COALESCE(author_installation_id, '')) DO UPDATE SET
+       ON CONFLICT(${column}, COALESCE(author_installation_id, '')) DO UPDATE SET
          schema_version = excluded.schema_version,
          shapes_json = excluded.shapes_json,
          image_width = excluded.image_width,
@@ -321,7 +354,7 @@ export function saveAnnotations(
          updated_by = excluded.updated_by`
       )
       .run(
-        params.captureId,
+        id,
         SCHEMA_VERSION,
         JSON.stringify(params.shapes),
         params.imageWidth,
@@ -329,15 +362,90 @@ export function saveAnnotations(
         now,
         updatedBy
       )
-    signLocalRow('annotations', { capture_id: params.captureId }, { deletedAt: null })
+    signLocalRow(layers, { [column]: id }, { deletedAt: null })
     return rowToAnnotations(
+      surface,
+      id,
       getDb()
         .prepare(
-          "SELECT * FROM annotations WHERE capture_id = ? AND COALESCE(author_installation_id, '') = ''"
+          `SELECT * FROM ${layers} WHERE ${column} = ? AND COALESCE(author_installation_id, '') = ''`
         )
-        .get(params.captureId) as AnnotationRow
+        .get(id) as AnnotationRow
     )
   })
+}
+
+function writePin(surface: Surface, params: UpsertAnnotationPinParams): AnnotationPin {
+  const db = getDb()
+  const { pins, column } = surface
+  const now = new Date().toISOString()
+
+  return withTransaction(() => {
+    if (params.id) {
+      const held = db
+        .prepare(`SELECT author_installation_id, ${column} AS owner_id FROM ${pins} WHERE id = ?`)
+        .get(params.id) as { author_installation_id: string | null; owner_id: string } | undefined
+      // Another member's pin is theirs to edit; this installation's own pin
+      // is updated, and restored when it had been deleted.
+      if (held && held.author_installation_id !== null) {
+        throw new Error(`Pin ${params.id} belongs to another member`)
+      }
+      if (held && held.owner_id !== params.captureId) {
+        throw new Error(`Pin ${params.id} is not on ${params.captureId}`)
+      }
+      if (held) {
+        db.prepare(`UPDATE ${pins} SET body = ?, updated_at = ? WHERE id = ?`).run(
+          params.body,
+          now,
+          params.id
+        )
+        signLocalRow(pins, { id: params.id }, { deletedAt: null })
+        return rowToPin(
+          params.captureId,
+          db.prepare(`SELECT * FROM ${pins} WHERE id = ?`).get(params.id) as PinRow
+        )
+      }
+    }
+
+    // A layer from an archive can draw a pin the archive did not carry, under any id.
+    const other = surface === CAPTURE ? EXHIBIT.pins : CAPTURE.pins
+    if (params.id && db.prepare(`SELECT 1 FROM ${other} WHERE id = ?`).get(params.id)) {
+      throw new Error(`Pin ${params.id} is held in ${other}, so it cannot be written to ${pins}`)
+    }
+
+    const id = params.id ?? randomUUID()
+    // Numbered within this installation's pins on the Capture, tombstoned
+    // ones included so a number is never reused: a member's numbers are
+    // its own layer's, and two members numbering one Capture do not collide.
+    const row = db
+      .prepare(
+        `SELECT COALESCE(MAX(number), 0) + 1 AS next FROM ${pins}
+          WHERE ${column} = ? AND author_installation_id IS NULL`
+      )
+      .get(params.captureId) as { next: number }
+    const number = row.next
+
+    db.prepare(
+      `INSERT INTO ${pins} (id, ${column}, number, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
+    ).run(id, params.captureId, number, params.body, now, now)
+    signLocalRow(pins, { id })
+
+    return rowToPin(
+      params.captureId,
+      db.prepare(`SELECT * FROM ${pins} WHERE id = ?`).get(id) as PinRow
+    )
+  })
+}
+
+export function getAnnotations(captureId: string): AnnotationsBundle {
+  return readBundle(CAPTURE, captureId)
+}
+
+export function saveAnnotations(
+  params: SaveAnnotationsParams,
+  updatedBy: string | null = null
+): CaptureAnnotations {
+  return writeLayer(CAPTURE, params, updatedBy)
 }
 
 // The editor's save. An empty layer is not stored: it would print in the report in place of
@@ -370,51 +478,7 @@ export function deleteAnnotations(captureId: string): void {
 }
 
 export function upsertPin(params: UpsertAnnotationPinParams): AnnotationPin {
-  const db = getDb()
-  const now = new Date().toISOString()
-
-  return withTransaction(() => {
-    if (params.id) {
-      const held = db
-        .prepare('SELECT author_installation_id FROM annotation_pins WHERE id = ?')
-        .get(params.id) as { author_installation_id: string | null } | undefined
-      // Another member's pin is theirs to edit; this installation's own pin
-      // is updated, and restored when it had been deleted.
-      if (held && held.author_installation_id !== null) {
-        throw new Error(`Pin ${params.id} belongs to another member`)
-      }
-      if (held) {
-        db.prepare('UPDATE annotation_pins SET body = ?, updated_at = ? WHERE id = ?').run(
-          params.body,
-          now,
-          params.id
-        )
-        signLocalRow('annotation_pins', { id: params.id }, { deletedAt: null })
-        return rowToPin(
-          db.prepare('SELECT * FROM annotation_pins WHERE id = ?').get(params.id) as PinRow
-        )
-      }
-    }
-
-    const id = params.id ?? randomUUID()
-    // Numbered within this installation's pins on the Capture, tombstoned
-    // ones included so a number is never reused: a member's numbers are
-    // its own layer's, and two members numbering one Capture do not collide.
-    const row = db
-      .prepare(
-        `SELECT COALESCE(MAX(number), 0) + 1 AS next FROM annotation_pins
-          WHERE capture_id = ? AND author_installation_id IS NULL`
-      )
-      .get(params.captureId) as { next: number }
-    const number = row.next
-
-    db.prepare(
-      'INSERT INTO annotation_pins (id, capture_id, number, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(id, params.captureId, number, params.body, now, now)
-    signLocalRow('annotation_pins', { id })
-
-    return rowToPin(db.prepare('SELECT * FROM annotation_pins WHERE id = ?').get(id) as PinRow)
-  })
+  return writePin(CAPTURE, params)
 }
 
 // A deleted pin's record stays in every Case, marked deleted, as a Shared Case already kept it
@@ -424,24 +488,33 @@ export function upsertPin(params: UpsertAnnotationPinParams): AnnotationPin {
 // (emptyDeletedPinText). In a Case nobody shared, deleting the Capture or the Case removes the
 // record for good. In a Shared Case the Capture's rows stay as tombstones, unless no other member
 // reads that Capture, when this installation's own rows are removed.
+// An image Exhibit's pins keep the same record, by the same rules (#2552): the storage design's
+// deleting and restoring rules name pins, not the table that holds them.
 export function deletePin(pinId: string): void {
-  withTransaction(() => {
-    const row = ownPin(pinId)
-    if (!row || row.deleted_at !== null) return
-    signLocalRow('annotation_pins', { id: pinId }, { deletedAt: new Date().toISOString() })
-  })
+  deleteOwnPin(CAPTURE, pinId)
 }
 
 // Undo and redo of a pin's removal. A pin this installation does not hold, or another member's,
 // is refused: there is nothing of its own to bring back.
 export function restorePin(pinId: string): AnnotationPin {
+  return restoreOwnPin(CAPTURE, pinId)
+}
+
+function deleteOwnPin(surface: Surface, pinId: string): void {
+  withTransaction(() => {
+    const row = ownPin(surface, pinId)
+    if (!row || row.deleted_at !== null) return
+    signLocalRow(surface.pins, { id: pinId }, { deletedAt: new Date().toISOString() })
+  })
+}
+
+function restoreOwnPin(surface: Surface, pinId: string): AnnotationPin {
   return withTransaction(() => {
-    const row = ownPin(pinId)
+    const row = ownPin(surface, pinId)
     if (!row) throw new Error(`Pin ${pinId} is not held, so it cannot be restored`)
-    if (row.deleted_at !== null) signLocalRow('annotation_pins', { id: pinId }, { deletedAt: null })
-    return rowToPin(
-      getDb().prepare('SELECT * FROM annotation_pins WHERE id = ?').get(pinId) as PinRow
-    )
+    if (row.deleted_at !== null) signLocalRow(surface.pins, { id: pinId }, { deletedAt: null })
+    const stored = ownPin(surface, pinId)!
+    return rowToPin(stored.owner_id, stored)
   })
 }
 
@@ -451,22 +524,32 @@ export function restorePin(pinId: string): AnnotationPin {
 const OWN_DELETED_PIN_TEXT = `p.author_installation_id IS NULL AND p.deleted_at IS NOT NULL
   AND p.body <> ''`
 
-// Empties the note of this installation's deleted pins on the Case's Captures, signing each row
-// again when it verified before. The first share calls it in the transaction that marks the Case
-// shared, before any row is offered. Returns the number of pins emptied.
+// This installation's deleted pins with a note on the Case's Captures or image Exhibits.
+function ownDeletedPinTextIn(surface: Surface, caseId: string): string[] {
+  const { pins, column, holder } = surface
+  return getDb()
+    .prepare(
+      `SELECT p.id FROM ${pins} p JOIN ${holder} h ON h.id = p.${column}
+        WHERE h.case_id = ? AND ${OWN_DELETED_PIN_TEXT}`
+    )
+    .pluck()
+    .all(caseId) as string[]
+}
+
+// Empties the note of this installation's deleted pins on the Case's Captures and image Exhibits,
+// signing each row again when it verified before. The first share calls it in the transaction
+// that marks the Case shared, before any row is offered. Returns the number of pins emptied.
 export function emptyDeletedPinText(caseId: string): number {
   return withTransaction(() => {
-    const db = getDb()
-    const ids = db
-      .prepare(
-        `SELECT p.id FROM annotation_pins p JOIN captures c ON c.id = p.capture_id
-          WHERE c.case_id = ? AND ${OWN_DELETED_PIN_TEXT}`
-      )
-      .pluck()
-      .all(caseId) as string[]
-    const empty = db.prepare("UPDATE annotation_pins SET body = '' WHERE id = ?")
-    for (const id of ids) rewriteLocalRow('annotation_pins', { id }, () => empty.run(id))
-    return ids.length
+    let emptied = 0
+    for (const surface of [CAPTURE, EXHIBIT]) {
+      const empty = getDb().prepare(`UPDATE ${surface.pins} SET body = '' WHERE id = ?`)
+      for (const id of ownDeletedPinTextIn(surface, caseId)) {
+        rewriteLocalRow(surface.pins, { id }, () => empty.run(id))
+        emptied++
+      }
+    }
+    return emptied
   })
 }
 
@@ -474,13 +557,13 @@ export function emptyDeletedPinText(caseId: string): number {
 // the next launch. One Case at a time, in every Case nobody shared; a failure in one Case is
 // logged and the rest go on.
 export function emptyUnsharedDeletedPinText(): number {
+  const unshared = ({ pins, column, holder }: Surface): string =>
+    `SELECT h.case_id FROM ${pins} p
+       JOIN ${holder} h ON h.id = p.${column}
+       JOIN cases k ON k.id = h.case_id
+      WHERE k.shared_at IS NULL AND ${OWN_DELETED_PIN_TEXT}`
   const caseIds = getDb()
-    .prepare(
-      `SELECT DISTINCT c.case_id FROM annotation_pins p
-         JOIN captures c ON c.id = p.capture_id
-         JOIN cases k ON k.id = c.case_id
-        WHERE k.shared_at IS NULL AND ${OWN_DELETED_PIN_TEXT}`
-    )
+    .prepare(`${unshared(CAPTURE)} UNION ${unshared(EXHIBIT)}`)
     .pluck()
     .all() as string[]
   let emptied = 0
@@ -494,10 +577,138 @@ export function emptyUnsharedDeletedPinText(): number {
   return emptied
 }
 
-function ownPin(pinId: string): (PinRow & { deleted_at: string | null }) | undefined {
+// This installation's own pin, deleted or not, with the id of what it is on.
+function ownPin(
+  surface: Surface,
+  pinId: string
+): (PinRow & { deleted_at: string | null; owner_id: string }) | undefined {
   return getDb()
-    .prepare('SELECT * FROM annotation_pins WHERE id = ? AND author_installation_id IS NULL')
-    .get(pinId) as (PinRow & { deleted_at: string | null }) | undefined
+    .prepare(
+      `SELECT *, ${surface.column} AS owner_id FROM ${surface.pins}
+        WHERE id = ? AND author_installation_id IS NULL`
+    )
+    .get(pinId) as (PinRow & { deleted_at: string | null; owner_id: string }) | undefined
+}
+
+// --- Image Exhibits (#2552) ---
+
+// Only an image Exhibit takes annotations of its own. A Capture is an Exhibit of the kind
+// `capture` under its own id, and its screenshot keeps its annotations in `annotations`: a layer
+// here as well would give one screenshot annotations in two places.
+function assertImageExhibit(exhibitId: string): void {
+  const exhibit = getDb().prepare('SELECT kind FROM exhibits WHERE id = ?').get(exhibitId) as
+    { kind: string } | undefined
+  if (exhibit !== undefined && exhibit.kind !== 'image') {
+    throw new Error(`Exhibit ${exhibitId} is not an image, so it takes no annotations of its own`)
+  }
+  if (isCaptureExhibit(exhibitId)) {
+    throw new Error(`${exhibitId} is a Capture, whose annotations are kept on its screenshot`)
+  }
+}
+
+export function getExhibitAnnotations(exhibitId: string): AnnotationsBundle {
+  return readBundle(EXHIBIT, exhibitId)
+}
+
+export function saveExhibitAnnotations(
+  params: SaveAnnotationsParams,
+  updatedBy: string | null = null
+): CaptureAnnotations {
+  assertImageExhibit(params.captureId)
+  // The report does not print an image Exhibit yet, so a Redaction there would hide nothing
+  // (#2526, answered question 6). The editor offers none; a layer that holds one is refused.
+  if (params.shapes.some((shape) => shape.kind === 'redact')) {
+    throw new Error(
+      `Exhibit ${params.captureId} is an image, which takes no Redaction until the report prints it`
+    )
+  }
+  return writeLayer(EXHIBIT, params, updatedBy)
+}
+
+export function deleteExhibitAnnotations(exhibitId: string): void {
+  deleteLocalRow('exhibit_annotations', { exhibit_id: exhibitId })
+}
+
+export function upsertExhibitPin(params: UpsertAnnotationPinParams): AnnotationPin {
+  assertImageExhibit(params.captureId)
+  return writePin(EXHIBIT, params)
+}
+
+export function deleteExhibitPin(pinId: string): void {
+  deleteOwnPin(EXHIBIT, pinId)
+}
+
+export function restoreExhibitPin(pinId: string): AnnotationPin {
+  return restoreOwnPin(EXHIBIT, pinId)
+}
+
+// --- One editor for both (#2552) ---
+//
+// The editor names what it annotates by id alone, and the id says which it is: a Capture's id
+// is never an image Exhibit's (the import remaps one that collides, hasRowWithId). An id this
+// database holds as an image Exhibit is one; any other is read as a Capture's, as before.
+
+function isImageExhibit(id: string): boolean {
+  return (
+    getDb().prepare("SELECT 1 FROM exhibits WHERE id = ? AND kind = 'image'").get(id) !== undefined
+  )
+}
+
+export function getAnnotationsOf(id: string, storageRoot: string): AnnotationsBundle {
+  return isImageExhibit(id) ? getExhibitAnnotations(id) : getCaptureAnnotations(id, storageRoot)
+}
+
+// A write naming an Exhibit of another kind is refused by name, before the Capture tables'
+// foreign key would refuse it.
+function writesToExhibit(id: string): boolean {
+  if (isImageExhibit(id)) return true
+  if (!isCaptureExhibit(id)) assertImageExhibit(id)
+  return false
+}
+
+// Null answers that an empty layer left none, on a Capture only (saveEditedLayer): the report does
+// not print an image Exhibit, so an empty layer there takes nothing out of it.
+export function saveAnnotationsOf(params: SaveAnnotationsParams): CaptureAnnotations | null {
+  return writesToExhibit(params.captureId)
+    ? saveExhibitAnnotations(params)
+    : saveEditedLayer(params)
+}
+
+export function deleteAnnotationsOf(id: string): void {
+  if (isImageExhibit(id)) deleteExhibitAnnotations(id)
+  else deleteAnnotations(id)
+}
+
+export function upsertPinOf(params: UpsertAnnotationPinParams): AnnotationPin {
+  return writesToExhibit(params.captureId) ? upsertExhibitPin(params) : upsertPin(params)
+}
+
+// A pin's id is in one of the two pin tables at most: writePin and the receive step refuse an id
+// the other table holds, and an archive import renames it (#2577).
+function onExhibit(pinId: string): boolean {
+  return (
+    getDb().prepare('SELECT 1 FROM exhibit_annotation_pins WHERE id = ?').get(pinId) !== undefined
+  )
+}
+
+// A layer received from a member, or restored from an archive, can draw a pin of another Capture or
+// image. A pin write therefore names what the editor has open, `id`, and leaves a pin that is not
+// on it as it is (writePin refuses such a pin too).
+function isOwnPinOn(id: string, pinId: string): boolean {
+  return ownPin(onExhibit(pinId) ? EXHIBIT : CAPTURE, pinId)?.owner_id === id
+}
+
+export function deletePinOf(pinId: string, id: string): void {
+  if (!isOwnPinOn(id, pinId)) return
+  if (onExhibit(pinId)) deleteExhibitPin(pinId)
+  else deletePin(pinId)
+}
+
+export function restorePinOf(pinId: string, id: string): AnnotationPin {
+  if (!isOwnPinOn(id, pinId)) {
+    throw new Error(`Pin ${pinId} is not held on ${id}, so it cannot be restored`)
+  }
+  return onExhibit(pinId) ? restoreExhibitPin(pinId) : restorePin(pinId)
 }
 
 // --- Archive bulk ops (this service owns the annotations/annotation_pins SQL) ---
@@ -534,10 +745,12 @@ export function importAnnotationRows(rows: Record<string, unknown>[], ctx: Impor
        author_installation_id, version, deleted_at, row_signature)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('captures', ctx, 'An archived annotation layer')
   for (const a of rows) {
     const captureId = ctx.mapId(a.capture_id as string)
     // The archive's Capture must have been imported: no key checks it since v41 (#1877).
     assertLiveReference('annotations', { capture_id: captureId }, 'An archived annotation layer')
+    inCase(captureId, 'Capture')
     insert.run(
       captureId,
       a.schema_version ?? null,
@@ -557,12 +770,130 @@ export function importAnnotationPinRows(rows: Record<string, unknown>[], ctx: Im
        author_installation_id, version, deleted_at, row_signature)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('captures', ctx, 'An archived pin')
   for (const p of rows) {
     const captureId = ctx.mapId(p.capture_id as string)
     assertLiveReference('annotation_pins', { capture_id: captureId }, 'An archived pin')
+    inCase(captureId, 'Capture')
     insert.run(
       ctx.mapId(p.id as string),
       captureId,
+      p.number ?? null,
+      p.body ?? null,
+      p.created_at ?? null,
+      p.updated_at ?? null,
+      ...syncColumnValues(p)
+    )
+  }
+}
+
+// An image Exhibit's layers and pins (#2552), every author's, live and tombstoned, as the
+// Capture tables above travel.
+export function collectExhibitAnnotationsForCase(caseId: string): Record<string, unknown>[] {
+  return getDb()
+    .prepare(
+      `SELECT a.* FROM exhibit_annotations a
+       JOIN exhibits e ON e.id = a.exhibit_id
+       WHERE e.case_id = ? ORDER BY a.rowid`
+    )
+    .all(caseId) as Record<string, unknown>[]
+}
+
+// As collectAnnotationPinsForCase: a Case nobody shared writes this installation's deleted pins
+// with no note.
+export function collectExhibitAnnotationPinsForCase(caseId: string): Record<string, unknown>[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT p.* FROM exhibit_annotation_pins p
+       JOIN exhibits e ON e.id = p.exhibit_id
+       WHERE e.case_id = ? ORDER BY p.rowid`
+    )
+    .all(caseId) as Record<string, unknown>[]
+  if (isSharedCaseId(caseId)) return rows
+  return rows.map((p) =>
+    p.author_installation_id === null && p.deleted_at !== null ? { ...p, body: '' } : p
+  )
+}
+
+// A layer's shapes with each pin under the id the import gave its row: left naming the old id, the
+// note's editor and Delete on this copy would act on the pin it was copied from. A pin whose row the
+// archive does not carry on this image gets an id of its own, since another Case here may hold the one
+// it names. A layer can draw one, such as a pin whose row a sync refused. Text that holds no list of
+// shapes is kept as it is, for the reader to report.
+function remapShapePins(
+  shapesJson: unknown,
+  carried: ReadonlySet<unknown>,
+  ctx: ImportCtx
+): unknown {
+  if (typeof shapesJson !== 'string') return shapesJson
+  let shapes: unknown
+  try {
+    shapes = JSON.parse(shapesJson)
+  } catch {
+    return shapesJson
+  }
+  if (!Array.isArray(shapes)) return shapesJson
+  let renamed = false
+  const next = shapes.map((shape: { kind?: unknown; pinId?: unknown } | null) => {
+    if (shape?.kind !== 'pin' || typeof shape.pinId !== 'string') return shape
+    const pinId = carried.has(shape.pinId) ? ctx.mapId(shape.pinId) : randomUUID()
+    if (pinId === shape.pinId) return shape
+    renamed = true
+    return { ...shape, pinId }
+  })
+  return renamed ? JSON.stringify(next) : shapesJson
+}
+
+// `pins` are the archive's rows for importExhibitAnnotationPinRows, which the layers draw.
+export function importExhibitAnnotationRows(
+  rows: Record<string, unknown>[],
+  pins: Record<string, unknown>[],
+  ctx: ImportCtx
+): void {
+  const insert = getDb().prepare(
+    `INSERT INTO exhibit_annotations (exhibit_id, schema_version, shapes_json, image_width, image_height, updated_at, updated_by,
+       author_installation_id, version, deleted_at, row_signature)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  const inCase = importedRowCheck('exhibits', ctx, 'An archived layer')
+  for (const a of rows) {
+    const exhibitId = ctx.mapId(a.exhibit_id as string)
+    // The archive's Exhibit must have been imported, as an image: no key checks it.
+    assertLiveReference('exhibit_annotations', { exhibit_id: exhibitId }, 'An archived layer')
+    inCase(exhibitId, 'Exhibit')
+    assertImageExhibit(exhibitId)
+    const carried = new Set(pins.filter((p) => p.exhibit_id === a.exhibit_id).map((p) => p.id))
+    insert.run(
+      exhibitId,
+      a.schema_version ?? null,
+      remapShapePins(a.shapes_json, carried, ctx) ?? null,
+      a.image_width ?? null,
+      a.image_height ?? null,
+      a.updated_at ?? null,
+      a.updated_by ?? null,
+      ...syncColumnValues(a)
+    )
+  }
+}
+
+export function importExhibitAnnotationPinRows(
+  rows: Record<string, unknown>[],
+  ctx: ImportCtx
+): void {
+  const insert = getDb().prepare(
+    `INSERT INTO exhibit_annotation_pins (id, exhibit_id, number, body, created_at, updated_at,
+       author_installation_id, version, deleted_at, row_signature)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  const inCase = importedRowCheck('exhibits', ctx, 'An archived pin')
+  for (const p of rows) {
+    const exhibitId = ctx.mapId(p.exhibit_id as string)
+    assertLiveReference('exhibit_annotation_pins', { exhibit_id: exhibitId }, 'An archived pin')
+    inCase(exhibitId, 'Exhibit')
+    assertImageExhibit(exhibitId)
+    insert.run(
+      ctx.mapId(p.id as string),
+      exhibitId,
       p.number ?? null,
       p.body ?? null,
       p.created_at ?? null,

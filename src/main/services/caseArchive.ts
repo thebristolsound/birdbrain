@@ -36,7 +36,11 @@ import {
   collectAnnotationsForCase,
   collectAnnotationPinsForCase,
   importAnnotationRows,
-  importAnnotationPinRows
+  importAnnotationPinRows,
+  collectExhibitAnnotationsForCase,
+  collectExhibitAnnotationPinsForCase,
+  importExhibitAnnotationRows,
+  importExhibitAnnotationPinRows
 } from '@main/services/annotations'
 import { getStorageRoot } from '@main/services/storage'
 import {
@@ -205,7 +209,10 @@ import type {
 // anchor_json, which a pre-v27 import would silently drop. Bump this whenever a
 // Case Archive gains data an older release would silently discard or reject
 // opaquely.
-export const CASE_ARCHIVE_SCHEMA_VERSION = 17
+// 18 since annotations on image Exhibits (#2552, schema v49): data.json carries
+// `exhibitAnnotations` and `exhibitAnnotationPins`. A Birdbrain from before them
+// drops both keys without a word, so the gate refuses and asks for an update.
+export const CASE_ARCHIVE_SCHEMA_VERSION = 18
 
 export interface CaseArchiveData {
   case: Record<string, unknown>
@@ -220,6 +227,9 @@ export interface CaseArchiveData {
   captureFavorites: Record<string, unknown>[]
   annotations: Record<string, unknown>[]
   annotationPins: Record<string, unknown>[]
+  /** Annotations on image Exhibits (#2552). Absent on archives written before schemaVersion 18. */
+  exhibitAnnotations?: Record<string, unknown>[]
+  exhibitAnnotationPins?: Record<string, unknown>[]
   /**
    * Retired with AI analysis. Written empty, because releases from before the
    * retirement iterate this key unguarded on import and would throw on an
@@ -299,6 +309,8 @@ export function collectCaseData(caseId: string): CaseArchiveData {
     captureFavorites: captureRepo.collectCaptureFavoritesForCase(caseId),
     annotations: collectAnnotationsForCase(caseId),
     annotationPins: collectAnnotationPinsForCase(caseId),
+    exhibitAnnotations: collectExhibitAnnotationsForCase(caseId),
+    exhibitAnnotationPins: collectExhibitAnnotationPinsForCase(caseId),
     captureAnalyses: [],
     extractedData: extractedDataRepo.collectExtractedDataForCase(caseId),
     captureArchiveRefs: waybackRefRepo.collectWaybackRefsForCase(caseId),
@@ -1112,6 +1124,7 @@ export async function importCaseArchive(
     extracted_data: data.extractedData,
     capture_archive_refs: data.captureArchiveRefs,
     annotation_pins: data.annotationPins,
+    exhibit_annotation_pins: data.exhibitAnnotationPins ?? [],
     subjects: data.subjects ?? [],
     joints: data.joints ?? [],
     joint_spans: data.jointSpans ?? [],
@@ -1123,6 +1136,14 @@ export async function importCaseArchive(
     withheld_flags: data.withheldFlags ?? [],
     own_identifiers: data.ownIdentifiers ?? [],
     investigation_runs: data.investigationRuns ?? []
+  }
+  // No export writes one: a pin is on a Capture or on an image, and the remap below would give both
+  // rows one new id (#2577).
+  const onCaptures = new Set(tableRows.annotation_pins.map((row) => row.id))
+  if (tableRows.exhibit_annotation_pins.some((row) => onCaptures.has(row.id))) {
+    throw new Error(
+      'Not a valid Birdbrain archive: one pin id on a Capture and on an image Exhibit'
+    )
   }
   for (const table of ID_PROBE_TABLES) {
     for (const row of tableRows[table]) {
@@ -1354,6 +1375,10 @@ function insertImportedRows(
   captureRepo.importCaptureFavoriteRows(data.captureFavorites, ctx)
   importAnnotationRows(data.annotations, ctx)
   importAnnotationPinRows(data.annotationPins, ctx)
+  // After the Exhibits, whose image rows they name. Absent before schemaVersion 18.
+  const imagePins = data.exhibitAnnotationPins ?? []
+  importExhibitAnnotationRows(data.exhibitAnnotations ?? [], imagePins, ctx)
+  importExhibitAnnotationPinRows(imagePins, ctx)
   extractedDataRepo.importExtractedDataRows(data.extractedData, ctx)
   waybackRefRepo.importWaybackRefRows(data.captureArchiveRefs, ctx)
   noteRepo.importNoteRows(data.notes, ctx)

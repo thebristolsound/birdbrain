@@ -316,15 +316,15 @@ export function captureHandlers({
 
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 
-    // Annotations
-    'annotations:get': (_, captureId) =>
-      annotations.getCaptureAnnotations(captureId, getStorageRoot()),
+    // Annotations, on a Capture's screenshot or an image Exhibit, which its id names (#2552)
+    'annotations:get': (_, captureId) => annotations.getAnnotationsOf(captureId, getStorageRoot()),
     // A save on a Capture another member deleted says who deleted it (#2535): the editor's banner
     // names them. The refusal's message is that member's name, or empty when no other member's
-    // chain records the deletion.
+    // chain records the deletion. An image Exhibit's id names no deleted Capture, so its refusal
+    // answers as it was.
     'annotations:save': (_, params) => {
       try {
-        return annotations.saveEditedLayer(params)
+        return annotations.saveAnnotationsOf(params)
       } catch (err) {
         // A lookup that fails itself leaves the save's own error to answer.
         let deletion: ReturnType<typeof captureDeletion>
@@ -338,12 +338,12 @@ export function captureHandlers({
       }
     },
     'annotations:delete': (_, captureId) => {
-      annotations.deleteAnnotations(captureId)
+      annotations.deleteAnnotationsOf(captureId)
     },
-    'annotations:upsertPin': (_, params) => annotations.upsertPin(params),
-    'annotations:deletePin': (_, pinId) => {
-      annotations.deletePin(pinId)
+    'annotations:upsertPin': (_, params) => annotations.upsertPinOf(params),
+    'annotations:deletePin': (_, pinId, captureId) => {
+      annotations.deletePinOf(pinId, captureId)
     },
-    'annotations:restorePin': (_, pinId) => annotations.restorePin(pinId)
+    'annotations:restorePin': (_, pinId, captureId) => annotations.restorePinOf(pinId, captureId)
   }
 }

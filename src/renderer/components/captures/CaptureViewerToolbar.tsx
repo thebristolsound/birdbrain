@@ -21,6 +21,7 @@ import type { AnnotationTool } from '@renderer/components/captures/annotation/us
 import type { ToolbarPosition } from '@renderer/components/captures/annotation/toolbarPosition'
 import { ANNOTATION_COLORS } from '@renderer/components/captures/annotation/toolColors'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
+import { TOAST_OFFSET, TOAST_OFFSET_OVER_BAR } from '@renderer/components/ui/toaster'
 
 type IconComponent = ComponentType<{ size?: number; strokeWidth?: number }>
 
@@ -131,9 +132,8 @@ export const TOOL_HINTS: Record<AnnotationTool, string> = {
 
 export const HIDDEN_HINT = 'Annotations hidden'
 
-// Hints and toasts sit this far above the bottom edge: clear of the bar, or low with the rail.
-export const HINT_BAR_BOTTOM = 74
-export const HINT_DOCKED_BOTTOM = 22
+// The docked tools' rail, which the image is laid out beside.
+export const TOOL_RAIL_WIDTH = 44
 export const HIDDEN_TOOL_TOOLTIP = 'Show annotations to draw'
 
 // Hand and Select work on hidden annotations; the drawing tools do not.
@@ -211,19 +211,25 @@ function toolButtonClass(active: boolean, reduce: boolean, dimmed = false): stri
 }
 
 function Divider({ across = false }: { across?: boolean }) {
-  return across ? (
-    <span aria-hidden className="my-1 h-px w-5 shrink-0 bg-border" />
-  ) : (
-    <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />
+  return (
+    <span
+      aria-hidden
+      className={`shrink-0 bg-border ${across ? 'my-1 h-px w-5' : 'mx-1 h-5 w-px'}`}
+    />
   )
+}
+
+function eyeFor(visible: boolean) {
+  return visible
+    ? { eyeLabel: 'Hide annotations', EyeIcon: Eye }
+    : { eyeLabel: 'Show annotations', EyeIcon: EyeOff }
 }
 
 interface BarProps {
   position: ToolbarPosition
   onTogglePosition: () => void
-  // How far the bar rises into place: from the edge when annotating starts, a short way when the
-  // tools come back from the rail.
-  rise?: number
+  // The bar rises from the edge when annotating starts, and a short way when it comes off the rail.
+  fromRail?: boolean
   tool: AnnotationTool
   setTool: (t: AnnotationTool) => void
   color: string
@@ -246,7 +252,8 @@ interface BarProps {
  * 44 pixels wide down the viewer's left side. The rail is laid out beside the image, not over it.
  */
 export function CaptureViewerToolbar(props: BarProps) {
-  const { position, rise = 24 } = props
+  const { position, fromRail = false } = props
+  const rise = fromRail ? 12 : 24
   const reduce = useReduceMotion()
   if (position === 'rail') {
     return (
@@ -259,9 +266,10 @@ export function CaptureViewerToolbar(props: BarProps) {
         animate={{ opacity: 1, x: 0 }}
         exit={reduce ? undefined : { opacity: 0, x: -8 }}
         transition={reduce ? { duration: 0 } : { duration: 0.24, ease: RISE }}
-        className="absolute inset-y-0 left-0 z-20 flex w-11 flex-col items-center gap-0.5 border-r border-border bg-surface px-1.5 py-2"
+        style={{ width: TOOL_RAIL_WIDTH }}
+        className="absolute inset-y-0 left-0 z-20 flex flex-col items-center gap-0.5 border-r border-border bg-surface px-1.5 py-2"
       >
-        <ToolbarContents {...props} rail />
+        <ToolbarContents {...props} />
       </motion.div>
     )
   }
@@ -277,14 +285,13 @@ export function CaptureViewerToolbar(props: BarProps) {
         transition={reduce ? { duration: 0 } : { duration: 0.32, ease: RISE }}
         className="pointer-events-auto flex h-[46px] max-w-full items-center gap-0.5 rounded-lg border border-border-strong bg-elevated px-[7px] shadow-[var(--shadow-menu)]"
       >
-        <ToolbarContents {...props} rail={false} />
+        <ToolbarContents {...props} />
       </motion.div>
     </div>
   )
 }
 
 function ToolbarContents({
-  rail,
   position,
   onTogglePosition,
   tool,
@@ -300,12 +307,12 @@ function ToolbarContents({
   onDimmedTool,
   styleOpen,
   setStyleOpen
-}: BarProps & { rail: boolean }) {
+}: BarProps) {
   const reduce = useReduceMotion()
-  const EyeIcon = overlayVisible ? Eye : EyeOff
-  const eyeLabel = overlayVisible ? 'Hide annotations' : 'Show annotations'
+  const { eyeLabel, EyeIcon } = eyeFor(overlayVisible)
+  const rail = position === 'rail'
   const side = rail ? 'right' : 'top'
-  const next: ToolbarPosition = position === 'rail' ? 'bar' : 'rail'
+  const next: ToolbarPosition = rail ? 'bar' : 'rail'
 
   return (
     <>
@@ -528,8 +535,7 @@ export function AnnotationsEyeButton({
   disabled: boolean
   onToggle: () => void
 }) {
-  const label = visible ? 'Hide annotations' : 'Show annotations'
-  const Icon = visible ? Eye : EyeOff
+  const { eyeLabel: label, EyeIcon: Icon } = eyeFor(visible)
   return (
     <span className="group relative shrink-0">
       <button
@@ -574,7 +580,7 @@ export function ToolHint({
     <motion.div
       className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
       initial={false}
-      animate={{ bottom: docked ? HINT_DOCKED_BOTTOM : HINT_BAR_BOTTOM }}
+      animate={{ bottom: docked ? TOAST_OFFSET : TOAST_OFFSET_OVER_BAR }}
       transition={reduce ? { duration: 0 } : { duration: 0.28, ease: 'easeOut' }}
     >
       <motion.div

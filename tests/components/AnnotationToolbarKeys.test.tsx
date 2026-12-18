@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { AnnotationShape, Capture } from '@shared/types'
@@ -75,6 +75,8 @@ vi.mock('@renderer/components/captures/CaptureDownloadMenu', () => ({
 }))
 
 import { CaptureViewer } from '@renderer/components/captures/CaptureViewer'
+import { AppToaster } from '@renderer/components/ui'
+import { toast } from 'sonner'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
@@ -165,17 +167,24 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   localStorage.clear()
+  toast.dismiss()
   useAppStore.getState().setSelectedCaptureId(null)
   useAppStore.setState({ annotating: false, activeViewerTab: 'screenshot', viewerTabs: {} })
 })
 
 async function openViewer() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<CaptureViewer />, {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    )
-  })
+  render(
+    <>
+      <CaptureViewer />
+      <AppToaster />
+    </>,
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      )
+    }
+  )
   await waitFor(() => expect(shapesOnCanvas()).toBe('amber,white'), { timeout: 5000 })
 }
 
@@ -235,4 +244,115 @@ describe('what is stored, whatever the toolbar does', () => {
     await quiet()
     expect(save).not.toHaveBeenCalled()
   })
+})
+
+describe('where the tools sit (#2531)', () => {
+  const rail = () => screen.queryByTestId('annotation-rail')
+  const bar = () => screen.queryByTestId('annotation-bar')
+  const hintBottom = () => screen.getByTestId('annotation-hint').parentElement!.style.bottom
+  // The tooltip that sits beside a control, as the Operator reads it on hover.
+  const tooltipOf = (control: HTMLElement) =>
+    within(control.parentElement!).getByTestId('annotation-tooltip').textContent
+
+  it('starts as a bar whose last button docks the tools to the side, and back', async () => {
+    await startAnnotating()
+    expect(rail()).toBeNull()
+    const toBar = within(bar()!).getAllByRole('button').at(-1)!
+    expect(toBar.getAttribute('aria-label')).toBe('Dock tools to the side')
+    expect(tooltipOf(toBar)).toBe('Dock tools to the side')
+    expect(hintBottom()).toBe('74px')
+
+    fireEvent.click(toBar)
+    await waitFor(() => expect(bar()).toBeNull())
+    const back = within(rail()!).getAllByRole('button').at(-1)!
+    expect(back.getAttribute('aria-label')).toBe('Show tools as a bar')
+    expect(tooltipOf(back)).toBe('Show tools as a bar')
+    expect(hintBottom()).toBe('22px')
+
+    fireEvent.click(back)
+    await waitFor(() => expect(rail()).toBeNull())
+    expect(bar()).not.toBeNull()
+    expect(hintBottom()).toBe('74px')
+  })
+
+  it('lays the rail beside the image, outside the box the image is drawn in', async () => {
+    await startAnnotating()
+    await dock()
+    const canvasBox = screen.getByTestId('canvas-shapes').closest('.rounded-md')!
+    expect(canvasBox.contains(rail())).toBe(false)
+    expect(rail()!.compareDocumentPosition(canvasBox) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
+  })
+
+  it('holds the same tools, swatch and eye in the same order in both places', async () => {
+    await startAnnotating()
+    const names = (el: HTMLElement) =>
+      within(el)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label'))
+        .slice(0, -1)
+    const inBar = names(bar()!)
+    await dock()
+    expect(names(rail()!)).toEqual(inBar)
+  })
+
+  it('keeps every key and hint working on the rail', async () => {
+    await startAnnotating()
+    await dock()
+    fireEvent.keyDown(window, { key: 'a' })
+    expect(button('Arrow').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe('Drag from tail to point.')
+    fireEvent.keyDown(window, { key: 'r' })
+    fireEvent.click(screen.getByText('begin draft'))
+    fireEvent.click(screen.getByText('commit draft'))
+    expect(shapesOnCanvas()).toBe('amber,white,drawn')
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(shapesOnCanvas()).toBe('amber,white')
+    fireEvent.click(button('Color and stroke'))
+    expect(screen.getByTestId('annotation-style-panel')).not.toBeNull()
+  })
+
+  it('lifts toasts clear of the bar, and drops them with the rail', async () => {
+    const toastBottom = () =>
+      (document.querySelector('[data-sonner-toaster]') as HTMLElement).style.getPropertyValue(
+        '--offset-bottom'
+      )
+    await openViewer()
+    act(() => {
+      toast('Something happened')
+    })
+    await waitFor(() => expect(toastBottom()).toBe('22px'))
+    fireEvent.click(button('Annotate'))
+    await waitFor(() => expect(toastBottom()).toBe('74px'))
+    await dock()
+    await waitFor(() => expect(toastBottom()).toBe('22px'))
+  })
+
+  it('remembers the choice after leaving, and after the viewer is opened again', async () => {
+    await startAnnotating()
+    await dock()
+    expect(localStorage.getItem('birdbrain.annotation.toolbarPosition')).toBe('rail')
+    fireEvent.click(screen.getByRole('button', { name: /^Done/ }))
+    await waitFor(() => expect(rail()).toBeNull())
+    fireEvent.click(button('Annotate'))
+    expect(rail()).not.toBeNull()
+
+    // A restart, or another Case: a new viewer reads what this installation keeps.
+    cleanup()
+    useAppStore.setState({ annotating: false })
+    await startAnnotatingWithRail()
+  })
+
+  async function startAnnotatingWithRail() {
+    await openViewer()
+    fireEvent.click(button('Annotate'))
+    await screen.findByTestId('annotation-rail')
+    expect(bar()).toBeNull()
+  }
+
+  async function dock() {
+    fireEvent.click(button('Dock tools to the side'))
+    await waitFor(() => expect(bar()).toBeNull())
+  }
 })

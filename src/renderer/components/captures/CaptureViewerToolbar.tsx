@@ -18,6 +18,7 @@ import {
   Undo2
 } from 'lucide-react'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import type { ToolbarPosition } from '@renderer/components/captures/annotation/toolbarPosition'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 
 type IconComponent = ComponentType<{ size?: number; strokeWidth?: number }>
@@ -58,6 +59,32 @@ function RedactionIcon({ size = 16, strokeWidth = 2 }: { size?: number; strokeWi
       <path d="M7 18 13 6M12 18 18 6" />
     </svg>
   )
+}
+
+// The toolbar's last button, which moves the tools: a window with the rail drawn in, or the bar.
+function DockIcon({ to }: { to: ToolbarPosition }) {
+  return (
+    <svg
+      aria-hidden
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d={to === 'rail' ? 'M8.5 4v16' : 'M8 16h8'} />
+    </svg>
+  )
+}
+
+// Says what the button will do next.
+export const DOCK_LABELS: Record<ToolbarPosition, string> = {
+  rail: 'Dock tools to the side',
+  bar: 'Show tools as a bar'
 }
 
 interface ToolSpec {
@@ -102,6 +129,10 @@ export const TOOL_HINTS: Record<AnnotationTool, string> = {
 }
 
 export const HIDDEN_HINT = 'Annotations hidden'
+
+// Hints and toasts sit this far above the bottom edge: clear of the bar, or low with the rail.
+export const HINT_BAR_BOTTOM = 74
+export const HINT_DOCKED_BOTTOM = 22
 export const HIDDEN_TOOL_TOOLTIP = 'Show annotations to draw'
 
 // Hand and Select work on hidden annotations; the drawing tools do not.
@@ -133,13 +164,9 @@ export function Tooltip({
 }: {
   label: string
   shortcut?: string
-  side?: 'top' | 'bottom'
+  side?: 'top' | 'bottom' | 'right'
 }) {
   const reduce = useReduceMotion()
-  const place =
-    side === 'top'
-      ? 'bottom-full mb-2 translate-y-1 group-hover:translate-y-0 group-has-[:focus-visible]:translate-y-0'
-      : 'top-full mt-2 -translate-y-1 group-hover:translate-y-0 group-has-[:focus-visible]:translate-y-0'
   const motionClass = reduce
     ? ''
     : 'transition-[opacity,translate] duration-[180ms] ease-out group-hover:delay-[350ms]'
@@ -147,12 +174,21 @@ export function Tooltip({
     <span
       aria-hidden
       data-testid="annotation-tooltip"
-      className={`pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md border border-border-strong bg-elevated px-2 py-1 text-[11px] text-text-primary opacity-0 shadow-[var(--shadow-menu)] group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 ${place} ${motionClass}`}
+      className={`pointer-events-none absolute z-30 flex items-center gap-1.5 whitespace-nowrap rounded-md border border-border-strong bg-elevated px-2 py-1 text-[11px] text-text-primary opacity-0 shadow-[var(--shadow-menu)] group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 ${TOOLTIP_PLACE[side]} ${motionClass}`}
     >
       {label}
       {shortcut && <Kbd>{shortcut}</Kbd>}
     </span>
   )
+}
+
+// Each side slides 4 pixels in from the control as the tooltip fades in.
+const TOOLTIP_PLACE = {
+  top: 'bottom-full left-1/2 mb-2 -translate-x-1/2 translate-y-1 group-hover:translate-y-0 group-has-[:focus-visible]:translate-y-0',
+  bottom:
+    'top-full left-1/2 mt-2 -translate-x-1/2 -translate-y-1 group-hover:translate-y-0 group-has-[:focus-visible]:translate-y-0',
+  right:
+    'left-full top-1/2 ml-2 -translate-y-1/2 -translate-x-1 group-hover:translate-x-0 group-has-[:focus-visible]:translate-x-0'
 }
 
 function toolButtonClass(active: boolean, reduce: boolean): string {
@@ -168,11 +204,20 @@ function toolButtonClass(active: boolean, reduce: boolean): string {
   ].join(' ')
 }
 
-function Divider() {
-  return <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />
+function Divider({ across = false }: { across?: boolean }) {
+  return across ? (
+    <span aria-hidden className="my-1 h-px w-5 shrink-0 bg-border" />
+  ) : (
+    <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />
+  )
 }
 
 interface BarProps {
+  position: ToolbarPosition
+  onTogglePosition: () => void
+  // How far the bar rises into place: from the edge when annotating starts, a short way when the
+  // tools come back from the rail.
+  rise?: number
   tool: AnnotationTool
   setTool: (t: AnnotationTool) => void
   color: string
@@ -185,8 +230,52 @@ interface BarProps {
   setStyleOpen: (open: boolean) => void
 }
 
-/** The tools while annotating: a bar centered 16 pixels above the viewer's bottom edge. */
-export function CaptureViewerToolbar({
+/**
+ * The tools while annotating: a bar centered 16 pixels above the viewer's bottom edge, or a rail
+ * 44 pixels wide down the viewer's left side. The rail is laid out beside the image, not over it.
+ */
+export function CaptureViewerToolbar(props: BarProps) {
+  const { position, rise = 24 } = props
+  const reduce = useReduceMotion()
+  if (position === 'rail') {
+    return (
+      <motion.div
+        role="toolbar"
+        aria-label="Annotation tools"
+        aria-orientation="vertical"
+        data-testid="annotation-rail"
+        initial={reduce ? false : { opacity: 0, x: -8 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={reduce ? undefined : { opacity: 0, x: -8 }}
+        transition={reduce ? { duration: 0 } : { duration: 0.24, ease: RISE }}
+        className="absolute inset-y-0 left-0 z-20 flex w-11 flex-col items-center gap-0.5 border-r border-border bg-surface px-1.5 py-2"
+      >
+        <ToolbarContents {...props} rail />
+      </motion.div>
+    )
+  }
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-3">
+      <motion.div
+        role="toolbar"
+        aria-label="Annotation tools"
+        data-testid="annotation-bar"
+        initial={reduce ? false : { opacity: 0, y: rise }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={reduce ? undefined : { opacity: 0, y: rise }}
+        transition={reduce ? { duration: 0 } : { duration: 0.32, ease: RISE }}
+        className="pointer-events-auto flex h-[46px] max-w-full items-center gap-0.5 rounded-lg border border-border-strong bg-elevated px-[7px] shadow-[var(--shadow-menu)]"
+      >
+        <ToolbarContents {...props} rail={false} />
+      </motion.div>
+    </div>
+  )
+}
+
+function ToolbarContents({
+  rail,
+  position,
+  onTogglePosition,
   tool,
   setTool,
   color,
@@ -197,65 +286,63 @@ export function CaptureViewerToolbar({
   setOverlayVisible,
   styleOpen,
   setStyleOpen
-}: BarProps) {
+}: BarProps & { rail: boolean }) {
   const reduce = useReduceMotion()
   const EyeIcon = overlayVisible ? Eye : EyeOff
   const eyeLabel = overlayVisible ? 'Hide annotations' : 'Show annotations'
+  const side = rail ? 'right' : 'top'
+  const next: ToolbarPosition = position === 'rail' ? 'bar' : 'rail'
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-3">
-      <motion.div
-        role="toolbar"
-        aria-label="Annotation tools"
-        data-testid="annotation-bar"
-        initial={reduce ? false : { opacity: 0, y: 24 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={reduce ? undefined : { opacity: 0, y: 24 }}
-        transition={reduce ? { duration: 0 } : { duration: 0.32, ease: RISE }}
-        className="pointer-events-auto flex h-[46px] max-w-full items-center gap-0.5 rounded-lg border border-border-strong bg-elevated px-[7px] shadow-[var(--shadow-menu)]"
-      >
-        {TOOL_GROUPS.map((group, i) => (
-          <div key={group[0].tool} className="flex items-center gap-0.5">
-            {i > 0 && <Divider />}
-            {group.map(({ tool: key, label, tooltip, shortcut, Icon }) => {
-              const active = tool === key
-              const disabled = !overlayVisible && isDrawingTool(key)
-              return (
-                <span key={key} className="group relative">
-                  <button
-                    type="button"
-                    aria-label={label}
-                    aria-pressed={active}
-                    aria-keyshortcuts={shortcut}
-                    disabled={disabled}
-                    onClick={() => setTool(active && key === 'hand' ? 'select' : key)}
-                    className={toolButtonClass(active, reduce)}
-                  >
-                    {active && (
-                      <motion.span
-                        aria-hidden
-                        layoutId="annotation-active-tool"
-                        transition={
-                          reduce ? { duration: 0 } : { duration: 0.32, ease: [0.22, 1.2, 0.36, 1] }
-                        }
-                        className="absolute inset-0 rounded-md bg-accent-subtle"
-                      />
-                    )}
-                    <span className="relative">
-                      <Icon size={16} strokeWidth={2} />
-                    </span>
-                  </button>
-                  <Tooltip
-                    label={disabled ? HIDDEN_TOOL_TOOLTIP : tooltip}
-                    shortcut={disabled ? undefined : shortcut}
-                  />
-                </span>
-              )
-            })}
-          </div>
-        ))}
+    <>
+      {TOOL_GROUPS.map((group, i) => (
+        <div key={group[0].tool} className={`flex items-center gap-0.5 ${rail ? 'flex-col' : ''}`}>
+          {i > 0 && <Divider across={rail} />}
+          {group.map(({ tool: key, label, tooltip, shortcut, Icon }) => {
+            const active = tool === key
+            const disabled = !overlayVisible && isDrawingTool(key)
+            return (
+              <span key={key} className="group relative">
+                <button
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={active}
+                  aria-keyshortcuts={shortcut}
+                  disabled={disabled}
+                  onClick={() => setTool(active && key === 'hand' ? 'select' : key)}
+                  className={toolButtonClass(active, reduce)}
+                >
+                  {active && (
+                    <motion.span
+                      aria-hidden
+                      // One per position: the tint slides between tools, not from the bar to the rail.
+                      layoutId={`annotation-active-tool-${position}`}
+                      transition={
+                        reduce ? { duration: 0 } : { duration: 0.32, ease: [0.22, 1.2, 0.36, 1] }
+                      }
+                      className="absolute inset-0 rounded-md bg-accent-subtle"
+                    />
+                  )}
+                  <span className="relative">
+                    <Icon size={16} strokeWidth={2} />
+                  </span>
+                </button>
+                <Tooltip
+                  label={disabled ? HIDDEN_TOOL_TOOLTIP : tooltip}
+                  shortcut={disabled ? undefined : shortcut}
+                  side={side}
+                />
+              </span>
+            )
+          })}
+        </div>
+      ))}
 
-        <Divider />
+      {/* On the rail the swatch, the eye and the dock button sit together at its foot. */}
+      <div
+        className={rail ? 'mt-auto flex flex-col items-center gap-1' : 'flex items-center gap-0.5'}
+      >
+        {!rail && <Divider />}
 
         <span className="group relative">
           <button
@@ -263,7 +350,7 @@ export function CaptureViewerToolbar({
             aria-label="Color and stroke"
             aria-expanded={styleOpen}
             onClick={() => setStyleOpen(!styleOpen)}
-            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary ${styleOpen ? 'bg-hover' : ''}`}
+            className={`flex shrink-0 items-center rounded-md text-text-muted enabled:hover:bg-hover enabled:hover:text-text-primary ${rail ? 'w-8 flex-col gap-0.5 py-1 text-[10px]' : 'h-8 gap-1.5 px-1.5 text-[11px]'} ${styleOpen ? 'bg-hover' : ''}`}
           >
             <span
               className="h-4 w-4 rounded-full border-2 border-card"
@@ -271,14 +358,14 @@ export function CaptureViewerToolbar({
             />
             <span className="tabular-nums">{strokeWidth} px</span>
           </button>
-          {!styleOpen && <Tooltip label="Color and stroke" />}
+          {!styleOpen && <Tooltip label="Color and stroke" side={side} />}
           {styleOpen && (
             <motion.div
               data-testid="annotation-style-panel"
-              initial={reduce ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={reduce ? false : rail ? { opacity: 0, x: -6 } : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, x: 0, y: 0 }}
               transition={reduce ? { duration: 0 } : { duration: 0.15, ease: RISE }}
-              className="absolute bottom-full left-1/2 mb-3 w-60 -translate-x-1/2 rounded-lg border border-border-strong bg-elevated p-3 shadow-[var(--shadow-menu)]"
+              className={`absolute w-60 rounded-lg border border-border-strong bg-elevated p-3 shadow-[var(--shadow-menu)] ${rail ? 'bottom-0 left-full ml-3' : 'bottom-full left-1/2 mb-3 -translate-x-1/2'}`}
             >
               <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
                 Color
@@ -321,7 +408,7 @@ export function CaptureViewerToolbar({
           )}
         </span>
 
-        <Divider />
+        {!rail && <Divider />}
 
         <span className="group relative">
           <button
@@ -333,10 +420,24 @@ export function CaptureViewerToolbar({
           >
             <EyeIcon size={16} strokeWidth={2} />
           </button>
-          <Tooltip label={eyeLabel} />
+          <Tooltip label={eyeLabel} side={side} />
         </span>
-      </motion.div>
-    </div>
+
+        {!rail && <Divider />}
+
+        <span className="group relative">
+          <button
+            type="button"
+            aria-label={DOCK_LABELS[next]}
+            onClick={onTogglePosition}
+            className={toolButtonClass(false, reduce)}
+          >
+            <DockIcon to={next} />
+          </button>
+          <Tooltip label={DOCK_LABELS[next]} side={side} />
+        </span>
+      </div>
+    </>
   )
 }
 
@@ -347,11 +448,14 @@ export function CaptureViewerToolbar({
 export function ToolHint({
   tool,
   overlayVisible,
-  drawing
+  drawing,
+  docked
 }: {
   tool: AnnotationTool
   overlayVisible: boolean
   drawing: boolean
+  // With the tools on the rail the hint drops to where the bar would be.
+  docked: boolean
 }) {
   const reduce = useReduceMotion()
   const { toasts } = useSonner()
@@ -359,7 +463,12 @@ export function ToolHint({
   // Hiding puts any drawing tool down, so while hidden the hint says why none will draw.
   const text = overlayVisible ? TOOL_HINTS[tool] : HIDDEN_HINT
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[74px] z-20 flex justify-center px-3">
+    <motion.div
+      className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3"
+      initial={false}
+      animate={{ bottom: docked ? HINT_DOCKED_BOTTOM : HINT_BAR_BOTTOM }}
+      transition={reduce ? { duration: 0 } : { duration: 0.28, ease: 'easeOut' }}
+    >
       <motion.div
         key={text}
         role="status"
@@ -372,7 +481,7 @@ export function ToolHint({
       >
         {text}
       </motion.div>
-    </div>
+    </motion.div>
   )
 }
 

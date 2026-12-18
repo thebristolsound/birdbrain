@@ -322,7 +322,7 @@ describe('the bar', () => {
     ]
   ]
 
-  it('holds the tools in the design order, then the swatch and the eye', async () => {
+  it('holds the tools in the design order, then the swatch, the eye and the dock', async () => {
     await startAnnotating()
     const names = within(bar()!)
       .getAllByRole('button')
@@ -330,7 +330,8 @@ describe('the bar', () => {
     expect(names).toEqual([
       ...TOOLS.map(([label]) => label),
       'Color and stroke',
-      'Hide annotations'
+      'Hide annotations',
+      'Dock tools to the side'
     ])
     expect(button('Color and stroke').textContent).toBe('3 px')
   })

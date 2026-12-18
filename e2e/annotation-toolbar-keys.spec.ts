@@ -1,0 +1,101 @@
+import type { Page } from '@playwright/test'
+import { test, expect } from './fixtures/electronApp'
+import { createCase, seedTitledCapture } from './fixtures/seed'
+
+// The toolbar and keys of the annotation overhaul (#2531, #2534, #2543, #2565), in the built app:
+// where the tools sit, the color each tool keeps, and hiding the annotations.
+
+// The seeded screenshot is 100 x 100, smaller than the viewer, so Fit draws it at full size in the
+// middle of the stage.
+const IMAGE_SIZE = 100
+
+/** Seeds a Capture, opens it for reading, and returns its id. */
+async function openCapture(page: Page, name: string) {
+  const caseId = await createCase(page, name)
+  const title = `${name} Page`
+  const captureId = await seedTitledCapture(page, caseId, 'https://example.com/toolbar', title)
+  await page.evaluate((id) => {
+    window.location.hash = `/cases/${id}/captures`
+  }, caseId)
+  await page.locator('[role="button"]', { hasText: title }).first().click()
+  await expect(page.locator('.konvajs-content').first()).toBeVisible({ timeout: 10000 })
+  return { caseId, captureId, title }
+}
+
+async function startAnnotating(page: Page) {
+  await page.getByTestId('annotate-button').click({ timeout: 10000 })
+  await expect(page.getByRole('toolbar', { name: 'Annotation tools' })).toBeVisible()
+  await page.getByRole('button', { name: 'Fit', exact: true }).click()
+}
+
+/** Where the image is drawn: the middle of the stage, at full size. */
+async function imageBox(page: Page) {
+  const box = await page.locator('.konvajs-content').first().boundingBox()
+  if (!box) throw new Error('Konva stage has no bounding box')
+  return {
+    stage: box,
+    left: Math.floor(box.x + (box.width - IMAGE_SIZE) / 2),
+    top: Math.floor(box.y + (box.height - IMAGE_SIZE) / 2)
+  }
+}
+
+test.describe('docking the tools (#2531)', () => {
+  test('docks the tools to a rail beside the image, and remembers it', async ({ page }) => {
+    await openCapture(page, 'Dock E2E')
+    await startAnnotating(page)
+    const bar = page.getByTestId('annotation-bar')
+    const rail = page.getByTestId('annotation-rail')
+    const hint = page.getByTestId('annotation-hint')
+
+    // With the bar, the hint sits 74 pixels above the stage's bottom edge.
+    const withBar = await imageBox(page)
+    const barHint = (await hint.boundingBox())!
+    expect(Math.round(withBar.stage.y + withBar.stage.height - (barHint.y + barHint.height))).toBe(
+      74
+    )
+
+    await page.getByRole('button', { name: 'Dock tools to the side' }).click()
+    await expect(bar).toHaveCount(0)
+    await expect(rail).toBeVisible()
+    // Let the rail finish taking its width, so the stage has its final size.
+    await page.waitForTimeout(500)
+
+    const railBox = (await rail.boundingBox())!
+    expect(Math.round(railBox.width)).toBe(44)
+    const docked = await imageBox(page)
+    // The rail never covers the image: the stage starts where the rail ends.
+    expect(docked.stage.x).toBeGreaterThanOrEqual(railBox.x + railBox.width)
+    // The stage lost the rail's width, and the image is centered in what is left.
+    expect(Math.round(withBar.stage.width - docked.stage.width)).toBe(44)
+    const dockedHint = (await hint.boundingBox())!
+    expect(
+      Math.round(docked.stage.y + docked.stage.height - (dockedHint.y + dockedHint.height))
+    ).toBe(22)
+    expect(
+      Math.abs(dockedHint.x + dockedHint.width / 2 - (docked.stage.x + docked.stage.width / 2))
+    ).toBeLessThan(2)
+
+    // A tool on the rail draws as it does on the bar.
+    await page.keyboard.press('r')
+    await expect(page.getByRole('button', { name: 'Rectangle' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+
+    // Leaving and starting again, and a restart, keep the rail.
+    await page.getByRole('button', { name: /^Done/ }).click()
+    await expect(rail).toHaveCount(0)
+    await page.keyboard.press('e')
+    await expect(rail).toBeVisible()
+    await page.reload()
+    await page.locator('[role="button"]', { hasText: 'Dock E2E Page' }).first().click()
+    await startAnnotating(page)
+    await expect(rail).toBeVisible()
+    await expect(bar).toHaveCount(0)
+
+    // The rail's last button brings the bar back.
+    await page.getByRole('button', { name: 'Show tools as a bar' }).click()
+    await expect(rail).toHaveCount(0)
+    await expect(bar).toBeVisible()
+  })
+})

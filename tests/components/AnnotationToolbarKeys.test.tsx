@@ -356,3 +356,75 @@ describe('where the tools sit (#2531)', () => {
     await waitFor(() => expect(bar()).toBeNull())
   }
 })
+
+describe('each tool keeps its own color (#2534)', () => {
+  const panel = () => screen.getByTestId('annotation-style-panel')
+  const openPanel = () => fireEvent.click(button('Color and stroke'))
+  const swatches = () =>
+    within(panel())
+      .queryAllByRole('button')
+      .map((b) => b.getAttribute('aria-label'))
+  const chosen = () =>
+    within(panel())
+      .queryAllByRole('button')
+      .filter((b) => b.getAttribute('aria-current') === 'true')
+      .map((b) => b.getAttribute('aria-label'))
+
+  it('offers the seven colors in order, with the tool’s own color chosen', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Arrow'))
+    openPanel()
+    expect(swatches()).toEqual(['Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Violet', 'Black'])
+    expect(chosen()).toEqual(['Orange'])
+    expect(within(panel()).getByRole('slider').getAttribute('max')).toBe('10')
+    expect(within(panel()).getByRole('slider').getAttribute('min')).toBe('1')
+  })
+
+  it('changes the color of the tool in hand only, and each tool draws in its own', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Rectangle'))
+    openPanel()
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Blue' }))
+    fireEvent.click(button('Highlight'))
+    expect(chosen()).toEqual(['Yellow'])
+    draw('Highlight')
+    draw('Rectangle')
+    await autosave()
+    expect(lastSaved().slice(2)).toEqual([
+      { kind: 'highlight', id: 'drawn', x: 1, y: 2, w: 30, h: 40, color: '#facc15' },
+      { kind: 'rect', id: 'drawn', x: 1, y: 2, w: 30, h: 40, stroke: '#3b82f6', strokeWidth: 3 }
+    ])
+  })
+
+  it('offers no color while a pin or a Redaction is in hand', async () => {
+    await startAnnotating()
+    for (const tool of ['Pin', 'Redaction']) {
+      fireEvent.click(button(tool))
+      openPanel()
+      expect(swatches()).toEqual([])
+      expect(within(panel()).getByRole('slider')).not.toBeNull()
+      fireEvent.click(button('Color and stroke'))
+    }
+  })
+
+  it('recolors a selected annotation as one undo step, and keeps the tools as they were', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('select amber'))
+    openPanel()
+    // Amber is no longer offered, so no swatch is chosen, and the swatch still shows it.
+    expect(chosen()).toEqual([])
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Green' }))
+    expect(chosen()).toEqual(['Green'])
+    await autosave()
+    expect(lastSaved()[0]).toEqual({ ...amberRect, stroke: '#22c55e' })
+
+    fireEvent.click(button('Undo'))
+    expect(chosen()).toEqual([])
+    // With nothing selected the swatch speaks for the tool again, whose color never changed.
+    fireEvent.click(button('Color and stroke'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(button('Rectangle'))
+    openPanel()
+    expect(chosen()).toEqual(['Red'])
+  })
+})

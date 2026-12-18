@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test'
+import type { AnnotationShape } from '@shared/types'
+import type { BirdbrainAPI } from '@shared/birdbrainApi'
 import { test, expect } from './fixtures/electronApp'
 import { createCase, seedTitledCapture } from './fixtures/seed'
 
@@ -37,6 +39,32 @@ async function imageBox(page: Page) {
     left: Math.floor(box.x + (box.width - IMAGE_SIZE) / 2),
     top: Math.floor(box.y + (box.height - IMAGE_SIZE) / 2)
   }
+}
+
+async function drag(page: Page, from: [number, number], to: [number, number]) {
+  await page.mouse.move(...from)
+  await page.mouse.down()
+  await page.mouse.move(...to, { steps: 8 })
+  await page.mouse.up()
+}
+
+function storedShapes(page: Page, captureId: string): Promise<AnnotationShape[]> {
+  return page.evaluate(async (id) => {
+    const { birdbrain } = window as unknown as { birdbrain: BirdbrainAPI }
+    const { annotations } = await birdbrain.annotations.get(id)
+    return annotations?.shapes ?? []
+  }, captureId)
+}
+
+/** Each stored shape's kind and color, in the order drawn. */
+async function storedColors(page: Page, captureId: string) {
+  return (await storedShapes(page, captureId)).map((s) =>
+    s.kind === 'rect' || s.kind === 'arrow'
+      ? `${s.kind} ${s.stroke}`
+      : s.kind === 'highlight'
+        ? `${s.kind} ${s.color}`
+        : s.kind
+  )
 }
 
 test.describe('docking the tools (#2531)', () => {
@@ -97,5 +125,44 @@ test.describe('docking the tools (#2531)', () => {
     await page.getByRole('button', { name: 'Show tools as a bar' }).click()
     await expect(rail).toHaveCount(0)
     await expect(bar).toBeVisible()
+  })
+})
+
+test.describe('a color for each tool (#2534)', () => {
+  test('each tool draws in its own color, and keeps it after a restart', async ({ page }) => {
+    const { captureId, title } = await openCapture(page, 'Tool colors E2E')
+    await startAnnotating(page)
+    const { left, top } = await imageBox(page)
+
+    // A fresh installation: the arrow starts orange and the highlight yellow.
+    await page.getByRole('button', { name: 'Arrow' }).click()
+    await drag(page, [left + 10, top + 10], [left + 60, top + 40])
+    await page.getByRole('button', { name: 'Highlight' }).click()
+    await drag(page, [left + 10, top + 50], [left + 60, top + 70])
+
+    // Blue for the rectangle changes no other tool.
+    await page.getByRole('button', { name: 'Rectangle' }).click()
+    await page.getByRole('button', { name: 'Color and stroke' }).click()
+    const panel = page.getByTestId('annotation-style-panel')
+    await expect(panel.getByRole('button')).toHaveText(['', '', '', '', '', '', ''])
+    await panel.getByRole('button', { name: 'Blue' }).click()
+    await page.getByRole('button', { name: 'Color and stroke' }).click()
+    await drag(page, [left + 20, top + 20], [left + 80, top + 80])
+    await page.getByRole('button', { name: 'Arrow' }).click()
+    await drag(page, [left + 70, top + 10], [left + 90, top + 60])
+
+    await expect
+      .poll(() => storedColors(page, captureId), { timeout: 5000 })
+      .toEqual(['arrow #f97316', 'highlight #facc15', 'rect #3b82f6', 'arrow #f97316'])
+
+    await page.reload()
+    await page.locator('[role="button"]', { hasText: title }).first().click()
+    await startAnnotating(page)
+    await page.getByRole('button', { name: 'Rectangle' }).click()
+    await page.getByRole('button', { name: 'Color and stroke' }).click()
+    await expect(panel.getByRole('button', { name: 'Blue' })).toHaveAttribute(
+      'aria-current',
+      'true'
+    )
   })
 })

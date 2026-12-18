@@ -409,10 +409,10 @@ describe('the bar', () => {
     await startAnnotating()
     fireEvent.click(button('Color and stroke'))
     const panel = screen.getByTestId('annotation-style-panel')
-    fireEvent.click(within(panel).getByRole('button', { name: 'Color #3b82f6' }))
-    expect(
-      within(panel).getByRole('button', { name: 'Color #3b82f6' }).getAttribute('aria-current')
-    ).toBe('true')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Blue' }))
+    expect(within(panel).getByRole('button', { name: 'Blue' }).getAttribute('aria-current')).toBe(
+      'true'
+    )
     fireEvent.change(within(panel).getByRole('slider'), { target: { value: '7' } })
     expect(button('Color and stroke').textContent).toBe('7 px')
   })

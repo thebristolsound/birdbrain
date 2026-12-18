@@ -1,5 +1,5 @@
 import { Extension, type Editor, type Range } from '@tiptap/core'
-import { PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
+import { PluginKey, type Transaction } from '@tiptap/pm/state'
 import { ReactRenderer } from '@tiptap/react'
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion'
 import type { MentionTargetType } from '@shared/noteDoc'
@@ -24,15 +24,17 @@ const PLUGIN_KEYS: Record<MentionSigil, PluginKey> = {
   '#': new PluginKey('mentionHash')
 }
 
+// The sigil whose list shows rows in each editor. The plugin stays active on a word that matches
+// nothing, for which the popup draws nothing and takes no key.
+const listShown = new WeakMap<Editor, MentionSigil>()
+
 /**
- * Whether an autocomplete list is open in this editor state. A host that gives Enter a meaning
- * of its own, such as the pin's note saving on Enter (#2540), leaves the key to the list while
- * one is open, so Enter still inserts the highlighted row.
+ * Whether an autocomplete list is on the screen for this editor. A host that gives a key a meaning
+ * of its own, such as the pin's note saving on Enter (#2540), leaves the key to the list while one
+ * is open, so Enter still inserts the highlighted row.
  */
-export function mentionSuggestionOpen(state: EditorState): boolean {
-  return MENTION_SIGILS.some(
-    (sigil) => (PLUGIN_KEYS[sigil].getState(state) as { active?: boolean } | undefined)?.active
-  )
+export function mentionSuggestionOpen(editor: Editor): boolean {
+  return listShown.has(editor)
 }
 
 export interface MentionSuggestionOptions {
@@ -142,9 +144,14 @@ function renderPopup(sigil: MentionSigil) {
     items: props.items,
     onPick: props.command
   })
+  const noteShown = (editor: Editor, rows: number) => {
+    if (rows > 0) listShown.set(editor, sigil)
+    else if (listShown.get(editor) === sigil) listShown.delete(editor)
+  }
 
   return {
     onStart: (props: SuggestionProps<MentionCandidate, MentionCandidate>) => {
+      noteShown(props.editor, props.items.length)
       component = new ReactRenderer(MentionSuggestionList, {
         props: propsFor(props),
         editor: props.editor
@@ -155,11 +162,13 @@ function renderPopup(sigil: MentionSigil) {
       unmount = props.mount(component.element)
     },
     onUpdate: (props: SuggestionProps<MentionCandidate, MentionCandidate>) => {
+      noteShown(props.editor, props.items.length)
       component?.updateProps(propsFor(props))
     },
     onKeyDown: ({ event }: { event: KeyboardEvent }) =>
       component?.ref?.onKeyDown({ event }) ?? false,
-    onExit: () => {
+    onExit: ({ editor }: SuggestionProps<MentionCandidate, MentionCandidate>) => {
+      noteShown(editor, 0)
       unmount?.()
       unmount = null
       component?.destroy()

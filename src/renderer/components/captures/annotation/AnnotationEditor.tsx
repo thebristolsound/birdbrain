@@ -112,9 +112,9 @@ export function AnnotationEditor(props: Props) {
   const [popoverPinShapeId, setPopoverPinShapeId] = useState<string | null>(null)
   // The pin dropped in this sitting whose note has not been added yet.
   const [draftPinShapeId, setDraftPinShapeId] = useState<string | null>(null)
-  // The pin whose note is being written, and the text of each pin's note whose write failed: it
+  // The pins whose notes are being written, and the text of each pin's note whose write failed: it
   // stays in the open note, and comes back when that pin is opened again in this sitting.
-  const [savingPinShapeId, setSavingPinShapeId] = useState<string | null>(null)
+  const [savingPinShapeIds, setSavingPinShapeIds] = useState<string[]>([])
   const [unsavedNotes, setUnsavedNotes] = useState<Record<string, PinNoteText>>({})
   const syncedAnnotationsVersionRef = useRef<string | null>(null)
   const annotationsVersion = bundle?.annotations?.updatedAt ?? EMPTY_ANNOTATIONS_VERSION_MARKER
@@ -299,12 +299,20 @@ export function AnnotationEditor(props: Props) {
     if (!request || !layerLoaded) return
     handled(request.seq)
     const shape = editor.shapes.filter(isPin).find((s) => s.pinId === request.pinId)
-    if (shape && overlayVisible) showPin(shape)
+    if (!shape || (!overlayVisible && !request.unhide)) return
+    if (!overlayVisible) toggleOverlay()
+    showPin(shape)
     // Only a new request acts; the editor and view it reads are the ones current then.
   }, [request, layerLoaded])
 
+  const openNote = useRef(popoverPinShapeId)
+  useLayoutEffect(() => {
+    openNote.current = popoverPinShapeId
+  }, [popoverPinShapeId])
+
   const onPinDrop = async (x: number, y: number) => {
     const tempPinId = crypto.randomUUID()
+    const noteBefore = openNote.current
     const pin = await mutations.upsertPin.mutateAsync({ captureId, id: tempPinId, body: '' })
     const dropped: AnnotationShape = {
       kind: 'pin',
@@ -315,9 +323,10 @@ export function AnnotationEditor(props: Props) {
       number: pin.number
     }
     editor.addShape(dropped)
-    // A pin whose record was slow to save opens no note over a label opened meanwhile: the note
-    // would take the caret, and the label would finish half typed.
+    // A pin whose record was slow to save opens no note over a label or another pin's note opened
+    // meanwhile: it would take the caret, and the label would finish half typed or the note be lost.
     if (editor.typingLabel()) return
+    if (openNote.current !== null && openNote.current !== noteBefore) return
     setPopoverPinShapeId(dropped.id)
     setDraftPinShapeId(dropped.id)
   }
@@ -330,14 +339,14 @@ export function AnnotationEditor(props: Props) {
   // The note closes once it is stored. A write that fails raises the toast every failed change
   // does, and leaves the note open with the text as typed.
   const savePinNote = async (shape: PinAnnotation, text: PinNoteText) => {
-    setSavingPinShapeId(shape.id)
+    setSavingPinShapeIds((ids) => [...ids, shape.id])
     try {
       await mutations.upsertPin.mutateAsync({ captureId, id: shape.pinId, ...text })
     } catch {
       setUnsavedNotes((held) => ({ ...held, [shape.id]: text }))
       return
     } finally {
-      setSavingPinShapeId((id) => (id === shape.id ? null : id))
+      setSavingPinShapeIds((ids) => ids.filter((id) => id !== shape.id))
     }
     forgetUnsaved(shape.id)
     // Another pin opened meanwhile keeps its note open.
@@ -436,7 +445,7 @@ export function AnnotationEditor(props: Props) {
             ? pinPopoverStyle(popoverShape, zoomPan, imageHeight, containerWidth)
             : undefined
         }
-        saving={popoverShape !== undefined && popoverShape.id === savingPinShapeId}
+        saving={popoverShape !== undefined && savingPinShapeIds.includes(popoverShape.id)}
         onSave={(text) => {
           if (popoverShape) void savePinNote(popoverShape, text)
         }}

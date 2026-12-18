@@ -145,13 +145,13 @@ export function PinsTab({ captureId, pins, deletedPins, hue, subject = 'Capture'
           </kbd>
         </label>
 
-        {pins.length === 0 && (
+        {pins.length === 0 && !query.trim() && (
           <div data-testid="pins-tab-empty" className="mt-3">
             <p className="text-xs font-medium text-text-primary">No pins yet</p>
             <p className="mt-0.5 text-[11px] text-text-muted">Drop a pin (P) to add a note.</p>
           </div>
         )}
-        {pins.length > 0 && rows.length === 0 && (
+        {query.trim() && rows.length === 0 && (
           <div data-testid="pins-tab-no-match" className="mt-3">
             <p className="text-xs font-medium break-words text-text-primary">
               {`No pins match “${query.trim()}” here`}

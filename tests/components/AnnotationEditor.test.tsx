@@ -67,6 +67,7 @@ import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { useLayerAutosave } from '@renderer/components/captures/annotation/useLayerAutosave'
 import { useAppStore } from '@renderer/stores/appStore'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
+import { choosePin } from '@renderer/components/captures/annotation/openPin'
 import { noteDocToText } from '@shared/noteDoc'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
@@ -227,6 +228,7 @@ beforeEach(() => {
   menuOpen = false
   zoomBy.mockReset()
   reveal.mockReset()
+  toggleOverlay.mockReset()
   usePinFocusStore.setState({ selected: null, request: null })
   fit.mockReset()
   oneToOne.mockReset()
@@ -587,6 +589,21 @@ describe('AnnotationEditor and the Pins tab', () => {
     act(() => usePinFocusStore.getState().choose('cap1', 'p1'))
     expect(selected()).toBe('')
     expect(reveal).not.toHaveBeenCalled()
+    expect(toggleOverlay).not.toHaveBeenCalled()
+  })
+
+  // #2548: a search result opens its Capture with the pin selected, so annotations hidden on that
+  // Capture are shown again first. The Pins tab's rows, beside the eye button, still select nothing.
+  it('shows hidden annotations again for a pin opened from Notes or the pin note search', async () => {
+    renderEditor(false)
+    await waitFor(() => expect(getAnnotations).toHaveBeenCalled())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    act(() => void choosePin({ captureId: 'cap1' }, 'p1'))
+    expect(toggleOverlay).toHaveBeenCalledOnce()
+    expect(selected()).toBe('shape-p1')
+    expect(reveal).toHaveBeenLastCalledWith(300, 200)
   })
 
   it('tells the tab which pins are selected on the screenshot', async () => {
@@ -790,6 +807,49 @@ describe('AnnotationEditor pin popover', () => {
     expect(screen.getByTestId('draft').textContent).toBe('typed')
   })
 
+  it('leaves a note being written on another pin open when a slow pin is stored', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    let store = () => {}
+    upsertPin.mockImplementationOnce(
+      ({ id }: { id: string }) => new Promise((resolve) => (store = () => resolve(pin(id, 3, ''))))
+    )
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(upsertPin).toHaveBeenCalled())
+    fireEvent.click(screen.getByText('canvas pin 2'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await typeNote('Half typed')
+    await act(async () => store())
+
+    expect(await screen.findByText('canvas pin 3')).toBeDefined()
+    expect((await noteField()).textContent).toBe('Half typed')
+  })
+
+  it('takes no typing in a note still being written after another pin was saved', async () => {
+    renderEditor()
+    const stores: Record<string, () => void> = {}
+    upsertPin.mockImplementation(
+      ({ id }: { id: string }) =>
+        new Promise((resolve) => (stores[id] = () => resolve(pin(id, 1, 'Stored'))))
+    )
+    for (const number of [1, 2]) {
+      fireEvent.click(await screen.findByText(`canvas pin ${number}`))
+      fireEvent.click(screen.getByTitle('Edit note'))
+      await typeNote(' more')
+      fireEvent.keyDown(await noteField(), { key: 'Enter' })
+      await waitFor(() => expect(stores[`p${number}`]).toBeDefined())
+    }
+    await act(async () => stores.p2())
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    // Typing here would be lost when the first write is answered and closes the note.
+    await waitFor(async () =>
+      expect((await noteField()).getAttribute('contenteditable')).toBe('false')
+    )
+    await act(async () => stores.p1())
+    await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
+  })
+
   it('offers no Mentions on a pin whose text has no Note to hold them', async () => {
     pins = [{ ...pin('p1', 1, 'Plain'), noteState: 'taken' }, pin('p2', 2, '')]
     listNotes.mockResolvedValue([pinNote('p2', 2)])
@@ -807,17 +867,62 @@ describe('AnnotationEditor pin popover', () => {
   })
 
   it('leaves Enter to the Mention list while one is open', async () => {
+    listNotes.mockResolvedValue([pinNote('p2', 2)])
     renderEditor()
     await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near top'))
+    await notesLoaded()
     await typeNote('See @')
+    await screen.findByTestId('mention-popup')
 
     fireEvent.keyDown(await noteField(), { key: 'Enter' })
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    })
+    await waitFor(() => expect(screen.queryByTestId('mention-popup')).toBeNull())
+    expect((await noteField()).textContent).toContain('Pin 2 · Harbor')
     expect(upsertPin).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('pin-popover')).toBeDefined()
+
+    // The list is closed, so the next Enter saves.
+    fireEvent.keyDown(await noteField(), { key: 'Enter' })
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
+  })
+
+  // A `#` or `@` word that matches nothing draws no list, so no key belongs to one.
+  it.each(['Invoice #7', 'Ask @q'])('saves %s on Enter', async (text) => {
+    listNotes.mockResolvedValue([pinNote('p2', 2)])
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    fireEvent.click(screen.getByText('drop near top'))
+    await notesLoaded()
+    await typeNote(text)
+    expect(screen.queryByTestId('mention-popup')).toBeNull()
+
+    fireEvent.keyDown(await noteField(), { key: 'Enter' })
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
+    const [sent] = upsertPin.mock.calls[1] as [{ bodyDoc: string }]
+    expect(noteDocToText(JSON.parse(sent.bodyDoc))).toBe(text)
+    await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
+  })
+
+  it('takes Escape in one press after a # word that matches nothing, and two with a list open', async () => {
+    listNotes.mockResolvedValue([pinNote('p2', 2)])
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await notesLoaded()
+    await typeNote(' #7')
+    fireEvent.keyDown(await noteField(), { key: 'Escape' })
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await notesLoaded()
+    await typeNote(' @')
+    await screen.findByTestId('mention-popup')
+    fireEvent.keyDown(await noteField(), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('mention-popup')).toBeNull())
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+    fireEvent.keyDown(await noteField(), { key: 'Escape' })
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
   })
 
   it('offers the notes of other pins to a Mention, and not the one being written', async () => {

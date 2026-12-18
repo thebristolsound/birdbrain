@@ -6,12 +6,13 @@ interface PinFocusState {
   // The pins selected on the screenshot, by record id, and the Capture they are on.
   selected: { captureId: string; pinIds: string[] } | null
   // A row chosen in the Pins tab, which the viewer selects and brings into view. `seq` tells two
-  // choices of the same pin apart.
-  request: { captureId: string; pinId: string; seq: number } | null
+  // choices of the same pin apart. `unhide` shows annotations the Operator hid: a pin opened from
+  // another screen has to be seen, where the Pins tab stands beside the eye button.
+  request: { captureId: string; pinId: string; seq: number; unhide: boolean } | null
   setSelected: (captureId: string, pinIds: string[]) => void
   // Called by a viewer that goes away, so its Capture shows nothing selected.
   clearSelected: (captureId: string) => void
-  choose: (captureId: string, pinId: string) => void
+  choose: (captureId: string, pinId: string, unhide?: boolean) => void
   // Called by a Pins tab that goes away, so a choice no viewer took cannot act on a later visit.
   drop: (captureId: string) => void
   // Marks a request handled, unless a newer one has replaced it.
@@ -33,7 +34,8 @@ export const usePinFocusStore = create<PinFocusState>((set) => ({
     ),
   clearSelected: (captureId) =>
     set(({ selected }) => (selected?.captureId === captureId ? { selected: null } : {})),
-  choose: (captureId, pinId) => set({ request: { captureId, pinId, seq: ++seq } }),
+  choose: (captureId, pinId, unhide = false) =>
+    set({ request: { captureId, pinId, seq: ++seq, unhide } }),
   drop: (captureId) =>
     set(({ request }) => (request?.captureId === captureId ? { request: null } : {})),
   handled: (done) => set(({ request }) => (request?.seq === done ? { request: null } : {}))

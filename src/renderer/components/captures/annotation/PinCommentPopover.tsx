@@ -81,6 +81,7 @@ export function PinCommentPopover({
     if (isDraft) onCancelDraft()
     else setEditing(false)
   }
+  const escape = isDraft ? onCancelDraft : onClose
 
   return (
     <div
@@ -92,8 +93,7 @@ export function PinCommentPopover({
         // An open Mention list takes Escape first, and marks the key handled.
         if (e.key !== 'Escape' || e.defaultPrevented) return
         e.stopPropagation()
-        if (isDraft) onCancelDraft()
-        else onClose()
+        escape()
       }}
       className="absolute z-[25] w-56 cursor-default"
     >
@@ -124,6 +124,7 @@ export function PinCommentPopover({
             saving={saving}
             onSubmit={onSave}
             onCancel={cancel}
+            onEscape={escape}
           />
         ) : (
           <>
@@ -183,6 +184,7 @@ interface ComposerProps {
   saving?: boolean
   onSubmit: (text: PinNoteText) => void
   onCancel: () => void
+  onEscape: () => void
 }
 
 // The note being written: the Notes editor, with its Mentions, saved as a Note in the Case. Enter
@@ -199,7 +201,8 @@ function PinNoteComposer({
   submitLabel,
   saving = false,
   onSubmit,
-  onCancel
+  onCancel,
+  onEscape
 }: ComposerProps) {
   const placeholder = plainText ? PIN_NOTE_PLAIN_PLACEHOLDER : PIN_NOTE_PLACEHOLDER
   const editor = useNoteEditor({
@@ -234,13 +237,16 @@ function PinNoteComposer({
     )
   }
 
-  // In the capture phase, so the editor never sees an Enter that saves.
+  // In the capture phase, so the editor never sees an Enter that saves, nor takes an Escape for a
+  // `#` or `@` word that has no list open.
   const onKeyDownCapture = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || !editor) return
-    if (mentionSuggestionOpen(editor.state)) return
+    const save = e.key === 'Enter' && !e.shiftKey
+    if ((!save && e.key !== 'Escape') || e.nativeEvent.isComposing || !editor) return
+    if (mentionSuggestionOpen(editor)) return
     e.preventDefault()
     e.stopPropagation()
-    submit()
+    if (save) submit()
+    else onEscape()
   }
 
   return (

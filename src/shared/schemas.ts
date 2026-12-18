@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MAX_STROKE_POINTS } from './freehand'
+import { MAX_STROKE_POINTS } from '@shared/freehand'
 import { MIN_LABEL_WIDTH } from '@shared/annotationLabel'
 import { DEFAULT_TSA_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import {

@@ -1,4 +1,4 @@
-import type { AnnotationShape } from './types'
+import type { AnnotationShape } from '@shared/types'
 
 export type Stroke = Extract<AnnotationShape, { kind: 'draw' }>
 // Flat x,y pairs keep a signed layer compact. At the cap keep every other sample

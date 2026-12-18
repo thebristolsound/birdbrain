@@ -3,7 +3,7 @@ import type Konva from 'konva'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { AnnotationShape } from '@shared/types'
 import type { Deletion } from '@renderer/components/captures/annotation/useAnnotationEditor'
-import { paintedBox } from './shapeGeometry'
+import { paintedBox } from '@renderer/components/captures/annotation/shapeGeometry'
 import { motionReduced, run } from '@renderer/components/captures/annotation/canvasMotion'
 
 const SHRINK_TO = 0.94

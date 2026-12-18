@@ -1,4 +1,4 @@
-import type { AnnotationShape } from './types'
+import type { AnnotationShape } from '@shared/types'
 
 export type Label = Extract<AnnotationShape, { kind: 'label' }>
 export const MIN_LABEL_WIDTH = 60

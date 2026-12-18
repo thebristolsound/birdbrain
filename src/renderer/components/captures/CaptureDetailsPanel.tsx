@@ -123,11 +123,10 @@ export function CaptureDetailsPanel({
   const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
   const annotationsKnown = !!screenshot && annotationsRead
   const annotationCount = annotationBundle?.annotations?.shapes.length ?? 0
-  // A Capture with annotations, or with a deleted pin whose number stays retired, lists its pins
-  // in the Pins tab (#2541).
-  const pinsShown =
-    annotationsKnown && (annotationCount > 0 || annotationBundle.deletedPins.length > 0)
-  const noAnnotations = annotationsKnown && !pinsShown
+  // Every Capture with a screenshot has the Pins tab, with its own empty state when there are no
+  // pins (#2541). A deleted pin's row counts as one: its number stays retired.
+  const noAnnotations =
+    annotationsKnown && annotationCount === 0 && annotationBundle.deletedPins.length === 0
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)
@@ -482,7 +481,7 @@ export function CaptureDetailsPanel({
         </section>
       )}
 
-      {pinsShown && (
+      {annotationsKnown && (
         <PinsTab
           // Its filter and flashes belong to one Capture.
           key={capture.id}

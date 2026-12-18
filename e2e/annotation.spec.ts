@@ -661,6 +661,12 @@ test.describe('Annotations', () => {
       const empty = page.getByTestId('capture-details-annotations-empty')
       await expect(empty).toContainText('No annotations yet')
       await expect(empty).toContainText('The stored screenshot never changes.')
+      // The Pins tab shows too, with its own empty state (#2541).
+      const tab = page.getByTestId('capture-details-annotations')
+      await expect(tab.getByRole('tab', { name: /Pins/ })).toHaveText('Pins0')
+      await expect(tab.getByTestId('pins-tab-empty')).toHaveText(
+        'No pins yetDrop a pin (P) to add a note.'
+      )
 
       await page.getByRole('tab', { name: 'Page' }).click()
       const note = page.getByTestId('page-view-annotations-note')

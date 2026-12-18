@@ -161,6 +161,15 @@ describe('PinsTab', () => {
     expect(flash('p1')).not.toContain('absolute inset-0')
   })
 
+  // A Capture with no annotations shows the tab too, so its first pin flashes.
+  it('flashes the first pin of a Capture that had none', () => {
+    const { rerender } = renderTab([], [])
+    rerender(<PinsTab captureId="cap1" pins={[pin(1, 'first')]} deletedPins={[]} />)
+    const row = screen.getByTestId('pins-tab-row')
+    expect(row.firstElementChild?.className).toContain('absolute inset-0')
+    expect(screen.queryByTestId('pins-tab-empty')).toBeNull()
+  })
+
   it('flashes nothing when motion is reduced', () => {
     stubMatchMedia(true)
     const { rerender } = renderTab()

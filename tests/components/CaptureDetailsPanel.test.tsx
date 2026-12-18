@@ -895,13 +895,21 @@ describe('CaptureDetailsPanel with no annotations', () => {
     expect(screen.queryByTestId('pins-tab-no-match')).toBeNull()
   })
 
-  it('shows no Pins tab on a Capture with no annotations, or no screenshot', async () => {
+  // #2541 asks for the tab's own empty state. The rail's empty state stays above it: the design
+  // gives the two their own places, and no picture shows a Capture with neither.
+  it("shows the Pins tab with its empty state beside the rail's on a Capture with no annotations", async () => {
     stubAnnotations(0)
     renderPanel()
-    await screen.findByTestId('capture-details-annotations-empty')
-    expect(screen.queryByTestId('capture-details-annotations')).toBeNull()
-    cleanup()
+    const empty = await screen.findByTestId('capture-details-annotations-empty')
+    expect(empty.textContent).toContain('No annotations yet')
+    const section = screen.getByTestId('capture-details-annotations')
+    expect(within(section).getByRole('tab', { name: /Pins/ })).toBeDefined()
+    expect(within(section).getByTestId('pins-tab-empty').textContent).toBe(
+      'No pins yetDrop a pin (P) to add a note.'
+    )
+  })
 
+  it('shows no Pins tab on a Capture with no screenshot', async () => {
     stubAnnotations(1, null)
     renderPanel()
     await settingsSettled()

@@ -19,7 +19,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     tool: string
     color: string
     strokeWidth: number
-    onSelect: (id: string | null) => void
+    onSelect: (ids: string[]) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
   }) => {
@@ -57,7 +57,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
         <span data-testid="canvas-shapes">{props.shapes.map((s) => s.id).join(',')}</span>
         <span data-testid="canvas-editable">{String(props.editable)}</span>
         {props.shapes.map((s) => (
-          <button key={s.id} onClick={() => props.onSelect(s.id)}>{`select ${s.id}`}</button>
+          <button key={s.id} onClick={() => props.onSelect([s.id])}>{`select ${s.id}`}</button>
         ))}
         <button onClick={begin}>begin draft</button>
         <button onClick={() => props.editable && props.draft && props.onDraftCommit()}>
@@ -75,6 +75,7 @@ vi.mock('@renderer/components/captures/CaptureDownloadMenu', () => ({
 }))
 
 import { CaptureViewer } from '@renderer/components/captures/CaptureViewer'
+import { TOOL_HINTS } from '@renderer/components/captures/CaptureViewerToolbar'
 import { AppToaster } from '@renderer/components/ui'
 import { toast } from 'sonner'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -302,7 +303,7 @@ describe('where the tools sit (#2531)', () => {
     await dock()
     fireEvent.keyDown(window, { key: 'a' })
     expect(button('Arrow').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('annotation-hint').textContent).toBe('Drag from tail to point.')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe(TOOL_HINTS.arrow)
     fireEvent.keyDown(window, { key: 'r' })
     fireEvent.click(screen.getByText('begin draft'))
     fireEvent.click(screen.getByText('commit draft'))

@@ -11,11 +11,14 @@ import {
   type ColorTool,
   type ToolColors
 } from '@renderer/components/captures/annotation/toolColors'
+import { finishDrawn, translateShape } from '@renderer/components/captures/annotation/shapeGeometry'
 
 export type AnnotationTool = 'select' | 'rect' | 'arrow' | 'highlight' | 'redact' | 'pin' | 'hand'
 
 const STROKE_KEY = 'birdbrain.annotation.strokeWidth'
 const DEFAULT_STROKE = 3
+// The undo steps the editor keeps; the oldest goes when a new one would pass it.
+export const UNDO_LIMIT = 50
 
 // Shared by rectangle and arrow, from 1 to 10 pixels.
 function readStroke(): number {
@@ -48,6 +51,17 @@ interface History {
   redoStack: AnnotationShape[][]
 }
 
+// A delete of the selection, for the toast that reports it.
+export interface Deletion {
+  // The shapes it took away.
+  gone: AnnotationShape[]
+  count: number
+  // Undo cannot bring a pin back (#2538 changes that), so the toast offers it only without one.
+  undoable: boolean
+  // The editor's step after the delete. Any later change ends the toast's offer of Undo.
+  step: number
+}
+
 interface Options {
   initialShapes: AnnotationShape[]
   // Called for each pin an edit, undo or redo takes off the canvas, to delete its record.
@@ -60,10 +74,6 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   // The swatch speaks for this tool while Select, Hand, a pin or a Redaction is in hand.
   const [lastColorTool, setLastColorTool] = useState<ColorTool>('rect')
   const [strokeWidth, setStrokeWidthState] = useState<number>(() => readStroke())
-  const setTool = useCallback((next: AnnotationTool) => {
-    setToolState(next)
-    if (isColorTool(next)) setLastColorTool(next)
-  }, [])
   const [history, setHistoryState] = useState<History>({
     shapes: initialShapes,
     undoStack: [],
@@ -76,11 +86,54 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     historyRef.current = next
     setHistoryState(next)
   }, [])
-  const setShapes = useCallback(
-    (shapes: AnnotationShape[]) => setHistory({ ...historyRef.current, shapes }),
-    [setHistory]
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [deletion, setDeletion] = useState<Deletion | null>(null)
+  // Mirrors `selectedIds`, so a key pressed right after a click acts on what it selected.
+  // Only selectMany sets either.
+  // The last edit that later ones of the same run fold into, such as one drag of the stroke slider.
+  const runRef = useRef<string | null>(null)
+  const selectedIdsRef = useRef(selectedIds)
+  const selectMany = useCallback((ids: string[]) => {
+    runRef.current = null
+    selectedIdsRef.current = ids
+    setSelectedIds(ids)
+  }, [])
+  const select = useCallback(
+    (id: string | null) => selectMany(id === null ? [] : [id]),
+    [selectMany]
   )
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Picking a drawing tool lets go of the selection, so the swatch then speaks for that tool and a
+  // color picked next is the tool's, not that of the shape drawn last (#2534). Select and Hand
+  // keep it.
+  const setTool = useCallback(
+    (next: AnnotationTool) => {
+      setToolState(next)
+      if (isColorTool(next)) setLastColorTool(next)
+      if (next !== 'select' && next !== 'hand') selectMany([])
+    },
+    [selectMany]
+  )
+  const selectAll = useCallback(
+    () => selectMany(historyRef.current.shapes.map((s) => s.id)),
+    [selectMany]
+  )
+  // A shape the canvas no longer holds leaves the selection with it.
+  const keepSelected = useCallback(
+    (shapes: AnnotationShape[]) => {
+      const kept = new Set(shapes.map((s) => s.id))
+      const selected = selectedIdsRef.current
+      if (!selected.every((id) => kept.has(id))) selectMany(selected.filter((id) => kept.has(id)))
+    },
+    [selectMany]
+  )
+  // Loads the stored layer. A save reads back the shapes it stored, so the selection stays.
+  const setShapes = useCallback(
+    (shapes: AnnotationShape[]) => {
+      setHistory({ ...historyRef.current, shapes })
+      keepSelected(shapes)
+    },
+    [setHistory, keepSelected]
+  )
   const [draft, setDraftState] = useState<AnnotationShape | null>(null)
   // Mirrors `draft` so commitDraft can read a draft begun in the same batch
   // without reaching into a state updater, which StrictMode runs twice.
@@ -90,6 +143,9 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     setDraftState(d)
   }, [])
   const [dirty, setDirty] = useState(false)
+  // Counts the Operator's changes, the stored layer loading in not among them.
+  const [step, setStep] = useState(0)
+  const stepRef = useRef(0)
 
   const setToolColor = useCallback((target: ColorTool, c: string) => {
     setToolColors((prev) => {
@@ -121,6 +177,9 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
       const kept = new Set(next.shapes.map((s) => s.id))
       const lost = historyRef.current.shapes.filter(isPin).filter((s) => !kept.has(s.id))
       setDirty(true)
+      stepRef.current += 1
+      setStep(stepRef.current)
+      keepSelected(next.shapes)
       if (lost.length === 0) {
         setHistory(next)
         return
@@ -136,14 +195,10 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
         undoStack: without(next.undoStack),
         redoStack: without(next.redoStack)
       })
-      setSelectedId((prev) => (prev !== null && lostIds.has(prev) ? null : prev))
       for (const { pinId } of lost) onPinRemoved(pinId)
     },
-    [setHistory, onPinRemoved]
+    [setHistory, keepSelected, onPinRemoved]
   )
-
-  // The last edit that later ones of the same run fold into, such as one drag of the stroke slider.
-  const runRef = useRef<string | null>(null)
 
   // An edit the Operator can undo. Edits of one run make one undo step.
   const edit = useCallback(
@@ -152,16 +207,20 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
       const fold = run !== null && runRef.current === run
       runRef.current = run
       if (fold) show({ shapes, undoStack, redoStack })
-      else show({ shapes, undoStack: [...undoStack, before], redoStack: [] })
+      else show({ shapes, undoStack: [...undoStack, before].slice(-UNDO_LIMIT), redoStack: [] })
     },
     [show]
   )
 
-  const commitDraft = useCallback(() => {
+  // Stores the draft as release leaves it, and returns what was stored: a shape
+  // too small to mean anything is discarded.
+  const commitDraft = useCallback((): AnnotationShape | null => {
     const d = draftRef.current
-    if (!d) return
+    if (!d) return null
     setDraft(null)
-    edit([...historyRef.current.shapes, d])
+    const drawn = finishDrawn(d)
+    if (drawn) edit([...historyRef.current.shapes, drawn])
+    return drawn
   }, [edit, setDraft])
 
   const updateShape = useCallback(
@@ -170,16 +229,43 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     [edit]
   )
 
-  const removeShape = useCallback(
-    (id: string) => {
+  // Takes the shapes out in one undo step. Undo cannot bring a pin back, so
+  // removing only pins is not an undo step.
+  const remove = useCallback(
+    (ids: ReadonlySet<string>) => {
       const { shapes, ...stacks } = historyRef.current
-      const next = shapes.filter((s) => s.id !== id)
-      setSelectedId((prev) => (prev === id ? null : prev))
-      // Undo cannot bring a pin back, so removing one is not an undo step.
-      if (shapes.some((s) => s.id === id && isPin(s))) show({ shapes: next, ...stacks })
+      const gone = shapes.filter((s) => ids.has(s.id))
+      if (gone.length === 0) return null
+      const next = shapes.filter((s) => !ids.has(s.id))
+      if (gone.every(isPin)) show({ shapes: next, ...stacks })
       else edit(next)
+      return gone
     },
     [edit, show]
+  )
+
+  const removeShape = useCallback((id: string) => void remove(new Set([id])), [remove])
+
+  const removeSelected = useCallback(() => {
+    const gone = remove(new Set(selectedIdsRef.current))
+    if (!gone) return
+    setDeletion({
+      gone,
+      count: gone.length,
+      undoable: !gone.some(isPin),
+      step: stepRef.current
+    })
+  }, [remove])
+
+  // Moves every selected shape by the same distance, as one undo step.
+  const moveSelected = useCallback(
+    (dx: number, dy: number) => {
+      const ids = new Set(selectedIdsRef.current)
+      const { shapes } = historyRef.current
+      if ((dx === 0 && dy === 0) || !shapes.some((s) => ids.has(s.id))) return
+      edit(shapes.map((s) => (ids.has(s.id) ? translateShape(s, dx, dy) : s)))
+    },
+    [edit]
   )
 
   const undo = useCallback(() => {
@@ -198,13 +284,8 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     show({ shapes: next, undoStack: [...undoStack, shapes], redoStack: redoStack.slice(0, -1) })
   }, [show])
 
-  const select = useCallback((id: string | null) => {
-    runRef.current = null
-    setSelectedId(id)
-  }, [])
-
   // With annotations selected, the swatch speaks for them; otherwise for the tool in hand.
-  const selected = history.shapes.filter((s) => s.id === selectedId)
+  const selected = history.shapes.filter((s) => selectedIds.includes(s.id))
   const selectedColors = selected.map(shapeColor).filter((c): c is string => c !== null)
   const selectedStrokes = selected.flatMap((s) =>
     s.kind === 'rect' || s.kind === 'arrow' ? [s.strokeWidth] : []
@@ -219,13 +300,13 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
   // changes in a row on the same annotations, as one drag of the slider makes, fold into one.
   const restyleSelected = useCallback(
     (change: (s: AnnotationShape) => AnnotationShape, run: string | null) => {
-      const ids = new Set(selectedId === null ? [] : [selectedId])
+      const ids = new Set(selectedIdsRef.current)
       const { shapes } = historyRef.current
       const next = shapes.map((s) => (ids.has(s.id) ? change(s) : s))
       if (next.every((s, i) => s === shapes[i] || sameShape(s, shapes[i]))) return
       edit(next, run === null ? null : `${run}:${[...ids].join(',')}`)
     },
-    [selectedId, edit]
+    [edit]
   )
 
   const setColor = useCallback(
@@ -268,8 +349,16 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
     drawStroke: strokeWidth,
     shapes: history.shapes,
     setShapes,
-    selectedId,
+    // The one selected shape, when exactly one is.
+    selectedId: selectedIds.length === 1 ? selectedIds[0] : null,
+    selectedIds,
     select,
+    selectMany,
+    selectAll,
+    moveSelected,
+    removeSelected,
+    deletion,
+    step,
     draft,
     beginDraft,
     extendDraft,

@@ -71,7 +71,7 @@ export function AnnotationEditor(props: Props) {
 
   const { data: bundle } = useQuery(annotationsQueryOptions(captureId))
   const mutations = useAnnotationsMutations(captureId)
-  const { setShapes, select, dirty } = editor
+  const { setShapes, dirty } = editor
 
   const [popoverPinShapeId, setPopoverPinShapeId] = useState<string | null>(null)
   // The pin dropped in this sitting whose note has not been added yet.
@@ -90,9 +90,8 @@ export function AnnotationEditor(props: Props) {
     if (!held || dirty) return
     if (syncedAnnotationsVersionRef.current === annotationsVersion) return
     setShapes(bundle?.annotations?.shapes ?? [])
-    select(null)
     syncedAnnotationsVersionRef.current = annotationsVersion
-  }, [held, dirty, setShapes, select, bundle?.annotations?.shapes, annotationsVersion])
+  }, [held, dirty, setShapes, bundle?.annotations?.shapes, annotationsVersion])
 
   const closePopover = () => {
     setPopoverPinShapeId(null)
@@ -151,7 +150,7 @@ export function AnnotationEditor(props: Props) {
         closePopover()
         return
       }
-      if (editor.selectedId !== null) {
+      if (editor.selectedIds.length > 0) {
         editor.select(null)
         setLegendOpenShapeId(null)
         return
@@ -161,9 +160,16 @@ export function AnnotationEditor(props: Props) {
     setTool: editor.setTool,
     getTool: () => editor.tool,
     canUseTool: (tool) => overlayVisible || tool === 'select' || tool === 'hand',
-    // While hidden, no key changes what the Operator cannot see (#2565).
+    // While hidden, no key changes what the Operator cannot see (#2565): hidden annotations
+    // cannot be seen to be selected, moved or deleted.
     removeSelected: () => {
-      if (overlayVisible && editor.selectedId) editor.removeShape(editor.selectedId)
+      if (overlayVisible) editor.removeSelected()
+    },
+    selectAll: () => {
+      if (overlayVisible) editor.selectAll()
+    },
+    nudge: (dx, dy) => {
+      if (overlayVisible) editor.moveSelected(dx, dy)
     },
     undo: () => {
       if (overlayVisible) editor.undo()
@@ -274,15 +280,17 @@ export function AnnotationEditor(props: Props) {
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
         // committed by the next release.
         draft={overlayVisible && annotating ? editor.draft : null}
-        selectedId={editor.selectedId}
-        onSelect={(id) => {
+        selectedIds={editor.selectedIds}
+        onSelect={(ids) => {
           // A click on the canvas selects nothing while reading, where a selection would be the
           // start of an edit.
           if (!annotating) return
-          editor.select(id)
-          if (id === null) closePopover()
+          editor.selectMany(ids)
+          if (ids.length === 0) closePopover()
         }}
+        onMove={editor.moveSelected}
         onShapeChange={editor.updateShape}
+        deletion={editor.deletion}
         editable={overlayVisible && annotating}
         tool={editor.tool}
         color={editor.drawColor}

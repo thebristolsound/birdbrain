@@ -236,11 +236,17 @@ describe('captureHandlers', () => {
 
   it('forwards all six annotations:* channels to the annotations module, which routes by id', () => {
     const { handlers } = setup()
-    annotations.getAnnotationsOf.mockReturnValue({ annotations: null, pins: [] })
+    // #2546: the editor's read carries every other author's layer beside this installation's.
+    annotations.getAnnotationsOf.mockReturnValue({ annotations: null, pins: [], others: [] })
     annotations.saveAnnotationsOf.mockReturnValue({ id: 'ann-1' })
     annotations.upsertPinOf.mockReturnValue({ id: 'pin-1' })
 
-    expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({ annotations: null, pins: [] })
+    expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({
+      annotations: null,
+      pins: [],
+      others: []
+    })
+    expect(annotations.getAnnotationsOf).toHaveBeenCalledWith('cap-1', '/storage')
     expect(
       handlers['annotations:save'](caller, {
         captureId: 'cap-1',

@@ -74,6 +74,7 @@ export const queryKeys = {
   extractedDataCount: (caseId: string) => ['extractedData', 'count', caseId] as const,
   extractedDataSearch: (caseId: string, query: string) =>
     ['extractedData', 'search', caseId, query] as const,
+  annotationsAll: ['annotations'] as const,
   annotations: (captureId: string) => ['annotations', captureId] as const,
   // The Exhibit model's read paths (ADR-0023). One inventory per case, one
   // manifest snapshot per case; a verify result is keyed per Exhibit so the

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import { toast } from 'sonner'
 import type { AnnotationShape, AnnotationsBundle, Capture } from '@shared/types'
 import type { SaveAnnotationsParams } from '@shared/ipc'
 
@@ -21,11 +22,26 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     editable?: boolean
     onPinDrop: (x: number, y: number) => void
     draft?: AnnotationShape | null
+    selectedIds?: string[]
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
+    members?: MemberLayerView[]
     onLabelFinish?: (text: string) => void
+    onSelect?: (ids: string[]) => void
+    onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
   }) => (
     <div>
+      {props.members?.flatMap((m) =>
+        m.shapes.map((s) => (
+          <button
+            key={s.id}
+            data-testid="canvas-member-shape"
+            onClick={() => props.onMemberPress?.(m, s)}
+          >
+            {s.id}
+          </button>
+        ))
+      )}
       <button
         disabled={!props.editable}
         onClick={() =>
@@ -43,7 +59,9 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
         open label
       </button>
       <button onClick={() => props.onLabelFinish?.('Gate 4')}>finish label</button>
+      <button onClick={() => props.onSelect?.(['saved'])}>select saved</button>
       {props.draft && <span data-testid="canvas-draft">{props.draft.id}</span>}
+      <span data-testid="canvas-selected">{props.selectedIds?.join(' ')}</span>
       <button disabled={!props.editable} onClick={() => props.onPinDrop(400, 100)}>
         drop pin
       </button>
@@ -70,10 +88,16 @@ import { RETRY_MS } from '@renderer/components/captures/annotation/useLayerAutos
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { notify } from '@renderer/lib/notify'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { stubResizeObserver } from './resizeObserverStub'
+import type { MemberLayerView } from '@renderer/components/captures/annotation/memberLayers'
+import {
+  resetLayersStore,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
 
 const capture: Capture = {
   id: 'cap1',
@@ -561,6 +585,163 @@ describe('a save that fails', () => {
     await screen.findByRole('alert')
     await outwait()
     expect(toast).not.toHaveBeenCalled()
+  })
+})
+
+// #2546 and #2547: another member's annotations arrive in the same read, and are no part of the
+// layer this installation saves.
+describe("beside another member's annotations", () => {
+  const THEIRS: AnnotationShape = { ...STORED, id: 'theirs' }
+  let theirs: AnnotationShape[]
+  const withMember = (): AnnotationsBundle => ({
+    ...bundle(),
+    others: [
+      {
+        authorInstallationId: 'B',
+        authorName: 'B Member',
+        authorHue: 1,
+        leftAt: null,
+        verified: true,
+        hasLayer: true,
+        layer: { ...storedLayer(), shapes: theirs, updatedAt: `theirs-${theirs.length}` },
+        pins: [],
+        deletedPins: []
+      }
+    ]
+  })
+  const storedLayer = () => bundle().annotations!
+  const theirsDrawn = () =>
+    screen.queryAllByTestId('canvas-member-shape').map((el) => el.textContent)
+  const switchOff = (id: string, off = true) =>
+    act(() => useLayersStore.getState().setHidden('case1', id, off))
+
+  beforeEach(() => {
+    // A toast an earlier test left would stand in the hint's place.
+    toast.dismiss()
+    theirs = [THEIRS]
+    getAnnotations.mockImplementation(async () => withMember())
+    ;(window.birdbrain as { cases: unknown }).cases = {
+      get: vi.fn(async () => ({ id: 'case1', name: 'Case', sharedAt: '2026-12-10T00:00:00.000Z' }))
+    }
+  })
+  afterEach(() => {
+    localStorage.clear()
+    resetLayersStore()
+  })
+
+  it('draws theirs only once the stored layer loads, with the tools locked until then', async () => {
+    const answers: Array<() => void> = []
+    getAnnotations.mockImplementation(
+      () => new Promise((resolve) => answers.push(() => resolve(withMember())))
+    )
+    await openViewer()
+    expect(button('Rectangle').disabled).toBe(true)
+    expect(theirsDrawn()).toEqual([])
+    answers.splice(0).forEach((answer) => answer())
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    expect(drawn()).toEqual(['saved'])
+    expect(button('Rectangle').disabled).toBe(false)
+  })
+
+  it('counts neither a change of theirs nor a switch in Layers as a change to save', async () => {
+    const { client } = await openViewer()
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    theirs = [THEIRS, { ...THEIRS, id: 'theirs-2' }]
+    await act(() => client.invalidateQueries({ queryKey: queryKeys.annotations('cap1') }))
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs', 'theirs-2']))
+    switchOff('B')
+    switchOff('own')
+    await outwait()
+    expect(status()).toBe('')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('shows what a sync round brings, and puts no stored layer over a save in flight', async () => {
+    const { client } = await openViewer()
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    theirs = [THEIRS, { ...THEIRS, id: 'theirs-2' }]
+    act(() => refetchAnnotationsAfterSync(client))
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs', 'theirs-2']))
+
+    let answer = () => {}
+    save.mockImplementation(
+      (params: SaveAnnotationsParams) =>
+        new Promise((resolve) => (answer = () => resolve(storeLayer(params))))
+    )
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    theirs = [THEIRS]
+    const reads = getAnnotations.mock.calls.length
+    await act(async () => refetchAnnotationsAfterSync(client))
+    expect(getAnnotations).toHaveBeenCalledTimes(reads)
+    expect(drawn()).toEqual(['saved', 'box'])
+    // The answer reads again, and so shows what that round brought.
+    await act(async () => answer())
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    expect(drawn()).toEqual(['saved', 'box'])
+  })
+
+  it('says only they can change theirs at once, above the Undo of a delete', async () => {
+    await openViewer()
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    fireEvent.click(screen.getByText('select saved'))
+    fireEvent.click(button('Delete selected shape'))
+    fireEvent.click(screen.getByText('theirs'))
+    const message = screen.getByTestId('annotation-read-only-toast')
+    const undo = screen.getByTestId('annotation-delete-toast')
+    expect(message.textContent).toContain('Only B Member can change this.')
+    const bottom = (el: HTMLElement) => parseFloat(el.parentElement!.style.bottom)
+    expect(bottom(message) - bottom(undo)).toBe(46)
+    fireEvent.click(within(undo).getByRole('button', { name: /^Undo/ }))
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+  })
+
+  it("saves this installation's annotations alone, and keeps theirs on screen", async () => {
+    await openViewer()
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    expect(save.mock.calls[0][0].shapes).toEqual([STORED, BOX])
+    await waitFor(() => expect(status()).toBe('Saved'))
+    expect(theirsDrawn()).toEqual(['theirs'])
+  })
+
+  it("dims the drawing tools while this Operator's own are off, and points at Layers", async () => {
+    await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    fireEvent.click(button('Rectangle'))
+    switchOff('own')
+    await waitFor(() => expect(drawn()).toEqual([]))
+    expect(theirsDrawn()).toEqual(['theirs'])
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Rectangle').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe(
+      'Your annotations are off in Layers'
+    )
+    fireEvent.click(button('Rectangle'))
+    expect(button('Rectangle').getAttribute('aria-pressed')).toBe('false')
+    expect(useLayersStore.getState().tab).toBe('layers')
+    switchOff('own', false)
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    expect(button('Rectangle').getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it("lets go of the selection and of what is half drawn when this Operator's own go off", async () => {
+    await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    const selected = () => screen.getByTestId('canvas-selected').textContent
+    for (const start of ['select saved', 'open label']) {
+      fireEvent.click(screen.getByText(start))
+      expect([selected(), screen.queryByTestId('canvas-draft')?.textContent ?? '']).toContain(
+        start === 'select saved' ? 'saved' : 'label'
+      )
+      switchOff('own')
+      await waitFor(() => expect(drawn()).toEqual([]))
+      switchOff('own', false)
+      await waitFor(() => expect(drawn()).toEqual(['saved']))
+      expect(selected()).toBe('')
+      expect(screen.queryByTestId('canvas-draft')).toBeNull()
+    }
   })
 })
 

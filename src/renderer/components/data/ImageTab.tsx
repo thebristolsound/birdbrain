@@ -466,6 +466,7 @@ export function ImageExhibitEditor({
           onStopAnnotating={onDone}
           overlayVisible={overlayVisible}
           setOverlayVisible={setOverlayVisible}
+          layers={false}
           redaction={false}
           backLeaves
           placeAtFit

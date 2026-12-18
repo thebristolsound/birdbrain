@@ -949,10 +949,10 @@ describe('AnnotationEditor pin popover', () => {
     fireEvent.click(await screen.findByText('canvas pin 1'))
 
     const popover = screen.getByTestId('pin-popover')
-    expect(within(popover).getByTestId('pin-note-text').textContent).toBe('Their note')
+    expect(within(popover).getByTestId('pin-note-read-only').textContent).toBe('Their note')
     expect(within(popover).queryByTitle('Edit note')).toBeNull()
     expect(within(popover).queryByRole('button', { name: 'Delete pin' })).toBeNull()
-    expect(popover.textContent).toContain('Read-only')
+    expect(within(popover).getByRole('img', { name: 'Read-only' })).not.toBeNull()
   })
 
   it('opens a saved pin on its note, meta line and delete control', async () => {

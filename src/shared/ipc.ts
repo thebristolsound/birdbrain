@@ -1494,7 +1494,8 @@ export interface IpcInvokeContract {
   'wayback:unpin': { args: [refId: string]; result: boolean }
 
   'annotations:get': { args: [captureId: string]; result: AnnotationsBundle }
-  'annotations:save': { args: [params: SaveAnnotationsParams]; result: CaptureAnnotations }
+  // Null when the save left this installation with no layer, as one with no shapes does.
+  'annotations:save': { args: [params: SaveAnnotationsParams]; result: CaptureAnnotations | null }
   'annotations:delete': { args: [captureId: string]; result: void }
   'annotations:upsertPin': { args: [params: UpsertAnnotationPinParams]; result: AnnotationPin }
   'annotations:deletePin': { args: [pinId: string, captureId: string]; result: void }

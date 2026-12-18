@@ -39,6 +39,10 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
+import {
+  HIDDEN_MEMBERS_KEY,
+  resetLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
 import { stubMatchMedia } from './matchMediaStub'
 import { pinNonUtcTimeZone } from './timeZoneStub'
 import { MAC_PLATFORM, restorePlatform, stubPlatform } from '../renderer/platformStub'
@@ -975,5 +979,144 @@ describe('CaptureDetailsPanel with no annotations', () => {
     await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
     await nextTurn()
     expect(screen.queryByTestId('capture-details-annotations')).toBeNull()
+  })
+})
+
+// #2547: a Shared Case has a Layers tab beside Pins, with a switch for each member.
+describe('CaptureDetailsPanel Layers tab', () => {
+  const rosterEntry = (installationId: string, code: string, name: string, index: number) => ({
+    caseId: 'case1',
+    installationId,
+    publicKeyPem: 'pem',
+    memberCode: code,
+    operatorName: name,
+    nodeId: `node-${code}`,
+    role: index === 0 ? 'owner' : 'member',
+    addedAtIndex: index,
+    revokedAtIndex: null,
+    fingerprint: null
+  })
+
+  function stubShared(sharedAt: string | null) {
+    fakeBridge({
+      notes: { list: vi.fn(async () => []) },
+      tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
+      captures: {
+        listFavorites: vi.fn(async () => []),
+        toggleFavorite,
+        getContent: vi.fn(async () => 'AAAA')
+      },
+      settings: { get: settingsGet, update: settingsUpdate },
+      cases: {
+        get: vi.fn(async () => ({
+          id: 'case1',
+          name: 'Ferry Line',
+          sharedAt,
+          isDemo: false,
+          archived: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z'
+        }))
+      },
+      sharing: {
+        getMembers: vi.fn(async () => ({
+          caseId: 'case1',
+          installationId: 'inst-rv',
+          isOwner: true,
+          members: [
+            rosterEntry('inst-rv', 'RV', 'R. Vance', 0),
+            rosterEntry('inst-jl', 'JL', 'J. Lind', 1)
+          ],
+          invites: [],
+          pendingJoins: []
+        }))
+      },
+      manifest: {
+        snapshot: vi.fn(async () => ({
+          caseId: 'case1',
+          entries: [],
+          chain: { valid: true },
+          signers: [],
+          head: null,
+          citationRule: { prefixed: true, localMemberCode: 'RV' }
+        }))
+      },
+      annotations: {
+        get: vi.fn(async () => ({
+          annotations: null,
+          pins: [],
+          deletedPins: [],
+          others: [
+            {
+              authorInstallationId: 'inst-jl',
+              authorName: 'J. Lind',
+              authorHue: 1,
+              leftAt: null,
+              hasLayer: true,
+              verified: true,
+              layer: {
+                captureId: 'cap1',
+                schemaVersion: 1,
+                shapes: [
+                  {
+                    kind: 'rect',
+                    id: 'j1',
+                    x: 1,
+                    y: 1,
+                    w: 9,
+                    h: 9,
+                    stroke: '#000',
+                    strokeWidth: 2
+                  }
+                ],
+                imageWidth: 100,
+                imageHeight: 100,
+                updatedAt: 'now',
+                updatedBy: null
+              },
+              pins: [],
+              deletedPins: []
+            }
+          ]
+        }))
+      }
+    })
+  }
+
+  afterEach(() => {
+    localStorage.clear()
+    resetLayersStore()
+  })
+
+  it("switches a member's annotations off for this Case, and remembers it", async () => {
+    stubShared('2026-12-10T00:00:00.000Z')
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    fireEvent.click(await within(section).findByRole('tab', { name: /Layers/ }))
+    const rows = await within(section).findAllByTestId('layers-row')
+    expect(rows.map((r) => r.getAttribute('data-member'))).toEqual(['own', 'inst-jl'])
+    expect(within(rows[0]).getByTestId('layers-row-line').textContent).toBe('No annotations here')
+    expect(within(rows[1]).getByTestId('layers-row-line').textContent).toBe('1 annotation · 0 pins')
+    fireEvent.click(within(rows[1]).getByRole('switch'))
+    await waitFor(() =>
+      expect(within(section).getAllByTestId('layers-row-line')[1].textContent).toBe(
+        '1 annotation · 0 pins · hidden'
+      )
+    )
+    expect(within(section).getByRole('switch').getAttribute('aria-checked')).toBe('false')
+    expect(JSON.parse(localStorage.getItem(HIDDEN_MEMBERS_KEY)!)).toEqual({ case1: ['inst-jl'] })
+  })
+
+  it('has no Layers tab in a Case that is not shared', async () => {
+    stubShared(null)
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    await waitFor(() => expect(window.birdbrain.cases.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(
+      within(section)
+        .getAllByRole('tab')
+        .map((t) => t.textContent)
+    ).toEqual(['Pins0'])
   })
 })

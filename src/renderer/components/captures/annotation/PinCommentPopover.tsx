@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { EditorContent } from '@tiptap/react'
-import { TriangleAlert, Trash2 } from 'lucide-react'
+import { Lock, TriangleAlert, Trash2 } from 'lucide-react'
 import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
 import { mentionSuggestionOpen } from '@renderer/components/notes/mention/mentionSuggestion'
 
@@ -12,6 +12,8 @@ export interface PinNoteText {
 
 interface Props {
   open: boolean
+  // Another member's pin (#2546): its note shows, and nothing edits or deletes it.
+  readOnly?: boolean
   // A pin dropped in this sitting and not yet given its note. Cancel discards
   // it; a saved pin opens on its note instead, with a delete control.
   isDraft: boolean
@@ -26,8 +28,6 @@ interface Props {
   unsaved?: PinNoteText
   // The text is kept as plain text on the pin alone, with no Note behind it.
   plainText?: boolean
-  // Another member's pin: its note is shown and not edited.
-  readOnly?: boolean
   meta: string
   // Shown above the note: what the report does with this pin.
   warning?: string
@@ -36,7 +36,7 @@ interface Props {
   style?: CSSProperties
   saving?: boolean
   onSave: (text: PinNoteText) => void
-  onDiscardUnsaved: () => void
+  onDiscardUnsaved?: () => void
   onCancelDraft: () => void
   onDelete: () => void
   onClose: () => void
@@ -47,6 +47,7 @@ export const PIN_NOTE_PLAIN_PLACEHOLDER = 'Add a note.'
 
 export function PinCommentPopover({
   open,
+  readOnly = false,
   isDraft,
   pinId,
   caseId,
@@ -55,7 +56,6 @@ export function PinCommentPopover({
   initialBodyDoc,
   unsaved,
   plainText = false,
-  readOnly = false,
   meta,
   warning,
   style,
@@ -77,7 +77,7 @@ export function PinCommentPopover({
 
   const composing = !readOnly && (isDraft || editing || unsaved !== undefined)
   const cancel = () => {
-    onDiscardUnsaved()
+    onDiscardUnsaved?.()
     if (isDraft) onCancelDraft()
     else setEditing(false)
   }
@@ -131,7 +131,7 @@ export function PinCommentPopover({
             {/* Clicking the note is how a pin's own note is corrected after it is saved. */}
             {readOnly ? (
               <p
-                data-testid="pin-note-text"
+                data-testid="pin-note-read-only"
                 className="whitespace-pre-wrap break-words text-[11px] leading-[1.55] text-text-primary"
               >
                 {initialBody || <span className="italic text-text-faint">No note</span>}
@@ -148,11 +148,16 @@ export function PinCommentPopover({
               </button>
             )}
             <div className="mt-2 flex items-center gap-1.5">
+              {readOnly && (
+                <Lock
+                  role="img"
+                  aria-label="Read-only"
+                  className="h-3 w-3 shrink-0 text-text-faint"
+                />
+              )}
               <span className="text-[10px] text-text-faint">{meta}</span>
               <span className="flex-1" />
-              {readOnly ? (
-                <span className="text-[10px] text-text-faint">Read-only</span>
-              ) : (
+              {!readOnly && (
                 <button
                   type="button"
                   onClick={onDelete}

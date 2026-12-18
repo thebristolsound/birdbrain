@@ -97,14 +97,16 @@ export function PinShape({
 
   return (
     <Group x={shape.x} y={shape.y} scaleX={1 / scale} scaleY={1 / scale} listening={listening}>
-      <Circle
-        ref={rippleRef}
-        radius={RIPPLE_FROM}
-        stroke={ACCENT}
-        strokeWidth={2}
-        opacity={0}
-        listening={false}
-      />
+      {dropped && (
+        <Circle
+          ref={rippleRef}
+          radius={RIPPLE_FROM}
+          stroke={ACCENT}
+          strokeWidth={2}
+          opacity={0}
+          listening={false}
+        />
+      )}
       <Group ref={markerRef}>
         <Group rotation={tilt}>
           <Path

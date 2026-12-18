@@ -24,6 +24,17 @@ import { CaptureTextPanel } from '@renderer/components/captures/CaptureTextPanel
 import { LegacyHtmlViewer } from '@renderer/components/captures/LegacyHtmlViewer'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
 import {
+  useHiddenMembers,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
+import { OWN_LAYER } from '@renderer/components/captures/annotation/memberLayers'
+import { caseQueryOptions } from '@renderer/lib/api/cases'
+import {
+  ReadOnlyToast,
+  TOAST_STEP,
+  useReadOnlyToast
+} from '@renderer/components/captures/annotation/ReadOnlyToast'
+import {
   AnnotationBanner,
   failureDetails
 } from '@renderer/components/captures/annotation/AnnotationBanner'
@@ -426,7 +437,7 @@ export function CaptureViewer() {
               <ScreenshotTabPanel
                 key={capture.id}
                 captureId={capture.id}
-                caseId={caseId}
+                caseId={capture.caseId}
                 imageUrl={`data:image/png;base64,${content}`}
                 title={capture.title || hostname}
                 annotating={annotating}
@@ -548,7 +559,11 @@ function ScreenshotOnlyNote({ onOpen }: { onOpen: () => void }) {
 interface ScreenshotTabPanelProps {
   // The Capture whose screenshot this is, or an image Exhibit (#2552): its id names the layer.
   captureId: string
+  // The Case a pin's note is saved in (#2540), whose members Layers can switch off (#2547).
   caseId: string
+  // False on an image Exhibit, which has no Layers tab to switch anyone back on, so the switches
+  // do not reach it.
+  layers?: boolean
   imageUrl: string
   title: string
   annotating: boolean
@@ -583,6 +598,7 @@ export function ScreenshotTabPanel({
   onStopAnnotating,
   overlayVisible,
   setOverlayVisible,
+  layers = true,
   redaction = true,
   backLeaves = false,
   placeAtFit = false
@@ -668,6 +684,20 @@ export function ScreenshotTabPanel({
     setOverlayVisible(next)
   }
 
+  // The Layers tab is there only in a Shared Case (#2547). Its first row can switch this Operator's
+  // own annotations off, and then, as behind the eye, nothing of theirs can be drawn or changed.
+  const { data: caseRecord } = useQuery({ ...caseQueryOptions(caseId), enabled: layers })
+  const hasLayers = layers && !!caseRecord?.sharedAt
+  const ownHidden = useHiddenMembers(caseId).includes(OWN_LAYER) && hasLayers
+  const canEdit = overlayVisible && !ownHidden && !previewing
+  useEffect(() => {
+    if (!ownHidden) return
+    if (isDrawingTool(editor.tool)) editor.setTool('select')
+    editor.cancelDraft()
+    editor.select(null)
+    // Only the switch acts; the editor it reads is the one current then.
+  }, [ownHidden])
+
   // Lets go of what editing holds: the color panel, the selection and the shape half drawn.
   const putEditingDown = () => {
     setStyleOpen(false)
@@ -743,7 +773,19 @@ export function ScreenshotTabPanel({
   // The preview undoes nothing, so it ends the toast's offer as leaving annotating does.
   const deleteToast = useDeleteToast(editor, annotating && !previewing)
   // Its Undo would bring back a shape the Operator cannot see, so it waits while hidden (#2565).
-  const deleteOffer = overlayVisible ? deleteToast.deletion : null
+  const deleteOffer = overlayVisible && !ownHidden ? deleteToast.deletion : null
+  // A try at changing another member's annotation (#2546). It stands above the delete toast when
+  // both show.
+  const readOnlyToast = useReadOnlyToast(annotating && !previewing && overlayVisible)
+  const openLayers = () => {
+    readOnlyToast.dismiss()
+    useLayersStore.getState().openLayers()
+  }
+  // A dimmed tool points at what hid the annotations: the eye, or the switch in Layers.
+  const pointAtHidden = () => {
+    if (overlayVisible && ownHidden) openLayers()
+    else nudgeEye()
+  }
 
   const zoomBy = (delta: number) => zoomPan.zoomStep(delta, zoomMs)
   const fit = () => zoomPan.fit(zoomMs)
@@ -762,10 +804,11 @@ export function ScreenshotTabPanel({
     size: editor.size,
     setSize: editor.setSize,
     overlayVisible,
+    ownHidden,
     setOverlayVisible: requestOverlayVisible,
     previewing,
     eyeNudges,
-    onDimmedTool: nudgeEye,
+    onDimmedTool: pointAtHidden,
     styleOpen,
     setStyleOpen,
     redaction,
@@ -781,13 +824,13 @@ export function ScreenshotTabPanel({
           backWaiting={backLeaves && saveFailed !== null}
           // Nothing hidden changes where the Operator cannot see it (#2565), and the preview changes
           // nothing stored.
-          canUndo={overlayVisible && !previewing && editor.canUndo}
-          canRedo={overlayVisible && !previewing && editor.canRedo}
+          canUndo={canEdit && editor.canUndo}
+          canRedo={canEdit && editor.canRedo}
           onUndo={editor.undo}
           onRedo={editor.redo}
-          canDelete={overlayVisible && !previewing && editor.selectedIds.length > 0}
+          canDelete={canEdit && editor.selectedIds.length > 0}
           onDelete={() => {
-            if (overlayVisible && !previewing) editor.removeSelected()
+            if (canEdit) editor.removeSelected()
           }}
           previewing={previewing}
           onPreviewChange={redaction ? requestPreview : undefined}
@@ -838,6 +881,7 @@ export function ScreenshotTabPanel({
                 key={captureId}
                 captureId={captureId}
                 caseId={caseId}
+                ownVisible={!ownHidden}
                 imageUrl={imageUrl}
                 imageWidth={dims.w}
                 imageHeight={dims.h}
@@ -847,7 +891,7 @@ export function ScreenshotTabPanel({
                 zoomPan={zoomPan}
                 overlayVisible={overlayVisible}
                 toggleOverlay={() => requestOverlayVisible(!overlayVisible)}
-                nudgeHidden={nudgeEye}
+                nudgeHidden={pointAtHidden}
                 annotating={annotating}
                 previewing={previewing}
                 onStartAnnotating={onStartAnnotating}
@@ -858,6 +902,8 @@ export function ScreenshotTabPanel({
                 oneToOne={oneToOne}
                 redaction={redaction}
                 reveal={(x, y) => zoomPan.reveal(x, y, zoomMs)}
+                onReadOnly={readOnlyToast.show}
+                endPreview={() => setPreviewOn(false)}
               />
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}
@@ -867,8 +913,11 @@ export function ScreenshotTabPanel({
                   key="hint"
                   tool={editor.tool}
                   overlayVisible={overlayVisible}
+                  ownHidden={ownHidden}
                   drawing={
-                    (editor.draft !== null && editor.draft.kind !== 'label') || deleteOffer !== null
+                    (editor.draft !== null && editor.draft.kind !== 'label') ||
+                    deleteOffer !== null ||
+                    readOnlyToast.shown !== null
                   }
                   labelHint={
                     editor.draft?.kind === 'label'
@@ -885,6 +934,15 @@ export function ScreenshotTabPanel({
                   selectedCount={editor.selectedIds.length}
                   docked={docked}
                   barHeight={barHeight}
+                />
+              )}
+              {readOnlyToast.shown && (
+                <ReadOnlyToast
+                  key={`read-only-${readOnlyToast.shown.seq}`}
+                  name={readOnlyToast.shown.name}
+                  // Above a delete's Undo, which stays in reach.
+                  bottom={hintBottom(docked, barHeight) + (deleteOffer ? TOAST_STEP : 0)}
+                  onOpenLayers={hasLayers ? openLayers : undefined}
                 />
               )}
               {deleteOffer && (

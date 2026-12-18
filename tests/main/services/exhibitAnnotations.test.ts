@@ -115,7 +115,7 @@ describe('annotations on an image Exhibit (#2552)', () => {
     saveAnnotationsOf({ captureId: exhibit.id, shapes: [ARROW], imageWidth: 1, imageHeight: 1 })
     upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
 
-    const { annotations, pins } = getAnnotationsOf(exhibit.id)
+    const { annotations, pins } = getAnnotationsOf(exhibit.id, storageRoot)
     expect(annotations).toMatchObject({
       captureId: exhibit.id,
       shapes: [ARROW],
@@ -138,10 +138,10 @@ describe('annotations on an image Exhibit (#2552)', () => {
     const save = (next: AnnotationShape[]) =>
       saveAnnotationsOf({ captureId: id, shapes: next, imageWidth: 9, imageHeight: 9 })
     save(shapes)
-    expect(getAnnotationsOf(id).annotations?.shapes).toEqual(shapes)
+    expect(getAnnotationsOf(id, storageRoot).annotations?.shapes).toEqual(shapes)
     expect(() => save([{ ...shapes[0], text: ' ' } as AnnotationShape])).toThrow(/"label"/)
     expect(() => save([{ ...shapes[1], points: [1, 3] } as AnnotationShape])).toThrow(/"draw"/)
-    expect(getAnnotationsOf(id).annotations?.shapes).toEqual(shapes)
+    expect(getAnnotationsOf(id, storageRoot).annotations?.shapes).toEqual(shapes)
   })
 
   it('numbers pins from 1 on each image, keeps gaps after a delete, and edits a pin in place', async () => {
@@ -154,12 +154,14 @@ describe('annotations on an image Exhibit (#2552)', () => {
     upsertPinOf({ captureId: first.id, id: two.id, body: 'Two, edited' })
     const three = upsertPinOf({ captureId: first.id, body: 'Three' })
 
-    expect(getAnnotationsOf(first.id).pins.map(({ number, body }) => [number, body])).toEqual([
+    expect(
+      getAnnotationsOf(first.id, storageRoot).pins.map(({ number, body }) => [number, body])
+    ).toEqual([
       [2, 'Two, edited'],
       [3, 'Three']
     ])
     expect(three.number).toBe(3)
-    expect(getAnnotationsOf(second.id).pins.map(({ number }) => number)).toEqual([1])
+    expect(getAnnotationsOf(second.id, storageRoot).pins.map(({ number }) => number)).toEqual([1])
   })
 
   // A layer a member sent can draw a pin of another Capture or image, which the editor then offers
@@ -186,13 +188,15 @@ describe('annotations on an image Exhibit (#2552)', () => {
           `Pin ${pin.id} is `
         )
         deletePinOf(pin.id, other)
-        expect(getAnnotationsOf(holder).pins).toEqual([pin])
+        expect(getAnnotationsOf(holder, storageRoot).pins).toEqual([pin])
         deletePinOf(pin.id, holder)
         expect(() => restorePinOf(pin.id, other)).toThrow(`Pin ${pin.id} is not held on ${other}`)
-        expect(getAnnotationsOf(holder).pins).toEqual([])
+        expect(getAnnotationsOf(holder, storageRoot).pins).toEqual([])
         restorePinOf(pin.id, holder)
-        expect(getAnnotationsOf(holder).pins).toMatchObject([{ id: pin.id, body: 'Held' }])
-        expect(getAnnotationsOf(other).pins).toEqual([])
+        expect(getAnnotationsOf(holder, storageRoot).pins).toMatchObject([
+          { id: pin.id, body: 'Held' }
+        ])
+        expect(getAnnotationsOf(other, storageRoot).pins).toEqual([])
       }
     }
   )
@@ -203,7 +207,7 @@ describe('annotations on an image Exhibit (#2552)', () => {
     saveAnnotationsOf({ captureId: exhibit.id, shapes: [ARROW], imageWidth: 1, imageHeight: 1 })
     upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
     deleteAnnotationsOf(exhibit.id)
-    const { annotations, pins } = getAnnotationsOf(exhibit.id)
+    const { annotations, pins } = getAnnotationsOf(exhibit.id, storageRoot)
     expect(annotations).toBeNull()
     expect(pins.map(({ body }) => body)).toEqual(['Moored'])
   })
@@ -233,7 +237,7 @@ describe('annotations on an image Exhibit (#2552)', () => {
         imageHeight: 1
       })
     ).toThrow(/takes no Redaction/)
-    expect(getAnnotationsOf(exhibit.id).annotations?.shapes).toEqual([ARROW])
+    expect(getAnnotationsOf(exhibit.id, storageRoot).annotations?.shapes).toEqual([ARROW])
 
     const capture = insertCapture({
       caseId,
@@ -262,6 +266,53 @@ describe('annotations on an image Exhibit (#2552)', () => {
     expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
   })
 
+  // #2546 and #2547 name a Capture in every criterion, so an image Exhibit reads and stores what it
+  // did before them: one layer, this installation's once it has one, an empty one included.
+  it('reads one layer on an image and stores an empty one, where a Capture reads every author', async () => {
+    const exhibit = await commit('pier.png', PNG)
+    const captureId = insertCapture({
+      caseId,
+      url: 'https://example.com',
+      title: 'Page',
+      hash: 'a'.repeat(64),
+      timestamp: '2026-12-18T00:00:00.000Z'
+    }).id
+    const theirs = { ...ARROW, id: 'theirs' }
+    for (const [table, column, id] of [
+      ['annotations', 'capture_id', captureId],
+      ['exhibit_annotations', 'exhibit_id', exhibit.id]
+    ]) {
+      getDb()
+        .prepare(
+          `INSERT INTO ${table} (${column}, schema_version, shapes_json, image_width, image_height,
+             updated_at, author_installation_id, version)
+           VALUES (?, 1, ?, 1, 1, '2026-12-18T00:00:00.000Z', 'member-1', 1)`
+        )
+        .run(id, JSON.stringify([theirs]))
+    }
+    const read = (id: string) => getAnnotationsOf(id, storageRoot)
+    const layer = (captureId: string, shapes: AnnotationShape[]) =>
+      saveAnnotationsOf({ captureId, shapes, imageWidth: 1, imageHeight: 1 })
+
+    expect(read(exhibit.id).annotations?.shapes).toEqual([theirs])
+    expect(read(exhibit.id)).not.toHaveProperty('others')
+    expect(read(captureId).annotations).toBeNull()
+    expect(read(captureId).others?.map((o) => o.layer?.shapes)).toEqual([[theirs]])
+
+    expect(layer(exhibit.id, [ARROW])?.shapes).toEqual([ARROW])
+    expect(layer(exhibit.id, [])?.shapes).toEqual([])
+    expect(read(exhibit.id).annotations?.shapes).toEqual([])
+    expect(layer(captureId, [ARROW])?.shapes).toEqual([ARROW])
+    expect(layer(captureId, [])).toBeNull()
+    const stored = getDb()
+      .prepare(
+        "SELECT shapes_json FROM exhibit_annotations WHERE author_installation_id = 'member-1'"
+      )
+      .pluck()
+      .get()
+    expect(stored).toBe(JSON.stringify([theirs]))
+  })
+
   it('refuses to write a pin under an id the other surface holds, both ways', async () => {
     const exhibit = await commit('pier.png', PNG)
     const captureId = insertCapture({
@@ -280,8 +331,12 @@ describe('annotations on an image Exhibit (#2552)', () => {
     expect(() => upsertPinOf({ captureId: exhibit.id, id: onCapture.id, body: 'x' })).toThrow(
       /held in annotation_pins/
     )
-    expect(getAnnotationsOf(captureId).pins.map(({ body }) => body)).toEqual(['Capture'])
-    expect(getAnnotationsOf(exhibit.id).pins.map(({ body }) => body)).toEqual(['Image'])
+    expect(getAnnotationsOf(captureId, storageRoot).pins.map(({ body }) => body)).toEqual([
+      'Capture'
+    ])
+    expect(getAnnotationsOf(exhibit.id, storageRoot).pins.map(({ body }) => body)).toEqual([
+      'Image'
+    ])
   })
 
   it('removes the layer and pins of an image with its Case', async () => {
@@ -366,7 +421,9 @@ describe('annotations on an image Exhibit (#2552)', () => {
       deleteNote(pin.id)
       expect(pinRow(pin.id)).toMatchObject({ body: '', gone: 0 })
       expect(noteRow(pin.id)).toMatchObject({ gone: 1, version: pinRow(pin.id).version })
-      expect(getAnnotationsOf(exhibit.id).pins).toMatchObject([{ body: '', noteState: 'deleted' }])
+      expect(getAnnotationsOf(exhibit.id, storageRoot).pins).toMatchObject([
+        { body: '', noteState: 'deleted' }
+      ])
     })
 
     it('goes and comes back with its pin, and its deleted text is emptied with it', async () => {
@@ -420,7 +477,7 @@ describe('annotations on an image Exhibit (#2552)', () => {
       const second = upsertPinOf({ captureId: exhibit.id, body: 'two' })
       deletePinOf(second.id, exhibit.id)
       expect(held(second.id)).toEqual({ number: 2, body: 'two', gone: 1 })
-      expect(getAnnotationsOf(exhibit.id).deletedPins).toEqual([2])
+      expect(getAnnotationsOf(exhibit.id, storageRoot).deletedPins).toEqual([2])
       expect(restorePinOf(second.id, exhibit.id)).toMatchObject({
         id: second.id,
         number: 2,

@@ -1368,6 +1368,9 @@ export const LOG_CODES = [
   // The same step found pins whose own copy differs from their Note, as an older release opened
   // on this database leaves them. The Note's text is the one shown.
   'db.pin_notes_differ',
+  // Another member's annotation layer this version cannot read (#2546). Layers says so, and this
+  // installation's annotations still open.
+  'db.member_annotations_unreadable',
   // An imported row whose path the startup repair (#1610) could not point at
   // a file: none or several carry its id, or the directory could not be read.
   // The row keeps the bare Case id as its path and is retried next launch.
@@ -1426,6 +1429,8 @@ export const LOG_CODES = [
   'sharing.sync_off',
   'sharing.sync_start_failed',
   'sharing.case_sync_failed',
+  // The Owner's chain could not be read for the date a member left, so Layers leaves it out.
+  'sharing.member_left_unreadable',
   // The launched browser (#1831): a launch that failed, with its error code; a Capture Session
   // Birdbrain ended because a response bypassed the Egress proxy, because a tab stayed open
   // after its setup failed and so sent no responses to check, or because the Egress changed; a
@@ -1973,6 +1978,37 @@ export interface AnnotationsBundle {
   pins: AnnotationPin[]
   // The numbers of the same author's deleted pins on the Capture, which no pin takes again
   // (#2538). The Pins tab shows a row for each.
+  deletedPins: number[]
+  // This installation's id, when `annotations` is still stored under it, as an archive a colleague
+  // exported brings this Operator's work back. The report then chooses among the ids.
+  annotationsAuthor?: string
+  // Set when a save with no shapes is stored as an empty layer, because that work under this
+  // installation's id would show again without one. Any other such save removes the layer.
+  keepsEmptyLayer?: true
+  // Every other author's annotations on the Capture, which this installation shows and never
+  // writes (#2546). Only the editor's read fills it, and `annotations`, `pins` and `deletedPins`
+  // are then this installation's alone. The report's read leaves it out.
+  others?: MemberAnnotations[]
+}
+
+// One other author's annotations on a Capture (#2546).
+export interface MemberAnnotations {
+  authorInstallationId: string
+  // The name the Case roster holds for the author, or null when it holds none.
+  authorName: string | null
+  authorHue: RosterHue
+  // When the author left the Case, from the Owner's chain; null when they have not, or when no
+  // chain here says. Their annotations stay.
+  leftAt: string | null
+  // True only when every row of the author's here verifies under the key the roster holds for
+  // them: a row with no signature, or no key to check it with, does not pass. Their annotations
+  // are shown either way, and say that they are not verified when this is false.
+  verified: boolean
+  // A live layer row of theirs is held. With `layer` null, this version cannot read it. Until
+  // #2549 the report prints the first such author's layer when this installation has none.
+  hasLayer: boolean
+  layer: CaptureAnnotations | null
+  pins: AnnotationPin[]
   deletedPins: number[]
 }
 

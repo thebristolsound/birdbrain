@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, render, screen, fireEvent, cleanup, within } from '@testing-library/react'
 import type { AnnotationPin } from '@shared/types'
 import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { useAppStore } from '@renderer/stores/appStore'
+import {
+  resetLayersStore,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
+import type { LayerRow } from '@renderer/components/captures/annotation/memberLayers'
 import { stubMatchMedia } from './matchMediaStub'
 
 const pin = (number: number, body: string): AnnotationPin => ({
@@ -214,5 +219,228 @@ describe('PinsTab', () => {
     rerender(<PinsTab captureId="cap2" pins={[pin(1, 'other')]} deletedPins={[]} />)
     const row = screen.getAllByTestId('pins-tab-row')[0]
     expect(row.firstElementChild?.className).not.toContain('absolute inset-0')
+  })
+})
+
+// #2546: two members can each have a pin 1, so each author's pins stand under their name.
+describe("PinsTab with another member's pins", () => {
+  const theirs = (number: number, body: string): AnnotationPin => ({
+    ...pin(number, body),
+    id: `b${number}`
+  })
+
+  function renderShared(own = [pin(1, 'Login form')], ownDeleted: number[] = []) {
+    return render(
+      <PinsTab
+        captureId="cap1"
+        pins={own}
+        deletedPins={ownDeleted}
+        ownName="Owner Operator"
+        members={[
+          {
+            authorInstallationId: 'B',
+            name: 'B Member',
+            hue: 1,
+            verified: true,
+            pins: [theirs(1, 'Their login note'), theirs(3, 'Their footer')],
+            deletedPins: [2]
+          }
+        ]}
+      />
+    )
+  }
+
+  it("lists this Operator's pins, then the member's, each under its author", () => {
+    renderShared()
+    expect(screen.getByRole('tab', { name: /Pins/ }).textContent).toBe('Pins3')
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent)
+    expect(items).toEqual([
+      'Owner OperatorYou1',
+      expect.stringContaining('Login form'),
+      'B MemberRead-only2',
+      expect.stringContaining('Their login note'),
+      'Pin 2 deleted. Numbers are never reused.',
+      expect.stringContaining('Their footer')
+    ])
+    const rows = screen.getAllByTestId('pins-tab-row')
+    expect(rows.map((r) => r.getAttribute('data-pin-id'))).toEqual(['p1', 'b1', 'b3'])
+    expect(within(rows[0]).getByText('Pin 1:')).toBeDefined()
+    expect(within(rows[1]).getByText("B Member's pin 1:")).toBeDefined()
+    expect(rows[1].textContent).toContain('Note by B Member')
+  })
+
+  it("chooses the member's pin by its own record, not by its number", () => {
+    renderShared()
+    fireEvent.click(screen.getAllByTestId('pins-tab-row')[1])
+    expect(usePinFocusStore.getState().request).toMatchObject({ captureId: 'cap1', pinId: 'b1' })
+    act(() => usePinFocusStore.getState().setSelected('cap1', ['b1']))
+    const rows = screen.getAllByTestId('pins-tab-row')
+    expect(rows.map((r) => r.getAttribute('aria-current'))).toEqual([null, 'true', null])
+  })
+
+  it('filters every author’s pins and drops a group the filter empties', () => {
+    renderShared()
+    fireEvent.change(screen.getByTestId('pins-filter'), { target: { value: 'footer' } })
+    expect(screen.getAllByTestId('pins-tab-group').map((g) => g.textContent)).toEqual([
+      'B MemberRead-only2'
+    ])
+    expect(screen.getAllByTestId('pins-tab-row').map((r) => r.getAttribute('data-pin-id'))).toEqual(
+      ['b3']
+    )
+  })
+
+  it("says so beside an author's name when their rows did not verify", () => {
+    render(
+      <PinsTab
+        captureId="cap1"
+        pins={[]}
+        deletedPins={[]}
+        members={[
+          {
+            authorInstallationId: 'Z',
+            name: 'Unknown member',
+            hue: 1,
+            verified: false,
+            pins: [theirs(1, 'A restored note')],
+            deletedPins: []
+          }
+        ]}
+      />
+    )
+    expect(screen.getByTestId('pins-tab-group').textContent).toBe(
+      'Unknown memberRead-onlynot verified1'
+    )
+    expect(screen.getByTestId('pins-tab-note').textContent).toBe('A restored note')
+  })
+
+  it('looks as before when no other member has a pin here', () => {
+    render(
+      <PinsTab
+        captureId="cap1"
+        pins={pins}
+        deletedPins={[2]}
+        ownName="Owner Operator"
+        members={[
+          {
+            authorInstallationId: 'B',
+            name: 'B Member',
+            hue: 1,
+            verified: true,
+            pins: [],
+            deletedPins: []
+          }
+        ]}
+      />
+    )
+    expect(screen.queryAllByTestId('pins-tab-group')).toHaveLength(0)
+    expect(screen.getAllByTestId('pins-tab-row')).toHaveLength(3)
+  })
+})
+
+// #2547: in a Shared Case the section has a Layers tab beside Pins.
+describe('PinsTab with a Layers tab', () => {
+  const rows: LayerRow[] = [
+    {
+      key: 'own',
+      kind: 'self',
+      name: 'R. Vance',
+      code: 'RV',
+      hue: 'accent',
+      line: '6 annotations · 3 pins',
+      switchable: true,
+      hidden: false
+    },
+    {
+      key: 'inst-jl',
+      kind: 'member',
+      name: 'J. Lind',
+      code: 'JL',
+      hue: 2,
+      line: '3 annotations · 2 pins',
+      switchable: true,
+      hidden: false
+    },
+    {
+      key: 'inst-mb',
+      kind: 'none',
+      name: 'M. Berg',
+      code: 'MB',
+      hue: 1,
+      line: 'No annotations here',
+      switchable: false,
+      hidden: false
+    }
+  ]
+  const onSwitch = vi.fn()
+  const renderLayers = (shown = rows) =>
+    render(
+      <PinsTab captureId="cap1" pins={pins} deletedPins={[]} layers={{ rows: shown, onSwitch }} />
+    )
+
+  beforeEach(() => {
+    onSwitch.mockReset()
+    resetLayersStore()
+  })
+
+  it('has no Layers tab outside a Shared Case', () => {
+    useLayersStore.setState({ tab: 'layers' })
+    renderTab()
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Pins3'])
+    expect(screen.getAllByTestId('pins-tab-row')).toHaveLength(3)
+  })
+
+  it('lists each member with the approved wording, and a switch for one with annotations', () => {
+    renderLayers()
+    fireEvent.click(screen.getByRole('tab', { name: /Layers/ }))
+    expect(screen.getByRole('tab', { name: /Layers/ }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: /Layers/ }).textContent).toBe('Layers3')
+    const panel = screen.getByTestId('layers-panel')
+    expect(panel.textContent).toContain('Yours at full strength. Others dimmed, with a name.')
+    expect(panel.textContent).toContain('Hiding changes only your view, not the report.')
+    const shown = screen.getAllByTestId('layers-row')
+    expect(shown.map((r) => r.textContent)).toEqual([
+      'RVR. VanceYou6 annotations · 3 pins',
+      'JLJ. LindRead-only3 annotations · 2 pins',
+      'MBM. BergNo annotations here'
+    ])
+    expect(screen.getAllByRole('switch')).toHaveLength(2)
+    const toggle = screen.getByRole('switch', { name: "Show J. Lind's annotations" })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    expect(onSwitch).toHaveBeenCalledWith('inst-jl', true)
+    expect(screen.queryByTestId('pins-filter')).toBeNull()
+  })
+
+  it('reads a switched-off member as off, and switches them back on', () => {
+    renderLayers(rows.map((r) => (r.key === 'inst-jl' ? { ...r, hidden: true } : r)))
+    act(() => useLayersStore.getState().setTab('layers'))
+    const toggle = screen.getByRole('switch', { name: "Show J. Lind's annotations" })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle)
+    expect(onSwitch).toHaveBeenCalledWith('inst-jl', false)
+  })
+
+  it('moves between the tabs with the arrow keys', () => {
+    renderLayers()
+    const pinsTab = screen.getByRole('tab', { name: /Pins/ })
+    pinsTab.focus()
+    fireEvent.keyDown(pinsTab, { key: 'ArrowRight' })
+    expect(useLayersStore.getState().tab).toBe('layers')
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: /Layers/ }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(useLayersStore.getState().tab).toBe('pins')
+  })
+
+  it('opens on Layers, in view and focused, when Open Layers is pressed', () => {
+    // jsdom has no scrollIntoView.
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    renderLayers()
+    act(() => useLayersStore.getState().openLayers())
+    expect(screen.getByTestId('layers-panel')).toBeDefined()
+    expect(scrolled).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: /Layers/ }))
+    expect(useLayersStore.getState().shownSeq).toBe(1)
+    delete (Element.prototype as Partial<Element>).scrollIntoView
   })
 })

@@ -254,4 +254,22 @@ describe('captureHandlers', () => {
     expect(annotations.deletePin).toHaveBeenCalledWith('pin-1')
     expect(annotations.deleteAnnotations).toHaveBeenCalledWith('cap-1')
   })
+
+  it('passes on a refused save of a Capture this database holds unchanged', () => {
+    const { handlers } = setup()
+    const refused = Object.assign(new Error('attempt to write a readonly database'), {
+      code: 'SQLITE_READONLY'
+    })
+    annotations.saveAnnotations.mockImplementation(() => {
+      throw refused
+    })
+    expect(() =>
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    ).toThrow(refused)
+  })
 })

@@ -186,6 +186,17 @@ describe('known answers on the unchanged source', () => {
     })
     expect(shapes).toEqual([STORED, BOX])
   })
+
+  it('stores nothing when a save fails, and keeps every shape on screen', async () => {
+    save.mockRejectedValue(new Error('database is locked'))
+    await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 })
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+    expect(shapes).toEqual([STORED])
+    expect(drawn()).toEqual(['saved', 'box'])
+  })
 })
 
 // Longer than the 800 ms an unsaved canvas waits for its save, so an assertion that nothing was

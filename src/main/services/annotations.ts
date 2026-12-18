@@ -188,7 +188,7 @@ function authorRows(captureId: string, author: string) {
 // no author. From then on that layer is the one read, with the notes of the pins it kept.
 function ownRows(captureId: string, self: string) {
   const own = authorRows(captureId, '')
-  if (self === '') return own
+  if (self === '') return { ...own, restored: false }
   const restored = authorRows(captureId, self)
   const layer = own.layer ?? restored.layer
   const kept = own.layer
@@ -198,7 +198,8 @@ function ownRows(captureId: string, self: string) {
   return {
     layer,
     pins: [...own.pins, ...restored.pins.filter((p) => kept?.has(p.id) ?? true)].sort(byNumber),
-    deleted: kept ? own.deleted : [...own.deleted, ...restored.deleted].sort(byNumber)
+    deleted: kept ? own.deleted : [...own.deleted, ...restored.deleted].sort(byNumber),
+    restored: restored.layer !== undefined || restored.pins.length > 0
   }
 }
 
@@ -281,6 +282,7 @@ export function getCaptureAnnotations(captureId: string, storageRoot: string): A
   return {
     annotations: own.layer ? rowToAnnotations(own.layer) : null,
     ...(own.layer?.author_installation_id != null && { annotationsAuthor: self }),
+    ...(own.restored && { keepsEmptyLayer: true as const }),
     pins: own.pins.map(rowToPin),
     deletedPins: own.deleted.map((pin) => pin.number),
     others
@@ -335,6 +337,29 @@ export function saveAnnotations(
         )
         .get(params.captureId) as AnnotationRow
     )
+  })
+}
+
+// The editor's save. An empty layer is not stored: it would print in the report in place of
+// another member's, so a first annotation drawn and then undone would take that member's
+// Redactions out of it, and so would deleting every annotation. Null answers that this
+// installation has no layer. The layer is emptied before it is deleted, since the record a Shared
+// Case keeps is offered to members with its content. The empty layer does stay over work an
+// archive brought back under this installation's id (see ownRows), which would show again
+// without it.
+export function saveEditedLayer(params: SaveAnnotationsParams): CaptureAnnotations | null {
+  if (params.shapes.length > 0) return saveAnnotations(params)
+  return withTransaction(() => {
+    const { captureId } = params
+    // With nothing stored there is nothing to write, and so nothing else that refuses a Capture
+    // deleted meanwhile.
+    assertLiveReference('annotations', { capture_id: captureId }, 'An annotation layer')
+    if (ownRows(captureId, getInstallationIdIfSet() ?? '').restored) return saveAnnotations(params)
+    if (authorRows(captureId, '').layer) {
+      saveAnnotations(params)
+      deleteAnnotations(captureId)
+    }
+    return null
   })
 }
 

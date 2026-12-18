@@ -22,6 +22,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     editable?: boolean
     onPinDrop: (x: number, y: number) => void
     draft?: AnnotationShape | null
+    selectedIds?: string[]
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
     members?: MemberLayerView[]
@@ -60,6 +61,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       <button onClick={() => props.onLabelFinish?.('Gate 4')}>finish label</button>
       <button onClick={() => props.onSelect?.(['saved'])}>select saved</button>
       {props.draft && <span data-testid="canvas-draft">{props.draft.id}</span>}
+      <span data-testid="canvas-selected">{props.selectedIds?.join(' ')}</span>
       <button disabled={!props.editable} onClick={() => props.onPinDrop(400, 100)}>
         drop pin
       </button>
@@ -722,6 +724,24 @@ describe("beside another member's annotations", () => {
     switchOff('own', false)
     await waitFor(() => expect(drawn()).toEqual(['saved']))
     expect(button('Rectangle').getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it("lets go of the selection and of what is half drawn when this Operator's own go off", async () => {
+    await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    const selected = () => screen.getByTestId('canvas-selected').textContent
+    for (const start of ['select saved', 'open label']) {
+      fireEvent.click(screen.getByText(start))
+      expect([selected(), screen.queryByTestId('canvas-draft')?.textContent ?? '']).toContain(
+        start === 'select saved' ? 'saved' : 'label'
+      )
+      switchOff('own')
+      await waitFor(() => expect(drawn()).toEqual([]))
+      switchOff('own', false)
+      await waitFor(() => expect(drawn()).toEqual(['saved']))
+      expect(selected()).toBe('')
+      expect(screen.queryByTestId('canvas-draft')).toBeNull()
+    }
   })
 })
 

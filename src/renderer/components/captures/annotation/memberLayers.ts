@@ -6,6 +6,7 @@ import type {
 } from '@shared/types'
 import { hueFor, type RosterHue } from '@shared/memberHues'
 import { AnnotationShapeSchema } from '@shared/schemas'
+import { isPendingLayer } from '@renderer/lib/api/annotations'
 import {
   paintedBox,
   pinHead,
@@ -98,8 +99,9 @@ export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
 
 // The layer the report prints, which Preview report shows and the Redaction warning reads: this
 // installation's when it holds one, or is about to save one, and otherwise the layer of the
-// author with the lowest installation id, as getAnnotations chooses it in the main process. From
-// #2549 the report prints every member's.
+// author with the lowest installation id, as getAnnotations chooses it in the main process. A
+// change that leaves no annotation saves no layer (saveEditedLayer), so the report then prints
+// the other member's. From #2549 the report prints every member's.
 export interface ReportLayer {
   shapes: AnnotationShape[]
   // The author's member hue, or undefined for this installation's accent.
@@ -114,9 +116,10 @@ export function reportLayer(
 ): ReportLayer {
   // This installation's own work can be stored under its id, as a colleague's archive brings it
   // back. Until a save stores it as this installation's, the report weighs that id with the rest.
-  const storedAs = own.unsaved ? undefined : bundle?.annotationsAuthor
-  const ownHeld =
-    storedAs === undefined && (bundle?.annotations != null || own.unsaved || own.shapes.length > 0)
+  const saving = own.unsaved || isPendingLayer(bundle?.annotations)
+  const storedAs = saving ? undefined : bundle?.annotationsAuthor
+  const stored = saving ? bundle?.keepsEmptyLayer === true : bundle?.annotations != null
+  const ownHeld = storedAs === undefined && (stored || own.shapes.length > 0)
   // The read orders the authors by installation id.
   const first = ownHeld
     ? undefined

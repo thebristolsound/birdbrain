@@ -312,6 +312,31 @@ describe("another member's annotations on the canvas", () => {
     expect(said()).toEqual(['Hidden in report'])
   })
 
+  // In a Case restored from an archive, the report can print a member's layer while this
+  // installation has one.
+  it("says the same of this installation's own Redactions and pins", () => {
+    const own = { ...THEIR_REDACTION, id: 'own-redaction' }
+    const pin = { ...THEIR_PIN, id: 'own-pin', x: own.x + 5, y: own.y + 5 }
+    act(() => editor.setShapes([own, pin]))
+    const texts = () =>
+      Konva.stages[0]
+        .findOne<Konva.Group>('#own-redaction')!
+        .find<Konva.Text>('Text')
+        .map((t) => t.text())
+    const warnings = () => Konva.stages[0].find('#own-pin').length
+    expect(texts()).toEqual(['Hidden in report'])
+    expect(warnings()).toBe(2)
+    reportMember = 'B'
+    rerender(<Harness />)
+    expect(texts()).toEqual(['Not in report'])
+    expect(warnings()).toBe(1)
+    // Switched off in Layers, that member's is still the layer the report prints.
+    members = []
+    rerender(<Harness />)
+    expect(texts()).toEqual(['Not in report'])
+    expect(warnings()).toBe(1)
+  })
+
   it('takes a double-click on theirs while reading as one on the screenshot, but not on a pin', () => {
     const twice = (on: string) => {
       under = on

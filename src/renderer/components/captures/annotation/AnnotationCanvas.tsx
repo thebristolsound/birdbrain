@@ -95,8 +95,8 @@ interface Props {
   ownFade?: number
   // A press on another member's annotation, which this installation cannot change.
   onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
-  // The member whose layer the report prints in place of this installation's, whose pins the
-  // Redaction warning then reads; absent, it reads this installation's.
+  // The member whose layer the report prints in place of this installation's. The tag of every
+  // Redaction and the warning on a pin follow it; absent, the report prints this installation's.
   reportMember?: string | null
   // Another member's pin chosen in the Pins tab, by shape id, ringed as a selection is.
   focusedMemberPin?: { authorInstallationId: string; shapeId: string } | null
@@ -841,12 +841,9 @@ export function AnnotationCanvas(props: Props) {
   const warned = shownMembers.find((m) => m.authorInstallationId === reportMember)
   // The preview shows what the report prints, and the report prints no warning. The warning reads
   // the layer the report prints: another member's, when this installation has none.
-  const underRedaction = preview
-    ? new Set<string>()
-    : pinsUnderRedaction(warned ? warned.shapes : allShapes)
-  const warnedPins = (warned ? warned.shapes.filter(isPin) : pins).filter((s) =>
-    underRedaction.has(s.id)
-  )
+  const warningShapes = reportMember === null ? allShapes : (warned?.shapes ?? [])
+  const underRedaction = preview ? new Set<string>() : pinsUnderRedaction(warningShapes)
+  const warnedPins = warningShapes.filter(isPin).filter((s) => underRedaction.has(s.id))
   const focusedMember = shownMembers.find(
     (m) => m.authorInstallationId === focusedMemberPin?.authorInstallationId
   )
@@ -857,7 +854,13 @@ export function AnnotationCanvas(props: Props) {
   const memberKey = (member: MemberLayerView, shape: AnnotationShape) =>
     `${member.authorInstallationId}:${shape.id}`
 
-  const drawShape = (s: AnnotationShape, listening: boolean, hue = pinHue, inReport = true) => {
+  const drawShape = (
+    s: AnnotationShape,
+    listening: boolean,
+    hue = pinHue,
+    // This installation's are in the report unless it prints another member's layer.
+    inReport = reportMember === null
+  ) => {
     if (s.kind === 'draw') return <DrawShape shape={s} listening={listening} />
     if (s.kind === 'label')
       return s === draft ? null : <TextShape shape={s} listening={listening} />

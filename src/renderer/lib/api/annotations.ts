@@ -43,6 +43,10 @@ export function refetchAnnotationsAfterSync(client: QueryClient): void {
 
 const PENDING = 'pending:'
 
+// Whether a cached layer is one being saved, not one read from the store.
+export const isPendingLayer = (layer: CaptureAnnotations | null | undefined): boolean =>
+  layer?.updatedAt.startsWith(PENDING) ?? false
+
 // One save, by its number among those sent for its Capture.
 interface Sent {
   saves: UnansweredSaves
@@ -60,14 +64,14 @@ export function useAnnotationsMutations(captureId: string) {
   const noteStored = (saves: UnansweredSaves) => {
     const held = queryClient.getQueryData(annotationsQueryOptions(captureId).queryKey)
     if (!held || saves.storedBy > 0) return
-    if (!held.annotations?.updatedAt.startsWith(PENDING)) saves.stored = held.annotations
+    if (!isPendingLayer(held.annotations)) saves.stored = held.annotations
   }
 
-  // `layer` is what the save stored, and is absent when it failed.
-  const answered = ({ saves, number }: Sent, layer?: CaptureAnnotations) => {
+  // `layer` is what the save stored, null when it left no layer, and absent when it failed.
+  const answered = ({ saves, number }: Sent, layer?: CaptureAnnotations | null) => {
     saves.unanswered.delete(number)
     noteStored(saves)
-    if (layer && number > saves.storedBy) {
+    if (layer !== undefined && number > saves.storedBy) {
       saves.stored = layer
       saves.storedBy = number
     }
@@ -76,7 +80,13 @@ export function useAnnotationsMutations(captureId: string) {
     if (!saves.unanswered.has(saves.newest)) {
       queryClient.setQueryData(
         annotationsQueryOptions(captureId).queryKey,
-        (held) => held && { ...held, annotations: saves.stored }
+        (held) =>
+          held && {
+            ...held,
+            annotations: saves.stored,
+            // What a save stores has no author.
+            ...(saves.storedBy > 0 && { annotationsAuthor: undefined })
+          }
       )
     }
     // Read again only now: a read would put the stored layer over a pending one.
@@ -131,7 +141,7 @@ export function useAnnotationsMutations(captureId: string) {
     },
     // The saved layer goes in before the editor is marked clean, or the editor would
     // load the layer read before this save. `invalidate` drops a read still in flight.
-    onSuccess: (layer: CaptureAnnotations, _params: SaveAnnotationsParams, sent: Sent) =>
+    onSuccess: (layer: CaptureAnnotations | null, _params: SaveAnnotationsParams, sent: Sent) =>
       answered(sent, layer)
   }
   const save = useMutation({ ...saveOptions, meta: { action: 'save annotations' } })

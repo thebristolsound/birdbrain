@@ -13,6 +13,7 @@ import {
   getAnnotations,
   getCaptureAnnotations,
   saveAnnotations,
+  saveEditedLayer,
   upsertPin
 } from '@main/services/annotations'
 import {
@@ -292,6 +293,21 @@ describe("the editor's read of every author's annotations", () => {
       save([rect('mine', 20)])
       expect(getCaptureAnnotations(captureId, tempDir).pins).toEqual([])
     })
+
+    it('stays deleted once every annotation is, with an empty layer stored over it', () => {
+      expect(getCaptureAnnotations(captureId, tempDir).keepsEmptyLayer).toBe(true)
+      const stored = saveEditedLayer({ captureId, shapes: [], imageWidth: 100, imageHeight: 100 })
+      expect(stored?.shapes).toEqual([])
+      const after = getCaptureAnnotations(captureId, tempDir)
+      expect(after.annotations?.shapes).toEqual([])
+      expect(after.keepsEmptyLayer).toBe(true)
+      expect(after.pins).toEqual([])
+    })
+  })
+
+  it('keeps no empty layer where no archive brought this Operator’s work back', () => {
+    receive(B, [rect('b', 60)])
+    expect(getCaptureAnnotations(captureId, tempDir).keepsEmptyLayer).toBeUndefined()
   })
 
   it('lists the authors in installation id order', () => {

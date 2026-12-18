@@ -22,7 +22,7 @@ const exhibitRepo = vi.hoisted(() => ({ getExhibit: vi.fn() }))
 const selectorRepo = vi.hoisted(() => ({ getCaptureMatchingSelectors: vi.fn() }))
 const annotations = vi.hoisted(() => ({
   getCaptureAnnotations: vi.fn(),
-  saveAnnotations: vi.fn(),
+  saveEditedLayer: vi.fn(),
   deleteAnnotations: vi.fn(),
   upsertPin: vi.fn(),
   deletePin: vi.fn(),
@@ -238,7 +238,7 @@ describe('captureHandlers', () => {
     const { handlers } = setup()
     // #2546: the editor's read carries every other author's layer beside this installation's.
     annotations.getCaptureAnnotations.mockReturnValue({ annotations: null, pins: [], others: [] })
-    annotations.saveAnnotations.mockReturnValue({ id: 'ann-1' })
+    annotations.saveEditedLayer.mockReturnValue({ id: 'ann-1' })
     annotations.upsertPin.mockReturnValue({ id: 'pin-1' })
 
     expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({
@@ -273,7 +273,7 @@ describe('captureHandlers', () => {
     const refused = Object.assign(new Error('attempt to write a readonly database'), {
       code: 'SQLITE_READONLY'
     })
-    annotations.saveAnnotations.mockImplementation(() => {
+    annotations.saveEditedLayer.mockImplementation(() => {
       throw refused
     })
     expect(() =>
@@ -293,7 +293,7 @@ describe('captureHandlers', () => {
     ['names nobody when no other member did', null]
   ])('refuses a save of a Capture deleted from a Shared Case, and %s', (_title, deletedBy) => {
     const { handlers } = setup()
-    annotations.saveAnnotations.mockImplementation(() => {
+    annotations.saveEditedLayer.mockImplementation(() => {
       throw Object.assign(new Error('FOREIGN KEY constraint failed'), {
         code: 'SQLITE_CONSTRAINT_FOREIGNKEY'
       })
@@ -317,7 +317,7 @@ describe('captureHandlers', () => {
   it('passes the save refusal on when finding who deleted the Capture fails too', () => {
     const { handlers } = setup()
     const refused = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
-    annotations.saveAnnotations.mockImplementation(() => {
+    annotations.saveEditedLayer.mockImplementation(() => {
       throw refused
     })
     captureDeletion.mockImplementationOnce(() => {

@@ -738,6 +738,7 @@ describe('useAnnotationsMutations', () => {
               const [number, outcome] = what.split(' ')
               const reply = replies[Number(number) - 1]
               if (outcome === 'ok') reply.ok(layer(`save-${number}`))
+              else if (outcome === 'removes') reply.ok(null)
               else reply.fail(new Error('disk full'))
               await new Promise((resolve) => setTimeout(resolve, 0))
             }),
@@ -784,6 +785,26 @@ describe('useAnnotationsMutations', () => {
           annotations: null,
           pins: []
         })
+      })
+
+      // A save that leaves no annotation answers with no layer.
+      it('holds no layer once the newest save removed it', async () => {
+        const { answer, version } = await sendEach({ annotations: layer('stored'), pins: [] }, 2)
+        await answer('1 ok')
+        await answer('2 removes')
+        expect(version()).toBeNull()
+      })
+
+      it('takes what a save stored as having no author, and a failed one as it was', async () => {
+        const held = { annotations: layer('stored'), annotationsAuthor: 'M', pins: [] }
+        const author = async (what: string) => {
+          const { client, answer } = await sendEach(held, 1)
+          await answer(what)
+          return client.getQueryData<{ annotationsAuthor?: string }>(queryKeys.annotations('cap1'))
+            ?.annotationsAuthor
+        }
+        expect(await author('1 ok')).toBeUndefined()
+        expect(await author('1 fails')).toBe('M')
       })
 
       it('goes back to a layer first read after the first save was sent', async () => {

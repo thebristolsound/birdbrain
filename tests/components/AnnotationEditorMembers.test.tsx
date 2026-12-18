@@ -351,6 +351,44 @@ describe("the editor beside another member's annotations", () => {
     expect(canvas.pinHue).toBeUndefined()
   })
 
+  // A first annotation undone, or every one deleted, leaves no layer (saveEditedLayer).
+  it('takes the member’s layer for the report again once its own last annotation goes', async () => {
+    save.mockImplementation(async ({ shapes }: { shapes: AnnotationShape[] }) =>
+      shapes.length > 0 ? layer(shapes, 'own-v1') : null
+    )
+    renderEditor()
+    await loaded()
+    expect(canvas.reportMember).toBe('B')
+    act(() => editorApi.beginDraft(OWN_RECT))
+    act(() => editorApi.commitDraft())
+    expect(canvas.reportMember).toBeNull()
+    act(() => editorApi.undo())
+    expect(canvas.reportMember).toBe('B')
+    await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 })
+    expect(save.mock.calls[0][0].shapes).toEqual([])
+    await waitFor(() => expect(editorApi.dirty).toBe(false))
+    expect(canvas.shapes).toEqual([])
+    expect(canvas.reportMember).toBe('B')
+  })
+
+  // A Case restored from an archive: the report weighs this installation's id with the rest.
+  it('reports the member’s layer beside its own when the report prints theirs', async () => {
+    held = {
+      ...held,
+      annotations: layer([OWN_RECT], 'own-v1'),
+      annotationsAuthor: 'M',
+      keepsEmptyLayer: true
+    }
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toEqual([OWN_RECT]))
+    expect(canvas.reportMember).toBe('B')
+    // The first change stores it as this installation's, which the report then prints.
+    act(() => editorApi.selectMany([OWN_RECT.id]))
+    act(() => editorApi.removeSelected())
+    expect(canvas.reportMember).toBeNull()
+  })
+
   // The report prints that layer, so the preview must (#2546 leaves the report as it is).
   it('draws an author whose rows did not verify, marked, and previews them as printed', async () => {
     held = { ...held, others: [member({ verified: false })] }
@@ -390,6 +428,15 @@ describe("one member's open pin", () => {
     expect(screen.getAllByTestId('pin-popover')).toHaveLength(1)
     expect(screen.getByTestId('pin-popover').textContent).toContain('Mine')
     expect(canvas.focusedMemberPin).toBeNull()
+  })
+
+  it('gives way to the note of a pin dropped beside it', async () => {
+    await openTheirs()
+    fireEvent.click(screen.getByText('drop pin'))
+    await waitFor(() => expect(canvas.shapes).toHaveLength(1))
+    expect(canvas.focusedMemberPin).toBeNull()
+    expect(screen.getAllByTestId('pin-popover')).toHaveLength(1)
+    expect(screen.queryByTestId('pin-note-read-only')).toBeNull()
   })
 
   it('leaves no ring, row or note when the annotations are hidden, nor when they show again', async () => {

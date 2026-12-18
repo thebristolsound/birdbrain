@@ -324,7 +324,7 @@ export function captureHandlers({
     // chain records the deletion.
     'annotations:save': (_, params) => {
       try {
-        return annotations.saveAnnotations(params)
+        return annotations.saveEditedLayer(params)
       } catch (err) {
         // A lookup that fails itself leaves the save's own error to answer.
         let deletion: ReturnType<typeof captureDeletion>

@@ -75,7 +75,21 @@ describe('reportLayer: what the report prints until #2549', () => {
       shapes: [RECT],
       authorInstallationId: null
     })
-    expect(reportLayer(b, { shapes: [], unsaved: true }).authorInstallationId).toBeNull()
+  })
+
+  // No layer is stored for a change that leaves no annotation, so the report prints the member's.
+  it('is the member’s again once a change leaves no annotation, stored, being saved or not', () => {
+    const others = [member('B', [theirs])]
+    const author = (b: AnnotationsBundle, unsaved: boolean) =>
+      reportLayer(b, { shapes: [], unsaved }).authorInstallationId
+    expect(author(bundle(null, others), true)).toBe('B')
+    expect(author(bundle([RECT], others), true)).toBe('B')
+    const sent = bundle([], others)
+    sent.annotations!.updatedAt = 'pending:1'
+    expect(author(sent, false)).toBe('B')
+    // An archive brought this Operator's work back, and an empty layer is stored over it.
+    expect(author({ ...bundle([], others), keepsEmptyLayer: true }, true)).toBeNull()
+    expect(author({ ...sent, keepsEmptyLayer: true }, false)).toBeNull()
   })
 
   it('is the first member with a layer otherwise, in installation id order', () => {

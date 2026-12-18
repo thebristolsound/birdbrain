@@ -25,14 +25,14 @@ interface Props {
   appear?: boolean
   // As the report prints it: solid black over the whole pixels it covers, with no outline or tag.
   printed?: boolean
-  // False for another member's while the report prints a layer that does not hold it.
+  // False while the report prints a layer that does not hold it.
   inReport?: boolean
   listening?: boolean
 }
 
 const TAG_TEXT = 'Hidden in report'
-// Not approved yet: until #2549 the report prints one author's layer, so another member's Redaction
-// can be on the screenshot and not in the report, which then shows what is under it.
+// Not approved yet: until #2549 the report prints one author's layer, so a Redaction can be on the
+// screenshot and not in the report, which then shows what is under it.
 const TAG_TEXT_NOT_IN_REPORT = 'Not in report'
 const TAG_GAP = 4
 const TAG_FONT_SIZE = 10

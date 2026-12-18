@@ -15,7 +15,14 @@ import { defaultCaptureStore } from '@main/services/captureStore'
 import { initManifest } from '@main/services/manifest'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
-import { getAnnotations, saveAnnotations, upsertPin } from '@main/services/annotations'
+import {
+  deletePin,
+  getAnnotations,
+  getCaptureAnnotations,
+  saveAnnotations,
+  saveEditedLayer,
+  upsertPin
+} from '@main/services/annotations'
 import { generateReport } from '@main/services/export'
 import { initSettings, updateSettings } from '@main/services/settings'
 import {
@@ -288,6 +295,108 @@ describe("another member's annotation rows beside this installation's", () => {
         .pluck()
         .all()
     ).toEqual(['[]'])
+  })
+
+  // The editor's save (#2546): a layer left with no annotation is not stored, so it never prints in
+  // place of the member's.
+  describe('as the editor saves', () => {
+    const edit = (...shapes: AnnotationShape[]) =>
+      saveEditedLayer({ captureId, shapes, imageWidth: SIZE, imageHeight: SIZE })
+    const ownLayers = () =>
+      getDb()
+        .prepare(
+          `SELECT shapes_json, deleted_at IS NOT NULL AS deleted FROM annotations
+            WHERE author_installation_id IS NULL`
+        )
+        .all()
+    const share = () =>
+      getDb()
+        .prepare("UPDATE cases SET shared_at = '2026-12-10T00:00:00.000Z' WHERE id = ?")
+        .run(caseId)
+    const THEIR_REPORT = {
+      legend: '<ol class="pins"><li value="1">Their note</li></ol>',
+      probes: { own: WHITE, member: BLACK, other: WHITE }
+    }
+    const theirBundle = () =>
+      expect(getAnnotations(captureId)).toMatchObject({
+        annotations: { shapes: [MEMBER_REDACTION], authorHue: 1 },
+        pins: [{ id: `${MEMBER}-pin`, body: 'Their note' }]
+      })
+
+    beforeEach(() => receiveLayer(MEMBER, MEMBER_REDACTION, 'Their note'))
+
+    it("prints the member's layer while this installation has drawn nothing", async () => {
+      expect(await report()).toEqual(THEIR_REPORT)
+      theirBundle()
+    })
+
+    it('prints its own layer alone with one annotation in it', async () => {
+      expect(edit(OWN_REDACTION)?.shapes).toEqual([OWN_REDACTION])
+      expect(await report()).toEqual({
+        legend: null,
+        probes: { own: BLACK, member: WHITE, other: WHITE }
+      })
+      expect(getAnnotations(captureId)).toMatchObject({
+        annotations: { shapes: [OWN_REDACTION], authorHue: 'accent' },
+        pins: []
+      })
+    })
+
+    it.each([
+      ['a Case nobody shared', false],
+      ['a Shared Case', true]
+    ])(
+      "stores no layer for a first annotation undone before its save, and prints the member's, in %s",
+      async (_title, shared) => {
+        if (shared) share()
+        expect(edit()).toBeNull()
+        expect(ownLayers()).toEqual([])
+        expect(await report()).toEqual(THEIR_REPORT)
+        theirBundle()
+      }
+    )
+
+    // The record a Shared Case keeps is offered to members, so it holds none of what was deleted.
+    it.each([
+      ['a Case nobody shared', false, []],
+      ['a Shared Case', true, [{ shapes_json: '[]', deleted: 1 }]]
+    ])(
+      "removes its layer when every annotation in it is deleted, and prints the member's, in %s",
+      async (_title, shared, left) => {
+        if (shared) share()
+        const before = storedRows()
+        const mine = upsertPin({ captureId, body: 'My note' })
+        edit(OWN_REDACTION, ownPinShape(mine.id, mine.number))
+        deletePin(mine.id)
+        expect(edit()).toBeNull()
+        expect(ownLayers()).toEqual(left)
+        expect(getCaptureAnnotations(captureId, tempDir).annotations).toBeNull()
+        expect(await report()).toEqual(THEIR_REPORT)
+        theirBundle()
+        expect(storedRows()).toEqual(before)
+
+        // Undo brings the annotation back, and the report prints this installation's again.
+        expect(edit(OWN_REDACTION)?.shapes).toEqual([OWN_REDACTION])
+        expect(ownLayers()).toEqual([{ shapes_json: JSON.stringify([OWN_REDACTION]), deleted: 0 }])
+        expect((await report()).probes).toEqual({ own: BLACK, member: WHITE, other: WHITE })
+      }
+    )
+
+    it('refuses an empty save on a Capture this copy does not hold', () => {
+      expect(() =>
+        saveEditedLayer({ captureId: 'gone', shapes: [], imageWidth: SIZE, imageHeight: SIZE })
+      ).toThrow(/which this copy does not hold/)
+    })
+
+    it('keeps a stored layer this version cannot draw', () => {
+      edit(OWN_REDACTION)
+      const newer = JSON.stringify([{ kind: 'from-a-later-release', id: 'x' }])
+      getDb()
+        .prepare('UPDATE annotations SET shapes_json = ? WHERE author_installation_id IS NULL')
+        .run(newer)
+      expect(() => edit()).toThrow()
+      expect(ownLayers()).toEqual([{ shapes_json: newer, deleted: 0 }])
+    })
   })
 
   it("refuses to write a note on the member's pin, and changes nothing", () => {

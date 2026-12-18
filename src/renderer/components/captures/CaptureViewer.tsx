@@ -747,8 +747,8 @@ function ScreenshotTabPanel({
   const deleteToast = useDeleteToast(editor, annotating && !previewing)
   // Its Undo would bring back a shape the Operator cannot see, so it waits while hidden (#2565).
   const deleteOffer = overlayVisible && !ownHidden ? deleteToast.deletion : null
-  // A try at changing another member's annotation (#2546). The delete toast, newer or older, is
-  // the one shown: its Undo stands for six seconds and this message adds nothing to act on.
+  // A try at changing another member's annotation (#2546). It stands above the delete toast when
+  // both show.
   const readOnlyToast = useReadOnlyToast(annotating && !previewing && overlayVisible)
   const openLayers = () => {
     readOnlyToast.dismiss()

@@ -792,6 +792,17 @@ describe('touch', () => {
     touchUp([1000, 1000])
   })
 
+  it('keeps a touch drag going when the mouse moves with no button held', () => {
+    touchDown([150, 100], 'r')
+    touchMove([150, 120])
+    fireEvent.mouseMove(window, { ...at([400, 400]), buttons: 0 })
+    fireEvent.mouseUp(window, { ...at([400, 400]), button: 0 })
+    touchMove([150, 140])
+    expect(editor.shapes[0]).toEqual(RECT)
+    touchUp([150, 140])
+    expect(editor.shapes[0]).toEqual({ ...RECT, y: 140 })
+  })
+
   it('ends a move on a cancelled touch, as a release does', () => {
     touchDown([150, 100], 'r')
     touchMove([150, 140])

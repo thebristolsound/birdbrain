@@ -597,21 +597,28 @@ export function AnnotationCanvas(props: Props) {
     }
   }, [handleShift])
 
-  // On the window, not the stage: the stage hears a move or a release only over
-  // its own element, so a drag released past the viewer's edge would never end.
-  useEffect(() => {
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleMouseUp)
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleMouseUp)
-    }
-  }, [handleMouseMove, handleMouseUp])
-
   // Touch and pen run the same gestures through their pointer events (#2571 review). A touch
   // drag sends no mouse events at all, and Konva cancels the touch that presses a shape, so a
   // tap on one sends none either. One pointer at a time, as one mouse button is.
   const touchRef = useRef<{ id: number; button: number } | null>(null)
+
+  // On the window, not the stage: the stage hears a move or a release only over
+  // its own element, so a drag released past the viewer's edge would never end. The mouse
+  // leaves a gesture a finger holds alone: a move with no button held would read as its release.
+  useEffect(() => {
+    const move = (evt: MouseEvent) => {
+      if (!touchRef.current) handleMouseMove(evt)
+    }
+    const release = (evt: MouseEvent) => {
+      if (!touchRef.current) handleMouseUp(evt)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', release)
+    return () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', release)
+    }
+  }, [handleMouseMove, handleMouseUp])
   const handlePointerDown = (e: Konva.KonvaEventObject<PointerEvent>) => {
     if (e.evt.pointerType === 'mouse') return
     // Cancelled, so no mouse events follow the touch and press the stage a second time.

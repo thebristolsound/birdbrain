@@ -122,4 +122,22 @@ test('a finger draws, selects and moves annotations, and a tap opens a pin', asy
   // The marker stands above its point (#2542).
   await touch.tap([75, 85 - 18])
   await expect(page.getByTestId('pin-popover')).toContainText('Touch note')
+
+  // Hidden, no touch changes what the Operator cannot see (#2565), as no click or key does.
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('pin-popover')).toHaveCount(0)
+  const before = await stored(page, captureId)
+  await page.keyboard.press('Shift+A')
+  await expect(page.getByTestId('annotation-hint')).toHaveText('Annotations hidden')
+  await touch.tap([30, 45])
+  await touch.drag([30, 45], [50, 65])
+  await touch.drag([75, 85 - 18], [90, 95])
+  await touch.tap([75, 85 - 18])
+  await expect(page.getByTestId('pin-popover')).toHaveCount(0)
+  await expect(deleteButton).toBeDisabled()
+  await page.waitForTimeout(1200)
+  expect(await stored(page, captureId)).toEqual(before)
+  await page.keyboard.press('Shift+A')
+  await expect(page.getByTestId('annotation-hint')).not.toHaveText('Annotations hidden')
+  expect(await stored(page, captureId)).toEqual(before)
 })

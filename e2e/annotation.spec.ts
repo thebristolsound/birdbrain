@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { AnnotationsBundle } from '@shared/types'
+import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
 import { createCase, SCREENSHOT_PNG_BASE64, seedCapture, serverToken } from './fixtures/seed'
 
@@ -41,8 +42,8 @@ test.describe('Annotations', () => {
     // Wait for capture row to render then click it to set selectedCaptureId in the store.
     await page.locator('[role="button"]', { hasText: 'Annotations E2E Page' }).first().click()
 
-    // Screenshot tab is active by default. Wait for the AnnotationToolbar to appear,
-    // then pick the Rectangle tool — there is no longer an explicit edit toggle.
+    // Screenshot tab is active by default and opens for reading: Annotate brings the tools.
+    await page.getByTestId('annotate-button').click({ timeout: 10000 })
     const rectangleTool = page.getByRole('button', { name: 'Rectangle' })
     await expect(rectangleTool).toBeVisible({ timeout: 10000 })
     await rectangleTool.click()
@@ -79,7 +80,9 @@ test.describe('Annotations', () => {
       )
       .toBeGreaterThan(0)
 
-    // Switch to another view and back to screenshot to force a remount of the editor.
+    // Leave the editor, whose header has no tabs, then switch to another view and back to
+    // screenshot to force a remount of the editor.
+    await page.getByRole('button', { name: /^Done/ }).click()
     await page.getByRole('tab', { name: 'Text' }).click()
     await page.getByRole('tab', { name: 'Screenshot' }).click()
 
@@ -147,6 +150,7 @@ test.describe('Annotations', () => {
     )
 
     await page.locator('[role="button"]', { hasText: 'Zoom Pan E2E Page' }).first().click()
+    await page.getByTestId('annotate-button').click({ timeout: 10000 })
     const rectangleTool = page.getByRole('button', { name: 'Rectangle' })
     await expect(rectangleTool).toBeVisible({ timeout: 10000 })
     // --- /Setup ---
@@ -238,7 +242,8 @@ test.describe('Annotations', () => {
     const tool = (name: string) => viewer.getByRole('button', { name, exact: true })
     const legend = page.getByTestId('pin-legend')
 
-    await tool('Pin').click({ timeout: 10000 })
+    await tool('Annotate').click({ timeout: 10000 })
+    await tool('Pin').click()
     const box = await page.locator('.konvajs-content').first().boundingBox()
     if (!box) throw new Error('Konva stage has no bounding box')
     const clickStage = (dx: number) =>
@@ -293,5 +298,192 @@ test.describe('Annotations', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  // #2530: the Screenshot view opens for reading, and E or Annotate starts the editor.
+  test.describe('reading and annotating', () => {
+    // A blank 600 x 400 screenshot the editor can decode, and a Case of two Captures of it.
+    async function seedTwo(page: Page) {
+      // Wide enough to dock the details panel beside the viewer.
+      await page.setViewportSize({ width: 1440, height: 900 })
+      const caseId = await createCase(page, 'Reading and annotating')
+      const screenshot = await page.evaluate(() => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 600
+        canvas.height = 400
+        return canvas.toDataURL('image/png').split(',')[1]
+      })
+      const token = await serverToken(page)
+      const first = await seedCapture(page, caseId, token, {
+        slug: 'annotated',
+        title: 'Annotated Page',
+        screenshot
+      })
+      const second = await seedCapture(page, caseId, token, {
+        slug: 'blank',
+        title: 'Blank Page',
+        screenshot
+      })
+      await page.evaluate(async (id) => {
+        const w = window as unknown as {
+          birdbrain: { annotations: { save: (params: unknown) => Promise<unknown> } }
+        }
+        await w.birdbrain.annotations.save({
+          captureId: id,
+          imageWidth: 600,
+          imageHeight: 400,
+          shapes: [
+            {
+              kind: 'rect',
+              id: 'seeded',
+              x: 40,
+              y: 40,
+              w: 120,
+              h: 80,
+              stroke: '#ef4444',
+              strokeWidth: 3
+            }
+          ]
+        })
+      }, first)
+      await page.evaluate((id) => {
+        window.location.hash = `/cases/${id}/captures`
+      }, caseId)
+      return { first, second }
+    }
+
+    const storedIds = (page: Page, captureId: string) =>
+      page.evaluate(async (id) => {
+        const w = window as unknown as {
+          birdbrain: { annotations: { get: (captureId: string) => Promise<AnnotationsBundle> } }
+        }
+        const { annotations } = await w.birdbrain.annotations.get(id)
+        return (annotations?.shapes ?? []).map((s) => s.id)
+      }, captureId)
+
+    const open = (page: Page, title: string) =>
+      page.getByTestId('capture-item').filter({ hasText: title }).first().click()
+
+    test('opens for reading, and starts and leaves from the keys and the buttons', async ({
+      page
+    }) => {
+      const { first } = await seedTwo(page)
+      await open(page, 'Annotated Page')
+      const bar = page.getByTestId('annotation-bar')
+      const annotate = page.getByTestId('annotate-button')
+      await expect(annotate).toBeEnabled({ timeout: 10000 })
+      await expect(page.locator('.konvajs-content').first()).toBeVisible()
+      const listWidth = (await page.getByTestId('capture-list').boundingBox())!.width
+
+      // Reading: no tools, and none of the editing keys does anything.
+      await expect(bar).toHaveCount(0)
+      for (const key of ['v', 'r', 'a', 'h', 'x', 'p', 'Delete', 'Space']) {
+        await page.keyboard.press(key)
+      }
+      await expect(bar).toHaveCount(0)
+      expect(await storedIds(page, first)).toEqual(['seeded'])
+
+      // A key typed into a text field stays there.
+      const search = page.getByTestId('global-search-input')
+      await search.click()
+      await page.keyboard.press('e')
+      await expect(search).toHaveValue('e')
+      await expect(bar).toHaveCount(0)
+      // The results list stays open over the Annotate button while the field holds text.
+      await search.fill('')
+      await search.blur()
+
+      // E starts: the list folds to its rail, the header carries Done and the bar rises.
+      await page.keyboard.press('e')
+      await expect(bar).toBeVisible()
+      await expect(page.getByTestId('capture-list-rail')).toBeVisible()
+      await expect(page.getByRole('button', { name: /^Done/ })).toBeVisible()
+      await expect(page.getByRole('tablist')).toHaveCount(0)
+
+      // A tool's tooltip names it and its key, and the hint names its gesture. The hint hides
+      // while a toast shows, and the Case's "Case created" toast can outlast the check, so it is
+      // dismissed first.
+      const toasts = page.locator('[data-sonner-toast]')
+      await expect(async () => {
+        const dismiss = page.getByRole('button', { name: 'Dismiss' })
+        if ((await dismiss.count()) > 0) await dismiss.first().click({ timeout: 1000 })
+        await expect(toasts).toHaveCount(0, { timeout: 1000 })
+      }).toPass({ timeout: 10000 })
+      await page.keyboard.press('r')
+      const rectangle = bar.getByRole('button', { name: 'Rectangle' })
+      await expect(rectangle).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.getByTestId('annotation-hint')).toHaveText('Drag to draw.')
+      await rectangle.hover()
+      await expect(rectangle.locator('xpath=..').getByTestId('annotation-tooltip')).toHaveCSS(
+        'opacity',
+        '1'
+      )
+
+      // Esc closes the color panel first, then leaves; the list comes back at its width.
+      await bar.getByRole('button', { name: 'Color and stroke' }).click()
+      await expect(page.getByTestId('annotation-style-panel')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('annotation-style-panel')).toHaveCount(0)
+      await expect(bar).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(bar).toHaveCount(0)
+      await expect(page.getByTestId('capture-list')).toBeVisible()
+      expect((await page.getByTestId('capture-list').boundingBox())!.width).toBeCloseTo(
+        listWidth,
+        0
+      )
+
+      // The button starts it too, and Done leaves.
+      await annotate.click()
+      await expect(bar).toBeVisible()
+      await page.getByRole('button', { name: /^Done/ }).click()
+      await expect(bar).toHaveCount(0)
+      expect(await storedIds(page, first)).toEqual(['seeded'])
+    })
+
+    test('offers the editor from the empty state, and points the Page view at it', async ({
+      page
+    }) => {
+      await seedTwo(page)
+      await open(page, 'Blank Page')
+      const empty = page.getByTestId('capture-details-annotations-empty')
+      await expect(empty).toContainText('No annotations yet')
+      await expect(empty).toContainText('The stored screenshot never changes.')
+
+      await page.getByRole('tab', { name: 'Page' }).click()
+      const note = page.getByTestId('page-view-annotations-note')
+      await expect(note).toContainText('Annotations are drawn on the Screenshot view.')
+      await note.getByRole('button', { name: 'Open Screenshot' }).click()
+      await expect(page.getByRole('tab', { name: 'Screenshot' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      )
+
+      await page.getByRole('tab', { name: 'Page' }).click()
+      await empty.getByRole('button', { name: 'Annotate' }).click()
+      await expect(page.getByTestId('annotation-bar')).toBeVisible({ timeout: 10000 })
+    })
+
+    test('keeps a change made just before moving to the next Capture', async ({ page }) => {
+      const { first } = await seedTwo(page)
+      await open(page, 'Annotated Page')
+      await page.getByTestId('annotate-button').click({ timeout: 10000 })
+      await page.getByTestId('annotation-bar').getByRole('button', { name: 'Rectangle' }).click()
+      // The list folds to its rail, whose pager steps to the other Capture, whichever side it is.
+      const next = page.getByTitle('Next capture', { exact: true })
+      const step = (await next.isEnabled())
+        ? next
+        : page.getByTitle('Previous capture', { exact: true })
+      const box = (await page.locator('.konvajs-content').first().boundingBox())!
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, { steps: 5 })
+      await page.mouse.up()
+      // At once, well inside the 0.8 seconds the autosave waits.
+      await step.click()
+
+      await expect.poll(() => storedIds(page, first)).toHaveLength(2)
+      await expect(page.getByTestId('annotation-bar')).toBeVisible()
+    })
   })
 })

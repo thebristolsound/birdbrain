@@ -625,6 +625,57 @@ describe('CapturesRoute', () => {
       expect(localStorage.getItem('captureListCollapsed')).toBe('false')
     })
 
+    // #2530: annotating folds the list without touching the Operator's own choice or width.
+    describe('while annotating', () => {
+      afterEach(() => useAppStore.setState({ annotating: false }))
+
+      it('folds the list to its rail and brings it back at its width after', async () => {
+        localStorage.setItem('listColumnWidth', '340')
+        renderRouteWide()
+        await screen.findByText(BATCH_CONTROL)
+
+        act(() => useAppStore.getState().setAnnotating(true))
+        expect(await screen.findByTestId('capture-list-rail')).toBeDefined()
+        expect(screen.queryByText(BATCH_CONTROL)).toBeNull()
+        expect(localStorage.getItem('captureListCollapsed')).not.toBe('true')
+
+        act(() => useAppStore.getState().setAnnotating(false))
+        expect(await screen.findByText(BATCH_CONTROL)).toBeDefined()
+        expect(screen.queryByTestId('capture-list-rail')).toBeNull()
+        expect(localStorage.getItem('listColumnWidth')).toBe('340')
+      })
+
+      it('keeps the list open for the sitting once its rail is expanded', async () => {
+        renderRouteWide()
+        await screen.findByText(BATCH_CONTROL)
+        act(() => useAppStore.getState().setAnnotating(true))
+
+        fireEvent.click(await screen.findByTestId('capture-list-rail-expand'))
+        expect(await screen.findByText(BATCH_CONTROL)).toBeDefined()
+
+        act(() => useAppStore.getState().setAnnotating(false))
+        act(() => useAppStore.getState().setAnnotating(true))
+        expect(await screen.findByTestId('capture-list-rail')).toBeDefined()
+      })
+
+      it('leaves a list the Operator collapsed on its rail after', async () => {
+        localStorage.setItem('captureListCollapsed', 'true')
+        renderRouteWide()
+        await screen.findByTestId('capture-list-rail')
+        act(() => useAppStore.getState().setAnnotating(true))
+        act(() => useAppStore.getState().setAnnotating(false))
+        expect(screen.getByTestId('capture-list-rail')).toBeDefined()
+      })
+
+      it('ends when the Operator leaves the screen', async () => {
+        const { unmount } = renderRouteWide()
+        await screen.findByText(BATCH_CONTROL)
+        act(() => useAppStore.getState().setAnnotating(true))
+        unmount()
+        expect(useAppStore.getState().annotating).toBe(false)
+      })
+    })
+
     it('steps through captures from the collapsed list rail', async () => {
       const second: Capture = { ...capture, id: 'cap2', url: 'https://example.com/second' }
       fakeBridge({

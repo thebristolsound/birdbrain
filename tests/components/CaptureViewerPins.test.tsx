@@ -32,6 +32,14 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       >
         draw box
       </button>
+      <button
+        onClick={() => {
+          props.onDraftBegin({ kind: 'redact', id: 'box2', x: 5, y: 6, w: 7, h: 8, mode: 'solid' })
+          props.onDraftCommit()
+        }}
+      >
+        draw another box
+      </button>
       {props.shapes.map((s) =>
         s.kind === 'pin' ? (
           <div key={s.id}>
@@ -147,6 +155,31 @@ function holdNextSave() {
   return () => finish()
 }
 
+// Stores the next save's layer at once, as the database does, and holds its answer until the
+// returned function is called.
+function holdNextAnswer() {
+  let answer = () => {}
+  save.mockImplementationOnce((params: SaveAnnotationsParams) => {
+    const stored = storeLayer(params)
+    return new Promise((resolve) => {
+      answer = () => resolve(stored)
+    })
+  })
+  return () => answer()
+}
+
+// Holds the next save until the returned function is called, which refuses it and stores nothing.
+function holdNextFailure() {
+  let fail = () => {}
+  save.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new Error('database is locked'))
+      })
+  )
+  return () => fail()
+}
+
 // Holds every read from here on. Each has already read what was stored when it
 // was asked for, and answers with that when the returned function is called.
 function holdReads() {
@@ -169,6 +202,8 @@ async function readBundle() {
 }
 
 const getAnnotations = vi.fn(readBundle)
+// The Case's Captures, in list order.
+let captureList: Capture[]
 
 beforeEach(() => {
   stubMatchMedia(false)
@@ -191,6 +226,7 @@ beforeEach(() => {
   saves = 0
   readAt = -1
   onDrawn = () => {}
+  captureList = [capture]
   getAnnotations.mockReset().mockImplementation(readBundle)
   upsertPin = vi.fn(async (params: UpsertAnnotationPinParams) => storePin(params))
   deletePin = vi.fn(async (id: string) => {
@@ -198,7 +234,7 @@ beforeEach(() => {
   })
   save = vi.fn(async (params: SaveAnnotationsParams) => storeLayer(params))
   fakeBridge({
-    captures: { list: vi.fn(async () => [capture]), getContent: vi.fn(async () => 'AAAA') },
+    captures: { list: vi.fn(async () => captureList), getContent: vi.fn(async () => 'AAAA') },
     annotations: {
       get: getAnnotations,
       save,
@@ -219,10 +255,10 @@ afterEach(() => {
 
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 
-// Opens the viewer with the Pin tool picked, which is what shows Undo, Redo
-// and the delete button on the toolbar.
-async function openViewer() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+// Opens the viewer, starts annotating, which is what shows Undo, Redo and the
+// delete button, and picks the Pin tool.
+async function openViewer({ staleTime = 0 } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })
   const view = render(<CaptureViewer />, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>
@@ -233,11 +269,13 @@ async function openViewer() {
     )
   })
   await screen.findByText('drop pin')
+  fireEvent.click(button('Annotate'))
   fireEvent.click(button('Pin'))
   if (pins.length > 0) await screen.findByText(/^pin 1 at/)
   return view
 }
 
+const boxes = () => screen.queryAllByTestId('canvas-box').map((el) => el.textContent)
 const markers = () => screen.queryAllByTestId('canvas-pin').map((el) => el.textContent)
 const markerPinIds = () => screen.queryAllByTestId('canvas-pin').map((el) => el.dataset.pinId)
 
@@ -464,7 +502,10 @@ describe('a pin dropped before the saved canvas has loaded', () => {
         <CaptureViewer />
       </QueryClientProvider>
     )
-    fireEvent.click(await screen.findByText('drop pin'))
+    await screen.findByText('drop pin')
+    // The history keys work only while annotating.
+    fireEvent.click(button('Annotate'))
+    fireEvent.click(screen.getByText('drop pin'))
     await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(1))
     load()
     await screen.findByText('pin 1 at 50')
@@ -487,6 +528,189 @@ describe('the autosave', () => {
     // Longer than the 800 ms an unsaved canvas waits for its next save.
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1200)))
     expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a change made just before the Operator moves to the next Capture', async () => {
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    await openViewer()
+    fireEvent.click(screen.getByText('draw box'))
+    act(() => useAppStore.getState().selectCapture('cap2'))
+
+    // Saved on the way out, well inside the 800 ms the autosave would have waited.
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+    expect(save.mock.calls[0][0]).toMatchObject({ captureId: 'cap1', shapes: [{ id: 'box' }] })
+    // The next Capture opens with the editor still up.
+    expect(await screen.findByRole('button', { name: /^Done/ })).toBeDefined()
+  })
+
+  it('keeps that change when the Operator comes back and draws before it is answered', async () => {
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    shapes = [{ kind: 'redact', id: 'saved', x: 1, y: 1, w: 1, h: 1, mode: 'solid' }]
+    saves = 1
+    await openViewer()
+    await screen.findByText('saved')
+    const answer = holdNextAnswer()
+    fireEvent.click(screen.getByText('draw box'))
+    act(() => useAppStore.getState().selectCapture('cap2'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+
+    act(() => useAppStore.getState().selectCapture('cap1'))
+    fireEvent.click(await screen.findByText('draw another box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 3000 })
+    const ids = (call: number) =>
+      (save.mock.calls[call][0] as SaveAnnotationsParams).shapes.map((s) => s.id)
+    expect(ids(1)).toEqual(['saved', 'box', 'box2'])
+
+    answer()
+    await settle()
+    expect(shapes.map((s) => s.id)).toEqual(['saved', 'box', 'box2'])
+  })
+})
+
+describe('a save that fails after the Operator has moved to the next Capture', () => {
+  // The app's own: a Capture returned to within it is drawn from the cache, with no read.
+  const staleTime = 30_000
+  const LAYERS = [
+    { layer: 'a stored layer', stored: ['saved'] },
+    { layer: 'no stored layer', stored: [] }
+  ]
+
+  // Draws a Redaction on the first Capture and leaves, which sends the save that will fail.
+  async function drawAndLeave(stored: string[]) {
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    shapes = stored.map((id) => ({ kind: 'redact', id, x: 1, y: 1, w: 1, h: 1, mode: 'solid' }))
+    saves = stored.length
+    await openViewer({ staleTime })
+    await waitFor(() => expect(boxes()).toEqual(stored))
+    const fail = holdNextFailure()
+    fireEvent.click(screen.getByText('draw box'))
+    act(() => useAppStore.getState().selectCapture('cap2'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+    return fail
+  }
+
+  const comeBack = async () => {
+    act(() => useAppStore.getState().selectCapture('cap1'))
+    await screen.findByText('draw box')
+  }
+
+  it.each(LAYERS)('shows what is stored to an editor reopened before it, $layer', async (c) => {
+    const fail = await drawAndLeave(c.stored)
+    await comeBack()
+    // Still being saved, so still on the canvas.
+    await waitFor(() => expect(boxes()).toEqual([...c.stored, 'box']))
+    fail()
+    await waitFor(() => expect(boxes()).toEqual(c.stored))
+    expect(shapes.map((s) => s.id)).toEqual(c.stored)
+  })
+
+  it.each(LAYERS)('shows what is stored to an editor reopened after it, $layer', async (c) => {
+    const fail = await drawAndLeave(c.stored)
+    fail()
+    await settle()
+    await comeBack()
+    await waitFor(() => expect(boxes()).toEqual(c.stored))
+    await settle()
+    expect(boxes()).toEqual(c.stored)
+    expect(shapes.map((s) => s.id)).toEqual(c.stored)
+  })
+
+  it.each(['before', 'after'])(
+    'does so when the layer cannot be read again either, reopened %s it',
+    async (order) => {
+      const fail = await drawAndLeave(['saved'])
+      getAnnotations.mockRejectedValue(new Error('database is locked'))
+      if (order === 'before') await comeBack()
+      fail()
+      await settle()
+      if (order === 'after') await comeBack()
+      await settle()
+      expect(boxes()).toEqual(['saved'])
+    }
+  )
+
+  // The autosave sends again while a save is unanswered, and leaving sends once more.
+  it.each(LAYERS.flatMap((c) => ['before', 'after'].map((order) => ({ ...c, order }))))(
+    'shows what is stored when every one of several saves fails, reopened $order, $layer',
+    async ({ stored, order }) => {
+      const fails: Array<() => void> = []
+      save.mockImplementation(
+        () =>
+          new Promise((_, reject) => {
+            fails.push(() => reject(new Error('database is locked')))
+          })
+      )
+      captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+      shapes = stored.map((id) => ({ kind: 'redact', id, x: 1, y: 1, w: 1, h: 1, mode: 'solid' }))
+      saves = stored.length
+      await openViewer({ staleTime })
+      await waitFor(() => expect(boxes()).toEqual(stored))
+      fireEvent.click(screen.getByText('draw box'))
+      await waitFor(() => expect(fails.length).toBeGreaterThanOrEqual(2), { timeout: 4000 })
+      const sentByAutosave = fails.length
+      act(() => useAppStore.getState().selectCapture('cap2'))
+      await waitFor(() => expect(fails.length).toBeGreaterThan(sentByAutosave))
+      getAnnotations.mockRejectedValue(new Error('database is locked'))
+
+      if (order === 'before') {
+        await comeBack()
+        await waitFor(() => expect(boxes()).toEqual([...stored, 'box']))
+      }
+      const sent = fails.length
+      for (const fail of fails) {
+        fail()
+        await settle()
+      }
+      if (order === 'after') await comeBack()
+      await settle()
+      expect(boxes()).toEqual(stored)
+      expect(shapes.map((s) => s.id)).toEqual(stored)
+      // The canvas is clean, so it sends nothing that would hide a wrong layer here.
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1000)))
+      expect(save).toHaveBeenCalledTimes(sent)
+    }
+  )
+
+  it('keeps a newer pending layer when the older save is answered, then falls back to it', async () => {
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    shapes = [{ kind: 'redact', id: 'saved', x: 1, y: 1, w: 1, h: 1, mode: 'solid' }]
+    saves = 1
+    await openViewer({ staleTime })
+    await waitFor(() => expect(boxes()).toEqual(['saved']))
+    const leave = () => act(() => useAppStore.getState().selectCapture('cap2'))
+    const finishOlder = holdNextSave()
+    fireEvent.click(screen.getByText('draw box'))
+    leave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+    await comeBack()
+    await waitFor(() => expect(boxes()).toEqual(['saved', 'box']))
+    const failNewer = holdNextFailure()
+    fireEvent.click(screen.getByText('draw another box'))
+    leave()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 300 })
+
+    finishOlder()
+    await settle()
+    await comeBack()
+    await settle()
+    expect(boxes()).toEqual(['saved', 'box', 'box2'])
+
+    getAnnotations.mockRejectedValue(new Error('database is locked'))
+    failNewer()
+    await settle()
+    expect(boxes()).toEqual(['saved', 'box'])
+    expect(shapes.map((s) => s.id)).toEqual(['saved', 'box'])
+  })
+
+  it('sends its shape again with one drawn on the reopened canvas before it', async () => {
+    const fail = await drawAndLeave(['saved'])
+    await comeBack()
+    fireEvent.click(screen.getByText('draw another box'))
+    fail()
+    await waitFor(() => expect(shapes.map((s) => s.id)).toEqual(['saved', 'box', 'box2']), {
+      timeout: 3000
+    })
+    expect(boxes()).toEqual(['saved', 'box', 'box2'])
   })
 })
 

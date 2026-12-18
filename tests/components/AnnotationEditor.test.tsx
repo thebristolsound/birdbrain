@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { AnnotationPin, AnnotationShape, AnnotationsBundle } from '@shared/types'
 
 // Konva draws to a canvas jsdom does not have. The stub stands in for the
@@ -53,6 +53,7 @@ import { useAnnotationsMutations } from '@renderer/lib/api/annotations'
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
+import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const NOW = Date.parse('2026-09-20T12:00:00.000Z')
@@ -94,7 +95,20 @@ function bundle(): AnnotationsBundle {
   }
 }
 
-function Harness({ overlayVisible = true }: { overlayVisible?: boolean }) {
+// What the viewer would show for the editor's mode, its tool and its one menu.
+let menuOpen: boolean
+const zoomBy = vi.fn()
+const fit = vi.fn()
+const oneToOne = vi.fn()
+
+function Harness({
+  overlayVisible = true,
+  startAnnotating = true
+}: {
+  overlayVisible?: boolean
+  startAnnotating?: boolean
+}) {
+  const [annotating, setAnnotating] = useState(startAnnotating)
   const { deletePin } = useAnnotationsMutations('cap1')
   const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
   const zoomPan = useZoomPan({
@@ -104,29 +118,51 @@ function Harness({ overlayVisible = true }: { overlayVisible?: boolean }) {
     containerHeight: 800
   })
   return (
-    <AnnotationEditor
-      captureId="cap1"
-      imageUrl="data:image/png;base64,"
-      imageWidth={1000}
-      imageHeight={1000}
-      containerWidth={1000}
-      containerHeight={800}
-      editor={editor}
-      zoomPan={zoomPan}
-      overlayVisible={overlayVisible}
-    />
+    <>
+      <AnnotationEditor
+        captureId="cap1"
+        imageUrl="data:image/png;base64,"
+        imageWidth={1000}
+        imageHeight={1000}
+        containerWidth={1000}
+        containerHeight={800}
+        editor={editor}
+        zoomPan={zoomPan}
+        overlayVisible={overlayVisible}
+        annotating={annotating}
+        onStartAnnotating={() => setAnnotating(true)}
+        onStopAnnotating={() => setAnnotating(false)}
+        closeMenu={() => {
+          const was = menuOpen
+          menuOpen = false
+          return was
+        }}
+        zoomBy={zoomBy}
+        fit={fit}
+        oneToOne={oneToOne}
+      />
+      <span data-testid="mode">{annotating ? 'annotating' : 'reading'}</span>
+      <button onClick={() => setAnnotating(false)}>viewer done</button>
+      <span data-testid="tool">{editor.tool}</span>
+    </>
   )
 }
 
-function renderEditor(overlayVisible = true) {
+function renderEditor(overlayVisible = true, startAnnotating = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  return render(<Harness overlayVisible={overlayVisible} />, { wrapper: Wrapper })
+  return render(<Harness overlayVisible={overlayVisible} startAnnotating={startAnnotating} />, {
+    wrapper: Wrapper
+  })
 }
 
 beforeEach(() => {
+  menuOpen = false
+  zoomBy.mockReset()
+  fit.mockReset()
+  oneToOne.mockReset()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
   pins = [pin('p1', 1, 'Support email uses a lookalike domain'), pin('p2', 2, '')]
@@ -152,6 +188,245 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  document.querySelectorAll('[data-test-overlay]').forEach((el) => el.remove())
+  useAppStore.setState({ openDialogCount: 0, commandPaletteOpen: false })
+})
+
+const press = (key: string, init: Partial<KeyboardEventInit> = {}) =>
+  fireEvent.keyDown(window, { key, ...init })
+const mode = () => screen.getByTestId('mode').textContent
+const tool = () => screen.getByTestId('tool').textContent
+const selected = () => screen.getByTestId('selected-shape').textContent
+
+// An overlay that owns the keyboard, as a menu or popover marks itself.
+function openOverlay() {
+  const el = document.createElement('div')
+  el.setAttribute('data-selection-escape-guard', '')
+  el.setAttribute('data-test-overlay', '')
+  document.body.appendChild(el)
+  return el
+}
+
+describe('AnnotationEditor reading and annotating', () => {
+  it('opens for reading: the annotations show and no editing key does anything', async () => {
+    shapes = [
+      ...shapes,
+      { kind: 'rect', id: 'r1', x: 10, y: 10, w: 50, h: 40, stroke: '#ef4444', strokeWidth: 3 }
+    ]
+    renderEditor(true, false)
+    expect(await screen.findByText('canvas pin 1')).toBeDefined()
+    expect(screen.getByText('canvas rect r1')).toBeDefined()
+
+    fireEvent.click(screen.getByText('canvas rect r1'))
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    expect(selected()).toBe('')
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+
+    for (const key of [
+      'v',
+      'r',
+      'a',
+      'h',
+      'x',
+      'p',
+      'Delete',
+      'Backspace',
+      ' ',
+      '+',
+      '-',
+      '0',
+      '1'
+    ]) {
+      press(key)
+      expect(tool()).toBe('select')
+    }
+    press('z', { ctrlKey: true })
+    expect(screen.getByText('canvas rect r1')).toBeDefined()
+    expect(zoomBy).not.toHaveBeenCalled()
+    expect(fit).not.toHaveBeenCalled()
+    expect(oneToOne).not.toHaveBeenCalled()
+    expect(mode()).toBe('reading')
+    // Escape is the Capture list's while reading.
+    expect(press('Escape')).toBe(true)
+  })
+
+  it('starts annotating with E, after which the tool keys pick tools', async () => {
+    renderEditor(true, false)
+    await screen.findByText('canvas pin 1')
+
+    press('e', { ctrlKey: true })
+    expect(mode()).toBe('reading')
+    expect(press('e')).toBe(false)
+    expect(mode()).toBe('annotating')
+
+    const picks: Array<[string, string]> = [
+      ['r', 'rect'],
+      ['a', 'arrow'],
+      ['h', 'highlight'],
+      ['x', 'redact'],
+      ['p', 'pin'],
+      ['V', 'select']
+    ]
+    for (const [key, name] of picks) {
+      press(key)
+      expect(tool()).toBe(name)
+    }
+    press('r', { ctrlKey: true })
+    expect(tool()).toBe('select')
+
+    press(' ')
+    expect(tool()).toBe('hand')
+    fireEvent.keyUp(window, { key: ' ' })
+    expect(tool()).toBe('select')
+  })
+
+  it('zooms from the keys only while annotating', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    press('+')
+    press('=')
+    press('-')
+    press('0')
+    press('1')
+    expect(zoomBy.mock.calls).toEqual([[1.25], [1.25], [0.8]])
+    expect(fit).toHaveBeenCalledTimes(1)
+    expect(oneToOne).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores every single key while a text field has focus', async () => {
+    renderEditor(true, false)
+    await screen.findByText('canvas pin 1')
+    const field = document.createElement('input')
+    field.setAttribute('data-test-overlay', '')
+    document.body.appendChild(field)
+
+    fireEvent.keyDown(field, { key: 'e' })
+    expect(mode()).toBe('reading')
+    press('e')
+    for (const key of ['r', 'Escape', 'Delete']) fireEvent.keyDown(field, { key })
+    expect(tool()).toBe('select')
+    expect(mode()).toBe('annotating')
+  })
+
+  it('steps back on Escape: the menu, then the pin note, then the selection, then out', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    menuOpen = true
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+
+    expect(press('Escape')).toBe(false)
+    expect(menuOpen).toBe(false)
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+
+    press('Escape')
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(selected()).toBe('shape-p1')
+    expect(mode()).toBe('annotating')
+
+    press('Escape')
+    expect(selected()).toBe('')
+    expect(mode()).toBe('annotating')
+
+    press('Escape')
+    expect(mode()).toBe('reading')
+  })
+
+  it('closes an open legend row with the selection it made', async () => {
+    renderEditor()
+    const legend = await screen.findByTestId('pin-legend')
+    const [first] = within(legend).getAllByRole('button')
+    fireEvent.click(first)
+    expect(selected()).toBe('shape-p1')
+
+    press('Escape')
+    expect(selected()).toBe('')
+    expect(first.getAttribute('aria-expanded')).toBe('false')
+    expect(mode()).toBe('annotating')
+  })
+
+  it('leaves a menu, popover or dialog its own keys, Escape included', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    const overlay = openOverlay()
+    expect(press('Escape')).toBe(true)
+    press('r')
+    expect(mode()).toBe('annotating')
+    expect(tool()).toBe('select')
+    overlay.remove()
+
+    useAppStore.setState({ openDialogCount: 1 })
+    press('Escape')
+    press('r')
+    expect(mode()).toBe('annotating')
+    expect(tool()).toBe('select')
+
+    useAppStore.setState({ openDialogCount: 0, commandPaletteOpen: true })
+    press('Escape')
+    expect(mode()).toBe('annotating')
+
+    useAppStore.setState({ commandPaletteOpen: false })
+    press('Escape')
+    expect(mode()).toBe('reading')
+  })
+
+  it('ignores a key another handler has already taken', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    for (const key of ['r', 'Escape']) {
+      const taken = new KeyboardEvent('keydown', { key, cancelable: true })
+      taken.preventDefault()
+      // Through fireEvent, which draws what the key changed before the checks below read it.
+      fireEvent(window, taken)
+    }
+    expect(tool()).toBe('select')
+    expect(mode()).toBe('annotating')
+  })
+
+  it('leaves Escape in the pin note to the note, so one press closes one layer', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    menuOpen = true
+    const edit = within(screen.getByTestId('pin-popover')).getByTitle('Edit note')
+    edit.focus()
+
+    fireEvent.keyDown(edit, { key: 'Escape' })
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(menuOpen).toBe(true)
+    expect(mode()).toBe('annotating')
+  })
+
+  it('keeps the drawing tools down while annotations are hidden', async () => {
+    renderEditor(false)
+    await waitFor(() => expect(getAnnotations).toHaveBeenCalled())
+    for (const key of ['r', 'a', 'h', 'x', 'p']) {
+      press(key)
+      expect(tool()).toBe('select')
+    }
+    press(' ')
+    expect(tool()).toBe('hand')
+    fireEvent.keyUp(window, { key: ' ' })
+    press('v')
+    expect(tool()).toBe('select')
+  })
+
+  it('closes the pin note and legend row when the viewer leaves annotating', async () => {
+    renderEditor()
+    const legend = await screen.findByTestId('pin-legend')
+    const [first] = within(legend).getAllByRole('button')
+    fireEvent.click(first)
+    fireEvent.click(screen.getByText('canvas pin 2'))
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+
+    fireEvent.click(screen.getByText('viewer done'))
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(first.getAttribute('aria-expanded')).toBe('false')
+    // Reading still shows the pins and their notes.
+    expect(screen.getByTestId('pin-legend')).toBeDefined()
+    // Closed, not only hidden: annotating again opens no note.
+    press('e')
+    expect(mode()).toBe('annotating')
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+  })
 })
 
 describe('AnnotationEditor pin legend', () => {

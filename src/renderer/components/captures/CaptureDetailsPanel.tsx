@@ -18,6 +18,7 @@ import {
   StickyNote,
   ChevronRight,
   ChevronDown,
+  Pencil,
   UserRound
 } from 'lucide-react'
 import type { Capture, CaptureMethod } from '@shared/types'
@@ -36,8 +37,9 @@ import {
 } from '@renderer/components/sharing/useCaptureSharing'
 import { CaptureSharingDetails } from '@renderer/components/sharing/CaptureSharingDetails'
 import { notesQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
+import { annotationsQueryOptions } from '@renderer/lib/api/annotations'
 import { useRecaptureMutations } from '@renderer/lib/api/recapture'
-import { useVerifyCapture } from '@renderer/lib/api/captures'
+import { captureContentQueryOptions, useVerifyCapture } from '@renderer/lib/api/captures'
 import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import { personasQueryOptions } from '@renderer/lib/api/personas'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -111,6 +113,15 @@ export function CaptureDetailsPanel({
   // An unread list offers no second Recapture, as no Persona does.
   const { data: personas = [] } = useQuery(personasQueryOptions)
   const [personaDialogOpen, setPersonaDialogOpen] = useState(false)
+  // Read before it says there are none, so a Capture with annotations never flashes the empty
+  // state while they load.
+  const { data: annotationBundle, isSuccess: annotationsRead } = useQuery(
+    annotationsQueryOptions(capture.id)
+  )
+  // The viewer's own query and test: a Capture with no screenshot has nothing to annotate.
+  const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
+  const noAnnotations =
+    !!screenshot && annotationsRead && (annotationBundle.annotations?.shapes.length ?? 0) === 0
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)
@@ -213,6 +224,12 @@ export function CaptureDetailsPanel({
       await inline.flush()
     }
     onOpenAddNote()
+  }
+
+  function startAnnotating() {
+    const { setActiveViewerTab, setAnnotating } = useAppStore.getState()
+    setActiveViewerTab('screenshot')
+    setAnnotating(true)
   }
 
   function setCustodyOpen(open: boolean) {
@@ -437,6 +454,27 @@ export function CaptureDetailsPanel({
           />
         )}
       </section>
+
+      {noAnnotations && (
+        <section
+          data-testid="capture-details-annotations-empty"
+          className="border-b border-border px-5 py-4 [&:last-child]:border-b-0"
+        >
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-text-faint">
+            Annotations
+          </span>
+          <p className="mt-2 text-xs font-medium text-text-primary">No annotations yet</p>
+          <p className="mt-0.5 text-[11px] text-text-muted">The stored screenshot never changes.</p>
+          <button
+            type="button"
+            onClick={startAnnotating}
+            className="mt-2 -ml-2 flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-accent hover:bg-accent-subtle"
+          >
+            <Pencil className="h-3 w-3" />
+            Annotate
+          </button>
+        </section>
+      )}
 
       <CaptureMethodSection
         capture={capture}

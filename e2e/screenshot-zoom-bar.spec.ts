@@ -34,33 +34,34 @@ async function seedCaseAndCapture(page: import('@playwright/test').Page, caseNam
   return { caseId, captureId }
 }
 
+// The zoom sits in the viewer's header and the tools in the bar, both while annotating (#2530).
 test.describe('ScreenshotZoomBar', () => {
-  test('zoom in/out, fit, 1:1, hand toggle, and eye visibility', async ({ page }) => {
+  test('zoom in/out and fit, hand toggle, and eye visibility', async ({ page }) => {
     await seedCaseAndCapture(page, 'Zoom Bar Basics')
+    await page.getByTestId('annotate-button').click({ timeout: 10000 })
 
-    const zoomLabel = page.locator('text=/^\\d+%$/').first()
-    await expect(zoomLabel).toBeVisible({ timeout: 10000 })
-    const initial = await zoomLabel.textContent()
-    expect(initial).toBe('100%')
+    // The percentage is the Fit button's text.
+    const zoomLabel = page.getByRole('button', { name: 'Fit', exact: true })
+    await expect(zoomLabel).toHaveText(/^\d+%$/, { timeout: 10000 })
+    const fitted = await zoomLabel.textContent()
 
     await page.getByRole('button', { name: 'Zoom in' }).click()
-    await expect(zoomLabel).not.toHaveText('100%')
+    await expect(zoomLabel).not.toHaveText(fitted!)
 
     await page.getByRole('button', { name: 'Zoom out' }).click()
     await page.getByRole('button', { name: 'Zoom out' }).click()
-    // After two zoom-outs from a single zoom-in we should be below 100%.
-    const afterOut = await zoomLabel.textContent()
-    expect(afterOut).not.toBe('100%')
+    // After two zoom-outs from a single zoom-in we should be below the fitted scale.
+    await expect(zoomLabel).not.toHaveText(fitted!)
 
-    await page.getByRole('button', { name: 'Fit' }).click()
-    await expect(zoomLabel).toHaveText('100%')
+    await zoomLabel.click()
+    await expect(zoomLabel).toHaveText(fitted!)
 
-    await page.getByRole('button', { name: '1:1' }).click()
-    // 1:1 may equal 100% if image fits — accept any digit string here, just confirm no crash.
+    // 1 is actual size; accept any percentage here, just confirm no crash.
+    await page.keyboard.press('1')
     await expect(zoomLabel).toHaveText(/^\d+%$/)
 
     // Hand tool persistent toggle
-    const hand = page.getByRole('button', { name: 'Hand tool' })
+    const hand = page.getByRole('button', { name: 'Hand', exact: true })
     await expect(hand).toHaveAttribute('aria-pressed', 'false')
     await hand.click()
     await expect(hand).toHaveAttribute('aria-pressed', 'true')
@@ -74,21 +75,25 @@ test.describe('ScreenshotZoomBar', () => {
     await expect(page.getByRole('button', { name: 'Show annotations' })).toBeVisible()
   })
 
-  test('picking a draw tool auto-shows overlay and disables eye', async ({ page }) => {
-    await seedCaseAndCapture(page, 'Zoom Bar Draw Auto')
+  test('hiding the annotations puts the drawing tools down until they show', async ({ page }) => {
+    await seedCaseAndCapture(page, 'Zoom Bar Draw Hidden')
+    await page.getByTestId('annotate-button').click({ timeout: 10000 })
 
-    // Hide overlay first.
+    const rectangle = page.getByRole('button', { name: 'Rectangle' })
+    await rectangle.click()
+    await expect(rectangle).toHaveAttribute('aria-pressed', 'true')
+
+    // Hide: the drawing tool goes down to Select and every drawing tool is disabled.
     await page.getByRole('button', { name: 'Hide annotations' }).click()
-    await expect(page.getByRole('button', { name: 'Show annotations' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Select', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await expect(rectangle).toBeDisabled()
+    await expect(page.getByTestId('annotation-hint')).toHaveText('Annotations hidden')
 
-    // Pick Rectangle — overlay should auto-show, and the eye should now be disabled.
-    await page.getByRole('button', { name: 'Rectangle' }).click()
-    const eye = page.getByRole('button', { name: 'Hide annotations' })
-    await expect(eye).toBeVisible()
-    await expect(eye).toHaveAttribute('aria-disabled', 'true')
-
-    // Switching back to the cursor tool re-enables the eye.
-    await page.getByRole('button', { name: 'Select', exact: true }).click()
-    await expect(eye).toHaveAttribute('aria-disabled', 'false')
+    // Show them again and the drawing tools come back.
+    await page.getByRole('button', { name: 'Show annotations' }).click()
+    await expect(rectangle).toBeEnabled()
   })
 })

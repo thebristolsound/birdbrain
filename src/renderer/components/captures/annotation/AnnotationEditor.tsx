@@ -10,6 +10,10 @@ import {
   pinPopoverStyle,
   type PinAnnotation
 } from '@renderer/components/captures/annotation/pinGeometry'
+import {
+  PIN_UNDER_REDACTION,
+  pinsUnderRedaction
+} from '@renderer/components/captures/annotation/pinWarning'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useAnnotationKeyboardShortcuts } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import type { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
@@ -30,6 +34,8 @@ interface Props {
   overlayVisible: boolean
   // Reading shows the annotations with no tool; annotating edits them.
   annotating: boolean
+  // Preview report: the screenshot as the report prints it, with drawing off.
+  previewing?: boolean
   onStartAnnotating: () => void
   onStopAnnotating: () => void
   // Closes a menu of the toolbar's, and says whether one was open.
@@ -54,6 +60,7 @@ export function AnnotationEditor(props: Props) {
     zoomPan,
     overlayVisible,
     annotating,
+    previewing = false,
     onStartAnnotating,
     onStopAnnotating,
     closeMenu,
@@ -101,6 +108,14 @@ export function AnnotationEditor(props: Props) {
       setLegendOpenShapeId(null)
     }
   }
+  // The preview has no notes open; one left open would come back over it.
+  const [wasPreviewing, setWasPreviewing] = useState(previewing)
+  if (previewing !== wasPreviewing) {
+    setWasPreviewing(previewing)
+    if (previewing) closePopover()
+  }
+  // Editing is annotating outside the preview.
+  const editing = annotating && !previewing
   const handleZoomAt = (delta: number, cx: number, cy: number) => {
     closePopover()
     zoomPan.zoomAt(delta, cx, cy)
@@ -132,12 +147,17 @@ export function AnnotationEditor(props: Props) {
     },
     setTool: editor.setTool,
     getTool: () => editor.tool,
-    canUseTool: (tool) => overlayVisible || tool === 'select' || tool === 'hand',
+    canUseTool: (tool) => (overlayVisible && !previewing) || tool === 'select' || tool === 'hand',
     removeSelected: () => {
       if (editor.selectedId) editor.removeShape(editor.selectedId)
     },
-    undo: editor.undo,
-    redo: editor.redo,
+    // The preview changes nothing stored.
+    undo: () => {
+      if (!previewing) editor.undo()
+    },
+    redo: () => {
+      if (!previewing) editor.redo()
+    },
     zoomIn: () => {
       closePopover()
       zoomBy(1.25)
@@ -224,6 +244,7 @@ export function AnnotationEditor(props: Props) {
     editor.select(next)
   }
 
+  const warnedPins = pinsUnderRedaction(editor.shapes)
   const popoverShape = pinShapes.find((s) => s.id === popoverPinShapeId)
   const popoverPin = popoverShape
     ? bundle?.pins.find((p) => p.id === popoverShape.pinId)
@@ -239,17 +260,18 @@ export function AnnotationEditor(props: Props) {
         shapes={overlayVisible ? editor.shapes : []}
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
         // committed by the next release.
-        draft={overlayVisible && annotating ? editor.draft : null}
+        draft={overlayVisible && editing ? editor.draft : null}
         selectedId={editor.selectedId}
         onSelect={(id) => {
           // A click on the canvas selects nothing while reading, where a selection would be the
           // start of an edit.
-          if (!annotating) return
+          if (!editing) return
           editor.select(id)
           if (id === null) closePopover()
         }}
         onShapeChange={editor.updateShape}
-        editable={overlayVisible && annotating}
+        editable={overlayVisible && editing}
+        preview={previewing}
         tool={editor.tool}
         color={editor.color}
         strokeWidth={editor.strokeWidth}
@@ -258,7 +280,7 @@ export function AnnotationEditor(props: Props) {
         onDraftCommit={editor.commitDraft}
         onPinDrop={onPinDrop}
         onPinClick={(pinId) => {
-          if (!annotating) return
+          if (!editing) return
           const shape = pinShapes.find((s) => s.pinId === pinId)
           if (!shape) return
           setPopoverPinShapeId(shape.id)
@@ -280,10 +302,11 @@ export function AnnotationEditor(props: Props) {
         // Remounted per pin, so moving straight from one pin to another never
         // carries the first one's half-typed note or edit state across.
         key={popoverShape?.id ?? 'none'}
-        open={annotating && overlayVisible && popoverShape !== undefined}
+        open={editing && overlayVisible && popoverShape !== undefined}
         isDraft={popoverShape !== undefined && popoverShape.id === draftPinShapeId}
         initialBody={popoverPin?.body ?? ''}
         meta={popoverShape ? pinMeta(popoverShape) : ''}
+        warning={popoverShape && warnedPins.has(popoverShape.id) ? PIN_UNDER_REDACTION : undefined}
         style={
           popoverShape
             ? pinPopoverStyle(popoverShape, zoomPan, imageHeight, containerWidth)

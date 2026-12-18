@@ -1,4 +1,4 @@
-import { inDrawingOrder } from '@shared/annotationOrder'
+import { coveredPixels, inDrawingOrder } from '@shared/annotationOrder'
 import {
   PIN_BORDER_COLOR,
   PIN_FILL_PATH,
@@ -47,16 +47,6 @@ interface PinContext {
   width: number
   height: number
   pinColor: string
-}
-
-// The whole pixels a box covers along one axis, as a start and a length. A pixel the box only
-// partly covers is taken whole, so no edge of a Redaction prints part see-through, and a box
-// stored with a negative size covers the same pixels as its positive twin. A box with no size
-// covers nothing.
-function coveredPixels(start: number, size: number): [number, number] {
-  if (size === 0) return [start, 0]
-  const first = Math.floor(Math.min(start, start + size))
-  return [first, Math.ceil(Math.max(start, start + size)) - first]
 }
 
 // The marker in image pixels, and the number upright on it. The text's

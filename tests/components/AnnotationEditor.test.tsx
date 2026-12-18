@@ -15,8 +15,13 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     onPinDrop?: (x: number, y: number) => void
     onPinClick?: (pinId: string) => void
     onShapeChange?: (next: AnnotationShape) => void
+    editable?: boolean
+    preview?: boolean
   }) => (
     <div>
+      <span data-testid="canvas-mode">
+        {props.preview ? 'preview' : props.editable ? 'editable' : 'still'}
+      </span>
       <button onClick={() => props.onPinDrop?.(400, 100)}>drop near top</button>
       <button onClick={() => props.onPinDrop?.(400, 900)}>drop near bottom</button>
       <button onClick={() => props.onSelect?.(null)}>empty stage</button>
@@ -109,6 +114,7 @@ function Harness({
   startAnnotating?: boolean
 }) {
   const [annotating, setAnnotating] = useState(startAnnotating)
+  const [previewing, setPreviewing] = useState(false)
   const { deletePin } = useAnnotationsMutations('cap1')
   const editor = useAnnotationEditor({ initialShapes: [], onPinRemoved: deletePin.mutate })
   const zoomPan = useZoomPan({
@@ -130,6 +136,7 @@ function Harness({
         zoomPan={zoomPan}
         overlayVisible={overlayVisible}
         annotating={annotating}
+        previewing={previewing}
         onStartAnnotating={() => setAnnotating(true)}
         onStopAnnotating={() => setAnnotating(false)}
         closeMenu={() => {
@@ -143,6 +150,13 @@ function Harness({
       />
       <span data-testid="mode">{annotating ? 'annotating' : 'reading'}</span>
       <button onClick={() => setAnnotating(false)}>viewer done</button>
+      <button onClick={() => setPreviewing(!previewing)}>viewer preview</button>
+      <span data-testid="pin-xs">
+        {editor.shapes
+          .filter((s) => s.kind === 'pin')
+          .map((s) => s.x)
+          .join(',')}
+      </span>
       <span data-testid="tool">{editor.tool}</span>
     </>
   )
@@ -700,5 +714,74 @@ describe('AnnotationEditor pin popover', () => {
     const saved = save.mock.calls[1][0].shapes as AnnotationShape[]
     expect(saved.map((s) => (s.kind === 'pin' ? s.pinId : s.id)).sort()).toEqual(['p1', 'p2'])
     expect(saved.some((s) => s.kind === 'pin' && s.pinId === newId)).toBe(false)
+  })
+})
+
+describe('AnnotationEditor and a pin under a Redaction', () => {
+  // Over pin 1, at (300, 200); pin 2 is at (300, 900).
+  const REDACTION: AnnotationShape = {
+    kind: 'redact',
+    id: 'red',
+    x: 290,
+    y: 190,
+    w: 20,
+    h: 20,
+    mode: 'solid'
+  }
+
+  it('says in the pin note that the report hides the pin and keeps its note', async () => {
+    shapes = [...shapes, REDACTION]
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    expect(screen.getByTestId('pin-warning').textContent).toBe(
+      'Under a Redaction. The report hides the pin and keeps its note.'
+    )
+    fireEvent.click(screen.getByText('canvas pin 2'))
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+    expect(screen.queryByTestId('pin-warning')).toBeNull()
+  })
+
+  it('drops the warning once the pin is moved out from under the Redaction', async () => {
+    shapes = [...shapes, REDACTION]
+    renderEditor()
+    fireEvent.click(await screen.findByText('drag pin 1'))
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+    expect(screen.queryByTestId('pin-warning')).toBeNull()
+  })
+})
+
+describe('AnnotationEditor in Preview report', () => {
+  it('closes the pin note, and hands the canvas the preview with nothing editable', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+    fireEvent.click(screen.getByText('viewer preview'))
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(screen.getByTestId('canvas-mode').textContent).toBe('preview')
+    // Back out of the preview, the note stays closed and editing comes back.
+    fireEvent.click(screen.getByText('viewer preview'))
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(screen.getByTestId('canvas-mode').textContent).toBe('editable')
+  })
+
+  it('selects nothing, opens no note, picks no drawing tool and undoes nothing', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('drag pin 1'))
+    expect(screen.getByTestId('pin-xs').textContent).toBe('300,320')
+    fireEvent.click(screen.getByText('viewer preview'))
+
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    expect(selected()).toBe('')
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    for (const key of ['r', 'a', 'h', 'x', 'p']) {
+      press(key)
+      expect(tool()).toBe('select')
+    }
+    press('z', { ctrlKey: true })
+    expect(screen.getByTestId('pin-xs').textContent).toBe('300,320')
+    fireEvent.click(screen.getByText('viewer preview'))
+    press('z', { ctrlKey: true })
+    expect(screen.getByTestId('pin-xs').textContent).toBe('300,300')
   })
 })

@@ -5,6 +5,7 @@ import Konva from 'konva'
 import useImage from 'use-image'
 import { EyeOff } from 'lucide-react'
 import type { AnnotationShape } from '@shared/types'
+import { coveredPixels } from '@shared/annotationOrder'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import {
   DRAFT_FILL,
@@ -22,6 +23,8 @@ interface Props {
   isDraft?: boolean
   // Just released: the hatching wipes in and the tag rises.
   appear?: boolean
+  // As the report prints it: solid black over the whole pixels it covers, with no outline or tag.
+  printed?: boolean
   listening?: boolean
   onSelect?: () => void
   draggable?: boolean
@@ -44,6 +47,7 @@ const WIPE_MS = 280
 const TAG_DELAY_MS = 180
 const TAG_MS = 200
 const TAG_RISE = 4
+const PRINT_MS = 220
 
 const TAG_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
   renderToStaticMarkup(
@@ -67,6 +71,12 @@ const clamp01 = (t: number) => Math.min(1, Math.max(0, t))
 // Milliseconds since `running` turned on, ticking each frame until `until`.
 function useElapsed(running: boolean, until: number): number | null {
   const [elapsed, setElapsed] = useState<number | null>(null)
+  // Started again, it starts from the beginning, not from where the last run ended.
+  const [wasRunning, setWasRunning] = useState(running)
+  if (running !== wasRunning) {
+    setWasRunning(running)
+    setElapsed(null)
+  }
   useEffect(() => {
     if (!running) return
     let frame = 0
@@ -89,6 +99,7 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
     scale = 1,
     isDraft = false,
     appear = false,
+    printed = false,
     listening = true,
     onSelect,
     draggable = false,
@@ -104,6 +115,10 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
   const elapsed = useElapsed(appear && !isDraft && !reduceMotion, TAG_DELAY_MS + TAG_MS)
   const wipe = elapsed === null ? 1 : easeOut(clamp01(elapsed / WIPE_MS))
   const rise = elapsed === null ? 1 : easeOut(clamp01((elapsed - TAG_DELAY_MS) / TAG_MS))
+  const printing = useElapsed(printed && !reduceMotion, PRINT_MS)
+  // How far the hatching has faded to the report's black.
+  const ink = !printed ? 0 : printing === null ? 1 : easeOut(clamp01(printing / PRINT_MS))
+  const clipped = wipe < 1 && !printed
 
   // A box stored with a negative size is drawn from its far corner.
   const left = Math.min(shape.x, shape.x + shape.w)
@@ -127,11 +142,12 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
       fillPatternScaleX={patternScale}
       fillPatternScaleY={patternScale}
       stroke={INK}
+      strokeEnabled={!printed}
       strokeWidth={OUTLINE_WIDTH}
       strokeScaleEnabled={false}
       dash={isDraft ? [4, 3] : undefined}
-      listening={listening}
-      draggable={draggable}
+      listening={listening && !printed}
+      draggable={draggable && !printed}
       onClick={onSelect}
       onTap={onSelect}
       onDragEnd={(e) => {
@@ -143,22 +159,23 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
 
   return (
     <>
-      {/* The clip is set only while the hatching wipes in. */}
+      {/* The clip is set only while the hatching wipes in, and never over the printed black. */}
       <Group
-        clipX={wipe < 1 ? left - outline : undefined}
-        clipY={wipe < 1 ? top - outline : undefined}
-        clipWidth={wipe < 1 ? (Math.abs(shape.w) + outline * 2) * wipe : undefined}
-        clipHeight={wipe < 1 ? Math.abs(shape.h) + outline * 2 : undefined}
+        clipX={clipped ? left - outline : undefined}
+        clipY={clipped ? top - outline : undefined}
+        clipWidth={clipped ? (Math.abs(shape.w) + outline * 2) * wipe : undefined}
+        clipHeight={clipped ? Math.abs(shape.h) + outline * 2 : undefined}
       >
         {body}
+        {printed && <PrintedBox shape={shape} opacity={ink} />}
       </Group>
-      {!isDraft && (
+      {!isDraft && ink < 1 && (
         <Group
           x={left}
           y={bottom + (TAG_GAP + TAG_RISE * (1 - rise)) / scale}
           scaleX={1 / scale}
           scaleY={1 / scale}
-          opacity={rise}
+          opacity={rise * (1 - ink)}
           listening={false}
         >
           <Tag width={tagWidth} height={TAG_HEIGHT} fill={INK} cornerRadius={3} />
@@ -184,7 +201,7 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
           />
         </Group>
       )}
-      {selected && (
+      {selected && !printed && (
         <Rect
           x={shape.x - 2}
           y={shape.y - 2}
@@ -199,3 +216,26 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
     </>
   )
 })
+
+// The black the report prints, over the same whole pixels (renderAnnotationsSvg).
+function PrintedBox({
+  shape,
+  opacity
+}: {
+  shape: Extract<AnnotationShape, { kind: 'redact' }>
+  opacity: number
+}) {
+  const [x, width] = coveredPixels(shape.x, shape.w)
+  const [y, height] = coveredPixels(shape.y, shape.h)
+  return (
+    <Rect
+      x={x}
+      y={y}
+      width={width}
+      height={height}
+      fill="#000000"
+      opacity={opacity}
+      listening={false}
+    />
+  )
+}

@@ -181,6 +181,8 @@ interface BarProps {
   setStrokeWidth: (w: number) => void
   overlayVisible: boolean
   setOverlayVisible: (next: boolean) => void
+  // Preview report is on, and nothing draws.
+  previewing: boolean
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
 }
@@ -195,6 +197,7 @@ export function CaptureViewerToolbar({
   setStrokeWidth,
   overlayVisible,
   setOverlayVisible,
+  previewing,
   styleOpen,
   setStyleOpen
 }: BarProps) {
@@ -219,7 +222,8 @@ export function CaptureViewerToolbar({
             {i > 0 && <Divider />}
             {group.map(({ tool: key, label, tooltip, shortcut, Icon }) => {
               const active = tool === key
-              const disabled = !overlayVisible && isDrawingTool(key)
+              const disabled = (!overlayVisible || previewing) && isDrawingTool(key)
+              const hiddenOnly = disabled && !previewing
               return (
                 <span key={key} className="group relative">
                   <button
@@ -246,7 +250,7 @@ export function CaptureViewerToolbar({
                     </span>
                   </button>
                   <Tooltip
-                    label={disabled ? HIDDEN_TOOL_TOOLTIP : tooltip}
+                    label={hiddenOnly ? HIDDEN_TOOL_TOOLTIP : tooltip}
                     shortcut={disabled ? undefined : shortcut}
                   />
                 </span>
@@ -328,6 +332,7 @@ export function CaptureViewerToolbar({
             type="button"
             aria-label={eyeLabel}
             aria-pressed={!overlayVisible}
+            disabled={previewing}
             onClick={() => setOverlayVisible(!overlayVisible)}
             className={toolButtonClass(false, reduce)}
           >
@@ -412,6 +417,8 @@ interface HeaderProps {
   onRedo: () => void
   canDelete: boolean
   onDelete: () => void
+  previewing: boolean
+  onPreviewChange: (next: boolean) => void
   scale: number
   zoomIn: () => void
   zoomOut: () => void
@@ -429,6 +436,8 @@ export function AnnotatingHeader({
   onRedo,
   canDelete,
   onDelete,
+  previewing,
+  onPreviewChange,
   scale,
   zoomIn,
   zoomOut,
@@ -454,6 +463,28 @@ export function AnnotatingHeader({
           Annotating
         </span>
       </div>
+      <span className="group relative shrink-0">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={previewing}
+          aria-label="Preview report"
+          onClick={() => onPreviewChange(!previewing)}
+          className="flex h-7 items-center gap-2 rounded-md px-1.5 text-xs text-text-secondary hover:bg-hover hover:text-text-primary"
+        >
+          <span
+            aria-hidden
+            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full ${previewing ? 'bg-accent-fill' : 'bg-control'} ${reduce ? '' : 'transition-colors'}`}
+          >
+            <span
+              className={`inline-block h-3 w-3 rounded-full bg-white ${previewing ? 'translate-x-[14px]' : 'translate-x-0.5'} ${reduce ? '' : 'transition-transform'}`}
+            />
+          </span>
+          <span className="hidden @xl/viewer:inline">Preview report</span>
+        </button>
+        <Tooltip label="As report.html will show it" side="bottom" />
+      </span>
+      <Divider />
       <HeaderIconButton label="Undo" title="Undo (Ctrl+Z)" onClick={onUndo} disabled={!canUndo}>
         <Undo2 size={16} strokeWidth={2} />
       </HeaderIconButton>

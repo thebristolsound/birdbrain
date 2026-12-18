@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { renderAnnotationsSvg as renderWithColor } from '@main/services/renderAnnotationsSvg'
 import type { AnnotationShape } from '@shared/types'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
+import { LAYER, PRINTED_ORDER } from '../../helpers/printedAnnotationOrder'
 
 const REDACT = { kind: 'redact', id: 'r', x: 5, y: 5, w: 20, h: 20, mode: 'solid' }
 
@@ -133,6 +134,18 @@ describe('renderAnnotationsSvg', () => {
   })
 
   // #2544: a Redaction prints over everything, pins included, whatever order it was made in.
+  it('prints the layer Preview report is tested on in the order that test expects', () => {
+    const svg = renderAnnotationsSvg(LAYER, 48, 36)
+    // Each drawn mark, by the element that starts it; a pin's number is part of its pin.
+    const kinds = [...svg.matchAll(/<(line|g|rect)[ >][^>]*/g)].map(([element, tag]) => {
+      if (tag === 'line') return 'arrow'
+      if (tag === 'g') return 'pin'
+      if (element.includes('fill="#000000"')) return 'redact'
+      return element.includes('fill="#facc15"') ? 'highlight' : 'rect'
+    })
+    expect(kinds).toEqual(PRINTED_ORDER)
+  })
+
   describe('a Redaction', () => {
     const rect = (svg: string) => svg.match(/<rect [^>]*fill="#000000"[^>]*\/>/g) ?? []
 

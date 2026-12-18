@@ -516,6 +516,9 @@ function ScreenshotTabPanel({
   const [container, setContainer] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const [overlayVisible, setOverlayVisible] = useState(true)
   const [styleOpen, setStyleOpen] = useState(false)
+  const [previewOn, setPreviewOn] = useState(false)
+  // Only while annotating, so annotating again starts outside the preview.
+  const previewing = annotating && previewOn
   const reduce = useReduceMotion()
   const zoomMs = reduce ? 0 : ZOOM_MS
 
@@ -552,6 +555,19 @@ function ScreenshotTabPanel({
     setOverlayVisible(next)
   }
 
+  // The preview draws every annotation and edits none: it shows them, puts any drawing tool
+  // down, and lets go of the selection and the shape half drawn.
+  const requestPreview = (next: boolean) => {
+    if (next) {
+      setStyleOpen(false)
+      setOverlayVisible(true)
+      editor.cancelDraft()
+      editor.select(null)
+      if (isDrawingTool(editor.tool)) editor.setTool('select')
+    }
+    setPreviewOn(next)
+  }
+
   const closeMenu = () => {
     if (!styleOpen) return false
     setStyleOpen(false)
@@ -563,6 +579,7 @@ function ScreenshotTabPanel({
   const leave = () => {
     setStyleOpen(false)
     setOverlayVisible(true)
+    setPreviewOn(false)
     editor.cancelDraft()
     editor.select(null)
     editor.setTool('select')
@@ -579,15 +596,17 @@ function ScreenshotTabPanel({
         <AnnotatingHeader
           title={title}
           onBack={() => useAppStore.getState().setSelectedCaptureId(null)}
-          canUndo={editor.canUndo}
-          canRedo={editor.canRedo}
+          canUndo={editor.canUndo && !previewing}
+          canRedo={editor.canRedo && !previewing}
           onUndo={editor.undo}
           onRedo={editor.redo}
-          canDelete={editor.selectedId !== null}
+          canDelete={editor.selectedId !== null && !previewing}
           onDelete={() => {
             if (!editor.selectedId) return
             editor.removeShape(editor.selectedId)
           }}
+          previewing={previewing}
+          onPreviewChange={requestPreview}
           scale={zoomPan.scale}
           zoomIn={() => zoomBy(1.25)}
           zoomOut={() => zoomBy(0.8)}
@@ -611,6 +630,7 @@ function ScreenshotTabPanel({
                 zoomPan={zoomPan}
                 overlayVisible={overlayVisible}
                 annotating={annotating}
+                previewing={previewing}
                 onStartAnnotating={onStartAnnotating}
                 onStopAnnotating={leave}
                 closeMenu={closeMenu}
@@ -621,7 +641,7 @@ function ScreenshotTabPanel({
             )}
             {/* Leaving plays the bar's rise backwards before it goes. */}
             <AnimatePresence>
-              {annotating && (
+              {annotating && !previewing && (
                 <ToolHint
                   key="hint"
                   tool={editor.tool}
@@ -640,6 +660,7 @@ function ScreenshotTabPanel({
                   setStrokeWidth={editor.setStrokeWidth}
                   overlayVisible={overlayVisible}
                   setOverlayVisible={requestOverlayVisible}
+                  previewing={previewing}
                   styleOpen={styleOpen}
                   setStyleOpen={setStyleOpen}
                 />

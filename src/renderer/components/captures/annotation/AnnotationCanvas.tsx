@@ -3,12 +3,15 @@ import useImage from 'use-image'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
+import { inDrawingOrder } from '@shared/annotationOrder'
 import type { RosterHue } from '@shared/memberHues'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { RectShape } from '@renderer/components/captures/annotation/shapes/RectShape'
 import { ArrowShape } from '@renderer/components/captures/annotation/shapes/ArrowShape'
 import { RedactShape } from '@renderer/components/captures/annotation/shapes/RedactShape'
 import { PinShape } from '@renderer/components/captures/annotation/shapes/PinShape'
+import { PinWarningBadge } from '@renderer/components/captures/annotation/shapes/PinWarningBadge'
+import { pinsUnderRedaction } from '@renderer/components/captures/annotation/pinWarning'
 
 interface Props {
   imageUrl: string
@@ -20,6 +23,8 @@ interface Props {
   onSelect?: (id: string | null) => void
   onShapeChange?: (next: AnnotationShape) => void
   editable?: boolean
+  // The report's look: every mark in the order the report prints it, Redactions solid black.
+  preview?: boolean
   tool?: AnnotationTool
   color?: string
   strokeWidth?: number
@@ -62,6 +67,7 @@ export function AnnotationCanvas(props: Props) {
     onSelect,
     onShapeChange,
     editable = false,
+    preview = false,
     tool = 'select',
     color = '#ef4444',
     strokeWidth = 3,
@@ -258,6 +264,78 @@ export function AnnotationCanvas(props: Props) {
     (s) => s.kind === 'rect' || s.kind === 'highlight' || s.kind === 'arrow'
   )
   const pins = allShapes.filter((s) => s.kind === 'pin')
+  // The editor keeps the pins over the markup; the preview draws as the report prints. Both put
+  // the Redactions last (inDrawingOrder), so a Redaction covers every other mark.
+  const drawn = preview ? inDrawingOrder(allShapes) : [...markup, ...pins, ...redacts]
+  // The preview shows what the report prints, and the report prints no warning.
+  const warned = preview ? new Set<string>() : pinsUnderRedaction(allShapes)
+
+  const renderShape = (s: AnnotationShape) => {
+    const selected = !preview && selectedId === s.id
+    const draggable = editable && selected
+    const select = () => onSelect?.(s.id)
+    if (s.kind === 'arrow') {
+      return (
+        <ArrowShape
+          key={s.id}
+          shape={s}
+          selected={selected}
+          listening={editable}
+          draggable={draggable}
+          onSelect={select}
+          onChange={onShapeChange}
+        />
+      )
+    }
+    if (s.kind === 'rect' || s.kind === 'highlight') {
+      return (
+        <RectShape
+          key={s.id}
+          shape={s}
+          selected={selected}
+          listening={editable}
+          draggable={draggable}
+          onSelect={select}
+          onChange={onShapeChange}
+        />
+      )
+    }
+    if (s.kind === 'pin') {
+      return (
+        <PinShape
+          key={s.id}
+          shape={s}
+          hue={pinHue}
+          scale={scale}
+          imageWidth={imageWidth}
+          imageHeight={imageHeight}
+          selected={selected}
+          listening={!preview}
+          draggable={draggable}
+          onSelect={() => {
+            select()
+            onPinClick?.(s.pinId)
+          }}
+          onChange={onShapeChange}
+        />
+      )
+    }
+    return (
+      <RedactShape
+        key={s.id}
+        shape={s}
+        scale={scale}
+        isDraft={s === draft}
+        appear={s.id === appearingId}
+        printed={preview}
+        selected={selected}
+        listening={editable}
+        draggable={draggable}
+        onSelect={select}
+        onChange={onShapeChange}
+      />
+    )
+  }
 
   return (
     <Stage
@@ -287,65 +365,22 @@ export function AnnotationCanvas(props: Props) {
         )}
       </Layer>
       <Layer>
-        {markup.map((s) => {
-          if (s.kind === 'arrow') {
-            return (
-              <ArrowShape
-                key={s.id}
-                shape={s}
-                selected={selectedId === s.id}
-                listening={editable}
-                draggable={editable && selectedId === s.id}
-                onSelect={() => onSelect?.(s.id)}
-                onChange={onShapeChange}
-              />
-            )
-          }
-          return (
-            <RectShape
-              key={s.id}
+        {drawn.map(renderShape)}
+        {pins
+          .filter((s) => warned.has(s.id))
+          .map((s) => (
+            <PinWarningBadge
+              key={`warning-${s.id}`}
               shape={s}
-              selected={selectedId === s.id}
-              listening={editable}
-              draggable={editable && selectedId === s.id}
-              onSelect={() => onSelect?.(s.id)}
-              onChange={onShapeChange}
+              scale={scale}
+              imageWidth={imageWidth}
+              imageHeight={imageHeight}
+              onSelect={() => {
+                onSelect?.(s.id)
+                onPinClick?.(s.pinId)
+              }}
             />
-          )
-        })}
-        {pins.map((s) => (
-          <PinShape
-            key={s.id}
-            shape={s as Extract<AnnotationShape, { kind: 'pin' }>}
-            hue={pinHue}
-            scale={scale}
-            imageWidth={imageWidth}
-            imageHeight={imageHeight}
-            selected={selectedId === s.id}
-            listening={true}
-            draggable={editable && selectedId === s.id}
-            onSelect={() => {
-              onSelect?.(s.id)
-              if (s.kind === 'pin') onPinClick?.(s.pinId)
-            }}
-            onChange={onShapeChange}
-          />
-        ))}
-        {/* Last, as the report draws them (inDrawingOrder), so a Redaction covers every other mark. */}
-        {redacts.map((s) => (
-          <RedactShape
-            key={s.id}
-            shape={s as Extract<AnnotationShape, { kind: 'redact' }>}
-            scale={scale}
-            isDraft={s === draft}
-            appear={s.id === appearingId}
-            selected={selectedId === s.id}
-            listening={editable}
-            draggable={editable && selectedId === s.id}
-            onSelect={() => onSelect?.(s.id)}
-            onChange={onShapeChange}
-          />
-        ))}
+          ))}
       </Layer>
     </Stage>
   )

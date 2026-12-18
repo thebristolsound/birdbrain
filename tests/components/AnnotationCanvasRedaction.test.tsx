@@ -6,6 +6,7 @@ import type { AnnotationShape } from '@shared/types'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
 import { INK, STRIPE_STRENGTHS } from '@renderer/components/captures/annotation/redactionStyle'
 import { stubMatchMedia } from './matchMediaStub'
+import { LAYER, PRINTED_ORDER } from '../helpers/printedAnnotationOrder'
 
 // The drawing context is a stub, as in AnnotationCanvas.test.tsx: Konva builds its node tree,
 // which is what these tests read, and draws nothing.
@@ -45,7 +46,11 @@ const RECT: AnnotationShape = {
 }
 const PIN: AnnotationShape = { kind: 'pin', id: 'p', pinId: 'pin-1', x: 200, y: 140, number: 1 }
 
-function draw(shapes: AnnotationShape[], draft: AnnotationShape | null = null) {
+function draw(
+  shapes: AnnotationShape[],
+  draft: AnnotationShape | null = null,
+  extra: Partial<Parameters<typeof AnnotationCanvas>[0]> = {}
+) {
   return render(
     <AnnotationCanvas
       imageUrl=""
@@ -59,6 +64,7 @@ function draw(shapes: AnnotationShape[], draft: AnnotationShape | null = null) {
       scale={0.5}
       panX={0}
       panY={0}
+      {...extra}
     />
   )
 }
@@ -80,6 +86,20 @@ function drawnAt(node: Konva.Group | Konva.Shape): number {
   let top = node
   while (top.getParent() !== marks()) top = top.getParent() as Konva.Group
   return marks().getChildren().indexOf(top)
+}
+
+/** The kind of each mark on the marks layer, bottom first. The Redaction's tag is left out. */
+function drawnKinds(): string[] {
+  return marks()
+    .getChildren()
+    .flatMap((node) => {
+      if (node instanceof Konva.Arrow) return ['arrow']
+      if (node instanceof Konva.Rect) return [node.fill() === '#facc15' ? 'highlight' : 'rect']
+      if (node instanceof Konva.Group && node.findOne('Path')) return ['pin']
+      if (node instanceof Konva.Group && node.findOne((n: Konva.Node) => n === redactionBox()))
+        return ['redact']
+      return []
+    })
 }
 
 const textOf = (value: string) =>
@@ -173,20 +193,6 @@ describe('what the editor draws', () => {
   // Clear of the Redaction.
   const PIN_CLEAR: AnnotationShape = { ...PIN, id: 'p2', x: 600, y: 600 }
 
-  /** The kind of each mark on the marks layer, bottom first. The Redaction's tag is left out. */
-  function drawnKinds(): string[] {
-    return marks()
-      .getChildren()
-      .flatMap((node) => {
-        if (node instanceof Konva.Arrow) return ['arrow']
-        if (node instanceof Konva.Rect) return [node.fill() === '#facc15' ? 'highlight' : 'rect']
-        if (node instanceof Konva.Group && node.findOne('Path')) return ['pin']
-        if (node instanceof Konva.Group && node.findOne((n: Konva.Node) => n === redactionBox()))
-          return ['redact']
-        return []
-      })
-  }
-
   it('draws the markup as stored, then the pins, then the Redactions', () => {
     draw([REDACTION, ARROW, PIN_CLEAR, HIGHLIGHT, RECT])
     expect(drawnKinds()).toEqual(['arrow', 'highlight', 'rect', 'pin', 'redact'])
@@ -267,5 +273,102 @@ describe('the hatching', () => {
     const measured = STRIPE_STRENGTHS.map((s) => Math.round(contrast(text, page, s) * 100) / 100)
     expect(measured).toEqual(expected)
     for (const ratio of measured) expect(ratio).toBeGreaterThanOrEqual(4.5)
+  })
+})
+
+describe('Preview report', () => {
+  const preview = (shapes: AnnotationShape[], extra = {}) =>
+    draw(shapes, null, { preview: true, editable: false, ...extra })
+  const printedBlack = () =>
+    stage()
+      .find<Konva.Rect>('Rect')
+      .filter((r) => r.fill() === '#000000')
+
+  it('draws every mark in the order the report prints it', () => {
+    preview(LAYER)
+    expect(drawnKinds()).toEqual(PRINTED_ORDER)
+  })
+
+  it('prints a Redaction solid black over the whole pixels the report covers', () => {
+    stubMatchMedia(true)
+    preview([{ ...REDACTION, x: 100.4, y: 99.6, w: 199.2, h: -79.2 }])
+    const [black] = printedBlack()
+    expect([black.x(), black.y(), black.width(), black.height(), black.opacity()]).toEqual([
+      100, 20, 200, 80, 1
+    ])
+  })
+
+  it('shows no outline, tag, selection ring or warning, and takes no click', () => {
+    stubMatchMedia(true)
+    preview([REDACTION, PIN], { selectedId: 'r' })
+    const box = redactionBox()
+    expect([box.strokeEnabled(), box.listening()]).toEqual([false, false])
+    expect(textOf('Hidden in report')).toHaveLength(0)
+    expect(
+      stage()
+        .find('Rect')
+        .filter((r) => (r as Konva.Rect).stroke() === '#3b82f6')
+    ).toEqual([])
+    expect(stage().find('.pin-warning')).toHaveLength(0)
+    const pin = textOf('1')[0].getParent() as Konva.Group
+    expect(pin.listening()).toBe(false)
+  })
+
+  it('fades the hatching to black, and shows it at once when motion is reduced', () => {
+    const view = draw([REDACTION])
+    view.rerender(
+      <AnnotationCanvas
+        imageUrl=""
+        imageWidth={1000}
+        imageHeight={800}
+        shapes={[REDACTION]}
+        draft={null}
+        preview
+        containerWidth={1000}
+        containerHeight={800}
+        scale={0.5}
+        panX={0}
+        panY={0}
+      />
+    )
+    expect(printedBlack()[0].opacity()).toBe(0)
+    cleanup()
+    stubMatchMedia(true)
+    preview([REDACTION])
+    expect(printedBlack()[0].opacity()).toBe(1)
+  })
+})
+
+describe('a pin under a Redaction', () => {
+  const badges = () => stage().find<Konva.Group>('.pin-warning')
+
+  it('carries a warning drawn over the Redaction, where the hatching cannot hide it', () => {
+    draw([PIN, REDACTION, { ...PIN, id: 'p2', pinId: 'pin-2', x: 600, y: 600, number: 2 }])
+    expect(badges()).toHaveLength(1)
+    expect([badges()[0].x(), badges()[0].y()]).toEqual([PIN.x, PIN.y])
+    expect(drawnAt(badges()[0])).toBeGreaterThan(drawnAt(redactionBox()))
+  })
+
+  it('loses the warning when the pin or the Redaction moves off, or the Redaction goes', () => {
+    draw([PIN, REDACTION])
+    expect(badges()).toHaveLength(1)
+    cleanup()
+    draw([{ ...PIN, x: 320 }, REDACTION])
+    expect(badges()).toHaveLength(0)
+    cleanup()
+    draw([PIN, { ...REDACTION, y: 150 }])
+    expect(badges()).toHaveLength(0)
+    cleanup()
+    draw([PIN])
+    expect(badges()).toHaveLength(0)
+  })
+
+  it('opens the covered pin when its warning is clicked', () => {
+    const onSelect = vi.fn()
+    const onPinClick = vi.fn()
+    draw([PIN, REDACTION], null, { onSelect, onPinClick })
+    badges()[0].fire('click')
+    expect(onSelect).toHaveBeenCalledWith('p')
+    expect(onPinClick).toHaveBeenCalledWith('pin-1')
   })
 })

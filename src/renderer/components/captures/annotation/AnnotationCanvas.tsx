@@ -1,6 +1,6 @@
 import { Stage, Layer, Image as KonvaImage, Text } from 'react-konva'
 import useImage from 'use-image'
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
@@ -39,6 +39,13 @@ interface Props {
 
 function uid(): string {
   return crypto.randomUUID()
+}
+
+/** The bit a move's `buttons` sets while `button` is held; middle and right swap places. */
+function heldBit(button: number): number {
+  if (button === 1) return 4
+  if (button === 2) return 2
+  return 1 << button
 }
 
 export function AnnotationCanvas(props: Props) {
@@ -90,7 +97,10 @@ export function AnnotationCanvas(props: Props) {
     [onZoomAt, onPan]
   )
 
-  const panStateRef = useRef<{ x: number; y: number } | null>(null)
+  const stageRef = useRef<Konva.Stage>(null)
+  // Each gesture keeps the button that started it, and only that button's release ends it.
+  const panStateRef = useRef<{ x: number; y: number; button: number } | null>(null)
+  const drawButtonRef = useRef<number | null>(null)
   // Where the current draft was pressed, in image pixels. A box draft cannot
   // give it back: its x and y are the top left corner, which moves with the drag.
   const pressPointRef = useRef<{ x: number; y: number } | null>(null)
@@ -103,7 +113,7 @@ export function AnnotationCanvas(props: Props) {
       const isHand = tool === 'hand'
       if (isMiddle || (isHand && e.evt.button === 0)) {
         e.evt.preventDefault()
-        panStateRef.current = { x: e.evt.clientX, y: e.evt.clientY }
+        panStateRef.current = { x: e.evt.clientX, y: e.evt.clientY, button: e.evt.button }
         return
       }
       if (e.target !== stage) return
@@ -119,6 +129,7 @@ export function AnnotationCanvas(props: Props) {
       }
       const beginDraft = (shape: AnnotationShape) => {
         pressPointRef.current = { x, y }
+        drawButtonRef.current = e.evt.button
         onDraftBegin?.(shape)
       }
       if (tool === 'rect') {
@@ -153,17 +164,28 @@ export function AnnotationCanvas(props: Props) {
   )
 
   const handleMouseMove = useCallback(
-    (e: Konva.KonvaEventObject<MouseEvent>) => {
+    (evt: MouseEvent) => {
+      // A gesture whose button is up was released where the window could not hear
+      // it, as when focus left mid-drag, so it ends before this move counts.
+      const isUp = (button: number) => (evt.buttons & heldBit(button)) === 0
+      if (panStateRef.current && isUp(panStateRef.current.button)) panStateRef.current = null
       if (panStateRef.current) {
-        const dx = e.evt.clientX - panStateRef.current.x
-        const dy = e.evt.clientY - panStateRef.current.y
-        panStateRef.current = { x: e.evt.clientX, y: e.evt.clientY }
+        const dx = evt.clientX - panStateRef.current.x
+        const dy = evt.clientY - panStateRef.current.y
+        panStateRef.current = { ...panStateRef.current, x: evt.clientX, y: evt.clientY }
         onPan?.(dx, dy)
         return
       }
-      if (!editable || !draft) return
-      const stage = e.target.getStage()
+      if (!editable || !draft || drawButtonRef.current === null) return
+      if (isUp(drawButtonRef.current)) {
+        drawButtonRef.current = null
+        onDraftCommit?.()
+        return
+      }
+      const stage = stageRef.current
       if (!stage) return
+      // The stage records the pointer only over its own element.
+      stage.setPointersPositions(evt)
       const pos = stage.getRelativePointerPosition()
       if (!pos) return
       const x = pos.x
@@ -181,17 +203,32 @@ export function AnnotationCanvas(props: Props) {
         })
       }
     },
-    [editable, draft, onDraftExtend, onPan]
+    [editable, draft, onDraftExtend, onDraftCommit, onPan]
   )
 
-  const handleMouseUp = useCallback(() => {
-    if (panStateRef.current) {
-      panStateRef.current = null
-      return
+  const handleMouseUp = useCallback(
+    (evt: MouseEvent) => {
+      if (panStateRef.current?.button === evt.button) {
+        panStateRef.current = null
+        return
+      }
+      if (!editable || !draft || drawButtonRef.current !== evt.button) return
+      drawButtonRef.current = null
+      onDraftCommit?.()
+    },
+    [editable, draft, onDraftCommit]
+  )
+
+  // On the window, not the stage: the stage hears a move or a release only over
+  // its own element, so a drag released past the viewer's edge would never end.
+  useEffect(() => {
+    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mouseup', handleMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove)
+      window.removeEventListener('mouseup', handleMouseUp)
     }
-    if (!editable || !draft) return
-    onDraftCommit?.()
-  }, [editable, draft, onDraftCommit])
+  }, [handleMouseMove, handleMouseUp])
 
   const handleDblClick = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
@@ -212,6 +249,7 @@ export function AnnotationCanvas(props: Props) {
 
   return (
     <Stage
+      ref={stageRef}
       width={containerWidth}
       height={containerHeight}
       scaleX={scale}
@@ -219,8 +257,6 @@ export function AnnotationCanvas(props: Props) {
       x={panX}
       y={panY}
       onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
       onWheel={handleWheel}
       onDblClick={handleDblClick}
     >

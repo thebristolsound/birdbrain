@@ -215,22 +215,22 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved }: Options) {
       ? selectedColors.length > 0
       : isColorTool(tool) || tool === 'select' || tool === 'hand'
 
-  // A change to the selected annotations is one undo step; another pick of the same kind on the
-  // same annotations folds into it.
+  // A change to the selected annotations is one undo step. Each color pick is its own; stroke
+  // changes in a row on the same annotations, as one drag of the slider makes, fold into one.
   const restyleSelected = useCallback(
-    (change: (s: AnnotationShape) => AnnotationShape, run: string) => {
+    (change: (s: AnnotationShape) => AnnotationShape, run: string | null) => {
       const ids = new Set(selectedId === null ? [] : [selectedId])
       const { shapes } = historyRef.current
       const next = shapes.map((s) => (ids.has(s.id) ? change(s) : s))
       if (next.every((s, i) => s === shapes[i] || sameShape(s, shapes[i]))) return
-      edit(next, `${run}:${[...ids].join(',')}`)
+      edit(next, run === null ? null : `${run}:${[...ids].join(',')}`)
     },
     [selectedId, edit]
   )
 
   const setColor = useCallback(
     (c: string) => {
-      if (selectedColors.length > 0) restyleSelected((s) => withColor(s, c), 'color')
+      if (selectedColors.length > 0) restyleSelected((s) => withColor(s, c), null)
       else if (offersColor) setToolColor(colorTarget, c)
     },
     [selectedColors.length, offersColor, colorTarget, restyleSelected, setToolColor]

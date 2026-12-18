@@ -196,6 +196,9 @@ export function CaptureViewer() {
   const liveIds = new Set(captures.map(({ id }) => id))
   const backId = captureTrail.filter((id) => liveIds.has(id)).at(-1)
   const backTo = backId ? captures.find(({ id }) => id === backId) : undefined
+  const hasTrailLink = Boolean(
+    backTo || duplicateOf || linkedFrom || supersededOriginal || recaptureOf
+  )
 
   return (
     <main className="@container/viewer flex flex-1 flex-col overflow-hidden bg-canvas">
@@ -348,11 +351,15 @@ export function CaptureViewer() {
               )
             })}
           </div>
-          {/* Only the Screenshot tab has annotations to hide. The eye waits for 28rem, so at the
-            default window the trail links keep the room they had before it (#2543); below that,
-            Shift+A still hides them. */}
+          {/* Only the Screenshot tab has annotations to hide. Beside a trail link the eye waits
+            for 28rem while the annotations show, so at the default window the link keeps the room
+            it had before (#2543); Shift+A still hides them, and once hidden the eye is there. */}
           {activeTab === 'screenshot' && (
-            <div className="hidden shrink-0 @md/viewer:flex">
+            <div
+              className={
+                overlayVisible && hasTrailLink ? 'hidden shrink-0 @md/viewer:flex' : 'flex shrink-0'
+              }
+            >
               <AnnotationsEyeButton
                 visible={overlayVisible}
                 disabled={!content}
@@ -583,8 +590,14 @@ function ScreenshotTabPanel({
 
   // The drawing tools are disabled while annotations are hidden, so hiding them puts a drawing
   // tool down.
+  // Hiding lets go of a shape half drawn and of the selection, so nothing hidden is drawn,
+  // restyled or removed (#2565).
   const requestOverlayVisible = (next: boolean) => {
-    if (!next && isDrawingTool(editor.tool)) editor.setTool('select')
+    if (!next) {
+      if (isDrawingTool(editor.tool)) editor.setTool('select')
+      editor.cancelDraft()
+      editor.select(null)
+    }
     setOverlayVisible(next)
   }
 
@@ -605,9 +618,28 @@ function ScreenshotTabPanel({
     onStopAnnotating()
   }
 
+  // A view at Fit stays fitted, and so centered, while the rail takes or gives back its width
+  // (#2531); a view the Operator zoomed or panned stays where it is.
+  const refitRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { fit: fitNow } = zoomPan
+  useEffect(() => {
+    if (refitRef.current) fitNow(0)
+  }, [fitNow])
+  useEffect(() => () => clearTimeout(refitRef.current ?? undefined), [])
+
   const toggleToolbarPosition = () => {
     setStyleOpen(false)
     setMovedTools(true)
+    const fitScale = zoomPan.fitScale
+    const fitX = Math.max(0, (container.w - (dims?.w ?? 0) * fitScale) / 2)
+    const fitY = Math.max(0, (container.h - (dims?.h ?? 0) * fitScale) / 2)
+    const atFit =
+      zoomPan.userScale === 1 &&
+      Math.abs(zoomPan.panX - fitX) < 0.5 &&
+      Math.abs(zoomPan.panY - fitY) < 0.5
+    clearTimeout(refitRef.current ?? undefined)
+    // Outlasts the 280 ms the image box takes to change its width.
+    refitRef.current = atFit ? setTimeout(() => (refitRef.current = null), 400) : null
     setToolbarPosition(toolbarPosition === 'rail' ? 'bar' : 'rail')
   }
 

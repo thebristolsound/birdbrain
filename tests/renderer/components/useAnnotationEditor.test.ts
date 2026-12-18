@@ -163,6 +163,29 @@ describe('useAnnotationEditor', () => {
     expect(result.current.canUndo).toBe(false)
   })
 
+  it('makes each color pick on the selection its own undo step', () => {
+    const rect: AnnotationShape = {
+      kind: 'rect',
+      id: 'r',
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      stroke: '#ef4444',
+      strokeWidth: 3
+    }
+    const { result } = renderHook(() =>
+      useAnnotationEditor({ initialShapes: [rect], onPinRemoved })
+    )
+    act(() => result.current.select('r'))
+    act(() => result.current.setColor('#22c55e'))
+    act(() => result.current.setColor('#3b82f6'))
+    act(() => result.current.undo())
+    expect(result.current.shapes[0]).toMatchObject({ stroke: '#22c55e' })
+    act(() => result.current.undo())
+    expect(result.current.shapes[0]).toEqual(rect)
+  })
+
   it('offers no color for a selected Redaction, and leaves the tools alone', () => {
     const redact: AnnotationShape = {
       kind: 'redact',

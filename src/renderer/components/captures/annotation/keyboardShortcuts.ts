@@ -147,9 +147,9 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
         e.preventDefault()
         return
       }
-      // A tool's key is the letter alone: Shift+A is not the Arrow.
+      // Shift+A, taken above, is not the Arrow; Shift with any other tool's letter still picks it.
       const tool = TOOL_KEYS[e.key.toLowerCase()]
-      if (!tool || !plain || e.shiftKey) return
+      if (!tool || !plain) return
       if (c.canUseTool(tool)) c.setTool(tool)
       else c.nudgeHidden()
     }

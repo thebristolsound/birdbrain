@@ -462,6 +462,51 @@ describe('hiding and showing the annotations (#2543)', () => {
     await waitFor(() => expect(readingEye()?.getAttribute('aria-label')).toBe('Show annotations'))
   })
 
+  it('gives the eye to a Capture with a trail link once hidden, and from 28rem while shown', async () => {
+    // A trail back to a Capture the Case holds puts a Back link in the header.
+    useAppStore.setState({ captureTrail: [capture.id] })
+    await openViewer()
+    const room = () => eye().parentElement!.parentElement!.className
+    expect(room()).toContain('hidden')
+    expect(room()).toContain('@md/viewer:flex')
+    shiftA()
+    expect(room()).not.toContain('hidden')
+    useAppStore.setState({ captureTrail: [] })
+    shiftA()
+    expect(room()).not.toContain('hidden')
+  })
+
+  it('drops a shape half drawn when Shift+A hides the annotations', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Rectangle'))
+    fireEvent.click(screen.getByText('begin draft'))
+    shiftA()
+    shiftA()
+    fireEvent.click(screen.getByText('commit draft'))
+    expect(shapesOnCanvas()).toBe('amber,white')
+    await quiet()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('lets go of the selection on hiding, so the style panel restyles nothing unseen', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('select amber'))
+    shiftA()
+    fireEvent.click(button('Color and stroke'))
+    const panel = screen.getByTestId('annotation-style-panel')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Blue' }))
+    fireEvent.change(within(panel).getByRole('slider'), { target: { value: '9' } })
+    await quiet()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('still picks a tool with Shift and its letter, other than Shift+A', async () => {
+    await startAnnotating()
+    fireEvent.keyDown(window, { key: 'R', shiftKey: true })
+    expect(button('Rectangle').getAttribute('aria-pressed')).toBe('true')
+    expect(shapesOnCanvas()).toBe('amber,white')
+  })
+
   it('hides and shows with Shift+A while annotating, which A alone does not', async () => {
     await startAnnotating()
     shiftA()

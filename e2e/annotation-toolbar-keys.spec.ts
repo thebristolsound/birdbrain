@@ -81,7 +81,7 @@ async function storedColors(page: Page, captureId: string) {
 
 test.describe('docking the tools (#2531)', () => {
   test('docks the tools to a rail beside the image, and remembers it', async ({ page }) => {
-    await openCapture(page, 'Dock E2E')
+    const { captureId } = await openCapture(page, 'Dock E2E')
     await startAnnotating(page)
     const bar = page.getByTestId('annotation-bar')
     const rail = page.getByTestId('annotation-rail')
@@ -121,9 +121,16 @@ test.describe('docking the tools (#2531)', () => {
       Math.abs(dockedHint.x + dockedHint.width / 2 - (docked.stage.x + docked.stage.width / 2))
     ).toBeLessThan(2)
 
-    // A tool on the rail draws as it does on the bar.
+    // A tool on the rail draws as it does on the bar, on the image refitted to the middle of what
+    // is left: a drag 20 pixels in from the image's corner stores a shape 20 pixels in.
     await page.keyboard.press('r')
     await expect(tool(page, 'Rectangle')).toHaveAttribute('aria-pressed', 'true')
+    await drag(page, [docked.left + 20, docked.top + 20], [docked.left + 80, docked.top + 80])
+    await expect.poll(() => storedShapes(page, captureId), { timeout: 5000 }).toHaveLength(1)
+    const [drawn] = await storedShapes(page, captureId)
+    if (drawn.kind !== 'rect') throw new Error(`stored a ${drawn.kind}, not a rectangle`)
+    expect(Math.abs(drawn.x - 20)).toBeLessThanOrEqual(1)
+    expect(Math.abs(drawn.y - 20)).toBeLessThanOrEqual(1)
 
     // Leaving and starting again, and a restart, keep the rail.
     await page.getByRole('button', { name: /^Done/ }).click()
@@ -224,11 +231,9 @@ test.describe('hiding the annotations (#2543, #2565)', () => {
     await expect.poll(() => layerInk(page)).toBeGreaterThan(0)
     expect(await storedShapes(page, captureId)).toHaveLength(1)
 
-    // Reading: the header's eye and Shift+A do the same. The eye shows from a 448 pixel viewer.
+    // Reading: the header's eye and Shift+A do the same, at the default window size.
     await page.getByRole('button', { name: /^Done/ }).click()
     const eye = page.getByTestId('reading-eye-button')
-    await expect(eye).toBeHidden()
-    await page.setViewportSize({ width: 1440, height: 900 })
     await expect(eye).toHaveAccessibleName('Hide annotations')
     await eye.click()
     await expect.poll(() => layerInk(page)).toBe(0)

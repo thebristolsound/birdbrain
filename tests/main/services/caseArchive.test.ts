@@ -867,6 +867,33 @@ describe('caseArchive import', () => {
     expect(verifyManifestChain(join(getStorageRoot(), newCaseId)).valid).toBe(true)
   })
 
+  // An archive written at 17 carries no table of annotations on image Exhibits (#2552). It
+  // still restores, with the annotation layer and pin of its Capture.
+  it('restores a version-17 archive with its annotation layer and pin', async () => {
+    rewriteDataJson(archivePath, (data) => {
+      const { exhibitAnnotations: _layers, exhibitAnnotationPins: _pins, ...rest } = data
+      return rest
+    })
+    rewritePackageJson(archivePath, (header) => ({ ...header, schemaVersion: 17 }))
+
+    const { newCaseId, report } = await importCaseArchive(archivePath)
+
+    expect(report.schemaVersion).toBe(17)
+    expect(report.verification.overallValid).toBe(true)
+    const [captureId] = listCaptures(newCaseId)
+      .filter((c) => c.hash === originalHashes[0])
+      .map((c) => c.id)
+    const layers = getDb()
+      .prepare('SELECT shapes_json, image_width FROM annotations WHERE capture_id = ?')
+      .all(captureId)
+    const pins = getDb()
+      .prepare('SELECT number, body FROM annotation_pins WHERE capture_id = ?')
+      .all(captureId)
+    expect(layers).toEqual([{ shapes_json: '[]', image_width: 100 }])
+    expect(pins).toEqual([{ number: 1, body: 'Pin body' }])
+    expect(verifyManifestChain(join(getStorageRoot(), newCaseId)).valid).toBe(true)
+  })
+
   // #1069. Back-dated, so a match the import stamped with its own time would show.
   describe('selector match provenance', () => {
     const FOUND_AT = '2026-04-06T09:30:00.000Z'

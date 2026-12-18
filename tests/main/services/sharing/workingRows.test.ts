@@ -256,6 +256,92 @@ describe('working-layer rows (#1512)', () => {
     expect(rowDigest({ ...envelope, caseId: null })).not.toBe(digest)
   })
 
+  // #2552 adds tables beside these two and must leave their envelopes as they are, so a layer or
+  // pin an older release signed still verifies. Computed outside this module, as above.
+  it.each([
+    {
+      envelope: {
+        table: 'annotations',
+        author: 'installation-fixed-0001',
+        version: 4,
+        caseId: 'case-fixed-0001',
+        deletedAt: null,
+        fields: {
+          capture_id: 'capture-fixed-0001',
+          schema_version: 1,
+          shapes_json:
+            '[{"kind":"rect","id":"s1","x":10,"y":20,"w":30,"h":40,"color":"#ef4444","strokeWidth":2}]',
+          image_width: 800,
+          image_height: 600,
+          updated_at: '2026-10-01T00:00:00.000Z',
+          updated_by: null
+        }
+      } satisfies RowEnvelope,
+      canonical:
+        '{"author":"installation-fixed-0001","caseId":"case-fixed-0001","deletedAt":null,' +
+        '"fields":{"capture_id":"capture-fixed-0001","image_height":600,"image_width":800,' +
+        '"schema_version":1,"shapes_json":"[{\\"kind\\":\\"rect\\",\\"id\\":\\"s1\\",\\"x\\":10,' +
+        '\\"y\\":20,\\"w\\":30,\\"h\\":40,\\"color\\":\\"#ef4444\\",\\"strokeWidth\\":2}]",' +
+        '"updated_at":"2026-10-01T00:00:00.000Z","updated_by":null},"table":"annotations",' +
+        '"version":4}',
+      digest: 'c4281a9642b542b928133c6828d11e85400d19012bc03625135a7f73229d17d6'
+    },
+    {
+      envelope: {
+        table: 'annotation_pins',
+        author: 'installation-fixed-0001',
+        version: 5,
+        caseId: 'case-fixed-0001',
+        deletedAt: '2026-10-02T00:00:00.000Z',
+        fields: {
+          id: 'pin-fixed-0001',
+          capture_id: 'capture-fixed-0001',
+          number: 1,
+          body: 'Fixed pin',
+          created_at: '2026-10-01T00:00:00.000Z',
+          updated_at: '2026-10-01T00:00:00.000Z'
+        }
+      } satisfies RowEnvelope,
+      canonical:
+        '{"author":"installation-fixed-0001","caseId":"case-fixed-0001",' +
+        '"deletedAt":"2026-10-02T00:00:00.000Z","fields":{"body":"Fixed pin",' +
+        '"capture_id":"capture-fixed-0001","created_at":"2026-10-01T00:00:00.000Z",' +
+        '"id":"pin-fixed-0001","number":1,"updated_at":"2026-10-01T00:00:00.000Z"},' +
+        '"table":"annotation_pins","version":5}',
+      digest: '81b16f6f73788c4e266e5dd05d7bc832ca096dd6b73294668b165b4a9ff0c1d6'
+    }
+  ])(
+    'keeps the signed envelope of a Capture $envelope.table row, so an older signature verifies',
+    ({ envelope, canonical, digest }) => {
+      expect(canonicalStringify(envelope)).toBe(canonical)
+      expect(rowDigest(envelope)).toBe(digest)
+      const signature = signEntryHash(digest)
+      expect(verifyWireRow({ ...envelope, signature }, getPublicKeyPem())).toBe(true)
+    }
+  )
+
+  // An older release refuses a row of a table it does not know. A `rows` answer that holds a row
+  // of a table outside the synced list is refused here as well, however it is signed.
+  it('refuses a row of a table outside the synced list, signed or not', () => {
+    const envelope = {
+      table: 'exhibit_annotation_pins',
+      author: getInstallationId(),
+      version: 7,
+      caseId,
+      deletedAt: null,
+      fields: {
+        id: 'pin-fixed-0002',
+        exhibit_id: 'exhibit-fixed-0001',
+        number: 1,
+        body: 'MV Tern at North Pier',
+        created_at: '2026-12-18T00:00:00.000Z',
+        updated_at: '2026-12-18T00:00:00.000Z'
+      }
+    }
+    const signature = signEntryHash(rowDigest(envelope as unknown as RowEnvelope))
+    expect(verifyWireRow({ ...envelope, signature }, getPublicKeyPem())).toBe(false)
+  })
+
   it('signs every local write over its canonical envelope, with climbing versions', () => {
     const note = createNote({ caseId, title: 'First', body: 'text' })
     const stored = readRow('notes', { id: note.id }, null)!

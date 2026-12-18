@@ -436,6 +436,8 @@ export function ImageExhibitEditor({
           imageUrl={data.dataUrl}
           title={name}
           annotating
+          // An image Exhibit is not in the Captures list, so it never leaves it while annotated.
+          gone={false}
           onStartAnnotating={() => {}}
           onStopAnnotating={onDone}
           overlayVisible={overlayVisible}

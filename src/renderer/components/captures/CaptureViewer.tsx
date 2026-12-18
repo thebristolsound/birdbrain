@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useParams } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -621,28 +621,34 @@ function ScreenshotTabPanel({
     onStopAnnotating()
   }
 
-  // A view at Fit stays fitted, and so centered, while the rail takes or gives back its width
-  // (#2531); a view the Operator zoomed or panned stays where it is.
+  // A view at Fit stays fitted, and so centered, while the rail takes or gives back its width: on
+  // docking and undocking, and on starting or leaving annotating with the tools docked (#2531). A
+  // view the Operator zoomed or panned stays where it is.
   const refitRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { fit: fitNow } = zoomPan
   useEffect(() => {
     if (refitRef.current) fitNow(0)
   }, [fitNow])
   useEffect(() => () => clearTimeout(refitRef.current ?? undefined), [])
+  const fitX = Math.max(0, (container.w - (dims?.w ?? 0) * zoomPan.fitScale) / 2)
+  const fitY = Math.max(0, (container.h - (dims?.h ?? 0) * zoomPan.fitScale) / 2)
+  const atFit =
+    zoomPan.userScale === 1 &&
+    Math.abs(zoomPan.panX - fitX) < 0.5 &&
+    Math.abs(zoomPan.panY - fitY) < 0.5
+  const dockedBefore = useRef(docked)
+  // Runs before the box takes its new width, so `atFit` still reads the view as it was.
+  useLayoutEffect(() => {
+    if (dockedBefore.current === docked) return
+    dockedBefore.current = docked
+    clearTimeout(refitRef.current ?? undefined)
+    // Outlasts the 280 ms the image box takes to change its width.
+    refitRef.current = atFit ? setTimeout(() => (refitRef.current = null), 400) : null
+  }, [docked, atFit])
 
   const toggleToolbarPosition = () => {
     setStyleOpen(false)
     setMovedTools(true)
-    const fitScale = zoomPan.fitScale
-    const fitX = Math.max(0, (container.w - (dims?.w ?? 0) * fitScale) / 2)
-    const fitY = Math.max(0, (container.h - (dims?.h ?? 0) * fitScale) / 2)
-    const atFit =
-      zoomPan.userScale === 1 &&
-      Math.abs(zoomPan.panX - fitX) < 0.5 &&
-      Math.abs(zoomPan.panY - fitY) < 0.5
-    clearTimeout(refitRef.current ?? undefined)
-    // Outlasts the 280 ms the image box takes to change its width.
-    refitRef.current = atFit ? setTimeout(() => (refitRef.current = null), 400) : null
     setToolbarPosition(toolbarPosition === 'rail' ? 'bar' : 'rail')
   }
 

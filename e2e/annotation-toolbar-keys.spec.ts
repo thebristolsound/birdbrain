@@ -53,6 +53,34 @@ async function imageBox(page: Page) {
   }
 }
 
+/**
+ * How far, in CSS pixels, the drawn image's middle sits from the stage's middle, read from the
+ * pixels of the image's layer, the stage's first canvas.
+ */
+function imageOffCenter(page: Page): Promise<{ x: number; y: number }> {
+  return page.evaluate(() => {
+    const canvas = document.querySelectorAll('.konvajs-content canvas')[0] as HTMLCanvasElement
+    const { width, height } = canvas
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, width, height)
+    let [minX, minY, maxX, maxY] = [width, height, -1, -1]
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        if (data[(y * width + x) * 4 + 3] === 0) continue
+        minX = Math.min(minX, x)
+        maxX = Math.max(maxX, x)
+        minY = Math.min(minY, y)
+        maxY = Math.max(maxY, y)
+      }
+    }
+    if (maxX < 0) throw new Error('the image layer draws nothing')
+    const ratio = width / canvas.clientWidth
+    return {
+      x: Math.round(((minX + maxX + 1) / 2 - width / 2) / ratio),
+      y: Math.round(((minY + maxY + 1) / 2 - height / 2) / ratio)
+    }
+  })
+}
+
 async function drag(page: Page, from: [number, number], to: [number, number]) {
   await page.mouse.move(...from)
   await page.mouse.down()
@@ -132,11 +160,14 @@ test.describe('docking the tools (#2531)', () => {
     expect(Math.abs(drawn.x - 20)).toBeLessThanOrEqual(1)
     expect(Math.abs(drawn.y - 20)).toBeLessThanOrEqual(1)
 
-    // Leaving and starting again, and a restart, keep the rail.
+    // Leaving and starting again, and a restart, keep the rail. A view at Fit stays fitted, and so
+    // centered, as Done gives the rail's width back and annotating again takes it.
     await page.getByRole('button', { name: /^Done/ }).click()
     await expect(rail).toHaveCount(0)
+    await expect.poll(() => imageOffCenter(page)).toEqual({ x: 0, y: 0 })
     await page.keyboard.press('e')
     await expect(rail).toBeVisible()
+    await expect.poll(() => imageOffCenter(page)).toEqual({ x: 0, y: 0 })
     await page.reload()
     await page.locator('[role="button"]', { hasText: 'Dock E2E Page' }).first().click()
     await startAnnotating(page)

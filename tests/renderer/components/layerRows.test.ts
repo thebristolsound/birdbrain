@@ -160,6 +160,8 @@ describe('layerRows', () => {
       kind: 'left',
       name: 'T. Vos',
       line: '3 annotations · left 13 Dec',
+      // The approved picture's grey avatar, where a member with access has their hue.
+      hue: 'faint',
       switchable: true
     })
     // No chain here holds the entry, so no date is made up.

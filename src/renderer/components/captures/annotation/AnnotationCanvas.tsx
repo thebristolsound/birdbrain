@@ -17,7 +17,10 @@ import type {
 } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { RectShape } from '@renderer/components/captures/annotation/shapes/RectShape'
 import { ArrowShape } from '@renderer/components/captures/annotation/shapes/ArrowShape'
-import { RedactShape } from '@renderer/components/captures/annotation/shapes/RedactShape'
+import {
+  RedactionTag,
+  RedactShape
+} from '@renderer/components/captures/annotation/shapes/RedactShape'
 import { PinShape } from '@renderer/components/captures/annotation/shapes/PinShape'
 import { PinWarningBadge } from '@renderer/components/captures/annotation/shapes/PinWarningBadge'
 import { pinsUnderRedaction } from '@renderer/components/captures/annotation/pinWarning'
@@ -857,9 +860,8 @@ export function AnnotationCanvas(props: Props) {
   const drawShape = (
     s: AnnotationShape,
     listening: boolean,
-    hue = pinHue,
-    // This installation's are in the report unless it prints another member's layer.
-    inReport = reportMember === null
+    // Another member's, whose Redactions are tagged apart from them.
+    member?: MemberLayerView
   ) => {
     if (s.kind === 'draw') return <DrawShape shape={s} listening={listening} />
     if (s.kind === 'label')
@@ -873,7 +875,9 @@ export function AnnotationCanvas(props: Props) {
           isDraft={s === draft}
           appear={s.id === appearingId}
           printed={preview}
-          inReport={inReport}
+          // This installation's are in the report unless it prints another member's layer.
+          inReport={reportMember === null}
+          tagged={member === undefined}
         />
       )
     }
@@ -882,7 +886,7 @@ export function AnnotationCanvas(props: Props) {
       return (
         <PinShape
           shape={s}
-          hue={hue}
+          hue={member ? member.hue : pinHue}
           // The report draws a pin in image pixels, so the preview sizes and turns it at 100%.
           scale={preview ? 1 : scale}
           imageWidth={imageWidth}
@@ -964,10 +968,32 @@ export function AnnotationCanvas(props: Props) {
                   onMouseEnter={() => setMemberHover(key)}
                   onMouseLeave={() => setMemberHover((held) => (held === key ? null : held))}
                 >
-                  {drawShape(s, listening, member.hue, member === warned)}
+                  {drawShape(s, listening, member)}
                 </Group>
               )
             })
+          })}
+          {/* At full strength, since the dimmed tag is hard to read and it is the only word that the
+            report omits a Redaction. */}
+          {shownMembers.map((member) => {
+            const fade = fadeOf(member.authorInstallationId)
+            if (fade <= 0) return null
+            return member.shapes
+              .filter((s) => s.kind === 'redact')
+              .map((s) => (
+                <Group
+                  key={`tag-${memberKey(member, s)}`}
+                  name="member-redaction-tag"
+                  listening={false}
+                >
+                  <RedactionTag
+                    shape={s}
+                    scale={scale}
+                    inReport={member === warned}
+                    opacity={fade}
+                  />
+                </Group>
+              ))
           })}
           {/* The warning reads another member's layer only while this installation has none. Their
             pin is never an annotation a press can select. */}

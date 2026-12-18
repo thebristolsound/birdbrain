@@ -345,7 +345,7 @@ function PinGroupRows({
         <li
           data-testid="pins-tab-group"
           data-own={group.own ? 'true' : undefined}
-          className="flex items-center gap-1.5 px-2 pt-2 pb-1 first:pt-0"
+          className="flex items-center gap-1.5 px-2 pt-2 pb-1"
         >
           <span
             aria-hidden

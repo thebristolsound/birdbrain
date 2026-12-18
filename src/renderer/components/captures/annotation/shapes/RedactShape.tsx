@@ -27,6 +27,8 @@ interface Props {
   printed?: boolean
   // False while the report prints a layer that does not hold it.
   inReport?: boolean
+  // Off where the canvas draws the tag itself, apart from a dimmed Redaction.
+  tagged?: boolean
   listening?: boolean
 }
 
@@ -102,13 +104,13 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
     appear = false,
     printed = false,
     inReport = true,
+    tagged = true,
     listening = true
   },
   ref
 ) {
   const density = Math.max(1, Math.ceil(Konva.pixelRatio))
   const [hatch] = useImage(hatchTileUrl(density))
-  const [icon] = useImage(TAG_ICON_URL)
   const reduceMotion = motionReduced()
   const elapsed = useElapsed(appear && !isDraft && !reduceMotion, TAG_DELAY_MS + TAG_MS)
   const wipe = elapsed === null ? 1 : easeOut(clamp01(elapsed / WIPE_MS))
@@ -121,11 +123,8 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
   // A box stored with a negative size is drawn from its far corner.
   const left = Math.min(shape.x, shape.x + shape.w)
   const top = Math.min(shape.y, shape.y + shape.h)
-  const bottom = Math.max(shape.y, shape.y + shape.h)
   const outline = OUTLINE_WIDTH / scale
   const patternScale = 1 / (scale * density)
-  const tagText = inReport ? TAG_TEXT : TAG_TEXT_NOT_IN_REPORT
-  const tagWidth = TAG_PAD_X * 2 + TAG_ICON + TAG_ICON_GAP + measureTagText(tagText)
 
   const body = (
     <Rect
@@ -161,41 +160,71 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
         {body}
         {printed && <PrintedBox shape={shape} opacity={ink} />}
       </Group>
-      {!isDraft && ink < 1 && (
-        <Group
-          x={left}
-          y={bottom + (TAG_GAP + TAG_RISE * (1 - rise)) / scale}
-          scaleX={1 / scale}
-          scaleY={1 / scale}
+      {tagged && !isDraft && ink < 1 && (
+        <RedactionTag
+          shape={shape}
+          scale={scale}
+          inReport={inReport}
+          rise={rise}
           opacity={rise * (1 - ink)}
-          listening={false}
-        >
-          <Tag width={tagWidth} height={TAG_HEIGHT} fill={INK} cornerRadius={3} />
-          {icon && (
-            <KonvaImage
-              image={icon}
-              x={TAG_PAD_X}
-              y={(TAG_HEIGHT - TAG_ICON) / 2}
-              width={TAG_ICON}
-              height={TAG_ICON}
-            />
-          )}
-          <Text
-            text={tagText}
-            x={TAG_PAD_X + TAG_ICON + TAG_ICON_GAP}
-            y={TAG_PAD_Y}
-            height={TAG_FONT_SIZE}
-            fontSize={TAG_FONT_SIZE}
-            fontStyle="600"
-            fontFamily={TAG_FONT}
-            fill={TAG_TEXT_COLOR}
-            verticalAlign="middle"
-          />
-        </Group>
+        />
       )}
     </>
   )
 })
+
+// What the report does with a Redaction, beneath its bottom left corner at one size on screen.
+export function RedactionTag({
+  shape,
+  scale,
+  inReport,
+  rise = 1,
+  opacity
+}: {
+  shape: Extract<AnnotationShape, { kind: 'redact' }>
+  scale: number
+  inReport: boolean
+  // How far it has risen into place, 0 to 1.
+  rise?: number
+  opacity: number
+}) {
+  const [icon] = useImage(TAG_ICON_URL)
+  const text = inReport ? TAG_TEXT : TAG_TEXT_NOT_IN_REPORT
+  const width = TAG_PAD_X * 2 + TAG_ICON + TAG_ICON_GAP + measureTagText(text)
+  const bottom = Math.max(shape.y, shape.y + shape.h)
+  return (
+    <Group
+      x={Math.min(shape.x, shape.x + shape.w)}
+      y={bottom + (TAG_GAP + TAG_RISE * (1 - rise)) / scale}
+      scaleX={1 / scale}
+      scaleY={1 / scale}
+      opacity={opacity}
+      listening={false}
+    >
+      <Tag width={width} height={TAG_HEIGHT} fill={INK} cornerRadius={3} />
+      {icon && (
+        <KonvaImage
+          image={icon}
+          x={TAG_PAD_X}
+          y={(TAG_HEIGHT - TAG_ICON) / 2}
+          width={TAG_ICON}
+          height={TAG_ICON}
+        />
+      )}
+      <Text
+        text={text}
+        x={TAG_PAD_X + TAG_ICON + TAG_ICON_GAP}
+        y={TAG_PAD_Y}
+        height={TAG_FONT_SIZE}
+        fontSize={TAG_FONT_SIZE}
+        fontStyle="600"
+        fontFamily={TAG_FONT}
+        fill={TAG_TEXT_COLOR}
+        verticalAlign="middle"
+      />
+    </Group>
+  )
+}
 
 // The black the report prints, over the same whole pixels (renderAnnotationsSvg).
 function PrintedBox({

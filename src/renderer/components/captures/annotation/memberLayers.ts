@@ -4,7 +4,7 @@ import type {
   MemberAnnotations,
   SharingMembers
 } from '@shared/types'
-import { hueFor, type RosterHue } from '@shared/memberHues'
+import { hueFor, type MemberHue, type RosterHue } from '@shared/memberHues'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import { isPendingLayer } from '@renderer/lib/api/annotations'
 import {
@@ -157,7 +157,8 @@ export interface LayerRow {
   name: string
   // The roster's Member Code, which the avatar shows; '?' for an author the roster does not hold.
   code: string
-  hue: RosterHue
+  // 'faint', a grey, for a member who has left, as the Members list draws them.
+  hue: MemberHue
   line: string
   // Only a row with annotations to hide has a switch, or one that is already off.
   switchable: boolean
@@ -225,7 +226,7 @@ export function layerRows({ roster, others, own, hidden }: LayerRowsInput): Laye
       key,
       name,
       code,
-      hue: author?.authorHue ?? hueFor(roster.members, self, key),
+      hue: left ? ('faint' as const) : (author?.authorHue ?? hueFor(roster.members, self, key)),
       hidden: false,
       switchable: false
     }

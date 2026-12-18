@@ -171,6 +171,7 @@ function content(): Element {
 type Point = [number, number]
 const at = ([x, y]: Point) => ({ clientX: x * SCALE, clientY: y * SCALE })
 const memberGroups = () => Konva.stages[0].find<Konva.Group>('.member-annotation')
+const theirTags = () => Konva.stages[0].find<Konva.Group>('.member-redaction-tag')
 const groupOf = (shape: AnnotationShape) => `member-B-${shape.id}`
 
 function drag(from: Point, to: Point, on: string | null) {
@@ -301,15 +302,29 @@ describe("another member's annotations on the canvas", () => {
 
   // Until #2549 the report prints one author's layer, so the tag must not promise what it hides.
   it('says a Redaction of theirs is hidden in the report only when the report prints it', () => {
-    const said = () =>
-      Konva.stages[0]
-        .findOne<Konva.Group>(`#${groupOf(THEIR_REDACTION)}`)!
-        .find<Konva.Text>('Text')
-        .map((t) => t.text())
+    const said = () => theirTags().flatMap((g) => g.find<Konva.Text>('Text').map((t) => t.text()))
     expect(said()).toEqual(['Not in report'])
     reportMember = 'B'
     rerender(<Harness />)
     expect(said()).toEqual(['Hidden in report'])
+  })
+
+  // It is the only warning that the report omits the Redaction, and 45% leaves it hard to read.
+  it('keeps that tag at full strength at rest, and fades it with its member', () => {
+    const strength = () =>
+      theirTags().map((g) => g.findOne<Konva.Text>('Text')!.getAbsoluteOpacity())
+    expect(strength()).toEqual([1])
+    expect(theirTags()[0].isListening()).toBe(false)
+    memberFade = { B: 0.5 }
+    rerender(<Harness />)
+    expect(strength()).toEqual([0.5])
+    memberFade = { B: 0 }
+    rerender(<Harness />)
+    expect(strength()).toEqual([])
+    memberFade = undefined
+    preview = true
+    rerender(<Harness />)
+    expect(strength()).toEqual([])
   })
 
   // In a Case restored from an archive, the report can print a member's layer while this

@@ -263,7 +263,15 @@ describe('annotations on an image Exhibit (#2552)', () => {
       expect(held(pin.id)).toEqual({ number: 1, body: '', gone: 1 })
       expect(verifies(pin.id)).toBe(true)
       expect(held(kept.id)).toEqual({ number: 1, body: 'Deleted after the share', gone: 1 })
-      // The first share runs the same step for its Case; nothing is left to empty.
+    })
+
+    it('loses its note when its Case is first shared, signed again', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      const pin = upsertPinOf({ captureId: exhibit.id, body: 'Deleted note' })
+      deletePinOf(pin.id)
+      expect(emptyDeletedPinText(caseId)).toBe(1)
+      expect(held(pin.id)).toEqual({ number: 1, body: '', gone: 1 })
+      expect(verifies(pin.id)).toBe(true)
       expect(emptyDeletedPinText(caseId)).toBe(0)
     })
 

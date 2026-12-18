@@ -5,7 +5,9 @@
 **Status:** Draft. The maintainer chose the storage option on 2026-12-17. The maintainer has not yet
 reviewed this text, or the three rules listed under
 [Rules that need approval](#rules-that-need-approval). #2552 implements the image Exhibit
-tables, how their rows travel and their Case Archive keys. Nothing else here is implemented.
+tables, how their rows travel and their Case Archive keys. #2574 keeps a deleted pin's record and
+number, restores it, and empties its text before it can travel; #2552 applies the same to pins on
+an image Exhibit. Nothing else here is implemented.
 
 **Frame of reference:** `origin/main` at `8b5629809`. This spec cites code by symbol, per
 [`docs/README.md`](../README.md).

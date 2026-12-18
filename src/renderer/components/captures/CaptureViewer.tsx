@@ -26,6 +26,7 @@ import { Button } from '@renderer/components/ui'
 import {
   AnnotateButton,
   AnnotatingHeader,
+  AnnotationsEyeButton,
   CaptureViewerToolbar,
   ToolHint,
   isDrawingTool
@@ -89,6 +90,11 @@ export function CaptureViewer() {
   const setAnnotating = useAppStore((s) => s.setAnnotating)
   const reduce = useReduceMotion()
   const capture = captures.find((item) => item.id === selectedCaptureId) ?? null
+  // The Capture whose annotations the Operator hid, while reading or annotating (#2543). Another
+  // Capture opens with its own shown.
+  const [hiddenOn, setHiddenOn] = useState<string | null>(null)
+  const overlayVisible = hiddenOn === null || hiddenOn !== selectedCaptureId
+  const setOverlayVisible = (next: boolean) => setHiddenOn(next ? null : selectedCaptureId)
 
   // Determine content type based on active tab and capture format. Wayback
   // reads archive.org rather than an artifact, so it fetches nothing here.
@@ -343,6 +349,11 @@ export function CaptureViewer() {
               )
             })}
           </div>
+          <AnnotationsEyeButton
+            visible={overlayVisible}
+            disabled={activeTab !== 'screenshot' || !content}
+            onToggle={() => setOverlayVisible(!overlayVisible)}
+          />
           <AnnotateButton
             disabled={activeTab !== 'screenshot' || !content}
             onClick={() => setAnnotating(true)}
@@ -390,6 +401,8 @@ export function CaptureViewer() {
                 annotating={annotating}
                 onStartAnnotating={() => setAnnotating(true)}
                 onStopAnnotating={() => setAnnotating(false)}
+                overlayVisible={overlayVisible}
+                setOverlayVisible={setOverlayVisible}
               />
             ) : (
               <div className="flex flex-col items-center justify-center gap-1 p-8 text-center">
@@ -507,6 +520,8 @@ interface ScreenshotTabPanelProps {
   annotating: boolean
   onStartAnnotating: () => void
   onStopAnnotating: () => void
+  overlayVisible: boolean
+  setOverlayVisible: (next: boolean) => void
 }
 
 function ScreenshotTabPanel({
@@ -515,13 +530,17 @@ function ScreenshotTabPanel({
   title,
   annotating,
   onStartAnnotating,
-  onStopAnnotating
+  onStopAnnotating,
+  overlayVisible,
+  setOverlayVisible
 }: ScreenshotTabPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
   const [container, setContainer] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
-  const [overlayVisible, setOverlayVisible] = useState(true)
   const [styleOpen, setStyleOpen] = useState(false)
+  // Counts the presses of a drawing tool while annotations are hidden; each nudges the eye.
+  const [eyeNudges, setEyeNudges] = useState(0)
+  const nudgeEye = () => setEyeNudges((n) => n + 1)
   const toolbarPosition = useToolbarPosition()
   const docked = annotating && toolbarPosition === 'rail'
   // Set once the Operator moves the tools, so the bar then rises a short way, not from the edge.
@@ -568,12 +587,11 @@ function ScreenshotTabPanel({
     return true
   }
 
-  // Reading starts with no tool, nothing selected and no shape half drawn. It has no show or hide
-  // control, so it shows the annotations again rather than keep them hidden out of reach.
+  // Reading starts with no tool, nothing selected and no shape half drawn. Hidden annotations stay
+  // hidden: reading has its own eye button and Shift+A.
   const leave = () => {
     setStyleOpen(false)
     setMovedTools(false)
-    setOverlayVisible(true)
     editor.cancelDraft()
     editor.select(null)
     editor.setTool('select')
@@ -601,6 +619,8 @@ function ScreenshotTabPanel({
     setStrokeWidth: editor.setStrokeWidth,
     overlayVisible,
     setOverlayVisible: requestOverlayVisible,
+    eyeNudges,
+    onDimmedTool: nudgeEye,
     styleOpen,
     setStyleOpen
   }
@@ -649,6 +669,8 @@ function ScreenshotTabPanel({
                 editor={editor}
                 zoomPan={zoomPan}
                 overlayVisible={overlayVisible}
+                toggleOverlay={() => requestOverlayVisible(!overlayVisible)}
+                nudgeHidden={nudgeEye}
                 annotating={annotating}
                 onStartAnnotating={onStartAnnotating}
                 onStopAnnotating={leave}

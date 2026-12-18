@@ -428,3 +428,80 @@ describe('each tool keeps its own color (#2534)', () => {
     expect(chosen()).toEqual(['Red'])
   })
 })
+
+describe('hiding and showing the annotations (#2543)', () => {
+  const shiftA = () => fireEvent.keyDown(window, { key: 'A', shiftKey: true })
+  const eye = () => screen.getByRole('button', { name: /^(Hide|Show) annotations$/ })
+  const nudges = () => Number(eye().getAttribute('data-nudges'))
+  const tooltipOf = (control: HTMLElement) =>
+    within(control.parentElement!).getByTestId('annotation-tooltip').textContent
+
+  it('hides and shows with Shift+A and the eye button while reading', async () => {
+    await openViewer()
+    expect(eye().getAttribute('aria-label')).toBe('Hide annotations')
+    expect(tooltipOf(eye())).toBe('Hide annotationsShift A')
+    shiftA()
+    expect(shapesOnCanvas()).toBe('')
+    expect(eye().getAttribute('aria-label')).toBe('Show annotations')
+    expect(tooltipOf(eye())).toBe('Show annotationsShift A')
+    shiftA()
+    expect(shapesOnCanvas()).toBe('amber,white')
+    fireEvent.click(eye())
+    expect(shapesOnCanvas()).toBe('')
+    fireEvent.click(eye())
+    expect(shapesOnCanvas()).toBe('amber,white')
+  })
+
+  it('hides and shows with Shift+A while annotating, which A alone does not', async () => {
+    await startAnnotating()
+    shiftA()
+    expect(shapesOnCanvas()).toBe('')
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe('Annotations hidden')
+    shiftA()
+    expect(shapesOnCanvas()).toBe('amber,white')
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.keyDown(window, { key: 'a' })
+    expect(button('Arrow').getAttribute('aria-pressed')).toBe('true')
+    expect(shapesOnCanvas()).toBe('amber,white')
+  })
+
+  it('keeps Hand and Select, and a dimmed tool or its key only nudges the eye', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Hide annotations'))
+    expect(nudges()).toBe(0)
+    fireEvent.click(button('Rectangle'))
+    expect(nudges()).toBe(1)
+    fireEvent.keyDown(window, { key: 'x' })
+    expect(nudges()).toBe(2)
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByText('begin draft')).not.toBeNull()
+    fireEvent.click(screen.getByText('begin draft'))
+    expect(screen.getByTestId('canvas-editable').textContent).toBe('false')
+
+    fireEvent.click(button('Hand'))
+    expect(button('Hand').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.keyDown(window, { key: 'v' })
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+    expect(nudges()).toBe(2)
+  })
+
+  it('starts annotating with the annotations still hidden after hiding them to read', async () => {
+    await openViewer()
+    shiftA()
+    fireEvent.click(button('Annotate'))
+    await screen.findByTestId('annotation-bar')
+    expect(shapesOnCanvas()).toBe('')
+    expect(button('Rectangle').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe('Annotations hidden')
+  })
+
+  it('does not take Shift+A from a text field', async () => {
+    await openViewer()
+    const field = document.createElement('input')
+    document.body.append(field)
+    fireEvent.keyDown(field, { key: 'A', shiftKey: true })
+    expect(shapesOnCanvas()).toBe('amber,white')
+    field.remove()
+  })
+})

@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import sharp from 'sharp'
-import { burnAnnotations } from '@main/services/burnAnnotations'
+import { burnAnnotations, measureLabelLines } from '@main/services/burnAnnotations'
+import { LABEL_FONT_ATTRIBUTES, labelLineKey } from '@main/services/renderAnnotationsSvg'
 import type { RosterHue } from '@shared/memberHues'
 import type { AnnotationShape, CaptureAnnotations } from '@shared/types'
+import { labelLayout, type Label } from '@shared/annotationLabel'
 
 async function makeWhitePng(width: number, height: number, level = 255): Promise<Buffer> {
   return sharp({
@@ -42,6 +44,119 @@ async function burnPin(authorHue: RosterHue | undefined, number = 8) {
 }
 
 describe('burnAnnotations', () => {
+  it('burns three lines of white text on the label fill, including the wrapped line', async () => {
+    const at = await pixels(
+      await burnAnnotations(await makeWhitePng(100, 100), {
+        captureId: 'cap',
+        schemaVersion: 1,
+        shapes: [
+          {
+            kind: 'label',
+            id: 'l',
+            x: 10,
+            y: 10,
+            text: 'WW WW\n<&"',
+            size: 'M',
+            color: '#18181b',
+            wrapWidth: 60
+          }
+        ],
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: null
+      })
+    )
+    expect(at(14, 20)).toEqual([24, 24, 27])
+    expect(at(71, 20)).toEqual(WHITE)
+    for (const top of [14, 32, 50]) {
+      let bright = 0
+      for (let y = top; y < top + 17; y++)
+        for (let x = 18; x < 57; x++) if (at(x, y)[0] > 128) bright++
+      expect(bright).toBeGreaterThan(15)
+    }
+  })
+  it('keeps digit-heavy label text inside its fill in any font the report draws with', async () => {
+    const labels: Label[] = [
+      { kind: 'label', id: 'a', x: 10, y: 6, text: '111.111.111.111', size: 'L', color: '#ef4444' },
+      {
+        kind: 'label',
+        id: 'b',
+        x: 10,
+        y: 40,
+        text: '1111 1111 1111 1111',
+        size: 'M',
+        color: '#ef4444'
+      }
+    ]
+    const at = await pixels(
+      await burnAnnotations(await makeWhitePng(240, 70, 128), {
+        captureId: 'cap',
+        schemaVersion: 1,
+        shapes: labels,
+        imageWidth: 240,
+        imageHeight: 70,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: null
+      })
+    )
+    for (const label of labels) {
+      const { w, h } = labelLayout(label)
+      let ink = 0
+      for (let y = label.y; y < label.y + h; y++) {
+        for (let x = label.x + w; x < 240; x++) expect(at(x, y)).toEqual(GREY)
+        for (let x = label.x; x < label.x + w; x++) if (at(x, y)[1] > 200) ink++
+      }
+      expect(ink).toBeGreaterThan(40)
+    }
+  })
+
+  // Each of these passed the schema and once stopped the export.
+  it.each([
+    { name: 'one line of 2,000 characters', text: 'Wi 1'.repeat(500) },
+    { name: '700 different lines', text: Array.from({ length: 700 }, (_, i) => `${i}`).join('\n') },
+    { name: 'one character drawn many times wider than it is reserved', text: '\uFDFD' },
+    {
+      name: 'an emoji sequence no font draws as one',
+      text: '👩\u200D🚀\u200D🌂\u200D🚗\u200D🎈\u200D🧊'
+    }
+  ])('burns a label holding $name, inside its fill', async ({ text }) => {
+    const label: Label = { kind: 'label', id: 'l', x: 10, y: 6, text, size: 'L', color: '#ef4444' }
+    const at = await pixels(
+      await burnAnnotations(await makeWhitePng(400, 40, 128), {
+        captureId: 'cap',
+        schemaVersion: 1,
+        shapes: [label],
+        imageWidth: 400,
+        imageHeight: 40,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: null
+      })
+    )
+    const right = label.x + labelLayout(label).w
+    expect(at(12, 20)).toEqual([239, 68, 68])
+    for (let y = 0; y < 40; y++) {
+      for (let x = right; x < 400; x++) expect(at(x, y)).toEqual(GREY)
+    }
+  })
+
+  it('measures a line as wide as the report draws it', async () => {
+    const text = 'Illinois 1111'
+    const label: Label = { kind: 'label', id: 'l', x: 0, y: 0, text, size: 'L', color: '#ef4444' }
+    const width = (await measureLabelLines([label])).get(labelLineKey(16, text))!
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40"><text x="0" y="20" ${LABEL_FONT_ATTRIBUTES} font-weight="600" font-size="16">${text}</text></svg>`
+    const { data, info } = await sharp(Buffer.from(svg))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    let right = 0
+    for (let i = 0; i < info.width * info.height; i++) {
+      if (data[i * info.channels + 3] > 0) right = Math.max(right, (i % info.width) + 1)
+    }
+    expect(right).toBeGreaterThan(50)
+    expect(Math.abs(width - right)).toBeLessThanOrEqual(1)
+  })
+
   it('returns the original PNG unchanged when there are no shapes', async () => {
     const orig = await makeWhitePng(100, 100)
     const annotations: CaptureAnnotations = {

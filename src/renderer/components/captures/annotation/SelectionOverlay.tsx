@@ -9,6 +9,7 @@ import {
   paintedBox,
   pinHead,
   type Box,
+  type BoxShape,
   type Handle,
   type PinView
 } from '@renderer/components/captures/annotation/shapeGeometry'
@@ -73,7 +74,7 @@ function Outline({ shape, view }: { shape: AnnotationShape; view: PinView }) {
 }
 
 /** The outline of a box shape, on which its handles sit. */
-function outlineBox(shape: Extract<AnnotationShape, { w: number }>, view: PinView): Box {
+function outlineBox(shape: BoxShape, view: PinView): Box {
   const gap = OUTLINE_GAP / view.scale
   const box = paintedBox(shape)
   return { x: box.x - gap, y: box.y - gap, w: box.w + 2 * gap, h: box.h + 2 * gap }
@@ -170,7 +171,9 @@ function Handles({ shape, view }: { shape: AnnotationShape; view: PinView }) {
           { handle: 'start', at: { x: shape.x1, y: shape.y1 } },
           { handle: 'end', at: { x: shape.x2, y: shape.y2 } }
         ]
-      : BOX_HANDLES.map((handle) => ({ handle, at: handlePoint(outlineBox(shape, view), handle) }))
+      : BOX_HANDLES.filter(
+          (handle) => shape.kind !== 'label' || handle === 'w' || handle === 'e'
+        ).map((handle) => ({ handle, at: handlePoint(outlineBox(shape, view), handle) }))
   return (
     <>
       {marks.map(({ handle, at }, order) => (

@@ -61,6 +61,8 @@ function stored(page: Page, captureId: string) {
     return (annotations?.shapes ?? []).map((s) => {
       if (s.kind === 'pin') return [s.kind, Math.round(s.x), Math.round(s.y)]
       if (s.kind === 'arrow') return [s.kind, ...[s.x1, s.y1, s.x2, s.y2].map(Math.round)]
+      if (s.kind === 'draw') return [s.kind, ...s.points.map(Math.round)]
+      if (s.kind === 'label') return [s.kind, Math.round(s.x), Math.round(s.y)]
       return [s.kind, ...[s.x, s.y, s.w, s.h].map(Math.round)]
     })
   }, captureId)

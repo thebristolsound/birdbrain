@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { AnnotationsBundle } from '@shared/types'
 import type { BirdbrainAPI } from '@shared/birdbrainApi'
+import type Konva from 'konva'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect } from './fixtures/electronApp'
 import { createCase, SCREENSHOT_PNG_BASE64, seedCapture, serverToken } from './fixtures/seed'
@@ -574,6 +575,172 @@ test.describe('Annotations', () => {
     const open = (page: Page, title: string) =>
       page.getByTestId('capture-item').filter({ hasText: title }).first().click()
 
+    async function fitEditor(page: Page, count: number) {
+      await page.getByRole('button', { name: 'Fit', exact: true }).click()
+      // Let the Fit animation and any saved layer finish loading before a drag.
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+            const center = stage.getAbsoluteTransform().point({ x: 300, y: 200 })
+            if (
+              Math.abs(center.x - stage.width() / 2) > 1 ||
+              Math.abs(center.y - stage.height() / 2) > 1
+            )
+              return -1
+            return stage.find('.annotation').length
+          })
+        )
+        .toBe(count)
+    }
+
+    function handlePosition(page: Page, handle: string) {
+      return page.evaluate((name) => {
+        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+        const box = stage.container().getBoundingClientRect()
+        const handles = stage.find('.resize-handle')
+        const at = stage.findOne('#handle-' + name)!.getAbsolutePosition()
+        return { count: handles.length, x: box.left + at.x, y: box.top + at.y }
+      }, handle)
+    }
+
+    async function blankEditor(page: Page) {
+      const { second } = await seedTwo(page)
+      await open(page, 'Blank Page')
+      await page.getByTestId('annotate-button').click()
+      await fitEditor(page, 0)
+      const stage = page.locator('.konvajs-content').first()
+      await expect(stage).toBeVisible()
+      const box = (await stage.boundingBox())!
+      const x = Math.floor(box.x + box.width / 2)
+      const y = Math.floor(box.y + box.height / 2)
+      const stored = () =>
+        page.evaluate(async (id) => {
+          const w = window as unknown as {
+            birdbrain: { annotations: { get: (id: string) => Promise<AnnotationsBundle> } }
+          }
+          return (await w.birdbrain.annotations.get(id)).annotations?.shapes ?? []
+        }, second)
+      return { x, y, stored }
+    }
+
+    test('draws, scales, reloads, moves and undoes a freehand stroke', async ({ page }) => {
+      const { x, y, stored } = await blankEditor(page)
+      const press = (key: string) => page.keyboard.press(key)
+      const stroke = async () => {
+        const s = (await stored())[0]
+        return s?.kind === 'draw' ? s : undefined
+      }
+      await press('d')
+      await expect(page.getByRole('button', { name: 'Free-draw' })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      )
+      await page.mouse.move(x - 80, y - 40)
+      await page.mouse.down()
+      await page.mouse.move(x, y + 40, { steps: 12 })
+      await page.mouse.move(x + 80, y - 40, { steps: 12 })
+      await page.mouse.up()
+      await expect.poll(stroke).toMatchObject({ stroke: '#a855f7', strokeWidth: 3 })
+      const original = (await stroke())!
+      expect(original.points.length).toBeGreaterThan(4)
+      await press('v')
+      // The browser may coalesce moves around the turn, changing the sample bounds.
+      const grip = await handlePosition(page, 'se')
+      expect(grip.count).toBe(8)
+      await page.mouse.move(grip.x, grip.y)
+      await page.mouse.down()
+      await page.mouse.move(grip.x + 40, grip.y + 20, { steps: 6 })
+      await page.mouse.up()
+      await expect
+        .poll(async () => (await stroke())?.points.at(-2))
+        .toBeGreaterThan(original.points.at(-2)! + 30)
+      const scaled = (await stroke())!
+      expect(scaled.strokeWidth).toBe(3)
+      expect(Math.abs(scaled.points[0] - original.points[0])).toBeLessThanOrEqual(1)
+      await press('Control+z')
+      await expect.poll(stroke).toEqual(original)
+      await page.getByRole('button', { name: /^Done/ }).click()
+      await page.getByRole('tab', { name: 'Text', exact: true }).click()
+      await page.getByRole('tab', { name: 'Screenshot' }).click()
+      await page.getByTestId('annotate-button').click()
+      await fitEditor(page, 1)
+      await press('v')
+      await page.mouse.click(x - 40, y)
+      await expect(page.getByRole('button', { name: 'Delete selected shape' })).toBeEnabled()
+      await press('Shift+ArrowRight')
+      await expect
+        .poll(async () => Math.abs(((await stroke())?.points[0] ?? 0) - original.points[0] - 10))
+        .toBeLessThanOrEqual(1)
+      await press('Delete')
+      await expect.poll(stored).toEqual([])
+      await press('Control+z')
+      await expect.poll(stroke).toMatchObject({ id: original.id })
+    })
+
+    test('places, edits, reloads and clears a text label', async ({ page }) => {
+      const { x, y, stored } = await blankEditor(page)
+      await page.keyboard.press('t')
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      await expect(button('Text label')).toHaveAttribute('aria-pressed', 'true')
+      await button('Color and stroke').click()
+      await button('Orange').click()
+      await button('L').click()
+      await page.keyboard.press('Escape')
+      await page.mouse.click(x, y)
+      const field = page.getByRole('textbox', { name: 'Label text' })
+      await expect(field).toBeFocused()
+      const first = (await field.boundingBox())!
+      await page.keyboard.insertText('Departure change')
+      await page.keyboard.press('Shift+Enter')
+      await page.keyboard.insertText('<&"')
+      const grown = (await field.boundingBox())!
+      expect(grown.width).toBeGreaterThan(first.width)
+      expect(grown.height).toBeGreaterThan(first.height)
+      await page.keyboard.press('Enter')
+      const original = { kind: 'label', text: 'Departure change\n<&"', color: '#f97316', size: 'L' }
+      await expect.poll(stored).toMatchObject([original])
+      await page.mouse.click(x + 12, y + 12)
+      await expect(field).toHaveValue(original.text)
+      await page.keyboard.insertText('discard')
+      await expect(field).toHaveValue('discard')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('v')
+      await page.mouse.click(x + 12, y + 12)
+      const grip = await handlePosition(page, 'e')
+      expect(grip.count).toBe(2)
+      await page.mouse.move(grip.x, grip.y)
+      await page.mouse.down()
+      await page.mouse.move(x + 20, grip.y, { steps: 8 })
+      await page.mouse.up()
+      await expect.poll(stored).toMatchObject([{ ...original, wrapWidth: 60 }])
+      await page.keyboard.press('Control+z')
+      await expect
+        .poll(async () => {
+          const s = (await stored())[0]
+          return s?.kind === 'label' && s.wrapWidth === undefined
+        })
+        .toBe(true)
+      await page.mouse.dblclick(x + 12, y + 12)
+      await expect(field).toHaveValue(original.text)
+      await page.keyboard.insertText('edited')
+      await page.mouse.click(x - 60, y)
+      await expect.poll(stored).toMatchObject([{ text: 'edited' }])
+      await page.keyboard.press('Control+z')
+      await expect.poll(stored).toMatchObject([original])
+      await page.getByRole('button', { name: /^Done/ }).click()
+      await page.getByRole('tab', { name: 'Text', exact: true }).click()
+      await page.getByRole('tab', { name: 'Screenshot' }).click()
+      await page.getByTestId('annotate-button').click()
+      await fitEditor(page, 1)
+      await page.keyboard.press('t')
+      await page.mouse.click(x + 12, y + 12)
+      await expect(field).toHaveValue(original.text)
+      await field.fill('')
+      await page.keyboard.press('Enter')
+      await expect.poll(stored).toEqual([])
+    })
+
     test('opens for reading, and starts and leaves from the keys and the buttons', async ({
       page
     }) => {
@@ -587,7 +754,7 @@ test.describe('Annotations', () => {
 
       // Reading: no tools, and none of the editing keys does anything.
       await expect(bar).toHaveCount(0)
-      for (const key of ['v', 'r', 'a', 'h', 'x', 'p', 'Delete', 'Space']) {
+      for (const key of ['v', 'r', 'a', 'h', 't', 'd', 'x', 'p', 'Delete', 'Space']) {
         await page.keyboard.press(key)
       }
       await expect(bar).toHaveCount(0)
@@ -866,7 +1033,16 @@ test.describe('Annotations on an image Exhibit', () => {
     await expect(header).toContainText('pier.png')
     const bar = page.getByTestId('annotation-bar')
     await expect(bar).toBeVisible()
-    for (const tool of ['Hand', 'Select', 'Rectangle', 'Arrow', 'Highlight', 'Pin']) {
+    for (const tool of [
+      'Hand',
+      'Select',
+      'Rectangle',
+      'Arrow',
+      'Highlight',
+      'Text label',
+      'Free-draw',
+      'Pin'
+    ]) {
       await expect(bar.getByRole('button', { name: tool, exact: true })).toBeVisible()
     }
     await expect(bar.getByRole('button', { name: 'Redaction' })).toHaveCount(0)

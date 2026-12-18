@@ -263,6 +263,8 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
       'Rectangle',
       'Arrow',
       'Highlight',
+      'Text label',
+      'Free-draw',
       'Pin',
       'Hide annotations'
     ])

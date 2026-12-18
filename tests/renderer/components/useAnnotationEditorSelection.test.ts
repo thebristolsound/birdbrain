@@ -106,7 +106,9 @@ describe('moving the selection', () => {
     act(() => result.current.moveSelected(1, 0))
     act(() => result.current.moveSelected(0, 10))
     act(() => result.current.undo())
-    expect(result.current.shapes.map((s) => ('x' in s ? s.x : s.x1))).toEqual([11, 201, 101])
+    expect(
+      result.current.shapes.map((s) => ('x' in s ? s.x : s.kind === 'draw' ? s.points[0] : s.x1))
+    ).toEqual([11, 201, 101])
     act(() => result.current.undo())
     expect(result.current.shapes).toEqual(shapes)
     expect(result.current.canUndo).toBe(false)

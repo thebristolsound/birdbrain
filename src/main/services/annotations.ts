@@ -4,6 +4,7 @@ import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/
 import { listCaseMembers } from '@main/services/db/caseMemberRepo'
 import {
   assertLiveReference,
+  importedRowCheck,
   isCaptureExhibit,
   isSharedCaseId
 } from '@main/services/db/workingRowRepo'
@@ -552,10 +553,12 @@ export function importAnnotationRows(rows: Record<string, unknown>[], ctx: Impor
        author_installation_id, version, deleted_at, row_signature)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('exhibits', ctx, 'An archived annotation layer')
   for (const a of rows) {
     const captureId = ctx.mapId(a.capture_id as string)
     // The archive's Capture must have been imported: no key checks it since v41 (#1877).
     assertLiveReference('annotations', { capture_id: captureId }, 'An archived annotation layer')
+    inCase(captureId, 'Exhibit')
     insert.run(
       captureId,
       a.schema_version ?? null,
@@ -575,9 +578,11 @@ export function importAnnotationPinRows(rows: Record<string, unknown>[], ctx: Im
        author_installation_id, version, deleted_at, row_signature)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('exhibits', ctx, 'An archived pin')
   for (const p of rows) {
     const captureId = ctx.mapId(p.capture_id as string)
     assertLiveReference('annotation_pins', { capture_id: captureId }, 'An archived pin')
+    inCase(captureId, 'Exhibit')
     insert.run(
       ctx.mapId(p.id as string),
       captureId,
@@ -647,10 +652,12 @@ export function importExhibitAnnotationRows(rows: Record<string, unknown>[], ctx
        author_installation_id, version, deleted_at, row_signature)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('exhibits', ctx, 'An archived layer')
   for (const a of rows) {
     const exhibitId = ctx.mapId(a.exhibit_id as string)
     // The archive's Exhibit must have been imported, as an image: no key checks it.
     assertLiveReference('exhibit_annotations', { exhibit_id: exhibitId }, 'An archived layer')
+    inCase(exhibitId, 'Exhibit')
     assertImageExhibit(exhibitId)
     insert.run(
       exhibitId,
@@ -674,9 +681,11 @@ export function importExhibitAnnotationPinRows(
        author_installation_id, version, deleted_at, row_signature)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('exhibits', ctx, 'An archived pin')
   for (const p of rows) {
     const exhibitId = ctx.mapId(p.exhibit_id as string)
     assertLiveReference('exhibit_annotation_pins', { exhibit_id: exhibitId }, 'An archived pin')
+    inCase(exhibitId, 'Exhibit')
     assertImageExhibit(exhibitId)
     insert.run(
       ctx.mapId(p.id as string),

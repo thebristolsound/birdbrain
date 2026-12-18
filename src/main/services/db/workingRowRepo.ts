@@ -1,4 +1,10 @@
-import { getDb, isPinTable, PIN_TABLES, withTransaction } from '@main/services/db/core'
+import {
+  getDb,
+  isPinTable,
+  PIN_TABLES,
+  withTransaction,
+  type ImportCtx
+} from '@main/services/db/core'
 import { rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
 import { extractNoteMentions, type NoteMention } from '@shared/noteDoc'
 import { parseNoteAnchor } from '@shared/noteAnchor'
@@ -367,6 +373,22 @@ export function assertLiveReference(table: RowTable, fields: RowFields, what: st
     throw referenceError(
       `${what} names ${reference.noun} ${reference.id}, which this copy does not hold`
     )
+  }
+}
+
+// Throws unless the row an archived tag application, annotation layer or pin names is one of the
+// new Case, which only the import itself writes. An id the archive does not carry would otherwise
+// land on whatever row another Case holds under it (see ImportCtx.mapId). `what` names the row.
+export function importedRowCheck(
+  table: 'exhibits' | 'notes',
+  ctx: ImportCtx,
+  what: string
+): (id: string, noun: string) => void {
+  const held = getDb().prepare(`SELECT 1 FROM ${table} WHERE id = ? AND case_id = ?`)
+  return (id, noun) => {
+    if (held.get(id, ctx.newCaseId) === undefined) {
+      throw new Error(`${what} names ${noun} ${id}, which the archive does not carry`)
+    }
   }
 }
 

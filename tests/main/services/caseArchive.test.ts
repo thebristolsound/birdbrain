@@ -1258,6 +1258,34 @@ describe('caseArchive import', () => {
     expect(getTagsForCapture(elsewhereCapture)).toEqual([])
   })
 
+  it.each(['annotations', 'annotationPins'])(
+    'refuses an archive whose %s name a Capture of another Case, and writes nothing there',
+    async (key) => {
+      const elsewhere = insertCapture({
+        caseId: createCase({ name: 'Elsewhere' }).id,
+        url: 'https://example.com/elsewhere',
+        title: 'Elsewhere',
+        hash: 'h',
+        timestamp: '2026-01-01T00:00:00.000Z'
+      }).id
+      const at = '2026-01-01T00:00:00.000Z'
+      const row = {
+        annotations: { shapes_json: '[]', schema_version: 1, image_width: 1, image_height: 1 },
+        annotationPins: { id: 'pin-elsewhere', number: 1, body: 'x', created_at: at }
+      }[key]
+      const path = join(tempDir, `elsewhere-${key}.birdbrain`)
+      copyFileSync(archivePath, path)
+      rewriteDataJson(path, (data) => ({
+        ...data,
+        [key]: [{ ...row, capture_id: elsewhere, updated_at: at }]
+      }))
+      await expect(importCaseArchive(path)).rejects.toThrow(
+        `names Exhibit ${elsewhere}, which the archive does not carry`
+      )
+      expect(getAnnotations(elsewhere)).toEqual({ annotations: null, pins: [], deletedPins: [] })
+    }
+  )
+
   it('re-import remaps colliding capture ids consistently and records the map', async () => {
     const first = await importCaseArchive(archivePath)
     const second = await importCaseArchive(archivePath)

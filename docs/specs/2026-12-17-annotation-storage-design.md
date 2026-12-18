@@ -396,6 +396,9 @@ This design adds no file to an Evidence Package, and changes no digest or manife
 - **A restored image layer draws the renamed pins.** A pin's shape names its pin by id, so the import
   gives each shape the id it gave the pin's row. Otherwise the note's editor and Delete on the copy
   would act on the original's pin.
+- **An archived annotation stays in its own Case.** The import refuses an archive whose layer or pin,
+  on a Capture or an image, names an Exhibit the archive does not carry. The id map leaves such an id
+  as it is, so the row would otherwise land on an Exhibit another Case here holds under it.
 - **An earlier archive still restores.** After the notes are imported, in the same transaction, the
   import writes a Note for each live pin that has no author and no Note. Such a Note is unsigned,
   like the Notes the startup step writes for imported pins. Another member's pin in the archive

@@ -249,7 +249,8 @@ interface BarProps {
   onDimmedTool: () => void
   styleOpen: boolean
   setStyleOpen: (open: boolean) => void
-  // Every control dimmed, as while the stored annotations are loading.
+  // Every tool, the style button and the eye dimmed, as while the stored annotations are loading;
+  // the dock button still moves the tools.
   disabled?: boolean
 }
 

@@ -127,10 +127,20 @@ describe('PinsTab', () => {
     expect(usePinFocusStore.getState().request?.seq).toBeGreaterThan(first)
   })
 
-  it("drops a choice no viewer took when it goes, and leaves another Capture's", () => {
+  it('keeps a choice when only the layout moves the tab, as docking the panel does', () => {
+    useAppStore.setState({ selectedCaptureId: 'cap1' })
+    const { unmount } = renderTab()
+    fireEvent.click(screen.getAllByTestId('pins-tab-row')[0])
+    unmount()
+    expect(usePinFocusStore.getState().request).toMatchObject({ captureId: 'cap1', pinId: 'p1' })
+  })
+
+  it("drops a choice no viewer took when the Operator moves on, and leaves another Capture's", () => {
+    useAppStore.setState({ selectedCaptureId: 'cap1' })
     const { unmount } = renderTab()
     fireEvent.click(screen.getAllByTestId('pins-tab-row')[0])
     expect(usePinFocusStore.getState().request?.captureId).toBe('cap1')
+    useAppStore.setState({ selectedCaptureId: 'cap2' })
     unmount()
     expect(usePinFocusStore.getState().request).toBeNull()
 

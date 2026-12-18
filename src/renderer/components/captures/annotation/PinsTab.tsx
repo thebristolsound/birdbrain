@@ -36,7 +36,14 @@ export function PinsTab({ captureId, pins, deletedPins, hue }: Props) {
   )
   const choose = usePinFocusStore((s) => s.choose)
   const drop = usePinFocusStore((s) => s.drop)
-  useEffect(() => () => drop(captureId), [captureId, drop])
+  // Dropped when the Operator moves to another Capture, and kept when only the layout moves the
+  // tab, as docking the details panel does.
+  useEffect(
+    () => () => {
+      if (useAppStore.getState().selectedCaptureId !== captureId) drop(captureId)
+    },
+    [captureId, drop]
+  )
   const color = pinColorFor(hue)
 
   // Pins that arrive while the tab shows flash once; the ones it opens with do not.

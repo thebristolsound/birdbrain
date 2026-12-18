@@ -5,12 +5,17 @@ import type { PinAnnotation } from '@renderer/components/captures/annotation/pin
 // takes again (#2538).
 export type PinsTabRow = { kind: 'pin'; pin: AnnotationPin } | { kind: 'deleted'; number: number }
 
+// The filter as plain text, whatever its case: the same match keeps a row and marks its note.
+const filterPattern = (q: string, flags: string) =>
+  new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags)
+
 // The rows in number order. A filter keeps the pins whose note holds the text, whatever its case,
 // and leaves the deleted numbers out: they have no note to match.
 export function pinsTabRows(pins: AnnotationPin[], deleted: number[], query: string): PinsTabRow[] {
-  const q = query.trim().toLowerCase()
+  const q = query.trim()
+  const pattern = filterPattern(q, 'i')
   const kept: PinsTabRow[] = pins
-    .filter((pin) => q === '' || pin.body.toLowerCase().includes(q))
+    .filter((pin) => q === '' || pattern.test(pin.body))
     .map((pin) => ({ kind: 'pin', pin }))
   const gaps: PinsTabRow[] = q === '' ? deleted.map((number) => ({ kind: 'deleted', number })) : []
   const numberOf = (row: PinsTabRow) => (row.kind === 'pin' ? row.pin.number : row.number)
@@ -23,7 +28,7 @@ export function pinsTabRows(pins: AnnotationPin[], deleted: number[], query: str
 export function matchParts(body: string, query: string): Array<{ text: string; match: boolean }> {
   const q = query.trim()
   if (q === '') return [{ text: body, match: false }]
-  const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+  const pattern = filterPattern(q, 'gi')
   const parts: Array<{ text: string; match: boolean }> = []
   let at = 0
   for (const found of body.matchAll(pattern)) {

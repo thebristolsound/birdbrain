@@ -41,6 +41,13 @@ describe('pinsTabRows', () => {
     expect(pinsTabRows(pins, [4], 'nothing')).toEqual([])
   })
 
+  it('keeps only the rows whose note it can mark', () => {
+    const pins = [pin(1, 'İstanbul'), pin(2, 'is it')]
+    const rows = pinsTabRows(pins, [], 'i')
+    expect(label(rows)).toEqual([2])
+    expect(matchParts('İstanbul', 'i').some((part) => part.match)).toBe(false)
+  })
+
   it('treats a filter of spaces as no filter', () => {
     expect(label(pinsTabRows([pin(1, 'a')], [2], '   '))).toEqual([1, 'deleted 2'])
   })

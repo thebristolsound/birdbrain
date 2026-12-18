@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 export const MIN_USER_SCALE = 0.5
 export const MAX_ABS_SCALE = 8
 export const MIN_VISIBLE_PX = 64
-// Screen pixels a revealed point keeps from the view's edges; more above, where a pin's marker
-// stands over its point.
+// Screen pixels a revealed point keeps from the view's edges: more above, where a pin's marker
+// stands over its point, and below, where the annotation toolbar floats over the view.
 const REVEAL_MARGIN = 24
 const REVEAL_MARGIN_TOP = 56
+const REVEAL_MARGIN_BOTTOM = 80
 
 interface View {
   userScale: number
@@ -188,7 +189,7 @@ export function useZoomPan(opts: Options) {
         sx >= REVEAL_MARGIN &&
         sx <= containerWidth - REVEAL_MARGIN &&
         sy >= REVEAL_MARGIN_TOP &&
-        sy <= containerHeight - REVEAL_MARGIN
+        sy <= containerHeight - REVEAL_MARGIN_BOTTOM
       if (inside) return
       moveTo(
         {

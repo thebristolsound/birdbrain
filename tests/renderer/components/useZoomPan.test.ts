@@ -218,7 +218,8 @@ describe('useZoomPan — zooming from the corner', () => {
     act(() => result.current.setPan(0, -1000))
     // Image y 2112 is 56 screen pixels from the top, where a pin's marker still shows.
     act(() => result.current.reveal(500, 2112, 0))
-    act(() => result.current.reveal(500, 3550, 0))
+    // Image y 3440 is 80 screen pixels from the bottom, clear of the annotation toolbar.
+    act(() => result.current.reveal(500, 3440, 0))
     expect([result.current.panX, result.current.panY]).toEqual([0, -1000])
   })
 
@@ -234,6 +235,14 @@ describe('useZoomPan — zooming from the corner', () => {
     expect(result.current.userScale).toBe(2)
     expect(result.current.panY).toBe(400 - 6000)
     expect(result.current.panX).toBe(250 - 500)
+  })
+
+  it('centres a point under the annotation toolbar at the bottom of the view', () => {
+    const { result } = tall()
+    act(() => result.current.setPan(0, -1000))
+    // 78 screen pixels from the bottom: behind the toolbar.
+    act(() => result.current.reveal(500, 3444, 0))
+    expect([result.current.panX, result.current.panY]).toEqual([0, 400 - 1722])
   })
 
   it('eases to the point over the duration, from where a running zoom is headed', () => {

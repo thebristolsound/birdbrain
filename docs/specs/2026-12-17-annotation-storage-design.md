@@ -398,6 +398,9 @@ This design adds no file to an Evidence Package, and changes no digest or manife
   would act on the original's pin. A pin shape whose row the archive does not carry on that image,
   such as one a sync refused, gets an id of its own, since another Case here may hold the one it
   names.
+- **A pin write names what the pin is on.** A layer received from a member can draw a pin of another
+  Capture or image, so editing, deleting or restoring a pin gives the open Capture or image, and a
+  pin that is not on it is left as it is.
 - **An archived annotation stays in its own Case.** The import refuses an archive whose layer or pin
   names a Capture or an image the archive does not carry. The id map leaves such an id as it is, so
   the row would otherwise land on a Capture or an image another Case here holds under it.

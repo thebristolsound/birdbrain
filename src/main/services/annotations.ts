@@ -230,12 +230,15 @@ function writePin(surface: Surface, params: UpsertAnnotationPinParams): Annotati
   return withTransaction(() => {
     if (params.id) {
       const held = db
-        .prepare(`SELECT author_installation_id FROM ${pins} WHERE id = ?`)
-        .get(params.id) as { author_installation_id: string | null } | undefined
+        .prepare(`SELECT author_installation_id, ${column} AS owner_id FROM ${pins} WHERE id = ?`)
+        .get(params.id) as { author_installation_id: string | null; owner_id: string } | undefined
       // Another member's pin is theirs to edit; this installation's own pin
       // is updated, and restored when it had been deleted.
       if (held && held.author_installation_id !== null) {
         throw new Error(`Pin ${params.id} belongs to another member`)
+      }
+      if (held && held.owner_id !== params.captureId) {
+        throw new Error(`Pin ${params.id} is not on ${params.captureId}`)
       }
       if (held) {
         db.prepare(`UPDATE ${pins} SET body = ?, updated_at = ? WHERE id = ?`).run(
@@ -510,12 +513,23 @@ function onExhibit(pinId: string): boolean {
   )
 }
 
-export function deletePinOf(pinId: string): void {
+// A layer received from a member, or restored from an archive, can draw a pin of another Capture or
+// image. A pin write therefore names what the editor has open, `id`, and leaves a pin that is not
+// on it as it is (writePin refuses such a pin too).
+function isOwnPinOn(id: string, pinId: string): boolean {
+  return ownPin(onExhibit(pinId) ? EXHIBIT : CAPTURE, pinId)?.owner_id === id
+}
+
+export function deletePinOf(pinId: string, id: string): void {
+  if (!isOwnPinOn(id, pinId)) return
   if (onExhibit(pinId)) deleteExhibitPin(pinId)
   else deletePin(pinId)
 }
 
-export function restorePinOf(pinId: string): AnnotationPin {
+export function restorePinOf(pinId: string, id: string): AnnotationPin {
+  if (!isOwnPinOn(id, pinId)) {
+    throw new Error(`Pin ${pinId} is not held on ${id}, so it cannot be restored`)
+  }
   return onExhibit(pinId) ? restoreExhibitPin(pinId) : restorePin(pinId)
 }
 

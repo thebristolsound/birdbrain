@@ -299,7 +299,7 @@ describe('annotations on image Exhibits between members (#2552)', () => {
     await activate(A)
     getDb()
     const { deletePinOf } = await import('@main/services/annotations')
-    deletePinOf(first.id)
+    deletePinOf(first.id, exhibitId)
     const after = recordSource(CASE_ID, A)
     await activate(B)
     expect((await pull(CASE_ID, after)).errors).toEqual([])

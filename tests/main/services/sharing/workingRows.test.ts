@@ -631,7 +631,7 @@ describe('working-layer rows (#1512)', () => {
         { id: 'p7' }
       ])
       expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotation_pins')).toBe(18)
-      deletePinOf(mine.id)
+      deletePinOf(mine.id, captureId)
       expect(getAnnotations(captureId).pins).toEqual([])
     })
 
@@ -665,7 +665,7 @@ describe('working-layer rows (#1512)', () => {
       ])
       expect(getDb().prepare('SELECT id FROM annotation_pins').all()).toEqual([{ id: 'p8' }])
       expect(maxAuthorVersionInCase(caseId, REMOTE_ID)).toBe(20)
-      deletePinOf(mine.id)
+      deletePinOf(mine.id, exhibitId)
       expect(getAnnotationsOf(exhibitId).deletedPins).toEqual([1])
     })
 

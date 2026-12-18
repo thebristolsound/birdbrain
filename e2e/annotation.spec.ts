@@ -458,7 +458,7 @@ test.describe('Annotations', () => {
         birdbrain: {
           annotations: {
             upsertPin: (params: unknown) => Promise<{ id: string; number: number }>
-            deletePin: (pinId: string) => Promise<void>
+            deletePin: (pinId: string, captureId: string) => Promise<void>
             save: (params: unknown) => Promise<unknown>
           }
         }
@@ -485,7 +485,7 @@ test.describe('Annotations', () => {
           pinId: pins[i].id
         }))
       })
-      await w.birdbrain.annotations.deletePin(pins[1].id)
+      await w.birdbrain.annotations.deletePin(pins[1].id, id)
     }, captureId)
     await page.evaluate((id) => {
       window.location.hash = `/cases/${id}/captures`

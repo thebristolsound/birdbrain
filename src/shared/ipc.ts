@@ -1479,8 +1479,11 @@ export interface IpcInvokeContract {
   'annotations:save': { args: [params: SaveAnnotationsParams]; result: CaptureAnnotations }
   'annotations:delete': { args: [captureId: string]; result: void }
   'annotations:upsertPin': { args: [params: UpsertAnnotationPinParams]; result: AnnotationPin }
-  'annotations:deletePin': { args: [pinId: string]; result: void }
-  'annotations:restorePin': { args: [pinId: string]; result: AnnotationPin }
+  'annotations:deletePin': { args: [pinId: string, captureId: string]; result: void }
+  'annotations:restorePin': {
+    args: [pinId: string, captureId: string]
+    result: AnnotationPin
+  }
 
   'extractedData:categories': { args: [caseId: string]; result: ExtractedDataCategory[] }
   'extractedData:subcategories': {

@@ -252,13 +252,16 @@ describe('captureHandlers', () => {
     expect(handlers['annotations:upsertPin'](caller, { captureId: 'cap-1', body: 'note' })).toEqual(
       { id: 'pin-1' }
     )
-    handlers['annotations:deletePin'](caller, 'pin-1')
+    handlers['annotations:deletePin'](caller, 'pin-1', 'cap-1')
     annotations.restorePinOf.mockReturnValue({ id: 'pin-1', number: 1 })
-    expect(handlers['annotations:restorePin'](caller, 'pin-1')).toEqual({ id: 'pin-1', number: 1 })
+    expect(handlers['annotations:restorePin'](caller, 'pin-1', 'cap-1')).toEqual({
+      id: 'pin-1',
+      number: 1
+    })
     handlers['annotations:delete'](caller, 'cap-1')
 
-    expect(annotations.deletePinOf).toHaveBeenCalledWith('pin-1')
-    expect(annotations.restorePinOf).toHaveBeenCalledWith('pin-1')
+    expect(annotations.deletePinOf).toHaveBeenCalledWith('pin-1', 'cap-1')
+    expect(annotations.restorePinOf).toHaveBeenCalledWith('pin-1', 'cap-1')
     expect(annotations.deleteAnnotationsOf).toHaveBeenCalledWith('cap-1')
   })
 

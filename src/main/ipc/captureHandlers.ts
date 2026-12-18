@@ -341,9 +341,9 @@ export function captureHandlers({
       annotations.deleteAnnotationsOf(captureId)
     },
     'annotations:upsertPin': (_, params) => annotations.upsertPinOf(params),
-    'annotations:deletePin': (_, pinId) => {
-      annotations.deletePinOf(pinId)
+    'annotations:deletePin': (_, pinId, captureId) => {
+      annotations.deletePinOf(pinId, captureId)
     },
-    'annotations:restorePin': (_, pinId) => annotations.restorePinOf(pinId)
+    'annotations:restorePin': (_, pinId, captureId) => annotations.restorePinOf(pinId, captureId)
   }
 }

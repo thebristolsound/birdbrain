@@ -3611,7 +3611,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     const copy = getAnnotationsOf(listExhibits(newCaseId).find((row) => row.kind === 'image')!.id)
     expect(copy.pins[0].id).not.toBe(moored.id)
     expect(copy.annotations?.shapes).toEqual([...SHAPES, { ...drawn, pinId: copy.pins[0].id }])
-    deletePinOf(copy.pins[0].id)
+    deletePinOf(copy.pins[0].id, copy.pins[0].captureId)
     expect(getAnnotationsOf(exhibitId).pins.map(({ body }) => body)).toEqual(['Moored', 'Gangway'])
     expect(getAnnotationsOf(exhibitId).annotations?.shapes).toEqual([...SHAPES, drawn])
   })
@@ -3653,7 +3653,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
       expect(shape).toEqual({ ...drawn, pinId: expect.any(String) })
       expect(shape.pinId).not.toBe(held.id)
       upsertPinOf({ captureId: image.id, id: shape.pinId, body: 'On the copy' })
-      deletePinOf(shape.pinId)
+      deletePinOf(shape.pinId, image.id)
       expect(getAnnotationsOf(held.captureId).pins).toEqual([held])
     }
   )
@@ -3711,7 +3711,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
       const [imported] = getAnnotationsOf(image.id).pins
       expect(imported).toMatchObject({ body: 'Moored' })
       expect(imported.id).not.toBe(pinId)
-      deletePinOf(pinId)
+      deletePinOf(pinId, captureId)
       expect(getAnnotationsOf(captureId).pins).toEqual([])
       expect(getAnnotationsOf(image.id).pins).toHaveLength(1)
     })
@@ -3741,7 +3741,7 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
       const [imported] = getAnnotationsOf(copy.id).pins
       expect(imported).toMatchObject({ body: 'Held pin' })
       expect([moored.id, pinId]).not.toContain(imported.id)
-      deletePinOf(moored.id)
+      deletePinOf(moored.id, exhibitId)
       expect(getAnnotationsOf(exhibitId).pins.map(({ body }) => body)).toEqual(['Gangway'])
       expect(getAnnotationsOf(copy.id).pins).toHaveLength(1)
     })

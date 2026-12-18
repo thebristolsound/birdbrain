@@ -141,7 +141,7 @@ describe('annotations on an image Exhibit (#2552)', () => {
     const one = upsertPinOf({ captureId: first.id, body: 'One' })
     const two = upsertPinOf({ captureId: first.id, body: 'Two' })
     upsertPinOf({ captureId: second.id, body: 'Other image' })
-    deletePinOf(one.id)
+    deletePinOf(one.id, first.id)
     upsertPinOf({ captureId: first.id, id: two.id, body: 'Two, edited' })
     const three = upsertPinOf({ captureId: first.id, body: 'Three' })
 
@@ -152,6 +152,41 @@ describe('annotations on an image Exhibit (#2552)', () => {
     expect(three.number).toBe(3)
     expect(getAnnotationsOf(second.id).pins.map(({ number }) => number)).toEqual([1])
   })
+
+  // A layer a member sent can draw a pin of another Capture or image, which the editor then offers
+  // to edit and delete.
+  it.each(['a Capture', 'an image'])(
+    'edits, deletes and restores no pin of %s through another that draws it',
+    async (surface) => {
+      const capture = (title: string): string =>
+        insertCapture({
+          caseId,
+          url: `https://example.com/${title}`,
+          title,
+          hash: 'a'.repeat(64),
+          timestamp: '2026-12-18T00:00:00.000Z'
+        }).id
+      const holder = surface === 'a Capture' ? capture('held') : (await commit('held.png', PNG)).id
+      const others = [
+        capture('other'),
+        (await commit('other.png', Buffer.concat([PNG, Buffer.from([0])]))).id
+      ]
+      const pin = upsertPinOf({ captureId: holder, body: 'Held' })
+      for (const other of others) {
+        expect(() => upsertPinOf({ captureId: other, id: pin.id, body: 'Edited' })).toThrow(
+          `Pin ${pin.id} is `
+        )
+        deletePinOf(pin.id, other)
+        expect(getAnnotationsOf(holder).pins).toEqual([pin])
+        deletePinOf(pin.id, holder)
+        expect(() => restorePinOf(pin.id, other)).toThrow(`Pin ${pin.id} is not held on ${other}`)
+        expect(getAnnotationsOf(holder).pins).toEqual([])
+        restorePinOf(pin.id, holder)
+        expect(getAnnotationsOf(holder).pins).toMatchObject([{ id: pin.id, body: 'Held' }])
+        expect(getAnnotationsOf(other).pins).toEqual([])
+      }
+    }
+  )
 
   // As on a Capture, deleting the layer leaves the pins, which are deleted one by one.
   it('deletes the layer and leaves its pins', async () => {
@@ -271,18 +306,22 @@ describe('annotations on an image Exhibit (#2552)', () => {
       const exhibit = await commit('pier.png', PNG)
       upsertPinOf({ captureId: exhibit.id, body: 'one' })
       const second = upsertPinOf({ captureId: exhibit.id, body: 'two' })
-      deletePinOf(second.id)
+      deletePinOf(second.id, exhibit.id)
       expect(held(second.id)).toEqual({ number: 2, body: 'two', gone: 1 })
       expect(getAnnotationsOf(exhibit.id).deletedPins).toEqual([2])
-      expect(restorePinOf(second.id)).toMatchObject({ id: second.id, number: 2, body: 'two' })
-      deletePinOf(second.id)
+      expect(restorePinOf(second.id, exhibit.id)).toMatchObject({
+        id: second.id,
+        number: 2,
+        body: 'two'
+      })
+      deletePinOf(second.id, exhibit.id)
       expect(upsertPinOf({ captureId: exhibit.id, body: 'three' }).number).toBe(3)
     })
 
     it('loses its note at startup, signed again, and keeps it in a Shared Case', async () => {
       const exhibit = await commit('pier.png', PNG)
       const pin = upsertPinOf({ captureId: exhibit.id, body: 'Deleted note' })
-      deletePinOf(pin.id)
+      deletePinOf(pin.id, exhibit.id)
       const otherCase = createCase({ name: 'Shared' }).id
       ensureCaseDir(otherCase)
       initManifest(join(storageRoot, otherCase))
@@ -294,7 +333,7 @@ describe('annotations on an image Exhibit (#2552)', () => {
         .prepare("UPDATE cases SET shared_at = '2026-12-18T00:00:00.000Z' WHERE id = ?")
         .run(otherCase)
       const kept = upsertPinOf({ captureId: sharedExhibit.id, body: 'Deleted after the share' })
-      deletePinOf(kept.id)
+      deletePinOf(kept.id, sharedExhibit.id)
 
       expect(emptyUnsharedDeletedPinText()).toBe(1)
       expect(held(pin.id)).toEqual({ number: 1, body: '', gone: 1 })
@@ -305,7 +344,7 @@ describe('annotations on an image Exhibit (#2552)', () => {
     it('loses its note through the step the first share runs, signed again', async () => {
       const exhibit = await commit('pier.png', PNG)
       const pin = upsertPinOf({ captureId: exhibit.id, body: 'Deleted note' })
-      deletePinOf(pin.id)
+      deletePinOf(pin.id, exhibit.id)
       expect(emptyDeletedPinText(caseId)).toBe(1)
       expect(held(pin.id)).toEqual({ number: 1, body: '', gone: 1 })
       expect(verifies(pin.id)).toBe(true)
@@ -316,7 +355,7 @@ describe('annotations on an image Exhibit (#2552)', () => {
       const exhibit = await commit('pier.png', PNG)
       upsertPinOf({ captureId: exhibit.id, body: 'one' })
       const gone = upsertPinOf({ captureId: exhibit.id, body: 'Deleted note' })
-      deletePinOf(gone.id)
+      deletePinOf(gone.id, exhibit.id)
       expect(
         collectExhibitAnnotationPinsForCase(caseId).map((p) => [
           p.number,

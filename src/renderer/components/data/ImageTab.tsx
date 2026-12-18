@@ -466,7 +466,7 @@ export function ImageExhibitEditor({
           overlayVisible={overlayVisible}
           setOverlayVisible={setOverlayVisible}
           redaction={false}
-          onBack={onDone}
+          backLeaves
           placeAtFit
         />
       </div>

@@ -448,7 +448,7 @@ describe('loading and saving on an image Exhibit', () => {
     expect(stored()).toEqual(['saved', 'box'])
   })
 
-  it('holds Done and Esc on a failed save, keeps the shapes, and lets go once Retry stores them', async () => {
+  it('holds Done, Back and Esc on a failed save, keeps the shapes, and lets go once Retry stores them', async () => {
     save.mockRejectedValueOnce(
       Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
     )
@@ -459,6 +459,8 @@ describe('loading and saving on an image Exhibit', () => {
     expect(stored()).toEqual(['saved'])
     expect(drawn()).toBe('saved,box')
     expect(button(/^Done/).disabled).toBe(true)
+    expect(button('Back').disabled).toBe(true)
+    fireEvent.click(button('Back'))
     press('Escape')
     expect(screen.getByTestId('annotating-header')).toBeTruthy()
 
@@ -466,6 +468,7 @@ describe('loading and saving on an image Exhibit', () => {
     await waitFor(() => expect(status()).toBe('Saved'))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(stored()).toEqual(['saved', 'box'])
+    expect(button('Back').disabled).toBe(false)
     fireEvent.click(button(/^Done/))
     expect(screen.queryByTestId('annotating-header')).toBeNull()
   })

@@ -559,8 +559,9 @@ interface ScreenshotTabPanelProps {
   // False on an image Exhibit, which the report does not print yet: the Redaction tool and the
   // Preview report switch are left out (#2552).
   redaction?: boolean
-  // The header's Back while annotating. A Capture's closes the Capture.
-  onBack?: () => void
+  // The header's Back while annotating closes the Capture. On an image Exhibit it leaves the
+  // editor as Done does, and waits as Done does while a save has failed (#2552).
+  backLeaves?: boolean
   // Placed at Fit, in the middle, once its size and the box's are known, as an image Exhibit
   // is (#2552). A Capture's screenshot stays where it first showed, at the top left.
   placeAtFit?: boolean
@@ -580,7 +581,7 @@ export function ScreenshotTabPanel({
   overlayVisible,
   setOverlayVisible,
   redaction = true,
-  onBack = closeCapture,
+  backLeaves = false,
   placeAtFit = false
 }: ScreenshotTabPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -773,7 +774,8 @@ export function ScreenshotTabPanel({
       {annotating && (
         <AnnotatingHeader
           title={title}
-          onBack={onBack}
+          onBack={backLeaves ? leave : closeCapture}
+          backWaiting={backLeaves && saveFailed !== null}
           // Nothing hidden changes where the Operator cannot see it (#2565), and the preview changes
           // nothing stored.
           canUndo={overlayVisible && !previewing && editor.canUndo}

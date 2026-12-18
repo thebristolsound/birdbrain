@@ -720,6 +720,8 @@ function HeaderIconButton({
 interface HeaderProps {
   title: string
   onBack: () => void
+  // Back leaves the editor as Done does, so it waits with it.
+  backWaiting?: boolean
   canUndo: boolean
   canRedo: boolean
   onUndo: () => void
@@ -747,6 +749,7 @@ interface HeaderProps {
 export function AnnotatingHeader({
   title,
   onBack,
+  backWaiting = false,
   canUndo,
   canRedo,
   onUndo,
@@ -773,7 +776,7 @@ export function AnnotatingHeader({
       transition={reduce ? { duration: 0 } : { duration: 0.22 }}
       className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-1.5 @xl/viewer:gap-x-2.5"
     >
-      <HeaderIconButton label="Back" onClick={onBack}>
+      <HeaderIconButton label="Back" onClick={onBack} disabled={backWaiting}>
         <ArrowLeft className="h-3.5 w-3.5" />
       </HeaderIconButton>
       {/* The title keeps room for the badge: in a narrow viewer the controls wrap below it. */}

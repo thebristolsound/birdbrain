@@ -30,26 +30,33 @@ export function PinNoteSearch({ caseId }: { caseId: string }) {
   const search = useAppStore((s) => s.pinSearch)
   const close = useAppStore((s) => s.closePinSearch)
   const inputRef = useRef<HTMLInputElement>(null)
+  // The panel outlives a closing for its exit animation. One opened again by then starts anew, with
+  // the text it is handed.
+  const [opening, setOpening] = useState(0)
+  if (search && search.opening !== opening) setOpening(search.opening)
 
   // On the way down, so the keys work from a note or a label being typed, and the Case's own
   // search sees that this one took them.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!isFindKey(e) || !e.shiftKey) return
+    // False when another dialog has the keyboard.
+    const find = (repeat: boolean): boolean => {
       const { pinSearch, openDialogCount, commandPaletteOpen, openPinSearch } =
         useAppStore.getState()
-      if (pinSearch) {
-        inputRef.current?.focus()
-      } else if (openDialogCount > 0 || commandPaletteOpen) {
-        // Another dialog has the keyboard.
-        return
-      } else if (!e.repeat) {
-        openPinSearch()
-      }
-      e.preventDefault()
+      if (pinSearch) inputRef.current?.focus()
+      else if (openDialogCount > 0 || commandPaletteOpen) return false
+      else if (!repeat) openPinSearch()
+      return true
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isFindKey(e) && e.shiftKey && find(e.repeat)) e.preventDefault()
     }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
+    // Pressed inside a stored page or a Wayback page, where this document sees no keys.
+    const stopGuest = window.birdbrain.onGuestFindPins(() => find(false))
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      stopGuest()
+    }
   }, [])
 
   // Leaving the Case closes it, or it would be open on the next one.
@@ -64,6 +71,7 @@ export function PinNoteSearch({ caseId }: { caseId: string }) {
         className="mt-[112px] flex max-h-[min(600px,calc(100vh-128px))] w-[640px] max-w-[calc(100vw-2rem)] flex-col self-start overflow-hidden rounded-[6px] p-0"
       >
         <PinNoteSearchPanel
+          key={opening}
           caseId={caseId}
           initialQuery={search?.query ?? ''}
           inputRef={inputRef}
@@ -145,7 +153,8 @@ function PinNoteSearchPanel({ caseId, initialQuery, inputRef }: PanelProps) {
     }
   }
 
-  const noMatch = text !== '' && !isError && data !== undefined && rows.length === 0
+  const noMatch =
+    text !== '' && !isError && !isPlaceholderData && data !== undefined && rows.length === 0
 
   return (
     <>

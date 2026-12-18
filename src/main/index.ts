@@ -59,6 +59,7 @@ import {
   WEBVIEW_PARTITIONS
 } from '@main/webviewPolicy'
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
+import { forwardGuestFindPins } from '@main/guestFindPins'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
 import { storageRootUrl } from '@main/storageRootUrl'
@@ -652,6 +653,7 @@ app.on('web-contents-created', (_event, contents) => {
   if (partition === WAYBACK_PARTITION) {
     contents.setWebRTCIPHandlingPolicy(webRtcPolicyFor(getSettings().egress))
   }
+  forwardGuestFindPins(contents)
   // The stored-page viewer closes its link menu on a press in the guest (#1708).
   if (partition === MHTML_PARTITION) forwardGuestMouseDown(contents)
   if (webviewPolicyFor(partition)?.allowSubsequentNavigation === false) {

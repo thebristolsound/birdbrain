@@ -178,6 +178,29 @@ test.describe('The pin note search', () => {
     ).toHaveAttribute('aria-current', 'true', { timeout: 10000 })
   })
 
+  // The stored page is a guest, so its keys never reach the app's own document.
+  test('opens from the keys pressed inside a stored page', async ({ electronApp, page }) => {
+    const caseId = await createCase(page, 'Pin search in a page')
+    await seedCapture(page, caseId, await serverToken(page), { slug: 'guest', title: 'Page guest' })
+    await page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/captures`
+    }, caseId)
+    await page.locator('[role="button"]', { hasText: 'Page guest' }).first().click()
+    await page.getByRole('tab', { name: 'Page' }).click()
+
+    const pressInGuest = () =>
+      electronApp.evaluate(({ webContents }) => {
+        const guest = webContents.getAllWebContents().find((wc) => wc.getType() === 'webview')
+        if (!guest || guest.isLoading()) return false
+        guest.focus()
+        guest.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: ['control', 'shift'] })
+        guest.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: ['control', 'shift'] })
+        return true
+      })
+    await expect.poll(pressInGuest, { timeout: 10000 }).toBe(true)
+    await expect(page.getByTestId('pin-note-search-input')).toBeFocused({ timeout: 10000 })
+  })
+
   test('opens from the Pins tab, and hands its text to the Case search', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const caseId = await createCase(page, 'Pin search handover')

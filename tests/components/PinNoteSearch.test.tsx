@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Note, NotePin } from '@shared/types'
 import { HUE_ON_IMAGE } from '@shared/memberHues'
@@ -60,6 +60,8 @@ const HITS = [
 
 let searchPins: ReturnType<typeof vi.fn>
 let searchCase: ReturnType<typeof vi.fn>
+// The keys pressed inside a stored page or a Wayback page, which the main process reports.
+let guestFindPins: (() => void) | null
 
 // The Case's own search is mounted beside it, as in the top bar, since both listen for the keys.
 function renderSearch() {
@@ -102,7 +104,14 @@ beforeEach(() => {
     HITS.filter((n) => n.body.toLowerCase().includes(query.toLowerCase()))
   )
   searchCase = vi.fn(async () => [])
+  guestFindPins = null
   fakeBridge({
+    onGuestFindPins: (callback: () => void) => {
+      guestFindPins = callback
+      return () => {
+        guestFindPins = null
+      }
+    },
     search: searchCase,
     notes: { search: vi.fn(async () => []), searchPins },
     cases: { searchFields: vi.fn(async () => ({ hits: [], unavailable: [], truncated: false })) },
@@ -136,6 +145,20 @@ describe('opening the pin note search', () => {
     openSearch()
     expect(screen.getByTestId('pin-note-search')).toBeTruthy()
     typing.remove()
+  })
+
+  it('opens from the keys pressed inside a stored page, and not over another dialog', () => {
+    const { unmount } = renderSearch()
+    useAppStore.setState({ openDialogCount: 1 })
+    act(() => guestFindPins?.())
+    expect(useAppStore.getState().pinSearch).toBeNull()
+
+    useAppStore.setState({ openDialogCount: 0 })
+    act(() => guestFindPins?.())
+    expect(screen.getByTestId('pin-note-search')).toBeTruthy()
+    expect(document.activeElement).toBe(field())
+    unmount()
+    expect(guestFindPins).toBeNull()
   })
 
   it('stays closed over another dialog and over the command palette', () => {
@@ -173,6 +196,15 @@ describe('opening the pin note search', () => {
     useAppStore.getState().openPinSearch('roster')
     await waitFor(() => expect(field().value).toBe('roster'))
     expect(searchPins).toHaveBeenCalledWith('case1', 'roster')
+  })
+
+  it('opens with a new text while the last opening is still fading out', async () => {
+    renderSearch()
+    act(() => useAppStore.getState().openPinSearch('roster'))
+    press('Escape')
+    expect(field().value).toBe('roster')
+    act(() => useAppStore.getState().openPinSearch('gate'))
+    expect(field().value).toBe('gate')
   })
 
   it('closes when the Operator leaves the Case', () => {
@@ -282,6 +314,19 @@ describe('its results', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
+  it('do not open a row of an earlier search before this one is answered', async () => {
+    await search()
+    press('Escape')
+    await waitFor(() => expect(screen.queryByTestId('pin-note-search')).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    searchPins.mockReturnValueOnce(new Promise(() => {}))
+    act(() => useAppStore.getState().openPinSearch('inspection'))
+    expect(field().value).toBe('inspection')
+    expect(screen.queryByTestId('pin-note-search-row')).toBeNull()
+    press('Enter')
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
   it('show a note whose Capture was deleted, and open the note', async () => {
     searchPins.mockResolvedValue([
       pinNote('p9', 'inspection', { captureId: 'gone', captureTitle: null, captureDeleted: true })
@@ -314,6 +359,16 @@ describe('with nothing to show', () => {
     openSearch()
     expect(screen.queryByTestId('pin-note-search-empty')).toBeNull()
     expect(searchPins).not.toHaveBeenCalled()
+  })
+
+  it('does not say a new text matches nothing before it was searched', async () => {
+    renderSearch()
+    openSearch()
+    type('tern')
+    await screen.findByTestId('pin-note-search-empty')
+    searchPins.mockReturnValueOnce(new Promise(() => {}))
+    type('inspection')
+    expect(screen.queryByTestId('pin-note-search-empty')).toBeNull()
   })
 
   it('says no pin notes match, and Clear empties the field', async () => {

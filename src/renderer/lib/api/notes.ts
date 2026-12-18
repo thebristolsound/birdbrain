@@ -39,7 +39,9 @@ export const pinNoteSearchQueryOptions = (caseId: string, query: string) =>
     queryFn: () => birdbrain.notes.searchPins(caseId, query),
     enabled: !!caseId && query !== '',
     placeholderData: keepPreviousData,
-    staleTime: 0
+    staleTime: 0,
+    // Not kept, so a text searched before never shows its old rows as this search's answer.
+    gcTime: 0
   })
 
 // The edge list behind the Overview backlink map (#402).
@@ -70,6 +72,13 @@ export function invalidateNoteQueries(client: QueryClient, caseId: string): void
   // does not prefix-match ['notes', 'referenceEdges', caseId]. Every
   // note-body write rewrites the references index, so the map stales with it.
   client.invalidateQueries({ queryKey: queryKeys.noteReferenceEdges(caseId) })
+}
+
+// A deleted Capture's notes name and link to it differently, and in a Shared Case its pins' Notes
+// say who deleted it (#2540).
+export function invalidateNotesOfDeletedCaptures(client: QueryClient, caseId: string): void {
+  invalidateNoteQueries(client, caseId)
+  client.invalidateQueries({ queryKey: queryKeys.captureDeletions(caseId) })
 }
 
 export function useNotesMutations(caseId: string) {

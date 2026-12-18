@@ -394,6 +394,7 @@ export const IPC_CHANNELS = {
   GUEST_FRAME_REPLACED: 'event:guestFrameReplaced',
   GUEST_MOUSE_DOWN: 'event:guestMouseDown',
   GUEST_MOUSE_UP: 'event:guestMouseUp',
+  GUEST_FIND_PINS: 'event:guestFindPins',
   WEBVIEW_REQUESTS_BLOCKED: 'event:webviewRequestsBlocked',
   INVESTIGATION_PROGRESS: 'event:investigationProgress',
   WAYBACK_LINK_PROGRESS: 'event:waybackLinkProgress',
@@ -567,6 +568,12 @@ export interface GuestMouseUpEvent {
   button: GuestMouseButton | null
   clickCount: number
   modifiers: GuestKeyModifier[]
+}
+
+// The keys of the pin note search went down in a guest (#2548), where no document of the app sees
+// them.
+export interface GuestFindPinsEvent {
+  guestWebContentsId: number
 }
 
 // How many of a guest's requests its partition's allow-list has refused since the guest was
@@ -1733,6 +1740,7 @@ export interface IpcEventContract {
   'event:guestFrameReplaced': GuestFrameReplacedEvent
   'event:guestMouseDown': GuestMouseDownEvent
   'event:guestMouseUp': GuestMouseUpEvent
+  'event:guestFindPins': GuestFindPinsEvent
   'event:webviewRequestsBlocked': WebviewRequestsBlockedEvent
   'event:logEntry': LogEntry
   // Shared Cases (#1810): any invite, pending join or roster change in a

@@ -589,7 +589,12 @@ export function DataExplorer() {
                     exhibitId: annotatedImage.id,
                     overlayVisible,
                     toggleOverlay: () => setOverlayVisible(!overlayVisible),
-                    onAnnotate: () => setAnnotatingId(annotatedImage.id)
+                    // Selects it as well: unselected, it shows only while it is the first row, and
+                    // a row a sync brings above it would end the edit.
+                    onAnnotate: () => {
+                      setSelectedId(annotatedImage.id)
+                      setAnnotatingId(annotatedImage.id)
+                    }
                   }
                 : undefined
             }

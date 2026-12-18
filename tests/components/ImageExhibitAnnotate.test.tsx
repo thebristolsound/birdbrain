@@ -187,11 +187,12 @@ afterEach(() => {
 
 function renderExplorer() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <DataExplorer />
     </QueryClientProvider>
   )
+  return { ...view, client }
 }
 
 // Selects the row and lets its picture load at 400 by 600, as the Image tab shows it.
@@ -393,6 +394,40 @@ describe('loading and saving on an image Exhibit', () => {
     await waitFor(() => expect(drawn()).toBe('saved'))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(button('Rectangle').disabled).toBe(false)
+  })
+
+  it('says so while reading too, where the picture would look as if it had none', async () => {
+    getAnnotations.mockRejectedValue(new Error('database is locked'))
+    renderExplorer()
+    await showImage('img-a', 'pier.jpg')
+    expect(await message()).toBe(
+      'Annotations not loaded. The stored ones are unchanged. Retry to see and edit them.'
+    )
+    getAnnotations.mockImplementation(async (id: string) => bundleOf(id))
+    fireEvent.click(button('Retry now'))
+    expect((await screen.findByTestId('layer-canvas')).textContent).toBe('saved')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the editor open when a sync puts a row above an image nobody clicked', async () => {
+    const inventory = vi.fn(async () => ({ caseId: 'case1', rows: [IMAGE] }))
+    window.birdbrain.exhibits.inventory = inventory as never
+    const { client } = renderExplorer()
+    await loadPicture('pier.jpg')
+    await waitFor(() => expect(annotate().disabled).toBe(false))
+    press('e')
+    await screen.findByText('draw box')
+
+    const first = { ...OTHER, exhibitNumber: 1, citation: '1' }
+    inventory.mockResolvedValue({ caseId: 'case1', rows: [first, IMAGE] })
+    const before = inventory.mock.calls.length
+    // React Query tells the screen of the new rows on a timer, so wait one out as well.
+    await act(async () => {
+      await client.invalidateQueries()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(inventory.mock.calls.length).toBeGreaterThan(before)
+    expect(screen.getByTestId('annotating-header').textContent).toContain('pier.jpg')
   })
 
   it('shows Saving… and then Saved, and stores the layer under the image', async () => {

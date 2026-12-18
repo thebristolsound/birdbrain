@@ -10,6 +10,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Minus, Plus } from 'lucide-react'
 import type { StoredImageRefusal, StoredImageResult } from '@shared/ipc'
 import { MIN_VISIBLE_PX, useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
+import { AnnotationBanner } from '@renderer/components/captures/annotation/AnnotationBanner'
 import { AnnotationCanvas } from '@renderer/components/captures/annotation/AnnotationCanvas'
 import { overlayOwnsKeys } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
@@ -102,7 +103,8 @@ export interface ImageAnnotations {
 
 /**
  * An image Exhibit's annotations as stored, over its picture and moving with it. It takes no
- * pointer, so the picture still pans and zooms under it.
+ * pointer, so the picture still pans and zooms under it. A failed read says so, as on a Capture: a
+ * picture that shows no annotations would otherwise read as one that has none.
  */
 function AnnotationLayer({
   exhibitId,
@@ -117,7 +119,26 @@ function AnnotationLayer({
   panX: number
   panY: number
 }) {
-  const { data: bundle } = useQuery(annotationsQueryOptions(exhibitId))
+  const layer = useQuery(annotationsQueryOptions(exhibitId))
+  const bundle = layer.data
+  if (layer.isError && !bundle) {
+    return (
+      // Under the eye and Annotate, which the banner would otherwise cover.
+      <div className="absolute inset-x-0 top-12">
+        <AnnotationBanner
+          title="Annotations not loaded."
+          body="The stored ones are unchanged. Retry to see and edit them."
+          actions={[
+            {
+              label: 'Retry now',
+              onClick: () => void layer.refetch(),
+              disabled: layer.isFetching
+            }
+          ]}
+        />
+      </div>
+    )
+  }
   const shapes = bundle?.annotations?.shapes ?? []
   if (shapes.length === 0) return null
   return (

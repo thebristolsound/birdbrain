@@ -62,6 +62,7 @@ import {
 } from '@main/services/caseArchive'
 import { UNDATED_TAG_CREATED_AT } from '@main/services/db/migrations'
 import { canonicalStringify } from '@shared/verify'
+import type { AnnotationShape } from '@shared/types'
 import {
   createCaptureLifecycle,
   ingestMhtmlCapture,
@@ -3464,8 +3465,10 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     'base64'
   )
   const SHAPES = [
-    { kind: 'rect', id: 's1', x: 0, y: 0, w: 1, h: 1, stroke: '#ef4444', strokeWidth: 1 }
-  ] as const
+    { kind: 'rect', id: 's1', x: 0, y: 0, w: 1, h: 1, stroke: '#ef4444', strokeWidth: 1 },
+    { kind: 'label', id: 's3', x: 1, y: 2, text: 'Gate <4>', color: '#ef4444', size: 'S' },
+    { kind: 'draw', id: 's4', points: [1, 3, 4, 0, 6, 8], stroke: '#a855f7', strokeWidth: 4 }
+  ] satisfies AnnotationShape[]
 
   beforeEach(async () => {
     tempDir = mkdtempSync(join(tmpdir(), 'bb-case-archive-image-annotations-'))

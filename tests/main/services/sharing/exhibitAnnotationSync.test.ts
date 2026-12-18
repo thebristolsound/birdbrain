@@ -37,6 +37,7 @@ import {
   type Peer,
   type RecordedSource
 } from '../../../helpers/syncPeers'
+import type { AnnotationShape } from '@shared/types'
 
 // Annotations on image Exhibits travel by a request of their own (#2552, docs/specs/
 // 2026-12-17-annotation-storage-design.md, "How these rows travel instead"). The five cases of
@@ -256,9 +257,9 @@ describe('annotations on image Exhibits between members (#2552)', () => {
   it('brings a layer and its pins across under the author signature, and a tombstone after them', async () => {
     await activate(A)
     const { exhibitId, contentHash } = addImage(CASE_ID, A, 1)
-    const shapes = [
+    const shapes: AnnotationShape[] = [
       {
-        kind: 'rect' as const,
+        kind: 'rect',
         id: 's1',
         x: 10,
         y: 20,
@@ -266,7 +267,9 @@ describe('annotations on image Exhibits between members (#2552)', () => {
         h: 40,
         stroke: '#ef4444',
         strokeWidth: 2
-      }
+      },
+      { kind: 'label', id: 's3', x: 1, y: 2, text: 'Gate <4>', color: '#ef4444', size: 'S' },
+      { kind: 'draw', id: 's4', points: [1, 3, 4, 0, 6, 8], stroke: '#a855f7', strokeWidth: 4 }
     ]
     saveExhibitAnnotations({ captureId: exhibitId, shapes, imageWidth: 4032, imageHeight: 3024 })
     const first = upsertExhibitPin({ captureId: exhibitId, body: 'First' })

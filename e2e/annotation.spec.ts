@@ -16,7 +16,9 @@ async function fitEditor(page: Page, count: number) {
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)!
+        const stage = (window as unknown as { Konva: typeof Konva }).Konva.stages.at(-1)
+        // The header's Fit button is there before the canvas, which waits for the picture's size.
+        if (!stage) return -1
         const center = stage.getAbsoluteTransform().point({ x: 300, y: 200 })
         if (
           Math.abs(center.x - stage.width() / 2) > 1 ||

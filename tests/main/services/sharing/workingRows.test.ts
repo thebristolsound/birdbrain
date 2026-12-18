@@ -671,8 +671,29 @@ describe('working-layer rows (#1512)', () => {
 
     it('rolls back the rows of the table alone when their Exhibit is missing', () => {
       share()
+      const layer = {
+        exhibit_id: image(),
+        schema_version: 1,
+        shapes_json: '[]',
+        image_width: 10,
+        image_height: 10,
+        updated_at: '2026-12-18T00:00:00.000Z',
+        updated_by: null
+      }
+      applyVerifiedTableRows(
+        'exhibit_annotations',
+        verifyTableRows(
+          [remoteTableRow('exhibit_annotations', layer, 16)],
+          'exhibit_annotations',
+          roster(),
+          REMOTE_ID,
+          caseId
+        ).accepted,
+        caseId
+      )
       const rows = [
-        remoteTableRow('exhibit_annotation_pins', pinFields('p6', 'exhibit-not-held'), 17)
+        remoteTableRow('exhibit_annotation_pins', pinFields('p5', layer.exhibit_id), 17),
+        remoteTableRow('exhibit_annotation_pins', pinFields('p6', 'exhibit-not-held'), 18)
       ]
       const { accepted } = verifyTableRows(
         rows,
@@ -684,7 +705,10 @@ describe('working-layer rows (#1512)', () => {
       expect(() => applyVerifiedTableRows('exhibit_annotation_pins', accepted, caseId)).toThrow(
         /neither holds nor records as deleted/
       )
+      expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
       expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotation_pins')).toBe(0)
+      // The layer received before them, in the other table, stays.
+      expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotations')).toBe(16)
     })
   })
 

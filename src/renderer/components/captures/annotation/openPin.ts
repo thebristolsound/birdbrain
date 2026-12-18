@@ -1,12 +1,19 @@
+import type { NotePin } from '@shared/types'
 import { useAppStore } from '@renderer/stores/appStore'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 
-// Opens a Capture on its Screenshot view with one pin selected and in view, for a pin reached from
-// outside the Captures screen: a pin note in Notes (#2540), a pin note search result (#2548). The
-// caller then navigates to the Captures route; the viewer takes the request once its layer loads.
-export function choosePinOnScreenshot(captureId: string, pinId: string): void {
+// Opens what a pin is on with that pin selected and in view, for a pin reached from outside its
+// screen: a pin note in Notes (#2540), a pin note search result (#2548). A Capture opens on its
+// Screenshot view, and an image Exhibit in its editor on the Data screen (#2552). Returns the route
+// the caller navigates to; the viewer takes the request once its layer loads.
+export function choosePin(pin: Pick<NotePin, 'captureId' | 'onImage'>, pinId: string) {
   const app = useAppStore.getState()
-  app.setSelectedCaptureId(captureId)
+  usePinFocusStore.getState().choose(pin.captureId, pinId)
+  if (pin.onImage) {
+    app.openImageExhibit(pin.captureId)
+    return '/cases/$caseId/data' as const
+  }
+  app.setSelectedCaptureId(pin.captureId)
   app.setActiveViewerTab('screenshot')
-  usePinFocusStore.getState().choose(captureId, pinId)
+  return '/cases/$caseId/captures' as const
 }

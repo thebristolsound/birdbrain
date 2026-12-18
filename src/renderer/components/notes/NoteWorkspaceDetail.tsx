@@ -5,7 +5,7 @@ import { ArrowRight, Camera, PanelRight, Trash2, TriangleAlert } from 'lucide-re
 import type { Note } from '@shared/types'
 import type { MentionTargetType } from '@shared/noteDoc'
 import { captureDeletionsQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
-import { choosePinOnScreenshot } from '@renderer/components/captures/annotation/openPin'
+import { choosePin } from '@renderer/components/captures/annotation/openPin'
 import { useAppStore } from '@renderer/stores/appStore'
 import { NoteEditor } from '@renderer/components/notes/NoteEditor'
 import { useNoteEditor, useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
@@ -88,11 +88,11 @@ export function NoteWorkspaceDetail({
     else store.setSelectedSignalId(id)
     void navigate({ to: mentionRoute(type), params: { caseId: note.caseId } })
   }
-  // The way back from a pin's Note to its pin: the Capture's Screenshot view, the pin selected.
-  async function showOnScreenshot() {
+  // The way back from a pin's Note to its pin: the Capture's Screenshot view, or the image
+  // Exhibit's editor, with the pin selected.
+  async function showPin() {
     if (!note.pin || !(await flush())) return
-    choosePinOnScreenshot(note.pin.captureId, note.id)
-    void navigate({ to: mentionRoute('capture'), params: { caseId: note.caseId } })
+    void navigate({ to: choosePin(note.pin, note.id), params: { caseId: note.caseId } })
   }
   // From the editor rather than the saved draft so the rail follows typing; the
   // subscription re-renders only when the list of mentions changes.
@@ -244,11 +244,11 @@ export function NoteWorkspaceDetail({
                 <button
                   type="button"
                   data-testid="note-show-on-screenshot"
-                  onClick={() => void showOnScreenshot()}
+                  onClick={() => void showPin()}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded border border-border px-2.5 py-1 text-xs text-text-secondary hover:bg-elevated"
                 >
                   <ArrowRight className="h-3.5 w-3.5" />
-                  Show on screenshot
+                  {note.pin.onImage ? 'Show on image' : 'Show on screenshot'}
                 </button>
               )}
             </div>

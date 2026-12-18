@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, CornerDownLeft, Globe, Search } from 'lucide-react'
+import { ArrowDown, ArrowUp, CornerDownLeft, Globe, Image, Search } from 'lucide-react'
 import { accelerator } from '@renderer/lib/accelerator'
 import { pinNoteSearchQueryOptions } from '@renderer/lib/api/notes'
 import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import { useAppStore } from '@renderer/stores/appStore'
 import { Button, Dialog, DialogContent } from '@renderer/components/ui'
-import { choosePinOnScreenshot } from '@renderer/components/captures/annotation/openPin'
+import { choosePin } from '@renderer/components/captures/annotation/openPin'
 import { PinNumber } from '@renderer/components/notes/PinNumber'
 import {
   groupByCapture,
@@ -130,8 +130,7 @@ function PinNoteSearchPanel({ caseId, initialQuery, inputRef }: PanelProps) {
       void navigate({ to: '/cases/$caseId/notes', params: { caseId: noteCase } })
       return
     }
-    choosePinOnScreenshot(pin.captureId, id)
-    void navigate({ to: '/cases/$caseId/captures', params: { caseId: noteCase } })
+    void navigate({ to: choosePin(pin, id), params: { caseId: noteCase } })
   }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -189,7 +188,11 @@ function PinNoteSearchPanel({ caseId, initialQuery, inputRef }: PanelProps) {
             className="mb-1 last:mb-0"
           >
             <div className="flex items-center gap-2 px-2 py-1 text-text-muted">
-              <Globe aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              {group.onImage ? (
+                <Image aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Globe aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              )}
               <span className="truncate text-[11px] font-semibold tracking-wide uppercase">
                 {group.title}
               </span>

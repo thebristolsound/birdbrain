@@ -90,6 +90,7 @@ beforeEach(() => {
   useAppStore.setState({
     pinSearch: null,
     caseSearchRequest: null,
+    imageRequest: null,
     openDialogCount: 0,
     commandPaletteOpen: false,
     selectedCaptureId: null,
@@ -243,6 +244,26 @@ describe('its results', () => {
     expect(usePinFocusStore.getState().request).toMatchObject({ captureId: 'cap2', pinId: 'p3' })
     expect(navigate).toHaveBeenCalledWith({
       to: '/cases/$caseId/captures',
+      params: { caseId: 'case1' }
+    })
+  })
+
+  it('name an image Exhibit as one, and open it in its editor with the pin selected', async () => {
+    const image = { captureId: 'img1', captureTitle: 'pier.png', onImage: true }
+    searchPins.mockResolvedValue([HITS[0], pinNote('p4', 'inspection stamp', image)])
+    await search()
+    const group = screen.getAllByTestId('pin-note-search-group')[1]
+    expect(group.textContent).toContain('pier.png')
+    expect(group.textContent).toContain('Image Exhibit')
+    expect(screen.getByTestId('pin-note-search-summary').textContent).toBe(
+      '2 pins in 1 Capture and 1 image'
+    )
+    press('ArrowDown')
+    press('Enter')
+    expect(useAppStore.getState()).toMatchObject({ imageRequest: 'img1', selectedCaptureId: null })
+    expect(usePinFocusStore.getState().request).toMatchObject({ captureId: 'img1', pinId: 'p4' })
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/cases/$caseId/data',
       params: { caseId: 'case1' }
     })
   })

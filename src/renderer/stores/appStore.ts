@@ -69,6 +69,8 @@ interface AppState {
   // A text handed to the Case's own search, which takes it and the caret. A new object each time,
   // so the same text can be handed over twice.
   caseSearchRequest: { query: string } | null
+  // An image Exhibit to open in its editor on the Data screen, which takes it (#2540).
+  imageRequest: string | null
   // The Case the launched browser's start dialog is open for, or null while it is closed or
   // open with no Case named.
   startDialogCaseId: string | null
@@ -138,6 +140,8 @@ interface AppState {
   closePinSearch: () => void
   searchWholeCase: (query: string) => void
   takeCaseSearchRequest: () => void
+  openImageExhibit: (exhibitId: string) => void
+  takeImageRequest: () => void
   openStartDialog: (caseId: string) => void
   openStartDialogPicker: () => void
   closeStartDialog: () => void
@@ -245,6 +249,7 @@ export const useAppStore = create<AppState>((set) => ({
   commandPaletteOpen: false,
   pinSearch: null,
   caseSearchRequest: null,
+  imageRequest: null,
   startDialogCaseId: null,
   startDialogPicking: false,
   captureSessionPanelHidden: false,
@@ -280,6 +285,8 @@ export const useAppStore = create<AppState>((set) => ({
   // Closes the pin note search in the same step, so its focus goes back before the field takes it.
   searchWholeCase: (query) => set({ pinSearch: null, caseSearchRequest: { query } }),
   takeCaseSearchRequest: () => set({ caseSearchRequest: null }),
+  openImageExhibit: (exhibitId) => set({ imageRequest: exhibitId }),
+  takeImageRequest: () => set({ imageRequest: null }),
   openStartDialog: (caseId) => set({ startDialogCaseId: caseId, startDialogPicking: false }),
   openStartDialogPicker: () => set({ startDialogCaseId: null, startDialogPicking: true }),
   closeStartDialog: () => set({ startDialogCaseId: null, startDialogPicking: false }),

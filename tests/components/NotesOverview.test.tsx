@@ -525,6 +525,26 @@ describe('pin notes in Notes', () => {
     expect(useAppStore.getState().activeViewerTab).toBe('screenshot')
   })
 
+  it('goes to the image Exhibit with the pin selected from Show on image', async () => {
+    notes = [pinNote('pin-a', { captureId: 'img-1', captureTitle: 'pier.png', onImage: true })]
+    renderNotes()
+    const show = await screen.findByTestId('note-show-on-screenshot')
+    expect(show.textContent).toBe('Show on image')
+    expect(screen.getByTestId('note-pin-card').textContent).toContain('on pier.png')
+    fireEvent.click(show)
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: '/cases/$caseId/data',
+        params: { caseId: 'case-1' }
+      })
+    )
+    expect(useAppStore.getState().imageRequest).toBe('img-1')
+    expect(usePinFocusStore.getState().request).toMatchObject({
+      captureId: 'img-1',
+      pinId: 'pin-a'
+    })
+  })
+
   it("shows another member's pin note read-only", async () => {
     notes = [pinNote('pin-a', { readOnly: true, authorName: 'J. Lind' })]
     renderNotes()

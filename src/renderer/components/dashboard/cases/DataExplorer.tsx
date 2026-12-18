@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Search, ShieldCheck, Upload, X } from 'lucide-react'
@@ -217,6 +217,7 @@ export function DataExplorer() {
     data: inventory,
     isLoading,
     isError: inventoryFailed,
+    isFetching: inventoryFetching,
     error: inventoryError,
     refetch: refetchInventory
   } = useQuery(exhibitInventoryQueryOptions(caseId))
@@ -359,6 +360,24 @@ export function DataExplorer() {
   const overlayVisible = annotatedImage === null || hiddenOn !== annotatedImage.id
   const setOverlayVisible = (next: boolean) =>
     setHiddenOn(next ? null : (annotatedImage?.id ?? null))
+  // An image Exhibit opened at one of its pins from a pin note or the pin note search (#2540),
+  // whatever the table shows. It waits for the inventory, and one this Case does not hold is
+  // dropped, so it cannot open on a later visit.
+  const imageRequest = useAppStore((s) => s.imageRequest)
+  const takeImageRequest = useAppStore((s) => s.takeImageRequest)
+  useEffect(() => {
+    if (imageRequest === null || !inventory) return
+    const held = inventory.rows.some((row) => row.entity === 'exhibit' && row.id === imageRequest)
+    if (!held && inventoryFetching) return
+    takeImageRequest()
+    if (!held) return
+    setNode('data-sources')
+    setQuery('')
+    setMultiIds(new Set())
+    setSelectedId(imageRequest)
+    setAnnotatingId(imageRequest)
+    setHiddenOn(null)
+  }, [imageRequest, inventory, inventoryFetching, takeImageRequest])
   const selectedCapture =
     selectedRow?.entity === 'exhibit' ? captureById.get(selectedRow.id) : undefined
   const { data: extractedText, isPending: textPending } = useQuery({

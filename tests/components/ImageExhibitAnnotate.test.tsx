@@ -237,6 +237,27 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     expect(screen.getByRole('button', { name: 'Hide annotations' })).toBeTruthy()
   })
 
+  // From a pin note in Notes, or a pin note search result (#2540).
+  it('opens the editor of an image it is asked for, whatever the table shows, and once', async () => {
+    useAppStore.getState().openImageExhibit('img-b')
+    const { unmount } = renderExplorer()
+    expect(await screen.findByTestId('image-pins')).toBeTruthy()
+    await waitFor(() => expect(getAnnotations).toHaveBeenCalledWith('img-b'))
+    expect(useAppStore.getState().imageRequest).toBeNull()
+    unmount()
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-img-b')).toBeTruthy()
+    expect(screen.queryByTestId('image-pins')).toBeNull()
+  })
+
+  it('drops a request for an image this Case does not hold', async () => {
+    useAppStore.getState().openImageExhibit('gone')
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-img-b')).toBeTruthy()
+    await waitFor(() => expect(useAppStore.getState().imageRequest).toBeNull())
+    expect(screen.queryByTestId('image-pins')).toBeNull()
+  })
+
   it('starts the editor with Annotate and with E, without the Redaction tool or its key', async () => {
     renderExplorer()
     await showImage('img-a', 'pier.jpg')

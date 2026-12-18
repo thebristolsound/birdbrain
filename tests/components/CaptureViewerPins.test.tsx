@@ -32,6 +32,14 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       >
         draw box
       </button>
+      <button
+        onClick={() => {
+          props.onDraftBegin({ kind: 'redact', id: 'box2', x: 5, y: 6, w: 7, h: 8, mode: 'solid' })
+          props.onDraftCommit()
+        }}
+      >
+        draw another box
+      </button>
       {props.shapes.map((s) =>
         s.kind === 'pin' ? (
           <div key={s.id}>
@@ -145,6 +153,19 @@ function holdNextSave() {
       })
   )
   return () => finish()
+}
+
+// Stores the next save's layer at once, as the database does, and holds its answer until the
+// returned function is called.
+function holdNextAnswer() {
+  let answer = () => {}
+  save.mockImplementationOnce((params: SaveAnnotationsParams) => {
+    const stored = storeLayer(params)
+    return new Promise((resolve) => {
+      answer = () => resolve(stored)
+    })
+  })
+  return () => answer()
 }
 
 // Holds every read from here on. Each has already read what was stored when it
@@ -507,6 +528,29 @@ describe('the autosave', () => {
     expect(save.mock.calls[0][0]).toMatchObject({ captureId: 'cap1', shapes: [{ id: 'box' }] })
     // The next Capture opens with the editor still up.
     expect(await screen.findByRole('button', { name: /^Done/ })).toBeDefined()
+  })
+
+  it('keeps that change when the Operator comes back and draws before it is answered', async () => {
+    captureList = [capture, { ...capture, id: 'cap2', title: 'Second page' }]
+    shapes = [{ kind: 'redact', id: 'saved', x: 1, y: 1, w: 1, h: 1, mode: 'solid' }]
+    saves = 1
+    await openViewer()
+    await screen.findByText('saved')
+    const answer = holdNextAnswer()
+    fireEvent.click(screen.getByText('draw box'))
+    act(() => useAppStore.getState().selectCapture('cap2'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 300 })
+
+    act(() => useAppStore.getState().selectCapture('cap1'))
+    fireEvent.click(await screen.findByText('draw another box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 3000 })
+    const ids = (call: number) =>
+      (save.mock.calls[call][0] as SaveAnnotationsParams).shapes.map((s) => s.id)
+    expect(ids(1)).toEqual(['saved', 'box', 'box2'])
+
+    answer()
+    await settle()
+    expect(shapes.map((s) => s.id)).toEqual(['saved', 'box', 'box2'])
   })
 })
 

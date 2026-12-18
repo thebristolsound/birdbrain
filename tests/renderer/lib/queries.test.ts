@@ -598,6 +598,63 @@ describe('useAnnotationsMutations', () => {
       expect(invalidatedKeys(invalidate)).toContainEqual(['annotations', 'cap1'])
     }
   })
+
+  // An editor opened before a save answers starts from the cache (#2530).
+  describe('save', () => {
+    const box = {
+      kind: 'rect' as const,
+      id: 'box',
+      x: 1,
+      y: 2,
+      w: 3,
+      h: 4,
+      stroke: '#000',
+      strokeWidth: 2
+    }
+    const params = { captureId: 'cap1', shapes: [box], imageWidth: 640, imageHeight: 480 }
+
+    async function sendHeld(held: unknown) {
+      const { client, invalidate, wrapper } = setup()
+      client.setQueryData(queryKeys.annotations('cap1'), held)
+      let fail = (_: Error) => {}
+      api.annotations.save.mockImplementationOnce(
+        () => new Promise((_, reject) => (fail = reject))
+      )
+      const { result } = renderHook(() => useAnnotationsMutations('cap1'), { wrapper })
+      act(() => result.current.save.mutate(params))
+      await vi.waitFor(() => expect(api.annotations.save).toHaveBeenCalled())
+      return { client, invalidate, fail: (e: Error) => fail(e) }
+    }
+
+    it('holds the layer being sent before the save answers', async () => {
+      const stored = {
+        captureId: 'cap1',
+        schemaVersion: 1,
+        shapes: [],
+        imageWidth: 10,
+        imageHeight: 10,
+        updatedAt: 'save-1',
+        updatedBy: null
+      }
+      const { client } = await sendHeld({ annotations: stored, pins: [] })
+      expect(client.getQueryData(queryKeys.annotations('cap1'))).toEqual({
+        annotations: { ...stored, shapes: [box], imageWidth: 640, imageHeight: 480 },
+        pins: []
+      })
+    })
+
+    it('holds a first layer too, and reads the layer again when the save fails', async () => {
+      const { client, invalidate, fail } = await sendHeld({ annotations: null, pins: [] })
+      expect(client.getQueryData(queryKeys.annotations('cap1'))).toMatchObject({
+        annotations: { captureId: 'cap1', shapes: [box], imageWidth: 640, imageHeight: 480 }
+      })
+      invalidate.mockClear()
+      await act(async () => fail(new Error('disk full')))
+      await vi.waitFor(() =>
+        expect(invalidatedKeys(invalidate)).toContainEqual(['annotations', 'cap1'])
+      )
+    })
+  })
 })
 
 describe('useSettingsMutations', () => {

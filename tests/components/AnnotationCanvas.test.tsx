@@ -78,8 +78,11 @@ function at([x, y]: Point) {
   return { clientX: x * zoomPan.scale + zoomPan.panX, clientY: y * zoomPan.scale + zoomPan.panY }
 }
 
-const press = (p: Point) => fireEvent.mouseDown(content(), { ...at(p), button: 0 })
-const move = (p: Point) => fireEvent.mouseMove(content(), at(p))
+// A move reports the buttons held in `buttons`, a bit each: 1 is the left
+// button, 4 the middle. A browser sets it on every move during a drag.
+const press = (p: Point) => fireEvent.mouseDown(content(), { ...at(p), button: 0, buttons: 1 })
+const move = (p: Point) => fireEvent.mouseMove(content(), { ...at(p), buttons: 1 })
+const hover = (p: Point) => fireEvent.mouseMove(content(), { ...at(p), buttons: 0 })
 const release = (p: Point) => fireEvent.mouseUp(content(), { ...at(p), button: 0 })
 
 function boxOf(shape: AnnotationShape | null | undefined): Box {
@@ -310,8 +313,8 @@ describe('moving the view during a drag', () => {
   it('keeps the press point on the image when the middle button pans', () => {
     dragAround(() => {
       const { clientX, clientY } = at([700, 700])
-      fireEvent.mouseDown(content(), { clientX, clientY, button: 1 })
-      fireEvent.mouseMove(content(), { clientX: clientX + 50, clientY: clientY + 30 })
+      fireEvent.mouseDown(content(), { clientX, clientY, button: 1, buttons: 5 })
+      fireEvent.mouseMove(content(), { clientX: clientX + 50, clientY: clientY + 30, buttons: 5 })
       fireEvent.mouseUp(content(), { clientX: clientX + 50, clientY: clientY + 30, button: 1 })
     })
   })
@@ -320,7 +323,7 @@ describe('moving the view during a drag', () => {
 // The viewer is 1000 by 800 screen pixels at the top left of the page, so an
 // image point past 2000 across or 1600 down, or below zero, is off the stage.
 describe('releasing a drag outside the viewer', () => {
-  const moveOff = (p: Point) => fireEvent.mouseMove(document.body, at(p))
+  const moveOff = (p: Point) => fireEvent.mouseMove(document.body, { ...at(p), buttons: 1 })
   const releaseOff = (p: Point) => fireEvent.mouseUp(document.body, { ...at(p), button: 0 })
 
   it.each(BOX_KINDS)('stores the %s as drawn past the edge', (kind) => {
@@ -357,7 +360,7 @@ describe('releasing a drag outside the viewer', () => {
     pickTool('redact')
     press([400, 400])
     move([100, 100])
-    fireEvent.mouseMove(document, at([-200, -100]))
+    fireEvent.mouseMove(document, { ...at([-200, -100]), buttons: 1 })
     fireEvent.mouseUp(document, { ...at([-200, -100]), button: 0 })
     expect(editor.draft).toBeNull()
     expect(editor.shapes.map(boxOf)).toEqual([{ x: -200, y: -100, w: 600, h: 500 }])
@@ -369,8 +372,8 @@ describe('releasing a drag outside the viewer', () => {
     moveOff([2100, 1500])
     releaseOff([2100, 1500])
     const stored = editor.shapes.map(boxOf)
-    move([1000, 1000])
-    move([600, 500])
+    hover([1000, 1000])
+    hover([600, 500])
     expect(editor.draft).toBeNull()
     expect(editor.shapes.map(boxOf)).toEqual(stored)
     expect(drawnBoxes()).toEqual(stored)
@@ -384,18 +387,82 @@ describe('releasing a drag outside the viewer', () => {
 })
 
 describe('releasing a pan outside the viewer', () => {
-  it.each<[string, AnnotationTool, number]>([
-    ['the middle button', 'select', 1],
-    ['the Hand tool', 'hand', 0]
-  ])('ends a pan with %s', (_how, tool, button) => {
+  it.each<[string, AnnotationTool, number, number]>([
+    ['the middle button', 'select', 1, 4],
+    ['the Hand tool', 'hand', 0, 1]
+  ])('ends a pan with %s', (_how, tool, button, buttons) => {
     pickTool(tool)
-    fireEvent.mouseDown(content(), { clientX: 500, clientY: 400, button })
+    fireEvent.mouseDown(content(), { clientX: 500, clientY: 400, button, buttons })
     // Past the right and bottom edges of the 1000 by 800 viewer.
-    fireEvent.mouseMove(document.body, { clientX: 1100, clientY: 850 })
+    fireEvent.mouseMove(document.body, { clientX: 1100, clientY: 850, buttons })
     const panned = at([0, 0])
     expect(panned).toEqual({ clientX: 600, clientY: 450 })
     fireEvent.mouseUp(document.body, { clientX: 1100, clientY: 850, button })
     fireEvent.mouseMove(content(), { clientX: 300, clientY: 200 })
     expect(at([0, 0])).toEqual(panned)
+  })
+})
+
+// Focus can leave the window mid-drag, and the release then goes unheard. The
+// next move shows the button up, and the gesture ends before that move counts.
+describe('a release the window did not hear', () => {
+  it.each<[string, number, number]>([
+    ['left', 0, 1],
+    ['right', 2, 2]
+  ])('stores the draft as last drawn when the %s button is up', (_name, button, buttons) => {
+    pickTool('redact')
+    fireEvent.mouseDown(content(), { ...at([400, 400]), button, buttons })
+    fireEvent.mouseMove(content(), { ...at([300, 300]), buttons })
+    const drawn = editor.draft
+    hover([100, 100])
+    hover([50, 50])
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toEqual([drawn])
+    expect(boxOf(editor.shapes[0])).toEqual({ x: 300, y: 300, w: 100, h: 100 })
+    expect(drawnBoxes()).toEqual([boxOf(editor.shapes[0])])
+  })
+
+  it('ends a pan when the middle button is up', () => {
+    fireEvent.mouseDown(content(), { clientX: 500, clientY: 400, button: 1, buttons: 4 })
+    fireEvent.mouseMove(document.body, { clientX: 600, clientY: 450, buttons: 4 })
+    const panned = at([0, 0])
+    expect(panned).toEqual({ clientX: 100, clientY: 50 })
+    fireEvent.mouseMove(content(), { clientX: 300, clientY: 200, buttons: 0 })
+    fireEvent.mouseMove(content(), { clientX: 200, clientY: 100, buttons: 4 })
+    expect(at([0, 0])).toEqual(panned)
+  })
+})
+
+describe('releasing one button while another is held', () => {
+  beforeEach(() => pickTool('redact'))
+
+  it('stores the draft on its own release and keeps the middle button panning', () => {
+    press([800, 800])
+    move([700, 700])
+    const drawn = editor.draft
+    fireEvent.mouseDown(content(), { clientX: 500, clientY: 400, button: 1, buttons: 5 })
+    fireEvent.mouseMove(document.body, { clientX: 520, clientY: 410, buttons: 5 })
+    fireEvent.mouseUp(document.body, { clientX: 520, clientY: 410, button: 0, buttons: 4 })
+    expect(editor.draft).toBeNull()
+    expect(editor.shapes).toEqual([drawn])
+    const panned = at([0, 0])
+    fireEvent.mouseMove(document.body, { clientX: 560, clientY: 430, buttons: 4 })
+    expect(at([0, 0])).toEqual({ clientX: panned.clientX + 40, clientY: panned.clientY + 20 })
+    fireEvent.mouseUp(document.body, { clientX: 560, clientY: 430, button: 1 })
+    const stopped = at([0, 0])
+    fireEvent.mouseMove(document.body, { clientX: 600, clientY: 450, buttons: 0 })
+    expect(at([0, 0])).toEqual(stopped)
+    expect(editor.shapes).toEqual([drawn])
+  })
+
+  it('keeps drawing a Redaction through a right button release', () => {
+    press([400, 400])
+    move([300, 300])
+    fireEvent.mouseUp(document.body, { ...at([300, 300]), button: 2, buttons: 1 })
+    expect(editor.draft).not.toBeNull()
+    expect(editor.shapes).toEqual([])
+    move([200, 200])
+    release([200, 200])
+    expect(editor.shapes.map(boxOf)).toEqual([{ x: 200, y: 200, w: 200, h: 200 }])
   })
 })

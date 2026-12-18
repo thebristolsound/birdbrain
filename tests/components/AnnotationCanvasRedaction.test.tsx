@@ -301,6 +301,14 @@ describe('Preview report', () => {
     expect(drawnKinds()).toEqual(PRINTED_ORDER)
   })
 
+  it('draws a pin at the size and turn the report prints it, at any zoom', () => {
+    // In the report a marker is 32 image pixels tall, so one 40 pixels below the top stays up.
+    preview([{ ...PIN, y: 40 }])
+    const pin = textOf('1')[0].getParent() as Konva.Group
+    const marker = pin.getChildren()[0] as Konva.Group
+    expect([pin.scaleX(), marker.rotation()]).toEqual([1, 0])
+  })
+
   it('prints a Redaction solid black over the whole pixels the report covers', () => {
     stubMatchMedia(true)
     preview([{ ...REDACTION, x: 100.4, y: 99.6, w: 199.2, h: -79.2 }])

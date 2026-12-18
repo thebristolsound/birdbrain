@@ -666,7 +666,8 @@ export function AnnotationCanvas(props: Props) {
         <PinShape
           shape={s}
           hue={pinHue}
-          scale={scale}
+          // The report draws a pin in image pixels, so the preview sizes and turns it at 100%.
+          scale={preview ? 1 : scale}
           imageWidth={imageWidth}
           imageHeight={imageHeight}
           listening={listening}

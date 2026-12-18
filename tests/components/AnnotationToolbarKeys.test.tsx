@@ -22,6 +22,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     onSelect: (ids: string[]) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
+    onLabelFinish: (text: string) => void
   }) => {
     const { tool, color, strokeWidth } = props
     const begin = () => {
@@ -50,6 +51,11 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
         })
       } else if (tool === 'highlight') {
         props.onDraftBegin({ kind: 'highlight', id: 'drawn', x: 1, y: 2, w: 30, h: 40, color })
+      } else if (tool === 'label') {
+        const placed = props.shapes.find((s) => s.kind === 'label')
+        props.onDraftBegin(
+          placed ?? { kind: 'label', id: 'drawn', x: 1, y: 2, text: '', color, size: 'M' }
+        )
       }
     }
     return (
@@ -63,6 +69,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
         <button onClick={() => props.editable && props.draft && props.onDraftCommit()}>
           commit draft
         </button>
+        <button onClick={() => props.onLabelFinish('Gate 4')}>finish label</button>
       </div>
     )
   }
@@ -404,6 +411,26 @@ describe('each tool keeps its own color (#2534)', () => {
     expect(chosen()).toEqual(['Red'])
     fireEvent.click(button('Text label'))
     expect(chosen()).toEqual(['Green'])
+  })
+
+  it('tells how to finish a new label, an edited one, and how to edit a selected one', async () => {
+    const hint = () => screen.queryByTestId('annotation-hint')?.textContent
+    await startAnnotating()
+    fireEvent.keyDown(window, { key: 't' })
+    openPanel()
+    expect(panel().textContent).toContain('Label text adapts to stay readable.')
+    fireEvent.click(button('begin draft'))
+    expect(hint()).toBe('Enter to finish. Shift+Enter for a new line.')
+    fireEvent.click(button('finish label'))
+    fireEvent.click(button('begin draft'))
+    expect(hint()).toBe('Enter to finish · Esc cancels')
+    fireEvent.click(button('finish label'))
+    fireEvent.keyDown(window, { key: 'v' })
+    fireEvent.click(button('select drawn'))
+    expect(hint()).toBe('Double-click to edit the text')
+    fireEvent.click(button('Arrow'))
+    if (!screen.queryByTestId('annotation-style-panel')) openPanel()
+    expect(panel().textContent).not.toContain('Label text adapts')
   })
 
   it('offers the seven colors in order, with the tool’s own color chosen', async () => {

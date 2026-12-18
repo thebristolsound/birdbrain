@@ -9,8 +9,9 @@ export const LABEL_PAD_Y = 4
 
 // Printable ASCII advances in thousandths of an em, rounded up. Measured once with
 // canvas.measureText at 600 1000px in the bundled Inter Variable (space through ~).
-// Neither Chromium nor the report's SVG engine gets to choose the breaks. Reserve
-// one em for other graphemes, keeping combining marks and emoji sequences together.
+// The canvas and the report break lines here, not in Chromium or the SVG engine. Only
+// the open field of a wrapped label wraps as the browser does, until the edit ends.
+// Reserve one em for other graphemes, keeping combining marks and emoji sequences together.
 const advances = [
   252, 322, 523, 644, 651, 1005, 663, 326, 374, 374, 540, 673, 319, 466, 319, 379, 660, 423, 624,
   637, 667, 613, 640, 577, 641, 640, 319, 330, 673, 673, 673, 544, 1000, 728, 660, 737, 723, 606,

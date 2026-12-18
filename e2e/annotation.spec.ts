@@ -544,7 +544,7 @@ test.describe('Annotations', () => {
 
       // Reading: no tools, and none of the editing keys does anything.
       await expect(bar).toHaveCount(0)
-      for (const key of ['v', 'r', 'a', 'h', 't', 'x', 'p', 'Delete', 'Space']) {
+      for (const key of ['v', 'r', 'a', 'h', 't', 'd', 'x', 'p', 'Delete', 'Space']) {
         await page.keyboard.press(key)
       }
       await expect(bar).toHaveCount(0)

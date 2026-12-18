@@ -1,5 +1,6 @@
+import { appendPoint } from '@shared/freehand'
 import { useCallback, useRef, useState } from 'react'
-import type { AnnotationShape } from '@shared/types'
+import type { AnnotationShape, LabelSize } from '@shared/types'
 import { isPin } from '@renderer/components/captures/annotation/pinGeometry'
 import {
   isColorTool,
@@ -13,14 +14,17 @@ import {
 } from '@renderer/components/captures/annotation/toolColors'
 import { finishDrawn, translateShape } from '@renderer/components/captures/annotation/shapeGeometry'
 
-export type AnnotationTool = 'select' | 'rect' | 'arrow' | 'highlight' | 'redact' | 'pin' | 'hand'
+export type AnnotationTool = AnnotationShape['kind'] | 'select' | 'hand'
+export type DraftPatch =
+  | Partial<{ x: number; y: number; w: number; h: number; x2: number; y2: number }>
+  | { point: { x: number; y: number } }
 
 const STROKE_KEY = 'birdbrain.annotation.strokeWidth'
 const DEFAULT_STROKE = 3
 // The undo steps the editor keeps; the oldest goes when a new one would pass it.
 export const UNDO_LIMIT = 50
 
-// Shared by rectangle and arrow, from 1 to 10 pixels.
+// Shared by rectangles, arrows and freehand strokes, from 1 to 10 pixels.
 function readStroke(): number {
   const raw = localStorage.getItem(STROKE_KEY)
   if (!raw) return DEFAULT_STROKE
@@ -30,6 +34,16 @@ function readStroke(): number {
 
 // By value, because the layer read back after a save holds copies of its shapes.
 function sameShape(a: AnnotationShape, b: AnnotationShape): boolean {
+  if (a === b) return true
+  if (a.kind === 'draw')
+    return (
+      b.kind === 'draw' &&
+      a.id === b.id &&
+      a.stroke === b.stroke &&
+      a.strokeWidth === b.strokeWidth &&
+      a.points.length === b.points.length &&
+      a.points.every((n, i) => n === b.points[i])
+    )
   const fields = Object.entries(a)
   const other = new Map<string, unknown>(Object.entries(b))
   return fields.length === other.size && fields.every(([key, value]) => other.get(key) === value)
@@ -64,6 +78,7 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
   const [toolColors, setToolColors] = useState<ToolColors>(() => readToolColors())
   // The swatch speaks for this tool while Select, Hand, a pin or a Redaction is in hand.
   const [lastColorTool, setLastColorTool] = useState<ColorTool>('rect')
+  const [labelSize, setLabelSize] = useState<LabelSize>('M')
   const [strokeWidth, setStrokeWidthState] = useState<number>(() => readStroke())
   const [history, setHistoryState] = useState<History>({
     shapes: initialShapes,
@@ -145,9 +160,12 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
 
   const beginDraft = useCallback((shape: AnnotationShape) => setDraft(shape), [setDraft])
   const extendDraft = useCallback(
-    (patch: Partial<Omit<AnnotationShape, 'kind' | 'id'>>) => {
+    (patch: DraftPatch) => {
       const d = draftRef.current
-      if (d) setDraft({ ...d, ...patch } as AnnotationShape)
+      if ('point' in patch) {
+        if (d?.kind === 'draw')
+          setDraft({ ...d, points: appendPoint(d.points, patch.point.x, patch.point.y) })
+      } else if (d) setDraft({ ...d, ...patch })
     },
     [setDraft]
   )
@@ -198,6 +216,13 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
     return drawn
   }, [edit, setDraft])
 
+  // Stores a finished shape beside whatever is being drawn: a pin whose record was slow to save
+  // leaves a label opened meanwhile as it is.
+  const addShape = useCallback(
+    (shape: AnnotationShape) => edit([...historyRef.current.shapes, shape]),
+    [edit]
+  )
+
   const updateShape = useCallback(
     (next: AnnotationShape) =>
       edit(historyRef.current.shapes.map((s) => (s.id === next.id ? next : s))),
@@ -218,6 +243,26 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
 
   // Takes the shapes out with no toast, as cancelling a new pin's note does.
   const removeShape = useCallback((id: string) => void remove(new Set([id])), [remove])
+
+  // Keystrokes stay in the field. A label enters the history once, on finish.
+  const finishLabel = useCallback(
+    (text: string) => {
+      const d = draftRef.current
+      if (d?.kind !== 'label') return
+      setDraft(null)
+      const { shapes } = historyRef.current
+      const original = shapes.find((s) => s.id === d.id)
+      if (!text.trim()) {
+        if (original) removeShape(d.id)
+        return
+      }
+      if (!original) edit([...shapes, { ...d, text }])
+      else if (original.kind === 'label' && original.text !== text)
+        updateShape({ ...original, text })
+      select(d.id)
+    },
+    [setDraft, removeShape, edit, updateShape, select]
+  )
 
   // Takes the shapes out and raises the toast that offers Undo.
   const removeReported = useCallback(
@@ -271,9 +316,7 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
   const styling = tool === 'select' || tool === 'hand'
   const selected = styling ? history.shapes.filter((s) => selectedIds.includes(s.id)) : []
   const selectedColors = selected.map(shapeColor).filter((c): c is string => c !== null)
-  const selectedStrokes = selected.flatMap((s) =>
-    s.kind === 'rect' || s.kind === 'arrow' ? [s.strokeWidth] : []
-  )
+  const selectedStrokes = selected.flatMap((s) => ('strokeWidth' in s ? [s.strokeWidth] : []))
   const colorTarget: ColorTool = isColorTool(tool) ? tool : lastColorTool
   const offersColor =
     selected.length > 0
@@ -292,6 +335,12 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
     },
     [edit]
   )
+
+  const selectedLabel = selected.find((s) => s.kind === 'label')
+  const setSize = (size: LabelSize) => {
+    if (selectedLabel) restyleSelected((s) => (s.kind === 'label' ? { ...s, size } : s), null)
+    else setLabelSize(size)
+  }
 
   const setColor = useCallback(
     (c: string) => {
@@ -327,8 +376,13 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
     setColor,
     offersColor,
     strokeWidth: selectedStrokes[0] ?? strokeWidth,
+    showStroke: selectedStrokes.length > 0 || (!selectedLabel && tool !== 'label'),
     setStrokeWidth,
     // What the tool in hand draws with.
+    finishLabel,
+    labelSize,
+    size: selectedLabel?.size ?? (tool === 'label' ? labelSize : undefined),
+    setSize,
     drawColor: toolColors[colorTarget],
     drawStroke: strokeWidth,
     shapes: history.shapes,
@@ -349,6 +403,7 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
     extendDraft,
     cancelDraft,
     commitDraft,
+    addShape,
     updateShape,
     removeShape,
     undo,

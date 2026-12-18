@@ -1,3 +1,5 @@
+import { traceStroke, type Stroke } from '@shared/freehand'
+import { labelLayout, MIN_LABEL_WIDTH } from '@shared/annotationLabel'
 import { PIN_WIDTH, pinNumberCenter, pinTilt } from '@shared/pinMarker'
 import type { AnnotationShape } from '@shared/types'
 
@@ -17,6 +19,8 @@ export function translateShape<T extends AnnotationShape>(shape: T, dx: number, 
   if (shape.kind === 'arrow') {
     return { ...shape, x1: shape.x1 + dx, y1: shape.y1 + dy, x2: shape.x2 + dx, y2: shape.y2 + dy }
   }
+  if (shape.kind === 'draw')
+    return { ...shape, points: shape.points.map((n, i) => n + (i % 2 === 0 ? dx : dy)) }
   return { ...shape, x: shape.x + dx, y: shape.y + dy }
 }
 
@@ -78,10 +82,64 @@ export function pinHead(
   }
 }
 
+function strokeBox({ points }: Stroke): Box {
+  let x = points[0],
+    y = points[1],
+    right = x,
+    bottom = y
+  for (let i = 2; i < points.length; i += 2) {
+    x = Math.min(x, points[i])
+    y = Math.min(y, points[i + 1])
+    right = Math.max(right, points[i])
+    bottom = Math.max(bottom, points[i + 1])
+  }
+  return { x, y, w: right - x, h: bottom - y }
+}
+
+function padded({ x, y, w, h }: Box, half: number): Box {
+  return { x: x - half, y: y - half, w: w + 2 * half, h: h + 2 * half }
+}
+
+// Follow the painted path rather than selecting empty space inside a loop.
+function strokeTouches(shape: Stroke, box: Box) {
+  const target = padded(box, shape.strokeWidth / 2)
+  let prev: Point
+  let hit = false
+  function lineTo(x: number, y: number) {
+    const next = { x, y }
+    hit ||= segmentTouches(target, prev, next)
+    prev = next
+  }
+  traceStroke(shape.points, {
+    moveTo(x, y) {
+      prev = { x, y }
+    },
+    lineTo,
+    quadraticCurveTo(cx, cy, x, y) {
+      if (hit) return
+      const a = prev
+      // Subdivide until the curve deviates from each chord by at most 0.25 px.
+      const steps = Math.min(
+        128,
+        Math.max(1, Math.ceil(Math.sqrt(Math.hypot(a.x - 2 * cx + x, a.y - 2 * cy + y))))
+      )
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps,
+          u = 1 - t
+        lineTo(u * u * a.x + 2 * u * t * cx + t * t * x, u * u * a.y + 2 * u * t * cy + t * t * y)
+      }
+    }
+  })
+  return hit
+}
+
 /** The area a box shape covers, its stroke included. */
-export function paintedBox(shape: Extract<AnnotationShape, { w: number }>): Box {
-  const half = shape.kind === 'rect' ? shape.strokeWidth / 2 : 0
-  return { x: shape.x - half, y: shape.y - half, w: shape.w + 2 * half, h: shape.h + 2 * half }
+export type BoxShape = Exclude<AnnotationShape, { kind: 'arrow' | 'pin' }>
+
+export function paintedBox(shape: BoxShape): Box {
+  if (shape.kind === 'label') return labelLayout(shape)
+  if (shape.kind === 'draw') return padded(strokeBox(shape), shape.strokeWidth / 2)
+  return padded(shape, shape.kind === 'rect' ? shape.strokeWidth / 2 : 0)
 }
 
 /** Whether any part of the annotation lies in the box, as a box select decides. */
@@ -94,6 +152,7 @@ export function touchesBox(shape: AnnotationShape, box: Box, view: PinView): boo
     const headBox = { x: head.x - head.r, y: head.y - head.r, w: 2 * head.r, h: 2 * head.r }
     return containsPoint(box, shape) || boxesTouch(box, headBox)
   }
+  if (shape.kind === 'draw') return strokeTouches(shape, box)
   return boxesTouch(box, paintedBox(shape))
 }
 
@@ -223,6 +282,31 @@ export function resizeShape(
       : shape
   }
   if (shape.kind === 'pin' || handle === 'start' || handle === 'end') return shape
+  if (shape.kind === 'label') {
+    if (handle !== 'w' && handle !== 'e') return shape
+    const { x, w } = resizeBox(paintedBox(shape), handle, dx, 0, {
+      square: false,
+      minW: MIN_LABEL_WIDTH,
+      minH: 0
+    })
+    // Subtracting fractional edges can land just under the minimum, which the schema refuses.
+    return { ...shape, x, wrapWidth: Math.max(MIN_LABEL_WIDTH, w) }
+  }
+  if (shape.kind === 'draw') {
+    const from = strokeBox(shape)
+    const to = resizeBox(from, handle, dx, dy, { square: false, minW: MIN_SIZE, minH: MIN_SIZE })
+    // A perfectly vertical or horizontal line has no span on one axis.
+    const points = shape.points.map((n, i) =>
+      i % 2 === 0
+        ? from.w
+          ? to.x + ((n - from.x) * to.w) / from.w
+          : n
+        : from.h
+          ? to.y + ((n - from.y) * to.h) / from.h
+          : n
+    )
+    return { ...shape, points }
+  }
   const box = resizeBox(shape, handle, dx, dy, {
     square: shift && shape.kind === 'rect',
     minW: MIN_SIZE,
@@ -237,6 +321,7 @@ export function resizeShape(
  * tall. A shape already stored below these sizes stays as it is.
  */
 export function finishDrawn(shape: AnnotationShape): AnnotationShape | null {
+  if (shape.kind === 'draw') return shape.points.length < 6 ? null : shape
   if (shape.kind === 'arrow') {
     return Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) < MIN_DRAWN_ARROW ? null : shape
   }
@@ -267,9 +352,13 @@ export function handleAt(shape: AnnotationShape, handle: Handle): Point {
     return handle === 'start' ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 }
   }
   if (shape.kind === 'pin' || handle === 'start' || handle === 'end') {
+    if (shape.kind === 'draw') return { x: shape.points[0], y: shape.points[1] }
     return { x: shape.x, y: shape.y }
   }
-  return handlePoint(shape, handle)
+  return handlePoint(
+    shape.kind === 'label' || shape.kind === 'draw' ? paintedBox(shape) : shape,
+    handle
+  )
 }
 
 /** The size readout: width by height, or an arrow's length and angle, in image pixels. */
@@ -282,5 +371,6 @@ export function readout(shape: AnnotationShape): string | null {
     return `${Math.round(Math.hypot(dx, dy))} px · ${angle}°`
   }
   if (shape.kind === 'pin') return null
-  return `${Math.round(shape.w)} × ${Math.round(shape.h)}`
+  const box = shape.kind === 'label' || shape.kind === 'draw' ? paintedBox(shape) : shape
+  return `${Math.round(box.w)} × ${Math.round(box.h)}`
 }

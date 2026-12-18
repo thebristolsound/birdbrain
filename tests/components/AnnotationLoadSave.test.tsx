@@ -21,9 +21,11 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     shapes: AnnotationShape[]
     editable?: boolean
     onPinDrop: (x: number, y: number) => void
+    draft?: AnnotationShape | null
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
     members?: MemberLayerView[]
+    onLabelFinish?: (text: string) => void
   }) => (
     <div>
       {props.members?.flatMap((m) =>
@@ -33,6 +35,24 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
           </span>
         ))
       )}
+      <button
+        disabled={!props.editable}
+        onClick={() =>
+          props.onDraftBegin({
+            kind: 'label',
+            id: 'label',
+            x: 5,
+            y: 6,
+            text: '',
+            color: '#ef4444',
+            size: 'M'
+          })
+        }
+      >
+        open label
+      </button>
+      <button onClick={() => props.onLabelFinish?.('Gate 4')}>finish label</button>
+      {props.draft && <span data-testid="canvas-draft">{props.draft.id}</span>}
       <button disabled={!props.editable} onClick={() => props.onPinDrop(400, 100)}>
         drop pin
       </button>
@@ -97,6 +117,7 @@ const BOX: AnnotationShape = { kind: 'redact', id: 'box', x: 1, y: 2, w: 30, h: 
 let shapes: AnnotationShape[]
 let saves: number
 let save: ReturnType<typeof vi.fn>
+let upsertPin: ReturnType<typeof vi.fn>
 // The Case's Captures, in list order.
 let captureList: Capture[]
 const getAnnotations = vi.fn()
@@ -158,14 +179,15 @@ beforeEach(() => {
   navigate.mockReset()
   getAnnotations.mockReset().mockImplementation(async () => bundle())
   save = vi.fn(async (params: SaveAnnotationsParams) => storeLayer(params))
+  upsertPin = vi.fn(async () => {
+    throw new Error('no pin is stored in this test')
+  })
   fakeBridge({
     captures: { list: vi.fn(async () => captureList), getContent: vi.fn(async () => 'AAAA') },
     annotations: {
       get: getAnnotations,
       save,
-      upsertPin: vi.fn(async () => {
-        throw new Error('no pin is stored in these tests')
-      }),
+      upsertPin,
       deletePin: vi.fn(async () => {})
     }
   })
@@ -245,6 +267,12 @@ describe('before the stored annotations have loaded', () => {
     await openViewer()
     expect(button('Rectangle').disabled).toBe(true)
     expect(button('Pin').disabled).toBe(true)
+    expect(button('Text label').disabled).toBe(true)
+    expect(button('Free-draw').disabled).toBe(true)
+    expect(screen.getByText<HTMLButtonElement>('open label').disabled).toBe(true)
+    for (const key of ['t', 'd']) fireEvent.keyDown(window, { key })
+    expect(button('Text label').getAttribute('aria-pressed')).toBe('false')
+    expect(button('Free-draw').getAttribute('aria-pressed')).toBe('false')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByTestId('annotation-hint')).toBeNull()
 
@@ -385,6 +413,31 @@ describe('the save state in the header', () => {
   })
 })
 
+describe('a pin whose record is slow to save', () => {
+  it('leaves a label opened meanwhile open, and both are kept', async () => {
+    let answer = () => {}
+    upsertPin.mockImplementation(
+      ({ id }: { id: string }) =>
+        new Promise((resolve) => {
+          answer = () => resolve({ id, captureId: 'cap1', number: 1, body: '' })
+        })
+    )
+    await openViewer()
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
+    fireEvent.click(screen.getByText('drop pin'))
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByText('open label'))
+    await act(async () => answer())
+    await waitFor(() => expect(drawn()).toHaveLength(2))
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('label')
+    fireEvent.click(screen.getByText('finish label'))
+    expect(drawn()).toEqual(['saved', expect.any(String), 'label'])
+    await waitFor(() => expect(shapes.map((s) => s.kind)).toEqual(['redact', 'pin', 'label']), {
+      timeout: 3000
+    })
+  })
+})
+
 describe('a save that fails', () => {
   it.each([
     { code: 'SQLITE_READONLY', text: READ_ONLY, actions: ['Retry now', 'Copy details'] },
@@ -405,6 +458,24 @@ describe('a save that fails', () => {
       expect(shapes).toEqual([STORED])
     }
   )
+
+  it('keeps a label open while a save fails, and stores it with its text on Retry', async () => {
+    save.mockRejectedValue(refusal('SQLITE_FULL'))
+    await openViewer()
+    await drawBox()
+    fireEvent.click(screen.getByText('open label'))
+    expect(await message()).toBe(DISK_FULL)
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('label')
+    fireEvent.click(screen.getByText('finish label'))
+    expect(drawn()).toEqual(['saved', 'box', 'label'])
+    save.mockImplementation(async (params: SaveAnnotationsParams) => storeLayer(params))
+    const sent = save.mock.calls.length
+    fireEvent.click(button('Retry now'))
+    // Sent by Retry, well inside the 800 ms the finished label would wait for its own save.
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(sent + 1), { timeout: 400 })
+    expect(shapes.at(-1)).toMatchObject({ kind: 'label', id: 'label', text: 'Gate 4' })
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
 
   it('names no reason it cannot tell, and still retries', async () => {
     save.mockRejectedValue(new Error('database is locked'))

@@ -772,6 +772,9 @@ function ScreenshotTabPanel({
     offersColor: editor.offersColor,
     strokeWidth: editor.strokeWidth,
     setStrokeWidth: editor.setStrokeWidth,
+    showStroke: editor.showStroke,
+    size: editor.size,
+    setSize: editor.setSize,
     overlayVisible,
     ownHidden,
     setOverlayVisible: requestOverlayVisible,
@@ -880,7 +883,21 @@ function ScreenshotTabPanel({
                   overlayVisible={overlayVisible}
                   ownHidden={ownHidden}
                   drawing={
-                    editor.draft !== null || deleteOffer !== null || readOnlyToast.shown !== null
+                    (editor.draft !== null && editor.draft.kind !== 'label') ||
+                    deleteOffer !== null ||
+                    readOnlyToast.shown !== null
+                  }
+                  labelHint={
+                    editor.draft?.kind === 'label'
+                      ? editor.draft.text
+                        ? 'Enter to finish · Esc cancels'
+                        : 'Enter to finish. Shift+Enter for a new line.'
+                      : editor.tool === 'select' &&
+                          editor.shapes.some(
+                            (s) => s.id === editor.selectedId && s.kind === 'label'
+                          )
+                        ? 'Double-click to edit the text'
+                        : undefined
                   }
                   selectedCount={editor.selectedIds.length}
                   docked={docked}

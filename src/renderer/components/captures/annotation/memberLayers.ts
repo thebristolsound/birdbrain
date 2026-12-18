@@ -62,24 +62,19 @@ export function memberLayerViews(
   }))
 }
 
-const KIND_NAMES: Record<string, string> = {
+const KIND_NAMES: Record<AnnotationShape['kind'], string> = {
   rect: 'Rectangle',
   arrow: 'Arrow',
   highlight: 'Highlight',
   redact: 'Redaction',
   pin: 'Pin',
-  text: 'Text label',
-  freehand: 'Free-draw'
-}
-
-// The kind as the toolbar names it; a kind this version does not know is an Annotation.
-export function kindName(kind: string): string {
-  return KIND_NAMES[kind] ?? 'Annotation'
+  label: 'Text label',
+  draw: 'Free-draw'
 }
 
 // The approved wording (#2546).
-export const hoverTagText = (name: string, kind: string, when: string): string =>
-  when ? `${name} · ${kindName(kind)} · ${when}` : `${name} · ${kindName(kind)}`
+export const hoverTagText = (name: string, kind: AnnotationShape['kind'], when: string): string =>
+  when ? `${name} · ${KIND_NAMES[kind]} · ${when}` : `${name} · ${KIND_NAMES[kind]}`
 export const memberRedactionText = (name: string): string => `${name}'s Redaction. Read-only.`
 // The second sentence points at Layers, so it shows only where the Layers tab is.
 export const readOnlyText = (name: string, layers: boolean): string =>

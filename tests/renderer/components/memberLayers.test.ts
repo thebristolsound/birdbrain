@@ -7,7 +7,6 @@ import type {
 } from '@shared/types'
 import {
   hoverTagText,
-  kindName,
   memberLayerViews,
   memberRedactionText,
   readOnlyText,
@@ -144,22 +143,20 @@ const VIEW = { scale: 1, imageWidth: 1000, imageHeight: 1000 }
 
 describe('the wording of another member’s annotations', () => {
   it('names each kind as the toolbar does', () => {
-    expect(
-      ['rect', 'arrow', 'highlight', 'redact', 'pin', 'text', 'freehand', 'x'].map(kindName)
-    ).toEqual([
-      'Rectangle',
-      'Arrow',
-      'Highlight',
-      'Redaction',
-      'Pin',
-      'Text label',
-      'Free-draw',
-      'Annotation'
+    const kinds = ['rect', 'arrow', 'highlight', 'redact', 'pin', 'label', 'draw'] as const
+    expect(kinds.map((kind) => hoverTagText('J. Lind', kind, ''))).toEqual([
+      'J. Lind · Rectangle',
+      'J. Lind · Arrow',
+      'J. Lind · Highlight',
+      'J. Lind · Redaction',
+      'J. Lind · Pin',
+      'J. Lind · Text label',
+      'J. Lind · Free-draw'
     ])
   })
 
   it('quotes the approved strings', () => {
-    expect(hoverTagText('J. Lind', 'text', 'yesterday')).toBe('J. Lind · Text label · yesterday')
+    expect(hoverTagText('J. Lind', 'label', 'yesterday')).toBe('J. Lind · Text label · yesterday')
     expect(memberRedactionText('J. Lind')).toBe("J. Lind's Redaction. Read-only.")
     expect(readOnlyText('J. Lind', true)).toBe(
       'Only J. Lind can change this. You can hide it in Layers.'

@@ -22,6 +22,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     onSelect: (ids: string[]) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
+    onLabelFinish: (text: string) => void
   }) => {
     const { tool, color, strokeWidth } = props
     const begin = () => {
@@ -50,6 +51,11 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
         })
       } else if (tool === 'highlight') {
         props.onDraftBegin({ kind: 'highlight', id: 'drawn', x: 1, y: 2, w: 30, h: 40, color })
+      } else if (tool === 'label') {
+        const placed = props.shapes.find((s) => s.kind === 'label')
+        props.onDraftBegin(
+          placed ?? { kind: 'label', id: 'drawn', x: 1, y: 2, text: '', color, size: 'M' }
+        )
       }
     }
     return (
@@ -63,6 +69,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
         <button onClick={() => props.editable && props.draft && props.onDraftCommit()}>
           commit draft
         </button>
+        <button onClick={() => props.onLabelFinish('Gate 4')}>finish label</button>
       </div>
     )
   }
@@ -371,6 +378,61 @@ describe('each tool keeps its own color (#2534)', () => {
       .filter((b) => b.getAttribute('aria-current') === 'true')
       .map((b) => b.getAttribute('aria-label'))
 
+  it('uses D for freehand strokes, starting in violet with a separate color', async () => {
+    await startAnnotating()
+    fireEvent.keyDown(window, { key: 'd' })
+    expect(button('Free-draw').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe('Drag to draw')
+    openPanel()
+    expect(chosen()).toEqual(['Violet'])
+    fireEvent.click(button('Orange'))
+    fireEvent.click(button('Text label'))
+    expect(chosen()).toEqual(['Red'])
+    fireEvent.click(button('Free-draw'))
+    expect(chosen()).toEqual(['Orange'])
+    expect(within(panel()).getByRole('slider').getAttribute('max')).toBe('10')
+  })
+
+  it('uses T for labels and offers size instead of stroke width', async () => {
+    await startAnnotating()
+    fireEvent.keyDown(window, { key: 't' })
+    expect(button('Text label').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('annotation-hint').textContent).toBe(
+      'Click to place. Enter to finish.'
+    )
+    openPanel()
+    expect(chosen()).toEqual(['Red'])
+    expect(within(panel()).queryByRole('slider')).toBeNull()
+    expect(button('M').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(button('L'))
+    expect(button('L').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(button('Green'))
+    fireEvent.click(button('Rectangle'))
+    expect(chosen()).toEqual(['Red'])
+    fireEvent.click(button('Text label'))
+    expect(chosen()).toEqual(['Green'])
+  })
+
+  it('tells how to finish a new label, an edited one, and how to edit a selected one', async () => {
+    const hint = () => screen.queryByTestId('annotation-hint')?.textContent
+    await startAnnotating()
+    fireEvent.keyDown(window, { key: 't' })
+    openPanel()
+    expect(panel().textContent).toContain('Label text adapts to stay readable.')
+    fireEvent.click(button('begin draft'))
+    expect(hint()).toBe('Enter to finish. Shift+Enter for a new line.')
+    fireEvent.click(button('finish label'))
+    fireEvent.click(button('begin draft'))
+    expect(hint()).toBe('Enter to finish · Esc cancels')
+    fireEvent.click(button('finish label'))
+    fireEvent.keyDown(window, { key: 'v' })
+    fireEvent.click(button('select drawn'))
+    expect(hint()).toBe('Double-click to edit the text')
+    fireEvent.click(button('Arrow'))
+    if (!screen.queryByTestId('annotation-style-panel')) openPanel()
+    expect(panel().textContent).not.toContain('Label text adapts')
+  })
+
   it('offers the seven colors in order, with the tool’s own color chosen', async () => {
     await startAnnotating()
     fireEvent.click(button('Arrow'))
@@ -540,6 +602,11 @@ describe('hiding and showing the annotations (#2543)', () => {
     fireEvent.keyDown(window, { key: 'v' })
     expect(button('Select').getAttribute('aria-pressed')).toBe('true')
     expect(nudges()).toBe(2)
+    for (const key of ['t', 'd']) fireEvent.keyDown(window, { key })
+    fireEvent.click(button('Text label'))
+    fireEvent.click(button('Free-draw'))
+    expect(nudges()).toBe(6)
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('starts annotating with the annotations still hidden after hiding them to read', async () => {

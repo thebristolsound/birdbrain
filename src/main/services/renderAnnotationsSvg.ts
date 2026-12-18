@@ -8,6 +8,8 @@ import {
   pinNumberCenter,
   pinTilt
 } from '@shared/pinMarker'
+import { strokePath } from '@shared/freehand'
+import { labelLayout, LABEL_PAD_X, LABEL_PAD_Y, type Label } from '@shared/annotationLabel'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import type { AnnotationShape } from '@shared/types'
 
@@ -66,7 +68,55 @@ function pinToSvg(s: Extract<AnnotationShape, { kind: 'pin' }>, ctx: PinContext)
   ].join('')
 }
 
-function shapeToSvg(s: AnnotationShape, ctx: PinContext): string {
+// The font the editor draws label text in. The rasteriser may not have Inter, so the report
+// measures each line as it draws it (measureLabelLines) before it draws the layer.
+export const LABEL_FONT_ATTRIBUTES = 'font-family="Inter Variable, Arial, sans-serif"'
+
+/** Escapes one line of label text for an SVG text element. */
+export function labelTextXml(line: string): string {
+  return escape(line).replaceAll('>', '&gt;')
+}
+
+/** The key of one line of label text at one size, in the widths measureLabelLines returns. */
+export function labelLineKey(fontSize: number, line: string): string {
+  return `${fontSize}\n${line}`
+}
+
+/** Each label line's inked width in pixels from where its text starts, as the report draws it. */
+export type DrawnLabelWidths = ReadonlyMap<string, number>
+
+function labelToSvg(s: Label, drawn: DrawnLabelWidths): string {
+  const { w, h, lines, widths, fontSize, lineHeight, ink } = labelLayout(s)
+  const x = s.x + LABEL_PAD_X
+  const text = lines.map((line, i) => {
+    const baseline =
+      Math.round((s.y + LABEL_PAD_Y + (i + 0.5) * lineHeight + fontSize * 0.36) * 1000) / 1000
+    let fit = ''
+    if (line.trim()) {
+      const width = drawn.get(labelLineKey(fontSize, line))
+      if (width === undefined) {
+        throw new Error('The report cannot draw a label line whose width it did not measure.')
+      }
+      // A font wider than Inter is narrowed to the width the box was laid out for, so no text
+      // is drawn outside the label's fill.
+      if (width > widths[i]) {
+        const scale = Math.floor((widths[i] / width) * 1000) / 1000
+        fit = ` transform="matrix(${scale} 0 0 1 ${Math.round(x * (1 - scale) * 1000) / 1000} 0)"`
+      }
+    }
+    return `<text x="${x}" y="${baseline}"${fit} xml:space="preserve">${labelTextXml(line)}</text>`
+  })
+  return (
+    `<rect x="${s.x}" y="${s.y}" width="${w}" height="${h}" rx="4" fill="${escape(s.color)}" />` +
+    `<g ${LABEL_FONT_ATTRIBUTES} font-size="${fontSize}" font-weight="600" fill="${ink}">${text.join('')}</g>`
+  )
+}
+
+function shapeToSvg(s: AnnotationShape, ctx: PinContext, drawn: DrawnLabelWidths): string {
+  if (s.kind === 'draw') {
+    return `<path d="${strokePath(s.points)}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" fill="none" stroke-linecap="round" stroke-linejoin="round" />`
+  }
+  if (s.kind === 'label') return labelToSvg(s, drawn)
   if (s.kind === 'rect') {
     return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" fill="${s.fill ? escape(s.fill) : 'none'}" />`
   }
@@ -87,17 +137,19 @@ function shapeToSvg(s: AnnotationShape, ctx: PinContext): string {
   throw cannotDraw((undrawn as AnnotationShape).kind)
 }
 
-// `pinColor` is the color of the layer's author (pinColorFor in @shared/memberHues).
+// `pinColor` is the color of the layer's author (pinColorFor in @shared/memberHues). `drawn`
+// holds every label line's measured width; a label line missing from it throws.
 export function renderAnnotationsSvg(
   shapes: AnnotationShape[],
   width: number,
   height: number,
-  pinColor: string
+  pinColor: string,
+  drawn: DrawnLabelWidths = new Map()
 ): string {
   assertDrawable(shapes)
   const ctx: PinContext = { width, height, pinColor }
   const body = inDrawingOrder(shapes)
-    .map((shape) => shapeToSvg(shape, ctx))
+    .map((shape) => shapeToSvg(shape, ctx, drawn))
     .join('')
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,

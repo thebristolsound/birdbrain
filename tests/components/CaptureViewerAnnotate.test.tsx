@@ -316,6 +316,8 @@ describe('the bar', () => {
     ['Rectangle', 'RectangleR', 'Drag to draw. Shift for a square.'],
     ['Arrow', 'ArrowA', 'Drag from tail to point. Shift snaps to 45°.'],
     ['Highlight', 'HighlightH', 'Drag across text'],
+    ['Text label', 'Text labelT', 'Click to place. Enter to finish.'],
+    ['Free-draw', 'Free-drawD', 'Drag to draw'],
     ['Pin', 'PinP', 'Click to drop a pin'],
     [
       'Redaction',

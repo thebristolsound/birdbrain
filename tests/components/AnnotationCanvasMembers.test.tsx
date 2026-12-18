@@ -108,6 +108,8 @@ function Harness() {
       onDraftBegin={editor.beginDraft}
       onDraftExtend={editor.extendDraft}
       onDraftCommit={editor.commitDraft}
+      onLabelFinish={editor.finishLabel}
+      onDraftCancel={editor.cancelDraft}
       members={members}
       memberFade={memberFade}
       ownFade={ownFade}
@@ -295,5 +297,102 @@ describe("another member's annotations on the canvas", () => {
     rerender(<Harness />)
     expect(memberGroups()).toHaveLength(0)
     expect(screen.queryAllByTestId('member-annotation-tag')).toHaveLength(0)
+  })
+})
+
+// #2536 and #2537: the two later kinds are read-only here as the rest are.
+describe("another member's text labels and strokes", () => {
+  const LABEL: AnnotationShape = {
+    kind: 'label',
+    id: 'their-label',
+    x: 800,
+    y: 400,
+    text: 'Same operator?',
+    color: '#3b82f6',
+    size: 'M'
+  }
+  const STROKE: AnnotationShape = {
+    kind: 'draw',
+    id: 'their-stroke',
+    points: [1200, 800, 1300, 900, 1400, 820],
+    stroke: '#3b82f6',
+    strokeWidth: 4
+  }
+  const THEIR_LAYER = [LABEL, STROKE]
+  const OWN_LABEL: AnnotationShape = { ...LABEL, id: 'own-label', x: 100, y: 600, text: 'Mine' }
+  const field = () => document.querySelector('textarea')
+
+  const doubleClick = (p: Point, on: string) => {
+    under = on
+    for (const detail of [1, 2]) {
+      fireEvent.mouseDown(content(), { ...at(p), button: 0, buttons: 1, detail })
+      fireEvent.mouseUp(content(), { ...at(p), button: 0, detail })
+    }
+  }
+  const doubleTap = (p: Point, on: string) => {
+    under = on
+    const finger = { ...at(p), pointerType: 'touch', pointerId: 7, isPrimary: true, button: 0 }
+    for (let i = 0; i < 2; i++) {
+      fireEvent.pointerDown(content(), { ...finger, buttons: 1 })
+      fireEvent.pointerUp(content(), { ...finger, buttons: 0 })
+    }
+  }
+
+  beforeEach(() => {
+    members = [{ ...MEMBER, shapes: THEIR_LAYER }]
+    rerender(<Harness />)
+    act(() => editor.setShapes([OWN, OWN_LABEL]))
+  })
+
+  it('are drawn dimmed, each under a name tag at its top left', () => {
+    expect(memberGroups().map((g) => [g.id(), g.opacity(), g.find('Shape').length > 0])).toEqual([
+      [groupOf(LABEL), 0.45, true],
+      [groupOf(STROKE), 0.45, true]
+    ])
+    const [label, stroke] = screen.getAllByTestId('member-annotation-tag')
+    expect([label.style.left, label.style.top]).toEqual(['400px', '196px'])
+    // The top left of the painted stroke, half its width out from its points.
+    expect([stroke.style.left, stroke.style.top]).toEqual(['599px', '395px'])
+    act(() => {
+      Konva.stages[0].findOne<Konva.Group>(`#${groupOf(LABEL)}`)!.fire('mouseenter')
+      Konva.stages[0].findOne<Konva.Group>(`#${groupOf(STROKE)}`)!.fire('mouseenter')
+    })
+    expect(screen.getAllByTestId('member-annotation-tag')[1].textContent).toContain('Free-draw')
+  })
+
+  it.each([
+    ['double-click', doubleClick],
+    ['double tap', doubleTap]
+  ])('open no field on a %s, as this installation’s label does', (_gesture, twice) => {
+    twice([820, 410], groupOf(LABEL))
+    expect(field()).toBeNull()
+    expect(editor.draft).toBeNull()
+    expect(editor.selectedIds).toEqual([])
+    expect(onMemberPress).toHaveBeenCalledWith(members[0], LABEL)
+    expect(Konva.stages[0].find('.resize-handle')).toHaveLength(0)
+    twice([120, 610], 'own-label')
+    expect(field()?.value).toBe('Mine')
+  })
+
+  it('take no selection, handle, move or resize from any gesture', () => {
+    drag([820, 410], [920, 510], groupOf(LABEL))
+    drag([1300, 900], [1400, 1000], groupOf(STROKE))
+    drag([700, 300], [1900, 1500], null)
+    act(() => editor.selectAll())
+    expect(editor.selectedIds).toEqual(['own', 'own-label'])
+    act(() => editor.removeSelected())
+    expect(editor.shapes).toEqual([])
+    expect(memberGroups()).toHaveLength(2)
+    expect(members[0].shapes).toEqual(THEIR_LAYER)
+    expect(Konva.stages[0].find('.resize-handle')).toHaveLength(0)
+  })
+
+  it('let the Text label tool place a label of this installation’s over them', () => {
+    pick('label')
+    expect(memberGroups().map((g) => g.listening())).toEqual([false, false])
+    click([820, 410], null)
+    expect(field()?.value).toBe('')
+    expect(editor.draft).toMatchObject({ kind: 'label', text: '', x: 820, y: 410 })
+    expect(onMemberPress).not.toHaveBeenCalled()
   })
 })

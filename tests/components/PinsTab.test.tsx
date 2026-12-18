@@ -106,6 +106,15 @@ describe('PinsTab', () => {
     expect(current()).toEqual([])
   })
 
+  it('shows two lines of a note, and the whole note of the selected pin', () => {
+    renderTab()
+    const note = () => screen.getAllByTestId('pins-tab-note')[1]
+    expect(note().className).toContain('line-clamp-2')
+    act(() => usePinFocusStore.getState().setSelected('cap1', ['p3']))
+    expect(note().className).not.toContain('line-clamp-2')
+    expect(screen.getAllByTestId('pins-tab-note')[0].className).toContain('line-clamp-2')
+  })
+
   it('asks the viewer for the pin a row names, on the Screenshot view', () => {
     useAppStore.setState({ activeViewerTab: 'page' })
     renderTab()

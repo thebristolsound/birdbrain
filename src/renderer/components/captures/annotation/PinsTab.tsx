@@ -202,7 +202,13 @@ export function PinsTab({ captureId, pins, deletedPins, hue }: Props) {
                     </span>
                     <span className="relative flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="sr-only">{`Pin ${pin.number}: `}</span>
-                      <span className="line-clamp-2 text-xs leading-[1.45] break-words text-text-primary">
+                      {/* Two lines; the selected pin's whole note, as the legend's open row. */}
+                      <span
+                        data-testid="pins-tab-note"
+                        className={`text-xs leading-[1.45] break-words text-text-primary ${
+                          isSelected ? '' : 'line-clamp-2'
+                        }`}
+                      >
                         {pin.body ? (
                           matchParts(pin.body, query).map((part, i) =>
                             part.match ? (

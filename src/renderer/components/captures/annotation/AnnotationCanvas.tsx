@@ -97,7 +97,7 @@ interface Props {
   onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
   // The member whose layer the report prints in place of this installation's, whose pins the
   // Redaction warning then reads; absent, it reads this installation's.
-  warningMember?: string | null
+  reportMember?: string | null
   // Another member's pin chosen in the Pins tab, by shape id, ringed as a selection is.
   focusedMemberPin?: { authorInstallationId: string; shapeId: string } | null
   containerWidth: number
@@ -210,7 +210,7 @@ export function AnnotationCanvas(props: Props) {
     memberFade,
     ownFade = 1,
     onMemberPress,
-    warningMember = null,
+    reportMember = null,
     focusedMemberPin = null,
     containerWidth,
     containerHeight,
@@ -437,6 +437,14 @@ export function AnnotationCanvas(props: Props) {
     )
   )
 
+  // While reading, another member's annotation listens for its name tag alone, so a press there is
+  // a press on the screenshot. Their pin holds a press, as this installation's does.
+  const isEmpty = (target: Konva.Node, stage: Konva.Stage) => {
+    if (target === stage) return true
+    const theirs = !editable && target.findAncestor('.member-annotation', true)
+    return theirs ? memberShapeById.get(theirs.id())?.shape.kind !== 'pin' : false
+  }
+
   const handleMouseDown = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
@@ -449,7 +457,7 @@ export function AnnotationCanvas(props: Props) {
         return
       }
       if (!editable) {
-        if (e.target === stage) onSelect?.([])
+        if (isEmpty(e.target, stage)) onSelect?.([])
         return
       }
       // A click away finishes the field on blur without starting a second label.
@@ -791,7 +799,7 @@ export function AnnotationCanvas(props: Props) {
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
       if (!stage) return
-      if (e.target !== stage) {
+      if (!isEmpty(e.target, stage)) {
         // Konva counts any two clicks on one shape within 400 ms, even with a key press and a
         // tool change between them. The platform's own count says it was one double-click.
         if (editable && tool === 'select' && e.evt.detail >= 2) {
@@ -801,7 +809,7 @@ export function AnnotationCanvas(props: Props) {
       }
       onResetView?.()
     },
-    [onResetView, editable, tool, shapes, onSelect, onDraftBegin]
+    [onResetView, editable, tool, shapes, onSelect, onDraftBegin, members]
   )
 
   // While a drag moves the selection or resizes it, it is drawn where it would land.
@@ -830,7 +838,7 @@ export function AnnotationCanvas(props: Props) {
   // The preview shows what the report prints, and draws no other member's layer beside it.
   const shownMembers = preview ? NO_MEMBERS : members
   const fadeOf = (author: string) => memberFade?.[author] ?? 1
-  const warned = shownMembers.find((m) => m.authorInstallationId === warningMember)
+  const warned = shownMembers.find((m) => m.authorInstallationId === reportMember)
   // The preview shows what the report prints, and the report prints no warning. The warning reads
   // the layer the report prints: another member's, when this installation has none.
   const underRedaction = preview
@@ -849,7 +857,7 @@ export function AnnotationCanvas(props: Props) {
   const memberKey = (member: MemberLayerView, shape: AnnotationShape) =>
     `${member.authorInstallationId}:${shape.id}`
 
-  const drawShape = (s: AnnotationShape, listening: boolean, hue = pinHue) => {
+  const drawShape = (s: AnnotationShape, listening: boolean, hue = pinHue, inReport = true) => {
     if (s.kind === 'draw') return <DrawShape shape={s} listening={listening} />
     if (s.kind === 'label')
       return s === draft ? null : <TextShape shape={s} listening={listening} />
@@ -862,6 +870,7 @@ export function AnnotationCanvas(props: Props) {
           isDraft={s === draft}
           appear={s.id === appearingId}
           printed={preview}
+          inReport={inReport}
         />
       )
     }
@@ -952,7 +961,7 @@ export function AnnotationCanvas(props: Props) {
                   onMouseEnter={() => setMemberHover(key)}
                   onMouseLeave={() => setMemberHover((held) => (held === key ? null : held))}
                 >
-                  {drawShape(s, listening, member.hue)}
+                  {drawShape(s, listening, member.hue, member === warned)}
                 </Group>
               )
             })
@@ -1020,13 +1029,12 @@ export function AnnotationCanvas(props: Props) {
   const flipX = corner !== null && corner.x + READOUT_GAP + READOUT_ROOM_X > containerWidth
   const flipY = corner !== null && corner.y + READOUT_GAP + READOUT_ROOM_Y > containerHeight
   // Over each of another member's annotations, its author's name; on hover, what it is and when.
-  // A pin, which carries its author's color, has its tag on hover alone.
   const tags = shownMembers.flatMap((member) =>
     member.shapes.flatMap((s) => {
       const fade = fadeOf(member.authorInstallationId) * shapesOpacity
       const key = memberKey(member, s)
       const hovered = memberHover === key
-      if (fade <= 0 || (s.kind === 'pin' && !hovered)) return []
+      if (fade <= 0) return []
       const when = member.updatedAt ? formatRelativeTime(member.updatedAt) : ''
       const at = screenAt(tagAnchor(s, view))
       const text = !hovered

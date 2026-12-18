@@ -1,11 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { AnnotationPin } from '@shared/types'
-import type { PinAnnotation } from '@renderer/components/captures/annotation/pinGeometry'
-import {
-  matchParts,
-  pinsTabRows,
-  stepPin
-} from '@renderer/components/captures/annotation/pinsTabModel'
+import { matchParts, pinsTabRows } from '@renderer/components/captures/annotation/pinsTabModel'
 
 const pin = (number: number, body: string): AnnotationPin => ({
   id: `p${number}`,
@@ -14,15 +9,6 @@ const pin = (number: number, body: string): AnnotationPin => ({
   body,
   createdAt: '2026-12-01T00:00:00.000Z',
   updatedAt: '2026-12-01T00:00:00.000Z'
-})
-
-const shape = (number: number): PinAnnotation => ({
-  kind: 'pin',
-  id: `shape-p${number}`,
-  x: number * 10,
-  y: number * 10,
-  number,
-  pinId: `p${number}`
 })
 
 const label = (rows: ReturnType<typeof pinsTabRows>) =>
@@ -86,27 +72,5 @@ describe('matchParts', () => {
 
   it('marks a note that is all match', () => {
     expect(matchParts('pin', 'PIN')).toEqual([{ text: 'pin', match: true }])
-  })
-})
-
-describe('stepPin', () => {
-  const pins = [shape(3), shape(1), shape(2)]
-
-  it('moves forward and back in number order, going round', () => {
-    expect(stepPin(pins, 'shape-p1', 1)?.number).toBe(2)
-    expect(stepPin(pins, 'shape-p3', 1)?.number).toBe(1)
-    expect(stepPin(pins, 'shape-p2', -1)?.number).toBe(1)
-    expect(stepPin(pins, 'shape-p1', -1)?.number).toBe(3)
-  })
-
-  it('starts ] from the first pin and [ from the last with none selected', () => {
-    expect(stepPin(pins, null, 1)?.number).toBe(1)
-    expect(stepPin(pins, null, -1)?.number).toBe(3)
-    expect(stepPin(pins, 'shape-rect', 1)?.number).toBe(1)
-  })
-
-  it('stays on the only pin, and finds none with no pins', () => {
-    expect(stepPin([shape(1)], 'shape-p1', 1)?.number).toBe(1)
-    expect(stepPin([], null, 1)).toBeNull()
   })
 })

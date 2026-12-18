@@ -31,7 +31,7 @@ export function memberLeftAt(
     logger.warn('sharing', 'sharing.member_left_unreadable', { caseId: ident(member.caseId) }, err)
     return null
   }
-  // Read again after every save, so only the few lines that can be the entry are parsed.
+  // Only the lines that can be the entry are parsed here.
   for (const line of chain.split('\n')) {
     if (!line.includes('member-revoke')) continue
     const { data: entry } = ManifestEntrySchema.safeParse(parseLine(line))

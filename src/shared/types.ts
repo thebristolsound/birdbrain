@@ -1922,6 +1922,9 @@ export interface AnnotationsBundle {
   // The numbers of the same author's deleted pins on the Capture, which no pin takes again
   // (#2538). The Pins tab shows a row for each.
   deletedPins: number[]
+  // This installation's id, when `annotations` is still stored under it, as an archive a colleague
+  // exported brings this Operator's work back. The report then chooses among the ids.
+  annotationsAuthor?: string
   // Every other author's annotations on the Capture, which this installation shows and never
   // writes (#2546). Only the editor's read fills it, and `annotations`, `pins` and `deletedPins`
   // are then this installation's alone. The report's read leaves it out.

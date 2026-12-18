@@ -186,7 +186,10 @@ export function AnnotationEditor(props: Props) {
   const [wasAnnotating, setWasAnnotating] = useState(annotating)
   if (annotating !== wasAnnotating) {
     setWasAnnotating(annotating)
-    if (!annotating) closePopover()
+    if (!annotating) {
+      closePopover()
+      setFocusedMemberPin(null)
+    }
   }
   // The preview has no notes open; one left open would come back over it.
   const [wasPreviewing, setWasPreviewing] = useState(previewing)
@@ -194,6 +197,11 @@ export function AnnotationEditor(props: Props) {
     setWasPreviewing(previewing)
     if (previewing) closePopover()
   }
+  // What cannot be seen has no ring and no open note, and neither comes back when it shows again.
+  const isGone = (pin: MemberPin | null) =>
+    pin !== null && (!overlayVisible || hiddenMembers.includes(pin.authorInstallationId))
+  if (isGone(memberPopover)) setMemberPopover(null)
+  if (isGone(focusedMemberPin)) setFocusedMemberPin(null)
   // Editing is annotating outside the preview.
   const editing = annotating && !previewing
   const handleZoomAt = (delta: number, cx: number, cy: number) => {
@@ -397,21 +405,38 @@ export function AnnotationEditor(props: Props) {
   useEffect(() => {
     if (!request || !layerLoaded) return
     handled(request.seq)
-    const shape = editor.shapes.filter(isPin).find((s) => s.pinId === request.pinId)
-    if (shape && overlayVisible && (ownVisible || previewing)) {
+    if (!overlayVisible) return
+    const isAsked = (s: PinAnnotation) => s.pinId === request.pinId
+    if (previewing) {
+      // The preview draws only the pins the report prints.
+      const printed = report.shapes.filter(isPin).find(isAsked)
+      if (printed) showPin(printed)
+      return
+    }
+    // A release before #2546 saved a copy of a member's pin in this installation's layer. The row
+    // is the member's, whose record it lists, so their pin is the one shown.
+    const isTheirs = bundle?.others?.some((m) => m.pins.some((p) => p.id === request.pinId))
+    const shape = editor.shapes.filter(isPin).find(isAsked)
+    if (shape && ownVisible && !isTheirs) {
       showPin(shape)
       return
     }
-    // A pin row ids one pin record, so at most one member holds it.
     for (const member of members) {
-      const theirs = member.shapes.filter(isPin).find((s) => s.pinId === request.pinId)
-      if (theirs && overlayVisible) {
+      const theirs = member.shapes.filter(isPin).find(isAsked)
+      if (theirs) {
         showMemberPin({ authorInstallationId: member.authorInstallationId, shapeId: theirs.id })
         return
       }
     }
     // Only a new request acts; the editor and view it reads are the ones current then.
   }, [request, layerLoaded])
+
+  // One note is open at a time, this installation's or another member's.
+  const openOwnNote = (shapeId: string) => {
+    setMemberPopover(null)
+    setFocusedMemberPin(null)
+    setPopoverPinShapeId(shapeId)
+  }
 
   const onPinDrop = async (x: number, y: number) => {
     const tempPinId = crypto.randomUUID()
@@ -425,7 +450,7 @@ export function AnnotationEditor(props: Props) {
       number: pin.number
     }
     editor.addShape(dropped)
-    setPopoverPinShapeId(dropped.id)
+    openOwnNote(dropped.id)
     setDraftPinShapeId(dropped.id)
   }
 
@@ -476,7 +501,7 @@ export function AnnotationEditor(props: Props) {
         memberFade={memberFade}
         ownFade={ownFade}
         onMemberPress={onMemberPress}
-        warningMember={reportMember ? reportMember.authorInstallationId : null}
+        reportMember={reportMember ? reportMember.authorInstallationId : null}
         focusedMemberPin={focusedMemberShape ? focusedMemberPin : null}
         shapesOpacity={layerOpacity}
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
@@ -518,7 +543,7 @@ export function AnnotationEditor(props: Props) {
           if (!editing) return
           const shape = pinShapes.find((s) => s.pinId === pinId)
           if (!shape) return
-          setPopoverPinShapeId(shape.id)
+          openOwnNote(shape.id)
           if (shape.id !== draftPinShapeId) setDraftPinShapeId(null)
         }}
         containerWidth={containerWidth}

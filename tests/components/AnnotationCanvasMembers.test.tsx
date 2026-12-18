@@ -83,7 +83,10 @@ let preview: boolean
 let members: MemberLayerView[]
 let memberFade: Record<string, number> | undefined
 let ownFade: number | undefined
+let reading: boolean
+let reportMember: string | null
 const onMemberPress = vi.fn()
+const onReset = vi.fn()
 
 function Harness() {
   editor = useAnnotationEditor({
@@ -98,7 +101,9 @@ function Harness() {
       imageHeight={1600}
       shapes={editor.shapes}
       draft={editor.draft}
-      editable={!preview}
+      editable={!preview && !reading}
+      reportMember={reportMember}
+      onResetView={onReset}
       preview={preview}
       tool={editor.tool}
       selectedIds={editor.selectedIds}
@@ -132,6 +137,9 @@ beforeEach(() => {
   members = [MEMBER]
   memberFade = undefined
   ownFade = undefined
+  reading = false
+  reportMember = null
+  onReset.mockReset()
   under = null
   onMemberPress.mockReset()
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
@@ -190,13 +198,13 @@ describe("another member's annotations on the canvas", () => {
     vi.setSystemTime(Date.parse('2026-12-18T10:00:00.000Z'))
     try {
       const tags = () => screen.getAllByTestId('member-annotation-tag').map((t) => t.textContent)
-      expect(tags()).toEqual(['B Member', 'B Member'])
+      expect(tags()).toEqual(['B Member', 'B Member', 'B Member'])
       const rect = Konva.stages[0].findOne<Konva.Group>(`#${groupOf(THEIR_RECT)}`)!
       act(() => {
         rect.fire('mouseenter')
       })
       expect(rect.opacity()).toBe(1)
-      expect(tags()).toEqual(['B Member · Rectangle · 1 day ago', 'B Member'])
+      expect(tags()).toEqual(['B Member · Rectangle · 1 day ago', 'B Member', 'B Member'])
       act(() => {
         rect.fire('mouseleave')
       })
@@ -204,11 +212,10 @@ describe("another member's annotations on the canvas", () => {
       act(() => {
         redaction.fire('mouseenter')
       })
-      expect(tags()).toEqual(['B Member', "B Member's Redaction. Read-only."])
+      expect(tags()).toEqual(['B Member', "B Member's Redaction. Read-only.", 'B Member'])
       act(() => {
         redaction.fire('mouseleave')
       })
-      // A pin carries its author's color, so it is named on hover alone.
       const pin = Konva.stages[0].findOne<Konva.Group>(`#${groupOf(THEIR_PIN)}`)!
       act(() => {
         pin.fire('mouseenter')
@@ -223,7 +230,7 @@ describe("another member's annotations on the canvas", () => {
     members = [{ ...MEMBER, verified: false }]
     rerender(<Harness />)
     const tags = () => screen.getAllByTestId('member-annotation-tag').map((t) => t.textContent)
-    expect(tags()).toEqual(['B Member · not verified', 'B Member · not verified'])
+    expect(tags()).toEqual([0, 1, 2].map(() => 'B Member · not verified'))
     act(() => {
       Konva.stages[0].findOne<Konva.Group>(`#${groupOf(THEIR_REDACTION)}`)!.fire('mouseenter')
     })
@@ -290,6 +297,39 @@ describe("another member's annotations on the canvas", () => {
     ownFade = 1
     rerender(<Harness />)
     expect(own.isListening()).toBe(true)
+  })
+
+  // Until #2549 the report prints one author's layer, so the tag must not promise what it hides.
+  it('says a Redaction of theirs is hidden in the report only when the report prints it', () => {
+    const said = () =>
+      Konva.stages[0]
+        .findOne<Konva.Group>(`#${groupOf(THEIR_REDACTION)}`)!
+        .find<Konva.Text>('Text')
+        .map((t) => t.text())
+    expect(said()).toEqual(['Not in report'])
+    reportMember = 'B'
+    rerender(<Harness />)
+    expect(said()).toEqual(['Hidden in report'])
+  })
+
+  it('takes a double-click on theirs while reading as one on the screenshot, but not on a pin', () => {
+    const twice = (on: string) => {
+      under = on
+      for (const detail of [1, 2]) {
+        fireEvent.mouseDown(content(), { ...at([900, 450]), button: 0, buttons: 1, detail })
+        fireEvent.mouseUp(content(), { ...at([900, 450]), button: 0, detail })
+      }
+    }
+    reading = true
+    rerender(<Harness />)
+    act(() => editor.select('own'))
+    twice(groupOf(THEIR_PIN))
+    expect(onReset).not.toHaveBeenCalled()
+    expect(editor.selectedIds).toEqual(['own'])
+    twice(groupOf(THEIR_RECT))
+    expect(onReset).toHaveBeenCalledTimes(1)
+    expect(editor.selectedIds).toEqual([])
+    expect(onMemberPress).not.toHaveBeenCalled()
   })
 
   it('draws none of them, and no tag, in the preview', () => {

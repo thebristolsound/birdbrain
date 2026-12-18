@@ -146,7 +146,12 @@ describe('layerRows', () => {
       layerRows({
         roster: ROSTER,
         others: [
-          author('inst-tv', [rect('t1'), rect('t2'), pinShape('t3', 1)], [pin('t', 1)], { leftAt })
+          author(
+            'inst-tv',
+            [rect('t1'), rect('t2'), rect('t3'), pinShape('t4', 1), pinShape('t5', 2)],
+            [pin('t', 1), pin('u', 2)],
+            { leftAt }
+          )
         ],
         own: OWN,
         hidden: []
@@ -159,6 +164,10 @@ describe('layerRows', () => {
     })
     // No chain here holds the entry, so no date is made up.
     expect(left(null)?.line).toBe('3 annotations · left')
+    const pinsAlone = [author('inst-tv', [pinShape('t1', 1)], [pin('t', 1)])]
+    expect(
+      layerRows({ roster: ROSTER, others: pinsAlone, own: OWN, hidden: [] }).at(-1)?.line
+    ).toBe('1 pin · left')
     expect(
       layerRows({ roster: ROSTER, others: [], own: OWN, hidden: [] }).map((r) => r.name)
     ).toEqual(['R. Vance', 'J. Lind', 'M. Berg'])
@@ -186,11 +195,23 @@ describe('layerRows', () => {
   it('says when this version cannot read a member’s annotations', () => {
     const rows = layerRows({
       roster: ROSTER,
-      others: [author('inst-jl', [], [], { layer: null })],
+      // Their pins are drawn from the layer, so none of theirs shows either.
+      others: [author('inst-jl', [], [pin('jp', 1)], { layer: null })],
       own: OWN,
       hidden: []
     })
     expect(rows[1]).toMatchObject({ kind: 'unreadable', line: UNREADABLE_LINE, switchable: false })
+  })
+
+  it('counts only what the screenshot can show', () => {
+    const later = { kind: 'cloud', id: 'c' } as unknown as AnnotationShape
+    const rows = layerRows({
+      roster: ROSTER,
+      others: [author('inst-jl', [rect('j1'), later])],
+      own: OWN,
+      hidden: []
+    })
+    expect(rows[1].line).toBe('1 annotation · 0 pins')
   })
 
   it("can switch this Operator's own off, and back on with none here", () => {

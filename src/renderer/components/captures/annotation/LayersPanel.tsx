@@ -2,6 +2,7 @@ import { motion } from 'motion/react'
 import { Lock } from 'lucide-react'
 import { HUE_CLASSES } from '@renderer/components/sharing/memberModel'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
+import { KEEPS_KEYS_ATTRIBUTE } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import { SPRING } from '@renderer/components/captures/annotation/canvasMotion'
 import {
   LAYERS_FOOTER,
@@ -44,11 +45,12 @@ export function LayersPanel({ rows, onSwitch }: Props) {
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-xs font-semibold text-text-primary">{row.name}</span>
-                {row.kind === 'self' ? (
+                {row.kind === 'self' && (
                   <span className="rounded-full bg-elevated px-1.5 text-[10px] text-text-muted">
                     You
                   </span>
-                ) : (
+                )}
+                {row.kind !== 'self' && row.kind !== 'none' && (
                   <span className="flex shrink-0 items-center gap-0.5 rounded-full border border-border px-1.5 text-[10px] text-text-muted">
                     <Lock aria-hidden className="h-2.5 w-2.5" />
                     Read-only
@@ -63,6 +65,7 @@ export function LayersPanel({ rows, onSwitch }: Props) {
               <button
                 type="button"
                 role="switch"
+                {...{ [KEEPS_KEYS_ATTRIBUTE]: 'Space' }}
                 aria-checked={!row.hidden}
                 aria-label={`Show ${row.name}'s annotations`}
                 onClick={() => onSwitch(row.key, !row.hidden)}

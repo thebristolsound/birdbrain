@@ -45,8 +45,12 @@ export function memberName(member: Pick<MemberAnnotations, 'authorName'>): strin
 export const marked = (text: string, verified: boolean): string =>
   verified ? text : `${text} · ${NOT_VERIFIED}`
 
-// Every other member's annotations as drawn, in the order the read returns them. One this version
-// cannot draw is left out, since a malformed one would stop the canvas; the report refuses it.
+// The annotations this version can draw. Another is left out, since a malformed one would stop the
+// canvas; the report refuses it.
+const drawable = (shapes: readonly AnnotationShape[] = []): AnnotationShape[] =>
+  shapes.filter((shape) => AnnotationShapeSchema.safeParse(shape).success)
+
+// Every other member's annotations as drawn, in the order the read returns them.
 export function memberLayerViews(
   others: readonly MemberAnnotations[] | undefined
 ): MemberLayerView[] {
@@ -54,9 +58,7 @@ export function memberLayerViews(
     authorInstallationId: member.authorInstallationId,
     name: memberName(member),
     hue: member.authorHue,
-    shapes: (member.layer?.shapes ?? []).filter(
-      (shape) => AnnotationShapeSchema.safeParse(shape).success
-    ),
+    shapes: drawable(member.layer?.shapes),
     updatedAt: member.layer?.updatedAt ?? null,
     verified: member.verified
   }))
@@ -110,9 +112,18 @@ export function reportLayer(
   bundle: AnnotationsBundle | undefined,
   own: { shapes: AnnotationShape[]; unsaved: boolean }
 ): ReportLayer {
-  const ownHeld = bundle?.annotations != null || own.unsaved || own.shapes.length > 0
+  // This installation's own work can be stored under its id, as a colleague's archive brings it
+  // back. Until a save stores it as this installation's, the report weighs that id with the rest.
+  const storedAs = own.unsaved ? undefined : bundle?.annotationsAuthor
+  const ownHeld =
+    storedAs === undefined && (bundle?.annotations != null || own.unsaved || own.shapes.length > 0)
   // The read orders the authors by installation id.
-  const first = ownHeld ? undefined : bundle?.others?.find((member) => member.hasLayer)
+  const first = ownHeld
+    ? undefined
+    : bundle?.others?.find(
+        (member) =>
+          member.hasLayer && (storedAs === undefined || member.authorInstallationId < storedAs)
+      )
   if (!first) return { shapes: own.shapes, authorInstallationId: null }
   const [view] = memberLayerViews([first])
   return {
@@ -216,15 +227,16 @@ export function layerRows({ roster, others, own, hidden }: LayerRowsInput): Laye
       switchable: false
     }
     const unreadable = author !== undefined && author.hasLayer && author.layer === null
-    const counts = tally(author?.layer?.shapes ?? [], author?.pins.length ?? 0)
+    const counts = tally(drawable(author?.layer?.shapes), author?.pins.length ?? 0)
     const total = counts.marks + counts.pins
-    if (unreadable && total === 0) return [{ ...base, kind: 'unreadable', line: UNREADABLE_LINE }]
+    // Their pins are drawn from the same layer, so none of theirs shows.
+    if (unreadable) return [{ ...base, kind: 'unreadable', line: UNREADABLE_LINE }]
     if (!author || total === 0) {
       return left ? [] : [{ ...base, kind: 'none', line: NO_ANNOTATIONS_HERE }]
     }
     const when = author.leftAt && dayMonth(author.leftAt)
     const line = left
-      ? `${counted(total, 'annotation')} · left${when ? ` ${when}` : ''}`
+      ? `${counts.marks > 0 ? counted(counts.marks, 'annotation') : counted(counts.pins, 'pin')} · left${when ? ` ${when}` : ''}`
       : countsLine(counts)
     return [
       {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -26,13 +26,19 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
     onDraftCommit: () => void
     members?: MemberLayerView[]
     onLabelFinish?: (text: string) => void
+    onSelect?: (ids: string[]) => void
+    onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
   }) => (
     <div>
       {props.members?.flatMap((m) =>
         m.shapes.map((s) => (
-          <span key={s.id} data-testid="canvas-member-shape">
+          <button
+            key={s.id}
+            data-testid="canvas-member-shape"
+            onClick={() => props.onMemberPress?.(m, s)}
+          >
             {s.id}
-          </span>
+          </button>
         ))
       )}
       <button
@@ -52,6 +58,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
         open label
       </button>
       <button onClick={() => props.onLabelFinish?.('Gate 4')}>finish label</button>
+      <button onClick={() => props.onSelect?.(['saved'])}>select saved</button>
       {props.draft && <span data-testid="canvas-draft">{props.draft.id}</span>}
       <button disabled={!props.editable} onClick={() => props.onPinDrop(400, 100)}>
         drop pin
@@ -79,6 +86,7 @@ import { RETRY_MS } from '@renderer/components/captures/annotation/useLayerAutos
 import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 import { notify } from '@renderer/lib/notify'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
@@ -644,6 +652,46 @@ describe("beside another member's annotations", () => {
     await outwait()
     expect(status()).toBe('')
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it('shows what a sync round brings, and puts no stored layer over a save in flight', async () => {
+    const { client } = await openViewer()
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    theirs = [THEIRS, { ...THEIRS, id: 'theirs-2' }]
+    act(() => refetchAnnotationsAfterSync(client))
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs', 'theirs-2']))
+
+    let answer = () => {}
+    save.mockImplementation(
+      (params: SaveAnnotationsParams) =>
+        new Promise((resolve) => (answer = () => resolve(storeLayer(params))))
+    )
+    fireEvent.click(screen.getByText('draw box'))
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
+    theirs = [THEIRS]
+    const reads = getAnnotations.mock.calls.length
+    await act(async () => refetchAnnotationsAfterSync(client))
+    expect(getAnnotations).toHaveBeenCalledTimes(reads)
+    expect(drawn()).toEqual(['saved', 'box'])
+    // The answer reads again, and so shows what that round brought.
+    await act(async () => answer())
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    expect(drawn()).toEqual(['saved', 'box'])
+  })
+
+  it('says only they can change theirs at once, above the Undo of a delete', async () => {
+    await openViewer()
+    await waitFor(() => expect(theirsDrawn()).toEqual(['theirs']))
+    fireEvent.click(screen.getByText('select saved'))
+    fireEvent.click(button('Delete selected shape'))
+    fireEvent.click(screen.getByText('theirs'))
+    const message = screen.getByTestId('annotation-read-only-toast')
+    const undo = screen.getByTestId('annotation-delete-toast')
+    expect(message.textContent).toContain('Only B Member can change this.')
+    const bottom = (el: HTMLElement) => parseFloat(el.parentElement!.style.bottom)
+    expect(bottom(message) - bottom(undo)).toBe(46)
+    fireEvent.click(within(undo).getByRole('button', { name: /^Undo/ }))
+    await waitFor(() => expect(drawn()).toEqual(['saved']))
   })
 
   it("saves this installation's annotations alone, and keeps theirs on screen", async () => {

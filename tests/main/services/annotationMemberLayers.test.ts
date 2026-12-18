@@ -9,7 +9,12 @@ import { createCase } from '@main/services/db/caseRepo'
 import { deleteCapture, insertCapture } from '@main/services/db/captureRepo'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { readRow } from '@main/services/db/workingRowRepo'
-import { getCaptureAnnotations, saveAnnotations, upsertPin } from '@main/services/annotations'
+import {
+  getAnnotations,
+  getCaptureAnnotations,
+  saveAnnotations,
+  upsertPin
+} from '@main/services/annotations'
 import {
   getInstallationId,
   initInstallationId,
@@ -226,6 +231,67 @@ describe("the editor's read of every author's annotations", () => {
     expect(bundle.deletedPins).toEqual([])
     expect(bundle.others?.[0].pins.map((p) => [p.number, p.body])).toEqual([[1, 'B one']])
     expect(bundle.others?.[0].deletedPins).toEqual([2])
+  })
+
+  it('leaves out what is no annotation in a member’s layer, and keeps the rest', () => {
+    receive(B, [rect('b', 60)])
+    getDb()
+      .prepare('UPDATE annotations SET shapes_json = ? WHERE author_installation_id = ?')
+      .run(JSON.stringify([null, 5, rect('b', 60)]), B)
+    const [theirs] = getCaptureAnnotations(captureId, tempDir).others ?? []
+    expect(theirs.layer?.shapes).toEqual([rect('b', 60)])
+  })
+
+  // An archive a colleague exported holds this Operator's rows under this installation's id, and
+  // the restored Case has no roster.
+  describe("this Operator's own work in an archive a colleague exported", () => {
+    let self: string
+    const pinShape = (): AnnotationShape => ({
+      kind: 'pin',
+      id: 's-1',
+      pinId: `${self}-pin-1`,
+      x: 5,
+      y: 5,
+      number: 1
+    })
+
+    beforeEach(() => {
+      self = getInstallationId()
+      getDb().prepare('DELETE FROM case_members').run()
+      receive(
+        self,
+        [rect('mine', 10), pinShape()],
+        [
+          { number: 1, body: 'My note' },
+          { number: 2, body: '', deleted: true }
+        ]
+      )
+    })
+
+    it('opens to edit at full strength, as before, and is no other member’s', () => {
+      const before = getAnnotations(captureId)
+      const bundle = getCaptureAnnotations(captureId, tempDir)
+      expect(bundle.annotations).toEqual(before.annotations)
+      expect(bundle.annotations?.authorHue).toBe('accent')
+      expect(bundle.annotationsAuthor).toBe(self)
+      expect(bundle.pins).toEqual(before.pins)
+      expect(bundle.pins.map((p) => p.body)).toEqual(['My note'])
+      expect(bundle.deletedPins).toEqual([2])
+      expect(bundle.others).toEqual([])
+    })
+
+    it('stays one layer once saved, with the notes of the pins it kept', () => {
+      const save = (shapes: AnnotationShape[]) =>
+        saveAnnotations({ captureId, shapes, imageWidth: 100, imageHeight: 100 })
+      save([rect('mine', 20), pinShape()])
+      const kept = getCaptureAnnotations(captureId, tempDir)
+      expect(kept.annotations?.shapes).toEqual([rect('mine', 20), pinShape()])
+      expect(kept.annotationsAuthor).toBeUndefined()
+      expect(kept.pins.map((p) => p.body)).toEqual(['My note'])
+      expect(kept.others).toEqual([])
+      save([rect('mine', 20)])
+      expect(getCaptureAnnotations(captureId, tempDir).pins).toEqual([])
+    })
   })
 
   it('lists the authors in installation id order', () => {

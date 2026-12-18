@@ -1,5 +1,4 @@
 import type { AnnotationPin } from '@shared/types'
-import type { PinAnnotation } from '@renderer/components/captures/annotation/pinGeometry'
 
 // One row of the Pins tab: a pin with its note, or the number of a deleted pin, which no pin
 // takes again (#2538).
@@ -40,19 +39,10 @@ export function matchParts(body: string, query: string): Array<{ text: string; m
   return parts
 }
 
-// The pin `]` (forward) or `[` (back) moves to from the selected one, in number order, going round
-// from the last to the first. With no pin selected, `]` takes the first and `[` the last.
-export function stepPin(
-  pins: PinAnnotation[],
-  selectedId: string | null,
-  direction: 1 | -1
-): PinAnnotation | null {
-  const ordered = [...pins].sort((a, b) => a.number - b.number)
-  return stepThrough(ordered, selectedId, direction, (p) => p.id)
-}
-
-// The same step through pins already in their order, each found by `keyOf`: this installation's
-// pins and then each member's, where two members can each have a pin 1 (#2546).
+// The pin `]` (forward) or `[` (back) moves to from the current one, going round from the last to
+// the first. With none current, `]` takes the first and `[` the last. The pins come in their order,
+// each found by `keyOf`: this installation's and then each member's, where two members can each
+// have a pin 1 (#2546).
 export function stepThrough<T>(
   steps: T[],
   currentKey: string | null,

@@ -6,6 +6,8 @@ import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 
 // How long the message stays.
 export const READ_ONLY_TOAST_MS = 4000
+// One toast's height and a gap, for this one to stand above another.
+export const TOAST_STEP = 46
 
 // The message a try at changing another member's annotation raises (#2546), until it times out,
 // the next try replaces it, or annotating ends.

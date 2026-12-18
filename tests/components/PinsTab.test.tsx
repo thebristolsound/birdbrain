@@ -370,7 +370,7 @@ describe('PinsTab with a Layers tab', () => {
     expect(shown.map((r) => r.textContent)).toEqual([
       'RVR. VanceYou6 annotations · 3 pins',
       'JLJ. LindRead-only3 annotations · 2 pins',
-      'MBM. BergRead-onlyNo annotations here'
+      'MBM. BergNo annotations here'
     ])
     expect(screen.getAllByRole('switch')).toHaveLength(2)
     const toggle = screen.getByRole('switch', { name: "Show J. Lind's annotations" })

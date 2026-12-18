@@ -96,6 +96,22 @@ describe('reportLayer: what the report prints until #2549', () => {
     })
   })
 
+  // A colleague's archive brings this Operator's layer back under this installation's own id.
+  it('weighs a layer still stored under this installation’s id with the rest, until it is saved', () => {
+    const restored = (others: MemberAnnotations[]) => ({
+      ...bundle([RECT], others),
+      annotationsAuthor: 'M'
+    })
+    const lower = restored([member('A', null), member('B', [theirs])])
+    const own = { shapes: [RECT], unsaved: false }
+    expect(reportLayer(lower, own).authorInstallationId).toBe('B')
+    expect(reportLayer(lower, { ...own, unsaved: true }).authorInstallationId).toBeNull()
+    expect(reportLayer(restored([member('Z', [theirs])]), own)).toEqual({
+      shapes: [RECT],
+      authorInstallationId: null
+    })
+  })
+
   it('is nothing while no author has a layer', () => {
     expect(reportLayer(bundle(null, [member('A', null)]), { shapes: [], unsaved: false })).toEqual({
       shapes: [],
@@ -200,6 +216,8 @@ describe('stepThrough', () => {
     expect(stepThrough(steps, 'own:1', -1, key)).toBe('B:1')
     expect(stepThrough(steps, null, 1, key)).toBe('own:1')
     expect(stepThrough(steps, null, -1, key)).toBe('B:1')
+    expect(stepThrough(steps, 'gone', 1, key)).toBe('own:1')
+    expect(stepThrough(['own:1'], 'own:1', 1, key)).toBe('own:1')
     expect(stepThrough([], null, 1, key)).toBeNull()
   })
 })

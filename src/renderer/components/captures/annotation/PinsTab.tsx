@@ -13,6 +13,7 @@ import {
   pinsTabRows,
   type PinsTabRow
 } from '@renderer/components/captures/annotation/pinsTabModel'
+import { KEEPS_KEYS_ATTRIBUTE } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import { LayersPanel } from '@renderer/components/captures/annotation/LayersPanel'
 import { NOT_VERIFIED, type LayerRow } from '@renderer/components/captures/annotation/memberLayers'
 import {
@@ -176,10 +177,13 @@ export function PinsTab({
     >
       <div
         role="tablist"
+        {...{ [KEEPS_KEYS_ATTRIBUTE]: layers ? 'ArrowLeft ArrowRight Space' : undefined }}
         aria-label="Annotations"
         className="flex gap-4 border-b border-border px-5"
         onKeyDown={(e) => {
-          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+          if (!layers || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return
+          // Handled here, so the key pages to no other Capture.
+          e.preventDefault()
           const at = tabs.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : -1)
           const next = tabs[(at + tabs.length) % tabs.length]
           setTab(next)

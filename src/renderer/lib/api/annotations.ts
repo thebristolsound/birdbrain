@@ -30,6 +30,17 @@ function savesOf(client: QueryClient) {
   return saves
 }
 
+// A sync round can bring another member's annotations to a Capture that is open (#2546). A Capture
+// with a save unanswered is left alone, since a read would put the stored layer over the pending
+// one: the last answer reads it again.
+export function refetchAnnotationsAfterSync(client: QueryClient): void {
+  const pending = savesOf(client)
+  void client.invalidateQueries({
+    queryKey: queryKeys.annotationsAll,
+    predicate: ({ queryKey }) => !pending.has(queryKey[1] as string)
+  })
+}
+
 const PENDING = 'pending:'
 
 // One save, by its number among those sent for its Capture.

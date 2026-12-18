@@ -10,7 +10,10 @@ import type {
   CaptureAnnotations,
   MemberAnnotations
 } from '@shared/types'
-import type { MemberLayerView } from '@renderer/components/captures/annotation/memberLayers'
+import type {
+  LayerRow,
+  MemberLayerView
+} from '@renderer/components/captures/annotation/memberLayers'
 
 // What the stub canvas was last given, and the press it reports for another member's annotation.
 let canvas: {
@@ -20,10 +23,11 @@ let canvas: {
   ownFade?: number
   pinHue?: unknown
   preview?: boolean
-  warningMember?: string | null
+  reportMember?: string | null
   focusedMemberPin?: unknown
   onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
   onPinDrop?: (x: number, y: number) => void
+  onPinClick?: (pinId: string) => void
 }
 
 vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
@@ -39,6 +43,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
 }))
 
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
+import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useLayerAutosave } from '@renderer/components/captures/annotation/useLayerAutosave'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
@@ -126,12 +131,18 @@ const reveal = vi.fn()
 let editorApi: ReturnType<typeof useAnnotationEditor>
 let setPreview: (on: boolean) => void
 let showOwn: (on: boolean) => void
+let showOverlay: (on: boolean) => void
+let annotate: (on: boolean) => void
 
 function Harness() {
   const [previewing, setPreviewing] = useState(false)
   setPreview = setPreviewing
   const [ownVisible, setOwnVisible] = useState(true)
   showOwn = setOwnVisible
+  const [overlayVisible, setOverlayVisible] = useState(true)
+  showOverlay = setOverlayVisible
+  const [annotating, setAnnotating] = useState(true)
+  annotate = setAnnotating
   const { deletePin, restorePin } = useAnnotationsMutations('cap1')
   const editor = useAnnotationEditor({
     initialShapes: [],
@@ -164,10 +175,10 @@ function Harness() {
       containerHeight={800}
       editor={editor}
       zoomPan={zoomPan}
-      overlayVisible
+      overlayVisible={overlayVisible}
       toggleOverlay={() => undefined}
       nudgeHidden={() => undefined}
-      annotating
+      annotating={annotating}
       previewing={previewing}
       onStartAnnotating={() => undefined}
       onStopAnnotating={() => undefined}
@@ -326,7 +337,7 @@ describe("the editor beside another member's annotations", () => {
     expect(canvas.pinHue).toBe(1)
     act(() => setPreview(false))
     expect(canvas.shapes).toEqual([])
-    expect(canvas.warningMember).toBe('B')
+    expect(canvas.reportMember).toBe('B')
   })
 
   it('previews and warns for its own layer once it holds one', async () => {
@@ -334,7 +345,7 @@ describe("the editor beside another member's annotations", () => {
     renderEditor()
     await loaded()
     await waitFor(() => expect(canvas.shapes).toEqual([OWN_RECT]))
-    expect(canvas.warningMember).toBeNull()
+    expect(canvas.reportMember).toBeNull()
     act(() => setPreview(true))
     expect(canvas.shapes).toEqual([OWN_RECT])
     expect(canvas.pinHue).toBeUndefined()
@@ -351,6 +362,140 @@ describe("the editor beside another member's annotations", () => {
     expect(popover.textContent).toMatch(/Note by B Member · .* · not verified/)
     act(() => setPreview(true))
     expect(canvas.shapes).toEqual([THEIR_RECT, THEIR_REDACTION, THEIR_PIN])
+  })
+})
+
+// This installation's pin beside the member's, each with a note.
+const OWN_PIN: AnnotationShape = { ...THEIR_PIN, id: 'own-pin', pinId: 'own-p', x: 100, y: 100 }
+const twoPins = (): AnnotationsBundle => ({
+  annotations: layer([OWN_RECT, OWN_PIN], 'own-v1'),
+  pins: [{ ...theirPin, id: 'own-p', body: 'Mine' }],
+  deletedPins: [],
+  others: [member()]
+})
+
+describe("one member's open pin", () => {
+  const openTheirs = async () => {
+    renderEditor()
+    await loaded()
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+    await screen.findByTestId('pin-popover')
+  }
+  const marked = () => usePinFocusStore.getState().selected?.pinIds
+
+  it("gives way to this installation's when that is pressed, with one note open at a time", async () => {
+    held = twoPins()
+    await openTheirs()
+    act(() => canvas.onPinClick?.('own-p'))
+    expect(screen.getAllByTestId('pin-popover')).toHaveLength(1)
+    expect(screen.getByTestId('pin-popover').textContent).toContain('Mine')
+    expect(canvas.focusedMemberPin).toBeNull()
+  })
+
+  it('leaves no ring, row or note when the annotations are hidden, nor when they show again', async () => {
+    await openTheirs()
+    expect(marked()).toEqual(['b-pin'])
+    for (const shown of [false, true]) {
+      act(() => showOverlay(shown))
+      expect(canvas.focusedMemberPin).toBeNull()
+      expect(screen.queryByTestId('pin-popover')).toBeNull()
+      expect(marked()).toEqual([])
+    }
+  })
+
+  it('leaves no ring when annotating ends', async () => {
+    await openTheirs()
+    act(() => annotate(false))
+    expect(canvas.focusedMemberPin).toBeNull()
+    expect(marked()).toEqual([])
+  })
+})
+
+describe('a row of the Pins tab', () => {
+  const choose = async (pinId: string) => {
+    act(() => usePinFocusStore.getState().choose('cap1', pinId))
+    await waitFor(() => expect(usePinFocusStore.getState().request).toBeNull())
+  }
+
+  it('shows in the preview only a pin the report prints', async () => {
+    held = twoPins()
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toHaveLength(2))
+    act(() => setPreview(true))
+    await choose('b-pin')
+    expect(reveal).not.toHaveBeenCalled()
+    await choose('own-p')
+    expect(reveal).toHaveBeenLastCalledWith(100, 100)
+  })
+
+  it('shows in the preview a printed pin of a member switched off in Layers', async () => {
+    renderEditor()
+    await loaded()
+    act(() => useLayersStore.getState().setHidden('case-1', 'B', true))
+    act(() => setPreview(true))
+    await choose('b-pin')
+    expect(reveal).toHaveBeenLastCalledWith(600, 600)
+    expect(usePinFocusStore.getState().selected?.pinIds).toEqual(['b-pin'])
+  })
+
+  // A release before #2546 saved a copy of the member's shapes in this installation's layer.
+  it("opens the member's own pin, not a copy of it in this installation's layer", async () => {
+    held = {
+      ...held,
+      annotations: layer([{ ...THEIR_PIN, id: 'copied', x: 50, y: 50 }], 'own-v1')
+    }
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toHaveLength(1))
+    await choose('b-pin')
+    expect(reveal).toHaveBeenLastCalledWith(600, 600)
+    expect(editorApi.selectedIds).toEqual([])
+    expect(screen.getByTestId('pin-note-read-only').textContent).toBe('Their finding')
+  })
+})
+
+describe('the Pins and Layers tabs beside the editor, while annotating', () => {
+  const rows: LayerRow[] = [
+    {
+      key: 'B',
+      kind: 'member',
+      name: 'B Member',
+      code: 'BM',
+      hue: 1,
+      line: '',
+      switchable: true,
+      hidden: false
+    }
+  ]
+
+  it('keep their own keys: an arrow moves no annotation, and Space picks no tool', async () => {
+    held = twoPins()
+    renderEditor()
+    render(
+      <PinsTab
+        captureId="cap1"
+        pins={[]}
+        deletedPins={[]}
+        layers={{ rows, onSwitch: () => undefined }}
+      />
+    )
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toHaveLength(2))
+    act(() => editorApi.select('own-rect'))
+    const pinsTab = screen.getByRole('tab', { name: /Pins/ })
+    pinsTab.focus()
+    // Handled by the tab, so the viewer pages to no other Capture.
+    expect(fireEvent.keyDown(pinsTab, { key: 'ArrowRight' })).toBe(false)
+    expect(useLayersStore.getState().tab).toBe('layers')
+    expect(canvas.shapes[0]).toEqual(OWN_RECT)
+    const toggle = screen.getByRole('switch')
+    // Not cancelled, so the browser presses the switch.
+    expect(fireEvent.keyDown(toggle, { key: ' ' })).toBe(true)
+    expect(editorApi.tool).toBe('select')
+    // Any other key is still the editor's.
+    fireEvent.keyDown(toggle, { key: 'ArrowRight' })
+    expect(canvas.shapes[0]).toEqual({ ...OWN_RECT, x: 11 })
   })
 })
 
@@ -401,6 +546,8 @@ describe('a member switched off in Layers', () => {
     hideB(true)
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     expect(canvas.focusedMemberPin).toBeNull()
+    hideB(false)
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
   })
 
   it('still shows in Preview report, since the report prints them', async () => {

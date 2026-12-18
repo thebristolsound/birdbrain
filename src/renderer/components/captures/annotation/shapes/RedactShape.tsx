@@ -25,10 +25,15 @@ interface Props {
   appear?: boolean
   // As the report prints it: solid black over the whole pixels it covers, with no outline or tag.
   printed?: boolean
+  // False for another member's while the report prints a layer that does not hold it.
+  inReport?: boolean
   listening?: boolean
 }
 
 const TAG_TEXT = 'Hidden in report'
+// Not approved yet: until #2549 the report prints one author's layer, so another member's Redaction
+// can be on the screenshot and not in the report, which then shows what is under it.
+const TAG_TEXT_NOT_IN_REPORT = 'Not in report'
 const TAG_GAP = 4
 const TAG_FONT_SIZE = 10
 const TAG_ICON = 10
@@ -52,9 +57,9 @@ const TAG_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
 )}`
 
 // Measured on each draw, so the tag fits the text once the app's font has loaded.
-function measureTagText(): number {
+function measureTagText(text: string): number {
   return new Konva.Text({
-    text: TAG_TEXT,
+    text,
     fontSize: TAG_FONT_SIZE,
     fontStyle: '600',
     fontFamily: TAG_FONT
@@ -90,7 +95,15 @@ function useElapsed(running: boolean, until: number): number | null {
 }
 
 export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
-  { shape, scale = 1, isDraft = false, appear = false, printed = false, listening = true },
+  {
+    shape,
+    scale = 1,
+    isDraft = false,
+    appear = false,
+    printed = false,
+    inReport = true,
+    listening = true
+  },
   ref
 ) {
   const density = Math.max(1, Math.ceil(Konva.pixelRatio))
@@ -111,7 +124,8 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
   const bottom = Math.max(shape.y, shape.y + shape.h)
   const outline = OUTLINE_WIDTH / scale
   const patternScale = 1 / (scale * density)
-  const tagWidth = TAG_PAD_X * 2 + TAG_ICON + TAG_ICON_GAP + measureTagText()
+  const tagText = inReport ? TAG_TEXT : TAG_TEXT_NOT_IN_REPORT
+  const tagWidth = TAG_PAD_X * 2 + TAG_ICON + TAG_ICON_GAP + measureTagText(tagText)
 
   const body = (
     <Rect
@@ -167,7 +181,7 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
             />
           )}
           <Text
-            text={TAG_TEXT}
+            text={tagText}
             x={TAG_PAD_X + TAG_ICON + TAG_ICON_GAP}
             y={TAG_PAD_Y}
             height={TAG_FONT_SIZE}

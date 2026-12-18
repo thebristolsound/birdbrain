@@ -31,6 +31,7 @@ import { OWN_LAYER } from '@renderer/components/captures/annotation/memberLayers
 import { caseQueryOptions } from '@renderer/lib/api/cases'
 import {
   ReadOnlyToast,
+  TOAST_STEP,
   useReadOnlyToast
 } from '@renderer/components/captures/annotation/ReadOnlyToast'
 import {
@@ -904,11 +905,12 @@ function ScreenshotTabPanel({
                   barHeight={barHeight}
                 />
               )}
-              {!deleteOffer && readOnlyToast.shown && (
+              {readOnlyToast.shown && (
                 <ReadOnlyToast
                   key={`read-only-${readOnlyToast.shown.seq}`}
                   name={readOnlyToast.shown.name}
-                  bottom={hintBottom(docked, barHeight)}
+                  // Above a delete's Undo, which stays in reach.
+                  bottom={hintBottom(docked, barHeight) + (deleteOffer ? TOAST_STEP : 0)}
                   onOpenLayers={hasLayers ? openLayers : undefined}
                 />
               )}

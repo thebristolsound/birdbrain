@@ -182,6 +182,26 @@ function authorRows(captureId: string, author: string) {
   return { layer, pins, deleted }
 }
 
+// This installation's rows, which have no author. An archive a colleague exported brings this
+// Operator's own work back under this installation's id instead, and it is still theirs: its layer
+// opens to edit, as it did before every author was read (#2546), and the first save stores it with
+// no author. From then on that layer is the one read, with the notes of the pins it kept.
+function ownRows(captureId: string, self: string) {
+  const own = authorRows(captureId, '')
+  if (self === '') return own
+  const restored = authorRows(captureId, self)
+  const layer = own.layer ?? restored.layer
+  const kept = own.layer
+    ? new Set(rowToAnnotations(own.layer).shapes.map((s) => (s?.kind === 'pin' ? s.pinId : null)))
+    : null
+  const byNumber = (a: { number: number }, b: { number: number }) => a.number - b.number
+  return {
+    layer,
+    pins: [...own.pins, ...restored.pins.filter((p) => kept?.has(p.id) ?? true)].sort(byNumber),
+    deleted: kept ? own.deleted : [...own.deleted, ...restored.deleted].sort(byNumber)
+  }
+}
+
 // Whether the row `author` holds under `key` verifies under the key the roster holds for them, as
 // a received row is checked before it is applied. A row with no signature, or an author with no
 // key here, does not.
@@ -219,7 +239,8 @@ function memberLayer(row: AnnotationRow): CaptureAnnotations | null {
 // no roster to check its members' rows against. The report keeps reading getAnnotations, which
 // prints one layer, until #2549.
 export function getCaptureAnnotations(captureId: string, storageRoot: string): AnnotationsBundle {
-  const own = authorRows(captureId, '')
+  const self = getInstallationIdIfSet() ?? ''
+  const own = ownRows(captureId, self)
   const authors = getDb()
     .prepare(
       `SELECT author_installation_id FROM annotations
@@ -235,29 +256,31 @@ export function getCaptureAnnotations(captureId: string, storageRoot: string): A
   const capture = getDb().prepare('SELECT case_id FROM captures WHERE id = ?').get(captureId) as
     { case_id: string } | undefined
   const members = capture ? listCaseMembers(capture.case_id) : []
-  const self = getInstallationIdIfSet() ?? ''
-  const others = authors.map((author): MemberAnnotations => {
-    const member = members.find((m) => m.installationId === author)
-    const { layer, pins, deleted } = authorRows(captureId, author)
-    const key = member?.publicKeyPem
-    return {
-      authorInstallationId: author,
-      authorName: member?.operatorName ?? null,
-      authorHue: hueFor(members, self, author),
-      leftAt: member ? memberLeftAt(member, members, storageRoot) : null,
-      verified:
-        (!layer || verifiesAsMember('annotations', { capture_id: captureId }, author, key)) &&
-        [...pins, ...deleted].every((pin) =>
-          verifiesAsMember('annotation_pins', { id: pin.id }, author, key)
-        ),
-      hasLayer: layer !== undefined,
-      layer: layer ? memberLayer(layer) : null,
-      pins: pins.map(rowToPin),
-      deletedPins: deleted.map((pin) => pin.number)
-    }
-  })
+  const others = authors
+    .filter((author) => author !== self)
+    .map((author): MemberAnnotations => {
+      const member = members.find((m) => m.installationId === author)
+      const { layer, pins, deleted } = authorRows(captureId, author)
+      const key = member?.publicKeyPem
+      return {
+        authorInstallationId: author,
+        authorName: member?.operatorName ?? null,
+        authorHue: hueFor(members, self, author),
+        leftAt: member ? memberLeftAt(member, members, storageRoot) : null,
+        verified:
+          (!layer || verifiesAsMember('annotations', { capture_id: captureId }, author, key)) &&
+          [...pins, ...deleted].every((pin) =>
+            verifiesAsMember('annotation_pins', { id: pin.id }, author, key)
+          ),
+        hasLayer: layer !== undefined,
+        layer: layer ? memberLayer(layer) : null,
+        pins: pins.map(rowToPin),
+        deletedPins: deleted.map((pin) => pin.number)
+      }
+    })
   return {
     annotations: own.layer ? rowToAnnotations(own.layer) : null,
+    ...(own.layer?.author_installation_id != null && { annotationsAuthor: self }),
     pins: own.pins.map(rowToPin),
     deletedPins: own.deleted.map((pin) => pin.number),
     others

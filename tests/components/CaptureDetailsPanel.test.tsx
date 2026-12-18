@@ -763,11 +763,15 @@ describe('CaptureDetailsPanel How it was taken (#1816)', () => {
 
 // #2530: a Capture with nothing drawn on it says so, and offers the editor.
 describe('CaptureDetailsPanel with no annotations', () => {
-  function stubAnnotations(shapes: number) {
+  function stubAnnotations(shapes: number, screenshot: string | null = 'AAAA') {
     fakeBridge({
       notes: { list: vi.fn(async () => []) },
       tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
-      captures: { listFavorites: vi.fn(async () => []), toggleFavorite },
+      captures: {
+        listFavorites: vi.fn(async () => []),
+        toggleFavorite,
+        getContent: vi.fn(async () => screenshot)
+      },
       settings: { get: settingsGet, update: settingsUpdate },
       annotations: {
         get: vi.fn(async () => ({
@@ -817,6 +821,16 @@ describe('CaptureDetailsPanel with no annotations', () => {
     fireEvent.click(within(empty).getByRole('button', { name: 'Annotate' }))
     expect(useAppStore.getState().activeViewerTab).toBe('screenshot')
     expect(useAppStore.getState().annotating).toBe(true)
+  })
+
+  it('offers no Annotate on a Capture with no screenshot to draw on', async () => {
+    stubAnnotations(0, null)
+    renderPanel()
+    await settingsSettled()
+    await waitFor(() => expect(window.birdbrain.captures.getContent).toHaveBeenCalled())
+    await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
   })
 
   it('says nothing about annotations on a Capture that has some', async () => {

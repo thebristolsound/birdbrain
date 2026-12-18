@@ -39,7 +39,7 @@ import { CaptureSharingDetails } from '@renderer/components/sharing/CaptureShari
 import { notesQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
 import { annotationsQueryOptions } from '@renderer/lib/api/annotations'
 import { useRecaptureMutations } from '@renderer/lib/api/recapture'
-import { useVerifyCapture } from '@renderer/lib/api/captures'
+import { captureContentQueryOptions, useVerifyCapture } from '@renderer/lib/api/captures'
 import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import { personasQueryOptions } from '@renderer/lib/api/personas'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -118,7 +118,10 @@ export function CaptureDetailsPanel({
   const { data: annotationBundle, isSuccess: annotationsRead } = useQuery(
     annotationsQueryOptions(capture.id)
   )
-  const noAnnotations = annotationsRead && (annotationBundle.annotations?.shapes.length ?? 0) === 0
+  // The viewer's own query and test: a Capture with no screenshot has nothing to annotate.
+  const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
+  const noAnnotations =
+    !!screenshot && annotationsRead && (annotationBundle.annotations?.shapes.length ?? 0) === 0
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)

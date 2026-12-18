@@ -555,14 +555,19 @@ function ScreenshotTabPanel({
     setOverlayVisible(next)
   }
 
-  // The preview draws every annotation and edits none: it shows them, puts any drawing tool
-  // down, and lets go of the selection and the shape half drawn.
+  // Lets go of what editing holds: the color panel, hidden annotations, the selection and the
+  // shape half drawn.
+  const putEditingDown = () => {
+    setStyleOpen(false)
+    setOverlayVisible(true)
+    editor.cancelDraft()
+    editor.select(null)
+  }
+
+  // The preview draws every annotation and edits none, so it also puts any drawing tool down.
   const requestPreview = (next: boolean) => {
     if (next) {
-      setStyleOpen(false)
-      setOverlayVisible(true)
-      editor.cancelDraft()
-      editor.select(null)
+      putEditingDown()
       if (isDrawingTool(editor.tool)) editor.setTool('select')
     }
     setPreviewOn(next)
@@ -577,11 +582,8 @@ function ScreenshotTabPanel({
   // Reading starts with no tool, nothing selected and no shape half drawn. It has no show or hide
   // control, so it shows the annotations again rather than keep them hidden out of reach.
   const leave = () => {
-    setStyleOpen(false)
-    setOverlayVisible(true)
+    putEditingDown()
     setPreviewOn(false)
-    editor.cancelDraft()
-    editor.select(null)
     editor.setTool('select')
     onStopAnnotating()
   }

@@ -90,6 +90,44 @@ describe('renderAnnotationsSvg', () => {
     expect(() => renderAnnotationsSvg(shapes, 100, 100)).toThrow(message)
   })
 
+  // #2544: a Redaction prints over everything, pins included, whatever order it was made in.
+  describe('a Redaction', () => {
+    const rect = (svg: string) => svg.match(/<rect [^>]*fill="#000000"[^>]*\/>/g) ?? []
+
+    it('is drawn after every other shape, whatever order they were stored in', () => {
+      const shapes: AnnotationShape[] = [
+        { kind: 'redact', id: 'r1', x: 0, y: 0, w: 10, h: 10, mode: 'solid' },
+        { kind: 'rect', id: 'a', x: 1, y: 1, w: 5, h: 5, stroke: '#ef4444', strokeWidth: 2 },
+        { kind: 'redact', id: 'r2', x: 20, y: 20, w: 10, h: 10, mode: 'solid' },
+        { kind: 'pin', id: 'p', x: 5, y: 5, number: 1, pinId: 'pin-1' },
+        { kind: 'arrow', id: 'b', x1: 0, y1: 0, x2: 9, y2: 9, stroke: '#000', strokeWidth: 1 }
+      ]
+      const svg = renderAnnotationsSvg(shapes, 48, 36)
+      const firstRedaction = svg.indexOf('fill="#000000"')
+      for (const other of ['stroke="#ef4444"', '<circle', '<text', '<line']) {
+        expect(svg.indexOf(other)).toBeGreaterThan(-1)
+        expect(svg.indexOf(other)).toBeLessThan(firstRedaction)
+      }
+      // The two Redactions keep their own order.
+      expect(rect(svg)).toEqual([
+        '<rect x="0" y="0" width="10" height="10" fill="#000000" stroke="none" />',
+        '<rect x="20" y="20" width="10" height="10" fill="#000000" stroke="none" />'
+      ])
+    })
+
+    it.each([
+      ['on whole pixels', { x: 4, y: 6, w: 10, h: 8 }, [4, 6, 10, 8]],
+      ['part way into its edge pixels', { x: 4.5, y: 6.25, w: 10, h: 8.5 }, [4, 6, 11, 9]],
+      ['stored with a negative size', { x: 14.5, y: 14, w: -10, h: -8 }, [4, 6, 11, 8]],
+      ['with no size', { x: 4.5, y: 6, w: 0, h: 8 }, [4.5, 6, 0, 8]]
+    ])('covers every pixel it touches, %s', (_case, box, [x, y, w, h]) => {
+      const svg = renderAnnotationsSvg([{ kind: 'redact', id: 'r', mode: 'solid', ...box }], 48, 36)
+      expect(rect(svg)).toEqual([
+        `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#000000" stroke="none" />`
+      ])
+    })
+  })
+
   // Known answer (ADR-0004): the report image is composited from these exact bytes. Written
   // against the renderer as it was before #2529 and not to be regenerated from a later one.
   describe('known answer', () => {
@@ -106,9 +144,10 @@ describe('renderAnnotationsSvg', () => {
           '<rect x="4.25" y="6.5" width="20.75" height="10" stroke="#ef4444" stroke-width="3" fill="none" />' +
             '<line x1="40" y1="30.5" x2="12.125" y2="8" stroke="#22c55e" stroke-width="5" marker-end="url(#arrow)" />' +
             '<rect x="0" y="0" width="16" height="4.5" fill="#facc15" fill-opacity="0.4" stroke="none" />' +
-            '<rect x="8" y="8" width="12" height="12" fill="#000000" stroke="none" />' +
             '<circle cx="33.5" cy="21" r="14" fill="#ef4444" stroke="#ffffff" stroke-width="2" />' +
-            '<text x="33.5" y="26" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">7</text>'
+            '<text x="33.5" y="26" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">7</text>' +
+            // #2544: the Redaction, stored before the pin, is drawn after it.
+            '<rect x="8" y="8" width="12" height="12" fill="#000000" stroke="none" />'
         )
       )
     })
@@ -155,9 +194,10 @@ describe('renderAnnotationsSvg', () => {
         svg(
           '<rect x="-3" y="0" width="0" height="0" stroke="a&amp;&quot;&lt;b" stroke-width="0.5" fill="&quot;&amp;&lt;" />' +
             '<rect x="1" y="2" width="3" height="4" stroke="red" stroke-width="1" fill="none" />' +
-            '<rect x="20" y="20" width="-8" height="-6" fill="#000000" stroke="none" />' +
             '<circle cx="0" cy="-5" r="14" fill="#ef4444" stroke="#ffffff" stroke-width="2" />' +
-            '<text x="0" y="0" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">0</text>'
+            '<text x="0" y="0" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="bold" fill="#ffffff">0</text>' +
+            // #2544: drawn last, and over the area it covers. Its negative size drew nothing before.
+            '<rect x="12" y="14" width="8" height="6" fill="#000000" stroke="none" />'
         )
       )
     })

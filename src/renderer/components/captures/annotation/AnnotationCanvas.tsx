@@ -1,6 +1,6 @@
 import { Stage, Layer, Image as KonvaImage, Text } from 'react-konva'
 import useImage from 'use-image'
-import { useCallback, useRef } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type Konva from 'konva'
 import type { AnnotationShape } from '@shared/types'
 import type { AnnotationTool } from '@renderer/components/captures/annotation/useAnnotationEditor'
@@ -91,6 +91,8 @@ export function AnnotationCanvas(props: Props) {
   )
 
   const panStateRef = useRef<{ x: number; y: number } | null>(null)
+  // The Redaction released last, whose hatching wipes in.
+  const [appearingId, setAppearingId] = useState<string | null>(null)
   // Where the current draft was pressed, in image pixels. A box draft cannot
   // give it back: its x and y are the top left corner, which moves with the drag.
   const pressPointRef = useRef<{ x: number; y: number } | null>(null)
@@ -190,6 +192,7 @@ export function AnnotationCanvas(props: Props) {
       return
     }
     if (!editable || !draft) return
+    if (draft.kind === 'redact') setAppearingId(draft.id)
     onDraftCommit?.()
   }, [editable, draft, onDraftCommit])
 
@@ -239,17 +242,6 @@ export function AnnotationCanvas(props: Props) {
         )}
       </Layer>
       <Layer>
-        {redacts.map((s) => (
-          <RedactShape
-            key={s.id}
-            shape={s as Extract<AnnotationShape, { kind: 'redact' }>}
-            selected={selectedId === s.id}
-            listening={editable}
-            draggable={editable && selectedId === s.id}
-            onSelect={() => onSelect?.(s.id)}
-            onChange={onShapeChange}
-          />
-        ))}
         {markup.map((s) => {
           if (s.kind === 'arrow') {
             return (
@@ -287,6 +279,21 @@ export function AnnotationCanvas(props: Props) {
               onSelect?.(s.id)
               if (s.kind === 'pin') onPinClick?.(s.pinId)
             }}
+            onChange={onShapeChange}
+          />
+        ))}
+        {/* Last, as the report draws them (inDrawingOrder), so a Redaction covers every other mark. */}
+        {redacts.map((s) => (
+          <RedactShape
+            key={s.id}
+            shape={s as Extract<AnnotationShape, { kind: 'redact' }>}
+            scale={scale}
+            isDraft={s === draft}
+            appear={s.id === appearingId}
+            selected={selectedId === s.id}
+            listening={editable}
+            draggable={editable && selectedId === s.id}
+            onSelect={() => onSelect?.(s.id)}
             onChange={onShapeChange}
           />
         ))}

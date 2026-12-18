@@ -1,3 +1,4 @@
+import { inDrawingOrder } from '@shared/annotationOrder'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import type { AnnotationShape } from '@shared/types'
 
@@ -33,6 +34,16 @@ function escape(s: string): string {
 
 const PIN_RADIUS = 14
 
+// The whole pixels a box covers along one axis, as a start and a length. A pixel the box only
+// partly covers is taken whole, so no edge of a Redaction prints part see-through, and a box
+// stored with a negative size covers the same pixels as its positive twin. A box with no size
+// covers nothing.
+function coveredPixels(start: number, size: number): [number, number] {
+  if (size === 0) return [start, 0]
+  const first = Math.floor(Math.min(start, start + size))
+  return [first, Math.ceil(Math.max(start, start + size)) - first]
+}
+
 function shapeToSvg(s: AnnotationShape): string {
   if (s.kind === 'rect') {
     return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" fill="${s.fill ? escape(s.fill) : 'none'}" />`
@@ -41,7 +52,9 @@ function shapeToSvg(s: AnnotationShape): string {
     return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${escape(s.color)}" fill-opacity="0.4" stroke="none" />`
   }
   if (s.kind === 'redact') {
-    return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="#000000" stroke="none" />`
+    const [x, w] = coveredPixels(s.x, s.w)
+    const [y, h] = coveredPixels(s.y, s.h)
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#000000" stroke="none" />`
   }
   if (s.kind === 'arrow') {
     return `<line x1="${s.x1}" y1="${s.y1}" x2="${s.x2}" y2="${s.y2}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" marker-end="url(#arrow)" />`
@@ -63,7 +76,7 @@ export function renderAnnotationsSvg(
   height: number
 ): string {
   assertDrawable(shapes)
-  const body = shapes.map(shapeToSvg).join('')
+  const body = inDrawingOrder(shapes).map(shapeToSvg).join('')
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">`,

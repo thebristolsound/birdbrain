@@ -130,4 +130,69 @@ describe('burnAnnotations', () => {
       expect(at(10, 50)).toEqual([255, 255, 255])
     })
   })
+
+  // #2544, the ticket's known answer: a Redaction made first and a pin made over it second print
+  // only black where the Redaction is, and so do its edge pixels.
+  describe('a Redaction made before the marks over it', () => {
+    async function burnOnWhite(shapes: AnnotationShape[]) {
+      const out = await burnAnnotations(await makeWhitePng(100, 100), {
+        captureId: 'cap-1',
+        schemaVersion: 1,
+        shapes,
+        imageWidth: 100,
+        imageHeight: 100,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: null
+      })
+      const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true })
+      return (x: number, y: number): [number, number, number] => {
+        const idx = (y * info.width + x) * info.channels
+        return [data[idx], data[idx + 1], data[idx + 2]]
+      }
+    }
+
+    /** Every pixel of the box that is not black, as "x,y". */
+    function notBlack(
+      at: (x: number, y: number) => [number, number, number],
+      [x0, y0, x1, y1]: [number, number, number, number]
+    ): string[] {
+      const found: string[] = []
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          if (at(x, y).some((v) => v !== 0)) found.push(`${x},${y}`)
+        }
+      }
+      return found
+    }
+
+    it('prints only black where a pin made after it sits', async () => {
+      const at = await burnOnWhite([
+        { kind: 'redact', id: 'r', x: 20, y: 20, w: 60, h: 60, mode: 'solid' },
+        { kind: 'pin', id: 'p', x: 50, y: 50, number: 3, pinId: 'pin-3' },
+        { kind: 'rect', id: 'a', x: 30, y: 30, w: 30, h: 30, stroke: '#ef4444', strokeWidth: 4 }
+      ])
+      expect(notBlack(at, [20, 20, 80, 80])).toEqual([])
+      expect(at(10, 10)).toEqual([255, 255, 255])
+    })
+
+    it('leaves no see-through pixel on an edge it only partly covers', async () => {
+      const at = await burnOnWhite([
+        { kind: 'redact', id: 'r', x: 20.5, y: 30.25, w: 40.25, h: 20.5, mode: 'solid' }
+      ])
+      expect(notBlack(at, [20, 30, 61, 51])).toEqual([])
+      expect([at(19, 40), at(61, 40), at(40, 29), at(40, 51)]).toEqual([
+        [255, 255, 255],
+        [255, 255, 255],
+        [255, 255, 255],
+        [255, 255, 255]
+      ])
+    })
+
+    it('prints black for a Redaction stored with a negative size', async () => {
+      const at = await burnOnWhite([
+        { kind: 'redact', id: 'r', x: 60, y: 60, w: -40, h: -40, mode: 'solid' }
+      ])
+      expect(notBlack(at, [20, 20, 60, 60])).toEqual([])
+    })
+  })
 })

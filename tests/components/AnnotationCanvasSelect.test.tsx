@@ -259,6 +259,42 @@ describe('labels', () => {
     expect(editor.shapes.at(-1)).toEqual(label)
   })
 
+  it('reopens a label on the platform double-click, not on two quick single clicks', () => {
+    pick('label')
+    click([20, 40], null)
+    type('Gate')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    const id = editor.shapes.at(-1)!.id
+    pick('select')
+    click([25, 45], id, { detail: 1 })
+    click([25, 45], id, { detail: 1 })
+    expect(document.querySelector('textarea')).toBeNull()
+    expect(editor.selectedIds).toEqual([id])
+    // Konva pairs clicks, so the pair it hears as one double-click starts here.
+    click([25, 45], id, { detail: 1 })
+    press([25, 45], id, { detail: 2 })
+    release([25, 45], { detail: 2 })
+    expect(field().value).toBe('Gate')
+    expect(editor.selectedIds).toEqual([])
+  })
+
+  it('places an open label after a drag that annotating ended before its release', () => {
+    pick('rect')
+    press([10, 10])
+    move([40, 40])
+    editable = false
+    rerender(<Harness />)
+    act(() => editor.cancelDraft())
+    release([40, 40])
+    editable = true
+    rerender(<Harness />)
+    pick('label')
+    click([20, 40], null)
+    expect(document.activeElement).toBe(field())
+    expect(editor.shapes).toEqual(LAYER)
+    expect(editor.canUndo).toBe(false)
+  })
+
   it('wraps at 60 px, moves and restyles the selected label', () => {
     pick('label')
     act(() => editor.setSize('L'))

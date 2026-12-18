@@ -261,6 +261,8 @@ export function AnnotationCanvas(props: Props) {
     moveRef.current = null
     boxRef.current = null
     resizeRef.current = null
+    // A drag cut short by Esc or Shift+A hears no release; the next label must not take it.
+    drawButtonRef.current = null
     offsetRef.current = null
     marqueeRef.current = null
     resizedRef.current = null
@@ -455,6 +457,7 @@ export function AnnotationCanvas(props: Props) {
       const x = pos.x
       const y = pos.y
       if (tool === 'label') {
+        drawButtonRef.current = null
         if (left)
           onDraftBegin?.({ kind: 'label', id: uid(), x, y, size: labelSize, color, text: '' })
         return
@@ -607,7 +610,9 @@ export function AnnotationCanvas(props: Props) {
         finishResize()
         return
       }
-      if (!editable || !draft || drawButtonRef.current !== evt.button) return
+      // A label ends in its field, never on a release.
+      if (!editable || !draft || draft.kind === 'label' || drawButtonRef.current !== evt.button)
+        return
       commitDrawn()
     },
     [
@@ -664,7 +669,9 @@ export function AnnotationCanvas(props: Props) {
       const stage = e.target.getStage()
       if (!stage) return
       if (e.target !== stage) {
-        if (editable && tool === 'select') {
+        // Konva counts any two clicks on one shape within 400 ms, even with a key press and a
+        // tool change between them. The platform's own count says it was one double-click.
+        if (editable && tool === 'select' && e.evt.detail >= 2) {
           const id = e.target.findAncestor('.annotation', true)?.id()
           const hit = shapes.find((s) => s.id === id)
           if (hit?.kind === 'label') {

@@ -836,6 +836,7 @@ export interface PinWaybackSnapshotParams {
 }
 
 export interface SaveAnnotationsParams {
+  // The Capture whose screenshot is annotated, or the image Exhibit (#2552): the id says which.
   captureId: string
   shapes: AnnotationShape[]
   imageWidth: number
@@ -843,6 +844,7 @@ export interface SaveAnnotationsParams {
 }
 
 export interface UpsertAnnotationPinParams {
+  // As in SaveAnnotationsParams: a Capture's id or an image Exhibit's.
   captureId: string
   id?: string
   body: string

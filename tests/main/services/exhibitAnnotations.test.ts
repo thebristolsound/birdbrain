@@ -1,0 +1,176 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { createHash } from 'crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { tmpdir } from 'os'
+import { ensureCaseDir, initStorage } from '@main/services/storage'
+import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
+import { createCase, deleteCase } from '@main/services/db/caseRepo'
+import { insertCapture } from '@main/services/db/captureRepo'
+import { getExhibit } from '@main/services/db/exhibitRepo'
+import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
+import { verifyExhibit } from '@main/services/exhibits'
+import { initManifest } from '@main/services/manifest'
+import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+import { initSettings, updateSettings } from '@main/services/settings'
+import {
+  deleteAnnotationsOf,
+  deletePinOf,
+  getAnnotations,
+  getAnnotationsOf,
+  saveAnnotationsOf,
+  upsertPinOf
+} from '@main/services/annotations'
+import type { AnnotationShape, Exhibit } from '@shared/types'
+
+// Annotations on an image Exhibit (#2552) are kept in tables of their own, beside the file and
+// never in it. The `annotations:*` channels name a Capture or an image Exhibit by id; these
+// tests drive the same dispatchers the handlers call.
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+)
+const PNG_SHA256 = '6b7fa434f92a8b80aab02d9bf1a12e49ffcae424e4013a1c4f68b67e3d2bbcd0'
+const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(40)])
+
+const ARROW: AnnotationShape = {
+  kind: 'arrow',
+  id: 's1',
+  x1: 1,
+  y1: 2,
+  x2: 30,
+  y2: 40,
+  stroke: '#facc15',
+  strokeWidth: 2
+} as AnnotationShape
+
+describe('annotations on an image Exhibit (#2552)', () => {
+  let tempDir: string
+  let storageRoot: string
+  let uploads: string
+  let caseId: string
+
+  async function commit(name: string, bytes: Buffer): Promise<Exhibit> {
+    const source = join(uploads, name)
+    writeFileSync(source, bytes)
+    const [row] = await uploadToStaging(caseId, [source])
+    const { outcomes } = await commitStagedFiles(caseId, [row.id])
+    const [outcome] = outcomes
+    if (outcome.status !== 'committed') throw new Error(`not committed: ${outcome.status}`)
+    return getExhibit(outcome.exhibitId)!
+  }
+
+  const digestOf = (exhibit: Exhibit): string =>
+    createHash('sha256')
+      .update(readFileSync(join(storageRoot, exhibit.path!)))
+      .digest('hex')
+
+  beforeEach(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'birdbrain-exhibit-annotations-'))
+    storageRoot = join(tempDir, 'captures')
+    uploads = join(tempDir, 'uploads')
+    mkdirSync(uploads)
+    initStorage(storageRoot)
+    await initDatabase(':memory:')
+    initSettings(tempDir)
+    updateSettings({ operatorName: 'Test Operator' })
+    resetInstallationId()
+    initInstallationId(tempDir)
+    caseId = createCase({ name: 'Images' }).id
+    ensureCaseDir(caseId)
+    initManifest(join(storageRoot, caseId))
+  })
+
+  afterEach(() => {
+    closeDatabase()
+    resetInstallationId()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  it('saves and loads a layer in image pixels, and leaves the file, digest and verification as they were', async () => {
+    const exhibit = await commit('pier.png', PNG)
+    expect(await verifyExhibit(caseId, exhibit.id)).toMatchObject({ status: 'verified' })
+
+    saveAnnotationsOf({ captureId: exhibit.id, shapes: [ARROW], imageWidth: 1, imageHeight: 1 })
+    upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
+
+    const { annotations, pins } = getAnnotationsOf(exhibit.id)
+    expect(annotations).toMatchObject({
+      captureId: exhibit.id,
+      shapes: [ARROW],
+      imageWidth: 1,
+      imageHeight: 1
+    })
+    expect(pins.map(({ number, body }) => [number, body])).toEqual([[1, 'Moored']])
+    expect(getDb().prepare('SELECT COUNT(*) FROM annotations').pluck().get()).toBe(0)
+    expect(digestOf(exhibit)).toBe(PNG_SHA256)
+    expect(getExhibit(exhibit.id)?.contentHash).toBe(PNG_SHA256)
+    expect(await verifyExhibit(caseId, exhibit.id)).toMatchObject({ status: 'verified' })
+  })
+
+  it('numbers pins from 1 on each image, keeps gaps after a delete, and edits a pin in place', async () => {
+    const first = await commit('a.png', PNG)
+    const second = await commit('b.png', Buffer.concat([PNG, Buffer.from([0])]))
+    const one = upsertPinOf({ captureId: first.id, body: 'One' })
+    const two = upsertPinOf({ captureId: first.id, body: 'Two' })
+    upsertPinOf({ captureId: second.id, body: 'Other image' })
+    deletePinOf(one.id)
+    upsertPinOf({ captureId: first.id, id: two.id, body: 'Two, edited' })
+    const three = upsertPinOf({ captureId: first.id, body: 'Three' })
+
+    expect(getAnnotationsOf(first.id).pins.map(({ number, body }) => [number, body])).toEqual([
+      [2, 'Two, edited'],
+      [3, 'Three']
+    ])
+    expect(three.number).toBe(3)
+    expect(getAnnotationsOf(second.id).pins.map(({ number }) => number)).toEqual([1])
+  })
+
+  // As on a Capture, deleting the layer leaves the pins, which are deleted one by one.
+  it('deletes the layer and leaves its pins', async () => {
+    const exhibit = await commit('pier.png', PNG)
+    saveAnnotationsOf({ captureId: exhibit.id, shapes: [ARROW], imageWidth: 1, imageHeight: 1 })
+    upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
+    deleteAnnotationsOf(exhibit.id)
+    const { annotations, pins } = getAnnotationsOf(exhibit.id)
+    expect(annotations).toBeNull()
+    expect(pins.map(({ body }) => body)).toEqual(['Moored'])
+  })
+
+  it('refuses a layer or pin on a document Exhibit', async () => {
+    const document = await commit('statement.pdf', PDF)
+    expect(document.kind).not.toBe('image')
+    const save = () =>
+      saveAnnotationsOf({ captureId: document.id, shapes: [], imageWidth: 1, imageHeight: 1 })
+    expect(save).toThrow(/is not an image/)
+    expect(() => upsertPinOf({ captureId: document.id, body: 'x' })).toThrow(/is not an image/)
+    expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotations').pluck().get()).toBe(0)
+    expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+  })
+
+  it('keeps a Capture layer in the Capture tables, as before', () => {
+    const capture = insertCapture({
+      caseId,
+      url: 'https://example.com',
+      title: 'Page',
+      hash: 'a'.repeat(64),
+      timestamp: '2026-12-18T00:00:00.000Z'
+    })
+    saveAnnotationsOf({ captureId: capture.id, shapes: [ARROW], imageWidth: 8, imageHeight: 6 })
+    upsertPinOf({ captureId: capture.id, body: 'On the page' })
+    expect(getAnnotations(capture.id).annotations?.shapes).toEqual([ARROW])
+    expect(getAnnotations(capture.id).pins.map(({ body }) => body)).toEqual(['On the page'])
+    expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotations').pluck().get()).toBe(0)
+    expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+  })
+
+  it('removes the layer and pins of an image with its Case', async () => {
+    const exhibit = await commit('pier.png', PNG)
+    saveAnnotationsOf({ captureId: exhibit.id, shapes: [ARROW], imageWidth: 1, imageHeight: 1 })
+    upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
+    deleteCase(caseId)
+    expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotations').pluck().get()).toBe(0)
+    expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+  })
+})

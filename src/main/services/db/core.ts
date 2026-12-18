@@ -3,7 +3,7 @@ import { runMigrations } from '@main/services/db/migrations'
 import { createPreMigrationSnapshot } from '@main/services/db/dbSnapshots'
 
 let db: Database.Database | null = null
-export const LATEST_SCHEMA_VERSION = 48
+export const LATEST_SCHEMA_VERSION = 49
 
 /**
  * Snapshot the database if — and only if — migrations are about to change it.
@@ -201,6 +201,7 @@ export const ID_PROBE_TABLES = [
   'extracted_data',
   'capture_archive_refs',
   'annotation_pins',
+  'exhibit_annotation_pins',
   // The investigation records (migration 40). The run child tables are keyed
   // by their run and follow its remap; `case_revisions` and `case_change_log`
   // never travel in an archive.

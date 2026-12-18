@@ -1397,6 +1397,10 @@ export const LOG_CODES = [
   // session that failed after the Case was adopted (Sync now retries it).
   'sharing.stream_failed',
   'sharing.first_session_failed',
+  // A member's Birdbrain did not know the request for annotations on image Exhibits (#2552) and
+  // ended the session there: an older release. Everything before it landed, and the session
+  // counts as a success. Logged because a real protocol error at that point looks the same.
+  'sharing.older_member',
   // The Iroh transport (#1809): the native binding did not load, so sharing
   // is unavailable on this computer; the listener stopped accepting
   // connections; and one incoming connection failed before its first stream.
@@ -1866,6 +1870,7 @@ export type AnnotationShape =
   | { kind: 'pin'; id: string; x: number; y: number; number: number; pinId: string }
 
 export interface CaptureAnnotations {
+  // The Capture whose screenshot carries the layer, or the image Exhibit (#2552).
   captureId: string
   schemaVersion: number
   shapes: AnnotationShape[]
@@ -1881,6 +1886,7 @@ export interface CaptureAnnotations {
 
 export interface AnnotationPin {
   id: string
+  // As in CaptureAnnotations: a Capture's id or an image Exhibit's.
   captureId: string
   number: number
   body: string

@@ -34,6 +34,8 @@ import {
   type ReceivedCaptures
 } from '@main/services/sharing/receivedEvidence'
 import { reconcileCaseMirrors } from '@main/services/trustedTime'
+import { logger } from '@main/services/logger'
+import { ident } from '@main/services/logSafe'
 import {
   acceptBlob,
   anchoredFiles,
@@ -42,10 +44,12 @@ import {
 } from '@main/services/sharing/blobAcceptance'
 import {
   applyVerifiedRows,
+  applyVerifiedTableRows,
   cursorAfter,
   offerPage,
   toWireRows,
   verifyRemoteRows,
+  verifyTableRows,
   type RowPage
 } from '@main/services/sharing/workingRows'
 import {
@@ -58,10 +62,15 @@ import {
 import { rebuildRosterCache } from '@main/services/sharing/rosterCache'
 import { isChainInstallationId } from '../../../packages/evidence-package-layout/index'
 import {
+  TABLE_SYNCED_TABLES,
+  isTableSyncedTable,
   maxAuthorVersionInCase,
+  maxAuthorVersionInTable,
   rowsOfAuthorByTable,
+  rowsOfAuthorInTable,
   type RemoteRow,
-  type TableOffer
+  type TableOffer,
+  type TableSyncedTable
 } from '@main/services/db/workingRowRepo'
 import {
   CHALLENGE_BYTES,
@@ -111,6 +120,14 @@ export interface SyncSource {
   // `sinceVersion` (offerPage), this peer's own rows included under its own
   // id.
   rowsSince(author: string, sinceVersion: number, maxBytes: number): RowPage
+  // The same for one table asked for by name (#2552), or null for a table this release does not
+  // sync that way.
+  tableRowsSince(
+    table: string,
+    author: string,
+    sinceVersion: number,
+    maxBytes: number
+  ): RowPage | null
   sign(hex: string): string
 }
 
@@ -303,17 +320,7 @@ export function liveSyncSource(caseId: string): SyncSource | null {
       return Uint8Array.from(readFileSync(abs))
     },
     rowsSince: (author, sinceVersion, maxBytes) => {
-      const manifests = [
-        readManifestSnapshot(caseDir).jsonl,
-        ...readChainFileSnapshots(caseDir)
-          .filter((chain) => chain.sourceCaseId === undefined)
-          .map((chain) => chain.jsonl)
-      ]
-      // Refresh with the live row query: caching this set can skip a newly written Capture's
-      // rows while a later loose note advances the peer's cursor past them.
-      const membersHold = new Set(
-        manifests.flatMap((jsonl) => [...idsReachingMembers(storedEntries(jsonl))])
-      )
+      const membersHold = membersHoldIn(caseDir)
       const byTable = new Map<string, TableOffer<WireRow>>()
       const offered = rowsOfAuthorByTable(
         caseId,
@@ -327,8 +334,38 @@ export function liveSyncSource(caseId: string): SyncSource | null {
       }
       return offerPage(byTable, maxBytes)
     },
+    // The rows of an image Exhibit no member's copy can hold are not offered, as `rowsSince`
+    // holds back rows on a Capture none can hold: one would roll back these rows every session.
+    tableRowsSince: (table, author, sinceVersion, maxBytes) => {
+      if (!isTableSyncedTable(table)) return null
+      const { rows, complete } = rowsOfAuthorInTable(
+        table,
+        caseId,
+        author === installationId ? null : author,
+        sinceVersion,
+        undefined,
+        membersHoldIn(caseDir)
+      )
+      return offerPage(
+        new Map([[table, { rows: toWireRows(rows, installationId), complete }]]),
+        maxBytes
+      )
+    },
     sign: signEntryHash
   }
+}
+
+// The ids of every Capture and Exhibit a member's copy can hold, read from the chains as stored
+// now: caching this set can skip a newly written Capture's rows while a later loose note
+// advances the peer's cursor past them.
+function membersHoldIn(caseDir: string): Set<string> {
+  const manifests = [
+    readManifestSnapshot(caseDir).jsonl,
+    ...readChainFileSnapshots(caseDir)
+      .filter((chain) => chain.sourceCaseId === undefined)
+      .map((chain) => chain.jsonl)
+  ]
+  return new Set(manifests.flatMap((jsonl) => [...idsReachingMembers(storedEntries(jsonl))]))
 }
 
 async function sayBye(stream: ByteStream, reason: string): Promise<void> {
@@ -406,6 +443,20 @@ export async function serveSyncSession(
           const { installationId, sinceVersion } = message
           const { rows, more } = source.rowsSince(installationId, sinceVersion, pageBytes)
           await writeMessage(stream, { t: 'rows', installationId, sinceVersion, rows, more })
+          break
+        }
+        case 'table-rows-request': {
+          const { table, installationId, sinceVersion } = message
+          const page = source.tableRowsSince(table, installationId, sinceVersion, pageBytes)
+          await writeMessage(stream, {
+            t: 'table-rows',
+            table,
+            installationId,
+            sinceVersion,
+            known: page !== null,
+            rows: page?.rows ?? [],
+            more: page?.more ?? false
+          })
           break
         }
         default:
@@ -802,6 +853,17 @@ export async function pullFromPeer(
       }
     }
 
+    // 7. The tables asked for by name (#2552), last, once everything above has landed: an
+    // older listener ends the session at the first request it does not know.
+    const olderPeer = await pullTableRows(caseId, stream, reader, roster, self, result)
+    if (olderPeer) {
+      logger.info('sharing', 'sharing.older_member', {
+        caseId: ident(caseId),
+        installationId: ident(peer.installationId)
+      })
+      return result
+    }
+
     await sayBye(stream, BYE_REASONS.done)
   } catch (err) {
     if (err instanceof PeerByeError) {
@@ -841,4 +903,86 @@ export async function pullFromPeer(
     writeMembersFile(caseId)
   }
   return result
+}
+
+// Asks the listener for every other member's rows of each table in TABLE_SYNCED_TABLES, page by
+// page from that table's own cursor, and applies each table's rows in a transaction of its own.
+// True when the listener answered the first request with `bye` and `protocol-error`: an older
+// release does not know the request, and its answer is the session's end, not a failure. A
+// listener that knows the request and not the table answers `known: false`, and that table's
+// cursors stay where they are.
+async function pullTableRows(
+  caseId: string,
+  stream: ByteStream,
+  reader: MessageReader,
+  roster: CaseMember[],
+  self: string,
+  result: SyncSessionResult
+): Promise<boolean> {
+  let first = true
+  const received = new Map<TableSyncedTable, { rows: RemoteRow[]; refusedByRule: RemoteRow[] }>()
+  for (const table of TABLE_SYNCED_TABLES) {
+    const into = { rows: [] as RemoteRow[], refusedByRule: [] as RemoteRow[] }
+    received.set(table, into)
+    members: for (const member of roster) {
+      if (member.installationId === self || member.revokedAtIndex !== null) continue
+      const { installationId } = member
+      let since = maxAuthorVersionInTable(caseId, installationId, table)
+      for (let pages = 0; pages < MAX_ROW_PAGES; pages++) {
+        await writeMessage(stream, {
+          t: 'table-rows-request',
+          table,
+          installationId,
+          sinceVersion: since
+        })
+        let page
+        try {
+          page = await expectMessage(reader, 'table-rows')
+        } catch (err) {
+          if (first && err instanceof PeerByeError && err.reason === BYE_REASONS.protocol) {
+            return true
+          }
+          throw err
+        }
+        first = false
+        if (
+          page.table !== table ||
+          page.installationId !== installationId ||
+          page.sinceVersion !== since
+        ) {
+          throw new ProtocolError(
+            `table-rows answered for ${page.table} ${page.installationId}@${page.sinceVersion}`
+          )
+        }
+        if (!page.known) break members
+        const { accepted, refused, refusedByRule } = verifyTableRows(
+          page.rows,
+          table,
+          roster,
+          installationId,
+          caseId
+        )
+        result.errors.push(...refused)
+        into.rows.push(...accepted)
+        into.refusedByRule.push(...refusedByRule)
+        const top = cursorAfter([...accepted, ...refusedByRule], since)
+        if (!page.more || top <= since) break
+        since = top
+      }
+    }
+  }
+  for (const [table, { rows, refusedByRule }] of received) {
+    if (rows.length === 0 && refusedByRule.length === 0) continue
+    try {
+      const applied = applyVerifiedTableRows(table, rows, caseId, refusedByRule)
+      result.rowsApplied += applied.applied
+      result.errors.push(...applied.refused)
+    } catch (err) {
+      result.errors.push({
+        kind: 'peer',
+        detail: `${table} rows received this session could not be applied: ${(err as Error).message}`
+      })
+    }
+  }
+  return false
 }

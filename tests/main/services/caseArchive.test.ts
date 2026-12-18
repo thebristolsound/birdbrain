@@ -75,6 +75,7 @@ import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 import { insertDerivedFile, listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import { listExhibits } from '@main/services/db/exhibitRepo'
+import { getAnnotationsOf, saveAnnotationsOf, upsertPinOf } from '@main/services/annotations'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
 import {
   downgradeToVersion10,
@@ -281,8 +282,9 @@ describe('caseArchive export', () => {
   // 16 since selector match provenance (#1069): a pre-16 build drops matched_at and match_origin.
   // 17 since manifest schema 8 (#2378): a pre-17 build reports a schema-8 entry in an imported
   // part of the chain as tampering (#1199, shape 1).
-  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 17 since manifest schema 8 travels', () => {
-    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(17)
+  // 18 since annotations on image Exhibits (#2552): a pre-18 build drops both tables.
+  it('keeps CASE_ARCHIVE_SCHEMA_VERSION at 18 since annotations on image Exhibits travel', () => {
+    expect(CASE_ARCHIVE_SCHEMA_VERSION).toBe(18)
   })
 
   it('exports a .birdbrain archive with header, data, manifest, and files', async () => {
@@ -3387,5 +3389,133 @@ describe("an import's id map holds only its own renames", () => {
       reason: 'not_verified',
       detail: 'entry-mismatch'
     })
+  })
+})
+
+// The layer and pins of an image Exhibit travel in data.json beside the file, which the archive
+// carries as it was committed (#2552).
+describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
+  let tempDir: string
+  let storageRoot: string
+
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64'
+  )
+  const SHAPES = [
+    { kind: 'rect', id: 's1', x: 0, y: 0, w: 1, h: 1, stroke: '#ef4444', strokeWidth: 1 }
+  ] as const
+
+  beforeEach(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'bb-case-archive-image-annotations-'))
+    storageRoot = join(tempDir, 'captures')
+    initStorage(storageRoot)
+    await initDatabase(':memory:')
+    resetInstallationId()
+    initInstallationId(tempDir)
+    resetSigningKey()
+    initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
+    initSettings(tempDir)
+    updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
+  })
+
+  afterEach(() => {
+    closeDatabase()
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  async function annotatedImage(): Promise<{ caseId: string; exhibitId: string; hash: string }> {
+    const caseId = createCase({ name: 'Images', description: '' }).id
+    ensureCaseDir(caseId)
+    initManifest(join(getStorageRoot(), caseId))
+    const file = join(tempDir, 'pier.png')
+    writeFileSync(file, PNG)
+    const [staged] = await uploadToStaging(caseId, [file])
+    const {
+      outcomes: [outcome]
+    } = await commitStagedFiles(caseId, [staged.id])
+    if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+    saveAnnotationsOf({
+      captureId: outcome.exhibitId,
+      shapes: [...SHAPES],
+      imageWidth: 1,
+      imageHeight: 1
+    })
+    upsertPinOf({ captureId: outcome.exhibitId, body: 'Moored' })
+    upsertPinOf({ captureId: outcome.exhibitId, body: 'Gangway' })
+    return {
+      caseId,
+      exhibitId: outcome.exhibitId,
+      hash: createHash('sha256').update(PNG).digest('hex')
+    }
+  }
+
+  it('exports and restores the layer and pins, and the image still verifies', async () => {
+    const { caseId, exhibitId, hash } = await annotatedImage()
+    const archive = join(tempDir, 'images.birdbrain')
+    await exportCaseArchive(caseId, archive)
+    const data = JSON.parse(
+      readStoredZip(readFileSync(archive)).get('data.json')!.toString('utf-8')
+    )
+    expect(data.exhibitAnnotations).toHaveLength(1)
+    expect(data.exhibitAnnotationPins).toHaveLength(2)
+    closeDatabase()
+    await initDatabase(':memory:')
+
+    const { newCaseId, report } = await importCaseArchive(archive)
+
+    expect(report.schemaVersion).toBe(18)
+    expect(report.verification.overallValid).toBe(true)
+    const image = listExhibits(newCaseId).find((row) => row.kind === 'image')!
+    expect(image.id).toBe(exhibitId)
+    expect(image.contentHash).toBe(hash)
+    const { annotations, pins } = getAnnotationsOf(image.id)
+    expect(annotations?.shapes).toEqual(SHAPES)
+    expect(pins.map(({ number, body }) => [number, body])).toEqual([
+      [1, 'Moored'],
+      [2, 'Gangway']
+    ])
+    expect(await verifyExhibit(newCaseId, image.id, undefined, { record: false })).toMatchObject({
+      status: 'verified'
+    })
+    expect(verifyManifestChain(join(getStorageRoot(), newCaseId)).valid).toBe(true)
+  })
+
+  it('moves the layer and pins to the renamed image when the original is still here', async () => {
+    const { caseId, exhibitId } = await annotatedImage()
+    const archive = join(tempDir, 'images.birdbrain')
+    await exportCaseArchive(caseId, archive)
+
+    const { newCaseId } = await importCaseArchive(archive)
+
+    const image = listExhibits(newCaseId).find((row) => row.kind === 'image')!
+    expect(image.id).not.toBe(exhibitId)
+    expect(getAnnotationsOf(image.id).pins.map(({ body }) => body)).toEqual(['Moored', 'Gangway'])
+    expect(getAnnotationsOf(exhibitId).pins.map(({ body }) => body)).toEqual(['Moored', 'Gangway'])
+  })
+
+  it('refuses an archive whose layer names a Capture as its image', async () => {
+    const { caseId } = await annotatedImage()
+    const captureId = insertCapture({
+      caseId,
+      url: 'https://example.com',
+      title: 'Page',
+      hash: 'a'.repeat(64),
+      timestamp: '2026-12-18T00:00:00.000Z'
+    }).id
+    const archive = join(tempDir, 'images.birdbrain')
+    await exportCaseArchive(caseId, archive)
+    rewriteDataJson(archive, (data) => ({
+      ...data,
+      exhibitAnnotations: (data.exhibitAnnotations as Record<string, unknown>[]).map((row) => ({
+        ...row,
+        exhibit_id: captureId
+      }))
+    }))
+    closeDatabase()
+    await initDatabase(':memory:')
+
+    await expect(importCaseArchive(archive)).rejects.toThrow(/is not an image|is a Capture/)
+    expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotations').pluck().get()).toBe(0)
   })
 })

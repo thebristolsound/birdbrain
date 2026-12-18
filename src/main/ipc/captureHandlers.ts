@@ -314,15 +314,15 @@ export function captureHandlers({
 
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 
-    // Annotations
-    'annotations:get': (_, captureId) => annotations.getAnnotations(captureId),
-    'annotations:save': (_, params) => annotations.saveAnnotations(params),
+    // Annotations, on a Capture's screenshot or an image Exhibit, which its id names (#2552)
+    'annotations:get': (_, captureId) => annotations.getAnnotationsOf(captureId),
+    'annotations:save': (_, params) => annotations.saveAnnotationsOf(params),
     'annotations:delete': (_, captureId) => {
-      annotations.deleteAnnotations(captureId)
+      annotations.deleteAnnotationsOf(captureId)
     },
-    'annotations:upsertPin': (_, params) => annotations.upsertPin(params),
+    'annotations:upsertPin': (_, params) => annotations.upsertPinOf(params),
     'annotations:deletePin': (_, pinId) => {
-      annotations.deletePin(pinId)
+      annotations.deletePinOf(pinId)
     }
   }
 }

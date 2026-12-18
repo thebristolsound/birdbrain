@@ -12,10 +12,13 @@ import {
 import { canonicalStringify } from '@shared/verify'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
+import { insertExhibit } from '@main/services/db/exhibitRepo'
 import {
   CURSOR_FREE_TABLES,
   ROWS_PAGE_LIMIT,
+  TABLE_SYNCED_TABLES,
   completeOffer,
+  isTableSyncedTable,
   type TableOffer
 } from '@main/services/db/workingRowRepo'
 import { linesWithinBytes } from '@main/services/sharing/entryAcceptance'
@@ -42,7 +45,8 @@ import {
 import { createCaptureLifecycle, ingestMhtmlCapture } from '@main/services/captureLifecycle'
 import type { ExtractionClient } from '@main/services/extraction/processClient'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
-import { MemoryHub, type Transport } from '@main/services/sharing/transport'
+import { MemoryHub, type ByteStream, type Transport } from '@main/services/sharing/transport'
+import { decode, encode } from 'cborg'
 import { ENGINE_INVENTORY, ENGINE_SCROLL_TO_LOAD } from './captureEnginePackage'
 import {
   liveSyncSource,
@@ -262,6 +266,49 @@ export function addDocument(caseId: string, peer: Peer, n: number, content?: str
   return { exhibitId, path, contentHash, index }
 }
 
+// One image Exhibit committed by the active peer, as `addDocument` commits a document: its bytes
+// on disk and the signed `exhibit` entry on its chain (#2552).
+export function addImage(caseId: string, peer: Peer, n: number): Document {
+  const exhibitId = randomUUID()
+  const path = `${caseId}/images/${exhibitId}.png`
+  const bytes = Buffer.from(`PNG photo ${n} by ${peer.name}`)
+  const contentHash = createHash('sha256').update(bytes).digest('hex')
+  const abs = join(getStorageRoot(), path)
+  mkdirSync(dirname(abs), { recursive: true })
+  writeFileSync(abs, bytes)
+  const caseDir = caseDirOf(caseId)
+  initManifest(caseDir)
+  const { index } = appendManifestEntry(caseDir, {
+    type: 'exhibit',
+    exhibitId,
+    caseId,
+    kind: 'image',
+    origin: 'manual-upload',
+    name: `${exhibitId}.png`,
+    exhibitNumber: n,
+    path,
+    contentHash,
+    sizeBytes: bytes.length,
+    timestamp: TIME,
+    ...by(peer)
+  })
+  // The row a commit writes beside its entry, which the annotations on the image name.
+  insertExhibit({
+    id: exhibitId,
+    caseId,
+    kind: 'image',
+    origin: 'manual-upload',
+    name: `${exhibitId}.png`,
+    contentHash,
+    path,
+    sizeBytes: bytes.length,
+    committedAt: TIME,
+    manifestSeq: index,
+    exhibitNumber: n
+  })
+  return { exhibitId, path, contentHash, index }
+}
+
 // '' before the peer wrote its first entry.
 export interface IngestedCapture {
   captureId: string
@@ -374,6 +421,9 @@ export interface RecordedSource extends SyncSource {
   files: Map<string, Uint8Array>
   // Every signed row the live source serves, by author.
   rows: Map<string, WireRow[]>
+  // Every signed row the live source serves of each table asked for by name, by table, then by
+  // author (#2552).
+  tableRows: Map<string, Map<string, WireRow[]>>
 }
 
 function walk(dir: string, root: string, into: Map<string, string>): void {
@@ -419,6 +469,24 @@ export function recordSource(caseId: string, peer: Peer): RecordedSource {
     }
     rows.set(installationId, all)
   }
+  const tableRows = new Map<string, Map<string, WireRow[]>>()
+  for (const table of TABLE_SYNCED_TABLES) {
+    const byAuthor = new Map<string, WireRow[]>()
+    for (const { installationId } of live.roster()) {
+      const all: WireRow[] = []
+      let since = 0
+      for (;;) {
+        const page = live.tableRowsSince(table, installationId, since, Number.POSITIVE_INFINITY)
+        if (page === null) break
+        all.push(...page.rows)
+        const top = cursorAfter(page.rows, since)
+        if (!page.more || top <= since) break
+        since = top
+      }
+      byAuthor.set(installationId, all)
+    }
+    tableRows.set(table, byAuthor)
+  }
   const source: RecordedSource = {
     installationId: live.installationId,
     caseId,
@@ -426,6 +494,7 @@ export function recordSource(caseId: string, peer: Peer): RecordedSource {
     chains,
     files,
     rows,
+    tableRows,
     roster: () => source.members,
     heads: (): ChainHead[] =>
       [...source.chains].flatMap(([installationId, lines]) => {
@@ -462,9 +531,56 @@ export function recordSource(caseId: string, peer: Peer): RecordedSource {
       }
       return offerPage(byTable, maxBytes)
     },
+    tableRowsSince: (table, author, sinceVersion, maxBytes) => {
+      if (!isTableSyncedTable(table)) return null
+      const above = (source.tableRows.get(table)?.get(author) ?? [])
+        .filter((row) => row.version > sinceVersion)
+        .sort((a, b) => a.version - b.version)
+      const offer = completeOffer(above.slice(0, ROWS_PAGE_LIMIT + 1), ROWS_PAGE_LIMIT, (version) =>
+        above.filter((row) => row.version === version)
+      )
+      return offerPage(new Map([[table, offer]]), maxBytes)
+    },
     sign: (hex) => createSign('sha256').update(hex).sign(peer.privateKeyPem, 'base64')
   }
   return source
+}
+
+// The listening end of a stream as a release from before #2552 reads it. Its codec lists no
+// `table-rows-request`, so the frame fails to parse and the listener ends the session with `bye`
+// and `protocol-error`. Every frame is passed on whole, that one with a type no release lists.
+export function asOlderListener(stream: ByteStream): ByteStream {
+  let pending = new Uint8Array(0)
+  const ready: Uint8Array[] = []
+  return {
+    write: (chunk) => stream.write(chunk),
+    close: () => stream.close(),
+    read: async () => {
+      for (;;) {
+        const next = ready.shift()
+        if (next !== undefined) return next
+        const chunk = await stream.read()
+        if (chunk === null) return null
+        const joined = new Uint8Array(pending.length + chunk.length)
+        joined.set(pending)
+        joined.set(chunk, pending.length)
+        pending = joined
+        while (pending.length >= 4) {
+          const length = new DataView(pending.buffer, pending.byteOffset).getUint32(0)
+          if (pending.length < 4 + length) break
+          const payload = pending.slice(4, 4 + length)
+          pending = pending.slice(4 + length)
+          const message = decode(payload) as { t?: unknown }
+          const body =
+            message.t === 'table-rows-request' ? encode({ ...message, t: 'unknown' }) : payload
+          const frame = new Uint8Array(4 + body.length)
+          new DataView(frame.buffer).setUint32(0, body.length)
+          frame.set(body, 4)
+          ready.push(frame)
+        }
+      }
+    }
+  }
 }
 
 // One session: the active peer dials a listener answering from `source`, with
@@ -479,7 +595,9 @@ export async function pull(
   source: SyncSource,
   options: Partial<SyncSessionOptions> = {},
   serve: ServeOptions = {},
-  pair?: { dialer: Transport; listener: Transport }
+  pair?: { dialer: Transport; listener: Transport },
+  // Wraps the listener's end of the stream, as `asOlderListener` does.
+  listenerStream: (stream: ByteStream) => ByteStream = (stream) => stream
 ): Promise<SyncSessionResult> {
   const answers: Promise<unknown>[] = []
   const extraction = inProcessExtraction()
@@ -504,7 +622,11 @@ export async function pull(
   }
   const served = new Promise<void>((resolve, reject) => {
     void listener.listen((stream) => {
-      serveSyncSession(stream, (id) => (id === source.caseId ? source : null), serve).then(
+      serveSyncSession(
+        listenerStream(stream),
+        (id) => (id === source.caseId ? source : null),
+        serve
+      ).then(
         resolve,
         reject
       )

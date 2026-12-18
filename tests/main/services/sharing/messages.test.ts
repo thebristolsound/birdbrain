@@ -62,6 +62,41 @@ const SAMPLES: SyncMessage[] = [
       }
     ]
   },
+  // Rows of one table asked for by name (#2552).
+  {
+    t: 'table-rows-request',
+    table: 'exhibit_annotation_pins',
+    installationId: 'inst-a',
+    sinceVersion: 4
+  },
+  {
+    t: 'table-rows',
+    table: 'exhibit_annotation_pins',
+    installationId: 'inst-a',
+    sinceVersion: 4,
+    known: true,
+    more: false,
+    rows: [
+      {
+        table: 'exhibit_annotation_pins',
+        author: 'inst-a',
+        version: 5,
+        deletedAt: null,
+        caseId: 'case-1',
+        fields: { id: 'p1', exhibit_id: 'e1', number: 1, body: 'Pin' },
+        signature: 'sig'
+      }
+    ]
+  },
+  {
+    t: 'table-rows',
+    table: 'a_later_table',
+    installationId: 'inst-a',
+    sinceVersion: 0,
+    known: false,
+    more: false,
+    rows: []
+  },
   { t: 'bye', reason: 'not a member' },
   // The join handshake (#1810).
   {
@@ -169,6 +204,23 @@ describe('sync messages', () => {
     expect(() => decodeMessage(encode({ t: 'proof', signature: 'sig', extra: 1 }))).toThrow(
       'Malformed proof message'
     )
+    expect(() =>
+      decodeMessage(
+        encode({ t: 'table-rows-request', table: '', installationId: 'a', sinceVersion: 0 })
+      )
+    ).toThrow('Malformed table-rows-request message')
+    expect(() =>
+      decodeMessage(
+        encode({
+          t: 'table-rows',
+          table: 't',
+          installationId: 'a',
+          sinceVersion: 0,
+          rows: [],
+          more: false
+        })
+      )
+    ).toThrow('Malformed table-rows message')
     expect(() =>
       decodeMessage(
         encode({ t: 'hello', caseId: 'c', installationId: 'i', challenge: new Uint8Array(5) })

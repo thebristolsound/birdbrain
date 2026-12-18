@@ -256,20 +256,20 @@ export function finishDrawn(shape: AnnotationShape): AnnotationShape | null {
   return shape
 }
 
-/** The corner or end of a shape nearest a point: where the readout of a drag sits. */
-export function nearestCorner(shape: AnnotationShape, p: Point): Point {
+/** The handle a drag from `start` to `to` draws with: the corner across from where it began. */
+export function drawnHandle(start: Point, to: Point): BoxHandle {
+  return `${to.y < start.y ? 'n' : 's'}${to.x < start.x ? 'w' : 'e'}`
+}
+
+/** Where a handle of a shape sits, which is where the readout of its drag sits. */
+export function handleAt(shape: AnnotationShape, handle: Handle): Point {
   if (shape.kind === 'arrow') {
-    const toStart = Math.hypot(p.x - shape.x1, p.y - shape.y1)
-    const toEnd = Math.hypot(p.x - shape.x2, p.y - shape.y2)
-    return toStart < toEnd ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 }
+    return handle === 'start' ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 }
   }
-  if (shape.kind === 'pin') return { x: shape.x, y: shape.y }
-  const right = shape.x + shape.w
-  const bottom = shape.y + shape.h
-  return {
-    x: Math.abs(p.x - shape.x) < Math.abs(p.x - right) ? shape.x : right,
-    y: Math.abs(p.y - shape.y) < Math.abs(p.y - bottom) ? shape.y : bottom
+  if (shape.kind === 'pin' || handle === 'start' || handle === 'end') {
+    return { x: shape.x, y: shape.y }
   }
+  return handlePoint(shape, handle)
 }
 
 /** The size readout: width by height, or an arrow's length and angle, in image pixels. */

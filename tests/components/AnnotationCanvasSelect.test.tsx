@@ -591,7 +591,7 @@ describe('fixes from review', () => {
     expect(editor.shapes).toEqual(LAYER)
   })
 
-  it('stores nothing when the shape is let go, deleted or annotating ends mid-resize', () => {
+  it('stores nothing when the shape is let go, deleted, undone or annotating ends mid-resize', () => {
     act(() => editor.select('r'))
     press([310, 210], 'handle-se')
     move([410, 260])
@@ -618,6 +618,27 @@ describe('fixes from review', () => {
     editable = true
     rerender(<Harness />)
     expect(editor.shapes).toEqual(LAYER)
+
+    // Undo during a second resize takes back the first, and the release leaves the undo be.
+    act(() => editor.select('r'))
+    drag([310, 210], [410, 260], 'handle-se')
+    press([410, 260], 'handle-se')
+    move([510, 310])
+    act(() => editor.undo())
+    release([510, 310])
+    expect(editor.shapes).toEqual(LAYER)
+    expect(editor.canRedo).toBe(true)
+  })
+
+  it('stores nothing for a handle dragged away and back to where it was', () => {
+    act(() => editor.select('r'))
+    const before = step()
+    press([310, 210], 'handle-se')
+    move([410, 260])
+    move([310, 210])
+    release([310, 210])
+    expect(step()).toBe(before)
+    expect(editor.shapes).toEqual(LAYER)
   })
 
   it('rings a pin the legend selects while reading, with no handles', () => {
@@ -628,5 +649,55 @@ describe('fixes from review', () => {
     expect([ring?.x(), ring?.y(), ring?.radius()]).toEqual([1500, 1000 - 36.8, 26 + 8])
     act(() => editor.select('r'))
     expect(handles()).toHaveLength(0)
+  })
+})
+
+describe('where the readout sits', () => {
+  const placed = () => {
+    const box = readoutText() as HTMLElement
+    return [box.style.left, box.style.top, box.style.transform]
+  }
+
+  it('stays by the middle of the edge a side handle drags', () => {
+    act(() => editor.select('r'))
+    press([310, 150], 'handle-e')
+    // The right edge runs from y 100 to 200, so 149 and 151 are either side of its middle.
+    move([410, 149])
+    const first = placed()
+    move([410, 151])
+    // The handle is at (400, 150), (200, 75) on screen; the readout sits 10 px below and right.
+    expect(first).toEqual(['210px', '85px', 'translate(0, 0)'])
+    expect(placed()).toEqual(first)
+    release([410, 151])
+  })
+
+  it('sits by the corner Shift drags, and by the corner across from the press', () => {
+    pick('rect')
+    press([50, 50])
+    move([250, 100], { shiftKey: true })
+    // The square's far corner is (250, 250), (125, 125) on screen.
+    expect(placed()).toEqual(['135px', '135px', 'translate(0, 0)'])
+    release([250, 100], { shiftKey: true })
+
+    pick('redact')
+    press([400, 400])
+    move([200, 300])
+    expect(placed()).toEqual(['110px', '160px', 'translate(0, 0)'])
+    release([200, 300])
+  })
+
+  it('stays inside the viewer when the handle is off screen', () => {
+    act(() => editor.select('r'))
+    press([310, 210], 'handle-se')
+    // The corner goes to (2490, 1990), (1245, 995) on screen, past a 1000 by 800 viewer.
+    move([2500, 2000])
+    expect(placed()).toEqual(['1000px', '800px', 'translate(-100%, -100%)'])
+    release([2500, 2000])
+
+    press([100, 100], 'handle-nw')
+    move([-490, -490])
+    // The corner goes to (-490, -490), (-245, -245) on screen, before the viewer starts.
+    expect(placed()).toEqual(['0px', '0px', 'translate(0, 0)'])
+    release([-490, -490])
   })
 })

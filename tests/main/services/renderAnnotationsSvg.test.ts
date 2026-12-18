@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { renderAnnotationsSvg as renderWithColor } from '@main/services/renderAnnotationsSvg'
+import {
+  labelLineKey,
+  renderAnnotationsSvg as renderWithColor
+} from '@main/services/renderAnnotationsSvg'
+import type { Label } from '@shared/annotationLabel'
 import type { AnnotationShape } from '@shared/types'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
 import { LAYER, PRINTED_ORDER } from '../../helpers/printedAnnotationOrder'
@@ -37,7 +41,7 @@ describe('renderAnnotationsSvg', () => {
     )
   })
   it('places wrapped label lines and explicit breaks at the same baselines, escaping XML', () => {
-    const svg = renderAnnotationsSvg(
+    const svg = renderWithColor(
       [
         {
           kind: 'label',
@@ -51,7 +55,13 @@ describe('renderAnnotationsSvg', () => {
         }
       ],
       100,
-      100
+      100,
+      ACCENT,
+      // Drawn no wider than laid out, so no line is narrowed.
+      new Map([
+        [labelLineKey(13, 'WW'), 20],
+        [labelLineKey(13, '<&"'), 20]
+      ])
     )
     expect(svg.split('</defs>')[1]).toBe(
       '<rect x="7" y="5" width="60" height="60.65" rx="4" fill="#f97316" />' +
@@ -61,6 +71,45 @@ describe('renderAnnotationsSvg', () => {
         '<text x="15" y="57.555" xml:space="preserve">&lt;&amp;&quot;</text></g></svg>'
     )
   })
+  it('narrows a line drawn wider than its Inter width to that width, from where it starts', () => {
+    const label: Label = {
+      kind: 'label',
+      id: 't',
+      x: 7,
+      y: 5,
+      text: '111.111.111.111\n12:00',
+      color: '#ef4444',
+      size: 'M'
+    }
+    const drawn = new Map([
+      [labelLineKey(13, '111.111.111.111'), 92],
+      [labelLineKey(13, '12:00'), 20]
+    ])
+    expect(renderWithColor([label], 120, 60, ACCENT, drawn).split('</defs>')[1]).toBe(
+      '<rect x="7" y="5" width="95" height="43.1" rx="4" fill="#ef4444" />' +
+        '<g font-family="Inter Variable, Arial, sans-serif" font-size="13" font-weight="600" fill="#ffffff">' +
+        '<text x="15" y="22.455" transform="matrix(0.852 0 0 1 2.22 0)" xml:space="preserve">111.111.111.111</text>' +
+        '<text x="15" y="40.005" xml:space="preserve">12:00</text></g></svg>'
+    )
+  })
+
+  it('refuses to draw a label line it has no measured width for', () => {
+    const label: Label = {
+      kind: 'label',
+      id: 't',
+      x: 0,
+      y: 0,
+      text: 'a\n b',
+      color: '#ef4444',
+      size: 'S'
+    }
+    const drawn = new Map([[labelLineKey(11, 'a'), 6]])
+    expect(() => renderWithColor([label], 50, 50, ACCENT, drawn)).toThrow(
+      'The report cannot draw a label line whose width it did not measure.'
+    )
+    expect(() => renderWithColor([label], 50, 50, ACCENT)).toThrow('did not measure')
+  })
+
   it('returns empty SVG for empty shapes', () => {
     const svg = renderAnnotationsSvg([], 100, 80)
     expect(svg).toContain('<svg')

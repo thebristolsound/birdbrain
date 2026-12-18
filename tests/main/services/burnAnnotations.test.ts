@@ -3,6 +3,7 @@ import sharp from 'sharp'
 import { burnAnnotations } from '@main/services/burnAnnotations'
 import type { RosterHue } from '@shared/memberHues'
 import type { AnnotationShape, CaptureAnnotations } from '@shared/types'
+import { labelLayout, type Label } from '@shared/annotationLabel'
 
 async function makeWhitePng(width: number, height: number, level = 255): Promise<Buffer> {
   return sharp({
@@ -74,6 +75,41 @@ describe('burnAnnotations', () => {
       expect(bright).toBeGreaterThan(15)
     }
   })
+  it('keeps digit-heavy label text inside its fill in any font the report draws with', async () => {
+    const labels: Label[] = [
+      { kind: 'label', id: 'a', x: 10, y: 6, text: '111.111.111.111', size: 'L', color: '#ef4444' },
+      {
+        kind: 'label',
+        id: 'b',
+        x: 10,
+        y: 40,
+        text: '1111 1111 1111 1111',
+        size: 'M',
+        color: '#ef4444'
+      }
+    ]
+    const at = await pixels(
+      await burnAnnotations(await makeWhitePng(240, 70, 128), {
+        captureId: 'cap',
+        schemaVersion: 1,
+        shapes: labels,
+        imageWidth: 240,
+        imageHeight: 70,
+        updatedAt: '2026-12-18T00:00:00.000Z',
+        updatedBy: null
+      })
+    )
+    for (const label of labels) {
+      const { w, h } = labelLayout(label)
+      let ink = 0
+      for (let y = label.y; y < label.y + h; y++) {
+        for (let x = label.x + w; x < 240; x++) expect(at(x, y)).toEqual(GREY)
+        for (let x = label.x; x < label.x + w; x++) if (at(x, y)[1] > 200) ink++
+      }
+      expect(ink).toBeGreaterThan(40)
+    }
+  })
+
   it('returns the original PNG unchanged when there are no shapes', async () => {
     const orig = await makeWhitePng(100, 100)
     const annotations: CaptureAnnotations = {

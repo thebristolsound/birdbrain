@@ -20,6 +20,27 @@ const advances = [
 ]
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' })
 
+// Characters XML 1.0 forbids: C0 controls but tab and the line ends, U+FFFE, U+FFFF and an
+// unpaired surrogate. The report is SVG, and one of them stops the whole export.
+export const XML_FORBIDDEN =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+/** Label text as it may be stored: what XML forbids removed, and every line end a newline. */
+export function cleanLabelText(text: string): string {
+  return text.replace(new RegExp(XML_FORBIDDEN.source, 'g'), '').replace(/\r\n?/g, '\n')
+}
+
+function advanceOf(segment: string, fontSize: number): number {
+  return ((advances[segment.charCodeAt(0) - 32] ?? 1000) * fontSize) / 1000
+}
+
+/** How wide a line of label text is in Inter at this size, as the box was laid out for it. */
+export function lineWidth(line: string, fontSize: number): number {
+  let width = 0
+  for (const { segment } of graphemes.segment(line)) width += advanceOf(segment, fontSize)
+  return width
+}
+
 export function labelLayout(label: Label) {
   const fontSize = LABEL_SIZES[label.size]
   const lineHeight = fontSize * LABEL_LINE_HEIGHT
@@ -32,7 +53,7 @@ export function labelLayout(label: Label) {
     let breakAt = 0
     let breakWidth = 0
     for (const { segment } of graphemes.segment(paragraph)) {
-      const advance = ((advances[segment.charCodeAt(0) - 32] ?? 1000) * fontSize) / 1000
+      const advance = advanceOf(segment, fontSize)
       if (width + advance > limit && segment !== ' ') {
         // Break at a space when possible, otherwise split a long word.
         lines.push(line.slice(0, breakAt || line.length).trimEnd())
@@ -56,6 +77,8 @@ export function labelLayout(label: Label) {
     w: label.wrapWidth ?? Math.ceil(widest) + 2 * LABEL_PAD_X,
     h: Math.round(lines.length * lineHeight * 100) / 100 + 2 * LABEL_PAD_Y,
     lines,
+    // Each line's width in Inter, which the report holds its drawn text to.
+    widths: lines.map((line) => lineWidth(line, fontSize)),
     fontSize,
     lineHeight,
     ink: ['#f97316', '#facc15', '#22c55e'].includes(label.color.toLowerCase())

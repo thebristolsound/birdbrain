@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Trash2 } from 'lucide-react'
 import type {
@@ -28,7 +28,14 @@ export function useDeleteToast(editor: EditorApi, annotating: boolean) {
     setSeen(deletion)
     setShown(deletion)
   }
+  // Leaving annotating ends the offer, so starting again does not bring it back.
+  if (!annotating && shown) setShown(null)
   const current = shown && annotating && shown.step === step ? shown : null
+  // The editor's latest step, which a click on a toast still fading out reads.
+  const stepRef = useRef(step)
+  useLayoutEffect(() => {
+    stepRef.current = step
+  })
 
   useEffect(() => {
     if (!current) return
@@ -39,7 +46,8 @@ export function useDeleteToast(editor: EditorApi, annotating: boolean) {
   return {
     deletion: current,
     undo: () => {
-      if (current?.undoable) undo()
+      // Only the delete it reports, once: a second click on the fading toast undoes nothing.
+      if (current?.undoable && current.step === stepRef.current) undo()
       setShown(null)
     }
   }

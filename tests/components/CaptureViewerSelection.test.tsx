@@ -295,3 +295,32 @@ describe('deleting the selection', () => {
     }
   })
 })
+
+describe('fixes from review', () => {
+  it('leaves the arrow keys to a focused slider', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('select r1'))
+    const slider = document.createElement('input')
+    slider.type = 'range'
+    document.body.append(slider)
+    try {
+      slider.focus()
+      expect(fireEvent.keyDown(slider, { key: 'ArrowRight' })).toBe(true)
+      expect(shapes()).toBe('r1@10,10 r2@100,10 p@500,500')
+    } finally {
+      slider.remove()
+    }
+  })
+
+  it('does not offer the Undo again when annotating starts again', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('select r1'))
+    press('Delete')
+    expect(toastText()).not.toBeNull()
+    press('Escape')
+    await waitFor(() => expect(toastText()).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Annotate' }))
+    await screen.findByTestId('annotation-bar')
+    expect(toastText()).toBeNull()
+  })
+})

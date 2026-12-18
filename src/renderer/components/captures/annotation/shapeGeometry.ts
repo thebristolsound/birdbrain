@@ -256,6 +256,22 @@ export function finishDrawn(shape: AnnotationShape): AnnotationShape | null {
   return shape
 }
 
+/** The corner or end of a shape nearest a point: where the readout of a drag sits. */
+export function nearestCorner(shape: AnnotationShape, p: Point): Point {
+  if (shape.kind === 'arrow') {
+    const toStart = Math.hypot(p.x - shape.x1, p.y - shape.y1)
+    const toEnd = Math.hypot(p.x - shape.x2, p.y - shape.y2)
+    return toStart < toEnd ? { x: shape.x1, y: shape.y1 } : { x: shape.x2, y: shape.y2 }
+  }
+  if (shape.kind === 'pin') return { x: shape.x, y: shape.y }
+  const right = shape.x + shape.w
+  const bottom = shape.y + shape.h
+  return {
+    x: Math.abs(p.x - shape.x) < Math.abs(p.x - right) ? shape.x : right,
+    y: Math.abs(p.y - shape.y) < Math.abs(p.y - bottom) ? shape.y : bottom
+  }
+}
+
 /** The size readout: width by height, or an arrow's length and angle, in image pixels. */
 export function readout(shape: AnnotationShape): string | null {
   if (shape.kind === 'arrow') {

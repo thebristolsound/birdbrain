@@ -6,6 +6,7 @@ import {
   UNDO_LIMIT,
   useAnnotationEditor
 } from '@renderer/components/captures/annotation/useAnnotationEditor'
+import { useDeleteToast } from '@renderer/components/captures/annotation/DeleteToast'
 
 const rect = (id: string, x = 10): AnnotationShape => ({
   kind: 'rect',
@@ -182,5 +183,25 @@ describe('the undo history', () => {
     expect(result.current.shapes).toEqual([rect('r1', 5)])
     for (let i = 0; i < UNDO_LIMIT; i++) act(() => result.current.redo())
     expect(result.current.shapes).toEqual([rect('r1', UNDO_LIMIT + 5)])
+  })
+})
+
+describe('the delete toast', () => {
+  it('undoes its delete once, however often a toast fading out is clicked', () => {
+    const { result } = renderHook(() => {
+      const editor = useAnnotationEditor({
+        initialShapes: [rect('r1'), rect('r2', 100)],
+        onPinRemoved: () => undefined
+      })
+      return { editor, toast: useDeleteToast(editor, true) }
+    })
+    act(() => result.current.editor.updateShape(rect('r2', 150)))
+    act(() => result.current.editor.select('r1'))
+    act(() => result.current.editor.removeSelected())
+    // The toast fading out keeps the Undo it was drawn with.
+    const fadingUndo = result.current.toast.undo
+    act(() => fadingUndo())
+    act(() => fadingUndo())
+    expect(result.current.editor.shapes).toEqual([rect('r1'), rect('r2', 150)])
   })
 })

@@ -123,6 +123,8 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
         return
       }
       const nudge = NUDGES[e.key]
+      // A slider, such as the stroke width, keeps its own arrow keys.
+      if (nudge && e.target instanceof HTMLInputElement && e.target.type === 'range') return
       if (nudge) {
         // Annotating keeps the arrow keys, with or without a selection: they never page to
         // another Capture.

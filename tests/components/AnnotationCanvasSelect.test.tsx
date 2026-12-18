@@ -139,7 +139,8 @@ function press(p: Point, on: string | null = null, init: MouseEventInit = {}) {
 }
 const move = (p: Point, init: MouseEventInit = {}) =>
   fireEvent.mouseMove(content(), { ...at(p), buttons: 1, ...init })
-const release = (p: Point) => fireEvent.mouseUp(content(), { ...at(p), button: 0 })
+const release = (p: Point, init: MouseEventInit = {}) =>
+  fireEvent.mouseUp(content(), { ...at(p), button: 0, ...init })
 
 /** A press, one move and a release where the move ended. */
 function drag(from: Point, to: Point, on: string | null = null, init: MouseEventInit = {}) {
@@ -400,7 +401,7 @@ describe('resizing from a handle', () => {
   it('keeps a rectangle square with Shift', () => {
     press([310, 210], 'handle-se')
     move([410, 220], { shiftKey: true })
-    release([410, 220])
+    release([410, 220], { shiftKey: true })
     expect(editor.shapes[0]).toEqual({ ...RECT, w: 300, h: 300 })
   })
 
@@ -417,13 +418,17 @@ describe('resizing from a handle', () => {
     expect(editor.shapes).toEqual(LAYER)
   })
 
-  it('reads out the size in image pixels beside the pointer, until the release', () => {
+  it('reads out the size in image pixels beside the dragged corner, until the release', () => {
     press([310, 210], 'handle-se')
     move([410, 260])
     const box = readoutText() as HTMLElement
     expect(box.textContent).toBe('300 × 150')
-    // The pointer is at (205, 130) on screen; the readout sits 10 px below and right of it.
-    expect([box.style.left, box.style.top]).toEqual(['215px', '140px'])
+    // The corner is at (400, 250), (200, 125) on screen; the readout sits 10 px below and right.
+    expect([box.style.left, box.style.top, box.style.transform]).toEqual([
+      '210px',
+      '135px',
+      'translate(0, 0)'
+    ])
     release([410, 260])
     expect(readoutText()).toBeNull()
   })
@@ -448,7 +453,7 @@ describe('drawing', () => {
     pick('rect')
     press([50, 50])
     move([250, 100], { shiftKey: true })
-    release([250, 100])
+    release([250, 100], { shiftKey: true })
     expect(editor.shapes[LAYER.length]).toMatchObject({ x: 50, y: 50, w: 200, h: 200 })
   })
 
@@ -458,7 +463,7 @@ describe('drawing', () => {
     move([300, 300], { shiftKey: true })
     expect(readoutText()?.textContent).toBe('283 px · 315°')
     move([300, 110], { shiftKey: true })
-    release([300, 110])
+    release([300, 110], { shiftKey: true })
     const arrow = editor.shapes[LAYER.length] as typeof ARROW
     expect(arrow.x2).toBeCloseTo(100 + Math.hypot(200, 10))
     expect(arrow.y2).toBeCloseTo(100)
@@ -516,5 +521,112 @@ describe('the entrance of a shape just drawn', () => {
     const id = editor.draft!.id
     release([300, 200])
     expect(slotOf(id).scaleX()).toBe(1)
+  })
+})
+
+describe('fixes from review', () => {
+  const step = () => editor.step
+
+  it('keeps the readout inside the viewer at its right and bottom edges', () => {
+    act(() => editor.select('r'))
+    press([310, 210], 'handle-se')
+    move([1900, 1560])
+    const box = readoutText() as HTMLElement
+    // The corner is at (1890, 1550), (945, 775) on a 1000 by 800 viewer, so the readout sits
+    // above and to the left of it.
+    expect([box.style.left, box.style.top, box.style.transform]).toEqual([
+      '935px',
+      '765px',
+      'translate(-100%, -100%)'
+    ])
+    release([1900, 1560])
+  })
+
+  it('follows Shift pressed or let go with the pointer still, while resizing', () => {
+    act(() => editor.select('r'))
+    press([310, 210], 'handle-se')
+    move([410, 220])
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+    expect(readoutText()?.textContent).toBe('300 × 300')
+    release([410, 220], { shiftKey: true })
+    expect(editor.shapes[0]).toEqual({ ...RECT, w: 300, h: 300 })
+
+    press([410, 410], 'handle-se')
+    move([500, 410], { shiftKey: true })
+    fireEvent.keyUp(window, { key: 'Shift', shiftKey: false })
+    release([500, 410])
+    expect(editor.shapes[0]).toEqual({ ...RECT, w: 390, h: 300 })
+  })
+
+  it('changes nothing for Shift pressed on a handle before the pointer moves', () => {
+    act(() => editor.select('r'))
+    // An earlier resize leaves its last pointer position behind.
+    drag([310, 210], [900, 900], 'handle-se')
+    act(() => editor.undo())
+    act(() => editor.select('r'))
+    press([310, 210], 'handle-se')
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+    expect(readoutText()).toBeNull()
+    release([310, 210], { shiftKey: true })
+    expect(editor.shapes[0]).toEqual(RECT)
+  })
+
+  it('follows Shift pressed with the pointer still, while drawing', () => {
+    pick('rect')
+    press([50, 50])
+    move([250, 100])
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
+    expect(readoutText()?.textContent).toBe('200 × 200')
+    release([250, 100], { shiftKey: true })
+    expect(editor.shapes[LAYER.length]).toMatchObject({ x: 50, y: 50, w: 200, h: 200 })
+  })
+
+  it('stores nothing for a handle that slips less than 3 screen pixels', () => {
+    act(() => editor.select('r'))
+    const before = step()
+    press([310, 210], 'handle-se')
+    move([312, 212])
+    release([312, 212])
+    expect(step()).toBe(before)
+    expect(editor.shapes).toEqual(LAYER)
+  })
+
+  it('stores nothing when the shape is let go, deleted or annotating ends mid-resize', () => {
+    act(() => editor.select('r'))
+    press([310, 210], 'handle-se')
+    move([410, 260])
+    act(() => editor.select(null))
+    release([410, 260])
+    expect(editor.shapes).toEqual(LAYER)
+
+    act(() => editor.select('r'))
+    press([310, 210], 'handle-se')
+    move([410, 260])
+    act(() => editor.removeSelected())
+    const afterDelete = step()
+    release([410, 260])
+    expect(step()).toBe(afterDelete)
+    act(() => editor.undo())
+    expect(editor.shapes).toEqual(LAYER)
+
+    act(() => editor.select('r'))
+    press([310, 210], 'handle-se')
+    move([410, 260])
+    editable = false
+    rerender(<Harness />)
+    release([410, 260])
+    editable = true
+    rerender(<Harness />)
+    expect(editor.shapes).toEqual(LAYER)
+  })
+
+  it('rings a pin the legend selects while reading, with no handles', () => {
+    editable = false
+    rerender(<Harness />)
+    act(() => editor.select('p'))
+    const ring = Konva.stages[0].getLayers()[2].findOne<Konva.Circle>('Circle')
+    expect([ring?.x(), ring?.y(), ring?.radius()]).toEqual([1500, 1000 - 36.8, 26 + 8])
+    act(() => editor.select('r'))
+    expect(handles()).toHaveLength(0)
   })
 })

@@ -234,10 +234,13 @@ export function AnnotationEditor(props: Props) {
         imageHeight={imageHeight}
         pinHue={bundle?.annotations?.authorHue}
         shapes={overlayVisible ? editor.shapes : []}
-        draft={overlayVisible ? editor.draft : null}
+        // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
+        // committed by the next release.
+        draft={overlayVisible && annotating ? editor.draft : null}
         selectedId={editor.selectedId}
         onSelect={(id) => {
-          // Reading selects nothing: a selection is the start of an edit.
+          // A click on the canvas selects nothing while reading, where a selection would be the
+          // start of an edit.
           if (!annotating) return
           editor.select(id)
           if (id === null) closePopover()

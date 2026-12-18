@@ -15,13 +15,19 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
   AnnotationCanvas: (props: {
     shapes: AnnotationShape[]
+    draft: AnnotationShape | null
     editable: boolean
+    onSelect: (id: string | null) => void
     onDraftBegin: (shape: AnnotationShape) => void
     onDraftCommit: () => void
   }) => (
     <div>
       <span data-testid="canvas-shapes">{props.shapes.map((s) => s.id).join(',')}</span>
+      <span data-testid="canvas-draft">{props.draft?.id ?? ''}</span>
       <span data-testid="canvas-editable">{String(props.editable)}</span>
+      {props.shapes.map((s) => (
+        <button key={s.id} onClick={() => props.onSelect(s.id)}>{`select ${s.id}`}</button>
+      ))}
       <button
         onClick={() =>
           props.onDraftBegin({
@@ -38,7 +44,10 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
       >
         begin draft
       </button>
-      <button onClick={() => props.onDraftCommit()}>commit draft</button>
+      {/* As the stage's mouseup: a release commits only a draft it was given, while editable. */}
+      <button onClick={() => props.editable && props.draft && props.onDraftCommit()}>
+        commit draft
+      </button>
     </div>
   )
 }))
@@ -214,6 +223,73 @@ describe('starting and leaving', () => {
     expect(useAppStore.getState().annotating).toBe(true)
     press('Escape')
     expect(useAppStore.getState().annotating).toBe(false)
+  })
+
+  it('closes the color panel on Esc from its stroke slider', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Color and stroke'))
+    const slider = within(screen.getByTestId('annotation-style-panel')).getByRole('slider')
+    slider.focus()
+    fireEvent.keyDown(slider, { key: 'Escape' })
+    expect(screen.queryByTestId('annotation-style-panel')).toBeNull()
+    expect(useAppStore.getState().annotating).toBe(true)
+  })
+
+  it('drops a shape half drawn when Esc leaves, so no later release saves it', async () => {
+    await startAnnotating()
+    fireEvent.click(button('Rectangle'))
+    fireEvent.click(screen.getByText('begin draft'))
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('drawn')
+
+    press('Escape')
+    expect(useAppStore.getState().annotating).toBe(false)
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('')
+    press('e')
+    await screen.findByTestId('annotation-bar')
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('')
+    fireEvent.click(screen.getByText('commit draft'))
+    expect(screen.getByTestId('canvas-shapes').textContent).toBe('saved')
+    // Longer than the 800 ms an unsaved canvas waits for its save.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1000)))
+    expect(window.birdbrain.annotations.save).not.toHaveBeenCalled()
+  })
+
+  it('draws no draft while reading, however annotating ends', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('begin draft'))
+    act(() => useAppStore.getState().setAnnotating(false))
+    expect(screen.getByTestId('canvas-draft').textContent).toBe('')
+  })
+
+  it('leaves nothing selected for the next time annotating starts', async () => {
+    await startAnnotating()
+    fireEvent.click(screen.getByText('select saved'))
+    expect(button('Delete selected shape').disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /^Done/ }))
+    press('e')
+    await screen.findByTestId('annotation-bar')
+    expect(button('Delete selected shape').disabled).toBe(true)
+  })
+
+  it('starts again on Select when Space held the Hand as the Operator left', async () => {
+    await startAnnotating()
+    press('x')
+    press(' ')
+    expect(button('Hand').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /^Done/ }))
+    press('e')
+    await screen.findByTestId('annotation-bar')
+    fireEvent.keyUp(window, { key: ' ' })
+    expect(button('Select').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('keeps the Hand when Space is let go after the annotations were hidden', async () => {
+    await startAnnotating()
+    press('x')
+    press(' ')
+    fireEvent.click(button('Hide annotations'))
+    fireEvent.keyUp(window, { key: ' ' })
+    expect(button('Hand').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('ends when the Capture turns out to have no screenshot', async () => {

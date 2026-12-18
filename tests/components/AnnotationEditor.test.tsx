@@ -372,9 +372,26 @@ describe('AnnotationEditor reading and annotating', () => {
   it('ignores a key another handler has already taken', async () => {
     renderEditor()
     await screen.findByText('canvas pin 1')
-    const taken = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
-    taken.preventDefault()
-    window.dispatchEvent(taken)
+    for (const key of ['r', 'Escape']) {
+      const taken = new KeyboardEvent('keydown', { key, cancelable: true })
+      taken.preventDefault()
+      // Through fireEvent, which draws what the key changed before the checks below read it.
+      fireEvent(window, taken)
+    }
+    expect(tool()).toBe('select')
+    expect(mode()).toBe('annotating')
+  })
+
+  it('leaves Escape in the pin note to the note, so one press closes one layer', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    menuOpen = true
+    const edit = within(screen.getByTestId('pin-popover')).getByTitle('Edit note')
+    edit.focus()
+
+    fireEvent.keyDown(edit, { key: 'Escape' })
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(menuOpen).toBe(true)
     expect(mode()).toBe('annotating')
   })
 
@@ -405,6 +422,10 @@ describe('AnnotationEditor reading and annotating', () => {
     expect(first.getAttribute('aria-expanded')).toBe('false')
     // Reading still shows the pins and their notes.
     expect(screen.getByTestId('pin-legend')).toBeDefined()
+    // Closed, not only hidden: annotating again opens no note.
+    press('e')
+    expect(mode()).toBe('annotating')
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
   })
 })
 

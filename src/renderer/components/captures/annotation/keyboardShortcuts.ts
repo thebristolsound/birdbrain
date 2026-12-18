@@ -30,11 +30,32 @@ export const TOOL_KEYS: Record<string, AnnotationTool> = {
   p: 'pin'
 }
 
+// Inputs that take no typing. The stroke width's slider is one, so Escape on it still closes its
+// panel.
+const UNTYPED_INPUTS = new Set([
+  'range',
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'color',
+  'file',
+  'image'
+])
+
 function isTypingTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
   if (!el) return false
   const tag = el.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+  if (tag === 'INPUT') return !UNTYPED_INPUTS.has((el as HTMLInputElement).type)
+  return tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
+// A dialog that holds the focus, such as the pin note, closes itself on Escape, so one press
+// closes one layer.
+function insideDialog(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[role="dialog"]') !== null
 }
 
 // A dialog, the command palette, or a menu or popover that carries the guard attribute owns the
@@ -50,10 +71,14 @@ function overlayOwnsKeys(): boolean {
 export function useAnnotationKeyboardShortcuts(b: Bindings): void {
   const ref = useRef(b)
   ref.current = b
+  // The tool a held Space puts back when it is released.
+  const toolBeforeSpace = useRef<AnnotationTool | null>(null)
+  // Leaving puts the tool down, so a Space still held then has nothing to put back.
+  useEffect(() => {
+    if (!b.annotating) toolBeforeSpace.current = null
+  }, [b.annotating])
 
   useEffect(() => {
-    let toolBeforeSpace: AnnotationTool | null = null
-
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTypingTarget(e.target) || overlayOwnsKeys()) return
       const c = ref.current
@@ -68,6 +93,7 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
       }
 
       if (e.key === 'Escape') {
+        if (insideDialog(e.target)) return
         c.escape()
         // The Capture list clears its own selection on an Escape nobody handled.
         e.preventDefault()
@@ -85,8 +111,8 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
         return
       }
       if (e.key === ' ' && !e.repeat) {
-        if (toolBeforeSpace === null) {
-          toolBeforeSpace = c.getTool()
+        if (toolBeforeSpace.current === null) {
+          toolBeforeSpace.current = c.getTool()
           c.setTool('hand')
         }
         e.preventDefault()
@@ -117,11 +143,12 @@ export function useAnnotationKeyboardShortcuts(b: Bindings): void {
     }
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === ' ' && toolBeforeSpace !== null) {
-        ref.current.setTool(toolBeforeSpace)
-        toolBeforeSpace = null
-        e.preventDefault()
-      }
+      const held = toolBeforeSpace.current
+      if (e.key !== ' ' || held === null) return
+      toolBeforeSpace.current = null
+      // Hiding the annotations while Space was held disabled a drawing tool.
+      if (ref.current.canUseTool(held)) ref.current.setTool(held)
+      e.preventDefault()
     }
 
     // In the capture phase, so the editor's Escape is seen and marked handled before the Capture

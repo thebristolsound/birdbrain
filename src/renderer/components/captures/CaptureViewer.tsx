@@ -558,11 +558,12 @@ function ScreenshotTabPanel({
     return true
   }
 
-  // Reading starts with no tool and nothing selected. It has no show or hide control, so it
-  // shows the annotations again rather than keep them hidden out of reach.
+  // Reading starts with no tool, nothing selected and no shape half drawn. It has no show or hide
+  // control, so it shows the annotations again rather than keep them hidden out of reach.
   const leave = () => {
     setStyleOpen(false)
     setOverlayVisible(true)
+    editor.cancelDraft()
     editor.select(null)
     editor.setTool('select')
     onStopAnnotating()

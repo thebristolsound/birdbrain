@@ -846,7 +846,11 @@ export interface SaveAnnotationsParams {
 export interface UpsertAnnotationPinParams {
   captureId: string
   id?: string
+  // Plain text, used when no document is given.
   body: string
+  // The note as a document, with its Mentions (#2540). It wins over `body`, and the pin's own
+  // copy is the plain text derived from it.
+  bodyDoc?: string
 }
 
 export interface BulkCreateSelectorsParams {

@@ -849,7 +849,8 @@ describe('caseArchive import', () => {
     const imported = listCaptures(newCaseId)
     expect(imported).toHaveLength(2)
     expect(imported.map((c) => c.hash).sort()).toEqual([...originalHashes].sort())
-    expect(listNotes(newCaseId)).toHaveLength(2)
+    // The two notes, and the Note the import writes for the archive's pin (#2540).
+    expect(listNotes(newCaseId)).toHaveLength(3)
     expect(listSelectors(newCaseId)).toHaveLength(1)
 
     // files landed under the new case dir, named by each capture's (possibly
@@ -887,6 +888,31 @@ describe('caseArchive import', () => {
     expect(getAnnotations(restored.id).pins.map((p) => [p.number, p.body])).toEqual([
       [1, 'Pin body']
     ])
+  })
+
+  // #2540: a pin and its Note keep one id, so the import looks for a pin's id among Notes too. Here
+  // the pin is gone from this database and a Note that outlived it holds its id in another Case.
+  it('restores an earlier archive beside a Case that still has a Note under the pin id', async () => {
+    getDb().prepare("DELETE FROM annotation_pins WHERE id = 'pin-1'").run()
+    const elsewhere = createCase({ name: 'Elsewhere' }).id
+    getDb()
+      .prepare(
+        `INSERT INTO notes (id, case_id, title, body, created_at, updated_at)
+         VALUES ('pin-1', ?, '', 'The note that outlived its pin', ?, ?)`
+      )
+      .run(elsewhere, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')
+
+    const { newCaseId } = await importCaseArchive(archivePath)
+
+    const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
+    const [pin] = getAnnotations(restored.id).pins
+    expect(pin.id).not.toBe('pin-1')
+    expect([pin.body, pin.noteState]).toEqual(['Pin body', 'note'])
+    expect(getNote(pin.id)).toMatchObject({ caseId: newCaseId, body: 'Pin body' })
+    expect(getNote('pin-1')).toMatchObject({
+      caseId: elsewhere,
+      body: 'The note that outlived its pin'
+    })
   })
 
   it('imports a version-16 archive as it did before the bump to 17', async () => {
@@ -1397,7 +1423,8 @@ describe('caseArchive import', () => {
     const { newCaseId, report } = await importCaseArchive(archivePath)
     expect(report.verification.overallValid).toBe(true)
     expect(listCaptures(newCaseId)).toHaveLength(2)
-    expect(listNotes(newCaseId)).toHaveLength(2)
+    // The two notes, and the Note the import writes for the archive's pin (#2540).
+    expect(listNotes(newCaseId)).toHaveLength(3)
     const analyses = getDb()
       .prepare('SELECT COUNT(*) AS n FROM capture_analyses WHERE case_id = ?')
       .get(newCaseId) as { n: number }
@@ -1646,7 +1673,20 @@ describe('caseArchive import', () => {
       expect(sorted(imported.noteTags)).toEqual(sorted(source.noteTags))
       expect(sorted(imported.annotations)).toEqual(sorted(source.annotations))
       expect(sorted(imported.annotationPins)).toEqual(sorted(source.annotationPins))
-      expect(syncColumns(imported.notes)).toEqual(syncColumns(source.notes))
+      // The archive's pin-1 has no Note, as an earlier release wrote it, and the import gives it one,
+      // unsigned (#2540).
+      expect(syncColumns(imported.notes)).toEqual(
+        syncColumns([
+          ...source.notes,
+          {
+            id: 'pin-1',
+            author_installation_id: null,
+            version: 0,
+            deleted_at: null,
+            row_signature: null
+          }
+        ])
+      )
       expect(imported.annotations.map((a) => a.author_installation_id).sort()).toEqual([
         REMOTE,
         null

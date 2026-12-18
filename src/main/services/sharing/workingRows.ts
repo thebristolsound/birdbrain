@@ -16,6 +16,7 @@ import {
   maxLocalVersion,
   noteReferencedCases,
   ownLiveRowsOnCapture,
+  ownNotesLinkingUnshared,
   ownUnsignedRowsInCase,
   readRow,
   recordAuthorRowCursor,
@@ -188,11 +189,13 @@ export function settleRowsOnDeletedCapture(
 ): void {
   withTransaction(() => {
     if (!isSharedCaseId(caseId)) {
-      removeExhibitDependents(captureId)
-      removeCaptureDependents(captureId)
+      clearNoteLinksSigned([captureId], () => {
+        removeExhibitDependents(captureId)
+        removeCaptureDependents(captureId)
+      })
       return
     }
-    clearUnsharedNoteLinks(captureId)
+    clearNoteLinksSigned([captureId], () => clearUnsharedNoteLinks(captureId))
     if (!chained) {
       removeOwnRowsOnCapture(captureId)
     } else {
@@ -204,6 +207,25 @@ export function settleRowsOnDeletedCapture(
       }
     }
     recordDeletedCapture(captureId, caseId)
+  })
+}
+
+// Clears, through `clear`, the link of notes of a Case nobody shared to the Captures `captureIds`,
+// and signs this installation's notes among them again when their signature verified before the
+// change: `capture_id` is a signed column, and a Note left with its old signature would be refused
+// by every member after a later share (storage design, "Clearing a link must not break a
+// signature"). Every pin has a Note linked to its Capture (#2540), so this is the common case.
+export function clearNoteLinksSigned(
+  captureIds: string[],
+  clear: () => void,
+  exceptCaseIds: string[] = []
+): void {
+  withTransaction(() => {
+    const verified = ownNotesLinkingUnshared(captureIds, exceptCaseIds).filter((id) =>
+      rowVerifiesAsOwn('notes', { id })
+    )
+    clear()
+    for (const id of verified) signLocalRow('notes', { id })
   })
 }
 
@@ -232,6 +254,12 @@ const PARENT_ROWS: Partial<Record<SyncedTable, Array<{ parent: SyncedTable; colu
 function verifiesAsOwn(row: StoredRow): boolean {
   const [wire] = toWireRows([row], getInstallationId())
   return wire !== undefined && verifyWireRow(wire, getPublicKeyPem())
+}
+
+// Whether this installation's row under `key` is held and verifies as a member's copy checks it.
+export function rowVerifiesAsOwn(table: SyncedTable, key: RowKey): boolean {
+  const row = readRow(table, key, null)
+  return row !== undefined && verifiesAsOwn(row)
 }
 
 // The Owner's rows a Case held before rows were signed (#1910, rulings of 21 and 22 October

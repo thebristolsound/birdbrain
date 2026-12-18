@@ -36,7 +36,8 @@ import {
   collectAnnotationsForCase,
   collectAnnotationPinsForCase,
   importAnnotationRows,
-  importAnnotationPinRows
+  importAnnotationPinRows,
+  writeImportedPinNotes
 } from '@main/services/annotations'
 import { getStorageRoot } from '@main/services/storage'
 import {
@@ -1124,11 +1125,17 @@ export async function importCaseArchive(
     own_identifiers: data.ownIdentifiers ?? [],
     investigation_runs: data.investigationRuns ?? []
   }
+  // A pin and its Note keep one id (#2540), so an id of either is looked for in both tables: an
+  // earlier archive can carry a pin whose id is free among pins and taken in `notes`, by the Note
+  // that outlived the pin in another Case. The one map then moves the pin and its Note together.
+  const PIN_NOTE_TABLES = ['notes', 'annotation_pins'] as const
+  const probed = (table: (typeof ID_PROBE_TABLES)[number]): readonly string[] =>
+    (PIN_NOTE_TABLES as readonly string[]).includes(table) ? PIN_NOTE_TABLES : [table]
   for (const table of ID_PROBE_TABLES) {
     for (const row of tableRows[table]) {
       const oldId = row.id as string | undefined
       if (!oldId || idMap[oldId]) continue
-      if (hasRowWithId(table, oldId)) idMap[oldId] = randomUUID()
+      if (probed(table).some((t) => hasRowWithId(t, oldId))) idMap[oldId] = randomUUID()
     }
   }
   const mapId = (id: string): string => idMap[id] ?? id
@@ -1357,6 +1364,8 @@ function insertImportedRows(
   extractedDataRepo.importExtractedDataRows(data.extractedData, ctx)
   waybackRefRepo.importWaybackRefRows(data.captureArchiveRefs, ctx)
   noteRepo.importNoteRows(data.notes, ctx)
+  // After the notes, so a pin whose Note the archive carries keeps that Note (#2540).
+  writeImportedPinNotes(newCaseId)
   // Strictly after the notes, whose rows note_tags has a foreign key onto. An
   // archive written before schemaVersion 4 carries no key at all (#391).
   tagRepo.importNoteTagRows(data.noteTags ?? [], ctx)

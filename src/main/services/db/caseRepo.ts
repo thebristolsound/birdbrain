@@ -4,6 +4,7 @@ import { isAutoCaptureExclusionMode } from '@shared/types'
 import type { CreateCaseParams, UpdateCaseParams } from '@shared/ipc'
 import { getDb, type ImportCtx } from '@main/services/db/core'
 import { removeCaseDependents } from '@main/services/db/workingRowRepo'
+import { clearNoteLinksSigned } from '@main/services/sharing/workingRows'
 
 // Every case id, archived ones included, in a stable order. The Exhibit-model
 // backfill needs the archived Cases too: an archived Case is still evidence and
@@ -145,7 +146,14 @@ export function hasDemoCase(): boolean {
 export function deleteCase(id: string): boolean {
   const d = getDb()
   const run = d.transaction(() => {
-    removeCaseDependents([id])
+    // A note of another Case nobody shared that links a Capture of this one loses its link, and
+    // this installation's is signed again when it verified (storage design, "Clearing a link
+    // must not break a signature").
+    const captureIds = d
+      .prepare('SELECT id FROM captures WHERE case_id = ?')
+      .pluck()
+      .all(id) as string[]
+    clearNoteLinksSigned(captureIds, () => removeCaseDependents([id]), [id])
     return d.prepare('DELETE FROM cases WHERE id = ?').run(id)
   })
   const result = run()

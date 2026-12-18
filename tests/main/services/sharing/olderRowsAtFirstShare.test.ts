@@ -33,7 +33,7 @@ import {
   mergeTags,
   updateTag
 } from '@main/services/db/tagRepo'
-import { getAnnotations, saveAnnotations, upsertPin } from '@main/services/annotations'
+import { getAnnotations, saveAnnotations } from '@main/services/annotations'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
 import { readStoredZip } from '@main/services/zipRead'
 import { createStoredZip } from '@main/services/zip'
@@ -101,8 +101,15 @@ function writeRows(caseId: string, captureId: string, label: string): Written {
   addTagToCapture({ captureId, tagId: tag.id })
   addTagToNote({ noteId: note.id, tagId: tag.id })
   saveAnnotations({ captureId, shapes: [], imageWidth: 800, imageHeight: 600 })
-  const pin = upsertPin({ captureId, body: `${label} pin` })
-  return { captureId, noteId: note.id, tagId: tag.id, pinId: pin.id }
+  // The pin as a release before its Note (#2540) wrote it: its text in its own row, and no Note.
+  const pinId = `${captureId}-pin`
+  getDb()
+    .prepare(
+      `INSERT INTO annotation_pins (id, capture_id, number, body, created_at, updated_at)
+       VALUES (?, ?, 1, ?, ?, ?)`
+    )
+    .run(pinId, captureId, `${label} pin`, TIME, TIME)
+  return { captureId, noteId: note.id, tagId: tag.id, pinId }
 }
 
 // The six rows in SYNCED_TABLES order.

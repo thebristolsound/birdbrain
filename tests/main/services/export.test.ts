@@ -3235,6 +3235,115 @@ describe('export', () => {
     expect(html).toContain('<li value="4">')
   })
 
+  // A pin's note leaves the app only with its pin, and a selection keeps back the same note in the
+  // legend and in notes.md (#2540, storage design "One rule for a pin's note").
+  describe("a pin's note in an export (#2540)", () => {
+    const mentionOf = (targetId: string) =>
+      JSON.stringify({
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'Compare with ' },
+              { type: 'mention', attrs: { targetType: 'capture', targetId, label: 'Elsewhere' } }
+            ]
+          }
+        ]
+      })
+
+    async function pinnedCaptures() {
+      const white = await sharp({
+        create: { width: 60, height: 60, channels: 3, background: '#ffffff' }
+      })
+        .png()
+        .toBuffer()
+      const add = (url: string) => {
+        const cap = insertCapture({
+          caseId,
+          url,
+          title: url,
+          hash: 'h',
+          timestamp: '2026-04-05T12:00:00.000Z'
+        })
+        writeFileSync(defaultCaptureStore.artifactPaths(caseId, cap.id, 'png').abs, white)
+        saveAnnotations({ captureId: cap.id, shapes: [], imageWidth: 60, imageHeight: 60 })
+        return cap
+      }
+      const selected = add('https://example.com/selected')
+      const other = add('https://example.com/other')
+      upsertPin({ captureId: selected.id, body: 'Plain pin note on the selected page' })
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: mentionOf(other.id) })
+      createNote({ caseId, captureId: selected.id, title: 'Ordinary', body: 'An ordinary note' })
+      return { selected, other }
+    }
+
+    async function exported(
+      include: Partial<ExportOptions['include']>,
+      captureIds?: string[]
+    ): Promise<{ notesMd: string | undefined; report: string }> {
+      const outputPath = join(tempDir, `pins-${Math.random().toString(36).slice(2)}.zip`)
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: false,
+            notes: true,
+            annotations: 'burned',
+            ...include
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...(captureIds ? { captureIds } : {})
+        },
+        captureLifecycle
+      )
+      const entries = readStoredZipEntries(outputPath)
+      return {
+        notesMd: entries.get('notes.md')?.toString('utf-8'),
+        report: entries.get('report.html')!.toString('utf-8')
+      }
+    }
+
+    it('holds no pin text with pins off, and says the pin notes were left out', async () => {
+      await pinnedCaptures()
+      const { notesMd } = await exported({ annotations: 'none' })
+      expect(notesMd).toContain('An ordinary note')
+      expect(notesMd).not.toContain('Plain pin note')
+      expect(notesMd).not.toContain('Compare with')
+      expect(notesMd).toContain(
+        'Pin notes left out: 2 notes on pins are not included here, because this export does ' +
+          'not include pins.'
+      )
+    })
+
+    it('holds pin notes beside the other Notes with pins on, each named by its pin', async () => {
+      await pinnedCaptures()
+      const { notesMd, report } = await exported({})
+      expect(notesMd).toContain('## Pin 1')
+      expect(notesMd).toContain('Plain pin note on the selected page')
+      expect(notesMd).toContain('Compare with @Elsewhere')
+      expect(notesMd).not.toContain('Pin notes left out')
+      expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
+      expect(report).toContain('<li value="2">Compare with @Elsewhere</li>')
+    })
+
+    it('a selection export leaves the same note out of the legend and notes.md', async () => {
+      const { selected } = await pinnedCaptures()
+      const { notesMd, report } = await exported({}, [selected.id])
+      expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
+      expect(report).toContain(
+        '<li value="2">(note left out: it mentions a Capture outside this selection)</li>'
+      )
+      expect(report).not.toContain('Compare with')
+      expect(notesMd).toContain('Plain pin note on the selected page')
+      expect(notesMd).not.toContain('Compare with')
+    })
+  })
+
   it('does not make package claims on the cover of a standalone export', async () => {
     await ingest(caseId, '<html>cover</html>')
     const outputPath = join(tempDir, 'cover-standalone.html')

@@ -101,7 +101,7 @@ import {
 import { createTimestampWorker } from '@main/services/timestampWorker'
 import { runExhibitBackfill, runHeldSigningWork } from '@main/services/exhibitBackfill'
 import { runImportedPathRepair } from '@main/services/importedPathRepair'
-import { emptyUnsharedDeletedPinText } from '@main/services/annotations'
+import { emptyUnsharedDeletedPinText, writeOwnPinNotes } from '@main/services/annotations'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { createRecaptureService } from '@main/services/recapture'
 import { resolveBackgroundWorkers } from '@main/services/backgroundJobPool'
@@ -874,6 +874,10 @@ if (!gotSingleInstanceLock) {
       // the sitting (#2538). After the signing key, which re-signs the emptied rows, and before
       // the sync service, which offers rows to members.
       emptyUnsharedDeletedPinText()
+      // Each of this installation's pins from before #2540 gets its Note, which holds its text.
+      // After the signing key, which signs the Notes, and before the sync service, which offers
+      // them; a migration cannot do it, because migrations run before the key loads.
+      writeOwnPinNotes()
 
       // Build the Selector Lifecycle. Its emitter broadcasts rematched events
       // to every renderer; injecting via factory keeps Electron out of the

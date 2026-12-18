@@ -1360,6 +1360,12 @@ export const LOG_CODES = [
   // startup for one Case (#2538). The note stays until the next launch tries again; the first
   // share and a Case Archive still leave it out.
   'db.deleted_pin_text_failed',
+  // Writing the Note of this installation's pins from before #2540 failed at startup for one
+  // Case. Those pins show their own text until the next launch tries again.
+  'db.pin_notes_failed',
+  // The startup step wrote Notes for this installation's pins (#2540), or found pins whose own
+  // copy differs from their Note, as an older release opened on this database leaves them.
+  'db.pin_notes_written',
   // An imported row whose path the startup repair (#1610) could not point at
   // a file: none or several carry its id, or the directory could not be read.
   // The row keeps the bare Case id as its path and is retried next launch.
@@ -1756,6 +1762,28 @@ export interface Note {
   screenshotPath?: string
   createdAt: string
   updatedAt: string
+  /** The pin this note belongs to (#2540): it has the pin's id, author and Case. */
+  pin?: NotePin
+}
+
+/**
+ * A pin's Note as Notes lists it (#2540). A pin of another member whose installation has not
+ * written its Note yet is listed from the pin's own row, read only, with nothing stored.
+ */
+export interface NotePin {
+  number: number
+  captureId: string
+  /** The Capture was deleted; the note is kept. */
+  captureDeleted: boolean
+  /** Another member's pin, or its own copy listed in place of a Note: read only here. */
+  readOnly: boolean
+}
+
+/** Who deleted a Capture of a Shared Case, and when, as their chain records it. */
+export interface CaptureDeletion {
+  captureId: string
+  operatorName: string
+  timestamp: string
 }
 
 // --- Cross-case recent activity (#403) ---
@@ -1887,10 +1915,22 @@ export interface AnnotationPin {
   id: string
   captureId: string
   number: number
+  // The text the pin shows, by the storage design's read rule (#2540): its Note's text when the
+  // Note is live, nothing when the Note was deleted, and the pin's own copy when no Note exists.
   body: string
   createdAt: string
   updatedAt: string
+  // The Note's document, when the text is a live Note's, so the editor opens it with its Mentions.
+  bodyDoc?: string
+  // Where the text came from: the pin's Note, its deleted Note, or the pin's own copy. 'taken' is
+  // a pin whose id a row of another author or Case holds: it shows its own copy, and no Note can
+  // be written for it, so its editor offers no Mentions.
+  noteState?: PinNoteState
+  // Another member's pin, which this installation reads and does not edit.
+  readOnly?: boolean
 }
+
+export type PinNoteState = 'note' | 'deleted' | 'pin' | 'taken'
 
 export interface AnnotationsBundle {
   annotations: CaptureAnnotations | null

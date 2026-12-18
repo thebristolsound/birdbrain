@@ -95,6 +95,7 @@ import type {
   ExportOptions,
   ExportPreflight,
   HashVerification,
+  AnnotationPin,
   Note,
   TrustedTime
 } from '@shared/types'
@@ -575,6 +576,40 @@ export function noteTravelsWithSelection(
   )
 }
 
+/**
+ * Whether a pin's note may leave with a selection export (storage design 2026-12-17, "One rule for
+ * a pin's note"; #2540): it has no Mention of a Capture of the Case outside the selection. The
+ * legend and notes.md apply the same test, so neither prints what the other leaves out. The pin's
+ * own Capture is selected, or the pin would not be printed.
+ */
+export function pinNoteTravelsWithSelection(
+  pin: Pick<AnnotationPin, 'bodyDoc'>,
+  selectedCaptureIds: ReadonlySet<string>,
+  caseCaptureIds: ReadonlySet<string>
+): boolean {
+  if (!pin.bodyDoc) return true
+  return extractNoteMentions(pin.bodyDoc)
+    .filter((mention) => mention.targetType === 'capture')
+    .every(({ targetId }) => !caseCaptureIds.has(targetId) || selectedCaptureIds.has(targetId))
+}
+
+/** What the legend prints for a pin whose note the selection keeps back, after its number. */
+export const PIN_NOTE_LEFT_OUT = '(note left out: it mentions a Capture outside this selection)'
+
+/**
+ * A pin's note leaves the app only with its pin (storage design, "One rule for a pin's note";
+ * #2540). Pins are included when the screenshots are, with annotations burned in. A pin whose
+ * Capture was deleted can no longer be shown, and its Note follows the Notes choice alone, as an
+ * ordinary Note does.
+ */
+export function pinsIncluded(include: ExportOptions['include']): boolean {
+  return include.screenshots && include.annotations === 'burned'
+}
+
+export function isPinNote(note: Note): boolean {
+  return note.pin !== undefined && !note.pin.captureDeleted
+}
+
 export async function generateReport(
   caseId: string,
   options: ExportOptions,
@@ -621,7 +656,15 @@ export async function generateReport(
   //
   // Scoped with the Exhibits on a selection export (#985): `noteTravelsWithSelection`
   // holds the rule and its grounds.
-  const caseNotes = options.include.notes ? noteRepo.listNotes(caseId) : null
+  //
+  // A pin's note leaves only with its pin (#2540): with pins off, notes.md holds the other Notes
+  // and says how many pin notes it leaves out.
+  const listedNotes = options.include.notes ? noteRepo.listNotes(caseId) : null
+  const withPins = pinsIncluded(options.include)
+  const caseNotes =
+    listedNotes !== null && !withPins ? listedNotes.filter((note) => !isPinNote(note)) : listedNotes
+  const pinNotesLeftOut =
+    listedNotes !== null && caseNotes !== null ? listedNotes.length - caseNotes.length : 0
   const selectedCaptureIds = new Set(captures.map((capture) => capture.id))
   const caseCaptureIds = new Set(allCaptures.map((capture) => capture.id))
   const notes =
@@ -764,7 +807,18 @@ export async function generateReport(
             // only shapes make the reproduced image differ from the packaged copy.
             if (bundle.annotations.shapes.length > 0) annotatedCaptureIds.add(cap.id)
           }
-          data.pins.set(cap.id, bundle.pins)
+          // A pin's note that mentions a Capture this selection leaves out is kept back, as in
+          // notes.md, and the pin keeps its number (#2540).
+          data.pins.set(
+            cap.id,
+            scoped
+              ? bundle.pins.map((pin) =>
+                  pinNoteTravelsWithSelection(pin, selectedCaptureIds, caseCaptureIds)
+                    ? pin
+                    : { ...pin, body: PIN_NOTE_LEFT_OUT }
+                )
+              : bundle.pins
+          )
         } catch (err) {
           // Nothing is written before every image is ready, so stopping here leaves
           // no file and no export entry.
@@ -896,6 +950,7 @@ export async function generateReport(
       isDemo: caseData.isDemo,
       purposeOrAuthority: options.purposeOrAuthority,
       notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
+      pinNotesLeftOut,
       deletedCaptureIds: new Set(
         (notes ?? []).flatMap(({ captureId }) =>
           captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
@@ -1001,6 +1056,8 @@ interface PackageMeta {
   isDemo: boolean
   purposeOrAuthority?: string
   notes: Note[] | null
+  // Pin notes left out of notes.md because this export does not include pins (#2540).
+  pinNotesLeftOut: number
   deletedCaptureIds: ReadonlySet<string>
 }
 
@@ -1579,7 +1636,8 @@ function buildEvidenceZip(
         data.exportTimestamp,
         meta.notes,
         data.selectionScope,
-        meta.deletedCaptureIds
+        meta.deletedCaptureIds,
+        meta.pinNotesLeftOut
       )
     )
   }
@@ -1856,7 +1914,8 @@ function buildWorkingCopyZip(
         data.exportTimestamp,
         meta.notes,
         data.selectionScope,
-        meta.deletedCaptureIds
+        meta.deletedCaptureIds,
+        meta.pinNotesLeftOut
       )
     )
   }
@@ -1940,7 +1999,8 @@ export function buildNotesMarkdown(
   exportedAt: string,
   notes: Note[],
   scope?: NotesSelectionScope | null,
-  deletedCaptureIds?: ReadonlySet<string>
+  deletedCaptureIds?: ReadonlySet<string>,
+  pinNotesLeftOut = 0
 ): string {
   const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
   const head = [
@@ -1962,10 +2022,21 @@ export function buildNotesMarkdown(
           'behind by the scope, and so is a note attached to a selected capture that also points',
           "at another of the case's captures this export leaves out."
         ]
+      : []),
+    // A pin's note leaves the app only with its pin (#2540).
+    ...(pinNotesLeftOut > 0
+      ? [
+          '',
+          `Pin notes left out: ${pinNotesLeftOut} note${pinNotesLeftOut === 1 ? '' : 's'} on ` +
+            `pins ${pinNotesLeftOut === 1 ? 'is' : 'are'} not included here, because this ` +
+            'export does not include pins.'
+        ]
       : [])
   ]
   const sections = notes.map((note) => {
     const facts = [
+      // A pin's Note has no title; the pin it belongs to names it (#2540).
+      ...(note.pin ? [`- Pin: ${note.pin.number}`] : []),
       `- Created: ${note.createdAt}`,
       `- Updated: ${note.updatedAt}`,
       // A note in a Shared Case keeps its link to a deleted Capture (#1877),
@@ -1996,7 +2067,7 @@ export function buildNotesMarkdown(
       '',
       '---',
       '',
-      `## ${oneLine(note.title) || 'Untitled note'}`,
+      `## ${oneLine(note.title) || (note.pin ? `Pin ${note.pin.number}` : 'Untitled note')}`,
       '',
       ...facts,
       '',

@@ -686,8 +686,19 @@ describe('sync session between peers (#1512)', () => {
     expect(result.errors).toEqual([])
     // The apply step wrote Alice's Capture row before the rows step needed it.
     expect(result.capturesApplied).toBe(1)
-    expect(result.rowsApplied).toBe(6)
-    expect(listNotes(CASE_ID).map((n) => n.title)).toEqual(['Alice note'])
+    // The six rows, and the pin's Note, which travels with the pin at its version (#2540).
+    expect(result.rowsApplied).toBe(7)
+    expect(
+      listNotes(CASE_ID)
+        .filter((n) => n.pin === undefined)
+        .map((n) => n.title)
+    ).toEqual(['Alice note'])
+    expect(readRow('notes', { id: pin.id }, A.installationId)?.version).toBe(
+      readRow('annotation_pins', { id: pin.id }, A.installationId)?.version
+    )
+    expect(getAnnotations(capture.captureId).pins.map((p) => [p.body, p.noteState])).toEqual([
+      ['alice pin', 'note']
+    ])
     expect(listTags()).toEqual([tag])
     expect(getTagsForCapture(capture.captureId)).toEqual([tag])
     expect(getTagsForNote(note.id)).toEqual([tag])
@@ -711,7 +722,7 @@ describe('sync session between peers (#1512)', () => {
     const removal = await pull(CASE_ID, tombstoned)
     expect(removal.errors).toEqual([])
     expect(removal.rowsApplied).toBe(1)
-    expect(listNotes(CASE_ID)).toEqual([])
+    expect(listNotes(CASE_ID).map((n) => n.id)).toEqual([pin.id])
     expect(readRow('notes', { id: note.id }, A.installationId)?.deletedAt).not.toBeNull()
   })
 

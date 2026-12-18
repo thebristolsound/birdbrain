@@ -558,22 +558,25 @@ export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
  * pins that property against both predicates rather than leaving it asserted
  * here. It is not a subset of the withdrawn anchor-only reading, and it does
  * not settle the question: answering it narrows or widens this one expression.
+ *
+ * The Note of a pin on an image Exhibit has no `capture_id`, so the test reads the image its pin
+ * is on (#2540, storage design "One rule for a pin's note"). `selectedIds` holds the selected
+ * Captures and the selected Exhibits of every other kind.
  */
 export function noteTravelsWithSelection(
   note: Note,
-  selectedCaptureIds: ReadonlySet<string>,
+  selectedIds: ReadonlySet<string>,
   caseCaptureIds: ReadonlySet<string>
 ): boolean {
-  if (note.captureId === undefined || !selectedCaptureIds.has(note.captureId)) return false
+  const attachedTo = note.pin?.onImage ? note.pin.captureId : note.captureId
+  if (attachedTo === undefined || !selectedIds.has(attachedTo)) return false
   const mentioned = note.bodyDoc
     ? extractNoteMentions(note.bodyDoc)
         .filter((mention) => mention.targetType === 'capture')
         .map((mention) => mention.targetId)
     : []
   const pointers = [note.anchor?.captureId, ...mentioned]
-  return pointers.every(
-    (id) => id === undefined || !caseCaptureIds.has(id) || selectedCaptureIds.has(id)
-  )
+  return pointers.every((id) => id === undefined || !caseCaptureIds.has(id) || selectedIds.has(id))
 }
 
 /**
@@ -667,11 +670,13 @@ export async function generateReport(
     listedNotes !== null && caseNotes !== null ? listedNotes.length - caseNotes.length : 0
   const selectedCaptureIds = new Set(captures.map((capture) => capture.id))
   const caseCaptureIds = new Set(allCaptures.map((capture) => capture.id))
+  const selectedIds = new Set([
+    ...selectedCaptureIds,
+    ...scope.fileExhibits.map((exhibit) => exhibit.id)
+  ])
   const notes =
     caseNotes !== null && scoped
-      ? caseNotes.filter((note) =>
-          noteTravelsWithSelection(note, selectedCaptureIds, caseCaptureIds)
-        )
+      ? caseNotes.filter((note) => noteTravelsWithSelection(note, selectedIds, caseCaptureIds))
       : caseNotes
   // Stated rather than left to be counted, exactly as the excluded-Exhibit count
   // is: without it a notes.md holding three of the Case's ten notes reads as the
@@ -2020,7 +2025,11 @@ export function buildNotesMarkdown(
             `${scope.omittedNoteCount === 1 ? 'is' : 'are'} not included`,
           'here: a note attached to no capture, or to a capture outside the selection, is left',
           'behind by the scope, and so is a note attached to a selected capture that also points',
-          "at another of the case's captures this export leaves out."
+          "at another of the case's captures this export leaves out.",
+          // An image Exhibit's pins are printed nowhere else (#2540).
+          ...(notes.some((note) => note.pin?.onImage)
+            ? ['It also holds the notes on pins on the images in the selection.']
+            : [])
         ]
       : []),
     // A pin's note leaves the app only with its pin (#2540).
@@ -2049,6 +2058,7 @@ export function buildNotesMarkdown(
                 : '')
           ]
         : []),
+      ...(note.pin?.onImage ? [`- Attached to image: ${note.pin.captureId}`] : []),
       // The anchor is a second, independent pointer at a Capture, and the
       // selection scope reads it to withhold (#985), so a recipient has to be
       // able to see it: on a scoped package it is either a second selected

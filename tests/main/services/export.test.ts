@@ -58,7 +58,7 @@ import { IpcFailure } from '@main/ipcWrap'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { createNote } from '@main/services/db/noteRepo'
-import { saveAnnotations, upsertPin, deletePin } from '@main/services/annotations'
+import { saveAnnotations, upsertExhibitPin, upsertPin, deletePin } from '@main/services/annotations'
 import { burnAnnotations } from '@main/services/burnAnnotations'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
@@ -89,7 +89,7 @@ import {
 } from '../../helpers/captureEnginePackage'
 import { updateRow } from '@main/services/db/dbAdmin'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
-import { discardStagedFiles, uploadToStaging } from '@main/services/staging'
+import { commitStagedFiles, discardStagedFiles, uploadToStaging } from '@main/services/staging'
 import {
   PDF_PACKAGE_DIRECTORY,
   TRANSACTION_RECORD_PACKAGE_DIRECTORY,
@@ -3329,6 +3329,48 @@ describe('export', () => {
       expect(notesMd).not.toContain('Pin notes left out')
       expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
       expect(report).toContain('<li value="2">Compare with @Elsewhere</li>')
+    })
+
+    // An image Exhibit is not printed in the report, so its pin's note is in notes.md alone, by the
+    // image its pin is on: the note itself names no Capture.
+    it('holds the note of a pin on an image only with pins on and the image selected', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const file = join(tempDir, 'pier.png')
+      writeFileSync(
+        file,
+        await sharp({
+          create: { width: 8, height: 8, channels: 3, background: '#ffffff' }
+        })
+          .png()
+          .toBuffer()
+      )
+      const [staged] = await uploadToStaging(caseId, [file])
+      const {
+        outcomes: [outcome]
+      } = await commitStagedFiles(caseId, [staged.id])
+      if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+      const imageId = outcome.exhibitId
+      upsertExhibitPin({ captureId: imageId, body: 'Moored at the pier' })
+      upsertExhibitPin({ captureId: imageId, body: '', bodyDoc: mentionOf(other.id) })
+
+      const whole = await exported({})
+      expect(whole.notesMd).toContain('Moored at the pier')
+      expect(whole.notesMd).toContain(`- Attached to image: ${imageId}`)
+      expect(whole.report).not.toContain('Moored at the pier')
+
+      const pinsOff = await exported({ annotations: 'none' })
+      expect(pinsOff.notesMd).not.toContain('Moored at the pier')
+      expect(pinsOff.notesMd).toContain('Pin notes left out: 4 notes')
+
+      const withImage = await exported({}, [selected.id, imageId])
+      expect(withImage.notesMd).toContain('Moored at the pier')
+      expect(withImage.notesMd).toContain('It also holds the notes on pins on the images')
+      expect(withImage.notesMd).not.toContain('Compare with')
+
+      const without = await exported({}, [selected.id])
+      expect(without.notesMd).toContain('Plain pin note on the selected page')
+      expect(without.notesMd).not.toContain('Moored at the pier')
+      expect(without.notesMd).not.toContain('It also holds the notes on pins on the images')
     })
 
     it('a selection export leaves the same note out of the legend and notes.md', async () => {

@@ -199,6 +199,15 @@ describe('pin notes in the Notes model', () => {
     ).toBe('Capture deleted. The note is kept.')
   })
 
+  it("reads the Note a Mention points at, not a pin's own copy that shares its id", () => {
+    const copy = { ...pinNote, pin: { ...pinNote.pin!, readOnly: true, copy: true as const } }
+    const gone = { ...pinNote, pin: { ...pinNote.pin!, number: 4, captureDeleted: true } }
+    const mentions = [{ targetType: 'note' as const, targetId: 'p', label: '' }]
+    expect(
+      deletedCaptureNotices(notes[0], mentions, [copy, gone], []).map((n) => n.mention)
+    ).toEqual(['@Pin 4 · Booking page'])
+  })
+
   it('lists its own deleted Capture once, and each mentioned pin note whose Capture is gone', () => {
     const gone = { ...pinNote, pin: { ...pinNote.pin!, captureDeleted: true } }
     const other = { ...gone, id: 'q', pin: { ...gone.pin, number: 3, captureId: 'cap2' } }

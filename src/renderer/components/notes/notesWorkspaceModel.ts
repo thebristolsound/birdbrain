@@ -8,7 +8,7 @@ import {
   type NoteMention,
   type MentionTargetType
 } from '@shared/noteDoc'
-import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
+import { mentionedNote, noteLabel } from '@renderer/components/notes/mention/mentionModel'
 
 // What names a row of the Notes list: the note's id, marked for a pin's own copy, beside which a
 // Note of another author can hold the same id.
@@ -201,7 +201,7 @@ export function deletedCaptureNotices(
   for (const m of mentions) {
     if (m.targetType !== 'note' || seen.has(m.targetId)) continue
     seen.add(m.targetId)
-    const target = notes.find((n) => n.id === m.targetId)
+    const target = mentionedNote(notes, m.targetId)
     if (!target?.pin?.captureDeleted) continue
     notices.push({
       key: target.id,

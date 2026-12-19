@@ -255,6 +255,14 @@ export function noteLabel(
   return note.title || untitled
 }
 
+/** The note a Mention of `id` points at. A pin's own copy can share its id, and gives way to it. */
+export function mentionedNote<T extends Pick<Note, 'id' | 'pin'>>(
+  notes: T[],
+  id: string
+): T | undefined {
+  return notes.find((n) => n.id === id && !n.pin?.copy) ?? notes.find((n) => n.id === id)
+}
+
 /** A capture with no title still has to be pickable; its URL identifies it. */
 function captureLabel(capture: Pick<Capture, 'title' | 'url'>): string {
   return capture.title || capture.url
@@ -292,13 +300,16 @@ function candidatesForKind(
         color: mentionColor('capture')
       }))
     case 'note':
-      return notes.map((n) => ({
-        targetType,
-        targetId: n.id,
-        label: noteLabel(n),
-        meta: n.pin ? (n.pin.captureDeleted ? 'pin note · Capture deleted' : 'pin note') : 'note',
-        color: mentionColor('note')
-      }))
+      // A pin shown by its own copy has no Note to link to, and its id may be another note's.
+      return notes
+        .filter((n) => !n.pin?.copy)
+        .map((n) => ({
+          targetType,
+          targetId: n.id,
+          label: noteLabel(n),
+          meta: n.pin ? (n.pin.captureDeleted ? 'pin note · Capture deleted' : 'pin note') : 'note',
+          color: mentionColor('note')
+        }))
     case 'selector':
       return selectors.map((s) => ({
         targetType,
@@ -379,7 +390,7 @@ export function resolveMention(
         : MISSING
     }
     case 'note': {
-      const hit = sources.notes.find((n) => n.id === targetId)
+      const hit = mentionedNote(sources.notes, targetId)
       return hit ? resolved(noteLabel(hit)) : MISSING
     }
     case 'selector': {

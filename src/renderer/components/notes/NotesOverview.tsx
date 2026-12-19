@@ -101,7 +101,8 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     isError,
     error,
     refetch
-  } = useQuery(notesQueryOptions(caseId))
+    // Read each time Notes opens: a sync round brings members' notes and refetches no list (#2540).
+  } = useQuery({ ...notesQueryOptions(caseId), refetchOnMount: 'always' })
   const search = useQuery(notesSearchQueryOptions(caseId, debouncedQuery))
   const all =
     createdNote && !allNotes.some((n) => n.id === createdNote.id)

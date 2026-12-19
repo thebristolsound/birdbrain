@@ -52,12 +52,14 @@ export const noteReferenceEdgesQueryOptions = (caseId: string) =>
     enabled: !!caseId
   })
 
-// Who deleted each Capture of a Case and when, for the notes a deletion kept (#2540).
+// Who deleted each Capture of a Case and when, for the notes a deletion kept (#2540). Read for each
+// note opened, since a member's deletion arrives in a sync round, which refetches no note query.
 export const captureDeletionsQueryOptions = (caseId: string) =>
   queryOptions({
     queryKey: queryKeys.captureDeletions(caseId),
     queryFn: () => birdbrain.notes.captureDeletions(caseId),
-    enabled: !!caseId
+    enabled: !!caseId,
+    refetchOnMount: 'always'
   })
 
 // Everything a note write stales for one case: the list, the count badge, any

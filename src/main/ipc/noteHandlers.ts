@@ -108,7 +108,7 @@ export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteC
     },
     'notes:search': (_, caseId, query) => {
       try {
-        return noteRepo.searchNotes(caseId, query)
+        return noteRepo.searchShownNotes(caseId, query)
       } catch {
         // FTS5 still throws on a query toFtsMatchQuery leaves invalid, such as a dangling
         // `foo AND`. An empty array here would read as "no matches", so report the failure.

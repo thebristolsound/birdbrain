@@ -7,6 +7,7 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { useSearch } from '@renderer/hooks/useSearch'
 import { accelerator } from '@renderer/lib/accelerator'
 import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
+import { rowKey } from '@renderer/components/notes/notesWorkspaceModel'
 
 interface SearchBarProps {
   caseId: string
@@ -238,7 +239,7 @@ export function SearchBar({ caseId }: SearchBarProps) {
           {noteResults.length > 0 && <div className={GROUP_HEADING}>Notes</div>}
           {noteResults.map((note) => (
             <button
-              key={note.id}
+              key={rowKey(note)}
               onClick={() => {
                 navigate({
                   to: '/cases/$caseId/notes',

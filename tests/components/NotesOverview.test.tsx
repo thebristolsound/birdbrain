@@ -569,6 +569,16 @@ describe('pin notes in Notes', () => {
     await waitFor(() => expect(body()).toBe('Another author wrote this'))
   })
 
+  it("lists a pin's own copy found by the search, and not the Note that shares its id", async () => {
+    const copy = pinNote('same', { readOnly: true, copy: true }, 'The sailing was canceled')
+    notes = [makeNote('same', 'Their note', { body: 'Another author wrote this' }), copy]
+    renderNotes()
+    expect(await screen.findAllByTestId('note-row-same')).toHaveLength(2)
+    fireEvent.change(screen.getByTestId('notes-search'), { target: { value: 'sailing' } })
+    await waitFor(() => expect(screen.getAllByTestId('note-row-same')).toHaveLength(1))
+    expect(screen.getByTestId('note-row-same').textContent).toContain('The sailing was canceled')
+  })
+
   it('keeps a row open when the Note of a pin arrives in place of its copy', async () => {
     notes = [
       makeNote('first', 'First', { body: 'Another note' }),

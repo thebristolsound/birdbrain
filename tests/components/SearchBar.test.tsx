@@ -28,7 +28,7 @@ let noteHits: Array<{
   caseId: string
   title: string
   body: string
-  pin?: { number: number; captureTitle: string }
+  pin?: { number: number; captureTitle: string; copy?: true }
 }>
 let fieldResult: FieldSearchResult
 let captureSearchFails: boolean
@@ -282,6 +282,22 @@ describe('the top-bar search', () => {
     renderBar()
     type('kestrel')
     expect(await screen.findByText('Pin 2 · Booking page')).toBeTruthy()
+  })
+
+  it("keeps a pin's own copy apart from the note that shares its id", async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const pin = { number: 2, captureTitle: 'Sailing times', copy: true as const }
+    noteHits = [
+      { id: 'n1', caseId: 'case1', title: 'Harbor log', body: 'sailing' },
+      { id: 'n1', caseId: 'case1', title: '', body: 'sailing', pin }
+    ]
+    renderBar()
+    type('sailing')
+    expect(await screen.findByText('Harbor log')).toBeTruthy()
+    expect(screen.getByText('Pin 2 · Sailing times')).toBeTruthy()
+    // React reports two rows with one key here.
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
   })
 
   it('closes and drops the pending search when cleared', async () => {

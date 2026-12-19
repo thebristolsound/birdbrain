@@ -15,6 +15,7 @@ import {
   listShownNotes,
   searchNotes,
   searchPinNotes,
+  searchShownNotes,
   updateNote
 } from '@main/services/db/noteRepo'
 import {
@@ -654,5 +655,54 @@ describe('pin notes (#2540)', () => {
     const cap = makeCapture()
     upsertPin({ captureId: cap.id, body: 'lighthouse' })
     expect(searchNotes(cap.caseId, 'lighthouse').map((n) => n.pin?.number)).toEqual([1])
+  })
+
+  // Review of #2581: the Notes screen lists a pin's own copy, and its search has to find it.
+  describe('searching the notes as Notes lists them', () => {
+    const member = (captureId: string, id: string, body: string) => {
+      olderPin(captureId, id, body)
+      getDb()
+        .prepare("UPDATE annotation_pins SET author_installation_id = 'member-b' WHERE id = ?")
+        .run(id)
+    }
+
+    it("finds a member's pin with no Note yet by the words of its own text, beside the notes", () => {
+      const cap = makeCapture()
+      member(cap.id, 'theirs', 'The 06:10 sailing to Gull Island was canceled')
+      createNote({ caseId: cap.caseId, title: 'Canceled crossings', body: '' })
+      const found = (query: string) =>
+        searchShownNotes(cap.caseId, query).map((n) => n.pin?.number ?? n.title)
+      expect(found('canceled')).toEqual(['Canceled crossings', 1])
+      // Read as the index reads it: words in any order, a phrase, a prefix, a hyphen, a column.
+      expect(found('GULL sailing')).toEqual([1])
+      expect(found('"Gull Island"')).toEqual([1])
+      expect(found('"Island Gull"')).toEqual([])
+      expect(found('cancel*')).toEqual(['Canceled crossings', 1])
+      expect(found('gull-island')).toEqual([1])
+      expect(found('title:sailing')).toEqual([])
+      expect(found('sailing NOT gull')).toEqual([])
+      expect(() => found('sailing AND')).toThrow()
+      const [hit] = searchShownNotes(cap.caseId, 'sailing')
+      expect(listShownNotes(cap.caseId)).toContainEqual(hit)
+    })
+
+    it("finds a pin by its own copy when another Case's Note holds its id, and never that Note", () => {
+      const cap = makeCapture()
+      const other = makeCapture()
+      upsertPin({ captureId: other.id, id: 'held', body: 'Elsewhere harbor' })
+      getDb().prepare('DELETE FROM annotation_pins').run()
+      olderPin(cap.id, 'held', 'Ours harbor')
+      expect(searchShownNotes(cap.caseId, 'harbor').map((n) => n.body)).toEqual(['Ours harbor'])
+    })
+
+    it('never finds the copy of a deleted pin, or one whose Note was deleted', () => {
+      const cap = makeCapture()
+      member(cap.id, 'gone', 'Secret one')
+      getDb().prepare("UPDATE annotation_pins SET deleted_at = ? WHERE id = 'gone'").run(OLDER)
+      const cleared = upsertPin({ captureId: cap.id, body: 'Secret two' })
+      deleteNote(cleared.id)
+      getDb().prepare("UPDATE annotation_pins SET body = 'Secret two' WHERE id = ?").run(cleared.id)
+      expect(searchShownNotes(cap.caseId, 'secret')).toEqual([])
+    })
   })
 })

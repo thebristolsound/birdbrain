@@ -123,7 +123,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const nowMs = useMemo(() => Date.now(), [nowTick])
   // A search hit is read from the list, which knows the pin behind a pin's Note (#2540).
   const hits = useMemo(
-    () => (search.data ?? []).map((hit) => all.find((n) => rowKey(n) === hit.id) ?? hit),
+    () => (search.data ?? []).map((hit) => all.find((n) => rowKey(n) === rowKey(hit)) ?? hit),
     [search.data, all]
   )
   const notes = useMemo(

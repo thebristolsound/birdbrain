@@ -36,7 +36,7 @@ const noteRepo = vi.hoisted(() => ({
   deleteNote: vi.fn(),
   getNoteCount: vi.fn(),
   searchPinNotes: vi.fn(),
-  searchNotes: vi.fn()
+  searchShownNotes: vi.fn()
 }))
 const noteReferenceRepo = vi.hoisted(() => ({
   MentionCaseMismatchError,
@@ -134,7 +134,7 @@ describe('noteHandlers', () => {
 
   it('maps FTS5 errors on notes:search and search:query to SEARCH_FAILED', () => {
     const { handlers } = setup()
-    noteRepo.searchNotes.mockImplementationOnce(() => {
+    noteRepo.searchShownNotes.mockImplementationOnce(() => {
       throw new Error('fts5 syntax error')
     })
     captureRepo.searchCaptures.mockImplementationOnce(() => {

@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3'
 import { v4 as uuid } from 'uuid'
 import type { Note, NotePin } from '@shared/types'
 import type { CreateNoteParams, UpdateNoteParams } from '@shared/ipc'
@@ -469,6 +470,32 @@ export function searchNotes(caseId: string, query: string): Note[] {
     )
     .all(toFtsMatchQuery(query, NOTES_FTS_COLUMNS), caseId) as Array<Record<string, unknown>>
   return withPins(caseId, rows.map(rowToNote))
+}
+
+// The notes `listShownNotes` lists that match the query: the stored Notes by rank, then the pins
+// shown by their own copy, which notes_fts does not hold.
+export function searchShownNotes(caseId: string, query: string): Note[] {
+  if (!query.trim()) return []
+  const copies = pinCopies(caseId, casePins(caseId).filter(showsOwnCopy))
+  return [...searchNotes(caseId, query), ...matchingCopies(copies, query)]
+}
+
+// Matches through an index in memory with the columns and tokenizer of notes_fts, so that a query
+// means the same for a pin's copy as for a Note.
+function matchingCopies(copies: Note[], query: string): Note[] {
+  if (copies.length === 0) return []
+  const index = new Database(':memory:')
+  try {
+    index.exec('CREATE VIRTUAL TABLE copies USING fts5(title, body)')
+    const insert = index.prepare('INSERT INTO copies (rowid, title, body) VALUES (?, ?, ?)')
+    copies.forEach((note, at) => insert.run(at + 1, note.title, note.body))
+    const rows = index
+      .prepare('SELECT rowid FROM copies WHERE copies MATCH ? ORDER BY rank')
+      .all(toFtsMatchQuery(query, NOTES_FTS_COLUMNS)) as Array<{ rowid: number }>
+    return rows.map(({ rowid }) => copies[rowid - 1])
+  } finally {
+    index.close()
+  }
 }
 
 function rowToNote(row: Record<string, unknown>): Note {

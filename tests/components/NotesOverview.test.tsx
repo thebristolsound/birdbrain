@@ -579,6 +579,28 @@ describe('pin notes in Notes', () => {
     expect(screen.getByTestId('note-row-same').textContent).toContain('The sailing was canceled')
   })
 
+  it('shows the Note of a pin that arrived after the search found its copy', async () => {
+    const copy = pinNote('pin-b', { readOnly: true, copy: true }, 'The old sailing')
+    search.mockResolvedValue([copy])
+    notes = [pinNote('pin-b', { readOnly: true }, 'The new sailing')]
+    renderNotes()
+    await screen.findByTestId('note-row-pin-b')
+    fireEvent.change(screen.getByTestId('notes-search'), { target: { value: 'sailing' } })
+    await waitFor(() => expect(search).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText('1 of 1 notes shown')).toBeTruthy())
+    expect(screen.getByTestId('note-row-pin-b').textContent).toContain('The new sailing')
+  })
+
+  it('does not show another note that holds the id of a copy the search found', async () => {
+    search.mockResolvedValue([pinNote('same', { readOnly: true, copy: true }, 'The old sailing')])
+    notes = [makeNote('same', 'Their note', { body: 'Another author wrote this' })]
+    renderNotes()
+    await screen.findByTestId('note-row-same')
+    fireEvent.change(screen.getByTestId('notes-search'), { target: { value: 'sailing' } })
+    await waitFor(() => expect(screen.getByText('1 of 1 notes shown')).toBeTruthy())
+    expect(screen.getByTestId('note-row-same').textContent).toContain('The old sailing')
+  })
+
   it('keeps a row open when the Note of a pin arrives in place of its copy', async () => {
     notes = [
       makeNote('first', 'First', { body: 'Another note' }),

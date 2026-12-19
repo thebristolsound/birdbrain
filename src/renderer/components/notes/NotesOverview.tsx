@@ -121,9 +121,16 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   // The date filters are relative, so the memo also expires as the cutoff moves.
   const nowTick = useTimeTick(60_000)
   const nowMs = useMemo(() => Date.now(), [nowTick])
-  // A search hit is read from the list, which knows the pin behind a pin's Note (#2540).
+  // A search hit is read from the list, which knows the pin behind a pin's Note (#2540). A hit on a
+  // pin's copy gives way to its Note when that has arrived since.
   const hits = useMemo(
-    () => (search.data ?? []).map((hit) => all.find((n) => rowKey(n) === rowKey(hit)) ?? hit),
+    () =>
+      (search.data ?? []).map(
+        (hit) =>
+          all.find((n) => rowKey(n) === rowKey(hit)) ??
+          all.find((n) => hit.pin?.copy && n.pin && n.id === hit.id) ??
+          hit
+      ),
     [search.data, all]
   )
   const notes = useMemo(

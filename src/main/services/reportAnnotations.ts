@@ -57,6 +57,9 @@ const UNKNOWN_AUTHOR = 'Unknown member'
 
 const UNREADABLE_LAYER = 'This version of Birdbrain cannot read the stored annotations.'
 
+// The drawing engine's own message names its internals, and this one is printed in the report.
+const DRAWING_FAILED = 'Birdbrain could not draw on the screenshot file.'
+
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 // The pins the author's layer draws and the pins they hold a note for. A drawn pin whose row is
@@ -185,8 +188,8 @@ export async function annotateScreenshot(
     try {
       const image = await burnAnnotations(screenshot, ...layers)
       return { image, annotations: { drawn: plan.drawn, legend, leftOut } }
-    } catch (err) {
-      undrawn = { reason: messageOf(err), redaction: false }
+    } catch {
+      undrawn = { reason: DRAWING_FAILED, redaction: false }
     }
   }
   // What prints without them: the Redactions alone, or no image when one cannot be drawn.
@@ -198,8 +201,8 @@ export async function annotateScreenshot(
   if (!undrawn.redaction) {
     try {
       image = await burnAnnotations(screenshot, ...redactionsOnly)
-    } catch (err) {
-      undrawn = { reason: messageOf(err), redaction: true }
+    } catch {
+      undrawn = { reason: DRAWING_FAILED, redaction: true }
     }
   }
   if (!undrawnAccepted) return { undrawn }

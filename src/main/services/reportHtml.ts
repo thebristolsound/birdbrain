@@ -2863,7 +2863,7 @@ function field(label: string, valueHtml: string, wide = false): string {
   </div>`
 }
 
-const counted = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
+const counted = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 /** The approved note above an annotated image (#2549). */
 function drawnNote({ annotations, packaged }: ExhibitView): string {

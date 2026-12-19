@@ -317,10 +317,15 @@ describe('the annotations an export draws', () => {
       burn.fail = ['rect']
       expect(findings()).toEqual([])
       expect(await stopped()).toEqual([
-        expect.objectContaining({ redaction: false, reason: 'The picture failed.' })
+        expect.objectContaining({
+          redaction: false,
+          reason: 'Birdbrain could not draw on the screenshot file.'
+        })
       ])
       const html = await held.exportHtml({ undrawnAccepted: [captureId] })
       expect(await shownIn(reportImages(html)[0])).toEqual(['redactions'])
+      // The drawing engine's own message names nothing a reader of the report knows.
+      expect(html).not.toContain('The picture failed.')
 
       burn.fail = ['redact']
       expect(await stopped()).toEqual([expect.objectContaining({ redaction: true })])

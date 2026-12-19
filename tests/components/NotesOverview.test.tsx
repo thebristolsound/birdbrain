@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, cleanup, waitFor, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { Capture, Note } from '@shared/types'
+import type { Capture, CaptureDeletion, Note, NotePin } from '@shared/types'
 import { useAppStore } from '@renderer/stores/appStore'
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), blocker: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
@@ -13,6 +13,7 @@ vi.mock('@renderer/lib/notify', () => ({
   notify: { error: vi.fn(), warn: vi.fn(), success: vi.fn(), info: vi.fn() }
 }))
 import { NotesOverview } from '@renderer/components/notes/NotesOverview'
+import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { NOTE_COMPOSER_EVENT, openNoteComposer } from '@renderer/components/onboarding/tourEffects'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubResizeObserver } from './resizeObserverStub'
@@ -33,6 +34,7 @@ let update: ReturnType<typeof vi.fn>
 let create: ReturnType<typeof vi.fn>
 let list: ReturnType<typeof vi.fn>
 let search: ReturnType<typeof vi.fn>
+let deletions: CaptureDeletion[]
 function renderNotes() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
@@ -53,6 +55,7 @@ beforeEach(() => {
   notes = []
   captures = []
   heldElsewhere = []
+  deletions = []
   useAppStore.getState().setSelectedNoteId(null)
   list = vi.fn(async () => [...notes])
   search = vi.fn(async (_caseId, query: string) =>
@@ -77,7 +80,8 @@ beforeEach(() => {
       delete: vi.fn(async (id) => {
         notes = notes.filter((n) => n.id !== id)
         return true
-      })
+      }),
+      captureDeletions: vi.fn(async () => [...deletions])
     },
     captures: {
       list: vi.fn(async () => [...captures]),
@@ -449,5 +453,211 @@ describe('NotesOverview density', () => {
 
     const { className } = await screen.findByTestId('note-row-n1')
     expect(className).toContain('px-[var(--d-itemx)]')
+  })
+})
+
+// #2540: a pin's note is a Note in the Case, listed with the others.
+describe('pin notes in Notes', () => {
+  const pinOf = (extra: Partial<NotePin> = {}): NotePin => ({
+    number: 2,
+    captureId: 'cap-1',
+    captureTitle: 'Schedule change notice',
+    authorName: null,
+    authorHue: 'accent',
+    captureDeleted: false,
+    readOnly: false,
+    ...extra
+  })
+  const pinNote = (id: string, extra: Partial<NotePin> = {}, body = 'Notice dated 12 Dec') =>
+    makeNote(id, '', { body, captureId: 'cap-1', pin: pinOf(extra) })
+
+  afterEach(() => {
+    usePinFocusStore.setState({ selected: null, request: null })
+    useAppStore.getState().setSelectedCaptureId(null)
+  })
+
+  it('names a pin note by its pin and Capture', async () => {
+    notes = [pinNote('pin-a')]
+    renderNotes()
+    const row = await screen.findByTestId('note-row-pin-a')
+    expect(row.textContent).toContain('Pin 2 · Schedule change notice')
+    expect((await screen.findByTestId('note-title')).textContent).toBe(
+      'Pin 2 · Schedule change notice'
+    )
+    expect(screen.queryByLabelText('Note title')).toBeNull()
+  })
+
+  it('filters the list to pin notes', async () => {
+    notes = [makeNote('n1', 'Timeline draft'), pinNote('pin-a')]
+    renderNotes()
+    await screen.findByTestId('note-row-n1')
+    await openMenu('Filter notes')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Pin notes' }))
+    await waitFor(() => expect(screen.queryByTestId('note-row-n1')).toBeNull())
+    expect(screen.getByTestId('note-row-pin-a')).toBeTruthy()
+  })
+
+  it('says how to add one when the Case has no pin notes', async () => {
+    notes = [makeNote('n1', 'Timeline draft')]
+    renderNotes()
+    await screen.findByTestId('note-row-n1')
+    await openMenu('Filter notes')
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Pin notes' }))
+    expect(await screen.findByText('No pin notes yet')).toBeTruthy()
+    expect(screen.getByText('Drop a pin on a Capture to add one.')).toBeTruthy()
+  })
+
+  it('goes to the Capture with the pin selected from Show on screenshot', async () => {
+    notes = [pinNote('pin-a')]
+    renderNotes()
+    fireEvent.click(await screen.findByTestId('note-show-on-screenshot'))
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: '/cases/$caseId/captures',
+        params: { caseId: 'case-1' }
+      })
+    )
+    expect(usePinFocusStore.getState().request).toMatchObject({
+      captureId: 'cap-1',
+      pinId: 'pin-a'
+    })
+    expect(useAppStore.getState().selectedCaptureId).toBe('cap-1')
+    expect(useAppStore.getState().activeViewerTab).toBe('screenshot')
+  })
+
+  it('goes to the image Exhibit with the pin selected from Show on image', async () => {
+    notes = [pinNote('pin-a', { captureId: 'img-1', captureTitle: 'pier.png', onImage: true })]
+    renderNotes()
+    const show = await screen.findByTestId('note-show-on-screenshot')
+    expect(show.textContent).toBe('Show on image')
+    expect(screen.getByTestId('note-pin-card').textContent).toContain('on pier.png')
+    fireEvent.click(show)
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: '/cases/$caseId/data',
+        params: { caseId: 'case-1' }
+      })
+    )
+    expect(useAppStore.getState().imageRequest).toBe('img-1')
+    expect(usePinFocusStore.getState().request).toMatchObject({
+      captureId: 'img-1',
+      pinId: 'pin-a'
+    })
+  })
+
+  it("shows another member's pin note read-only", async () => {
+    notes = [pinNote('pin-a', { readOnly: true, authorName: 'J. Lind' })]
+    renderNotes()
+    expect(await screen.findByTestId('note-read-only')).toBeTruthy()
+    expect(screen.queryByTestId('note-delete')).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByTestId('note-body-input').getAttribute('contenteditable')).toBe('false')
+    )
+  })
+
+  // A pin whose id a Note of another author holds is listed by its own copy, beside that Note.
+  it('opens each of two rows that share an id', async () => {
+    const copy = pinNote('same', { readOnly: true, copy: true }, 'The pin’s own text')
+    notes = [makeNote('same', 'Their note', { body: 'Another author wrote this' }), copy]
+    renderNotes()
+    const rows = await screen.findAllByTestId('note-row-same')
+    const body = () => screen.getByTestId('note-body-input').textContent
+    await waitFor(() => expect(body()).toBe('Another author wrote this'))
+    fireEvent.click(rows[1])
+    await waitFor(() => expect(body()).toBe('The pin’s own text'))
+    fireEvent.click(rows[0])
+    await waitFor(() => expect(body()).toBe('Another author wrote this'))
+  })
+
+  it("lists a pin's own copy found by the search, and not the Note that shares its id", async () => {
+    const copy = pinNote('same', { readOnly: true, copy: true }, 'The sailing was canceled')
+    notes = [makeNote('same', 'Their note', { body: 'Another author wrote this' }), copy]
+    renderNotes()
+    expect(await screen.findAllByTestId('note-row-same')).toHaveLength(2)
+    fireEvent.change(screen.getByTestId('notes-search'), { target: { value: 'sailing' } })
+    await waitFor(() => expect(screen.getAllByTestId('note-row-same')).toHaveLength(1))
+    expect(screen.getByTestId('note-row-same').textContent).toContain('The sailing was canceled')
+  })
+
+  it('shows the Note of a pin that arrived after the search found its copy', async () => {
+    const copy = pinNote('pin-b', { readOnly: true, copy: true }, 'The old sailing')
+    search.mockResolvedValue([copy])
+    notes = [pinNote('pin-b', { readOnly: true }, 'The new sailing')]
+    renderNotes()
+    await screen.findByTestId('note-row-pin-b')
+    fireEvent.change(screen.getByTestId('notes-search'), { target: { value: 'sailing' } })
+    await waitFor(() => expect(search).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText('1 of 1 notes shown')).toBeTruthy())
+    expect(screen.getByTestId('note-row-pin-b').textContent).toContain('The new sailing')
+  })
+
+  it('does not show another note that holds the id of a copy the search found', async () => {
+    search.mockResolvedValue([pinNote('same', { readOnly: true, copy: true }, 'The old sailing')])
+    notes = [makeNote('same', 'Their note', { body: 'Another author wrote this' })]
+    renderNotes()
+    await screen.findByTestId('note-row-same')
+    fireEvent.change(screen.getByTestId('notes-search'), { target: { value: 'sailing' } })
+    await waitFor(() => expect(screen.getByText('1 of 1 notes shown')).toBeTruthy())
+    expect(screen.getByTestId('note-row-same').textContent).toContain('The old sailing')
+  })
+
+  it('keeps a row open when the Note of a pin arrives in place of its copy', async () => {
+    notes = [
+      makeNote('first', 'First', { body: 'Another note' }),
+      pinNote('pin-b', { readOnly: true }, 'As its author wrote it')
+    ]
+    useAppStore.getState().setSelectedNoteId('copy:pin-b')
+    renderNotes()
+    expect((await screen.findByTestId('note-body-input')).textContent).toBe(
+      'As its author wrote it'
+    )
+  })
+
+  it('says who deleted the Capture under a pin note, and keeps the note', async () => {
+    deletions = [
+      { captureId: 'cap-1', operatorName: 'J. Lind', timestamp: '2026-12-13T09:00:00.000Z' }
+    ]
+    notes = [pinNote('pin-a', { captureDeleted: true, captureTitle: null })]
+    renderNotes()
+    const notice = await screen.findByTestId('note-deleted-capture-notice')
+    await waitFor(() =>
+      expect(notice.textContent).toBe(
+        'J. Lind deleted this Capture on Dec 13, 2026. The note is kept.'
+      )
+    )
+    expect(screen.queryByTestId('note-show-on-screenshot')).toBeNull()
+  })
+
+  it('says so over a note that mentions a pin note whose Capture was deleted', async () => {
+    deletions = [
+      { captureId: 'cap-1', operatorName: 'J. Lind', timestamp: '2026-12-13T09:00:00.000Z' }
+    ]
+    const mention = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: 'Context in ' },
+            {
+              type: 'mention',
+              attrs: { targetType: 'note', targetId: 'pin-a', label: 'Pin 2 · Booking page' }
+            }
+          ]
+        }
+      ]
+    }
+    notes = [
+      makeNote('n1', 'Crew roster lead', { bodyDoc: JSON.stringify(mention) }),
+      pinNote('pin-a', { captureDeleted: true, captureTitle: 'Gull Ferry booking page' })
+    ]
+    useAppStore.getState().setSelectedNoteId('n1')
+    renderNotes()
+    const notice = await screen.findByTestId('note-deleted-capture-notice')
+    await waitFor(() =>
+      expect(notice.textContent).toBe(
+        '@Pin 2 · Gull Ferry booking page J. Lind deleted this Capture on Dec 13, 2026. The note is kept.'
+      )
+    )
   })
 })

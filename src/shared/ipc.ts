@@ -52,6 +52,7 @@ import type {
   NoteBacklinkCount,
   NoteReference,
   NoteReferenceEdge,
+  CaptureDeletion,
   OperatorIdentity,
   RecentActivityEvent,
   Selector,
@@ -253,6 +254,8 @@ export const IPC_CHANNELS = {
   NOTES_BACKLINKS: 'notes:backlinks',
   NOTES_BACKLINK_COUNTS: 'notes:backlinkCounts',
   NOTES_REFERENCE_EDGES: 'notes:referenceEdges',
+  NOTES_CAPTURE_DELETIONS: 'notes:captureDeletions',
+  NOTES_SEARCH_PINS: 'notes:searchPins',
 
   // Wayback Machine corroboration
   WAYBACK_LOOKUP: 'wayback:lookup',
@@ -392,6 +395,7 @@ export const IPC_CHANNELS = {
   GUEST_FRAME_REPLACED: 'event:guestFrameReplaced',
   GUEST_MOUSE_DOWN: 'event:guestMouseDown',
   GUEST_MOUSE_UP: 'event:guestMouseUp',
+  GUEST_FIND_PINS: 'event:guestFindPins',
   WEBVIEW_REQUESTS_BLOCKED: 'event:webviewRequestsBlocked',
   INVESTIGATION_PROGRESS: 'event:investigationProgress',
   WAYBACK_LINK_PROGRESS: 'event:waybackLinkProgress',
@@ -568,6 +572,12 @@ export interface GuestMouseUpEvent {
   button: GuestMouseButton | null
   clickCount: number
   modifiers: GuestKeyModifier[]
+}
+
+// The keys of the pin note search went down in a guest (#2548), where no document of the app sees
+// them.
+export interface GuestFindPinsEvent {
+  guestWebContentsId: number
 }
 
 // How many of a guest's requests its partition's allow-list has refused since the guest was
@@ -852,7 +862,11 @@ export interface UpsertAnnotationPinParams {
   // As in SaveAnnotationsParams: a Capture's id or an image Exhibit's.
   captureId: string
   id?: string
+  // Plain text, used when no document is given.
   body: string
+  // The note as a document, with its Mentions (#2540). It wins over `body`, and the pin's own
+  // copy is the plain text derived from it.
+  bodyDoc?: string
 }
 
 export interface BulkCreateSelectorsParams {
@@ -1410,6 +1424,10 @@ export interface IpcInvokeContract {
   'notes:backlinks': { args: [params: NoteBacklinksParams]; result: NoteBacklink[] }
   'notes:backlinkCounts': { args: [caseId: string]; result: NoteBacklinkCount[] }
   'notes:referenceEdges': { args: [caseId: string]; result: NoteReferenceEdge[] }
+  // Who deleted each Capture of a Case, from the signed chains (#2540).
+  'notes:captureDeletions': { args: [caseId: string]; result: CaptureDeletion[] }
+  // The pin notes of a Case that hold a text, grouped by Capture (#2548).
+  'notes:searchPins': { args: [caseId: string, query: string]; result: Note[] }
 
   'session:snapshot': { args: []; result: SessionStateEvent }
   'session:activateCase': { args: [caseId: string]; result: SessionStateEvent }
@@ -1727,6 +1745,7 @@ export interface IpcEventContract {
   'event:guestFrameReplaced': GuestFrameReplacedEvent
   'event:guestMouseDown': GuestMouseDownEvent
   'event:guestMouseUp': GuestMouseUpEvent
+  'event:guestFindPins': GuestFindPinsEvent
   'event:webviewRequestsBlocked': WebviewRequestsBlockedEvent
   'event:logEntry': LogEntry
   // Shared Cases (#1810): any invite, pending join or roster change in a

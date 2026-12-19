@@ -331,6 +331,15 @@ describe('useCasesMutations', () => {
   })
 })
 
+// A deletion changes what the notes on the Capture name and link to, and for a Shared Case who
+// deleted it (#2540).
+function expectNotesReadAgain(keys: unknown[]) {
+  expect(keys).toContainEqual(['notes', 'c1'])
+  expect(keys).toContainEqual(['notes', 'count', 'c1'])
+  expect(keys).toContainEqual(['notes', 'search', 'c1'])
+  expect(keys).toContainEqual(['notes', 'captureDeletions', 'c1'])
+}
+
 describe('useCapturesMutations', () => {
   it('invalidates captures + counts on remove and favorites on toggle', async () => {
     const { invalidate, wrapper } = setup()
@@ -341,6 +350,7 @@ describe('useCapturesMutations', () => {
     })
     expect(invalidatedKeys(invalidate)).toContainEqual(['captures', 'c1'])
     expect(invalidatedKeys(invalidate)).toContainEqual(['captureCounts'])
+    expectNotesReadAgain(invalidatedKeys(invalidate))
 
     invalidate.mockClear()
     await act(async () => {
@@ -367,6 +377,7 @@ describe('useCapturesMutations batch hooks (#394)', () => {
     expect(keys).toContainEqual(['captures', 'c1'])
     expect(keys).toContainEqual(['captureCounts'])
     expect(keys).toContainEqual(['captures', 'favorites', 'c1'])
+    expectNotesReadAgain(keys)
   })
 
   it('removeMany still invalidates when every id was not_found: the cache showed rows already gone', async () => {

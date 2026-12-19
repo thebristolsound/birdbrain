@@ -295,3 +295,31 @@ describe('known answers: an edit stores these values', () => {
     expect(onPinRestored.mock.calls).toEqual([['pin-1']])
   })
 })
+
+// Committed before #2540 gives a dropped pin its fall and ripple: those are drawn on screen only,
+// and the point a drop reports, and so the pin the report draws, must not move with them.
+describe('known answers: a pin drop reports this point', () => {
+  it('the image point under the press, at any scale', () => {
+    const drops: Array<[number, number]> = []
+    render(
+      <AnnotationCanvas
+        imageUrl=""
+        imageWidth={2000}
+        imageHeight={1600}
+        shapes={[]}
+        draft={null}
+        editable
+        tool="pin"
+        onPinDrop={(x, y) => drops.push([x, y])}
+        containerWidth={1000}
+        containerHeight={800}
+        scale={SCALE}
+        panX={0}
+        panY={0}
+      />
+    )
+    fireEvent.mouseDown(stage(), { ...screenAt(900, 120), button: 0, buttons: 1 })
+    fireEvent.mouseUp(stage(), { ...screenAt(900, 120), button: 0 })
+    expect(drops).toEqual([[900, 120]])
+  })
+})

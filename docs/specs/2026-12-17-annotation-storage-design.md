@@ -7,7 +7,8 @@ reviewed this text, or the three rules listed under
 [Rules that need approval](#rules-that-need-approval). #2552 implements the image Exhibit
 tables, how their rows travel and their Case Archive keys. #2574 keeps a deleted pin's record and
 number, restores it, and in a Case nobody shared empties its text before it can travel; #2552
-applies the same to pins on an image Exhibit. Nothing else here is implemented.
+applies the same to pins on an image Exhibit. #2540 implements the Note for each pin, on a Capture
+and on an image Exhibit. Nothing else here is implemented.
 
 **Frame of reference:** `origin/main` at `8b5629809`. This spec cites code by symbol, per
 [`docs/README.md`](../README.md).
@@ -336,14 +337,20 @@ not choose between the two texts, because copying `body` over the Note would dro
 
 A pin's note leaves the app only when both of these hold, in the legend and in `notes.md` alike:
 
-1. **Pins are included.** Today that means that screenshots are included (`include.screenshots`) and
-   annotations are burned in (`include.annotations`). From #2550 it means that the `Pins and notes`
-   switch is on as well.
+1. **Pins are included.** That means that screenshots are included (`include.screenshots`),
+   annotations are burned in (`include.annotations`), and the `Pins and notes` switch is on (#2550).
 2. **The selection allows it.** The pin's Capture or image Exhibit is in the selection, and the note
-   has no Mention of a Capture of the Case outside it. An export of the whole Case always passes.
+   has no Mention of a Capture of the Case outside it. A Mention of a pin's Note is labelled with the
+   title of the Capture or the name of the image the pin is on, so it counts as a Mention of that
+   Capture or image, for an ordinary Note too. An export of the whole Case always passes.
 
-`notes.md` also needs the Notes choice (`include.notes`) to be on, as for every Note. An ordinary
-Note keeps its present rule.
+`notes.md` also needs the Notes choice (`include.notes`) to be on, as for every Note. It holds what
+each pin shows by the read rule, so a pin whose Note is not written yet is there with its own copy,
+as the legend prints it. An ordinary Note otherwise keeps its present rule.
+
+**Limit: a Mention in a copy.** A pin's own copy holds a Mention as its label alone. While the Note
+of another member's pin has not arrived, the second condition therefore cannot see a Mention in the
+copy, and a selection export prints that label.
 
 | Pins | Notes | Legend           | `notes.md`                                                      |
 | ---- | ----- | ---------------- | --------------------------------------------------------------- |
@@ -359,8 +366,8 @@ things about what an export discloses:
 - **A Working Copy starts to carry pin text.** It has no report, so it has no legend, and it carries
   no pin text today. With pins and Notes both on, its `notes.md` now does.
 - **`notes.md` holds every member's pin notes**, as it holds every member's Notes today. The legend
-  prints the pins of one author for each Capture, because `getAnnotations` returns one layer, until
-  #2549 changes that.
+  prints every member's pins too (#2549), but leaves out those of an author whose signatures do not
+  verify.
 - **A pin whose Capture was deleted leaves an ordinary Note.** No pin can be shown for it, so its
   text follows the Notes choice alone, with pins on or off.
 
@@ -393,11 +400,11 @@ This design adds no file to an Evidence Package, and changes no digest or manife
   id is free among pins and taken in `notes`, by the Note that outlived the pin in another Case. So
   the import must look for a pin's id and a Note's id in `notes` and in both pin tables.
   #2552 looks for a pin's id in both pin tables, and #2540 adds `notes`.
-- **A restored image layer draws the renamed pins.** A pin's shape names its pin by id, so the import
+- **A restored layer draws the renamed pins**, on an image and on a Capture. A pin's shape names its pin by id, so the import
   gives each shape the id it gave the pin's row. Otherwise the note's editor and Delete on the copy
-  would act on the original's pin. A pin shape whose row the archive does not carry on that image,
-  such as one a sync refused, gets an id of its own, since another Case here may hold the one it
-  names.
+  would act on the original's pin. A pin shape whose row the archive does not carry on that image or
+  Capture, such as one a sync refused, gets an id of its own, since another Case here may hold the
+  one it names.
 - **A pin write names what the pin is on.** A layer received from a member can draw a pin of another
   Capture or image, so editing, deleting or restoring a pin gives the open Capture or image, and a
   pin that is not on it is left as it is.

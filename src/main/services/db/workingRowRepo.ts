@@ -397,6 +397,32 @@ export function importedRowCheck(
 // a Shared Case keeps its link as signed, whichever Case the Capture was in.
 const UNSHARED_NOTE = 'case_id IN (SELECT id FROM cases WHERE shared_at IS NULL)'
 
+// This installation's notes of a Case nobody shared linked to any of the Captures `captureIds`: the
+// notes whose link clearUnsharedNoteLinks, removeCaptureDependents or removeCaseDependents clears.
+// The notes of a Case in `exceptCaseIds`, which is being deleted, are left out.
+export function ownNotesLinkingUnshared(
+  captureIds: string[],
+  exceptCaseIds: string[] = []
+): string[] {
+  if (captureIds.length === 0) return []
+  return getDb()
+    .prepare(
+      `SELECT id FROM notes
+        WHERE capture_id IN (SELECT value FROM json_each(?)) AND author_installation_id IS NULL
+          AND ${UNSHARED_NOTE} AND case_id NOT IN (SELECT value FROM json_each(?))
+        ORDER BY rowid`
+    )
+    .pluck()
+    .all(JSON.stringify(captureIds), JSON.stringify(exceptCaseIds)) as string[]
+}
+
+export function captureIdsOfCases(caseIds: string[]): string[] {
+  return getDb()
+    .prepare('SELECT id FROM captures WHERE case_id IN (SELECT value FROM json_each(?))')
+    .pluck()
+    .all(JSON.stringify(caseIds)) as string[]
+}
+
 export function clearUnsharedNoteLinks(id: string): void {
   getDb()
     .prepare(`UPDATE notes SET capture_id = NULL WHERE capture_id = ? AND ${UNSHARED_NOTE}`)
@@ -541,6 +567,15 @@ export function ownUnsignedRowsInCase(caseId: string): UnsignedLocalRow[] {
       needs: row.needs
     }))
   })
+}
+
+// Every Case with `shared_at` set, archived ones included: the Cases whose
+// rows and files other members hold copies of (#1512).
+export function listSharedCaseIds(): Set<string> {
+  const rows = getDb().prepare('SELECT id FROM cases WHERE shared_at IS NOT NULL').all() as Array<{
+    id: string
+  }>
+  return new Set(rows.map((row) => row.id))
 }
 
 export function isSharedCaseId(caseId: string): boolean {

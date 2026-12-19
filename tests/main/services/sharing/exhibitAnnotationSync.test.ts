@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { closeDatabase, getDb } from '@main/services/db/core'
 import { insertExhibit } from '@main/services/db/exhibitRepo'
-import { createNote, getNote, listNotes } from '@main/services/db/noteRepo'
+import { createNote, getNote, listNotes, searchPinNotes } from '@main/services/db/noteRepo'
 import { addTagToCapture, addTagToNote, createTag, listTags } from '@main/services/db/tagRepo'
 import {
   getExhibitAnnotations,
@@ -65,6 +65,14 @@ const noteTitles = (): string[] =>
     .map(({ title }) => title)
     .sort()
 
+// A pin on an image as #2552 wrote it, with no Note beside it: the table's cases are about the
+// pin's row alone, and a Note at its version would be one more row in each.
+function pinAlone(params: { captureId: string; body: string }) {
+  const pin = upsertExhibitPin(params)
+  getDb().prepare('DELETE FROM notes WHERE id = ?').run(pin.id)
+  return pin
+}
+
 // The author's rows as a source on a release from before #2552 would offer them if the image
 // tables were synced tables: in its `rows` answers, beside the others.
 function withoutTheRequest(source: RecordedSource): RecordedSource {
@@ -121,7 +129,7 @@ describe('annotations on image Exhibits between members (#2552)', () => {
     await activate(A)
     const { exhibitId } = addImage(CASE_ID, A, 1)
     const note = createNote({ caseId: CASE_ID, title: 'Beside the pin', body: '' })
-    const pin = upsertExhibitPin({ captureId: exhibitId, body: 'Moored at North Pier' })
+    const pin = pinAlone({ captureId: exhibitId, body: 'Moored at North Pier' })
     const version = allocateLocalVersion()
     signLocalRow('notes', { id: note.id }, { version })
     signLocalRow('exhibit_annotation_pins', { id: pin.id }, { version })
@@ -148,7 +156,7 @@ describe('annotations on image Exhibits between members (#2552)', () => {
     await activate(A)
     const { exhibitId } = addImage(CASE_ID, A, 1)
     createNote({ caseId: CASE_ID, title: 'First', body: '' })
-    const pin = upsertExhibitPin({ captureId: exhibitId, body: 'Pin between the notes' })
+    const pin = pinAlone({ captureId: exhibitId, body: 'Pin between the notes' })
     const last = createNote({ caseId: CASE_ID, title: 'Second', body: '' })
     const pinVersion = Number(
       (
@@ -178,7 +186,7 @@ describe('annotations on image Exhibits between members (#2552)', () => {
     await activate(A)
     const { exhibitId } = addImage(CASE_ID, A, 1)
     createNote({ caseId: CASE_ID, title: 'Older note', body: '' })
-    const pin = upsertExhibitPin({ captureId: exhibitId, body: 'Newest' })
+    const pin = pinAlone({ captureId: exhibitId, body: 'Newest' })
     const before = withoutTheRequest(recordSource(CASE_ID, A))
     const [pinRow] = before.rows.get(A.installationId)!.filter((row) => row.fields.id === pin.id)
 
@@ -200,7 +208,7 @@ describe('annotations on image Exhibits between members (#2552)', () => {
   it('case 4: an updated member receives every row after an older relay', async () => {
     await activate(A)
     const { exhibitId } = addImage(CASE_ID, A, 1)
-    upsertExhibitPin({ captureId: exhibitId, body: 'Relayed past' })
+    pinAlone({ captureId: exhibitId, body: 'Relayed past' })
     createNote({ caseId: CASE_ID, title: 'Above the pin', body: '' })
     const author = recordSource(CASE_ID, A)
     const authorBefore = withoutTheRequest(recordSource(CASE_ID, A))
@@ -231,7 +239,7 @@ describe('annotations on image Exhibits between members (#2552)', () => {
     await activate(A)
     const { exhibitId } = addImage(CASE_ID, A, 1)
     createNote({ caseId: CASE_ID, title: 'Note 1', body: '' })
-    upsertExhibitPin({ captureId: exhibitId, body: 'x'.repeat(900) })
+    pinAlone({ captureId: exhibitId, body: 'x'.repeat(900) })
     createNote({ caseId: CASE_ID, title: 'Note 2', body: '' })
     createNote({ caseId: CASE_ID, title: 'Note 3', body: '' })
     const before = withoutTheRequest(recordSource(CASE_ID, A))
@@ -306,6 +314,39 @@ describe('annotations on image Exhibits between members (#2552)', () => {
     expect(pinsOn(exhibitId)).toEqual(['Second'])
   })
 
+  // The pin and its Note travel in different answers (#2540), so either can arrive first. The Note
+  // alone is an ordinary note, and the pin alone shows its own copy.
+  it('brings a pin and its Note together, whichever lands first', async () => {
+    await activate(A)
+    const { exhibitId } = addImage(CASE_ID, A, 1)
+    // The member's own layer is what decides whose pins show, so the author draws one.
+    saveExhibitAnnotations({ captureId: exhibitId, shapes: [], imageWidth: 8, imageHeight: 8 })
+    const pin = upsertExhibitPin({ captureId: exhibitId, body: 'Moored' })
+    const source = recordSource(CASE_ID, A)
+    const pinOnly = recordSource(CASE_ID, A)
+    pinOnly.rows.clear()
+
+    await activate(B)
+    // A listener that does not know the request sends the Note alone.
+    expect((await older(source)).errors).toEqual([])
+    expect(listNotes(CASE_ID).map(({ id, pin: on }) => [id, on])).toEqual([[pin.id, undefined]])
+    expect((await pull(CASE_ID, source)).errors).toEqual([])
+    expect(listNotes(CASE_ID)).toMatchObject([
+      { id: pin.id, body: 'Moored', pin: { number: 1, onImage: true, readOnly: true } }
+    ])
+
+    await activate(C)
+    expect((await pull(CASE_ID, pinOnly)).errors).toEqual([])
+    expect(getExhibitAnnotations(exhibitId).pins).toMatchObject([
+      { body: 'Moored', noteState: 'pin' }
+    ])
+    expect(searchPinNotes(CASE_ID, 'moored')).toMatchObject([{ id: pin.id }])
+    expect((await pull(CASE_ID, source)).errors).toEqual([])
+    expect(getExhibitAnnotations(exhibitId).pins).toMatchObject([
+      { body: 'Moored', noteState: 'note' }
+    ])
+  })
+
   it('applies an image pin while the rows of the session roll back, and the rows cursor stays', async () => {
     await activate(A)
     const document = addDocument(CASE_ID, A, 1)
@@ -367,14 +408,18 @@ describe('annotations on image Exhibits between members (#2552)', () => {
     const onBoth = createTag({ name: 'On both' })
     addTagToNote({ noteId: pinNote.id, tagId: onBoth.id })
     addTagToNote({ noteId: sharedNote.id, tagId: onBoth.id })
-    upsertExhibitPin({ captureId: reachable.exhibitId, body: 'Shared pin' })
+    const sharedPin = upsertExhibitPin({ captureId: reachable.exhibitId, body: 'Shared pin' })
     const source = recordSource(CASE_ID, A)
 
     await activate(B)
     for (let session = 0; session < 2; session++) {
       expect((await pull(CASE_ID, source)).errors).toEqual([])
     }
-    expect(listNotes(CASE_ID).map(({ id }) => id)).toEqual([sharedNote.id])
+    expect(
+      listNotes(CASE_ID)
+        .map(({ id }) => id)
+        .sort()
+    ).toEqual([sharedNote.id, sharedPin.id].sort())
     expect(getDb().prepare('SELECT note_id, tag_id FROM note_tags').all()).toEqual([
       { note_id: sharedNote.id, tag_id: onBoth.id }
     ])

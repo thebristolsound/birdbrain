@@ -58,8 +58,8 @@ export function settleCopies(layers: readonly HeldLayer[]): SettledShape[][] {
     }
   })
 
-  // The layer that holds a pin's record. An import can give the record an id the layer does not
-  // name (#2578). No two pins of one author on a Capture share a number, so a record that no drawn
+  // The layer that holds a pin's record. An import by a release before #2540 could give the record an
+  // id the layer does not name (#2578). No two pins of one author on a Capture share a number, so a record that no drawn
   // pin names is then the one with the drawn pin's number.
   const holderOf = (pinId: string, number: number, index: number): number | undefined =>
     pinHolder.get(pinId) ??

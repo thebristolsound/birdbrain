@@ -1,6 +1,8 @@
 import type { HashVerification, RecentActivityEvent } from '@shared/types'
 import { MAX_RECENT_ACTIVITY_LIMIT, RECENT_ACTIVITY_LIMIT } from '@shared/constants'
+import { pinNoteLabel } from '@shared/pinNoteLabel'
 import { getDb } from '@main/services/db/core'
+import { caseOfPinned, PINS } from '@main/services/db/pinNoteRepo'
 
 // Cross-aggregate read for the dashboard's recent-activity feed (#403). It
 // spans captures, notes and cases, so it fits no single-aggregate repo;
@@ -19,6 +21,9 @@ interface ActivityRow {
   case_type: string | null
   title: string | null
   url: string | null
+  // The pin a note belongs to and the title of its Capture or image Exhibit (#2540); null on every other row.
+  pin_number: number | null
+  pin_capture_title: string | null
   ts: string
   last_verified_status: string | null
 }
@@ -38,6 +43,8 @@ const RECENT_ACTIVITY_SQL = `
       cs.type AS case_type,
       c.title AS title,
       c.url AS url,
+      NULL AS pin_number,
+      NULL AS pin_capture_title,
       c.created_at AS ts,
       c.last_verified_status AS last_verified_status
     FROM captures c
@@ -55,11 +62,18 @@ const RECENT_ACTIVITY_SQL = `
       cs.name AS case_name,
       cs.type AS case_type,
       n.title AS title,
-      NULL AS url,
+      n.source_url AS url,
+      p.number AS pin_number,
+      COALESCE((SELECT c.title FROM captures c WHERE c.id = p.on_id),
+               (SELECT e.name FROM exhibits e WHERE e.id = p.on_id)) AS pin_capture_title,
       n.updated_at AS ts,
       NULL AS last_verified_status
     FROM notes n
     JOIN cases cs ON cs.id = n.case_id
+    LEFT JOIN ${PINS} p
+      ON p.id = n.id
+     AND COALESCE(p.author_installation_id, '') = COALESCE(n.author_installation_id, '')
+     AND n.case_id IN (${caseOfPinned('p.on_id')})
     WHERE cs.archived = 0 AND n.deleted_at IS NULL
     ORDER BY n.updated_at DESC, n.id DESC
     LIMIT :limit
@@ -93,6 +107,13 @@ function toEvent(row: ActivityRow): RecentActivityEvent {
     caseType: toCaseType(row.case_type),
     occurredAt: row.ts,
     title: row.title === null || row.title === '' ? null : row.title
+  }
+  if (row.kind === 'note' && row.pin_number !== null) {
+    const title = pinNoteLabel({
+      pin: { number: row.pin_number, captureTitle: row.pin_capture_title },
+      sourceUrl: row.url ?? undefined
+    })
+    return { ...base, title, kind: 'note', noteId: row.id }
   }
   if (row.kind === 'note') {
     return { ...base, kind: 'note', noteId: row.id }

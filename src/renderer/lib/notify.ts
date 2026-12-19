@@ -251,6 +251,9 @@ const CODE_LABELS: Record<LogCode, string> = {
     "The demonstration case was removed, but its files couldn't be deleted",
   'exhibits.backfill_failed': "Couldn't finish the exhibit migration for a case",
   'db.deleted_pin_text_failed': "Couldn't clear the note of a deleted pin in a case",
+  'db.pin_notes_failed': "Couldn't add the notes of a case's pins to its Notes",
+  'db.pin_notes_written': 'Added the notes of existing pins to Notes',
+  'db.pin_notes_differ': 'Found pins whose own text differs from their note in Notes',
   'db.member_annotations_unreadable': "Couldn't read another member's annotations on a capture",
   'exhibits.backfill_deferred':
     "Held back a case's exhibit migration until an operator name is set in Settings",

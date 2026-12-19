@@ -3,16 +3,13 @@ import { motion } from 'motion/react'
 import { Lock, Search } from 'lucide-react'
 import type { AnnotationPin } from '@shared/types'
 import { pinColorFor, type RosterHue } from '@shared/memberHues'
+import { matchParts } from '@shared/textMatch'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
 import { useAppStore } from '@renderer/stores/appStore'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
-import {
-  matchParts,
-  pinsTabRows,
-  type PinsTabRow
-} from '@renderer/components/captures/annotation/pinsTabModel'
+import { pinsTabRows, type PinsTabRow } from '@renderer/components/captures/annotation/pinsTabModel'
 import { KEEPS_KEYS_ATTRIBUTE } from '@renderer/components/captures/annotation/keyboardShortcuts'
 import { LayersPanel } from '@renderer/components/captures/annotation/LayersPanel'
 import { NOT_VERIFIED, type LayerRow } from '@renderer/components/captures/annotation/memberLayers'
@@ -278,24 +275,34 @@ export function PinsTab({
             </kbd>
           </label>
 
-          {allPins.length === 0 && (
+          {allPins.length === 0 && !query.trim() && (
             <div data-testid="pins-tab-empty" className="mt-3">
               <p className="text-xs font-medium text-text-primary">No pins yet</p>
               <p className="mt-0.5 text-[11px] text-text-muted">Drop a pin (P) to add a note.</p>
             </div>
           )}
-          {allPins.length > 0 && rowCount === 0 && (
+          {query.trim() && rowCount === 0 && (
             <div data-testid="pins-tab-no-match" className="mt-3">
               <p className="text-xs font-medium break-words text-text-primary">
                 {`No pins match “${query.trim()}” here`}
               </p>
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="mt-1.5 -ml-2 rounded-md px-2 py-0.5 text-[11px] text-accent hover:bg-accent-subtle"
-              >
-                Clear search
-              </button>
+              <div className="mt-1.5 -ml-2 flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  data-testid="pins-tab-search-case"
+                  onClick={() => useAppStore.getState().openPinSearch(query.trim())}
+                  className="rounded-md px-2 py-0.5 text-[11px] text-accent hover:bg-accent-subtle"
+                >
+                  Search the Case
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="rounded-md px-2 py-0.5 text-[11px] text-text-muted hover:bg-elevated hover:text-text-primary"
+                >
+                  Clear search
+                </button>
+              </div>
             </div>
           )}
 

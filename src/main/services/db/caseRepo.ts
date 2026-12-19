@@ -3,7 +3,7 @@ import type { Case, CaseAutoCapturePolicy } from '@shared/types'
 import { isAutoCaptureExclusionMode } from '@shared/types'
 import type { CreateCaseParams, UpdateCaseParams } from '@shared/ipc'
 import { getDb, type ImportCtx } from '@main/services/db/core'
-import { removeCaseDependents } from '@main/services/db/workingRowRepo'
+import { removeCaseDependentsSigned } from '@main/services/sharing/workingRows'
 
 // Every case id, archived ones included, in a stable order. The Exhibit-model
 // backfill needs the archived Cases too: an archived Case is still evidence and
@@ -14,15 +14,6 @@ export function listAllCaseIds(): string[] {
       id: string
     }>
   ).map((row) => row.id)
-}
-
-// Every Case with `shared_at` set, archived ones included: the Cases whose
-// rows and files other members hold copies of (#1512).
-export function listSharedCaseIds(): Set<string> {
-  const rows = getDb().prepare('SELECT id FROM cases WHERE shared_at IS NOT NULL').all() as Array<{
-    id: string
-  }>
-  return new Set(rows.map((row) => row.id))
 }
 
 export function listCases(): Case[] {
@@ -145,7 +136,10 @@ export function hasDemoCase(): boolean {
 export function deleteCase(id: string): boolean {
   const d = getDb()
   const run = d.transaction(() => {
-    removeCaseDependents([id])
+    // A note of another Case nobody shared that links a Capture of this one loses its link, and
+    // this installation's is signed again when it verified (storage design, "Clearing a link
+    // must not break a signature").
+    removeCaseDependentsSigned([id])
     return d.prepare('DELETE FROM cases WHERE id = ?').run(id)
   })
   const result = run()

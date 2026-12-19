@@ -133,7 +133,7 @@ describe('working rows on Captures that members cannot receive (#1951)', () => {
       addTagToCapture({ captureId: unreachableId, tagId: tag.id })
       addTagToNote({ noteId: localNote.id, tagId: tag.id })
       saveAnnotations({ captureId: unreachableId, shapes: [], imageWidth: 800, imageHeight: 600 })
-      upsertPin({ captureId: unreachableId, body: 'Local pin' })
+      const localPin = upsertPin({ captureId: unreachableId, body: 'Local pin' })
       const { captureId: sharedId } = await addCapture(caseId, owner, 2)
       const sharedNote = createNote({ caseId, captureId: sharedId, title: 'Shared note' })
       const source = recordSource(caseId, owner)
@@ -150,7 +150,7 @@ describe('working rows on Captures that members cannot receive (#1951)', () => {
         listNotes(caseId)
           .map(({ id }) => id)
           .sort()
-      ).toEqual([localNote.id, sharedNote.id].sort())
+      ).toEqual([localNote.id, sharedNote.id, localPin.id].sort())
       expect(getAnnotations(unreachableId).pins.map(({ body }) => body)).toEqual(['Local pin'])
       const offered = source.rows.get(owner.installationId) ?? []
       expect(offered.some(({ fields }) => Object.values(fields).includes(unreachableId))).toBe(

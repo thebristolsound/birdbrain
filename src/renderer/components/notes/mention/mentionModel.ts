@@ -15,6 +15,7 @@
  * scope label) and is the later artefact, so it wins.
  */
 import { MENTION_SIGIL, MENTION_SIGILS, type MentionSigil } from '@shared/noteDoc'
+import { pinNoteLabel } from '@shared/pinNoteLabel'
 import { classifySelection } from '@shared/selectionKind'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { Capture, Note, Selector, Tag } from '@shared/types'
@@ -224,7 +225,7 @@ export interface MentionCandidate {
 /** Everything the popup ranks over, read from the already-cached list queries. */
 export interface MentionSources {
   captures: Pick<Capture, 'id' | 'title' | 'url' | 'exhibitCitation'>[]
-  notes: Pick<Note, 'id' | 'title'>[]
+  notes: Pick<Note, 'id' | 'title' | 'pin' | 'sourceUrl'>[]
   selectors: Pick<Selector, 'id' | 'label' | 'pattern'>[]
   tags: Tag[]
   /** tagId -> how many captures in this case carry it. Narrows and orders the `#` popup. */
@@ -240,6 +241,26 @@ export const EMPTY_MENTION_SOURCES: MentionSources = {
   tags: [],
   tagUsage: {},
   selectorMatchCounts: {}
+}
+
+/**
+ * How a note is named in lists and Mentions. A pin's Note has no title, so it reads as its pin
+ * and the Capture the pin is on: `Pin 2 · Schedule change notice` (#2540).
+ */
+export function noteLabel(
+  note: Pick<Note, 'title' | 'pin' | 'sourceUrl'>,
+  untitled = '(Untitled note)'
+): string {
+  if (note.pin) return pinNoteLabel({ pin: note.pin, sourceUrl: note.sourceUrl })
+  return note.title || untitled
+}
+
+/** The note a Mention of `id` points at. A pin's own copy can share its id, and gives way to it. */
+export function mentionedNote<T extends Pick<Note, 'id' | 'pin'>>(
+  notes: T[],
+  id: string
+): T | undefined {
+  return notes.find((n) => n.id === id && !n.pin?.copy) ?? notes.find((n) => n.id === id)
 }
 
 /** A capture with no title still has to be pickable; its URL identifies it. */
@@ -279,13 +300,16 @@ function candidatesForKind(
         color: mentionColor('capture')
       }))
     case 'note':
-      return notes.map((n) => ({
-        targetType,
-        targetId: n.id,
-        label: n.title || '(Untitled note)',
-        meta: 'note',
-        color: mentionColor('note')
-      }))
+      // A pin shown by its own copy has no Note to link to, and its id may be another note's.
+      return notes
+        .filter((n) => !n.pin?.copy)
+        .map((n) => ({
+          targetType,
+          targetId: n.id,
+          label: noteLabel(n),
+          meta: n.pin ? (n.pin.captureDeleted ? 'pin note · Capture deleted' : 'pin note') : 'note',
+          color: mentionColor('note')
+        }))
     case 'selector':
       return selectors.map((s) => ({
         targetType,
@@ -366,8 +390,8 @@ export function resolveMention(
         : MISSING
     }
     case 'note': {
-      const hit = sources.notes.find((n) => n.id === targetId)
-      return hit ? resolved(hit.title || '(Untitled note)') : MISSING
+      const hit = mentionedNote(sources.notes, targetId)
+      return hit ? resolved(noteLabel(hit)) : MISSING
     }
     case 'selector': {
       const hit = sources.selectors.find((s) => s.id === targetId)

@@ -221,6 +221,10 @@ prove and what they do not.
   `Not recorded (imported)` as the author of those annotations and of any you add to the capture
   later. For a case that was never shared, imported again where it was exported, and for captures
   made after an import, the report names you.
+- What you write on a pin is a note in the case. It is listed with the other notes under its pin
+  number and capture, and **Show on screenshot** there opens the capture at the pin.
+- Press `Ctrl+Shift+F` to search the notes on every pin in a case. Results are grouped by capture,
+  and `Enter` opens the capture with that pin selected. `Ctrl+F` searches the whole case.
 - Birdbrain assigns exhibit numbers to captures and cites them in exports.
 - Search the text of every capture in a case.
 - Search also finds link targets, the alt text of images inside links, image addresses, tracking
@@ -266,9 +270,11 @@ prove and what they do not.
   no picture.
 - An image added to the evidence record takes the same annotations as a capture's screenshot,
   except redaction boxes: press **Annotate** or `E` in its Image tab. A photo is annotated the way
-  up it displays. The stored file and its hash do not change. These annotations reach teammates in
-  a shared case who run this release or later, and travel in a case archive. The report in an
-  export does not show images added this way yet.
+  up it displays. The stored file and its hash do not change. What you write on a pin there is a
+  note in the case too, and the pin note search opens the image at the pin. These annotations reach
+  teammates in a shared case who run this release or later, and travel in a case archive. The
+  report in an export does not show images added this way yet. The notes on their pins are in
+  `notes.md`, when the export includes both pins and notes.
 - The Data screen's MHTML Parts tab lists the parts inside a capture's stored MHTML file, with
   each part's offset, size, and a SHA-256 computed when the tab reads the file. A part has no
   manifest entry of its own, so its hash is not anchored, even when the whole file is. To check a

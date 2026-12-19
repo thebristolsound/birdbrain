@@ -139,6 +139,7 @@ let save: ReturnType<typeof vi.fn>
 let upsertPin: ReturnType<typeof vi.fn>
 let deletePin: ReturnType<typeof vi.fn>
 const onReadOnly = vi.fn()
+const onOpenInNotes = vi.fn()
 const reveal = vi.fn()
 let editorApi: ReturnType<typeof useAnnotationEditor>
 let setPreview: (on: boolean) => void
@@ -188,7 +189,7 @@ function Harness() {
       editor={editor}
       zoomPan={zoomPan}
       overlayVisible={overlayVisible}
-      toggleOverlay={() => undefined}
+      toggleOverlay={() => setOverlayVisible((on) => !on)}
       nudgeHidden={() => undefined}
       annotating={annotating}
       previewing={previewing}
@@ -200,6 +201,8 @@ function Harness() {
       oneToOne={() => undefined}
       reveal={reveal}
       onReadOnly={onReadOnly}
+      endPreview={() => setPreviewing(false)}
+      onOpenInNotes={onOpenInNotes}
     />
   )
 }
@@ -216,6 +219,7 @@ beforeEach(() => {
   stubMatchMedia(true)
   usePinFocusStore.setState({ selected: null, request: null })
   onReadOnly.mockReset()
+  onOpenInNotes.mockReset()
   reveal.mockReset()
   held = { annotations: null, pins: [], deletedPins: [], others: [member()] }
   save = vi.fn(async ({ shapes }: { shapes: AnnotationShape[] }) => layer(shapes, 'own-v1'))
@@ -302,6 +306,26 @@ describe("the editor beside another member's annotations", () => {
     expect(screen.queryByTestId('pin-popover')).toBeNull()
     expect(upsertPin).not.toHaveBeenCalled()
   })
+
+  // #2540: the note of another member's pin is a Note of theirs, unless its Note has not arrived.
+  it.each([
+    ['note', 'b-pin'],
+    ['pin', 'copy:b-pin'],
+    ['taken', 'copy:b-pin'],
+    ['deleted', null]
+  ] as const)(
+    'leads from their pin to its row in Notes when its text is a %s',
+    async (state, row) => {
+      held = { ...held, others: [member({ pins: [{ ...theirPin, noteState: state }] })] }
+      renderEditor()
+      await loaded()
+      act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+      await screen.findByTestId('pin-popover')
+      const link = screen.queryByRole('button', { name: 'Open in Notes' })
+      if (link) fireEvent.click(link)
+      expect(onOpenInNotes.mock.calls).toEqual(row === null ? [] : [[row]])
+    }
+  )
 
   it('brings their pin into view from the Pins tab, and steps past it with ] and [', async () => {
     held = {
@@ -512,6 +536,72 @@ describe('a row of the Pins tab', () => {
     await choose('b-pin')
     expect(reveal).toHaveBeenLastCalledWith(600, 600)
     expect(usePinFocusStore.getState().selected?.pinIds).toEqual(['b-pin'])
+  })
+
+  // #2540, #2548: a pin opened from Notes or the pin note search has to be seen, whatever hides it.
+  describe('asked for from another screen', () => {
+    const openPin = async (pinId: string) => {
+      act(() => usePinFocusStore.getState().choose('cap1', pinId, true))
+      await waitFor(() => expect(usePinFocusStore.getState().request).toBeNull())
+    }
+
+    it("switches a member back on in Layers, with their pin's note open, read-only", async () => {
+      renderEditor()
+      await loaded()
+      act(() => useLayersStore.getState().setHidden('case-1', 'B', true))
+      await choose('b-pin')
+      expect(reveal).not.toHaveBeenCalled()
+      await openPin('b-pin')
+      expect(reveal).toHaveBeenLastCalledWith(600, 600)
+      expect(useLayersStore.getState().hidden).toEqual({})
+      expect(screen.getByTestId('pin-note-read-only').textContent).toBe('Their finding')
+      expect(canvas.focusedMemberPin).toEqual({ authorInstallationId: 'B', shapeId: 'their-pin' })
+    })
+
+    it("switches this Operator's own annotations back on", async () => {
+      held = twoPins()
+      renderEditor()
+      await loaded()
+      await waitFor(() => expect(canvas.shapes).toHaveLength(2))
+      act(() => useLayersStore.getState().setHidden('case-1', 'own', true))
+      act(() => showOwn(false))
+      await choose('own-p')
+      expect(reveal).not.toHaveBeenCalled()
+      await openPin('own-p')
+      expect(reveal).toHaveBeenLastCalledWith(100, 100)
+      expect(useLayersStore.getState().hidden).toEqual({})
+    })
+
+    it('shows hidden annotations again for a member’s pin', async () => {
+      renderEditor()
+      await loaded()
+      act(() => showOverlay(false))
+      await openPin('b-pin')
+      expect(canvas.focusedMemberPin).toEqual({ authorInstallationId: 'B', shapeId: 'their-pin' })
+    })
+
+    it('stays in the report preview for a member’s pin, which the report prints', async () => {
+      held = twoPins()
+      renderEditor()
+      await loaded()
+      await waitFor(() => expect(canvas.shapes).toHaveLength(2))
+      act(() => setPreview(true))
+      await openPin('b-pin')
+      expect(canvas.preview).toBe(true)
+      expect(reveal).toHaveBeenLastCalledWith(600, 600)
+    })
+
+    it('leaves the report preview for a pin the report does not print', async () => {
+      held = { ...twoPins(), others: [member({ verified: false })] }
+      renderEditor()
+      await loaded()
+      await waitFor(() => expect(canvas.shapes).toHaveLength(2))
+      act(() => setPreview(true))
+      await openPin('b-pin')
+      expect(canvas.preview).toBe(false)
+      expect(reveal).toHaveBeenLastCalledWith(600, 600)
+      expect(canvas.focusedMemberPin).toEqual({ authorInstallationId: 'B', shapeId: 'their-pin' })
+    })
   })
 
   // A release before #2546 saved a copy of the member's shapes in this installation's layer.

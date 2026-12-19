@@ -170,6 +170,8 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
     [setDraft]
   )
   const cancelDraft = useCallback(() => setDraft(null), [setDraft])
+  // Whether a label is being typed now, for a caller that has waited since it last drew.
+  const typingLabel = useCallback(() => draftRef.current?.kind === 'label', [])
 
   // Every change the Operator makes to the canvas goes through here. A pin that `next` no longer
   // shows has its record deleted, and one an undo or redo puts back has its record restored: the
@@ -402,6 +404,7 @@ export function useAnnotationEditor({ initialShapes, onPinRemoved, onPinRestored
     beginDraft,
     extendDraft,
     cancelDraft,
+    typingLabel,
     commitDraft,
     addShape,
     updateShape,

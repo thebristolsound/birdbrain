@@ -857,7 +857,8 @@ describe('caseArchive import', () => {
     const imported = listCaptures(newCaseId)
     expect(imported).toHaveLength(2)
     expect(imported.map((c) => c.hash).sort()).toEqual([...originalHashes].sort())
-    expect(listNotes(newCaseId)).toHaveLength(2)
+    // The two notes, and the Note the import writes for the archive's pin (#2540).
+    expect(listNotes(newCaseId)).toHaveLength(3)
     expect(listSelectors(newCaseId)).toHaveLength(1)
 
     // files landed under the new case dir, named by each capture's (possibly
@@ -886,6 +887,80 @@ describe('caseArchive import', () => {
   })
 
   // Version 17 changed no archive content, so the version before it imports unchanged.
+  // A known answer for the pin notes of #2540: the archive above is what the release before them
+  // writes, a pin with its text in its own row and no Note, and the restored pin shows that text.
+  it("restores an earlier release's pin with its text", async () => {
+    const { newCaseId } = await importCaseArchive(archivePath)
+
+    const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
+    expect(getAnnotations(restored.id).pins.map((p) => [p.number, p.body])).toEqual([
+      [1, 'Pin body']
+    ])
+  })
+
+  // #2540: a pin and its Note keep one id, so the import looks for a pin's id among Notes too. Here
+  // the pin is gone from this database and a Note that outlived it holds its id in another Case.
+  it('restores an earlier archive beside a Case that still has a Note under the pin id', async () => {
+    getDb().prepare("DELETE FROM annotation_pins WHERE id = 'pin-1'").run()
+    const elsewhere = createCase({ name: 'Elsewhere' }).id
+    getDb()
+      .prepare(
+        `INSERT INTO notes (id, case_id, title, body, created_at, updated_at)
+         VALUES ('pin-1', ?, '', 'The note that outlived its pin', ?, ?)`
+      )
+      .run(elsewhere, '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')
+
+    const { newCaseId } = await importCaseArchive(archivePath)
+
+    const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
+    const [pin] = getAnnotations(restored.id).pins
+    expect(pin.id).not.toBe('pin-1')
+    expect([pin.body, pin.noteState]).toEqual(['Pin body', 'note'])
+    expect(getNote(pin.id)).toMatchObject({ caseId: newCaseId, body: 'Pin body' })
+    expect(getNote('pin-1')).toMatchObject({
+      caseId: elsewhere,
+      body: 'The note that outlived its pin'
+    })
+  })
+
+  // The drawing names its pin by id (#2578). Left naming the old one on an imported copy, the note
+  // and Delete on the copy would act on the pin of the Case it was copied from.
+  it('points the drawn pin of a restored Capture at the pin the import renamed', async () => {
+    const drawn = { kind: 'pin', id: 'drawn', pinId: 'pin-1', x: 3, y: 4, number: 1 }
+    // A pin the archive draws and carries no row for, under the id of a pin held here.
+    const elsewhere = insertCapture({
+      caseId: createCase({ name: 'Elsewhere' }).id,
+      url: 'https://example.com',
+      title: 'Page',
+      hash: 'a'.repeat(64),
+      timestamp: '2026-12-18T00:00:00.000Z'
+    })
+    const held = upsertPin({ captureId: elsewhere.id, body: 'Held elsewhere' })
+    const orphan = { kind: 'pin', id: 'orphan', pinId: held.id, x: 5, y: 6, number: 2 }
+    rewriteDataJson(archivePath, (data) => ({
+      ...data,
+      annotations: (data.annotations as Record<string, unknown>[]).map((row) => ({
+        ...row,
+        shapes_json: JSON.stringify([drawn, orphan])
+      }))
+    }))
+
+    const { newCaseId } = await importCaseArchive(archivePath)
+
+    const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!
+    const copy = getAnnotations(restored.id)
+    expect(copy.pins).toHaveLength(1)
+    expect(copy.pins[0].id).not.toBe('pin-1')
+    expect(copy.annotations?.shapes).toEqual([
+      { ...drawn, pinId: copy.pins[0].id },
+      { ...orphan, pinId: expect.any(String) }
+    ])
+    const { pinId } = copy.annotations!.shapes[1] as typeof orphan
+    expect(pinId).not.toBe(held.id)
+    upsertPin({ captureId: restored.id, id: pinId, body: 'On the copy' })
+    expect(getAnnotations(elsewhere.id).pins).toEqual([held])
+  })
+
   it('imports a version-16 archive as it did before the bump to 17', async () => {
     rewritePackageJson(archivePath, (header) => ({ ...header, schemaVersion: 16 }))
 
@@ -1479,7 +1554,8 @@ describe('caseArchive import', () => {
     const { newCaseId, report } = await importCaseArchive(archivePath)
     expect(report.verification.overallValid).toBe(true)
     expect(listCaptures(newCaseId)).toHaveLength(2)
-    expect(listNotes(newCaseId)).toHaveLength(2)
+    // The two notes, and the Note the import writes for the archive's pin (#2540).
+    expect(listNotes(newCaseId)).toHaveLength(3)
     const analyses = getDb()
       .prepare('SELECT COUNT(*) AS n FROM capture_analyses WHERE case_id = ?')
       .get(newCaseId) as { n: number }
@@ -1728,7 +1804,20 @@ describe('caseArchive import', () => {
       expect(sorted(imported.noteTags)).toEqual(sorted(source.noteTags))
       expect(sorted(imported.annotations)).toEqual(sorted(source.annotations))
       expect(sorted(imported.annotationPins)).toEqual(sorted(source.annotationPins))
-      expect(syncColumns(imported.notes)).toEqual(syncColumns(source.notes))
+      // The archive's pin-1 has no Note, as an earlier release wrote it, and the import gives it one,
+      // unsigned (#2540).
+      expect(syncColumns(imported.notes)).toEqual(
+        syncColumns([
+          ...source.notes,
+          {
+            id: 'pin-1',
+            author_installation_id: null,
+            version: 0,
+            deleted_at: null,
+            row_signature: null
+          }
+        ])
+      )
       expect(imported.annotations.map((a) => a.author_installation_id).sort()).toEqual([
         REMOTE,
         null
@@ -3594,6 +3683,57 @@ describe('annotations on an image Exhibit in a Case Archive (#2552)', () => {
     expect(getAnnotationsOf(exhibitId, storageRoot).pins.map(({ body }) => body)).toEqual([
       'Moored',
       'Gangway'
+    ])
+  })
+
+  // #2540: an id is looked for in `notes` and in both pin tables, and one map moves the pin, its
+  // Note and the shape that draws it. The Note of a pin on an image never links it as a Capture.
+  it('keeps each pin and its Note under one id, with a Note holding the old id elsewhere', async () => {
+    const { caseId, exhibitId } = await annotatedImage()
+    const [moored, gangway] = getAnnotationsOf(exhibitId, tempDir).pins
+    const archive = join(tempDir, 'images.birdbrain')
+    await exportCaseArchive(caseId, archive)
+    closeDatabase()
+    await initDatabase(':memory:')
+    const elsewhere = createCase({ name: 'Elsewhere' }).id
+    getDb()
+      .prepare(
+        `INSERT INTO notes (id, case_id, title, body, created_at, updated_at)
+         VALUES (?, ?, '', 'Outlived its pin', '2026-12-01', '2026-12-01')`
+      )
+      .run(moored.id, elsewhere)
+
+    const { newCaseId } = await importCaseArchive(archive)
+
+    const { pins } = getAnnotationsOf(exhibitId, tempDir)
+    expect(pins[0].id).not.toBe(moored.id)
+    expect(pins[1].id).toBe(gangway.id)
+    expect(pins.map(({ body, noteState }) => [body, noteState])).toEqual([
+      ['Moored', 'note'],
+      ['Gangway', 'note']
+    ])
+    for (const { id, body } of pins) {
+      const note = getNote(id)
+      expect(note).toMatchObject({ caseId: newCaseId, body })
+      expect(note?.captureId).toBeUndefined()
+    }
+    expect(getNote(moored.id)).toMatchObject({ caseId: elsewhere, body: 'Outlived its pin' })
+  })
+
+  it('gives each pin of an archive that carries no Notes one, with its text', async () => {
+    const { caseId, exhibitId } = await annotatedImage()
+    const archive = join(tempDir, 'images.birdbrain')
+    await exportCaseArchive(caseId, archive)
+    rewriteDataJson(archive, (data) => ({ ...data, notes: [] }))
+    closeDatabase()
+    await initDatabase(':memory:')
+
+    await importCaseArchive(archive)
+
+    const { pins } = getAnnotationsOf(exhibitId, tempDir)
+    expect(pins.map(({ id, noteState }) => [getNote(id)?.body, noteState])).toEqual([
+      ['Moored', 'note'],
+      ['Gangway', 'note']
     ])
   })
 

@@ -33,11 +33,16 @@ import { NoteWorkspaceDetail } from '@renderer/components/notes/NoteWorkspaceDet
 import { NoteListRow } from '@renderer/components/notes/NoteListRow'
 import { useMentionResolver } from '@renderer/components/notes/mention/useMentionSources'
 import {
+  copyRowKey,
   filterNotes,
+  rowKey,
   usedNoteTags,
   type NoteSort,
-  type NoteDateFilter
+  type NoteDateFilter,
+  type NoteKindFilter
 } from '@renderer/components/notes/notesWorkspaceModel'
+import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
+import type { Note } from '@shared/types'
 
 const menuClass =
   'z-50 min-w-44 rounded-md border border-border bg-surface p-1 text-xs text-text-secondary shadow-xl'
@@ -75,12 +80,14 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const reduceMotion = useReduceMotion()
   const requestedId = useAppStore((s) => s.selectedNoteId)
   const [selectedId, setSelectedId] = useState<string | null>(requestedId)
-  const [createdNote, setCreatedNote] = useState<import('@shared/types').Note | null>(null)
+  const [shownKey, setShownKey] = useState<string | null>(null)
+  const [createdNote, setCreatedNote] = useState<Note | null>(null)
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [searchKey, setSearchKey] = useState(0)
   const [sort, setSort] = useState<NoteSort>('newest')
   const [tag, setTag] = useState('')
   const [date, setDate] = useState<NoteDateFilter>('all')
+  const [kind, setKind] = useState<NoteKindFilter>('all')
   const [deleteRequest, setDeleteRequest] = useState<string | null>(null)
   const [view, setView] = useState<'detailed' | 'list'>('detailed')
   const flushRef = useRef<(() => Promise<boolean>) | null>(null)
@@ -95,21 +102,44 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     isError,
     error,
     refetch
-  } = useQuery(notesQueryOptions(caseId))
+    // Read each time Notes opens: a sync round brings members' notes and refetches no list (#2540).
+  } = useQuery({ ...notesQueryOptions(caseId), refetchOnMount: 'always' })
   const search = useQuery(notesSearchQueryOptions(caseId, debouncedQuery))
   const all =
     createdNote && !allNotes.some((n) => n.id === createdNote.id)
       ? [createdNote, ...allNotes]
       : allNotes
-  const selected = all.find((n) => n.id === selectedId) ?? all[0]
+  // By id too: a pin's copy gives way to its Note when that arrives.
+  const noteOf = (key: string | null) =>
+    all.find((n) => rowKey(n) === key) ??
+    all.find((n) => key === copyRowKey(n.id)) ??
+    all.find((n) => n.id === key)
+  // With no row chosen the newest note opens, and stays open when a newer one arrives, such as a
+  // member's: the Operator may be typing in it.
+  const selected = noteOf(selectedId) ?? noteOf(shownKey) ?? all[0]
+  if (selected && rowKey(selected) !== shownKey) setShownKey(rowKey(selected))
   // The date filters are relative, so the memo also expires as the cutoff moves.
   const nowTick = useTimeTick(60_000)
   const nowMs = useMemo(() => Date.now(), [nowTick])
-  const notes = useMemo(
-    () => filterNotes(debouncedQuery ? (search.data ?? []) : all, sort, tag, date, nowMs),
-    [debouncedQuery, search.data, all, sort, tag, date, nowMs]
+  // A search hit is read from the list, which knows the pin behind a pin's Note (#2540). A hit on a
+  // pin's copy gives way to its Note when that has arrived since.
+  const hits = useMemo(
+    () =>
+      (search.data ?? []).map(
+        (hit) =>
+          all.find((n) => rowKey(n) === rowKey(hit)) ??
+          all.find((n) => hit.pin?.copy && n.pin && n.id === hit.id) ??
+          hit
+      ),
+    [search.data, all]
   )
-  const activeCount = Number(!!tag) + Number(date !== 'all')
+  const notes = useMemo(
+    () => filterNotes(debouncedQuery ? hits : all, sort, tag, date, nowMs, kind),
+    [debouncedQuery, hits, all, sort, tag, date, nowMs, kind]
+  )
+  const activeCount = Number(!!tag) + Number(date !== 'all') + Number(kind !== 'all')
+  // Filtered to pin notes in a Case that has none, the list says how to make one.
+  const noPinNotes = kind === 'pins' && !all.some((n) => n.pin !== undefined)
   const narrowed = !!debouncedQuery || activeCount > 0
   const tags = useMemo(() => usedNoteTags(all), [all])
 
@@ -117,10 +147,15 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     if (createdNote && allNotes.some((note) => note.id === createdNote.id)) setCreatedNote(null)
   }, [allNotes, createdNote])
 
-  async function selectNote(id: string) {
+  const listed = useRef(noteOf)
+  useEffect(() => {
+    listed.current = noteOf
+  })
+
+  async function selectNote(note: Note) {
     if (flushRef.current && !(await flushRef.current())) return false
-    setSelectedId(id)
-    useAppStore.getState().setSelectedNoteId(id)
+    setSelectedId(rowKey(note))
+    useAppStore.getState().setSelectedNoteId(rowKey(note))
     return true
   }
   useEffect(() => {
@@ -128,12 +163,15 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     let active = true
     void (async () => {
       if (flushRef.current && !(await flushRef.current())) return
-      if (active) setSelectedId(requestedId)
+      if (!active) return
+      setSelectedId(requestedId)
+      // The pin note search can ask for a note a sync round brought after this list was read.
+      if (!listed.current(requestedId)) void refetch()
     })()
     return () => {
       active = false
     }
-  }, [requestedId, selectedId])
+  }, [requestedId, selectedId, refetch])
 
   const newNoteRef = useRef<() => Promise<void>>(async () => {})
   async function newNote() {
@@ -171,6 +209,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     setDebouncedQuery('')
     setTag('')
     setDate('all')
+    setKind('all')
   }
   async function deleteNote(id: string) {
     try {
@@ -196,16 +235,16 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
       </div>
     )
 
-  const selectedIndex = selected ? notes.findIndex((n) => n.id === selected.id) : -1
+  const selectedIndex = selected ? notes.findIndex((n) => rowKey(n) === rowKey(selected)) : -1
 
   const detail = selected ? (
     <NoteWorkspaceDetail
-      key={selected.id}
+      key={rowKey(selected)}
       note={selected}
       notes={all}
       flushRef={flushRef}
       onDelete={deleteNote}
-      requestDelete={deleteRequest === selected.id}
+      requestDelete={deleteRequest === rowKey(selected)}
       clearDeleteRequest={() => setDeleteRequest(null)}
     />
   ) : (
@@ -283,6 +322,28 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
               <DropdownMenu.Portal>
                 <DropdownMenu.Content className={menuClass} align="start">
                   <DropdownMenu.Label className="px-2 py-1 text-[10px] uppercase text-text-faint">
+                    Show
+                  </DropdownMenu.Label>
+                  {(
+                    [
+                      ['all', 'All notes'],
+                      ['pins', 'Pin notes']
+                    ] as const
+                  ).map(([value, label]) => (
+                    <DropdownMenu.CheckboxItem
+                      key={value}
+                      checked={kind === value}
+                      onSelect={() => setKind(value)}
+                      className={itemClass}
+                    >
+                      <span className="w-3">
+                        {kind === value ? <Check className="h-3 w-3" /> : null}
+                      </span>
+                      {label}
+                    </DropdownMenu.CheckboxItem>
+                  ))}
+                  <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                  <DropdownMenu.Label className="px-2 py-1 text-[10px] uppercase text-text-faint">
                     Tag
                   </DropdownMenu.Label>
                   {[{ targetId: '', label: 'All tags' }, ...tags].map((t) => (
@@ -351,12 +412,18 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
               <StickyNote className="h-4 w-4 text-text-faint" />
             </motion.div>
             <h2 className="text-xs font-semibold text-text-secondary">
-              {narrowed ? 'No notes match' : 'No notes yet'}
+              {noPinNotes ? 'No pin notes yet' : narrowed ? 'No notes match' : 'No notes yet'}
             </h2>
-            {narrowed && (
+            {noPinNotes ? (
               <p className="max-w-[200px] text-[11px] leading-relaxed text-text-faint">
-                Try a broader search, or clear the filters on this list.
+                Drop a pin on a Capture to add one.
               </p>
+            ) : (
+              narrowed && (
+                <p className="max-w-[200px] text-[11px] leading-relaxed text-text-faint">
+                  Try a broader search, or clear the filters on this list.
+                </p>
+              )
             )}
             {narrowed ? (
               <button
@@ -370,15 +437,15 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
         ) : (
           notes.map((note) => (
             <EntityContextMenu
-              key={note.id}
+              key={rowKey(note)}
               target={{
                 kind: 'note',
                 noteId: note.id,
-                title: note.title || 'Untitled note',
+                title: noteLabel(note, 'Untitled note'),
                 sourceUrl: note.sourceUrl ?? null,
                 actions: {
                   edit: () => {
-                    void selectNote(note.id)
+                    void selectNote(note)
                   },
                   openSourceUrl: () => {
                     if (note.sourceUrl)
@@ -387,8 +454,9 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
                       )
                   },
                   remove: () => {
-                    void selectNote(note.id).then((selected) => {
-                      if (selected) setDeleteRequest(note.id)
+                    void selectNote(note).then((selected) => {
+                      // Another member's pin note is theirs to delete.
+                      if (selected && !note.pin?.readOnly) setDeleteRequest(rowKey(note))
                     })
                   }
                 }
@@ -396,10 +464,10 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
             >
               <NoteListRow
                 note={note}
-                selected={selected?.id === note.id}
+                selected={selected !== undefined && rowKey(selected) === rowKey(note)}
                 view={view}
                 resolve={resolve}
-                onSelect={() => void selectNote(note.id)}
+                onSelect={() => void selectNote(note)}
               />
             </EntityContextMenu>
           ))
@@ -426,8 +494,8 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
           testId="notes-list-rail"
           count={all.length}
           onExpand={() => setCollapsed(false)}
-          onPrev={() => void selectNote(notes[selectedIndex - 1].id)}
-          onNext={() => void selectNote(notes[selectedIndex + 1].id)}
+          onPrev={() => void selectNote(notes[selectedIndex - 1])}
+          onNext={() => void selectNote(notes[selectedIndex + 1])}
           canGoPrev={selectedIndex > 0}
           canGoNext={selectedIndex >= 0 && selectedIndex < notes.length - 1}
         />

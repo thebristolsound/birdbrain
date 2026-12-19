@@ -58,6 +58,12 @@ export function useAnnotationsMutations(captureId: string) {
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.annotations(captureId) })
   }
+  // A pin's text is a Note in its Case (#2540): writing, deleting or restoring a pin changes what
+  // Notes lists. The Capture does not say its Case here, so every Case's notes are read again.
+  const invalidatePin = () => {
+    invalidate()
+    queryClient.invalidateQueries({ queryKey: ['notes'] })
+  }
 
   // A cached layer that is not a pending one was read from the store, or put there by `answered`.
   // Once one of these saves has answered with its layer, that says better what is stored.
@@ -146,17 +152,17 @@ export function useAnnotationsMutations(captureId: string) {
   })
   const upsertPin = useMutation({
     mutationFn: (params: UpsertAnnotationPinParams) => birdbrain.annotations.upsertPin(params),
-    onSuccess: invalidate,
+    onSuccess: invalidatePin,
     meta: { action: 'save annotation pin' }
   })
   const deletePin = useMutation({
     mutationFn: (pinId: string) => birdbrain.annotations.deletePin(pinId, captureId),
-    onSuccess: invalidate,
+    onSuccess: invalidatePin,
     meta: { action: 'delete annotation pin' }
   })
   const restorePin = useMutation({
     mutationFn: (pinId: string) => birdbrain.annotations.restorePin(pinId, captureId),
-    onSuccess: invalidate,
+    onSuccess: invalidatePin,
     meta: { action: 'restore annotation pin' }
   })
   const deleteAll = useMutation({

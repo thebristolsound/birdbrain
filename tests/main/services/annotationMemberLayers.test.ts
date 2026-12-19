@@ -103,7 +103,7 @@ describe("the editor's read of every author's annotations", () => {
   })
 
   function signAs(
-    table: 'annotations' | 'annotation_pins',
+    table: 'annotations' | 'annotation_pins' | 'notes',
     key: Record<string, string>,
     author: string,
     version: number
@@ -162,6 +162,19 @@ describe("the editor's read of every author's annotations", () => {
         )
       signAs('annotation_pins', { id }, author, 10 + pin.number)
     }
+  }
+
+  // The Note beside a member's pin (#2540), as sync applies it.
+  function receiveNote(author: string, number: number, body: string, deletedAt?: string) {
+    const id = `${author}-pin-${number}`
+    getDb()
+      .prepare(
+        `INSERT INTO notes (id, case_id, capture_id, title, body, created_at, updated_at,
+           author_installation_id, deleted_at)
+         VALUES (?, ?, ?, '', ?, '2026-12-17T10:00:00.000Z', '2026-12-17T10:00:00.000Z', ?, ?)`
+      )
+      .run(id, caseId, captureId, body, author, deletedAt ?? null)
+    signAs('notes', { id }, author, 10 + number)
   }
 
   const ownPin = (body: string) => {
@@ -232,6 +245,28 @@ describe("the editor's read of every author's annotations", () => {
     expect(bundle.deletedPins).toEqual([])
     expect(bundle.others?.[0].pins.map((p) => [p.number, p.body])).toEqual([[1, 'B one']])
     expect(bundle.others?.[0].deletedPins).toEqual([2])
+  })
+
+  // #2540: a pin shows its Note's text, and no text once its author deleted the Note.
+  it("shows each member's pin with the text of its Note, read-only", () => {
+    receive(
+      B,
+      [rect('b', 60)],
+      [
+        { number: 1, body: 'Copy' },
+        { number: 2, body: 'Deleted since' },
+        { number: 3, body: 'No Note yet' }
+      ]
+    )
+    receiveNote(B, 1, 'As written in Notes')
+    receiveNote(B, 2, 'Deleted since', '2026-12-17T11:00:00.000Z')
+    const [theirs] = getCaptureAnnotations(captureId, tempDir).others ?? []
+    expect(theirs.pins.map((p) => [p.body, p.noteState, p.readOnly])).toEqual([
+      ['As written in Notes', 'note', true],
+      ['', 'deleted', true],
+      ['No Note yet', 'pin', true]
+    ])
+    expect(theirs.verified).toBe(true)
   })
 
   it('leaves out what is no annotation in a member’s layer, and keeps the rest', () => {
@@ -419,6 +454,16 @@ describe("the editor's read of every author's annotations", () => {
       getDb()
         .prepare("UPDATE annotation_pins SET body = 'Rewritten' WHERE author_installation_id = ?")
         .run(B)
+      notVerified(B, 'B Member', [rect('b', 60)])
+    })
+
+    it.each([
+      ['a Note', undefined],
+      ['a deleted Note', '2026-12-17T11:00:00.000Z']
+    ])('%s of a pin changed after it was signed', (_what, deletedAt) => {
+      receive(B, [rect('b', 60)], [{ number: 1, body: 'B note' }])
+      receiveNote(B, 1, 'B note', deletedAt)
+      getDb().prepare("UPDATE notes SET body = 'Rewritten' WHERE id = ?").run(`${B}-pin-1`)
       notVerified(B, 'B Member', [rect('b', 60)])
     })
 

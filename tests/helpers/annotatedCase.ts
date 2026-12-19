@@ -122,7 +122,7 @@ export async function annotatedCase() {
 
   // Signs a row as `author` signs it on its own copy.
   function signAs(
-    table: 'annotations' | 'annotation_pins',
+    table: 'annotations' | 'annotation_pins' | 'notes',
     key: Record<string, string>,
     author: string,
     version: number
@@ -181,6 +181,25 @@ export async function annotatedCase() {
         .run(id, captureId, Number(number), body, author)
       signAs('annotation_pins', { id }, author, 10 + Number(number))
     }
+  }
+
+  /** The Note of a member's pin as sync applies it (#2540), live or deleted. */
+  function receiveNote(
+    captureId: string,
+    author: string,
+    number: number,
+    body: string,
+    deletedAt: string | null = null
+  ): void {
+    const id = pinIdOf(captureId, author, number)
+    getDb()
+      .prepare(
+        `INSERT INTO notes (id, case_id, capture_id, title, body, created_at, updated_at,
+           author_installation_id, deleted_at)
+         VALUES (?, ?, ?, '', ?, '2026-12-17T10:00:00.000Z', '2026-12-17T10:00:00.000Z', ?, ?)`
+      )
+      .run(id, caseId, captureId, body, author, deletedAt)
+    signAs('notes', { id }, author, 30 + number)
   }
 
   /** A member's deletion of a pin as sync applies it. */
@@ -298,8 +317,10 @@ export async function annotatedCase() {
     screenshot,
     screenshotHash: createHash('sha256').update(screenshot).digest('hex'),
     addCapture,
+    deleteCapture: (captureId: string) => lifecycle.delete(captureId),
     share,
     receive,
+    receiveNote,
     deletePin,
     corrupt,
     memberPin,

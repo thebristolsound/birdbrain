@@ -2,6 +2,7 @@ import { queryOptions, useIsMutating, useMutation, useQueryClient } from '@tanst
 import type { Capture, FieldHitCheck } from '@shared/types'
 import type { BatchCountResult, BatchDeleteResult, DuplicateCaptureResult } from '@shared/ipc'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { invalidateNotesOfDeletedCaptures } from '@renderer/lib/api/notes'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
 export const capturesQueryOptions = (caseId: string) =>
@@ -149,6 +150,7 @@ export function useCapturesMutations(caseId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
+      invalidateNotesOfDeletedCaptures(queryClient, caseId)
     },
     meta: { action: 'delete capture' }
   })
@@ -177,6 +179,7 @@ export function useCapturesMutations(caseId: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.captures(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.captureCounts })
       queryClient.invalidateQueries({ queryKey: queryKeys.captureFavorites(caseId) })
+      invalidateNotesOfDeletedCaptures(queryClient, caseId)
     },
     meta: { action: 'delete captures' }
   })

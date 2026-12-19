@@ -14,6 +14,7 @@ import { dirname, join } from 'path'
 import {
   withTransaction,
   hasRowWithId,
+  isPinTable,
   ID_PROBE_TABLES,
   type ImportCtx
 } from '@main/services/db/core'
@@ -37,6 +38,7 @@ import {
   collectAnnotationPinsForCase,
   importAnnotationRows,
   importAnnotationPinRows,
+  writeImportedPinNotes,
   collectExhibitAnnotationsForCase,
   collectExhibitAnnotationPinsForCase,
   importExhibitAnnotationRows,
@@ -1145,11 +1147,17 @@ export async function importCaseArchive(
       'Not a valid Birdbrain archive: one pin id on a Capture and on an image Exhibit'
     )
   }
+  // A pin and its Note keep one id (#2540), so an id of either is looked for in `notes` and among
+  // the pins, where hasRowWithId reads both pin tables: an earlier archive can carry a pin whose id
+  // is free among pins and taken in `notes`, by the Note that outlived the pin in another Case. The
+  // one map then moves the pin and its Note together.
+  const probed = (table: (typeof ID_PROBE_TABLES)[number]): readonly string[] =>
+    table === 'notes' || isPinTable(table) ? ['notes', 'annotation_pins'] : [table]
   for (const table of ID_PROBE_TABLES) {
     for (const row of tableRows[table]) {
       const oldId = row.id as string | undefined
       if (!oldId || idMap[oldId]) continue
-      if (hasRowWithId(table, oldId)) idMap[oldId] = randomUUID()
+      if (probed(table).some((t) => hasRowWithId(t, oldId))) idMap[oldId] = randomUUID()
     }
   }
   const mapId = (id: string): string => idMap[id] ?? id
@@ -1373,7 +1381,7 @@ function insertImportedRows(
   selectorRepo.importSelectorRows(data.selectors, ctx)
   selectorRepo.importSelectorMatchRows(data.selectorMatches, ctx)
   captureRepo.importCaptureFavoriteRows(data.captureFavorites, ctx)
-  importAnnotationRows(data.annotations, ctx)
+  importAnnotationRows(data.annotations, data.annotationPins, ctx)
   importAnnotationPinRows(data.annotationPins, ctx)
   // After the Exhibits, whose image rows they name. Absent before schemaVersion 18.
   const imagePins = data.exhibitAnnotationPins ?? []
@@ -1382,6 +1390,8 @@ function insertImportedRows(
   extractedDataRepo.importExtractedDataRows(data.extractedData, ctx)
   waybackRefRepo.importWaybackRefRows(data.captureArchiveRefs, ctx)
   noteRepo.importNoteRows(data.notes, ctx)
+  // After the notes, so a pin whose Note the archive carries keeps that Note (#2540).
+  writeImportedPinNotes(newCaseId)
   // Strictly after the notes, whose rows note_tags has a foreign key onto. An
   // archive written before schemaVersion 4 carries no key at all (#391).
   tagRepo.importNoteTagRows(data.noteTags ?? [], ctx)

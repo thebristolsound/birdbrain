@@ -97,7 +97,7 @@ function legendOf(
   const drawn = settled.flatMap((by) => (by.shape.kind === 'pin' ? [{ ...by, pin: by.shape }] : []))
   const drawnIds = new Set(drawn.map(({ pin }) => pin.pinId))
   const held = new Set(pins.map(({ id }) => id))
-  // An import can give a record an id the layer does not name; settleCopies says how it is matched.
+  // An earlier import could give a record an id the layer does not name; settleCopies matches it.
   const unmatched = new Set(pins.filter(({ id }) => !drawnIds.has(id)).map(({ number }) => number))
   const bare = drawn
     .filter(({ pin }) => !held.has(pin.pinId) && !unmatched.has(pin.number))

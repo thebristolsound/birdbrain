@@ -577,16 +577,28 @@ html.reduce-motion *::after {
 .map-node-enter { animation: map-pop 240ms cubic-bezier(.16,.84,.32,1) backwards; }
 .signal-enter { animation: screen-rise 150ms cubic-bezier(.16,.84,.32,1) backwards; }
 .match-mode-enter { animation: match-mode-slide 150ms cubic-bezier(.16,.84,.32,1) backwards; }
+/* The annotation overhaul's approved timings (#2540): a pin's note opens 170 ms from 100 ms
+   after its drop, a Mention list enters in 150 ms, and its highlight moves in 120 ms. */
+@keyframes pin-note-open { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
+.pin-note-enter { animation: pin-note-open 170ms cubic-bezier(.16,.84,.32,1) backwards; }
+.pin-note-enter-dropped { animation-delay: 100ms; }
+.mention-list-enter { animation: match-mode-slide 150ms cubic-bezier(.16,.84,.32,1) backwards; }
+.mention-option { transition: background-color 120ms ease-out; }
 .rail-button:enabled:active { transform: scale(.92); }
 @media (prefers-reduced-motion: reduce) {
-  .screen-stagger > *, .map-edges-enter, .map-node-enter, .signal-enter, .match-mode-enter {
+  .screen-stagger > *, .map-edges-enter, .map-node-enter, .signal-enter, .match-mode-enter,
+  .pin-note-enter, .mention-list-enter {
     animation: none;
   }
+  .mention-option { transition: none; }
   .rail-button:enabled:active { transform: none; }
 }
 html.reduce-motion .screen-stagger > *,
 html.reduce-motion .map-edges-enter,
 html.reduce-motion .map-node-enter,
 html.reduce-motion .signal-enter,
-html.reduce-motion .match-mode-enter { animation: none !important; }
+html.reduce-motion .match-mode-enter,
+html.reduce-motion .pin-note-enter,
+html.reduce-motion .mention-list-enter { animation: none !important; }
+html.reduce-motion .mention-option { transition: none !important; }
 html.reduce-motion .rail-button:enabled:active { transform: none; }

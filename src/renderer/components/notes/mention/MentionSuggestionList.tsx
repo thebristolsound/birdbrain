@@ -98,7 +98,7 @@ export const MentionSuggestionList = forwardRef<
       data-testid="mention-popup"
       role="listbox"
       aria-label="Mention suggestions"
-      className="w-80 overflow-hidden rounded-lg border border-border-strong bg-card text-left shadow-[var(--shadow-overlay)]"
+      className="mention-list-enter w-80 overflow-hidden rounded-lg border border-border-strong bg-card text-left shadow-[var(--shadow-overlay)]"
     >
       <div className="flex items-center gap-[7px] border-b border-border bg-surface px-[11px] py-1.5">
         <span className="font-mono text-[11px] font-bold text-accent">{sigil}</span>
@@ -128,7 +128,7 @@ export const MentionSuggestionList = forwardRef<
               onMouseDown={(e) => e.preventDefault()}
               onMouseEnter={() => setRawIndex(i)}
               onClick={() => onPick(item)}
-              className={`flex w-full items-center gap-[9px] rounded-md px-2 py-1.5 text-left ${
+              className={`mention-option flex w-full items-center gap-[9px] rounded-md px-2 py-1.5 text-left ${
                 i === selected ? 'bg-accent-subtle' : 'hover:bg-elevated'
               }`}
             >

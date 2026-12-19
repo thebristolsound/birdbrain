@@ -5,6 +5,7 @@ import { useMatchRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { caseQueryOptions } from '@renderer/lib/api/cases'
 import { SearchBar } from '@renderer/components/search/SearchBar'
+import { PinNoteSearch } from '@renderer/components/notes/PinNoteSearch'
 import { StatusGroup } from '@renderer/components/status/StatusGroup'
 import { LaunchControl } from '@renderer/components/status/LaunchControl'
 import { CaseMenu } from '@renderer/components/dashboard/CaseMenu'
@@ -122,6 +123,7 @@ export function TopBar() {
           <SearchBar caseId={activeCaseId} />
         </div>
       )}
+      {activeCaseId && <PinNoteSearch key={activeCaseId} caseId={activeCaseId} />}
 
       {/* Right controls, on every screen: how the app is doing, then the capture control, the
           bar's one filled button at rest and the recording mark while a session records; then

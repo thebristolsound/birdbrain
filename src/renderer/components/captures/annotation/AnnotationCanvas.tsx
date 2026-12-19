@@ -89,6 +89,8 @@ interface Props {
   onPinClick?: (pinId: string) => void
   // The member hue of the layer's author, whose color every pin takes.
   pinHue?: RosterHue
+  // The pin just dropped, which plays its drop.
+  droppedPinId?: string | null
   // Other members' annotations (#2546), beneath this installation's: dimmed, each with its
   // author's name, and outside every gesture that selects or changes an annotation. In the preview
   // they are the members the report prints, drawn as it draws them.
@@ -212,6 +214,7 @@ export function AnnotationCanvas(props: Props) {
     onPinDrop,
     onPinClick,
     pinHue,
+    droppedPinId = null,
     members = NO_MEMBERS,
     memberFade,
     ownFade = 1,
@@ -523,17 +526,19 @@ export function AnnotationCanvas(props: Props) {
         if (!e.evt.shiftKey) onSelect?.([])
         return
       }
-      onSelect?.([])
       const x = pos.x
       const y = pos.y
+      if (tool === 'pin') {
+        // Not a click on empty space, which closes the open note: the editor lets go of the
+        // selection itself, and keeps that note until the pin is stored.
+        onPinDrop?.(x, y)
+        return
+      }
+      onSelect?.([])
       if (tool === 'label') {
         drawButtonRef.current = null
         if (left)
           onDraftBegin?.({ kind: 'label', id: uid(), x, y, size: labelSize, color, text: '' })
-        return
-      }
-      if (tool === 'pin') {
-        onPinDrop?.(x, y)
         return
       }
       const beginDraft = (shape: AnnotationShape) => {
@@ -901,6 +906,7 @@ export function AnnotationCanvas(props: Props) {
           imageWidth={imageWidth}
           imageHeight={imageHeight}
           listening={listening}
+          dropped={s.id === droppedPinId}
         />
       )
     }

@@ -27,9 +27,18 @@ import {
   getAnnotationsOf,
   restorePinOf,
   saveAnnotationsOf,
-  upsertPinOf
+  upsertPinOf,
+  writeOwnPinNotes
 } from '@main/services/annotations'
-import { isTableSyncedTable, readRow } from '@main/services/db/workingRowRepo'
+import { listRecentActivity } from '@main/services/db/activityRepo'
+import {
+  deleteNote,
+  listNotes,
+  searchNotes,
+  searchPinNotes,
+  updateNote
+} from '@main/services/db/noteRepo'
+import { isSyncedTable, isTableSyncedTable, readRow } from '@main/services/db/workingRowRepo'
 import { toWireRows, verifyWireRow } from '@main/services/sharing/workingRows'
 import { getPublicKeyPem } from '@main/services/signingKey'
 import type { AnnotationShape, Exhibit } from '@shared/types'
@@ -342,6 +351,111 @@ describe('annotations on an image Exhibit (#2552)', () => {
   // The storage design's deleting rules name pins, not the table that holds them, so a deleted pin
   // on an image keeps its record as one on a Capture does (#2538): its number is retired, Undo
   // brings it back, and in a Case nobody shared its note does not outlast the sitting.
+  // The pin's Note is the Note of a pin on a Capture, but for its link: an image Exhibit's id must
+  // never go in `notes.capture_id` (storage design, "Annotations on image Exhibits").
+  describe('the Note of a pin on an image (#2540)', () => {
+    const noteRow = (id: string) =>
+      getDb()
+        .prepare(
+          `SELECT case_id, capture_id, title, body, anchor_kind, anchor_json, source_url,
+                  deleted_at IS NOT NULL AS gone, version
+             FROM notes WHERE id = ?`
+        )
+        .get(id) as { body: string; gone: number; version: number }
+    const pinRow = (id: string) =>
+      getDb()
+        .prepare(
+          'SELECT body, deleted_at IS NOT NULL AS gone, version FROM exhibit_annotation_pins WHERE id = ?'
+        )
+        .get(id) as { body: string; gone: number; version: number }
+    const signed = (table: 'notes' | 'exhibit_annotation_pins', id: string): boolean => {
+      const [wire] = toWireRows([readRow(table, { id }, null)!], getInstallationId())
+      const known = table === 'notes' ? isSyncedTable : isTableSyncedTable
+      return wire !== undefined && verifyWireRow(wire, getPublicKeyPem(), known)
+    }
+
+    it('is written with no Capture and no anchor, in one version with the pin', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      const pin = upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
+      expect(pin).toMatchObject({ body: 'Moored', noteState: 'note', captureId: exhibit.id })
+      expect(noteRow(pin.id)).toEqual({
+        case_id: caseId,
+        capture_id: null,
+        title: '',
+        body: 'Moored',
+        anchor_kind: null,
+        anchor_json: null,
+        source_url: null,
+        gone: 0,
+        version: pinRow(pin.id).version
+      })
+      expect(signed('notes', pin.id)).toBe(true)
+      expect(signed('exhibit_annotation_pins', pin.id)).toBe(true)
+    })
+
+    it('is named by its pin and image in Notes, the search and recent activity', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      const pin = upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
+      const on = {
+        number: 1,
+        captureId: exhibit.id,
+        onImage: true,
+        captureTitle: 'pier.png',
+        captureDeleted: false,
+        readOnly: false
+      }
+      expect(listNotes(caseId)).toMatchObject([{ id: pin.id, pin: on }])
+      expect(searchPinNotes(caseId, 'MOOR')).toMatchObject([{ id: pin.id, pin: on }])
+      expect(searchNotes(caseId, 'moored')).toMatchObject([{ id: pin.id, pin: on }])
+      expect(listRecentActivity().map((e) => e.title)).toContain('Pin 1 · pier.png')
+    })
+
+    it('keeps the pin and the Note at one text and version, edited or deleted in Notes', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      const pin = upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
+      updateNote({ id: pin.id, body: 'Left at noon' })
+      expect(pinRow(pin.id)).toMatchObject({ body: 'Left at noon', gone: 0 })
+      expect(noteRow(pin.id).version).toBe(pinRow(pin.id).version)
+      expect(signed('exhibit_annotation_pins', pin.id)).toBe(true)
+
+      deleteNote(pin.id)
+      expect(pinRow(pin.id)).toMatchObject({ body: '', gone: 0 })
+      expect(noteRow(pin.id)).toMatchObject({ gone: 1, version: pinRow(pin.id).version })
+      expect(getAnnotationsOf(exhibit.id, storageRoot).pins).toMatchObject([
+        { body: '', noteState: 'deleted' }
+      ])
+    })
+
+    it('goes and comes back with its pin, and its deleted text is emptied with it', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      const pin = upsertPinOf({ captureId: exhibit.id, body: 'Moored' })
+      deletePinOf(pin.id, exhibit.id)
+      expect(noteRow(pin.id)).toMatchObject({ gone: 1, version: pinRow(pin.id).version })
+      expect(restorePinOf(pin.id, exhibit.id)).toMatchObject({ body: 'Moored', noteState: 'note' })
+      expect(noteRow(pin.id)).toMatchObject({ gone: 0, version: pinRow(pin.id).version })
+      deletePinOf(pin.id, exhibit.id)
+      expect(emptyDeletedPinText(caseId)).toBe(1)
+      expect(noteRow(pin.id)).toMatchObject({ body: '', gone: 1 })
+      expect(signed('notes', pin.id)).toBe(true)
+    })
+
+    it('is written at startup for a pin that has none, signed as the pin is', async () => {
+      const exhibit = await commit('pier.png', PNG)
+      const mine = upsertPinOf({ captureId: exhibit.id, body: 'Mine' })
+      const imported = upsertPinOf({ captureId: exhibit.id, body: 'Imported' })
+      getDb().prepare('DELETE FROM notes').run()
+      getDb()
+        .prepare('UPDATE exhibit_annotation_pins SET row_signature = NULL WHERE id = ?')
+        .run(imported.id)
+      expect(writeOwnPinNotes()).toBe(2)
+      expect(noteRow(mine.id)).toMatchObject({ case_id: caseId, capture_id: null, body: 'Mine' })
+      expect(signed('notes', mine.id)).toBe(true)
+      expect(noteRow(imported.id)).toMatchObject({ body: 'Imported' })
+      expect(signed('notes', imported.id)).toBe(false)
+      expect(writeOwnPinNotes()).toBe(0)
+    })
+  })
+
   describe('a deleted pin on an image, as on a Capture', () => {
     const held = (id: string) =>
       getDb()

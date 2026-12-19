@@ -127,6 +127,8 @@ export function useServerStatus() {
       queryClient.invalidateQueries({ queryKey: queryKeys.sharingSyncState(caseId) })
       // An open Capture shows the members' annotations the round brought, as its report prints them.
       refetchAnnotationsAfterSync(queryClient)
+      // The notes list is not refetched: a Capture's quick note is its newest note, so a member's
+      // would take the place of one being typed, unsaved (#2540).
     })
 
     // Deep links (birdbrain://) from the extension popup route the window here.

@@ -137,7 +137,8 @@ describe('the annotations an export draws', () => {
 
   it('draws the same with every switch on as with no choice made', async () => {
     held.save(captureId, [...SHAPES, held.ownPin(captureId, 'The note', 48, 60)])
-    const exportedAt = (html: string) => html.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '')
+    // The time of the export, in UTC and in local time.
+    const exportedAt = (html: string) => html.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z( \([^)]*\))?/g, '')
     expect(exportedAt(await held.exportHtml({ withoutAnnotations: [] }))).toBe(
       exportedAt(await held.exportHtml())
     )

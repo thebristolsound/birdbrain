@@ -59,6 +59,8 @@ import {
   resetLayersStore,
   useLayersStore
 } from '@renderer/components/captures/annotation/layersStore'
+import { choosePin } from '@renderer/components/captures/annotation/openPin'
+import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CAPTURE_A, CAPTURES } from '../renderer/dataFixtures'
@@ -259,6 +261,15 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     renderExplorer()
     expect(await screen.findByTestId('artifact-row-img-b')).toBeTruthy()
     expect(screen.queryByTestId('image-pins')).toBeNull()
+  })
+
+  // An image shows one person's annotations: this Operator's once they have drawn on it (#2540).
+  it("opens the image with its annotations when the pin asked for is a member's, not shown there", async () => {
+    choosePin({ captureId: 'img-a', onImage: true }, 'their-pin')
+    renderExplorer()
+    expect(await screen.findByTestId('image-pins')).toBeTruthy()
+    await waitFor(() => expect(screen.getByTestId('editor-canvas').textContent).toBe('saved'))
+    await waitFor(() => expect(usePinFocusStore.getState().request).toBeNull())
   })
 
   it('drops a request for an image this Case does not hold', async () => {

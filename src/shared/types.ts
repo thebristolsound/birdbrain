@@ -5,6 +5,7 @@ import type { NoteAnchor } from '@shared/noteAnchor'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { ClaimCheck } from '@shared/investigation'
 import type { RosterHue } from '@shared/memberHues'
+import type { AnnotationGroup } from '@shared/annotationGroups'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 import type { ToolReport } from '../packages/tool-report/index'
 
@@ -1639,6 +1640,47 @@ export interface ExportOptions {
   // means whole-case. Every id must exist in the case — the export refuses to
   // silently narrow a selection.
   captureIds?: string[]
+  // The groups of annotations the Operator switched off (#2550), which no image, legend or copied
+  // screenshot then shows. Absent means none: every annotation is drawn. Read only where
+  // `include.annotations` is 'burned'.
+  withoutAnnotations?: AnnotationGroup[]
+  // The Captures whose annotations cannot all be drawn and which the Operator agreed to export
+  // without them. Any other such Capture stops the export before a file is written.
+  undrawnAccepted?: UndrawnAgreement[]
+}
+
+// The Operator's agreement to export one Capture without the annotations that cannot be drawn.
+export interface UndrawnAgreement {
+  captureId: string
+  // They were told that a Redaction was among them. An agreement given without that does not cover
+  // an export that meets one, which asks again.
+  redaction: boolean
+}
+
+// Why a Capture's annotations cannot be drawn as asked.
+export interface UndrawnAnnotation {
+  reason: string
+  // A Redaction that should print is among them, so exporting leaves the image out.
+  redaction: boolean
+}
+
+// One Capture whose annotations an export cannot draw as asked.
+export interface UndrawnCapture extends UndrawnAnnotation {
+  captureId: string
+  citation: string
+  title: string
+}
+
+// The annotations on the Captures an export would cover. The groups count what its report would
+// print with every switch on, except the Redactions, which count every one stored: the export asks
+// about one it cannot print.
+export interface AnnotationSummary {
+  // The Captures that have any stored, printed or not.
+  captureCount: number
+  groups: Record<AnnotationGroup, number>
+  redactedCaptureCount: number
+  // The authors left out because their signatures do not verify.
+  unverifiedAuthors: string[]
 }
 
 export interface ExportPreflight {
@@ -1667,6 +1709,7 @@ export type DeletedCaptureSummary =
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
+  annotations: AnnotationSummary
 }
 
 export interface HashVerification {
@@ -1984,16 +2027,16 @@ export interface AnnotationsBundle {
   // The numbers of the same author's deleted pins on the Capture, which no pin takes again
   // (#2538). The Pins tab shows a row for each.
   deletedPins: number[]
-  // This installation's id, when `annotations` is still stored under it, as an archive a colleague
-  // exported brings this Operator's work back. The report then chooses among the ids.
-  annotationsAuthor?: string
-  // Set when a save with no shapes is stored as an empty layer, because that work under this
-  // installation's id would show again without one. Any other such save removes the layer.
-  keepsEmptyLayer?: true
+  // The ids of the same deleted pins, which another author's copy of one can still name
+  // (settleCopies). Only the editor's read fills it.
+  deletedPinIds?: string[]
   // Every other author's annotations on the Capture, which this installation shows and never
   // writes (#2546). Only the editor's read fills it, and `annotations`, `pins` and `deletedPins`
-  // are then this installation's alone. The report's read leaves it out.
+  // are then this installation's alone.
   others?: MemberAnnotations[]
+  // Why the report could not draw a Capture's annotations with every switch on, which Preview
+  // report says; null when it can. Set by the same read.
+  undrawn?: UndrawnAnnotation | null
 }
 
 // One other author's annotations on a Capture (#2546).
@@ -2009,12 +2052,16 @@ export interface MemberAnnotations {
   // them: a row with no signature, or no key to check it with, does not pass. Their annotations
   // are shown either way, and say that they are not verified when this is false.
   verified: boolean
-  // A live layer row of theirs is held. With `layer` null, this version cannot read it. Until
-  // #2549 the report prints the first such author's layer when this installation has none.
+  // A live layer row of theirs is held. With `layer` null, this version cannot read it.
   hasLayer: boolean
   layer: CaptureAnnotations | null
   pins: AnnotationPin[]
   deletedPins: number[]
+  // The ids of the same deleted pins, which a copy of one can still name (settleCopies).
+  deletedPinIds?: string[]
+  // This installation's own, which came back in an archive beside a colleague's with no author. The
+  // report prints them, although no signature here can verify them.
+  restored?: boolean
 }
 
 export type AutoCaptureMode = 'auto' | 'notify' | 'per-case'

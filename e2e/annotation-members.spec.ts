@@ -20,6 +20,7 @@ const OWNER = 'Owner Operator'
 const JOINER = 'Joiner Operator'
 const IMAGE = { width: 600, height: 400 }
 const OWNER_NOTE = 'Owner finding'
+const JOINER_NOTE = 'Joiner finding'
 
 type Win = Window & { birdbrain: BirdbrainAPI }
 
@@ -269,7 +270,23 @@ test.describe("another member's annotations", () => {
     await expect(joinerPage.getByTestId('note-read-only')).toBeVisible({ timeout: 15000 })
     await expect(joinerPage.getByTestId('note-body-input')).toHaveText(OWNER_NOTE)
 
-    // The report ignores Layers: the joiner's export prints the Owner's pin and its note.
+    // The report ignores Layers: the joiner's export prints the Owner's pin and note beside the
+    // joiner's own, each under its author's name.
+    await joinerPage.evaluate(
+      async ({ id, image, note }) => {
+        const { birdbrain } = window as unknown as Win
+        const pin = await birdbrain.annotations.upsertPin({ captureId: id, body: note })
+        await birdbrain.annotations.save({
+          captureId: id,
+          shapes: [
+            { kind: 'pin', id: 'joiner-pin', pinId: pin.id, x: 520, y: 200, number: pin.number }
+          ],
+          imageWidth: image.width,
+          imageHeight: image.height
+        })
+      },
+      { id: captureId, image: IMAGE, note: JOINER_NOTE }
+    )
     const path = join(exportDir, 'members.zip')
     await joiner.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath })
@@ -280,7 +297,13 @@ test.describe("another member's annotations", () => {
     await expect(joinerPage.getByText(`· ${path}`)).toBeVisible({ timeout: 30000 })
     // The package stores its files uncompressed, so report.html reads as it was written.
     const written = (await readFile(path)).toString('latin1')
-    const legend = written.match(/<ol class="pins">[\s\S]*?<\/ol>/)?.[0]
-    expect(legend).toContain(OWNER_NOTE)
+    const legend = written.match(/<table class="pins">[\s\S]*?<\/table>/)?.[0] ?? ''
+    expect(
+      [...legend.matchAll(/<\/span>([^<]*)<\/td><td>([^<]*)<\/td>/g)].map((row) => row.slice(1))
+    ).toEqual([
+      [JOINER, JOINER_NOTE],
+      [OWNER, OWNER_NOTE]
+    ])
+    expect(written).toContain('2 annotations and 1 Redaction were drawn for this report.')
   })
 })

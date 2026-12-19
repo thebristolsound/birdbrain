@@ -1,0 +1,404 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ExportResult } from '@shared/ipc'
+import type {
+  AnnotationSummary,
+  Case,
+  ExportDialogPreflight,
+  ExportOptions,
+  UndrawnCapture
+} from '@shared/types'
+
+const { notifySuccess, notifyError } = vi.hoisted(() => ({
+  notifySuccess: vi.fn(),
+  notifyError: vi.fn()
+}))
+vi.mock('@renderer/lib/notify', () => ({
+  notify: { success: notifySuccess, error: notifyError }
+}))
+
+import { ExportDialog } from '@renderer/components/export/ExportDialog'
+import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
+
+const CASE: Case = {
+  id: 'case-1',
+  name: 'Case One',
+  isDemo: false,
+  archived: false,
+  createdAt: '2026-08-01T00:00:00.000Z',
+  updatedAt: '2026-08-01T00:00:00.000Z'
+}
+const SUMMARY: AnnotationSummary = {
+  captureCount: 3,
+  groups: { boxes: 4, highlights: 1, labels: 2, strokes: 0, pins: 5, redactions: 4 },
+  redactedCaptureCount: 2,
+  unverifiedAuthors: []
+}
+const PREFLIGHT: ExportDialogPreflight = {
+  captureCount: 12,
+  stampedCaptureCount: 12,
+  unstampedCaptureCount: 0,
+  pendingCaptureCount: 0,
+  noneCaptureCount: 0,
+  deletedCaptures: { status: 'read', count: 0, sites: [] },
+  annotations: SUMMARY
+}
+const WRITTEN: ExportResult = { canceled: false, filePath: 'Case_One_evidence.zip' }
+const BOX: UndrawnCapture = {
+  captureId: 'cap-a',
+  citation: '3',
+  title: 'Harbor board',
+  reason: 'The screenshot could not be read.',
+  redaction: false
+}
+const REDACTED: UndrawnCapture = {
+  captureId: 'cap-b',
+  citation: '7',
+  title: 'Ferry log',
+  reason: 'A shape has no size.',
+  redaction: true
+}
+const SWITCHES = [
+  'Rectangles and arrows',
+  'Highlights',
+  'Text labels',
+  'Free-draw',
+  'Pins and notes',
+  'Redactions'
+]
+
+let preflight: ReturnType<typeof vi.fn>
+let getCase: ReturnType<typeof vi.fn>
+let generateReport: ReturnType<typeof vi.fn>
+
+function renderDialog(onClose = vi.fn()) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <ExportDialog caseId="case-1" caseName="Case One" onClose={onClose} />
+    </QueryClientProvider>
+  )
+}
+
+const section = () => screen.getByTestId('export-annotations')
+const toggle = (name: string) => screen.getByRole('switch', { name })
+const isOn = (name: string) => toggle(name).getAttribute('aria-checked') === 'true'
+const exportNow = () => fireEvent.click(screen.getByTestId('export-submit'))
+const sent = (): ExportOptions[] =>
+  generateReport.mock.calls.map(([, options]) => options as ExportOptions)
+
+beforeEach(() => {
+  stubMatchMedia(false)
+  preflight = vi.fn().mockResolvedValue(PREFLIGHT)
+  getCase = vi.fn().mockResolvedValue(CASE)
+  generateReport = vi.fn().mockResolvedValue(WRITTEN)
+  fakeBridge({
+    export: { preflight, generateReport },
+    cases: { get: getCase },
+    wayback: { listForCase: vi.fn().mockResolvedValue([]) },
+    onExportProgress: vi.fn(() => vi.fn()),
+    onArchiveProgress: vi.fn(() => vi.fn())
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  notifySuccess.mockReset()
+  notifyError.mockReset()
+})
+
+describe('annotations in the report', () => {
+  it('counts the Captures with annotations, each group, and the Redactions', async () => {
+    renderDialog()
+
+    await screen.findByRole('heading', {
+      name: 'Annotations in the report · 3 of 12 Captures'
+    })
+    const counts = ['boxes', 'highlights', 'labels', 'strokes', 'pins', 'redactions'].map(
+      (group) => screen.getByTestId(`export-annotations-${group}`).textContent
+    )
+    expect(counts).toEqual(['4', '1', '2', '0', '5', '4 on 2 Captures'])
+  })
+
+  it('offers every switch, all on, and an export with all on names no group', async () => {
+    renderDialog()
+
+    expect(screen.getAllByRole('switch')).toHaveLength(SWITCHES.length)
+    expect(SWITCHES.map(isOn)).toEqual(SWITCHES.map(() => true))
+    exportNow()
+
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1))
+    expect(sent()[0]).not.toHaveProperty('withoutAnnotations')
+    expect(sent()[0]).not.toHaveProperty('undrawnAccepted')
+    expect(sent()[0]?.include.annotations).toBe('burned')
+  })
+
+  it.each([
+    ['Rectangles and arrows', 'boxes'],
+    ['Highlights', 'highlights'],
+    ['Text labels', 'labels'],
+    ['Free-draw', 'strokes'],
+    ['Pins and notes', 'pins'],
+    ['Redactions', 'redactions']
+  ])('leaves out only the group of the %s switch', async (name, group) => {
+    renderDialog()
+
+    fireEvent.click(toggle(name))
+    expect(SWITCHES.filter((other) => !isOn(other))).toEqual([name])
+    exportNow()
+
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1))
+    expect(sent()[0]?.withoutAnnotations).toEqual([group])
+  })
+
+  it('puts a group back when its switch is pressed again', async () => {
+    renderDialog()
+
+    fireEvent.click(toggle('Highlights'))
+    fireEvent.click(toggle('Highlights'))
+    exportNow()
+
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1))
+    expect(sent()[0]).not.toHaveProperty('withoutAnnotations')
+  })
+
+  it('keeps Redactions on when every other switch is off and the choice changes', async () => {
+    renderDialog()
+
+    for (const name of SWITCHES.slice(0, -1)) fireEvent.click(toggle(name))
+    fireEvent.click(screen.getByRole('radio', { name: /^Working Copy/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /^Evidence Package/ }))
+
+    expect(isOn('Redactions')).toBe(true)
+    exportNow()
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1))
+    expect(sent()[0]?.withoutAnnotations).toEqual([
+      'boxes',
+      'highlights',
+      'labels',
+      'strokes',
+      'pins'
+    ])
+  })
+
+  it('says where a Redaction is black and where the original stays, for each class', () => {
+    renderDialog()
+
+    expect(section().textContent).toContain(
+      'Solid black in the report only. The Evidence Package keeps every original.'
+    )
+    fireEvent.click(screen.getByRole('radio', { name: /^Working Copy/ }))
+    expect(section().textContent).toContain(
+      'Solid black in the report and in the copied screenshots. The Case keeps every original.'
+    )
+    expect(section().textContent).not.toContain('The Evidence Package keeps every original.')
+  })
+
+  it('follows the same switches in a Working Copy', async () => {
+    renderDialog()
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Working Copy/ }))
+    fireEvent.click(toggle('Pins and notes'))
+    exportNow()
+
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1))
+    expect(sent()[0]?.exportClass).toBe('working-copy')
+    expect(sent()[0]?.withoutAnnotations).toEqual(['pins'])
+  })
+
+  it('names every member only in a Shared Case', async () => {
+    const line = "Includes every member's annotations. Legends name each author."
+    const { unmount } = renderDialog()
+    await screen.findByText(/3 of 12 Captures/)
+    expect(screen.queryByText(line)).toBeNull()
+    unmount()
+
+    getCase.mockResolvedValue({ ...CASE, sharedAt: '2026-08-02T00:00:00.000Z' })
+    renderDialog()
+    expect(await screen.findByText(line)).toBeTruthy()
+  })
+
+  it('names the authors left out because their signatures did not verify', async () => {
+    const { unmount } = renderDialog()
+    await screen.findByText(/3 of 12 Captures/)
+    expect(screen.queryByTestId('export-annotations-unverified')).toBeNull()
+    unmount()
+
+    preflight.mockResolvedValue({
+      ...PREFLIGHT,
+      annotations: { ...SUMMARY, unverifiedAuthors: ['M. Osei', 'T. Reyes'] }
+    })
+    renderDialog()
+    expect((await screen.findByTestId('export-annotations-unverified')).textContent).toBe(
+      'Left out, because their signatures did not verify: annotations by M. Osei, T. Reyes.'
+    )
+  })
+
+  it('keeps the switches, without any count, when the preflight fails', async () => {
+    preflight.mockRejectedValue(new Error('manifest unreadable'))
+    renderDialog()
+
+    await screen.findByText(/^Birdbrain could not count deleted Captures/)
+    expect(screen.getByRole('heading', { name: 'Annotations in the report' })).toBeTruthy()
+    expect(screen.queryByTestId('export-annotations-pins')).toBeNull()
+    fireEvent.click(toggle('Redactions'))
+    expect(isOn('Redactions')).toBe(false)
+  })
+
+  it('does not show for a Case Archive, or without screenshots to draw into', () => {
+    renderDialog()
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Case Archive/ }))
+    expect(screen.queryByTestId('export-annotations')).toBeNull()
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Evidence Package/ }))
+    expect(section()).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Customise contents' }))
+    expect(screen.queryByText('Burn annotations into screenshots')).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Screenshots' }))
+    expect(screen.queryByTestId('export-annotations')).toBeNull()
+  })
+})
+
+describe('annotations that cannot be drawn', () => {
+  const prompt = () => screen.findByTestId('export-undrawn')
+
+  it('asks, and names each Capture with its reason', async () => {
+    generateReport.mockResolvedValue({ canceled: false, undrawn: [BOX, REDACTED] })
+    renderDialog()
+    exportNow()
+
+    const asked = await prompt()
+    expect(within(asked).getByRole('heading').textContent).toBe(
+      "Couldn't draw annotations on 2 Captures. Export without them?"
+    )
+    expect(
+      within(asked)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual([
+      'Exhibit 3 · Harbor boardThe screenshot could not be read.',
+      'Exhibit 7 · Ferry logA shape has no size.'
+    ])
+    expect(
+      within(asked)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['Cancel', 'Export without'])
+    expect(notifySuccess).not.toHaveBeenCalled()
+  })
+
+  it('says that the image is left out only when a Redaction cannot be drawn', async () => {
+    generateReport.mockResolvedValueOnce({ canceled: false, undrawn: [BOX] })
+    renderDialog()
+    exportNow()
+
+    expect((await prompt()).textContent).toContain("Couldn't draw annotations on 1 Capture.")
+    expect(screen.queryByTestId('export-undrawn-redactions')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    generateReport.mockResolvedValueOnce({ canceled: false, undrawn: [BOX, REDACTED] })
+    await screen.findByTestId('export-submit')
+    exportNow()
+
+    expect((await screen.findByTestId('export-undrawn-redactions')).textContent).toBe(
+      '1 Capture has a Redaction that cannot be drawn. Its image would show what the Redaction ' +
+        'hides, so it is left out of the report.'
+    )
+  })
+
+  it('returns to the form on Cancel, with the switches kept and nothing more sent', async () => {
+    const onClose = vi.fn()
+    generateReport.mockResolvedValue({ canceled: false, undrawn: [BOX] })
+    renderDialog(onClose)
+    fireEvent.click(toggle('Highlights'))
+    exportNow()
+
+    await prompt()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await screen.findByTestId('export-submit')
+    expect(isOn('Highlights')).toBe(false)
+    expect(generateReport).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(notifySuccess).not.toHaveBeenCalled()
+  })
+
+  it('exports without them, and asks again only for Captures not yet agreed to', async () => {
+    const onClose = vi.fn()
+    generateReport
+      .mockResolvedValueOnce({ canceled: false, undrawn: [BOX] })
+      .mockResolvedValueOnce({ canceled: false, undrawn: [REDACTED] })
+    renderDialog(onClose)
+    fireEvent.click(toggle('Pins and notes'))
+    exportNow()
+
+    await screen.findByText('Exhibit 3 · Harbor board')
+    fireEvent.click(screen.getByRole('button', { name: 'Export without' }))
+    await screen.findByText('Exhibit 7 · Ferry log')
+    fireEvent.click(screen.getByRole('button', { name: 'Export without' }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(sent().map(({ undrawnAccepted }) => undrawnAccepted)).toEqual([
+      undefined,
+      [{ captureId: 'cap-a', redaction: false }],
+      [
+        { captureId: 'cap-a', redaction: false },
+        { captureId: 'cap-b', redaction: true }
+      ]
+    ])
+    expect(sent().every(({ withoutAnnotations }) => withoutAnnotations?.[0] === 'pins')).toBe(true)
+    expect(notifySuccess).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the newer answer about a Capture it asks about twice', async () => {
+    generateReport
+      .mockResolvedValueOnce({ canceled: false, undrawn: [BOX] })
+      .mockResolvedValueOnce({ canceled: false, undrawn: [{ ...BOX, redaction: true }] })
+    renderDialog()
+    exportNow()
+    await prompt()
+    fireEvent.click(screen.getByRole('button', { name: 'Export without' }))
+    await screen.findByTestId('export-undrawn-redactions')
+    fireEvent.click(screen.getByRole('button', { name: 'Export without' }))
+
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(3))
+    expect(sent()[2].undrawnAccepted).toEqual([{ captureId: 'cap-a', redaction: true }])
+  })
+
+  it('forgets an earlier agreement when Export is pressed again from the form', async () => {
+    generateReport
+      .mockResolvedValueOnce({ canceled: false, undrawn: [BOX] })
+      .mockResolvedValueOnce({ canceled: true })
+    renderDialog()
+    exportNow()
+    await prompt()
+    fireEvent.click(screen.getByRole('button', { name: 'Export without' }))
+    await screen.findByTestId('export-submit')
+    exportNow()
+
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(3))
+    expect(sent()[2]).not.toHaveProperty('undrawnAccepted')
+  })
+
+  it('says that no file was written when the dialog was closed before the question', async () => {
+    let answer!: (result: ExportResult) => void
+    generateReport.mockReturnValue(new Promise<ExportResult>((resolve) => (answer = resolve)))
+    const { unmount } = renderDialog()
+    exportNow()
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1))
+    unmount()
+    answer({ canceled: false, undrawn: [BOX, REDACTED] })
+
+    await waitFor(() => expect(notifyError).toHaveBeenCalledTimes(1))
+    expect(notifyError).toHaveBeenCalledWith(
+      "Export stopped: no file was written. Couldn't draw annotations on 2 Captures. Export " +
+        'without them? Open Export to choose.'
+    )
+  })
+})

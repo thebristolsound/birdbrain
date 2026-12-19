@@ -25,16 +25,14 @@ interface Props {
   appear?: boolean
   // As the report prints it: solid black over the whole pixels it covers, with no outline or tag.
   printed?: boolean
-  // False while the report prints a layer that does not hold it.
-  inReport?: boolean
   // Off where the canvas draws the tag itself, apart from a dimmed Redaction.
   tagged?: boolean
   listening?: boolean
 }
 
 const TAG_TEXT = 'Hidden in report'
-// Not approved yet: until #2549 the report prints one author's layer, so a Redaction can be on the
-// screenshot and not in the report, which then shows what is under it.
+// Not approved yet: the report prints no Redaction of an author whose signatures do not verify, and
+// leaves out the image instead (undrawnText).
 const TAG_TEXT_NOT_IN_REPORT = 'Not in report'
 const TAG_GAP = 4
 const TAG_FONT_SIZE = 10
@@ -103,7 +101,6 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
     isDraft = false,
     appear = false,
     printed = false,
-    inReport = true,
     tagged = true,
     listening = true
   },
@@ -161,13 +158,7 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
         {printed && <PrintedBox shape={shape} opacity={ink} />}
       </Group>
       {tagged && !isDraft && ink < 1 && (
-        <RedactionTag
-          shape={shape}
-          scale={scale}
-          inReport={inReport}
-          rise={rise}
-          opacity={rise * (1 - ink)}
-        />
+        <RedactionTag shape={shape} scale={scale} rise={rise} opacity={rise * (1 - ink)} />
       )}
     </>
   )
@@ -177,13 +168,13 @@ export const RedactShape = forwardRef<Konva.Rect, Props>(function RedactShape(
 export function RedactionTag({
   shape,
   scale,
-  inReport,
+  inReport = true,
   rise = 1,
   opacity
 }: {
   shape: Extract<AnnotationShape, { kind: 'redact' }>
   scale: number
-  inReport: boolean
+  inReport?: boolean
   // How far it has risen into place, 0 to 1.
   rise?: number
   opacity: number

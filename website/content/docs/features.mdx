@@ -209,9 +209,17 @@ prove and what they do not.
   answers are not stored, signed, or exported.
 - Write notes in a rich-text editor. `@` links captures and notes, and `#` links selectors and
   tags.
-- Annotate screenshots with rectangles, arrows, highlights, redaction boxes, and numbered pins.
-  The original screenshot stays unchanged, and the report in an export can show the
-  annotations.
+- Annotate screenshots with rectangles, arrows, highlights, text labels, freehand strokes,
+  redaction boxes, and numbered pins. The original screenshot stays unchanged.
+- The report in an export draws the annotations into its copy of each screenshot. In a shared case
+  it draws every member's. A note above the image counts the annotations and redaction boxes, and a
+  legend under it lists each pin with its author and note. Redaction boxes cover every other
+  annotation, and the legend still lists a pin under one. The report leaves out another
+  member's annotations when their signature does not verify, and names that member. An archive
+  does not record who made its exporter's annotations. For a capture that came in an archive, one you
+  exported yourself included, the report prints `Not recorded (imported)` as the author of those
+  annotations and of any you add to the capture later. The report names you for captures made after
+  the last import, as the signed manifest of the case shows.
 - What you write on a pin is a note in the case. It is listed with the other notes under its pin
   number and capture, and **Show on screenshot** there opens the capture at the pin.
 - Press `Ctrl+Shift+F` to search the notes on every pin in a case. Results are grouped by capture,
@@ -308,6 +316,14 @@ prove and what they do not.
   Records, and PDFs, the signed manifest, the public key, the timestamp tokens and authority
   chain, `VERIFY.md`, and a `verify.sh` script. `VERIFY.md` names the manifest schema version
   the package needs and the page where Birdbrain releases are published.
+- Choose what the report draws on its screenshots. The dialog has a switch for rectangles and
+  arrows, highlights, text labels, freehand strokes, pins with their notes, and redaction boxes.
+  All of them start on, and only the redaction switch leaves redaction boxes out. A working copy
+  applies the same switches to the screenshots it copies, and leaves out the thumbnail of a page
+  whose screenshot has a redaction box.
+- When an annotation cannot be drawn, the dialog names the capture and asks before it writes a
+  file. If you continue, the report says what it left out. An image whose redaction box cannot be
+  drawn is left out of the report.
 - Export a working copy for your own use. A working copy is not an evidence package: it has no
   certification, no signed manifest, no signing key and no verification material, and it cannot be
   verified.
@@ -374,8 +390,8 @@ you cannot afford to lose.
   decides this once, when it creates the key.
 - Deleting a capture removes its files, but its URL, capture time, and hashes stay in the
   append-only manifest and appear in exports that include the audit trail.
-- Redaction boxes hide text only in the report. The evidence package still contains the
-  original screenshot and the full saved page.
+- Redaction boxes hide text only in the report, and in the screenshots of a working copy. An
+  evidence package still contains the original screenshot, and both contain the full saved page.
 - Capture details show the result of the last verification run, not the state of the file now.
   Click **Re-verify** for a current result.
 - Export is the only backup that includes capture files. The in-app database backup copies the

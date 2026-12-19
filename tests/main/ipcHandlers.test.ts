@@ -77,6 +77,8 @@ vi.mock('electron', () => ({
 const generateReport = vi.fn()
 const getExportPreflight = vi.fn()
 vi.mock('@main/services/export', () => ({
+  UndrawnAnnotations: class extends Error {},
+  findUndrawnAnnotations: () => [],
   generateReport: (...a: unknown[]) => generateReport(...a),
   getExportPreflight: (...a: unknown[]) => getExportPreflight(...a)
 }))

@@ -329,9 +329,9 @@ test.describe('Annotations', () => {
 
       // The package stores its files uncompressed, so report.html reads as it was written.
       const written = (await readFile(path)).toString('latin1')
-      expect(written.match(/<ol class="pins">.*?<\/ol>/s)?.[0]).toBe(
-        '<ol class="pins"><li value="1">Kept note</li></ol>'
-      )
+      const printed = written.match(/<table class="pins">.*?<\/table>/s)?.[0] ?? ''
+      expect(printed.match(/<td>[^<]*<\/td>/g)).toEqual(['<td>Kept note</td>'])
+      expect(printed).toContain('aria-label="Pin 1"')
       expect(written).not.toContain('Undone note')
       expect(written).not.toContain('Deleted note')
     } finally {

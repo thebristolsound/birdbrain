@@ -67,6 +67,8 @@ import {
 } from '@renderer/components/export/ExportDialog'
 import { useCaseExports } from '@renderer/components/export/useCaseExport'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
+import { NO_ANNOTATIONS } from '../renderer/annotationSummary'
 
 // Literal copies of the three selections the dialog submitted before it had one choice list,
 // which `tests/main/services/exportKnownAnswer.test.ts` pins the bytes of. They are not read
@@ -179,6 +181,7 @@ describe('ExportDialog', () => {
   }
 
   beforeEach(() => {
+    stubMatchMedia(false)
     progressCb = null
     preflight = vi.fn().mockResolvedValue({
       captureCount: 3,
@@ -186,7 +189,8 @@ describe('ExportDialog', () => {
       unstampedCaptureCount: 2,
       pendingCaptureCount: 1,
       noneCaptureCount: 1,
-      deletedCaptures: { status: 'read', count: 0, sites: [] }
+      deletedCaptures: { status: 'read', count: 0, sites: [] },
+      annotations: NO_ANNOTATIONS
     } satisfies ExportDialogPreflight)
     getCase = vi.fn().mockResolvedValue(CASE)
     generateReport = vi.fn().mockResolvedValue({
@@ -1100,7 +1104,7 @@ describe('ExportDialog', () => {
     function tabStops(): HTMLElement[] {
       fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
       const stops: HTMLElement[] = [document.activeElement as HTMLElement]
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 20; i++) {
         fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
         if (document.activeElement === stops[0]) break
         stops.push(document.activeElement as HTMLElement)
@@ -1125,17 +1129,19 @@ describe('ExportDialog', () => {
       expect(document.activeElement).toBe(screen.getByRole('radio', { name: EVIDENCE }))
     })
 
-    it('walks its own six controls and wraps, with the choices as one stop', () => {
+    it('walks its own controls and wraps, with the choices as one stop', () => {
       renderDialog()
 
       const stops = tabStops()
 
       const label = (el: HTMLElement) =>
-        el.tagName === 'INPUT' ? el.getAttribute('type') : el.textContent
+        el.tagName === 'INPUT' ? el.getAttribute('type') : el.textContent || el.getAttribute('role')
       expect(stops.map(label)).toEqual([
         'radio',
         'checkbox',
         'Customise contents',
+        // The five groups of annotations, then Redactions.
+        ...Array.from({ length: 6 }, () => 'switch'),
         'text',
         'Cancel',
         'Export'
@@ -1268,7 +1274,8 @@ describe('ExportDialog', () => {
         unstampedCaptureCount: 2,
         pendingCaptureCount: 1,
         noneCaptureCount: 1,
-        deletedCaptures
+        deletedCaptures,
+        annotations: NO_ANNOTATIONS
       } satisfies ExportDialogPreflight)
     }
 

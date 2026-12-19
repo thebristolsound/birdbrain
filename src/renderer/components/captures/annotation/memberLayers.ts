@@ -1,12 +1,13 @@
 import type {
-  AnnotationShape,
   AnnotationsBundle,
+  AnnotationShape,
   MemberAnnotations,
-  SharingMembers
+  SharingMembers,
+  UndrawnAnnotation
 } from '@shared/types'
+import { RECEIVED_AUTHOR, settleCopies } from '@shared/annotationCopies'
 import { hueFor, type MemberHue, type RosterHue } from '@shared/memberHues'
 import { AnnotationShapeSchema } from '@shared/schemas'
-import { isPendingLayer } from '@renderer/lib/api/annotations'
 import {
   paintedBox,
   pinHead,
@@ -30,6 +31,8 @@ export interface MemberLayerView {
   updatedAt: string | null
   // Whether every row of theirs here verifies under the roster's key for them.
   verified: boolean
+  // Whether the report prints them (planAnnotations in the main process).
+  printed: boolean
 }
 
 // The name of an author the roster does not hold, as in a Case restored from an archive, which
@@ -61,7 +64,8 @@ export function memberLayerViews(
     hue: member.authorHue,
     shapes: drawable(member.layer?.shapes),
     updatedAt: member.layer?.updatedAt ?? null,
-    verified: member.verified
+    verified: member.verified,
+    printed: member.verified || member.restored === true
   }))
 }
 
@@ -75,15 +79,22 @@ const KIND_NAMES: Record<AnnotationShape['kind'], string> = {
   draw: 'Free-draw'
 }
 
-// The approved wording (#2546).
+// The approved wording (#2546). Not approved yet: the two sentences about what came in a Case
+// Archive, which has no author to name.
 export const hoverTagText = (name: string, kind: AnnotationShape['kind'], when: string): string =>
   when ? `${name} · ${KIND_NAMES[kind]} · ${when}` : `${name} · ${KIND_NAMES[kind]}`
-export const memberRedactionText = (name: string): string => `${name}'s Redaction. Read-only.`
+export const memberRedactionText = (name: string): string =>
+  name === RECEIVED_AUTHOR
+    ? 'Redaction from a Case Archive. Read-only.'
+    : `${name}'s Redaction. Read-only.`
 // The second sentence points at Layers, so it shows only where the Layers tab is.
-export const readOnlyText = (name: string, layers: boolean): string =>
-  layers
-    ? `Only ${name} can change this. You can hide it in Layers.`
-    : `Only ${name} can change this.`
+export const readOnlyText = (name: string, layers: boolean): string => {
+  const why =
+    name === RECEIVED_AUTHOR
+      ? 'This came in a Case Archive and cannot be changed here.'
+      : `Only ${name} can change this.`
+  return layers ? `${why} You can hide it in Layers.` : why
+}
 
 // Where a shape's name tag stands: its top left corner, in image pixels, or a pin's head's.
 export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
@@ -97,44 +108,48 @@ export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
   return { x, y }
 }
 
-// The layer the report prints, which Preview report shows and the Redaction warning reads: this
-// installation's when it holds one, or is about to save one, and otherwise the layer of the
-// author with the lowest installation id, as getAnnotations chooses it in the main process. A
-// change that leaves no annotation saves no layer (saveEditedLayer), so the report then prints
-// the other member's. From #2549 the report prints every member's.
-export interface ReportLayer {
-  shapes: AnnotationShape[]
-  // The author's member hue, or undefined for this installation's accent.
-  hue?: RosterHue
-  // The author, or null for this installation.
-  authorInstallationId: string | null
-}
-
-export function reportLayer(
-  bundle: AnnotationsBundle | undefined,
-  own: { shapes: AnnotationShape[]; unsaved: boolean }
-): ReportLayer {
-  // This installation's own work can be stored under its id, as a colleague's archive brings it
-  // back. Until a save stores it as this installation's, the report weighs that id with the rest.
-  const saving = own.unsaved || isPendingLayer(bundle?.annotations)
-  const storedAs = saving ? undefined : bundle?.annotationsAuthor
-  const stored = saving ? bundle?.keepsEmptyLayer === true : bundle?.annotations != null
-  const ownHeld = storedAs === undefined && (stored || own.shapes.length > 0)
-  // The read orders the authors by installation id.
-  const first = ownHeld
-    ? undefined
-    : bundle?.others?.find(
-        (member) =>
-          member.hasLayer && (storedAs === undefined || member.authorInstallationId < storedAs)
-      )
-  if (!first) return { shapes: own.shapes, authorInstallationId: null }
-  const [view] = memberLayerViews([first])
+// This installation's annotations and the members' as the report prints them (#2549), which Preview
+// report shows and the Redaction warning reads. The report leaves out an author whose rows do not
+// all verify, and draws once what is in two layers (planAnnotations in the main process).
+export function printedLayers(
+  own: readonly AnnotationShape[],
+  bundle: Pick<AnnotationsBundle, 'others' | 'pins' | 'deletedPinIds'> | null | undefined
+): { own: AnnotationShape[]; members: MemberLayerView[] } {
+  const others = bundle?.others ?? []
+  const views = memberLayerViews(others)
+  // The editor lists a restored pin that this installation's layer draws as its own. The report
+  // leaves it with the layer it came in (getAnnotationsByAuthor).
+  const apart = others.some(({ restored }) => restored)
+  const pins = bundle?.pins ?? []
+  const restoredPins = apart ? pins.filter(({ readOnly }) => readOnly) : []
+  const [ownPrinted, ...members] = settleCopies([
+    {
+      shapes: own,
+      pins: pins.filter((pin) => !restoredPins.includes(pin)),
+      deletedPinIds: bundle?.deletedPinIds ?? [],
+      own: true,
+      printed: true
+    },
+    ...views.map(({ shapes, printed }, index) => ({
+      shapes,
+      pins: others[index].restored ? [...restoredPins, ...others[index].pins] : others[index].pins,
+      deletedPinIds: others[index].deletedPinIds ?? [],
+      own: others[index].restored === true,
+      printed
+    }))
+  ]).map((settled) => settled.map(({ shape }) => shape))
   return {
-    shapes: view.shapes,
-    hue: view.hue,
-    authorInstallationId: view.authorInstallationId
+    own: ownPrinted,
+    members: views.map((view, index) => ({ ...view, shapes: members[index] }))
   }
 }
+
+// Not approved yet: what Preview report says of a Capture whose annotations the report cannot draw,
+// as the export itself would find (planAnnotations).
+export const undrawnText = ({ reason, redaction }: UndrawnAnnotation): string =>
+  redaction
+    ? `The report leaves this image out. ${reason}`
+    : `The export asks before it prints this image without its annotations. ${reason}`
 
 // --- Layers (#2547) -------------------------------------------------------------------------
 
@@ -258,8 +273,10 @@ export function layerRows({ roster, others, own, hidden }: LayerRowsInput): Laye
     members
       .filter((member) => (member.revokedAtIndex !== null) === left)
       .flatMap((m) => rowOf(m.installationId, m.operatorName, m.memberCode, left))
+  // This installation's own from an archive are a row beside its OWN_LAYER.
   const offRoster = others.filter(
-    (author) => !ordered.some((m) => m.installationId === author.authorInstallationId)
+    (author) =>
+      author.restored || !ordered.some((m) => m.installationId === author.authorInstallationId)
   )
   return [
     ownRow,

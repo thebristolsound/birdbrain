@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import { useQuery } from '@tanstack/react-query'
 import { animate } from 'motion/react'
+import { CircleAlert } from 'lucide-react'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import type { AnnotationPin, AnnotationShape } from '@shared/types'
 import { copyRowKey } from '@renderer/components/notes/notesWorkspaceModel'
@@ -33,7 +34,8 @@ import {
   OWN_LAYER,
   marked,
   memberLayerViews,
-  reportLayer,
+  printedLayers,
+  undrawnText,
   type MemberLayerView
 } from '@renderer/components/captures/annotation/memberLayers'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
@@ -203,10 +205,12 @@ export function AnnotationEditor(props: Props) {
   // Nothing hidden changes where the Operator cannot see it (#2565), whichever control hid it.
   const canEdit = overlayVisible && ownVisible && !previewing
   const members = allMembers.filter((m) => !hiddenMembers.includes(m.authorInstallationId))
-  // What the report prints: this installation's layer, or another member's when it has none.
-  const report = reportLayer(bundle, { shapes: editor.shapes, unsaved: dirty })
-  const reportMember = allMembers.find(
-    (m) => m.authorInstallationId === report.authorInstallationId
+  // What the report prints beside this installation's, switched off in Layers or not.
+  const { own: ownPrinted, members: printed } = printedLayers(editor.shapes, bundle)
+  const undrawn = bundle?.undrawn
+  const memberRedactions = printed.flatMap((m) => m.shapes.filter((s) => s.kind === 'redact'))
+  const printedPins = [ownPrinted, ...printed.map((m) => m.shapes)].flatMap((shapes) =>
+    shapes.filter(isPin).sort((a, b) => a.number - b.number)
   )
 
   // Leaving takes the open note and the selection with it, so reading starts clean.
@@ -335,7 +339,7 @@ export function AnnotationEditor(props: Props) {
           .sort((a, b) => a.number - b.number)
           .map((shape) => ({ shape, author }))
       const steps = previewing
-        ? inOrder(report.shapes, null)
+        ? printedPins.map((shape) => ({ shape, author: null }))
         : [
             ...(ownVisible ? inOrder(editor.shapes, null) : []),
             ...members.flatMap((m) => inOrder(m.shapes, m.authorInstallationId))
@@ -418,8 +422,7 @@ export function AnnotationEditor(props: Props) {
           ?.shapes.find((s) => s.id === focusedMemberPin.shapeId)
       : undefined
   const selectedPinIds = [
-    ...(previewing ? report.shapes : editor.shapes)
-      .filter(isPin)
+    ...(previewing ? printedPins : editor.shapes.filter(isPin))
       .filter((s) => markedIds.includes(s.id))
       .map((s) => s.pinId),
     ...(focusedMemberShape && isPin(focusedMemberShape) ? [focusedMemberShape.pinId] : [])
@@ -440,9 +443,9 @@ export function AnnotationEditor(props: Props) {
     const isAsked = (s: PinAnnotation) => s.pinId === request.pinId
     if (previewing) {
       // The preview draws only the pins the report prints.
-      const printed = report.shapes.filter(isPin).find(isAsked)
-      if (printed) showPin(printed)
-      if (printed || !request.unhide) return
+      const pin = printedPins.find(isAsked)
+      if (pin) showPin(pin)
+      if (pin || !request.unhide) return
       endPreview?.()
     }
     // A release before #2546 saved a copy of a member's pin in this installation's layer. The row
@@ -548,8 +551,9 @@ export function AnnotationEditor(props: Props) {
     const when = pin ? formatRelativeTime(pin.createdAt) : ''
     return when ? `Pin ${shape.number} · ${when}` : `Pin ${shape.number}`
   }
-  // The warning reads the layer the report prints.
-  const warnedPins = pinsUnderRedaction(report.shapes)
+  // Whether the report prints a Redaction over the pin, whoever made either.
+  const isCovered = (pin: PinAnnotation) =>
+    pinsUnderRedaction([pin], [...editor.shapes, ...memberRedactions]).size > 0
   const memberPopoverOf = (pin: MemberPin | null) => {
     if (!pin) return null
     const member = members.find((m) => m.authorInstallationId === pin.authorInstallationId)
@@ -587,14 +591,13 @@ export function AnnotationEditor(props: Props) {
         imageUrl={imageUrl}
         imageWidth={imageWidth}
         imageHeight={imageHeight}
-        // The preview draws the layer the report prints, in its author's color.
-        pinHue={previewing ? report.hue : bundle?.annotations?.authorHue}
-        shapes={layerOpacity > 0 && ownFade > 0 ? (previewing ? report.shapes : editor.shapes) : []}
-        members={allMembers}
+        pinHue={bundle?.annotations?.authorHue}
+        shapes={layerOpacity > 0 && ownFade > 0 ? (previewing ? ownPrinted : editor.shapes) : []}
+        members={previewing ? printed : allMembers}
         memberFade={memberFade}
         ownFade={ownFade}
         onMemberPress={onMemberPress}
-        reportMember={reportMember ? reportMember.authorInstallationId : null}
+        memberRedactions={memberRedactions}
         focusedMemberPin={focusedMemberShape ? focusedMemberPin : null}
         shapesOpacity={layerOpacity}
         // Reading draws no draft, so a drag cut short by leaving is not left on the screen, nor
@@ -649,6 +652,15 @@ export function AnnotationEditor(props: Props) {
         onPan={handlePan}
         onResetView={handleResetView}
       />
+      {previewing && undrawn && (
+        <p
+          role="status"
+          className="neu-overlay pointer-events-none absolute inset-x-0 top-3 mx-auto flex w-fit max-w-[90%] gap-2 rounded-lg px-3 py-2 text-sm text-warning-fg"
+        >
+          <CircleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
+          {undrawnText(undrawn)}
+        </p>
+      )}
       <PinCommentPopover
         // Remounted per pin, so moving straight from one pin to another never
         // carries the first one's half-typed note or edit state across.
@@ -666,7 +678,7 @@ export function AnnotationEditor(props: Props) {
         readOnly={popoverPin?.readOnly === true}
         onOpenInNotes={openInNotes(popoverPin)}
         meta={popoverShape ? pinMeta(popoverShape) : ''}
-        warning={popoverShape && warnedPins.has(popoverShape.id) ? PIN_UNDER_REDACTION : undefined}
+        warning={popoverShape && isCovered(popoverShape) ? PIN_UNDER_REDACTION : undefined}
         style={
           popoverShape
             ? {
@@ -706,7 +718,7 @@ export function AnnotationEditor(props: Props) {
           initialBody={openMember.note?.body ?? ''}
           meta={memberPinMeta(openMember.member, openMember.note?.createdAt)}
           warning={
-            reportMember === openMember.member && warnedPins.has(openMember.shape.id)
+            openMember.member.printed && isCovered(openMember.shape)
               ? PIN_UNDER_REDACTION
               : undefined
           }

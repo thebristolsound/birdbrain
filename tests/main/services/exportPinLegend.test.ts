@@ -16,6 +16,7 @@ import { deletePin, getAnnotations, saveAnnotations, upsertPin } from '@main/ser
 import { generateReport } from '@main/services/export'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+import { legendRows } from '../../helpers/annotatedCase'
 
 // The known answer of a burned report around a removed pin (#2527): the editor's Undo and delete
 // each call deletePin and save the canvas without the marker, and these are the exact legend and
@@ -106,7 +107,7 @@ describe('the report around a removed pin', () => {
       .toBuffer({ resolveWithObject: true })
     return {
       html,
-      legend: html.match(/<ol class="pins">.*?<\/ol>/s)?.[0] ?? null,
+      legend: legendRows(html).map(([number, , , note]) => [number, note]),
       pixel: (x: number, y: number) => {
         const at = (y * info.width + x) * info.channels
         return [...data.subarray(at, at + 3)]
@@ -120,9 +121,10 @@ describe('the report around a removed pin', () => {
     save([marker(first, 25), marker(second, 75)])
 
     const { legend, pixel } = await report()
-    expect(legend).toBe(
-      '<ol class="pins"><li value="1">First note</li><li value="2">Second note</li></ol>'
-    )
+    expect(legend).toEqual([
+      ['1', 'First note'],
+      ['2', 'Second note']
+    ])
     expect(pixel(25, 50 - OFFSET)).toEqual(PIN_ACCENT)
     expect(pixel(75, 50 - OFFSET)).toEqual(PIN_ACCENT)
   })
@@ -136,7 +138,7 @@ describe('the report around a removed pin', () => {
     save([marker(first, 25)])
 
     const { html, legend, pixel } = await report()
-    expect(legend).toBe('<ol class="pins"><li value="1">First note</li></ol>')
+    expect(legend).toEqual([['1', 'First note']])
     expect(html).not.toContain('Second note')
     expect(pixel(25, 50 - OFFSET)).toEqual(PIN_ACCENT)
     expect(pixel(75, 50 - OFFSET)).toEqual(WHITE)
@@ -154,7 +156,7 @@ describe('the report around a removed pin', () => {
     save([marker(getAnnotations(captureId).pins[0], 25)])
 
     const { legend } = await report()
-    expect(legend).toBe('<ol class="pins"><li value="1">Older text</li></ol>')
+    expect(legend).toEqual([['1', 'Older text']])
   })
 
   it('prints no legend once the only pin is removed', async () => {
@@ -166,7 +168,7 @@ describe('the report around a removed pin', () => {
 
     expect(getAnnotations(captureId).pins).toEqual([])
     const { html, legend, pixel } = await report()
-    expect(legend).toBeNull()
+    expect(legend).toEqual([])
     expect(html).not.toContain('Annotation legend')
     expect(html).not.toContain('Only note')
     expect(pixel(25, 50 - OFFSET)).toEqual(WHITE)
@@ -187,7 +189,7 @@ describe('the report around a removed pin', () => {
 
     expect(getDb().prepare('SELECT COUNT(*) FROM annotation_pins').pluck().get()).toBe(2)
     const { html, legend, pixel } = await report()
-    expect(legend).toBe('<ol class="pins"><li value="1">First note</li></ol>')
+    expect(legend).toEqual([['1', 'First note']])
     expect(html).not.toContain('Second note')
     expect(pixel(25, 50 - OFFSET)).toEqual(PIN_ACCENT)
     expect(pixel(75, 50 - OFFSET)).toEqual(WHITE)

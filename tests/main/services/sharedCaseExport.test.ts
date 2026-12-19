@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'child_process'
 import { createHash, createSign, generateKeyPairSync } from 'crypto'
+import sharp from 'sharp'
 import {
   chmodSync,
   existsSync,
@@ -15,6 +16,7 @@ import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { closeDatabase, getDb, initDatabase } from '@main/services/db/core'
 import { createCase, deleteCase, getCase } from '@main/services/db/caseRepo'
+import { insertCapture } from '@main/services/db/captureRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
 import { insertWithheldFlag, listWithheldFlags } from '@main/services/db/exhibitMarkRepo'
 import {
@@ -23,7 +25,10 @@ import {
   upsertCaseMember
 } from '@main/services/db/caseMemberRepo'
 import { getStorageRoot, initStorage } from '@main/services/storage'
+import { defaultCaptureStore } from '@main/services/captureStore'
+import { saveAnnotations, upsertPin } from '@main/services/annotations'
 import {
+  appendManifestEntry,
   readCaseChains,
   readManifestSnapshot,
   readSharedCaseSnapshot
@@ -57,6 +62,7 @@ import {
   memberChainPath
 } from '../../../src/packages/evidence-package-layout/index'
 import type { ExportOptions } from '@shared/types'
+import { legendRows } from '../../helpers/annotatedCase'
 import { rewriteArchive as rewriteRepairedArchive } from '../../helpers/archiveDerivedFiles'
 import { HAS_JQ } from '../../helpers/jq'
 import { HAS_OPENSSL } from '../../helpers/openssl'
@@ -312,17 +318,22 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
   // This installation is a member; the peer is the Owner, whose chain holds
   // the roster and one document and which this installation merged.
-  function memberReplica() {
+  function memberReplica(
+    extra: (owner: Chain) => void = () => {},
+    localExtra: (local: Chain) => void = () => {}
+  ) {
     const owner = new Chain(signWith(PEER_KEY))
     owner.append(memberAdd(PEER_ID, PEER_KEY.publicKey, 'CO', 'Robin', 'owner', PEER))
     owner.append(memberAdd(localId, getPublicKeyPem(), 'RP', 'Casey', 'member', PEER))
     const ownerDoc = document(owner, PEER, { installationId: PEER_ID, memberCode: 'CO' }, 1)
+    extra(owner)
     const local = new Chain(signEntryHash)
     const ownDoc = document(local, LOCAL(), null, 1)
+    localExtra(local)
     local.append({
       type: 'merge',
       caseId,
-      heads: [{ ...owner.head(PEER_ID), entriesReceived: 3 }],
+      heads: [{ ...owner.head(PEER_ID), entriesReceived: owner.lines.length }],
       timestamp: TIME,
       ...LOCAL(),
       schemaVersion: 4
@@ -459,6 +470,183 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
   const failures = (dir: string) =>
     verifyEvidencePackage(dir).checks.filter((check) => check.status === 'fail')
+
+  // #2549: a row with no author on a Capture is this Operator's where the signed chains show that
+  // it was made in this Case, by this installation or by the peer. Sync brings a member's rows under
+  // their own id.
+  describe('the report of a Capture this Operator annotated', () => {
+    let captureId: string
+
+    beforeEach(async () => {
+      captureId = insertCapture({
+        caseId,
+        url: 'https://example.com/page',
+        title: 'Page',
+        hash: 'a'.repeat(64),
+        timestamp: TIME,
+        exhibitNumber: 9
+      }).id
+      const white = { r: 255, g: 255, b: 255 }
+      const path = defaultCaptureStore.artifactPaths(caseId, captureId, 'png').abs
+      mkdirSync(dirname(path), { recursive: true })
+      await sharp({ create: { width: 100, height: 100, channels: 3, background: white } })
+        .png()
+        .toFile(path)
+      const { id: pinId, number } = upsertPin({ captureId, body: 'My note' })
+      saveAnnotations({
+        captureId,
+        shapes: [{ kind: 'pin', id: 's', pinId, number, x: 20, y: 60 }],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    })
+
+    const captured = (chain: Chain, by: ReturnType<typeof operator>): void => {
+      chain.append({
+        type: 'capture',
+        captureId,
+        caseId,
+        url: 'https://example.com/page',
+        timestamp: TIME,
+        contentHash: 'a'.repeat(64),
+        sizeBytes: 1,
+        ...by,
+        schemaVersion: 2
+      })
+    }
+    const madeByPeer = (code: string): void => {
+      getDb()
+        .prepare('UPDATE exhibits SET author_installation_id = ?, member_code = ? WHERE id = ?')
+        .run(PEER_ID, code, captureId)
+    }
+    const replicas = {
+      'the Owner, on their own': () => ownerReplica((owner) => captured(owner, LOCAL())),
+      'the Owner, on a member’s': () => {
+        madeByPeer('RP')
+        ownerReplica(undefined, (peer) => captured(peer, PEER))
+      },
+      'a member, on their own': () => memberReplica(undefined, (local) => captured(local, LOCAL())),
+      'a member, on the Owner’s': () => {
+        madeByPeer('CO')
+        memberReplica((owner) => captured(owner, PEER))
+      }
+    }
+    const cases = Object.entries(replicas)
+
+    async function namedAuthors(): Promise<string[]> {
+      const outputPath = join(tempDir, 'report.html')
+      const { include, ...rest } = options(outputPath)
+      await generateReport(
+        caseId,
+        { ...rest, format: 'html', include: { ...include, annotations: 'burned' } },
+        lifecycle
+      )
+      return legendRows(readFileSync(outputPath, 'utf-8')).map(([, , author]) => author)
+    }
+
+    // The roster rows hold this installation as Casey where it is the Owner, else as Robin.
+    it.each(cases)('names %s', async (who, replica) => {
+      replica()
+      expect(await namedAuthors()).toEqual([who.startsWith('the Owner') ? 'Casey' : 'Robin'])
+    })
+
+    // Exports the Case and imports it where nothing holds the ids, as on another machine, so the
+    // entries of the source Case, which come along, still name the Capture.
+    async function moved(to = localId, edit?: (archive: string) => void): Promise<void> {
+      const archive = join(tempDir, 'case.birdbrain')
+      await exportCaseArchive(caseId, archive)
+      edit?.(archive)
+      closeDatabase()
+      const elsewhere = join(tempDir, 'elsewhere')
+      initStorage(elsewhere)
+      writeFileSync(join(elsewhere, 'installation-id'), to)
+      resetInstallationId()
+      initInstallationId(elsewhere)
+      await initDatabase(':memory:')
+      caseId = (await importCaseArchive(archive)).newCaseId
+      expect(listExhibits(caseId).map(({ id }) => id)).toContain(captureId)
+    }
+
+    it.each(cases)('names nobody once the archive of %s is imported', async (_, replica) => {
+      replica()
+      await moved()
+      expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+    })
+
+    it.each(['the Owner, on a member’s', 'a member, on the Owner’s'] as const)(
+      'names nobody once the peer imports the archive of %s',
+      async (who) => {
+        replicas[who]()
+        await moved(PEER_ID)
+        expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+        // Shared again, the roster names the peer, who also holds a chain of the source Case.
+        const self = operator(PEER_ID, 'Robin Peer')
+        const added = memberAdd(PEER_ID, getPublicKeyPem(), 'RP', 'Robin', 'owner', self)
+        appendManifestEntry(caseDir(), added as Parameters<typeof appendManifestEntry>[1])
+        expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+      }
+    )
+
+    // Nothing signs the author an archive gives a Capture, and the import stores it as it is. A chain
+    // of the source Case is known here by that Case's id and the member's, which an edit can write.
+    it.each(['the Owner, on a member’s', 'a member, on their own'] as const)(
+      'names nobody once an archive of %s gives the Capture a chain’s key as its author',
+      async (who) => {
+        replicas[who]()
+        const author = `${caseId}/${who === 'a member, on their own' ? localId : PEER_ID}`
+        await moved(localId, (archive) =>
+          rewriteRepairedArchive(archive, (entries) => {
+            const data = JSON.parse(entries.get('data.json')!.toString('utf-8')) as {
+              exhibits: Array<{ id: string; author_installation_id: string | null }>
+            }
+            data.exhibits.find(({ id }) => id === captureId)!.author_installation_id = author
+            entries.set('data.json', Buffer.from(JSON.stringify(data)))
+          })
+        )
+        const held = listExhibits(caseId).find(({ id }) => id === captureId)
+        expect(held?.authorInstallationId).toBe(author)
+        expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+      }
+    )
+
+    // The peer made the Capture in the source Case, and their chain in this one names it again.
+    it.each(['the Owner, on a member’s', 'a member, on the Owner’s'] as const)(
+      'names nobody once the imported archive of %s is shared with the peer, whose chain names it',
+      async (who) => {
+        replicas[who]()
+        await moved()
+        const share = (...member: [string, string, string, string, 'owner' | 'member']): void => {
+          appendManifestEntry(
+            caseDir(),
+            memberAdd(...member, LOCAL()) as Parameters<typeof appendManifestEntry>[1]
+          )
+        }
+        share(localId, getPublicKeyPem(), 'CO', 'Casey', 'owner')
+        share(PEER_ID, PEER_KEY.publicKey, 'RP', 'Robin', 'member')
+        const peer = new Chain(signWith(PEER_KEY))
+        captured(peer, PEER)
+        writeFileSync(join(caseDir(), memberChainPath(PEER_ID)), peer.jsonl)
+        const { verification } = readSharedCaseSnapshot(caseDir(), readManifestSnapshot(caseDir()))
+        expect(verification?.entries.get(PEER_ID)).toHaveLength(1)
+        expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+      }
+    )
+
+    it('names nobody where a member’s chain names a Capture they did not make', async () => {
+      ownerReplica(undefined, (peer) => captured(peer, PEER))
+      expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+    })
+
+    it('names nobody once the peer’s chain does not verify, or does not name the Capture', async () => {
+      madeByPeer('RP')
+      const { peer } = ownerReplica(undefined, (chain) => captured(chain, PEER))
+      const chainPath = join(caseDir(), memberChainPath(PEER_ID))
+      writeFileSync(chainPath, peer.jsonl.replace('example.com/page', 'example.org/page'))
+      expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+      writeFileSync(chainPath, `${peer.lines.slice(0, 1).join('\n')}\n`)
+      expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+    })
+  })
 
   it('exports a two-member Case that the package verifier passes, merge heads included', async () => {
     const { peer, peerDoc, ownDoc } = ownerReplica()

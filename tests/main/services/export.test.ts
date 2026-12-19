@@ -63,6 +63,7 @@ import { saveAnnotations, upsertExhibitPin, upsertPin, deletePin } from '@main/s
 import { burnAnnotations } from '@main/services/burnAnnotations'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
+import { legendRows } from '../../helpers/annotatedCase'
 import {
   seedMixedKindCase,
   seedUnanchoredDerivedFile,
@@ -2694,7 +2695,7 @@ describe('export', () => {
     )
 
     const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('annotations burned in for legibility')
+    expect(html).toContain('This image differs from the original on purpose:')
     // The digest belongs to the unannotated original, not to the pixels shown,
     // and the caption must say so rather than inviting a false mismatch.
     expect(html).toContain('unannotated original SHA-256')
@@ -3232,8 +3233,10 @@ describe('export', () => {
     )
 
     const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('<li value="3">')
-    expect(html).toContain('<li value="4">')
+    expect(legendRows(html).map(([number, , , note]) => [number, note])).toEqual([
+      ['3', 'Third pin, first surviving entry.'],
+      ['4', 'Fourth pin.']
+    ])
   })
 
   // A pin's note leaves the app only with its pin, and a selection keeps back the same note in the
@@ -3252,6 +3255,11 @@ describe('export', () => {
           }
         ]
       })
+
+    const noteOfPin = (report: string, number: number) =>
+      legendRows(report)
+        .find(([label]) => label === String(number))
+        ?.at(-1)
 
     async function pinnedImage() {
       const file = join(tempDir, 'pier.png')
@@ -3346,8 +3354,8 @@ describe('export', () => {
       expect(notesMd).toContain('Plain pin note on the selected page')
       expect(notesMd).toContain('Compare with @Elsewhere')
       expect(notesMd).not.toContain('Pin notes left out')
-      expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
-      expect(report).toContain('<li value="2">Compare with @Elsewhere</li>')
+      expect(noteOfPin(report, 1)).toBe('Plain pin note on the selected page')
+      expect(noteOfPin(report, 2)).toBe('Compare with @Elsewhere')
     })
 
     // An image Exhibit is not printed in the report, so its pin's note is in notes.md alone, by the
@@ -3408,8 +3416,8 @@ describe('export', () => {
         expect(text).not.toContain('withheld.png')
       }
       expect(notesMd).not.toContain('Names the')
-      expect(report).toContain(`<li value="4">${PIN_NOTE_LEFT_OUT}</li>`)
-      expect(report).toContain(`<li value="5">${PIN_NOTE_LEFT_OUT}</li>`)
+      expect(noteOfPin(report, 4)).toBe(PIN_NOTE_LEFT_OUT)
+      expect(noteOfPin(report, 5)).toBe(PIN_NOTE_LEFT_OUT)
 
       const withImage = await exported({}, [selected.id, imageId])
       expect(withImage.report).toContain('withheld.png')
@@ -3424,7 +3432,7 @@ describe('export', () => {
       await pinnedCaptures()
       getDb().prepare("DELETE FROM notes WHERE body LIKE 'Plain pin note%'").run()
       const { notesMd, report } = await exported({})
-      expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
+      expect(noteOfPin(report, 1)).toBe('Plain pin note on the selected page')
       expect(notesMd).toContain('Plain pin note on the selected page')
       const pinsOff = await exported({ annotations: 'none' })
       expect(pinsOff.notesMd).not.toContain('Plain pin note')
@@ -3452,9 +3460,9 @@ describe('export', () => {
     it('a selection export leaves the same note out of the legend and notes.md', async () => {
       const { selected } = await pinnedCaptures()
       const { notesMd, report } = await exported({}, [selected.id])
-      expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
-      expect(report).toContain(
-        '<li value="2">(note left out: it mentions a Capture outside this selection)</li>'
+      expect(noteOfPin(report, 1)).toBe('Plain pin note on the selected page')
+      expect(noteOfPin(report, 2)).toBe(
+        '(note left out: it mentions a Capture outside this selection)'
       )
       expect(report).not.toContain('Compare with')
       expect(notesMd).toContain('Plain pin note on the selected page')
@@ -5034,7 +5042,7 @@ describe('export', () => {
         'The chain claims captures this package does not contain',
         'neither listed as exhibits below nor enclosed as stored page archives. The chain and ' +
           'the contents of this package therefore disagree',
-        'digest-anchored copy in the package',
+        'The original is in the Evidence Package.',
         'Birdbrain did not retrieve, hash or package the archived content',
         'this package contains no copy of it',
         'A reviewer holding the evidence package can reproduce every integrity claim it makes',
@@ -5048,7 +5056,7 @@ describe('export', () => {
         'The chain claims captures this case does not hold',
         'whose captures the case does not hold, so none is listed as an exhibit below. The ' +
           'chain and the case therefore disagree',
-        'digest-anchored copy held by the tool',
+        'The original is held by the tool.',
         'Birdbrain did not retrieve or hash the archived content',
         'this report contains no copy of it',
         'A reviewer holding an evidence package exported from this case can reproduce every ' +

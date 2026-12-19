@@ -7,6 +7,7 @@ import * as captureRepo from '@main/services/db/captureRepo'
 import * as exhibitRepo from '@main/services/db/exhibitRepo'
 import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as annotations from '@main/services/annotations'
+import { planAnnotations } from '@main/services/reportAnnotations'
 import { captureDeletion } from '@main/services/sharing/captureDeletedBy'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
@@ -317,7 +318,13 @@ export function captureHandlers({
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 
     // Annotations, on a Capture's screenshot or an image Exhibit, which its id names (#2552)
-    'annotations:get': (_, captureId) => annotations.getAnnotationsOf(captureId, getStorageRoot()),
+    'annotations:get': (_, captureId) => {
+      const bundle = annotations.getAnnotationsOf(captureId, getStorageRoot())
+      // The report draws no image Exhibit, whose read names no other author.
+      if (!bundle.others) return bundle
+      const authors = annotations.getAnnotationsByAuthor(captureId)
+      return { ...bundle, undrawn: planAnnotations(authors, '', new Set()).undrawn }
+    },
     // A save on a Capture another member deleted says who deleted it (#2535): the editor's banner
     // names them. The refusal's message is that member's name, or empty when no other member's
     // chain records the deletion. An image Exhibit's id names no deleted Capture, so its refusal

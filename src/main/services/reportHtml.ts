@@ -34,7 +34,6 @@
  */
 
 import type {
-  AnnotationPin,
   BoundTlsAbsence,
   Capture,
   DerivedFileVerification,
@@ -53,8 +52,15 @@ import { LAUNCHED_CAPTURE_METHODS } from '@shared/types'
 import { ManifestEntrySchema } from '@shared/schemas'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 import type { TrustedTimeResult } from '@shared/verify'
+import {
+  PIN_NUMBER_COLOR,
+  PIN_NUMBER_DISTANCE,
+  PIN_NUMBER_SIZE,
+  PIN_OUTLINE_PATH
+} from '@shared/pinMarker'
 import { recordedHttpStatus } from '@shared/httpStatus'
 import { formatSnapshotDelta } from '@shared/wayback'
+import type { DrawnByAuthor, ExhibitAnnotations } from '@main/services/reportAnnotations'
 import { sentenceStart, stepRef } from '@main/services/verifyProcedure'
 import {
   CAPTURE_PACKAGE_DIRECTORY,
@@ -95,13 +101,6 @@ export interface PackagedArtifacts {
    * the exhibit reports both when they disagree rather than picking one.
    */
   screenshotDigest: string | null
-  /**
-   * True when the image reproduced in the report differs from the packaged
-   * original because annotations were burned into its pixels. Derived from
-   * whether burning actually changed the bytes, not from the presence of pins —
-   * shapes (redactions, highlights) burn without producing any pin.
-   */
-  imageAnnotated: boolean
 }
 
 /**
@@ -419,8 +418,8 @@ export interface ReportData {
   verifications: HashVerification[]
   /** captureId -> base64 PNG, as rendered into the report (may be annotated). */
   screenshots: Map<string, string>
-  /** captureId -> annotation pins, present when annotations were burned in. */
-  pins: Map<string, AnnotationPin[]>
+  /** captureId -> what was drawn on its image, for a Capture whose annotations were read. */
+  annotations: Map<string, ExhibitAnnotations>
   installationId: string
   operatorName: string
   operatorRole: string
@@ -671,8 +670,7 @@ interface ExhibitView {
   entrySignature: StateView
   /** base64 PNG as reproduced in this report, if screenshots were included. */
   screenshot?: string
-  pins: AnnotationPin[]
-  annotationsBurned: boolean
+  annotations: ExhibitAnnotations
   /** Packaged artefact paths for this capture; all null for a non-package export. */
   packaged: PackagedArtifacts
   /**
@@ -754,9 +752,14 @@ const NO_ARTIFACTS: PackagedArtifacts = {
   pageArchive: null,
   screenshot: null,
   timestampToken: null,
-  screenshotDigest: null,
-  imageAnnotated: false
+  screenshotDigest: null
 }
+
+const NO_ANNOTATIONS: ExhibitAnnotations = { drawn: [], legend: [], leftOut: [] }
+
+// Whether the report says anything about annotations on this exhibit.
+const hasAnnotations = ({ annotations: { drawn, legend, leftOut } }: ExhibitView): boolean =>
+  drawn.length + legend.length + leftOut.length > 0
 
 const NO_TRUSTED_TIME: TrustedTimeResult = { trustedTime: 'none' }
 
@@ -792,8 +795,7 @@ function buildExhibits(data: ReportData, options: ExportOptions): ExhibitView[] 
         data.entrySignatureByCaptureId.get(capture.id) ?? 'no-entry'
       ),
       screenshot: data.screenshots.get(capture.id),
-      pins: data.pins.get(capture.id) ?? [],
-      annotationsBurned: packaged.imageAnnotated,
+      annotations: data.annotations.get(capture.id) ?? NO_ANNOTATIONS,
       packaged,
       // Only a package can be missing a packaged file. A standalone HTML export
       // bundles nothing, so absence there is not a gap to report.
@@ -1879,17 +1881,18 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
   </div>`
     : ''
 
+  const annotated = e.annotations.drawn.length > 0
   const image = e.screenshot
-    ? `<figure class="plate">
+    ? `${annotated ? drawnNote(e) : ''}<figure class="plate">
     <div class="plate-frame"><img src="data:image/png;base64,${e.screenshot}" alt="${exhibitTag(
       e.citation
     )} screenshot"></div>
     <figcaption>
       <span class="cap-text"><strong>${exhibitTag(e.citation)}, image.</strong> Rendered page as
-      captured${e.annotationsBurned ? ', with operator annotations burned in for legibility' : ''}.
+      captured${annotated ? ', with the annotations drawn for this report' : ''}.
       ${
-        e.annotationsBurned
-          ? `Because the annotations are burned into the pixels, this image intentionally differs from the unannotated, digest-anchored copy ${packaged ? 'in the package' : 'held by the tool'}. Hashing the image reproduced here will not reproduce the digest below, and that mismatch is expected rather than evidence of alteration.`
+        annotated
+          ? 'Hashing the image reproduced here will not reproduce the digest below, and that mismatch is expected rather than evidence of alteration.'
           : e.packaged.screenshot
             ? `Packaged copy: <code>${esc(e.packaged.screenshot)}</code>.`
             : ''
@@ -1898,21 +1901,6 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
     </figcaption>
   </figure>`
     : ''
-
-  const legend =
-    e.pins.length > 0
-      ? `<div class="legend-block">
-    <p class="micro-heading">Annotation legend</p>
-    <ol class="pins">${e.pins
-      .slice()
-      .sort((a, b) => a.number - b.number)
-      // value= carries the pin's own number. Deleting a pin does not renumber
-      // the rest, so letting the browser count from 1 would caption the image's
-      // pin 2 as legend entry 1 — a legend that disagrees with the exhibit.
-      .map((p) => `<li value="${p.number}">${esc(p.body)}</li>`)
-      .join('')}</ol>
-  </div>`
-      : ''
 
   // The head strip restates integrity and clock basis in words, so an exhibit
   // photocopied out of the package still carries its own qualification.
@@ -1976,7 +1964,7 @@ function renderExhibit(e: ExhibitView, total: number, packaged: boolean): string
     <div class="plate-main">
       ${missingBanner}
       ${image}
-      ${legend}
+      ${annotationsBlock(e.annotations)}
       ${derivedFilesBlock(e.derivedFiles, packaged)}
       ${captureEngineBlocks(e.engine)}
       ${corroboration}
@@ -2575,7 +2563,7 @@ export function buildHtmlReport(
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Capture report — ${esc(data.caseName)}</title>
-<style>${REPORT_PAGE_CSS}</style>
+<style>${REPORT_PAGE_CSS}${exhibits.some(hasAnnotations) ? ANNOTATION_CSS : ''}</style>
 </head>
 <body>
 ${body}
@@ -2786,6 +2774,24 @@ td.num, th.num { width: 22pt; font-weight: 700; color: var(--ink); }
 `
 
 /**
+ * The rules an annotated exhibit adds. Only a report that has one carries them, so the report of
+ * a Case with no annotations keeps the bytes it has always had.
+ */
+const ANNOTATION_CSS = `
+.drawn-note { margin-top: 0; font-size: 10pt; line-height: 1.45; }
+.drawn-note + .plate { margin-top: 8pt; }
+table.pins { width: 100%; padding-left: 0; border-collapse: collapse; }
+table.pins th { text-align: left; font-size: 8.5pt; font-weight: 400; color: var(--muted); padding: 0 8pt 3pt 0; border-bottom: 1px solid var(--rule); }
+table.pins td { vertical-align: top; padding: 4pt 8pt 4pt 0; border-bottom: 1px solid var(--hair); overflow-wrap: anywhere; }
+table.pins tr { break-inside: avoid; }
+table.pins td:first-child { width: 30pt; }
+table.pins td:nth-child(2) { width: 1.4in; }
+table.pins td:last-child { white-space: pre-wrap; }
+table.pins svg { display: block; width: 18pt; height: 22pt; }
+.pin-author { display: inline-block; width: 6pt; height: 6pt; border-radius: 50%; margin-right: 5pt; }
+`
+
+/**
  * Footer template for webContents.printToPDF({ displayHeaderFooter: true }),
  * for callers that render report.html to PDF in-app and want numbered pages.
  * Hide the in-document .running strip when using this to avoid two footers.
@@ -2857,6 +2863,88 @@ function field(label: string, valueHtml: string, wide = false): string {
   </div>`
 }
 
+const counted = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
+
+/** The approved note above an annotated image (#2549). */
+function drawnNote({ annotations, packaged }: ExhibitView): string {
+  const total = (kind: keyof DrawnByAuthor['counts']) =>
+    annotations.drawn.reduce((sum, { counts }) => sum + (counts[kind] ?? 0), 0)
+  const redactions = total('redact')
+  const others = KIND_NOUNS.reduce((sum, [kind]) => sum + total(kind), total('pin'))
+  return `<div class="alert drawn-note"><p><strong>This image differs from the original on purpose:</strong> ${counted(
+    others,
+    'annotation'
+  )} and ${counted(redactions, 'Redaction')} were drawn for this report. The original is ${
+    packaged.screenshot ? 'in the Evidence Package' : 'held by the tool'
+  }.</p></div>`
+}
+
+// Every kind but a pin, which the legend lists, and a Redaction, which the note counts.
+const KIND_NOUNS = [
+  ['rect', 'rectangle'],
+  ['arrow', 'arrow'],
+  ['highlight', 'highlight'],
+  ['label', 'text label'],
+  ['draw', 'free-draw stroke']
+] as const
+
+/** What is drawn under the image: the legend of pins, what else is drawn, and what is left out. */
+function annotationsBlock({ drawn, legend, leftOut }: ExhibitAnnotations): string {
+  const table =
+    legend.length > 0
+      ? `<p class="micro-heading">Annotation legend</p>
+    <table class="pins"><thead><tr><th>Pin</th><th>Author</th><th>Note</th></tr></thead><tbody>${legend
+      .map(
+        ({ number, color, author, note }) =>
+          `<tr><td>${legendMarker(number, color)}</td><td><span class="pin-author" style="background:${color}"></span>${esc(
+            author
+          )}</td><td>${note ? esc(note) : '(no note)'}</td></tr>`
+      )
+      .join('')}</tbody></table>`
+      : ''
+  const lists = drawn.flatMap(({ author, counts }) => {
+    const kinds = KIND_NOUNS.flatMap(([kind, noun]) => {
+      const n = counts[kind] ?? 0
+      return n > 0 ? [counted(n, noun)] : []
+    })
+    return kinds.length > 0 ? [{ author, list: kinds.join(', ') }] : []
+  })
+  // Named unless this report's Operator drew all of it.
+  const others = drawn.some(({ self }) => !self)
+    ? lists.map(({ author, list }) => `${esc(author)}, ${list}`).join('; ')
+    : lists.map(({ list }) => list).join('')
+  const sentences = [
+    others && `${table ? 'Also drawn' : 'Drawn'}: ${others}.`,
+    table &&
+      drawn.some(({ counts }) => counts.redact) &&
+      'A pin that sits under a Redaction is covered in the image; its note still prints here.'
+  ].filter(Boolean)
+  const block =
+    table || sentences.length > 0
+      ? `<div class="legend-block">${table}${
+          sentences.length > 0 ? `<p class="fine">${sentences.join(' ')}</p>` : ''
+        }</div>`
+      : ''
+  const missing =
+    leftOut.length > 0
+      ? `<div class="alert"><p class="alert-title">Left out of this report</p>${leftOut
+          .map((sentence) => `<p>${esc(sentence)}</p>`)
+          .join('')}</div>`
+      : ''
+  return block + missing
+}
+
+// The marker as the image draws it, upright, with the number the pin was stored under.
+function legendMarker(number: number, color: string): string {
+  // Escaped although typed a number, as the archive reference's status is.
+  const shown = esc(String(number))
+  return (
+    `<svg viewBox="-13 -32 26 32" role="img" aria-label="Pin ${shown}">` +
+    `<path d="${PIN_OUTLINE_PATH}" fill="${color}"/>` +
+    `<text x="0" y="${4 - PIN_NUMBER_DISTANCE}" text-anchor="middle" font-family="Arial, sans-serif" font-size="${PIN_NUMBER_SIZE}" font-weight="700" fill="${PIN_NUMBER_COLOR}">${shown}</text></svg>`
+  )
+}
+
 /**
  * The digest line under an exhibit image. Two digests can be in play: the one
  * recorded for the capture at ingest, and the one the bytes this export read
@@ -2867,7 +2955,7 @@ function field(label: string, valueHtml: string, wide = false): string {
 function screenshotDigestCaption(e: ExhibitView): string {
   const recorded = e.capture.screenshotHash
   const actual = e.packaged.screenshotDigest
-  const label = e.annotationsBurned ? 'unannotated original SHA-256' : 'image SHA-256'
+  const label = e.annotations.drawn.length > 0 ? 'unannotated original SHA-256' : 'image SHA-256'
 
   if (!recorded && !actual) {
     return `<span class="cap-meta mono">image digest not recorded for this capture</span>`

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type {
-  AnnotationShape,
   AnnotationsBundle,
+  AnnotationShape,
   CaptureAnnotations,
   MemberAnnotations
 } from '@shared/types'
@@ -10,9 +10,10 @@ import {
   memberLayerViews,
   memberRedactionText,
   readOnlyText,
-  reportLayer,
+  printedLayers,
   tagAnchor
 } from '@renderer/components/captures/annotation/memberLayers'
+import { RECEIVED_AUTHOR } from '@shared/annotationCopies'
 import { stepThrough } from '@renderer/components/captures/annotation/pinsTabModel'
 
 const RECT: AnnotationShape = {
@@ -53,85 +54,51 @@ const member = (
   ...overrides
 })
 
-const bundle = (own: AnnotationShape[] | null, others: MemberAnnotations[]): AnnotationsBundle => ({
-  annotations: own ? layer(own) : null,
-  pins: [],
-  deletedPins: [],
-  others
-})
+describe('printedLayers', () => {
+  const PIN = { kind: 'pin', id: 'p', pinId: 'a-pin', number: 1, x: 5, y: 5 } as const
+  const COPY = { ...PIN, id: 'copy', x: 9 }
+  const OTHER = { ...RECT, id: 'other' }
+  const note = { id: 'a-pin', captureId: 'cap', number: 1, body: '', createdAt: '', updatedAt: '' }
+  const printed = (
+    own: AnnotationShape[],
+    others: MemberAnnotations[],
+    rest: Partial<AnnotationsBundle> = {}
+  ) => {
+    const held = printedLayers(own, { pins: [], others, ...rest })
+    return [held.own, ...held.members.map((m) => m.shapes)]
+  }
 
-describe('reportLayer: what the report prints until #2549', () => {
-  const theirs = { ...RECT, id: 'theirs' }
-
-  it("is this installation's layer when it holds one, even an empty one", () => {
-    expect(
-      reportLayer(bundle([], [member('B', [theirs])]), { shapes: [], unsaved: false })
-    ).toEqual({ shapes: [], authorInstallationId: null })
+  it('is every annotation the report prints: none of an author whose rows do not verify', () => {
+    const others = [member('A', [OTHER]), member('B', [OTHER], { verified: false })]
+    expect(printed([RECT], [...others, member('C', null)])).toEqual([[RECT], [OTHER], [], []])
+    expect(printedLayers([RECT], undefined)).toEqual({ own: [RECT], members: [] })
   })
 
-  it('is this installation’s once it draws a first shape, saved or not', () => {
-    const b = bundle(null, [member('B', [theirs])])
-    expect(reportLayer(b, { shapes: [RECT], unsaved: true })).toEqual({
-      shapes: [RECT],
-      authorInstallationId: null
-    })
+  it('is this installation’s own from an archive too, which no signature here verifies', () => {
+    const restored = member('A', [OTHER], { verified: false, restored: true })
+    expect(printed([RECT], [restored])).toEqual([[RECT], [OTHER]])
   })
 
-  // No layer is stored for a change that leaves no annotation, so the report prints the member's.
-  it('is the member’s again once a change leaves no annotation, stored, being saved or not', () => {
-    const others = [member('B', [theirs])]
-    const author = (b: AnnotationsBundle, unsaved: boolean) =>
-      reportLayer(b, { shapes: [], unsaved }).authorInstallationId
-    expect(author(bundle(null, others), true)).toBe('B')
-    expect(author(bundle([RECT], others), true)).toBe('B')
-    const sent = bundle([], others)
-    sent.annotations!.updatedAt = 'pending:1'
-    expect(author(sent, false)).toBe('B')
-    // An archive brought this Operator's work back, and an empty layer is stored over it.
-    expect(author({ ...bundle([], others), keepsEmptyLayer: true }, true)).toBeNull()
-    expect(author({ ...sent, keepsEmptyLayer: true }, false)).toBeNull()
+  it('leaves a restored pin with the layer it came in, where the own layer draws a copy', () => {
+    const restored = member('A', [OTHER], { verified: false, restored: true })
+    const pins = [{ ...note, readOnly: true }]
+    expect(printed([RECT, COPY], [restored], { pins })).toEqual([[RECT], [OTHER, COPY]])
   })
 
-  it('is the first member with a layer otherwise, in installation id order', () => {
-    const b = bundle(null, [member('A', null), member('B', [theirs]), member('C', [RECT])])
-    expect(reportLayer(b, { shapes: [], unsaved: false })).toEqual({
-      shapes: [theirs],
-      hue: 2,
-      authorInstallationId: 'B'
-    })
+  // As the report draws it (reportEveryMember.test.ts).
+  it('shows a copy of a member’s annotation once, as theirs', () => {
+    expect(printed([OTHER, COPY, RECT], [member('A', [OTHER, PIN], { pins: [note] })])).toEqual([
+      [RECT],
+      [OTHER, PIN]
+    ])
   })
 
-  it('is a member whose rows did not verify all the same, since the report prints them', () => {
-    const b = bundle(null, [member('B', [theirs], { verified: false }), member('C', [RECT])])
-    expect(reportLayer(b, { shapes: [], unsaved: false })).toEqual({
-      shapes: [theirs],
-      hue: 2,
-      authorInstallationId: 'B'
-    })
-  })
-
-  // A colleague's archive brings this Operator's layer back under this installation's own id.
-  it('weighs a layer still stored under this installation’s id with the rest, until it is saved', () => {
-    const restored = (others: MemberAnnotations[]) => ({
-      ...bundle([RECT], others),
-      annotationsAuthor: 'M'
-    })
-    const lower = restored([member('A', null), member('B', [theirs])])
-    const own = { shapes: [RECT], unsaved: false }
-    expect(reportLayer(lower, own).authorInstallationId).toBe('B')
-    expect(reportLayer(lower, { ...own, unsaved: true }).authorInstallationId).toBeNull()
-    expect(reportLayer(restored([member('Z', [theirs])]), own)).toEqual({
-      shapes: [RECT],
-      authorInstallationId: null
-    })
-  })
-
-  it('is nothing while no author has a layer', () => {
-    expect(reportLayer(bundle(null, [member('A', null)]), { shapes: [], unsaved: false })).toEqual({
-      shapes: [],
-      authorInstallationId: null
-    })
-    expect(reportLayer(undefined, { shapes: [], unsaved: false }).shapes).toEqual([])
+  it('shows a copied pin as its holder’s whether or not their layer draws it', () => {
+    expect(printed([COPY], [member('A', [], { pins: [note] })])).toEqual([[], [COPY]])
+    expect(printed([COPY], [member('A', [], { deletedPinIds: ['a-pin'] })])).toEqual([[], [COPY]])
+    const unverified = member('A', [PIN, OTHER], { pins: [note], verified: false })
+    expect(printed([COPY], [unverified])).toEqual([[], [COPY]])
+    expect(printed([], [member('A', [COPY])], { deletedPinIds: ['a-pin'] })).toEqual([[COPY], []])
   })
 })
 
@@ -148,7 +115,8 @@ describe('memberLayerViews', () => {
         hue: 2,
         shapes: [RECT],
         updatedAt: 't',
-        verified: false
+        verified: false,
+        printed: false
       },
       {
         authorInstallationId: 'B',
@@ -156,7 +124,8 @@ describe('memberLayerViews', () => {
         hue: 2,
         shapes: [],
         updatedAt: null,
-        verified: true
+        verified: true,
+        printed: true
       }
     ])
     expect(memberLayerViews(undefined)).toEqual([])
@@ -192,6 +161,11 @@ describe('the wording of another member’s annotations', () => {
       'Only J. Lind can change this. You can hide it in Layers.'
     )
     expect(readOnlyText('J. Lind', false)).toBe('Only J. Lind can change this.')
+    // What came in a Case Archive has no author to name.
+    expect(memberRedactionText(RECEIVED_AUTHOR)).toBe('Redaction from a Case Archive. Read-only.')
+    expect(readOnlyText(RECEIVED_AUTHOR, true)).toBe(
+      'This came in a Case Archive and cannot be changed here. You can hide it in Layers.'
+    )
   })
 
   it("puts a tag at the top left of what it names, and of a pin's head", () => {

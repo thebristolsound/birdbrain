@@ -23,7 +23,7 @@ let canvas: {
   ownFade?: number
   pinHue?: unknown
   preview?: boolean
-  reportMember?: string | null
+  memberRedactions?: readonly AnnotationShape[]
   focusedMemberPin?: unknown
   onMemberPress?: (member: MemberLayerView, shape: AnnotationShape) => void
   onPinDrop?: (x: number, y: number) => void
@@ -43,6 +43,7 @@ vi.mock('@renderer/components/captures/annotation/AnnotationCanvas', () => ({
 }))
 
 import { AnnotationEditor } from '@renderer/components/captures/annotation/AnnotationEditor'
+import { PIN_UNDER_REDACTION } from '@renderer/components/captures/annotation/pinWarning'
 import { PinsTab } from '@renderer/components/captures/annotation/PinsTab'
 import { useAnnotationEditor } from '@renderer/components/captures/annotation/useAnnotationEditor'
 import { useLayerAutosave } from '@renderer/components/captures/annotation/useLayerAutosave'
@@ -86,6 +87,17 @@ const THEIR_PIN: AnnotationShape = {
   number: 1,
   x: 600,
   y: 600
+}
+
+// Their layer as the canvas is given it.
+const THEIR_VIEW: MemberLayerView = {
+  authorInstallationId: 'B',
+  name: 'B Member',
+  hue: 1,
+  shapes: [THEIR_RECT, THEIR_REDACTION, THEIR_PIN],
+  updatedAt: 'their-v1',
+  verified: true,
+  printed: true
 }
 
 const layer = (shapes: AnnotationShape[], updatedAt: string): CaptureAnnotations => ({
@@ -242,16 +254,7 @@ describe("the editor beside another member's annotations", () => {
     renderEditor()
     await loaded()
     expect(canvas.shapes).toEqual([])
-    expect(canvas.members).toEqual([
-      {
-        authorInstallationId: 'B',
-        name: 'B Member',
-        hue: 1,
-        shapes: [THEIR_RECT, THEIR_REDACTION, THEIR_PIN],
-        updatedAt: 'their-v1',
-        verified: true
-      }
-    ])
+    expect(canvas.members).toEqual([THEIR_VIEW])
     act(() => editorApi.selectAll())
     expect(editorApi.selectedIds).toEqual([])
     fireEvent.keyDown(window, { key: 'Delete' })
@@ -352,78 +355,103 @@ describe("the editor beside another member's annotations", () => {
     expect(editorApi.selectedIds).toEqual([])
   })
 
-  it('previews the layer the report prints: theirs while this installation has none', async () => {
-    renderEditor()
-    await loaded()
-    act(() => setPreview(true))
-    expect(canvas.preview).toBe(true)
-    expect(canvas.shapes).toEqual([THEIR_RECT, THEIR_REDACTION, THEIR_PIN])
-    expect(canvas.pinHue).toBe(1)
-    act(() => setPreview(false))
-    expect(canvas.shapes).toEqual([])
-    expect(canvas.reportMember).toBe('B')
-  })
-
-  it('previews and warns for its own layer once it holds one', async () => {
+  it('previews every member the report prints beside its own', async () => {
     held = { ...held, annotations: layer([OWN_RECT], 'own-v1') }
     renderEditor()
     await loaded()
     await waitFor(() => expect(canvas.shapes).toEqual([OWN_RECT]))
-    expect(canvas.reportMember).toBeNull()
     act(() => setPreview(true))
+    expect(canvas.preview).toBe(true)
     expect(canvas.shapes).toEqual([OWN_RECT])
-    expect(canvas.pinHue).toBeUndefined()
+    expect(canvas.members).toEqual([THEIR_VIEW])
   })
 
-  // A first annotation undone, or every one deleted, leaves no layer (saveEditedLayer).
-  it('takes the member’s layer for the report again once its own last annotation goes', async () => {
-    save.mockImplementation(async ({ shapes }: { shapes: AnnotationShape[] }) =>
-      shapes.length > 0 ? layer(shapes, 'own-v1') : null
-    )
+  it('warns by their Redactions, one switched off in Layers included', async () => {
     renderEditor()
     await loaded()
-    expect(canvas.reportMember).toBe('B')
-    act(() => editorApi.beginDraft(OWN_RECT))
-    act(() => editorApi.commitDraft())
-    expect(canvas.reportMember).toBeNull()
-    act(() => editorApi.undo())
-    expect(canvas.reportMember).toBe('B')
-    await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 })
-    expect(save.mock.calls[0][0].shapes).toEqual([])
-    await waitFor(() => expect(editorApi.dirty).toBe(false))
-    expect(canvas.shapes).toEqual([])
-    expect(canvas.reportMember).toBe('B')
+    expect(canvas.memberRedactions).toEqual([THEIR_REDACTION])
+    act(() => useLayersStore.getState().setHidden('case-1', 'B', true))
+    expect(canvas.memberRedactions).toEqual([THEIR_REDACTION])
   })
 
-  // A Case restored from an archive: the report weighs this installation's id with the rest.
-  it('reports the member’s layer beside its own when the report prints theirs', async () => {
+  it('says in the note of its own pin that their Redaction covers it', async () => {
     held = {
-      ...held,
-      annotations: layer([OWN_RECT], 'own-v1'),
-      annotationsAuthor: 'M',
-      keepsEmptyLayer: true
+      ...twoPins(),
+      annotations: layer([{ ...THEIR_PIN, id: 'own-pin', pinId: 'own-p' }], 'own-v1')
     }
     renderEditor()
     await loaded()
-    await waitFor(() => expect(canvas.shapes).toEqual([OWN_RECT]))
-    expect(canvas.reportMember).toBe('B')
-    // The first change stores it as this installation's, which the report then prints.
-    act(() => editorApi.selectMany([OWN_RECT.id]))
-    act(() => editorApi.removeSelected())
-    expect(canvas.reportMember).toBeNull()
+    await waitFor(() => expect(canvas.shapes).toHaveLength(1))
+    act(() => canvas.onPinClick?.('own-p'))
+    expect(screen.getByTestId('pin-popover').textContent).toContain(PIN_UNDER_REDACTION)
   })
 
-  // The report prints that layer, so the preview must (#2546 leaves the report as it is).
-  it('draws an author whose rows did not verify, marked, and previews them as printed', async () => {
+  // The report leaves such an author out (planAnnotations), so the preview must.
+  it('draws an author whose rows did not verify, marked, and leaves them out of the preview', async () => {
     held = { ...held, others: [member({ verified: false })] }
     renderEditor()
     await loaded()
     expect(canvas.members?.[0].verified).toBe(false)
+    expect(canvas.memberRedactions).toEqual([])
     act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
     const popover = await screen.findByTestId('pin-popover')
     expect(popover.textContent).toMatch(/Note by B Member · .* · not verified/)
+    // Their Redaction is not in the report, so it hides no pin there.
+    expect(popover.textContent).not.toContain(PIN_UNDER_REDACTION)
     act(() => setPreview(true))
-    expect(canvas.shapes).toEqual([THEIR_RECT, THEIR_REDACTION, THEIR_PIN])
+    expect(canvas.members?.flatMap((m) => m.shapes)).toEqual([])
+  })
+
+  it('previews this Operator’s own from an archive, and warns of a pin their Redaction covers', async () => {
+    held = { ...held, others: [member({ verified: false, restored: true })] }
+    renderEditor()
+    await loaded()
+    expect(canvas.memberRedactions).toEqual([THEIR_REDACTION])
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+    const popover = await screen.findByTestId('pin-popover')
+    expect(popover.textContent).toContain(PIN_UNDER_REDACTION)
+    act(() => setPreview(true))
+    expect(canvas.members?.flatMap((m) => m.shapes)).toEqual(THEIR_VIEW.shapes)
+  })
+
+  // `undrawn` is what the export itself would find (planAnnotations).
+  it.each([
+    [
+      'leaves the image out',
+      { reason: 'The signature of a Redaction by B Member does not verify.', redaction: true },
+      'The report leaves this image out. The signature of a Redaction by B Member does not verify.'
+    ],
+    [
+      'prints it without its annotations',
+      { reason: 'It cannot be read.', redaction: false },
+      'The export asks before it prints this image without its annotations. It cannot be read.'
+    ]
+  ])('says in the preview when the report %s', async (_, undrawn, text) => {
+    held = { ...held, undrawn }
+    renderEditor()
+    await loaded()
+    expect(screen.queryByRole('status')).toBeNull()
+    act(() => setPreview(true))
+    expect(screen.getByRole('status').textContent).toBe(text)
+  })
+
+  it('says nothing of the kind when the report can draw everything', async () => {
+    held = { ...held, undrawn: null }
+    renderEditor()
+    await loaded()
+    act(() => setPreview(true))
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('previews its own copy of their pin once, as theirs', async () => {
+    const copy = { ...THEIR_PIN, id: 'copied' }
+    held = { ...held, annotations: layer([OWN_RECT, copy], 'own-v1') }
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toEqual([OWN_RECT, copy]))
+    act(() => setPreview(true))
+    expect(canvas.shapes).toEqual([OWN_RECT])
+    expect(canvas.members).toEqual([THEIR_VIEW])
   })
 })
 
@@ -489,7 +517,7 @@ describe('a row of the Pins tab', () => {
   }
 
   it('shows in the preview only a pin the report prints', async () => {
-    held = twoPins()
+    held = { ...twoPins(), others: [member({ verified: false })] }
     renderEditor()
     await loaded()
     await waitFor(() => expect(canvas.shapes).toHaveLength(2))
@@ -552,8 +580,19 @@ describe('a row of the Pins tab', () => {
       expect(canvas.focusedMemberPin).toEqual({ authorInstallationId: 'B', shapeId: 'their-pin' })
     })
 
-    it('leaves the report preview for a pin the report does not print', async () => {
+    it('stays in the report preview for a member’s pin, which the report prints', async () => {
       held = twoPins()
+      renderEditor()
+      await loaded()
+      await waitFor(() => expect(canvas.shapes).toHaveLength(2))
+      act(() => setPreview(true))
+      await openPin('b-pin')
+      expect(canvas.preview).toBe(true)
+      expect(reveal).toHaveBeenLastCalledWith(600, 600)
+    })
+
+    it('leaves the report preview for a pin the report does not print', async () => {
+      held = { ...twoPins(), others: [member({ verified: false })] }
       renderEditor()
       await loaded()
       await waitFor(() => expect(canvas.shapes).toHaveLength(2))
@@ -681,8 +720,7 @@ describe('a member switched off in Layers', () => {
     await loaded()
     hideB(true)
     act(() => setPreview(true))
-    expect(canvas.shapes).toEqual([THEIR_RECT, THEIR_REDACTION, THEIR_PIN])
-    expect(canvas.pinHue).toBe(1)
+    expect(canvas.members).toEqual([THEIR_VIEW])
   })
 
   it('fades over 250 ms when motion is not reduced', async () => {

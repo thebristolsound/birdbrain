@@ -279,7 +279,7 @@ A numbered Annotation whose written explanation is a **Note** in the Case: the N
 _Avoid_: callout, marker.
 
 **Redaction**:
-An Annotation that obscures a region. Burned into the reproduced image in `report.html` only - the stored original and the content-addressed copy inside the Evidence Package stay unannotated.
+An Annotation that obscures a region. Burned into the reproduced image in `report.html`, and into the screenshots a Working Copy copies, unless the Operator switches Redactions off for that export - the stored original and the content-addressed copy inside the Evidence Package stay unannotated.
 _Avoid_: blackout, mask, censor.
 
 **Mention**:

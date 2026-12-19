@@ -27,9 +27,11 @@ import type {
   AnnotationPin,
   AnnotationShape,
   CaptureAnnotations,
+  CaseMember,
   MemberAnnotations
 } from '@shared/types'
 import type { SaveAnnotationsParams, UpsertAnnotationPinParams } from '@shared/ipc'
+import { RECEIVED_AUTHOR } from '@shared/annotationCopies'
 import { hueFor, type RosterHue } from '@shared/memberHues'
 
 const SCHEMA_VERSION = 1
@@ -189,11 +191,17 @@ function readBundle(surface: Surface, id: string): AnnotationsBundle {
   }
 }
 
+interface AuthorRows {
+  layer: AnnotationRow | undefined
+  pins: PinRow[]
+  deleted: Array<{ id: string; number: number }>
+}
+
 const CAPTURE_HELD = 'EXISTS (SELECT 1 FROM captures WHERE id = @captureId)'
 
 // One author's live layer, live pins and deleted pin numbers on a Capture it holds. '' is this
 // installation.
-function authorRows(captureId: string, author: string) {
+function authorRows(captureId: string, author: string): AuthorRows {
   const db = getDb()
   const params = { captureId, author }
   const layer = db
@@ -228,19 +236,24 @@ function authorRows(captureId: string, author: string) {
 // no author. From then on that layer is the one read, with the notes of the pins it kept.
 function ownRows(captureId: string, self: string) {
   const own = authorRows(captureId, '')
-  if (self === '') return { ...own, restored: false }
+  if (self === '') return { ...own, restored: false, apart: null }
   const restored = authorRows(captureId, self)
   const layer = own.layer ?? restored.layer
+  // Both are held when the colleague who exported the Case annotated the Capture too: theirs have
+  // no author here, and read as this installation's. The Operator's own are then apart, whole.
+  const apart = own.layer && restored.layer
   // A layer this version cannot read names no pin. Whoever draws or opens it finds that out.
   const kept = own.layer
     ? new Set(storedShapes(own.layer)?.map((s) => (s?.kind === 'pin' ? s.pinId : null)))
     : null
   const byNumber = (a: { number: number }, b: { number: number }) => a.number - b.number
+  const isKept = (pin: PinRow) => kept?.has(pin.id) ?? true
   return {
     layer,
-    pins: [...own.pins, ...restored.pins.filter((p) => kept?.has(p.id) ?? true)].sort(byNumber),
+    pins: [...own.pins, ...restored.pins.filter(isKept)].sort(byNumber),
     deleted: kept ? own.deleted : [...own.deleted, ...restored.deleted].sort(byNumber),
-    restored: restored.layer !== undefined || restored.pins.length > 0
+    restored: restored.layer !== undefined || restored.pins.length > 0,
+    apart: apart ? { ...restored, pins: restored.pins.filter((pin) => !isKept(pin)) } : null
   }
 }
 
@@ -308,6 +321,19 @@ function otherAuthors(captureId: string, self: string) {
   return { members, others }
 }
 
+// This installation's own rows from an archive, beside rows with no author (see ownRows), as one
+// more author. Their signatures cover the Case they were made in, so here none verifies.
+function apartAuthor(rows: AuthorRows, members: CaseMember[], self: string) {
+  // The hue others see this member in, so a pin of theirs is told from one with no author.
+  return {
+    author: self,
+    member: undefined,
+    hue: hueFor(members, '', self),
+    ...rows,
+    verified: false
+  }
+}
+
 // The editor's read (#2546): this installation's layer and pins alone, which it edits and saves,
 // and beside them every other author's, which it shows and never writes. `verified` says whether
 // each of an author's rows verifies under the roster's key for them; rows that do not are marked
@@ -317,21 +343,25 @@ export function getCaptureAnnotations(captureId: string, storageRoot: string): A
   const self = getInstallationIdIfSet() ?? ''
   const own = ownRows(captureId, self)
   const { members, others } = otherAuthors(captureId, self)
+  if (own.apart) others.unshift(apartAuthor(own.apart, members, self))
   return {
     annotations: own.layer ? rowToAnnotations(CAPTURE, captureId, own.layer) : null,
     pins: own.pins.map((pin) => rowToPin(captureId, pin)),
     deletedPins: own.deleted.map((pin) => pin.number),
+    deletedPinIds: own.deleted.map((pin) => pin.id),
     others: others.map(
       ({ author, member, hue, layer, pins, deleted, verified }): MemberAnnotations => ({
         authorInstallationId: author,
-        authorName: member?.operatorName ?? null,
+        authorName: author === self ? RECEIVED_AUTHOR : (member?.operatorName ?? null),
         authorHue: hue,
+        ...(author === self ? { restored: true } : {}),
         leftAt: member ? memberLeftAt(member, members, storageRoot) : null,
         verified,
         hasLayer: layer !== undefined,
         layer: layer ? memberLayer(captureId, layer) : null,
         pins: pins.map((pin) => rowToPin(captureId, pin)),
-        deletedPins: deleted.map((pin) => pin.number)
+        deletedPins: deleted.map((pin) => pin.number),
+        deletedPinIds: deleted.map((pin) => pin.id)
       })
     )
   }
@@ -367,47 +397,68 @@ export interface AuthorAnnotations {
   shapes: readonly unknown[] | null
   // Their live pins, in number order.
   pins: Array<AnnotationPin & { received: boolean }>
-  // The layer is one this Case arrived with, and names no author. A pin has the same mark.
+  deletedPinIds: string[]
+  // Nothing shows that this Operator made the layer: it can have come with the Case, from another
+  // installation. A pin has the same mark.
   received: boolean
 }
 
 // The report's read (#2549): every author's annotations on a Capture, this installation's first and
 // then the others' by installation id, as its legend lists them.
 //
-// `receivedAt` is when the Case arrived in an archive another installation may have written, or
-// null. A row with no author was the exporter's own there and reads as this installation's here, so
-// one last saved before that moment is marked: nothing stored says who made it. Two clocks are
-// compared, the exporter's for the row and this installation's for the import.
-export function getAnnotationsByAuthor(
-  captureId: string,
-  receivedAt: string | null = null
-): AuthorAnnotations[] {
+// `arrived` says that the Capture came in an archive another installation may have written
+// (arrivedCaptures). A row with no author was the exporter's own there and reads as this
+// installation's here, and nothing stored tells its shapes or its pins from the ones added since, so
+// none of them shows who made it. A row under this installation's own id came back in an archive,
+// and its signature covers the Case it was made in, so it does not either.
+export function getAnnotationsByAuthor(captureId: string, arrived = false): AuthorAnnotations[] {
   const self = getInstallationIdIfSet() ?? ''
   const own = ownRows(captureId, self)
   const { members, others } = otherAuthors(captureId, self)
-  const isReceived = (row: PinRow | AnnotationRow) =>
-    receivedAt !== null && row.author_installation_id === null && row.updated_at <= receivedAt
-  const read = (layer: AnnotationRow | undefined, pins: PinRow[]) => ({
+  const isReceived = (row: PinRow | AnnotationRow) => arrived || row.author_installation_id !== null
+  const read = ({ layer, pins, deleted }: AuthorRows) => ({
     shapes: layer ? storedShapes(layer) : [],
-    received: layer !== undefined && isReceived(layer),
-    pins: pins.map((pin) => ({ ...rowToPin(captureId, pin), received: isReceived(pin) }))
+    pins: pins.map((pin) => ({ ...rowToPin(captureId, pin), received: isReceived(pin) })),
+    deletedPinIds: deleted.map(({ id }) => id)
+  })
+  const mine = (rows: AuthorRows, hue: RosterHue): AuthorAnnotations => ({
+    own: true,
+    name: members.find((member) => member.installationId === self)?.operatorName ?? null,
+    hue,
+    verified: true,
+    received: arrived || (rows.layer !== undefined && isReceived(rows.layer)),
+    ...read(rows)
   })
   return [
-    {
-      own: true,
-      name: members.find((member) => member.installationId === self)?.operatorName ?? null,
-      hue: 'accent',
-      verified: true,
-      ...read(own.layer, own.pins)
-    },
-    ...others.map(({ member, hue, layer, pins, verified }) => ({
+    mine(own, 'accent'),
+    ...(own.apart ? [mine(own.apart, apartAuthor(own.apart, members, self).hue)] : []),
+    ...others.map(({ member, hue, verified, ...rows }) => ({
       own: false,
       name: member?.operatorName ?? null,
       hue,
       verified,
-      ...read(layer, pins)
+      received: false,
+      ...read(rows),
+      pins: rows.pins.map((pin) => ({ ...rowToPin(captureId, pin), received: false }))
     }))
   ]
+}
+
+// The first save of a layer an archive brought back under this installation's own id, which the
+// editor opened as the Operator's, stores it with no author. The row it came in is then marked
+// deleted, or it would read as a second layer beside the one that replaces it. One this version
+// cannot draw in full is kept, as writeLayer keeps any other.
+function replaceRestoredLayer(captureId: string, now: string): void {
+  const self = getInstallationIdIfSet() ?? ''
+  if (self === '') return
+  const { layer } = authorRows(captureId, self)
+  if (!layer) return
+  assertDrawable(parseShapes(layer.shapes_json))
+  getDb()
+    .prepare(
+      'UPDATE annotations SET deleted_at = ? WHERE capture_id = ? AND author_installation_id = ?'
+    )
+    .run(now, captureId, self)
 }
 
 function writeLayer(
@@ -431,6 +482,7 @@ function writeLayer(
       )
       .get(id) as Pick<AnnotationRow, 'shapes_json'> | undefined
     if (stored) assertDrawable(parseShapes(stored.shapes_json))
+    else if (surface === CAPTURE) replaceRestoredLayer(id, now)
     // Upserts this installation's layer, restoring it when it was deleted.
     getDb()
       .prepare(
@@ -543,7 +595,7 @@ export function saveAnnotations(
 // another member's, so a first annotation drawn and then undone, or every one deleted, would
 // hide that member's from the MCP server. Null answers that this installation has no layer. The layer is emptied before it is deleted, since the record a Shared
 // Case keeps is offered to members with its content. The empty layer does stay over work an
-// archive brought back under this installation's id (see ownRows), which would show again
+// archive brought back under this installation's id (see ownRows), whose pins would show again
 // without it.
 export function saveEditedLayer(params: SaveAnnotationsParams): CaptureAnnotations | null {
   if (params.shapes.length > 0) return saveAnnotations(params)

@@ -2,7 +2,13 @@ import { burnAnnotations, type DrawnLayer } from '@main/services/burnAnnotations
 import { assertDrawable, kindOf } from '@main/services/renderAnnotationsSvg'
 import type { AuthorAnnotations } from '@main/services/annotations'
 import { ANNOTATION_GROUPS, groupOf, type AnnotationGroup } from '@shared/annotationGroups'
-import { returnCopiedPins } from '@shared/copiedPins'
+import {
+  contentOf,
+  COPIED_AUTHOR,
+  RECEIVED_AUTHOR,
+  settleCopies,
+  type SettledShape
+} from '@shared/annotationCopies'
 import { pinColorFor } from '@shared/memberHues'
 import type {
   AnnotationShape,
@@ -56,10 +62,6 @@ interface AnnotationPlan extends ExhibitAnnotations {
 // An author neither the roster nor the settings name, as the viewer calls them.
 const UNKNOWN_AUTHOR = 'Unknown member'
 
-// Not approved yet: the author of annotations that came with a Case Archive, which does not say who
-// made them.
-const RECEIVED_AUTHOR = 'Not recorded (imported)'
-
 const UNREADABLE_LAYER = 'This version of Birdbrain cannot read the stored annotations.'
 
 // The drawing engine's own message names its internals, and this one is printed in the report.
@@ -73,39 +75,34 @@ export const covers = (
   { redaction }: UndrawnAnnotation
 ): boolean => agreed !== undefined && (agreed.redaction || !redaction)
 
-// The pins the author's layer draws and the pins they hold a note for. A drawn pin whose row is
-// not held is listed without a note, by the number in the image. An import can give a pin's row an
-// id the layer does not name (#2578). No two pins of one author on a Capture share a number, so a
-// row nothing draws is then the one with the drawn pin's number.
+interface PrintedLayer extends AuthorAnnotations {
+  /** As in SettledShape, with the groups switched off taken out. */
+  settled: SettledShape[]
+}
+
+// The pins the author holds a note for, and the ones drawn in their color whose record is not held
+// live, which are listed without a note by the number in the image.
 function legendOf(
-  { hue, pins }: AuthorAnnotations,
-  shapes: readonly AnnotationShape[],
-  nameOf: (received: boolean) => string,
-  received: boolean
+  { hue, pins, settled }: PrintedLayer,
+  authorOf: (by: Pick<SettledShape, 'author'>, received: boolean) => string,
+  index: number
 ): LegendPin[] {
   const color = pinColorFor(hue)
-  const drawn = shapes.filter((shape) => shape.kind === 'pin')
-  const drawnIds = new Set(drawn.map(({ pinId }) => pinId))
-  const held = new Set(pins.map(({ id }) => id))
-  const undrawnNumbers = new Set(
-    pins.filter(({ id }) => !drawnIds.has(id)).map(({ number }) => number)
-  )
   const noted = pins.map(({ number, body, received }) => ({
     number,
     color,
-    author: nameOf(received),
+    author: authorOf({ author: index }, received),
     note: body.trim()
   }))
+  const drawn = settled.flatMap((by) => (by.shape.kind === 'pin' ? [{ ...by, pin: by.shape }] : []))
+  const drawnIds = new Set(drawn.map(({ pin }) => pin.pinId))
+  const held = new Set(pins.map(({ id }) => id))
+  // An import can give a record an id the layer does not name; settleCopies says how it is matched.
+  const unmatched = new Set(pins.filter(({ id }) => !drawnIds.has(id)).map(({ number }) => number))
   const bare = drawn
-    .filter(({ pinId, number }) => !held.has(pinId) && !undrawnNumbers.has(number))
-    .map(({ number }) => ({ number, color, author: nameOf(received), note: '' }))
+    .filter(({ pin }) => !held.has(pin.pinId) && !unmatched.has(pin.number))
+    .map((by) => ({ number: by.pin.number, color, author: authorOf(by, false), note: '' }))
   return [...noted, ...bare].sort((a, b) => a.number - b.number)
-}
-
-function countsOf(shapes: readonly AnnotationShape[]): DrawnByAuthor['counts'] {
-  const counts: DrawnByAuthor['counts'] = {}
-  for (const { kind } of shapes) counts[kind] = (counts[kind] ?? 0) + 1
-  return counts
 }
 
 /**
@@ -128,71 +125,79 @@ export function planAnnotations(
       plan.undrawn = { reason, redaction }
     }
   }
-  // Whether the image could show what a Redaction hides. An annotation of a kind this version
-  // does not know could be one.
-  const hides = (shape: unknown): boolean => {
-    const kind = kindOf(shape)
-    return (kind === null || kind === 'redact') && !without.has('redactions')
-  }
+  const printsKind = (kind: AnnotationShape['kind']) => !without.has(groupOf(kind))
+  const nameOf = ({ name, own }: AuthorAnnotations) => name ?? (own ? operatorName : UNKNOWN_AUTHOR)
   const unverified = new Set<string>()
-  const printed: Array<{
-    layer: AuthorAnnotations
-    shapes: AnnotationShape[]
-    nameOf: (received: boolean) => string
-  }> = []
-  for (const layer of authors) {
-    const author = layer.name ?? (layer.own ? operatorName : UNKNOWN_AUTHOR)
-    const pins = without.has('pins') ? [] : layer.pins
-    // A layer this version cannot read could hold anything, so it counts as one unknown shape.
-    const asked = (layer.shapes ?? [null]).filter((shape) => {
-      const kind = kindOf(shape)
-      return kind === null || !without.has(groupOf(kind))
-    })
+  // Every annotation this version can draw, of every group: a group switched off still shows which
+  // layer is a copy.
+  const drawable = authors.map((layer) => {
     const shapes: AnnotationShape[] = []
-    for (const shape of asked) {
+    // A layer this version cannot read could hold anything, so it counts as one unknown shape.
+    for (const shape of layer.shapes ?? [null]) {
+      const kind = kindOf(shape)
+      const one = [shape]
       try {
-        const one = [shape]
         assertDrawable(one)
         shapes.push(one[0])
       } catch (err) {
+        // One of a kind this version does not know could be a Redaction, so the image could show
+        // what it hides.
+        const hides = (kind === null || kind === 'redact') && !without.has('redactions')
         // An unverified author's are left out whether they can be drawn or not.
-        if (layer.verified || hides(shape)) {
-          const reason = layer.shapes ? messageOf(err) : UNREADABLE_LAYER
-          cannotDraw(reason, hides(shape))
+        if (hides || (layer.verified && (kind === null || printsKind(kind)))) {
+          cannotDraw(layer.shapes ? messageOf(err) : UNREADABLE_LAYER, hides)
         }
       }
+      if (!layer.verified && (kind === null || printsKind(kind))) unverified.add(nameOf(layer))
     }
     if (!layer.verified) {
-      if (asked.length + pins.length > 0) unverified.add(author)
-      if (shapes.some(hides)) {
-        cannotDraw(`The signature of a Redaction by ${author} does not verify.`, true)
+      if (layer.pins.length > 0 && printsKind('pin')) unverified.add(nameOf(layer))
+      if (printsKind('redact') && shapes.some((shape) => shape.kind === 'redact')) {
+        cannotDraw(`The signature of a Redaction by ${nameOf(layer)} does not verify.`, true)
       }
-      continue
     }
-    const nameOf = (received: boolean) => (received ? RECEIVED_AUTHOR : author)
-    printed.push({ layer: { ...layer, pins }, shapes, nameOf })
-  }
-  const own = printed.filter(({ layer }) => layer.own)
-  const others = printed.filter(({ layer }) => !layer.own)
-  for (const mine of own) {
-    const returned = returnCopiedPins(
-      mine.shapes,
-      others.map(({ layer, shapes }) => ({ shapes, pins: layer.pins }))
-    )
-    mine.shapes = returned.own
-    for (const [index, shapes] of returned.members.entries()) others[index].shapes = shapes
-  }
-  for (const { layer, shapes, nameOf } of printed) {
-    if (shapes.length > 0) {
-      const self = layer.own && !layer.received
-      plan.drawn.push({ author: nameOf(layer.received), self, counts: countsOf(shapes) })
+    return shapes
+  })
+  const settled = settleCopies(
+    authors.map((layer, index) => ({
+      ...layer,
+      shapes: drawable[index],
+      printed: layer.verified
+    }))
+  )
+  const printed = authors.map((layer, index): PrintedLayer => ({
+    ...layer,
+    settled: settled[index].filter(({ shape }) => printsKind(shape.kind)),
+    pins: layer.verified && printsKind('pin') ? layer.pins : []
+  }))
+
+  // Who the report names: never this Operator for what came with the Case.
+  const labelOf =
+    (index: number) =>
+    (by: Pick<SettledShape, 'author'>, received: boolean): string => {
+      const maker = authors[by.author ?? index]
+      if (received || (maker.own && maker.received)) return RECEIVED_AUTHOR
+      return by.author === null ? COPIED_AUTHOR : nameOf(maker)
     }
-    plan.legend.push(...legendOf(layer, shapes, nameOf, layer.received))
-  }
+  const drawnBy = new Map<string, DrawnByAuthor>()
+  printed.forEach((layer, index) => {
+    for (const by of layer.settled) {
+      const author = labelOf(index)(by, false)
+      const self = by.author !== null && authors[by.author].own && !authors[by.author].received
+      // Two members can have one name, and stay two.
+      const key =
+        by.author === null || author === RECEIVED_AUTHOR ? author : `${by.author} ${author}`
+      const entry = drawnBy.get(key) ?? { author, self, counts: {} }
+      entry.counts[by.shape.kind] = (entry.counts[by.shape.kind] ?? 0) + 1
+      drawnBy.set(key, entry)
+    }
+    plan.legend.push(...legendOf(layer, labelOf(index), index))
+  })
+  plan.drawn = [...drawnBy.values()]
   // This installation's are drawn over the others', as on screen.
-  plan.layers = [...others, ...own]
-    .filter(({ shapes }) => shapes.length > 0)
-    .map(({ layer, shapes }) => ({ shapes, authorHue: layer.hue }))
+  plan.layers = [...printed.filter(({ own }) => !own), ...printed.filter(({ own }) => own)]
+    .filter((layer) => layer.settled.length > 0)
+    .map(({ settled, hue }) => ({ shapes: settled.map(({ shape }) => shape), authorHue: hue }))
   if (unverified.size > 0) {
     plan.leftOut.push(
       `The signatures of the annotations by ${[...unverified].join(', ')} did not verify, so they are left out.`
@@ -272,9 +277,13 @@ export function summarizeAnnotations(captures: Iterable<AuthorAnnotations[]>): A
       }
     }
     summary.groups.pins += legend.length
-    const redactions = authors
-      .flatMap(({ shapes }) => shapes ?? [])
-      .filter((shape) => kindOf(shape) === 'redact').length
+    // A copy is one with what it copies, as the image draws it.
+    const redactions = new Set(
+      authors
+        .flatMap(({ shapes }) => shapes ?? [])
+        .filter((shape): shape is object => kindOf(shape) === 'redact')
+        .map(contentOf)
+    ).size
     summary.groups.redactions += redactions
     if (redactions > 0) summary.redactedCaptureCount++
     if (authors.some(({ shapes, pins }) => shapes?.length !== 0 || pins.length > 0)) {

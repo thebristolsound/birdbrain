@@ -75,7 +75,8 @@ const MEMBER: MemberLayerView = {
   hue: 1,
   shapes: [THEIR_RECT, THEIR_REDACTION, THEIR_PIN],
   updatedAt: '2026-12-17T10:00:00.000Z',
-  verified: true
+  verified: true,
+  printed: true
 }
 
 let editor: ReturnType<typeof useAnnotationEditor>
@@ -304,9 +305,13 @@ describe("another member's annotations on the canvas", () => {
   it('says a Redaction of theirs is hidden in the report only when the report prints it', () => {
     const said = () => theirTags().flatMap((g) => g.find<Konva.Text>('Text').map((t) => t.text()))
     expect(said()).toEqual(['Hidden in report'])
-    members = [{ ...MEMBER, verified: false }]
+    members = [{ ...MEMBER, verified: false, printed: false }]
     rerender(<Harness />)
     expect(said()).toEqual(['Not in report'])
+    // This installation's own from an archive, which the report prints.
+    members = [{ ...MEMBER, verified: false, printed: true }]
+    rerender(<Harness />)
+    expect(said()).toEqual(['Hidden in report'])
   })
 
   // It is the only warning that the report omits the Redaction, and 45% leaves it hard to read.
@@ -345,7 +350,7 @@ describe("another member's annotations on the canvas", () => {
     memberRedactions = []
     act(() => editor.setShapes([{ ...THEIR_REDACTION, id: 'own-redaction', x: 90, y: 90 }]))
     expect(badges()).toBe(1)
-    members = [{ ...members[0], verified: false }]
+    members = [{ ...members[0], verified: false, printed: false }]
     rerender(<Harness />)
     expect(badges()).toBe(0)
   })

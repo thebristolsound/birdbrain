@@ -5,7 +5,7 @@ import type {
   SharingMembers,
   UndrawnAnnotation
 } from '@shared/types'
-import { returnCopiedPins } from '@shared/copiedPins'
+import { settleCopies } from '@shared/annotationCopies'
 import { hueFor, type MemberHue, type RosterHue } from '@shared/memberHues'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import {
@@ -31,6 +31,8 @@ export interface MemberLayerView {
   updatedAt: string | null
   // Whether every row of theirs here verifies under the roster's key for them.
   verified: boolean
+  // Whether the report prints them (planAnnotations in the main process).
+  printed: boolean
 }
 
 // The name of an author the roster does not hold, as in a Case restored from an archive, which
@@ -62,7 +64,8 @@ export function memberLayerViews(
     hue: member.authorHue,
     shapes: drawable(member.layer?.shapes),
     updatedAt: member.layer?.updatedAt ?? null,
-    verified: member.verified
+    verified: member.verified,
+    printed: member.verified || member.restored === true
   }))
 }
 
@@ -100,20 +103,32 @@ export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
 
 // This installation's annotations and the members' as the report prints them (#2549), which Preview
 // report shows and the Redaction warning reads. The report leaves out an author whose rows do not
-// all verify (planAnnotations in the main process).
+// all verify, and draws once what is in two layers (planAnnotations in the main process).
 export function printedLayers(
   own: readonly AnnotationShape[],
-  bundle: Pick<AnnotationsBundle, 'others'> | null | undefined
+  bundle: Pick<AnnotationsBundle, 'others' | 'pins' | 'deletedPinIds'> | null | undefined
 ): { own: AnnotationShape[]; members: MemberLayerView[] } {
-  const others = (bundle?.others ?? []).filter((member) => member.verified)
+  const others = bundle?.others ?? []
   const views = memberLayerViews(others)
-  const returned = returnCopiedPins(
-    own,
-    views.map(({ shapes }, index) => ({ shapes, pins: others[index].pins }))
-  )
+  const [ownPrinted, ...members] = settleCopies([
+    {
+      shapes: own,
+      pins: bundle?.pins ?? [],
+      deletedPinIds: bundle?.deletedPinIds ?? [],
+      own: true,
+      printed: true
+    },
+    ...views.map(({ shapes, printed }, index) => ({
+      shapes,
+      pins: others[index].pins,
+      deletedPinIds: others[index].deletedPinIds ?? [],
+      own: others[index].restored === true,
+      printed
+    }))
+  ]).map((settled) => settled.map(({ shape }) => shape))
   return {
-    own: returned.own,
-    members: views.map((view, index) => ({ ...view, shapes: returned.members[index] }))
+    own: ownPrinted,
+    members: views.map((view, index) => ({ ...view, shapes: members[index] }))
   }
 }
 
@@ -246,8 +261,10 @@ export function layerRows({ roster, others, own, hidden }: LayerRowsInput): Laye
     members
       .filter((member) => (member.revokedAtIndex !== null) === left)
       .flatMap((m) => rowOf(m.installationId, m.operatorName, m.memberCode, left))
+  // This installation's own from an archive are a row beside its OWN_LAYER.
   const offRoster = others.filter(
-    (author) => !ordered.some((m) => m.installationId === author.authorInstallationId)
+    (author) =>
+      author.restored || !ordered.some((m) => m.installationId === author.authorInstallationId)
   )
   return [
     ownRow,

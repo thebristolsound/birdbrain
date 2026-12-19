@@ -134,7 +134,7 @@ export async function annotatedCase() {
       author,
       version,
       caseId,
-      deletedAt: null,
+      deletedAt: row.deletedAt,
       fields: row.fields
     })
     const signature = createSign('sha256')
@@ -181,6 +181,23 @@ export async function annotatedCase() {
         .run(id, captureId, Number(number), body, author)
       signAs('annotation_pins', { id }, author, 10 + Number(number))
     }
+  }
+
+  /** A member's deletion of a pin as sync applies it. */
+  function deletePin(captureId: string, author: string, number: number): void {
+    getDb()
+      .prepare("UPDATE annotation_pins SET deleted_at = '2026-12-17T11:00:00.000Z' WHERE id = ?")
+      .run(pinIdOf(captureId, author, number))
+    signAs('annotation_pins', { id: pinIdOf(captureId, author, number) }, author, 20)
+  }
+
+  /** Makes a member's stored layer one this version cannot read. */
+  function corrupt(captureId: string, author: string): void {
+    getDb()
+      .prepare(
+        "UPDATE annotations SET shapes_json = '{}' WHERE capture_id = ? AND author_installation_id = ?"
+      )
+      .run(captureId, author)
   }
 
   const pinIdOf = (captureId: string, author: string, number: number): string =>
@@ -249,15 +266,17 @@ export async function annotatedCase() {
 
   /**
    * Exports the Case as a Case Archive and imports it, here or on another installation, beside the
-   * original either way. The imported Case is the one exported from then on.
+   * original either way. The imported Case is the one exported from then on. `as` is the id of the
+   * other installation, for one that is a member already.
    */
-  async function arrive({ elsewhere }: { elsewhere: boolean }): Promise<string> {
+  async function arrive({ elsewhere, as }: { elsewhere: boolean; as?: string }): Promise<string> {
     const archive = join(tempDir, `case-${++exported}.birdbrain`)
     await exportCaseArchive(caseId, archive)
     if (elsewhere) {
       const other = mkdtempSync(join(tempDir, 'other-'))
       resetInstallationId()
       resetSigningKey()
+      if (as) writeFileSync(join(other, 'installation-id'), as)
       initInstallationId(other)
       initSigningKey(other, { confirmUnprotectedKey: () => true })
     }
@@ -281,6 +300,8 @@ export async function annotatedCase() {
     addCapture,
     share,
     receive,
+    deletePin,
+    corrupt,
     memberPin,
     ownPin,
     save,

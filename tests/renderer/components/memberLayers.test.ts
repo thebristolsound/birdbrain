@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import type { AnnotationShape, CaptureAnnotations, MemberAnnotations } from '@shared/types'
+import type {
+  AnnotationsBundle,
+  AnnotationShape,
+  CaptureAnnotations,
+  MemberAnnotations
+} from '@shared/types'
 import {
   hoverTagText,
   memberLayerViews,
@@ -51,28 +56,42 @@ const member = (
 describe('printedLayers', () => {
   const PIN = { kind: 'pin', id: 'p', pinId: 'a-pin', number: 1, x: 5, y: 5 } as const
   const COPY = { ...PIN, id: 'copy', x: 9 }
+  const OTHER = { ...RECT, id: 'other' }
   const note = { id: 'a-pin', captureId: 'cap', number: 1, body: '', createdAt: '', updatedAt: '' }
+  const printed = (
+    own: AnnotationShape[],
+    others: MemberAnnotations[],
+    rest: Partial<AnnotationsBundle> = {}
+  ) => {
+    const held = printedLayers(own, { pins: [], others, ...rest })
+    return [held.own, ...held.members.map((m) => m.shapes)]
+  }
 
-  it('is every member the report prints: those whose rows all verify', () => {
-    const others = [
-      member('A', [RECT]),
-      member('B', [RECT], { verified: false }),
-      member('C', null)
-    ]
-    const { own, members } = printedLayers([RECT], { others })
-    expect(own).toEqual([RECT])
-    expect(members.map((m) => m.authorInstallationId)).toEqual(['A', 'C'])
+  it('is every annotation the report prints: none of an author whose rows do not verify', () => {
+    const others = [member('A', [OTHER]), member('B', [OTHER], { verified: false })]
+    expect(printed([RECT], [...others, member('C', null)])).toEqual([[RECT], [OTHER], [], []])
     expect(printedLayers([RECT], undefined)).toEqual({ own: [RECT], members: [] })
   })
 
+  it('is this installation’s own from an archive too, which no signature here verifies', () => {
+    const restored = member('A', [OTHER], { verified: false, restored: true })
+    expect(printed([RECT], [restored])).toEqual([[RECT], [OTHER]])
+  })
+
   // As the report draws it (reportEveryMember.test.ts).
-  it('shows a copy of a member’s pin once, as theirs', () => {
-    const held = printedLayers([RECT, COPY], { others: [member('A', [PIN], { pins: [note] })] })
-    expect([held.own, held.members[0].shapes]).toEqual([[RECT], [PIN]])
-    const gone = printedLayers([RECT, COPY], { others: [member('A', [], { pins: [note] })] })
-    expect([gone.own, gone.members[0].shapes]).toEqual([[RECT], [COPY]])
-    const unverified = member('A', [PIN], { pins: [note], verified: false })
-    expect(printedLayers([COPY], { others: [unverified] })).toEqual({ own: [COPY], members: [] })
+  it('shows a copy of a member’s annotation once, as theirs', () => {
+    expect(printed([OTHER, COPY, RECT], [member('A', [OTHER, PIN], { pins: [note] })])).toEqual([
+      [RECT],
+      [OTHER, PIN]
+    ])
+  })
+
+  it('shows a copied pin as its holder’s whether or not their layer draws it', () => {
+    expect(printed([COPY], [member('A', [], { pins: [note] })])).toEqual([[], [COPY]])
+    expect(printed([COPY], [member('A', [], { deletedPinIds: ['a-pin'] })])).toEqual([[], [COPY]])
+    const unverified = member('A', [PIN, OTHER], { pins: [note], verified: false })
+    expect(printed([COPY], [unverified])).toEqual([[], [COPY]])
+    expect(printed([], [member('A', [COPY])], { deletedPinIds: ['a-pin'] })).toEqual([[COPY], []])
   })
 })
 
@@ -89,7 +108,8 @@ describe('memberLayerViews', () => {
         hue: 2,
         shapes: [RECT],
         updatedAt: 't',
-        verified: false
+        verified: false,
+        printed: false
       },
       {
         authorInstallationId: 'B',
@@ -97,7 +117,8 @@ describe('memberLayerViews', () => {
         hue: 2,
         shapes: [],
         updatedAt: null,
-        verified: true
+        verified: true,
+        printed: true
       }
     ])
     expect(memberLayerViews(undefined)).toEqual([])

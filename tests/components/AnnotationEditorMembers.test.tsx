@@ -96,7 +96,8 @@ const THEIR_VIEW: MemberLayerView = {
   hue: 1,
   shapes: [THEIR_RECT, THEIR_REDACTION, THEIR_PIN],
   updatedAt: 'their-v1',
-  verified: true
+  verified: true,
+  printed: true
 }
 
 const layer = (shapes: AnnotationShape[], updatedAt: string): CaptureAnnotations => ({
@@ -374,7 +375,19 @@ describe("the editor beside another member's annotations", () => {
     // Their Redaction is not in the report, so it hides no pin there.
     expect(popover.textContent).not.toContain(PIN_UNDER_REDACTION)
     act(() => setPreview(true))
-    expect(canvas.members).toEqual([])
+    expect(canvas.members?.flatMap((m) => m.shapes)).toEqual([])
+  })
+
+  it('previews this Operator’s own from an archive, and warns of a pin their Redaction covers', async () => {
+    held = { ...held, others: [member({ verified: false, restored: true })] }
+    renderEditor()
+    await loaded()
+    expect(canvas.memberRedactions).toEqual([THEIR_REDACTION])
+    act(() => canvas.onMemberPress?.(canvas.members![0], THEIR_PIN))
+    const popover = await screen.findByTestId('pin-popover')
+    expect(popover.textContent).toContain(PIN_UNDER_REDACTION)
+    act(() => setPreview(true))
+    expect(canvas.members?.flatMap((m) => m.shapes)).toEqual(THEIR_VIEW.shapes)
   })
 
   // `undrawn` is what the export itself would find (planAnnotations).

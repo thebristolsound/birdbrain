@@ -301,6 +301,65 @@ describe("the editor's read of every author's annotations", () => {
     })
   })
 
+  // The colleague who exported the archive annotated the Capture too. Theirs have no author here.
+  describe("this Operator's own work beside the colleague's who exported the archive", () => {
+    let self: string
+    const save = (shapes: AnnotationShape[]) =>
+      saveAnnotations({ captureId, shapes, imageWidth: 100, imageHeight: 100 })
+    const liveRows = () =>
+      getDb()
+        .prepare(
+          `SELECT author_installation_id FROM annotations
+            WHERE capture_id = ? AND deleted_at IS NULL`
+        )
+        .pluck()
+        .all(captureId)
+
+    beforeEach(() => {
+      self = getInstallationId()
+      save([rect('colleague', 10)])
+    })
+
+    it('is shown as one more author, which the report prints', () => {
+      receive(self, [rect('mine', 40)], [{ number: 1, body: 'My note' }])
+      const bundle = getCaptureAnnotations(captureId, tempDir)
+      expect(bundle.annotations?.shapes).toEqual([rect('colleague', 10)])
+      expect(bundle.others).toHaveLength(1)
+      const [mine] = bundle.others!
+      expect(mine).toMatchObject({
+        authorInstallationId: self,
+        authorName: 'Not recorded (imported)',
+        restored: true,
+        verified: false
+      })
+      expect(mine.layer?.shapes).toEqual([rect('mine', 40)])
+      expect(mine.pins.map((pin) => pin.body)).toEqual(['My note'])
+      expect(mine.authorHue).not.toBe('accent')
+    })
+
+    it('stays when the colleague’s layer is edited, and no save writes to it', () => {
+      receive(self, [rect('mine', 40)])
+      save([rect('colleague', 20)])
+      const bundle = getCaptureAnnotations(captureId, tempDir)
+      expect(bundle.others?.map((author) => author.layer?.shapes)).toEqual([[rect('mine', 40)]])
+    })
+
+    it('is replaced by the first save where it was the only layer, so it is not held twice', () => {
+      getDb().prepare('DELETE FROM annotations').run()
+      receive(self, [rect('mine', 40)])
+      save([rect('mine', 50)])
+      expect(liveRows()).toEqual([null])
+      expect(getCaptureAnnotations(captureId, tempDir).others).toEqual([])
+    })
+
+    it('is not replaced while it holds an annotation this version cannot draw', () => {
+      getDb().prepare('DELETE FROM annotations').run()
+      receive(self, [{ kind: 'stamp', id: 's' } as unknown as AnnotationShape])
+      expect(() => save([rect('mine', 50)])).toThrow(/of kind "stamp"/)
+      expect(liveRows()).toEqual([self])
+    })
+  })
+
   it('lists the authors in installation id order', () => {
     receive(C, [rect('c', 40)])
     receive(B, [rect('b', 60)])
@@ -460,6 +519,7 @@ describe("the editor's read of every author's annotations", () => {
       annotations: null,
       pins: [],
       deletedPins: [],
+      deletedPinIds: [],
       others: []
     })
   })

@@ -995,14 +995,14 @@ export function AnnotationCanvas(props: Props) {
                   name="member-redaction-tag"
                   listening={false}
                 >
-                  <RedactionTag shape={s} scale={scale} inReport={member.verified} opacity={fade} />
+                  <RedactionTag shape={s} scale={scale} inReport={member.printed} opacity={fade} />
                 </Group>
               ))
           })}
           {/* Their pin is never an annotation a press can select. One whose author does not verify is
             not in the report, so a Redaction hides nothing of it there. */}
           {shownMembers
-            .filter((member) => member.verified)
+            .filter((member) => member.printed)
             .flatMap((member) => warnedPinsOf(member.shapes).map((s) => ({ member, s })))
             .map(({ member, s }) => (
               <Group

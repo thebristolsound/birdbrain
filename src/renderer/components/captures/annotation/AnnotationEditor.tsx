@@ -611,7 +611,7 @@ export function AnnotationEditor(props: Props) {
           initialBody={openMember.note?.body ?? ''}
           meta={memberPinMeta(openMember.member, openMember.note?.createdAt)}
           warning={
-            openMember.member.verified && isCovered(openMember.shape)
+            openMember.member.printed && isCovered(openMember.shape)
               ? PIN_UNDER_REDACTION
               : undefined
           }

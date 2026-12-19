@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { join } from 'path'
 import type { AnnotationShape } from '@shared/types'
 import { listCaptures } from '@main/services/db/captureRepo'
+import { getExportPreflight } from '@main/services/export'
 import { getInstallationId } from '@main/services/installationId'
 import { appendManifestEntry } from '@main/services/manifest'
 import { getStorageRoot } from '@main/services/storage'
@@ -178,6 +179,102 @@ describe('the report of a Capture that several members annotated', () => {
     expect([at(20, 50), at(50, 50)]).toEqual([rgb(ACCENT), rgb(BLUE)])
   })
 
+  describe('when an earlier version copied a member’s annotations into this installation’s layer', () => {
+    const pin = () => held.memberPin(captureId, MEMBER, 1, 30, 60)
+    const boxOf = () => box('m', 10, 10, 20, '#22c55e')
+    const redactionOf = () => redaction('r', 60, 60, 20)
+    const added = box('o', 70, 10, 20, '#ef4444')
+
+    beforeEach(() => held.share({ id: MEMBER, name: 'J. Lind' }, { id: THIRD, name: 'R. Okafor' }))
+
+    it('counts and draws each once, and names the member for it', async () => {
+      held.receive(captureId, MEMBER, [boxOf(), redactionOf(), pin()], { 1: 'Theirs' })
+      held.save(captureId, [boxOf(), redactionOf(), pin(), added])
+      const html = await held.exportHtml()
+      const text = textOf(html)
+      expect(text).toContain(`${NOTE} 3 annotations and 1 Redaction were drawn for this report.`)
+      expect(text).toContain('Also drawn: Test Operator, 1 rectangle; J. Lind, 1 rectangle.')
+      expect(legendRows(html)).toEqual([['1', BLUE, 'J. Lind', 'Theirs']])
+      const at = await pixelsOf(reportImages(html)[0])
+      expect([at(10, 20), at(70, 20), at(70, 70), at(30, 50)]).toEqual([
+        GREEN,
+        RED,
+        BLACK,
+        rgb(BLUE)
+      ])
+      const { groups } = getExportPreflight(held.caseId).annotations
+      expect([groups.boxes, groups.redactions, groups.pins]).toEqual([2, 1, 1])
+    })
+
+    it('lists a copied pin in a third member’s layer under its holder alone', async () => {
+      held.receive(captureId, MEMBER, [pin()], { 1: 'Theirs' })
+      held.receive(captureId, THIRD, [pin()])
+      const html = await held.exportHtml()
+      expect(legendRows(html)).toEqual([['1', BLUE, 'J. Lind', 'Theirs']])
+      expect(textOf(html)).toContain(`${NOTE} 1 annotation and 0 Redactions`)
+    })
+
+    it('names the member for a copied pin they have since deleted', async () => {
+      held.receive(captureId, MEMBER, [], { 1: 'Theirs' })
+      held.deletePin(captureId, MEMBER, 1)
+      held.save(captureId, [pin()])
+      expect(legendRows(await held.exportHtml())).toEqual([['1', BLUE, 'J. Lind', '(no note)']])
+    })
+
+    it('names nobody for a copied pin whose record has not arrived', async () => {
+      held.receive(captureId, MEMBER, [])
+      held.save(captureId, [pin(), added])
+      expect(legendRows(await held.exportHtml())).toEqual([
+        ['1', ACCENT, 'Not recorded (copied)', '(no note)']
+      ])
+    })
+
+    it('names nobody for a copied pin whose holder’s signature does not verify', async () => {
+      held.receive(captureId, 'Z-stranger', [held.memberPin(captureId, 'Z-stranger', 1, 30, 60)], {
+        1: 'Not theirs'
+      })
+      held.save(captureId, [held.memberPin(captureId, 'Z-stranger', 1, 30, 60)])
+      const html = await held.exportHtml()
+      expect(legendRows(html).map(([number, , ...said]) => [number, ...said])).toEqual([
+        ['1', 'Not recorded (copied)', '(no note)']
+      ])
+      expect(html).not.toContain('Not theirs')
+    })
+
+    it('names nobody for a changed copy', async () => {
+      held.receive(captureId, MEMBER, [boxOf(), pin()], { 1: 'Theirs' })
+      held.save(captureId, [box('m', 60, 10, 20, '#22c55e'), pin()])
+      expect(textOf(await held.exportHtml())).toContain(
+        'Also drawn: Not recorded (copied), 1 rectangle; J. Lind, 1 rectangle.'
+      )
+    })
+
+    it('names nobody where the records do not show who copied whom', async () => {
+      held.receive(captureId, MEMBER, [boxOf()])
+      held.save(captureId, [boxOf()])
+      const text = textOf(await held.exportHtml())
+      expect(text).toContain(`${NOTE} 1 annotation and 0 Redactions`)
+      expect(text).toContain('Drawn: Not recorded (copied), 1 rectangle.')
+    })
+
+    it('draws a Redaction and its changed copy, which hides something else', async () => {
+      held.receive(captureId, MEMBER, [redactionOf(), pin()], { 1: 'Theirs' })
+      held.save(captureId, [{ ...redactionOf(), x: 10 } as AnnotationShape, pin()])
+      const html = await held.exportHtml()
+      const at = await pixelsOf(reportImages(html)[0])
+      expect([at(20, 70), at(70, 70)]).toEqual([BLACK, BLACK])
+      expect(textOf(html)).toContain(`${NOTE} 1 annotation and 2 Redactions`)
+    })
+
+    it('names nobody for what is stored before a copy, which the member can have deleted', async () => {
+      held.receive(captureId, MEMBER, [pin()], { 1: 'Theirs' })
+      held.save(captureId, [boxOf(), pin(), added])
+      expect(textOf(await held.exportHtml())).toContain(
+        'Also drawn: Not recorded (copied), 1 rectangle; Test Operator, 1 rectangle.'
+      )
+    })
+  })
+
   it('names the author when one other member drew everything', async () => {
     held.share({ id: MEMBER, name: 'J. Lind' })
     held.receive(captureId, MEMBER, [box('m', 60, 10, 20, '#22c55e')])
@@ -234,17 +331,124 @@ describe('the report of a Capture that several members annotated', () => {
       expect(legendRows(html)).toEqual([['1', ACCENT, 'Not recorded (imported)', 'Mine']])
     })
 
-    it('names this Operator for what they drew since', async () => {
+    // An imported layer holds no author, and nothing stored tells what was added to it since.
+    it('names nobody for an imported Capture, even once this Operator edits it', async () => {
       pinned()
       await held.arrive({ elsewhere: true })
       const [{ id }] = listCaptures(held.caseId)
-      held.save(id, [held.ownPin(id, 'Added here', 60, 60), box('p', 40, 10, 20, '#ef4444')])
-      const html = await held.exportHtml()
-      expect(legendRows(html)).toEqual([
-        ['1', ACCENT, 'Not recorded (imported)', 'Mine'],
-        ['2', ACCENT, 'Test Operator', 'Added here']
+      held.save(id, [
+        box('o', 40, 10, 20, '#ef4444'),
+        held.ownPin(id, 'Added here', 60, 60),
+        box('p', 10, 10, 20, '#ef4444')
       ])
-      expect(textOf(html)).toContain('Also drawn: 1 rectangle.')
+      const edited = await held.exportHtml()
+      expect(legendRows(edited).map(([, , author]) => author)).toEqual([
+        'Not recorded (imported)',
+        'Not recorded (imported)'
+      ])
+      expect(textOf(edited)).toContain('Also drawn: Not recorded (imported), 2 rectangles.')
+
+      held.share({ id: MEMBER, name: 'J. Lind' })
+      held.receive(id, MEMBER, [box('m', 60, 10, 20, '#22c55e')])
+      const shared = textOf(await held.exportHtml())
+      expect(shared).toContain(
+        'Also drawn: Not recorded (imported), 2 rectangles; J. Lind, 1 rectangle.'
+      )
+      expect(shared).not.toContain('Test Operator, ')
+    })
+
+    it('names nobody after a second archive, exported and imported here', async () => {
+      pinned()
+      await held.arrive({ elsewhere: true })
+      await held.addCapture('Made here')
+      await held.arrive({ elsewhere: false })
+      const html = await held.exportHtml()
+      expect(legendRows(html)).toEqual([['1', ACCENT, 'Not recorded (imported)', 'Mine']])
+    })
+
+    it('names this Operator on a Capture made in the Case since', async () => {
+      pinned()
+      await held.arrive({ elsewhere: true })
+      const since = await held.addCapture('Made here')
+      held.share({ id: MEMBER, name: 'J. Lind' })
+      held.save(since, [box('p', 40, 10, 20, '#ef4444'), held.ownPin(since, 'Here', 60, 60)])
+      held.receive(since, MEMBER, [box('m', 10, 10, 20, '#22c55e')])
+      const html = await held.exportHtml()
+      expect(legendRows(html).map(([, , author, note]) => [author, note])).toEqual([
+        ['Not recorded (imported)', 'Mine'],
+        ['Test Operator', 'Here']
+      ])
+      expect(textOf(html)).toContain(
+        'Also drawn: Test Operator, 1 rectangle; J. Lind, 1 rectangle.'
+      )
+    })
+
+    // The colleague's rows have no author in the archive they exported, and read as this
+    // installation's, which hid the Operator's own.
+    describe('that a colleague exported, with this Operator’s annotations beside theirs', () => {
+      const OPERATOR = 'A-operator'
+
+      beforeEach(async () => {
+        held.share({ id: OPERATOR, name: 'Test Operator' })
+        held.receive(
+          captureId,
+          OPERATOR,
+          [redaction('mine', 60, 60, 20), held.memberPin(captureId, OPERATOR, 1, 30, 60)],
+          { 1: 'My note' }
+        )
+        held.save(captureId, [
+          box('b', 10, 10, 20, '#22c55e'),
+          held.ownPin(captureId, 'A colleague’s', 80, 40)
+        ])
+        await held.arrive({ elsewhere: true, as: OPERATOR })
+      })
+
+      it('applies the Operator’s Redaction to the printed image', async () => {
+        const html = await held.exportHtml()
+        const at = await pixelsOf(reportImages(html)[0])
+        expect([at(70, 70), at(10, 20)]).toEqual([BLACK, GREEN])
+        const text = textOf(html)
+        expect(text).toContain(`${NOTE} 3 annotations and 1 Redaction were drawn for this report.`)
+        expect(text).toContain('Also drawn: Not recorded (imported), 1 rectangle.')
+        expect(legendRows(html).map(([number, , ...said]) => [number, ...said])).toEqual([
+          ['1', 'Not recorded (imported)', 'A colleague’s'],
+          ['1', 'Not recorded (imported)', 'My note']
+        ])
+      })
+
+      it('tells the two pins numbered 1 apart by color', async () => {
+        const colors = legendRows(await held.exportHtml()).map(([, color]) => color)
+        expect(new Set(colors).size).toBe(2)
+      })
+
+      it('applies it to the copied screenshot of a Working Copy, and leaves the thumbnail out', async () => {
+        await held.addThumbnails()
+        const { zip } = await held.exportZip({ exportClass: 'working-copy' })
+        const copied = [...zip].filter(([name]) => /^screenshots\/.*\.png$/.test(name))
+        expect(copied).toHaveLength(1)
+        expect((await pixelsOf(copied[0][1]))(70, 70)).toEqual(BLACK)
+        expect([...zip.keys()].filter((name) => name.endsWith('_thumb.jpg'))).toEqual([])
+      })
+
+      it('counts it in the export dialog', () => {
+        const { groups, redactedCaptureCount } = getExportPreflight(held.caseId).annotations
+        expect([groups.redactions, groups.pins, groups.boxes, redactedCaptureCount]).toEqual([
+          1, 2, 1, 1
+        ])
+      })
+
+      it('still applies it once the Operator edits the colleague’s layer', async () => {
+        const [{ id }] = listCaptures(held.caseId)
+        held.save(id, [box('b', 10, 10, 20, '#22c55e'), box('p', 10, 60, 20, '#ef4444')])
+        const at = await pixelsOf(reportImages(await held.exportHtml())[0])
+        expect([at(70, 70), at(10, 70)]).toEqual([BLACK, RED])
+      })
+
+      it('stops rather than print the image when it cannot be read', async () => {
+        const [{ id }] = listCaptures(held.caseId)
+        held.corrupt(id, OPERATOR)
+        await expect(held.exportHtml()).rejects.toThrow('cannot read the stored annotations')
+      })
     })
   })
 

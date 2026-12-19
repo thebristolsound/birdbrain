@@ -251,7 +251,16 @@ describe('captureHandlers', () => {
     annotations.getAnnotationsOf.mockReturnValue({ annotations: null, pins: [], others: [] })
     // #2549: and why the report could not draw them, as the export finds it.
     annotations.getAnnotationsByAuthor.mockReturnValue([
-      { own: false, name: 'B', hue: 1, verified: false, shapes: [REDACTION], pins: [] }
+      {
+        own: false,
+        name: 'B',
+        hue: 1,
+        verified: false,
+        received: false,
+        shapes: [REDACTION],
+        pins: [],
+        deletedPinIds: []
+      }
     ])
     annotations.saveAnnotationsOf.mockReturnValue({ id: 'ann-1' })
     annotations.upsertPinOf.mockReturnValue({ id: 'pin-1' })

@@ -194,6 +194,25 @@ describe('layerRows', () => {
     expect(rows[3].code).toBe('?')
   })
 
+  it('lists this Operator’s own from an archive as a row of their own', () => {
+    const rows = layerRows({
+      roster: ROSTER,
+      others: [
+        author('inst-rv', [rect('r')], [], {
+          verified: false,
+          restored: true,
+          authorName: 'Not recorded (imported)'
+        })
+      ],
+      own: OWN,
+      hidden: ['inst-rv']
+    })
+    expect(rows.filter((r) => r.hidden).map((r) => [r.key, r.name, r.switchable])).toEqual([
+      ['inst-rv', 'Not recorded (imported)', true]
+    ])
+    expect(rows[0]).toMatchObject({ key: OWN_LAYER, hidden: false })
+  })
+
   it('says when this version cannot read a member’s annotations', () => {
     const rows = layerRows({
       roster: ROSTER,

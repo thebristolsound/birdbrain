@@ -529,20 +529,37 @@ const agreementsIn = ({ undrawnAccepted = [] }: ExportOptions): Map<string, Undr
   new Map(undrawnAccepted.map((agreement) => [agreement.captureId, agreement]))
 
 /**
- * When the Case last arrived in an archive whose rows with no author may be another installation's,
- * or null when it never did. The archive of a Shared Case is imported under its Owner's id,
- * whichever member exported it, so only the archive of a Case nobody shared names its exporter.
+ * Tells the Captures that came with the Case, in an archive another installation may have written,
+ * from the ones made in it since. Only the second show that this Operator made the annotations that
+ * hold no author: the signed chain of this Case, or of a member who joined it since, records the
+ * Capture after the import. One the chains do not name counts as having arrived.
+ *
+ * The archive of a Shared Case is imported under its Owner's id, whichever member exported it, so
+ * only the archive of a Case nobody shared names its exporter.
  */
-function receivedAt(entries: Record<string, unknown>[]): string | null {
-  let at: string | null = null
+function arrivedCaptures(caseId: string): (captureId: string) => boolean {
+  const caseDir = join(getStorageRoot(), caseId)
+  const manifest = readManifestSnapshot(caseDir)
+  let arrivedAt = -1
   let shared = false
-  for (const { type, sourceInstallationId, timestamp } of entries) {
+  manifest.entries.forEach(({ type, sourceInstallationId }, index) => {
     if (type === 'member-add') shared = true
-    if (type !== 'import') continue
-    if (shared || sourceInstallationId !== getInstallationId()) at = String(timestamp)
+    if (type !== 'import') return
+    if (shared || sourceInstallationId !== getInstallationId()) arrivedAt = index
     shared = false
-  }
-  return at
+  })
+  if (arrivedAt < 0) return () => false
+  const { chains } = readSharedCaseSnapshot(caseDir, manifest)
+  const since = [
+    ...manifest.entries.slice(arrivedAt + 1),
+    ...chains
+      .filter(({ sourceCaseId }) => sourceCaseId === undefined)
+      .flatMap(({ jsonl }) => readEntries(jsonl.toString('utf-8')))
+  ]
+  const madeHere = new Set(
+    since.filter(({ type }) => type === 'capture').map(({ captureId }) => captureId)
+  )
+  return (captureId) => !madeHere.has(captureId)
 }
 
 /**
@@ -854,11 +871,9 @@ export async function generateReport(
   const annotatedCaptures =
     options.include.annotations === 'burned' ? annotatedAmong(caseId, captures) : []
   // Read ahead of the one snapshot the documents share: a Case's `import` entries are written as it
-  // is created, so no later append changes this answer.
-  const importedAt =
-    annotatedCaptures.length > 0
-      ? receivedAt(readManifestSnapshot(join(getStorageRoot(), caseId)).entries)
-      : null
+  // is created, and a Capture's entry before its annotations, so no later append changes the answer
+  // for a Capture this export covers.
+  const hasArrived = annotatedCaptures.length > 0 ? arrivedCaptures(caseId) : () => false
   const undrawnCaptures: UndrawnCapture[] = []
 
   if (options.include.screenshots) {
@@ -879,7 +894,7 @@ export async function generateReport(
       if (options.include.annotations === 'burned') {
         const annotated = await annotateScreenshot(
           screenshotBuffer,
-          getAnnotationsByAuthor(cap.id, importedAt),
+          getAnnotationsByAuthor(cap.id, hasArrived(cap.id)),
           settings.operatorName,
           { without: withoutGroups, agreed: agreed.get(cap.id) }
         )

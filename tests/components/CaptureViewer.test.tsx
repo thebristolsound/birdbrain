@@ -7,6 +7,7 @@ import type { Capture, CaptureLinks, FieldHit, FieldHitCheck } from '@shared/typ
 import { LEGACY_HTML_PARTITION } from '@shared/constants'
 
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
   useParams: () => ({ caseId: 'case1' })
 }))
 

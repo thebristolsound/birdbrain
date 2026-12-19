@@ -60,6 +60,22 @@ describe('QuickNotesBlock', () => {
     expect(row.querySelector('p')).toBeNull()
   })
 
+  it("names a pin's Note by its pin and Capture", () => {
+    const pin = {
+      number: 2,
+      captureId: 'cap1',
+      captureTitle: 'Schedule change notice',
+      authorName: null,
+      authorHue: 'accent' as const,
+      captureDeleted: false,
+      readOnly: false
+    }
+    withClient(<QuickNotesBlock caseId="case1" notes={[note({ title: '', pin })]} />)
+    expect(screen.getByTestId('overview-quick-note-row').textContent).toContain(
+      'Pin 2 · Schedule change notice'
+    )
+  })
+
   it('says so when the case has no notes at all', () => {
     withClient(<QuickNotesBlock caseId="case1" notes={[]} />)
 

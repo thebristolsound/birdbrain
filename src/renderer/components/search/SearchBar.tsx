@@ -6,6 +6,8 @@ import { fieldLabel } from '@shared/searchFields'
 import { useAppStore } from '@renderer/stores/appStore'
 import { useSearch } from '@renderer/hooks/useSearch'
 import { accelerator } from '@renderer/lib/accelerator'
+import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
+import { rowKey } from '@renderer/components/notes/notesWorkspaceModel'
 
 interface SearchBarProps {
   caseId: string
@@ -66,7 +68,10 @@ export function SearchBar({ caseId }: SearchBarProps) {
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.repeat) return
-      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+      // With Shift the keys open the pin note search (#2548). The key is compared whatever its
+      // case, since Caps Lock changes it. Another handler that took the keys keeps them.
+      if (e.defaultPrevented || e.shiftKey) return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         inputRef.current?.focus()
       }
@@ -85,6 +90,20 @@ export function SearchBar({ caseId }: SearchBarProps) {
       search(value)
     }, 300)
   }
+
+  // The pin note search hands its text over (#2548): it goes in as typed text does, searched at
+  // once, with the caret in the field.
+  const request = useAppStore((s) => s.caseSearchRequest)
+  useEffect(() => {
+    if (!request) return
+    useAppStore.getState().takeCaseSearchRequest()
+    if (timeoutRef.current) clearTimeout(timeoutRef.current)
+    setQuery(request.query)
+    setSearchQuery(request.query)
+    setPending(false)
+    search(request.query)
+    inputRef.current?.focus()
+  }, [request, search, setSearchQuery])
 
   const handleClose = () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current)
@@ -220,7 +239,7 @@ export function SearchBar({ caseId }: SearchBarProps) {
           {noteResults.length > 0 && <div className={GROUP_HEADING}>Notes</div>}
           {noteResults.map((note) => (
             <button
-              key={note.id}
+              key={rowKey(note)}
               onClick={() => {
                 navigate({
                   to: '/cases/$caseId/notes',
@@ -232,7 +251,7 @@ export function SearchBar({ caseId }: SearchBarProps) {
             >
               <div className="flex items-center gap-1.5 truncate text-sm text-text-primary">
                 <StickyNote className="h-3 w-3 shrink-0 text-text-muted" />
-                <span className="truncate">{note.title || 'Untitled note'}</span>
+                <span className="truncate">{noteLabel(note, 'Untitled note')}</span>
               </div>
               <div className="truncate text-xs text-text-muted">{note.body}</div>
             </button>

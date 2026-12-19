@@ -67,6 +67,8 @@ import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 import { useLayerAutosave } from '@renderer/components/captures/annotation/useLayerAutosave'
 import { useAppStore } from '@renderer/stores/appStore'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
+import { choosePin } from '@renderer/components/captures/annotation/openPin'
+import { noteDocToText } from '@shared/noteDoc'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 
@@ -93,6 +95,7 @@ let upsertPin: ReturnType<typeof vi.fn>
 let deletePin: ReturnType<typeof vi.fn>
 let restorePin: ReturnType<typeof vi.fn>
 let getAnnotations: ReturnType<typeof vi.fn>
+let listNotes: ReturnType<typeof vi.fn>
 let save: ReturnType<typeof vi.fn>
 
 function bundle(): AnnotationsBundle {
@@ -154,6 +157,7 @@ function Harness({
     <>
       <AnnotationEditor
         captureId="cap1"
+        caseId="case1"
         imageUrl="data:image/png;base64,"
         imageWidth={1000}
         imageHeight={1000}
@@ -188,6 +192,22 @@ function Harness({
           .join(',')}
       </span>
       <span data-testid="tool">{editor.tool}</span>
+      <button
+        onClick={() =>
+          editor.beginDraft({
+            kind: 'label',
+            id: 'typed',
+            x: 5,
+            y: 5,
+            text: '',
+            color: '#ef4444',
+            size: 'M'
+          })
+        }
+      >
+        open a label
+      </button>
+      <span data-testid="draft">{editor.draft?.id ?? 'none'}</span>
     </>
   )
 }
@@ -208,6 +228,7 @@ beforeEach(() => {
   menuOpen = false
   zoomBy.mockReset()
   reveal.mockReset()
+  toggleOverlay.mockReset()
   usePinFocusStore.setState({ selected: null, request: null })
   fit.mockReset()
   oneToOne.mockReset()
@@ -223,6 +244,7 @@ beforeEach(() => {
   deletePin = vi.fn(async () => undefined)
   restorePin = vi.fn(async (id: string) => pins.find((p) => p.id === id))
   getAnnotations = vi.fn(async () => bundle())
+  listNotes = vi.fn(async () => [])
   save = vi.fn(async () => bundle().annotations)
   fakeBridge({
     annotations: {
@@ -231,7 +253,12 @@ beforeEach(() => {
       upsertPin,
       deletePin,
       restorePin
-    }
+    },
+    cases: { get: vi.fn(async () => ({ id: 'case1', name: 'Ferry Line' })) },
+    captures: { list: vi.fn(async () => []) },
+    notes: { list: listNotes },
+    selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
+    tags: { list: vi.fn(async () => []), usageCounts: vi.fn(async () => ({})) }
   })
 })
 
@@ -241,6 +268,39 @@ afterEach(() => {
   document.querySelectorAll('[data-test-overlay]').forEach((el) => el.remove())
   useAppStore.setState({ openDialogCount: 0, commandPaletteOpen: false })
 })
+
+// A pin's Note as the Case lists it, which a Mention can point to.
+const pinNote = (id: string, number: number) => ({
+  id,
+  caseId: 'case1',
+  title: '',
+  body: '',
+  createdAt: '2026-12-18T00:00:00.000Z',
+  updatedAt: '2026-12-18T00:00:00.000Z',
+  pin: { number, captureId: 'cap1', captureTitle: 'Harbor', captureDeleted: false }
+})
+// The Mention list reads the notes already held, so a test that opens it waits for them.
+async function notesLoaded() {
+  await noteField()
+  await waitFor(() => expect(listNotes).toHaveBeenCalled())
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+// The pin's note is the Notes editor. Text goes in as the editor takes a keystroke: a transaction.
+async function noteField(): Promise<HTMLElement> {
+  return screen.findByTestId('pin-note-input')
+}
+async function typeNote(text: string) {
+  const field = await noteField()
+  const editor = (
+    field as HTMLElement & { editor: { commands: { insertContent(t: string): void } } }
+  ).editor
+  await act(async () => {
+    editor.commands.insertContent(text)
+  })
+}
 
 const press = (key: string, init: Partial<KeyboardEventInit> = {}) =>
   fireEvent.keyDown(window, { key, ...init })
@@ -529,6 +589,21 @@ describe('AnnotationEditor and the Pins tab', () => {
     act(() => usePinFocusStore.getState().choose('cap1', 'p1'))
     expect(selected()).toBe('')
     expect(reveal).not.toHaveBeenCalled()
+    expect(toggleOverlay).not.toHaveBeenCalled()
+  })
+
+  // #2548: a search result opens its Capture with the pin selected, so annotations hidden on that
+  // Capture are shown again first. The Pins tab's rows, beside the eye button, still select nothing.
+  it('shows hidden annotations again for a pin opened from Notes or the pin note search', async () => {
+    renderEditor(false)
+    await waitFor(() => expect(getAnnotations).toHaveBeenCalled())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    act(() => void choosePin({ captureId: 'cap1' }, 'p1'))
+    expect(toggleOverlay).toHaveBeenCalledOnce()
+    expect(selected()).toBe('shape-p1')
+    expect(reveal).toHaveBeenLastCalledWith(300, 200)
   })
 
   it('tells the tab which pins are selected on the screenshot', async () => {
@@ -617,6 +692,353 @@ describe('AnnotationEditor and the Pins tab', () => {
 })
 
 describe('AnnotationEditor pin popover', () => {
+  // #2540: a pin's note is a Note in the Case, written in the Notes editor.
+  it('opens a dropped pin on its note with the caret in it, and says where it saves', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    fireEvent.click(screen.getByText('drop near top'))
+
+    const field = await noteField()
+    await waitFor(() => expect(field.contains(document.activeElement)).toBe(true))
+    const popover = screen.getByTestId('pin-popover')
+    expect(popover.textContent).toContain('Add a note. @ to mention.')
+    await waitFor(() =>
+      expect(screen.getByTestId('pin-note-footer').textContent).toBe(
+        'Saves as a Note in Ferry Line'
+      )
+    )
+  })
+
+  it('saves on Enter, and starts a new line on Shift+Enter', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    fireEvent.click(screen.getByText('drop near top'))
+    await typeNote('First line')
+    const field = await noteField()
+
+    await act(async () => {
+      fireEvent.keyDown(field, { key: 'Enter', shiftKey: true })
+    })
+    await typeNote('Second line')
+    expect(upsertPin).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
+    const [sent] = upsertPin.mock.calls[1] as [{ bodyDoc: string }]
+    expect(noteDocToText(JSON.parse(sent.bodyDoc))).toBe('First line\nSecond line')
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+  })
+
+  // Ruling of 2026-12-18: a pin's note saves through its own write, and one that fails tells the
+  // Operator and loses no text.
+  it('keeps a note whose write failed open with its text, says so, and saves it on the next try', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await typeNote(' Corrected')
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    upsertPin.mockRejectedValueOnce(new Error('database is locked'))
+    fireEvent.keyDown(await noteField(), { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toBe('Not saved')
+    const text = 'Support email uses a lookalike domain Corrected'
+    expect((await noteField()).textContent).toBe(text)
+
+    // Closed by a pan or a click elsewhere, the text is there when the pin is opened again.
+    fireEvent.click(screen.getByText('empty stage'))
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    expect((await noteField()).textContent).toBe(text)
+    expect(screen.getByRole('alert').textContent).toBe('Not saved')
+
+    fireEvent.keyDown(await noteField(), { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
+    const [sent] = upsertPin.mock.calls[1] as [{ id: string; bodyDoc: string }]
+    expect(sent.id).toBe('p1')
+    expect(noteDocToText(JSON.parse(sent.bodyDoc))).toBe(text)
+  })
+
+  it('keeps the note of a pin just dropped when its first write fails', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    fireEvent.click(screen.getByText('drop near top'))
+    await typeNote('First words')
+    upsertPin.mockRejectedValueOnce(new Error('disk full'))
+    fireEvent.keyDown(await noteField(), { key: 'Enter' })
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Not saved')
+    expect((await noteField()).textContent).toBe('First words')
+    expect(deletePin).not.toHaveBeenCalled()
+  })
+
+  it('takes no typing in a note while it is being written', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    const field = await noteField()
+    let store = () => {}
+    upsertPin.mockImplementationOnce(
+      () => new Promise((resolve) => (store = () => resolve(pin('p1', 1, 'Stored'))))
+    )
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(field.getAttribute('contenteditable')).toBe('false'))
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+    store()
+    await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
+  })
+
+  // Review of #2575: the note of a pin that saved late took the caret from a label being typed,
+  // which finished it early.
+  it('opens no note over a label opened while the pin was being stored', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    let store = () => {}
+    upsertPin.mockImplementationOnce(
+      ({ id }: { id: string }) => new Promise((resolve) => (store = () => resolve(pin(id, 3, ''))))
+    )
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(upsertPin).toHaveBeenCalled())
+    fireEvent.click(screen.getByText('open a label'))
+    await act(async () => store())
+
+    expect(await screen.findByText('canvas pin 3')).toBeDefined()
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    expect(screen.getByTestId('draft').textContent).toBe('typed')
+  })
+
+  it('leaves a note being written on another pin open when a slow pin is stored', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    let store = () => {}
+    upsertPin.mockImplementationOnce(
+      ({ id }: { id: string }) => new Promise((resolve) => (store = () => resolve(pin(id, 3, ''))))
+    )
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(upsertPin).toHaveBeenCalled())
+    fireEvent.click(screen.getByText('canvas pin 2'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await typeNote('Half typed')
+    await act(async () => store())
+
+    expect(await screen.findByText('canvas pin 3')).toBeDefined()
+    expect((await noteField()).textContent).toBe('Half typed')
+  })
+
+  // What the Operator can see and reach: a note held back behind a drop is neither.
+  const shownNote = () => screen.queryByRole('dialog')
+
+  it('puts the note open away when a pin is dropped, so no typing in it is lost later', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 2'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    const field = await noteField()
+    let store = () => {}
+    upsertPin.mockImplementationOnce(
+      ({ id }: { id: string }) => new Promise((resolve) => (store = () => resolve(pin(id, 3, ''))))
+    )
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(shownNote()).toBeNull())
+    expect(field.getAttribute('contenteditable')).toBe('false')
+    await act(async () => store())
+    expect(await screen.findByRole('button', { name: 'Add pin' })).toBeDefined()
+    expect(screen.getAllByTestId('pin-popover')).toHaveLength(1)
+  })
+
+  it('brings the note open back as typed when the pin dropped over it cannot be stored', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 2'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await typeNote('Half typed')
+    let fail = () => {}
+    upsertPin.mockImplementationOnce(
+      () => new Promise((_, reject) => (fail = () => reject(new Error('disk full'))))
+    )
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(shownNote()).toBeNull())
+    await act(async () => fail())
+
+    await waitFor(() => expect(shownNote()).not.toBeNull())
+    const field = await noteField()
+    expect(field.textContent).toBe('Half typed')
+    expect(field.getAttribute('contenteditable')).toBe('true')
+    await waitFor(() => expect(field.contains(document.activeElement)).toBe(true))
+    expect(screen.queryByText('canvas pin 3')).toBeNull()
+
+    // It saves as it would have.
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
+    expect(upsertPin.mock.calls[1][0].id).toBe('p2')
+  })
+
+  it('leaves the note opened during a drop that fails, and not the one before it', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 2'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await typeNote('Half typed')
+    let fail = () => {}
+    upsertPin.mockImplementationOnce(
+      () => new Promise((_, reject) => (fail = () => reject(new Error('disk full'))))
+    )
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(shownNote()).toBeNull())
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    await act(async () => fail())
+    expect(shownNote()?.textContent).toContain('lookalike domain')
+  })
+
+  it('opens the note of the last of two pins dropped in a row', async () => {
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    const stores: Array<() => void> = []
+    upsertPin.mockImplementation(({ id }: { id: string }) => {
+      const number = 3 + stores.length
+      return new Promise((resolve) => stores.push(() => resolve(pin(id, number, ''))))
+    })
+    fireEvent.click(screen.getByText('drop near top'))
+    fireEvent.click(screen.getByText('drop near top'))
+    await waitFor(() => expect(stores).toHaveLength(2))
+    await act(async () => stores[0]())
+    expect(await screen.findByText('canvas pin 3')).toBeDefined()
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+    await act(async () => stores[1]())
+    expect((await screen.findByTestId('pin-popover')).textContent).toContain('Add pin')
+  })
+
+  it('takes no typing in a note still being written after another pin was saved', async () => {
+    renderEditor()
+    const stores: Record<string, () => void> = {}
+    upsertPin.mockImplementation(
+      ({ id }: { id: string }) =>
+        new Promise((resolve) => (stores[id] = () => resolve(pin(id, 1, 'Stored'))))
+    )
+    for (const number of [1, 2]) {
+      fireEvent.click(await screen.findByText(`canvas pin ${number}`))
+      fireEvent.click(screen.getByTitle('Edit note'))
+      await typeNote(' more')
+      fireEvent.keyDown(await noteField(), { key: 'Enter' })
+      await waitFor(() => expect(stores[`p${number}`]).toBeDefined())
+    }
+    await act(async () => stores.p2())
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    // Typing here would be lost when the first write is answered and closes the note.
+    await waitFor(async () =>
+      expect((await noteField()).getAttribute('contenteditable')).toBe('false')
+    )
+    await act(async () => stores.p1())
+    await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
+  })
+
+  it('offers no Mentions on a pin whose text has no Note to hold them', async () => {
+    pins = [{ ...pin('p1', 1, 'Plain'), noteState: 'taken' }, pin('p2', 2, '')]
+    listNotes.mockResolvedValue([pinNote('p2', 2)])
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await notesLoaded()
+    await typeNote(' @')
+    expect(screen.queryByTestId('mention-popup')).toBeNull()
+    expect(screen.queryByTestId('pin-note-footer')).toBeNull()
+    expect((await noteField()).closest('[aria-label="Add a note."]')).not.toBeNull()
+    // With no list open, Enter saves.
+    fireEvent.keyDown(await noteField(), { key: 'Enter' })
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(1))
+  })
+
+  it('leaves Enter to the Mention list while one is open', async () => {
+    listNotes.mockResolvedValue([pinNote('p2', 2)])
+    renderEditor()
+    await screen.findByText('canvas pin 1')
+    fireEvent.click(screen.getByText('drop near top'))
+    await notesLoaded()
+    await typeNote('See @')
+    await screen.findByTestId('mention-popup')
+
+    fireEvent.keyDown(await noteField(), { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByTestId('mention-popup')).toBeNull())
+    expect((await noteField()).textContent).toContain('Pin 2 · Harbor')
+    expect(upsertPin).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+
+    // The list is closed, so the next Enter saves.
+    fireEvent.keyDown(await noteField(), { key: 'Enter' })
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
+  })
+
+  // A `#` or `@` word that matches nothing draws no list, so no key belongs to one. The Notes
+  // editor offers to create what a longer word names; here Enter would take that row, not save.
+  it.each(['Invoice #7', 'Ask @q', 'Invoice #4471', 'Ask @harbormaster'])(
+    'saves %s on Enter',
+    async (text) => {
+      listNotes.mockResolvedValue([pinNote('p2', 2)])
+      renderEditor()
+      await screen.findByText('canvas pin 1')
+      fireEvent.click(screen.getByText('drop near top'))
+      await notesLoaded()
+      await typeNote(text)
+      expect(screen.queryByTestId('mention-popup')).toBeNull()
+
+      fireEvent.keyDown(await noteField(), { key: 'Enter' })
+      await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
+      const [sent] = upsertPin.mock.calls[1] as [{ bodyDoc: string }]
+      expect(noteDocToText(JSON.parse(sent.bodyDoc))).toBe(text)
+      await waitFor(() => expect(screen.queryByTestId('pin-popover')).toBeNull())
+    }
+  )
+
+  it('takes Escape in one press after a # word that matches nothing, and two with a list open', async () => {
+    listNotes.mockResolvedValue([pinNote('p2', 2)])
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await notesLoaded()
+    await typeNote(' #7')
+    fireEvent.keyDown(await noteField(), { key: 'Escape' })
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+
+    fireEvent.click(screen.getByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await notesLoaded()
+    await typeNote(' @')
+    await screen.findByTestId('mention-popup')
+    fireEvent.keyDown(await noteField(), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('mention-popup')).toBeNull())
+    expect(screen.getByTestId('pin-popover')).toBeDefined()
+    fireEvent.keyDown(await noteField(), { key: 'Escape' })
+    expect(screen.queryByTestId('pin-popover')).toBeNull()
+  })
+
+  it('offers the notes of other pins to a Mention, and not the one being written', async () => {
+    listNotes.mockResolvedValue([pinNote('p1', 1), pinNote('p2', 2)])
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+    fireEvent.click(screen.getByTitle('Edit note'))
+    await notesLoaded()
+    await typeNote(' @')
+    const list = await screen.findByTestId('mention-popup')
+    await waitFor(() => expect(list.textContent).toContain('Pin 2 · Harbor'))
+    expect(list.textContent).not.toContain('Pin 1 · Harbor')
+  })
+
+  it('shows No note for a pin whose note is empty', async () => {
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 2'))
+    expect(screen.getByTitle('Edit note').textContent).toBe('No note')
+  })
+
+  it("shows another member's pin read-only, with no way to edit or delete it", async () => {
+    pins = [{ ...pin('p1', 1, 'Their note'), readOnly: true }, pin('p2', 2, '')]
+    renderEditor()
+    fireEvent.click(await screen.findByText('canvas pin 1'))
+
+    const popover = screen.getByTestId('pin-popover')
+    expect(within(popover).getByTestId('pin-note-read-only').textContent).toBe('Their note')
+    expect(within(popover).queryByTitle('Edit note')).toBeNull()
+    expect(within(popover).queryByRole('button', { name: 'Delete pin' })).toBeNull()
+    expect(within(popover).getByRole('img', { name: 'Read-only' })).not.toBeNull()
+  })
+
   it('opens a saved pin on its note, meta line and delete control', async () => {
     renderEditor()
     fireEvent.click(await screen.findByText('canvas pin 1'))
@@ -652,16 +1074,14 @@ describe('AnnotationEditor pin popover', () => {
     fireEvent.click(await screen.findByText('canvas pin 1'))
     fireEvent.click(screen.getByTitle('Edit note'))
 
-    const box = screen.getByPlaceholderText('What does this pin mark?')
-    fireEvent.change(box, { target: { value: 'Corrected note' } })
+    await typeNote(' Corrected')
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() =>
-      expect(upsertPin).toHaveBeenCalledWith({
-        captureId: 'cap1',
-        id: 'p1',
-        body: 'Corrected note'
-      })
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(1))
+    const [sent] = upsertPin.mock.calls[0] as [{ bodyDoc: string }]
+    expect(sent).toMatchObject({ captureId: 'cap1', id: 'p1', body: '' })
+    expect(noteDocToText(JSON.parse(sent.bodyDoc))).toBe(
+      'Support email uses a lookalike domain Corrected'
     )
     expect(screen.queryByTestId('pin-popover')).toBeNull()
   })
@@ -694,18 +1114,14 @@ describe('AnnotationEditor pin popover', () => {
     await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near top'))
 
-    const box = await screen.findByPlaceholderText('What does this pin mark?')
-    fireEvent.change(box, { target: { value: 'Form posts off-domain' } })
+    await typeNote('Form posts off-domain')
     fireEvent.click(screen.getByRole('button', { name: 'Add pin' }))
 
     const newId = upsertPin.mock.calls[0][0].id as string
-    await waitFor(() =>
-      expect(upsertPin).toHaveBeenLastCalledWith({
-        captureId: 'cap1',
-        id: newId,
-        body: 'Form posts off-domain'
-      })
-    )
+    await waitFor(() => expect(upsertPin).toHaveBeenCalledTimes(2))
+    const [sent] = upsertPin.mock.calls[1] as [{ bodyDoc: string }]
+    expect(sent).toMatchObject({ captureId: 'cap1', id: newId, body: '' })
+    expect(noteDocToText(JSON.parse(sent.bodyDoc))).toBe('Form posts off-domain')
     expect(screen.queryByTestId('pin-popover')).toBeNull()
   })
 
@@ -714,7 +1130,7 @@ describe('AnnotationEditor pin popover', () => {
     await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near bottom'))
 
-    await screen.findByPlaceholderText('What does this pin mark?')
+    await noteField()
     const newId = upsertPin.mock.calls[0][0].id as string
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
@@ -731,8 +1147,7 @@ describe('AnnotationEditor pin popover', () => {
     await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near top'))
 
-    const box = await screen.findByPlaceholderText('What does this pin mark?')
-    fireEvent.keyDown(box, { key: 'Escape' })
+    fireEvent.keyDown(await noteField(), { key: 'Escape' })
 
     const newId = upsertPin.mock.calls[0][0].id as string
     await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId, 'cap1'))
@@ -749,7 +1164,7 @@ describe('AnnotationEditor pin popover', () => {
     await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near bottom'))
 
-    await screen.findByPlaceholderText('What does this pin mark?')
+    await noteField()
     const newId = upsertPin.mock.calls[0][0].id as string
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(deletePin).toHaveBeenCalledWith(newId, 'cap1'))
@@ -820,7 +1235,7 @@ describe('AnnotationEditor pin popover', () => {
     renderEditor()
     await screen.findByText('canvas pin 1')
     fireEvent.click(screen.getByText('drop near bottom'))
-    await screen.findByPlaceholderText('What does this pin mark?')
+    await noteField()
     const newId = upsertPin.mock.calls[0][0].id as string
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })

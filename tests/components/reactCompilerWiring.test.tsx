@@ -44,11 +44,14 @@ describe('React Compiler in the jsdom tests', () => {
       <PinCommentPopover
         open
         isDraft={false}
+        caseId="case1"
+        caseName="Ferry Line"
         initialBody=""
         meta=""
         onSave={vi.fn()}
         onCancelDraft={vi.fn()}
         onDelete={vi.fn()}
+        onDiscardUnsaved={vi.fn()}
         onClose={vi.fn()}
       />
     )

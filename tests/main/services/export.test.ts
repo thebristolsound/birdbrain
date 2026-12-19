@@ -52,13 +52,14 @@ import {
   resolveDeletedCaptures,
   buildNotesMarkdown,
   noteTravelsWithSelection,
+  PIN_NOTE_LEFT_OUT,
   resolveRequiredReaderSchemaVersion
 } from '@main/services/export'
 import { IpcFailure } from '@main/ipcWrap'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { createNote } from '@main/services/db/noteRepo'
-import { saveAnnotations, upsertPin, deletePin } from '@main/services/annotations'
+import { saveAnnotations, upsertExhibitPin, upsertPin, deletePin } from '@main/services/annotations'
 import { burnAnnotations } from '@main/services/burnAnnotations'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
 import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
@@ -89,7 +90,7 @@ import {
 } from '../../helpers/captureEnginePackage'
 import { updateRow } from '@main/services/db/dbAdmin'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
-import { discardStagedFiles, uploadToStaging } from '@main/services/staging'
+import { commitStagedFiles, discardStagedFiles, uploadToStaging } from '@main/services/staging'
 import {
   PDF_PACKAGE_DIRECTORY,
   TRANSACTION_RECORD_PACKAGE_DIRECTORY,
@@ -3235,6 +3236,232 @@ describe('export', () => {
     expect(html).toContain('<li value="4">')
   })
 
+  // A pin's note leaves the app only with its pin, and a selection keeps back the same note in the
+  // legend and in notes.md (#2540, storage design "One rule for a pin's note").
+  describe("a pin's note in an export (#2540)", () => {
+    const mentionOf = (targetId: string, targetType = 'capture', label = 'Elsewhere') =>
+      JSON.stringify({
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'Compare with ' },
+              { type: 'mention', attrs: { targetType, targetId, label } }
+            ]
+          }
+        ]
+      })
+
+    async function pinnedImage() {
+      const file = join(tempDir, 'pier.png')
+      writeFileSync(
+        file,
+        await sharp({
+          create: { width: 8, height: 8, channels: 3, background: '#ffffff' }
+        })
+          .png()
+          .toBuffer()
+      )
+      const [staged] = await uploadToStaging(caseId, [file])
+      const {
+        outcomes: [outcome]
+      } = await commitStagedFiles(caseId, [staged.id])
+      if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+      return outcome.exhibitId
+    }
+
+    async function pinnedCaptures() {
+      const white = await sharp({
+        create: { width: 60, height: 60, channels: 3, background: '#ffffff' }
+      })
+        .png()
+        .toBuffer()
+      const add = (url: string) => {
+        const cap = insertCapture({
+          caseId,
+          url,
+          title: url,
+          hash: 'h',
+          timestamp: '2026-04-05T12:00:00.000Z'
+        })
+        writeFileSync(defaultCaptureStore.artifactPaths(caseId, cap.id, 'png').abs, white)
+        saveAnnotations({ captureId: cap.id, shapes: [], imageWidth: 60, imageHeight: 60 })
+        return cap
+      }
+      const selected = add('https://example.com/selected')
+      const other = add('https://example.com/other')
+      upsertPin({ captureId: selected.id, body: 'Plain pin note on the selected page' })
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: mentionOf(other.id) })
+      createNote({ caseId, captureId: selected.id, title: 'Ordinary', body: 'An ordinary note' })
+      return { selected, other }
+    }
+
+    async function exported(
+      include: Partial<ExportOptions['include']>,
+      captureIds?: string[]
+    ): Promise<{ notesMd: string | undefined; report: string }> {
+      const outputPath = join(tempDir, `pins-${Math.random().toString(36).slice(2)}.zip`)
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: false,
+            notes: true,
+            annotations: 'burned',
+            ...include
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...(captureIds ? { captureIds } : {})
+        },
+        captureLifecycle
+      )
+      const entries = readStoredZipEntries(outputPath)
+      return {
+        notesMd: entries.get('notes.md')?.toString('utf-8'),
+        report: entries.get('report.html')!.toString('utf-8')
+      }
+    }
+
+    it('holds no pin text with pins off, and says the pin notes were left out', async () => {
+      await pinnedCaptures()
+      const { notesMd } = await exported({ annotations: 'none' })
+      expect(notesMd).toContain('An ordinary note')
+      expect(notesMd).not.toContain('Plain pin note')
+      expect(notesMd).not.toContain('Compare with')
+      expect(notesMd).toContain(
+        'Pin notes left out: 2 notes on pins are not included here, because this export does ' +
+          'not include pins.'
+      )
+    })
+
+    it('holds pin notes beside the other Notes with pins on, each named by its pin', async () => {
+      await pinnedCaptures()
+      const { notesMd, report } = await exported({})
+      expect(notesMd).toContain('## Pin 1')
+      expect(notesMd).toContain('Plain pin note on the selected page')
+      expect(notesMd).toContain('Compare with @Elsewhere')
+      expect(notesMd).not.toContain('Pin notes left out')
+      expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
+      expect(report).toContain('<li value="2">Compare with @Elsewhere</li>')
+    })
+
+    // An image Exhibit is not printed in the report, so its pin's note is in notes.md alone, by the
+    // image its pin is on: the note itself names no Capture.
+    it('holds the note of a pin on an image only with pins on and the image selected', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const imageId = await pinnedImage()
+      upsertExhibitPin({ captureId: imageId, body: 'Moored at the pier' })
+      upsertExhibitPin({ captureId: imageId, body: '', bodyDoc: mentionOf(other.id) })
+
+      const whole = await exported({})
+      expect(whole.notesMd).toContain('Moored at the pier')
+      expect(whole.notesMd).toContain(`- Attached to image: ${imageId}`)
+      expect(whole.report).not.toContain('Moored at the pier')
+
+      const pinsOff = await exported({ annotations: 'none' })
+      expect(pinsOff.notesMd).not.toContain('Moored at the pier')
+      expect(pinsOff.notesMd).toContain('Pin notes left out: 4 notes')
+
+      const withImage = await exported({}, [selected.id, imageId])
+      expect(withImage.notesMd).toContain('Moored at the pier')
+      expect(withImage.notesMd).toContain('It also holds the notes on pins on the images')
+      expect(withImage.notesMd).not.toContain('Compare with')
+
+      const without = await exported({}, [selected.id])
+      expect(without.notesMd).toContain('Plain pin note on the selected page')
+      expect(without.notesMd).not.toContain('Moored at the pier')
+      expect(without.notesMd).not.toContain('It also holds the notes on pins on the images')
+    })
+
+    // A Mention of a pin's Note is labelled with its pin and the title of the page the pin is on,
+    // so it discloses that Capture or image as a Mention of it would.
+    it('keeps back a note that mentions a pin on a Capture or image outside the selection', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const imageId = await pinnedImage()
+      const onOther = upsertPin({ captureId: other.id, body: 'There' })
+      const onSelected = upsertPin({ captureId: selected.id, body: 'Here' })
+      const onImage = upsertExhibitPin({ captureId: imageId, body: 'Moored' })
+      const label = (title: string) => `Pin 1 · ${title}`
+      const toOther = mentionOf(onOther.id, 'note', label('Withheld page'))
+      const toImage = mentionOf(onImage.id, 'note', label('withheld.png'))
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: toOther })
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: toImage })
+      upsertPin({
+        captureId: selected.id,
+        body: '',
+        bodyDoc: mentionOf(onSelected.id, 'note', label('Kept page'))
+      })
+      createNote({ caseId, captureId: selected.id, title: 'Names the pin', bodyDoc: toOther })
+      createNote({ caseId, captureId: selected.id, title: 'Names the image', bodyDoc: toImage })
+      // The label stays in the text when the pin it names is deleted.
+      deletePin(onOther.id)
+
+      const { notesMd, report } = await exported({}, [selected.id])
+      for (const text of [notesMd, report]) {
+        expect(text).toContain('Kept page')
+        expect(text).not.toContain('Withheld page')
+        expect(text).not.toContain('withheld.png')
+      }
+      expect(notesMd).not.toContain('Names the')
+      expect(report).toContain(`<li value="4">${PIN_NOTE_LEFT_OUT}</li>`)
+      expect(report).toContain(`<li value="5">${PIN_NOTE_LEFT_OUT}</li>`)
+
+      const withImage = await exported({}, [selected.id, imageId])
+      expect(withImage.report).toContain('withheld.png')
+      expect(withImage.notesMd).toContain('withheld.png')
+      expect(withImage.notesMd).not.toContain('Withheld page')
+      expect((await exported({})).notesMd).toContain('Withheld page')
+    })
+
+    // The read rule of the storage design: a pin whose Note is not there shows its own copy, so the
+    // legend prints it, and notes.md has to hold it too.
+    it('holds the text of a pin whose Note has not been written', async () => {
+      await pinnedCaptures()
+      getDb().prepare("DELETE FROM notes WHERE body LIKE 'Plain pin note%'").run()
+      const { notesMd, report } = await exported({})
+      expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
+      expect(notesMd).toContain('Plain pin note on the selected page')
+      const pinsOff = await exported({ annotations: 'none' })
+      expect(pinsOff.notesMd).not.toContain('Plain pin note')
+      expect(pinsOff.notesMd).toContain('Pin notes left out: 2 notes')
+    })
+
+    // An archive import gives a colliding image a new row id, and its signed entry keeps the old one.
+    it('names the image of a pin by the id its signed entry carries', async () => {
+      const imageId = await pinnedImage()
+      upsertExhibitPin({ captureId: imageId, body: 'Moored at the pier' })
+      getDb().pragma('foreign_keys = OFF')
+      getDb().prepare("UPDATE exhibits SET id = 'renamed-row' WHERE id = ?").run(imageId)
+      getDb()
+        .prepare(
+          "UPDATE exhibit_annotation_pins SET exhibit_id = 'renamed-row' WHERE exhibit_id = ?"
+        )
+        .run(imageId)
+      getDb().pragma('foreign_keys = ON')
+      const { notesMd } = await exported({})
+      expect(notesMd).toContain('Moored at the pier')
+      expect(notesMd).toContain(`- Attached to image: ${imageId}`)
+      expect(notesMd).not.toContain('renamed-row')
+    })
+
+    it('a selection export leaves the same note out of the legend and notes.md', async () => {
+      const { selected } = await pinnedCaptures()
+      const { notesMd, report } = await exported({}, [selected.id])
+      expect(report).toContain('<li value="1">Plain pin note on the selected page</li>')
+      expect(report).toContain(
+        '<li value="2">(note left out: it mentions a Capture outside this selection)</li>'
+      )
+      expect(report).not.toContain('Compare with')
+      expect(notesMd).toContain('Plain pin note on the selected page')
+      expect(notesMd).not.toContain('Compare with')
+    })
+  })
+
   it('does not make package claims on the cover of a standalone export', async () => {
     await ingest(caseId, '<html>cover</html>')
     const outputPath = join(tempDir, 'cover-standalone.html')
@@ -4469,7 +4696,7 @@ describe('export', () => {
       ])
 
       const shipped = withMentions.filter((note) =>
-        noteTravelsWithSelection(note, selected, inCase)
+        noteTravelsWithSelection(note, selected, inCase, new Map())
       )
       expect(shipped.length).toBeGreaterThan(0)
       for (const note of shipped) {
@@ -4578,7 +4805,7 @@ describe('export', () => {
         updatedAt: '2026-08-01T10:00:00.000Z'
       })
       const travels = (bodyDoc?: string) =>
-        noteTravelsWithSelection(note(bodyDoc), selected, inCase)
+        noteTravelsWithSelection(note(bodyDoc), selected, inCase, new Map())
 
       expect(travels()).toBe(true)
       expect(travels(captureMentionDoc('cap-also-in'))).toBe(true)

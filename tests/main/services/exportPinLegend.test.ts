@@ -142,6 +142,21 @@ describe('the report around a removed pin', () => {
     expect(pixel(75, 50 - OFFSET)).toEqual(WHITE)
   })
 
+  // A known answer for the pin notes of #2540: a pin an earlier release wrote has its text in its
+  // own row and no Note, and the legend prints that text.
+  it('prints the text of a pin an earlier release wrote, which has no Note', async () => {
+    getDb()
+      .prepare(
+        `INSERT INTO annotation_pins (id, capture_id, number, body, created_at, updated_at)
+         VALUES ('older-pin', ?, 1, 'Older text', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')`
+      )
+      .run(captureId)
+    save([marker(getAnnotations(captureId).pins[0], 25)])
+
+    const { legend } = await report()
+    expect(legend).toBe('<ol class="pins"><li value="1">Older text</li></ol>')
+  })
+
   it('prints no legend once the only pin is removed', async () => {
     const only = upsertPin({ captureId, body: 'Only note' })
     save([marker(only, 25)])

@@ -127,6 +127,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// The pin's own group, which holds its place and size, and the marker turned inside it. The group
+// between them moves the marker as a dropped pin falls into place (#2540).
+function drawnPin(): { pin: Konva.Group; marker: Konva.Group } {
+  const moving = textOf('1')[0].getParent() as Konva.Group
+  return {
+    pin: moving.getParent() as unknown as Konva.Group,
+    marker: moving.getChildren()[0] as Konva.Group
+  }
+}
+
 describe('a Redaction in the editor', () => {
   it('is drawn over every other mark, though it was stored first', () => {
     draw([REDACTION, RECT, PIN])
@@ -206,8 +216,7 @@ describe('what the editor draws', () => {
   it('draws a pin at its screen size, turned for that size', () => {
     // At 50% a marker is 64 image pixels tall, so one 40 pixels below the top edge hangs down.
     draw([{ ...PIN_CLEAR, y: 40 }])
-    const pin = textOf('1')[0].getParent() as Konva.Group
-    const marker = pin.getChildren()[0] as Konva.Group
+    const { pin, marker } = drawnPin()
     expect([pin.scaleX(), marker.rotation()]).toEqual([2, 180])
   })
 })
@@ -305,8 +314,7 @@ describe('Preview report', () => {
   it('draws a pin at the size and turn the report prints it, at any zoom', () => {
     // In the report a marker is 32 image pixels tall, so one 40 pixels below the top stays up.
     preview([{ ...PIN, y: 40 }])
-    const pin = textOf('1')[0].getParent() as Konva.Group
-    const marker = pin.getChildren()[0] as Konva.Group
+    const { pin, marker } = drawnPin()
     expect([pin.scaleX(), marker.rotation()]).toEqual([1, 0])
   })
 
@@ -326,8 +334,7 @@ describe('Preview report', () => {
     expect([box.strokeEnabled(), box.listening()]).toEqual([false, false])
     expect(textOf('Hidden in report')).toHaveLength(0)
     expect(stage().find('.pin-warning')).toHaveLength(0)
-    const pin = textOf('1')[0].getParent() as Konva.Group
-    expect(pin.listening()).toBe(false)
+    expect(drawnPin().pin.listening()).toBe(false)
   })
 
   it('fades the hatching to black, and shows it at once when motion is reduced', () => {

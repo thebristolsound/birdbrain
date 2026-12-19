@@ -7,6 +7,7 @@ import { getPublicKeyPem, signEntryHash } from '@main/services/signingKey'
 import {
   CURSOR_FREE_TABLES,
   applyRows,
+  captureIdsOfCases,
   caseOfRow,
   clearUnsharedNoteLinks,
   hardDeleteLocalRow,
@@ -19,6 +20,7 @@ import {
   maxLocalVersion,
   noteReferencedCases,
   ownLiveRowsOnCapture,
+  ownNotesLinkingUnshared,
   ownUnsignedRowsInCase,
   readRow,
   recordAuthorRowCursor,
@@ -27,6 +29,7 @@ import {
   referenceError,
   referenceOf,
   removeCaptureDependents,
+  removeCaseDependents,
   removeExhibitDependents,
   removeOwnRowsOnCapture,
   rowIdCollision,
@@ -189,11 +192,13 @@ export function settleRowsOnDeletedCapture(
 ): void {
   withTransaction(() => {
     if (!isSharedCaseId(caseId)) {
-      removeExhibitDependents(captureId)
-      removeCaptureDependents(captureId)
+      clearNoteLinksSigned([captureId], () => {
+        removeExhibitDependents(captureId)
+        removeCaptureDependents(captureId)
+      })
       return
     }
-    clearUnsharedNoteLinks(captureId)
+    clearNoteLinksSigned([captureId], () => clearUnsharedNoteLinks(captureId))
     if (!chained) {
       removeOwnRowsOnCapture(captureId)
     } else {
@@ -206,6 +211,35 @@ export function settleRowsOnDeletedCapture(
     }
     recordDeletedCapture(captureId, caseId)
   })
+}
+
+// Clears, through `clear`, the link of notes of a Case nobody shared to the Captures `captureIds`,
+// and signs this installation's notes among them again when their signature verified before the
+// change: `capture_id` is a signed column, and a Note left with its old signature would be refused
+// by every member after a later share (storage design, "Clearing a link must not break a
+// signature"). Every pin has a Note linked to its Capture (#2540), so this is the common case.
+export function clearNoteLinksSigned(
+  captureIds: string[],
+  clear: () => void,
+  exceptCaseIds: string[] = []
+): void {
+  withTransaction(() => {
+    const verified = ownNotesLinkingUnshared(captureIds, exceptCaseIds).filter((id) =>
+      rowVerifiesAsOwn('notes', { id })
+    )
+    clear()
+    for (const id of verified) signLocalRow('notes', { id })
+  })
+}
+
+// removeCaptureDependents and removeCaseDependents with that rule, for every path that deletes a
+// Capture or a Case row outside a Shared Case's own deletion.
+export function removeCaptureDependentsSigned(captureId: string): void {
+  clearNoteLinksSigned([captureId], () => removeCaptureDependents(captureId))
+}
+
+export function removeCaseDependentsSigned(caseIds: string[]): void {
+  clearNoteLinksSigned(captureIdsOfCases(caseIds), () => removeCaseDependents(caseIds), caseIds)
 }
 
 export interface OlderRowsReach {
@@ -236,6 +270,12 @@ function verifiesAsOwn(row: StoredRow): boolean {
   if (wire === undefined) return false
   const accepts = isTableSyncedTable(wire.table) ? isTableSyncedTable : isSyncedTable
   return verifyWireRow(wire, getPublicKeyPem(), accepts)
+}
+
+// Whether this installation's row under `key` is held and verifies as a member's copy checks it.
+export function rowVerifiesAsOwn(table: RowTable, key: RowKey): boolean {
+  const row = readRow(table, key, null)
+  return row !== undefined && verifiesAsOwn(row)
 }
 
 // The Owner's rows a Case held before rows were signed (#1910, rulings of 21 and 22 October

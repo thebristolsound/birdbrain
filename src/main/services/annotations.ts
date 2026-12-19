@@ -2,6 +2,17 @@ import { randomUUID } from 'crypto'
 // eslint-disable-next-line no-restricted-imports -- owns the annotations/annotation_pins aggregate's SQL; repo home resolved by 2026-07-11-capture-row-ownership plan
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
 import { listCaseMembers } from '@main/services/db/caseMemberRepo'
+import { writePinNote } from '@main/services/db/noteRepo'
+import { rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
+import {
+  insertPinNoteRow,
+  ownPinNoteSlot,
+  ownPinsDifferingFromNote,
+  ownPinsWithoutNote,
+  pinCaseId,
+  readPinNote,
+  type PinTable
+} from '@main/services/db/pinNoteRepo'
 import {
   assertLiveReference,
   importedRowCheck,
@@ -16,8 +27,10 @@ import { ident } from '@main/services/logSafe'
 import { assertDrawable } from '@main/services/renderAnnotationsSvg'
 import { memberLeftAt } from '@main/services/sharing/memberLeft'
 import {
+  allocateLocalVersion,
   deleteLocalRow,
   rewriteLocalRow,
+  rowVerifiesAsOwn,
   signLocalRow,
   toWireRows,
   verifyWireRow
@@ -31,6 +44,7 @@ import type {
 } from '@shared/types'
 import type { SaveAnnotationsParams, UpsertAnnotationPinParams } from '@shared/ipc'
 import { hueFor, type RosterHue } from '@shared/memberHues'
+import { noteDocToText, parseNoteDoc } from '@shared/noteDoc'
 
 const SCHEMA_VERSION = 1
 
@@ -40,7 +54,7 @@ const SCHEMA_VERSION = 1
 // pairs have the same columns, keyed by `capture_id` and `exhibit_id`.
 interface Surface {
   layers: 'annotations' | 'exhibit_annotations'
-  pins: 'annotation_pins' | 'exhibit_annotation_pins'
+  pins: PinTable
   column: 'capture_id' | 'exhibit_id'
   // The table that holds the Capture or Exhibit itself, with its Case.
   holder: 'captures' | 'exhibits'
@@ -76,6 +90,7 @@ interface PinRow {
   body: string
   created_at: string
   updated_at: string
+  author_installation_id: string | null
 }
 
 // The stored shapes as they are, unknown kinds included, so the editor still
@@ -118,15 +133,48 @@ function rowToAnnotations(surface: Surface, id: string, row: AnnotationRow): Cap
   }
 }
 
+// A pin as the screens and the report read it: its text by the storage design's read rule, from
+// its Note when one of its author's in its Case holds the id (#2540).
 function rowToPin(id: string, row: PinRow): AnnotationPin {
+  const note = readPinNote({ id: row.id, onId: id, author: row.author_installation_id }, row.body)
   return {
     id: row.id,
     captureId: id,
     number: row.number,
-    body: row.body,
+    body: note.body,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    ...(note.bodyDoc !== null ? { bodyDoc: note.bodyDoc } : {}),
+    noteState: note.state,
+    readOnly: row.author_installation_id !== null
   }
+}
+
+// Writes the text of this installation's pin `pinId` on the Capture or image Exhibit `onId`: its
+// Note and its own copy in one transaction, both signed at one version, so a member receives the
+// two of a pin on a Capture together (storage design, "Writing a pin's text"). When a row of
+// another author or Case holds the id, no Note can be written, and the pin's copy alone takes the
+// text, as plain text.
+function writePinText(
+  surface: Surface,
+  pinId: string,
+  onId: string,
+  text: Pick<UpsertAnnotationPinParams, 'body' | 'bodyDoc'>,
+  now: string
+): void {
+  const version = allocateLocalVersion()
+  const slot = ownPinNoteSlot(pinId, onId)
+  const caseId = pinCaseId(onId)
+  const body =
+    slot.slot === 'taken' || caseId === undefined
+      ? text.bodyDoc !== undefined
+        ? noteDocToText(parseNoteDoc(text.bodyDoc))
+        : text.body
+      : writePinNote({ id: pinId, caseId, onId, ...text, at: now, version })
+  getDb()
+    .prepare(`UPDATE ${surface.pins} SET body = ?, updated_at = ? WHERE id = ?`)
+    .run(body, now, pinId)
+  signLocalRow(surface.pins, { id: pinId }, { deletedAt: null, version })
 }
 
 // A Capture holds one annotation layer per author since migration 39. This
@@ -237,7 +285,7 @@ function ownRows(captureId: string, self: string) {
 // a received row is checked before it is applied. A row with no signature, or an author with no
 // key here, does not.
 function verifiesAsMember(
-  table: 'annotations' | 'annotation_pins',
+  table: 'annotations' | 'annotation_pins' | 'notes',
   key: RowKey,
   author: string,
   publicKeyPem: string | undefined
@@ -293,6 +341,9 @@ export function getCaptureAnnotations(captureId: string, storageRoot: string): A
       const member = members.find((m) => m.installationId === author)
       const { layer, pins, deleted } = authorRows(captureId, author)
       const key = member?.publicKeyPem
+      const shown = pins.map((pin) => rowToPin(captureId, pin))
+      // A pin's text is its Note's, live or deleted, when it has one (#2540).
+      const noted = shown.filter((pin) => pin.noteState === 'note' || pin.noteState === 'deleted')
       return {
         authorInstallationId: author,
         authorName: member?.operatorName ?? null,
@@ -302,10 +353,11 @@ export function getCaptureAnnotations(captureId: string, storageRoot: string): A
           (!layer || verifiesAsMember('annotations', { capture_id: captureId }, author, key)) &&
           [...pins, ...deleted].every((pin) =>
             verifiesAsMember('annotation_pins', { id: pin.id }, author, key)
-          ),
+          ) &&
+          noted.every((pin) => verifiesAsMember('notes', { id: pin.id }, author, key)),
         hasLayer: layer !== undefined,
         layer: layer ? memberLayer(captureId, layer) : null,
-        pins: pins.map((pin) => rowToPin(captureId, pin)),
+        pins: shown,
         deletedPins: deleted.map((pin) => pin.number)
       }
     })
@@ -394,16 +446,8 @@ function writePin(surface: Surface, params: UpsertAnnotationPinParams): Annotati
         throw new Error(`Pin ${params.id} is not on ${params.captureId}`)
       }
       if (held) {
-        db.prepare(`UPDATE ${pins} SET body = ?, updated_at = ? WHERE id = ?`).run(
-          params.body,
-          now,
-          params.id
-        )
-        signLocalRow(pins, { id: params.id }, { deletedAt: null })
-        return rowToPin(
-          params.captureId,
-          db.prepare(`SELECT * FROM ${pins} WHERE id = ?`).get(params.id) as PinRow
-        )
+        writePinText(surface, params.id, params.captureId, params, now)
+        return rowToPin(params.captureId, ownPin(surface, params.id)!)
       }
     }
 
@@ -426,14 +470,11 @@ function writePin(surface: Surface, params: UpsertAnnotationPinParams): Annotati
     const number = row.next
 
     db.prepare(
-      `INSERT INTO ${pins} (id, ${column}, number, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(id, params.captureId, number, params.body, now, now)
-    signLocalRow(pins, { id })
+      `INSERT INTO ${pins} (id, ${column}, number, body, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?)`
+    ).run(id, params.captureId, number, now, now)
+    writePinText(surface, id, params.captureId, params, now)
 
-    return rowToPin(
-      params.captureId,
-      db.prepare(`SELECT * FROM ${pins} WHERE id = ?`).get(id) as PinRow
-    )
+    return rowToPin(params.captureId, ownPin(surface, id)!)
   })
 }
 
@@ -490,12 +531,17 @@ export function upsertPin(params: UpsertAnnotationPinParams): AnnotationPin {
 // reads that Capture, when this installation's own rows are removed.
 // An image Exhibit's pins keep the same record, by the same rules (#2552): the storage design's
 // deleting and restoring rules name pins, not the table that holds them.
+//
+// The pin's Note is deleted with it, at the same version, unless it was already deleted (storage
+// design, "Deleting and restoring"). Its record stays in every Case too, for Undo.
 export function deletePin(pinId: string): void {
   deleteOwnPin(CAPTURE, pinId)
 }
 
 // Undo and redo of a pin's removal. A pin this installation does not hold, or another member's,
-// is refused: there is nothing of its own to bring back.
+// is refused: there is nothing of its own to bring back. Its Note comes back with it only when the
+// same act deleted it, which the shared version shows: a Note the Operator deleted on purpose
+// before deleting the pin stays deleted.
 export function restorePin(pinId: string): AnnotationPin {
   return restoreOwnPin(CAPTURE, pinId)
 }
@@ -504,7 +550,13 @@ function deleteOwnPin(surface: Surface, pinId: string): void {
   withTransaction(() => {
     const row = ownPin(surface, pinId)
     if (!row || row.deleted_at !== null) return
-    signLocalRow(surface.pins, { id: pinId }, { deletedAt: new Date().toISOString() })
+    const version = allocateLocalVersion()
+    const deletedAt = new Date().toISOString()
+    signLocalRow(surface.pins, { id: pinId }, { deletedAt, version })
+    const slot = ownPinNoteSlot(pinId, row.owner_id)
+    if (slot.slot === 'own' && !slot.deleted) {
+      signLocalRow('notes', { id: pinId }, { deletedAt, version })
+    }
   })
 }
 
@@ -512,9 +564,16 @@ function restoreOwnPin(surface: Surface, pinId: string): AnnotationPin {
   return withTransaction(() => {
     const row = ownPin(surface, pinId)
     if (!row) throw new Error(`Pin ${pinId} is not held, so it cannot be restored`)
-    if (row.deleted_at !== null) signLocalRow(surface.pins, { id: pinId }, { deletedAt: null })
-    const stored = ownPin(surface, pinId)!
-    return rowToPin(stored.owner_id, stored)
+    if (row.deleted_at !== null) {
+      const version = allocateLocalVersion()
+      const note = readRow('notes', { id: pinId }, null)
+      const slot = ownPinNoteSlot(pinId, row.owner_id)
+      if (slot.slot === 'own' && slot.deleted && note?.version === row.version) {
+        signLocalRow('notes', { id: pinId }, { deletedAt: null, version })
+      }
+      signLocalRow(surface.pins, { id: pinId }, { deletedAt: null, version })
+    }
+    return rowToPin(row.owner_id, ownPin(surface, pinId)!)
   })
 }
 
@@ -523,6 +582,13 @@ function restoreOwnPin(surface: Surface, pinId: string): AnnotationPin {
 // members at its first share, and a Case Archive would carry it.
 const OWN_DELETED_PIN_TEXT = `p.author_installation_id IS NULL AND p.deleted_at IS NOT NULL
   AND p.body <> ''`
+
+// This installation's deleted Notes whose text is not yet emptied (#2540). A pin's Note is kept as
+// a tombstone in every Case, for Undo, and outlives its pin when the pin's Capture is deleted from
+// a Case nobody shared; any other Note of such a Case is removed when deleted, so a tombstone of
+// this installation's there holds deleted text whichever it is.
+const OWN_DELETED_NOTE_TEXT = `n.author_installation_id IS NULL AND n.deleted_at IS NOT NULL
+  AND (n.title <> '' OR n.body <> '' OR n.body_doc IS NOT NULL)`
 
 // This installation's deleted pins with a note on the Case's Captures or image Exhibits.
 function ownDeletedPinTextIn(surface: Surface, caseId: string): string[] {
@@ -537,8 +603,9 @@ function ownDeletedPinTextIn(surface: Surface, caseId: string): string[] {
 }
 
 // Empties the note of this installation's deleted pins on the Case's Captures and image Exhibits,
-// signing each row again when it verified before. The first share calls it in the transaction
-// that marks the Case shared, before any row is offered. Returns the number of pins emptied.
+// and the text of its deleted Notes in the Case, signing each row again when it verified before.
+// The first share calls it in the transaction that marks the Case shared, before any row is
+// offered. Returns the number of pins emptied.
 export function emptyDeletedPinText(caseId: string): number {
   return withTransaction(() => {
     let emptied = 0
@@ -548,6 +615,18 @@ export function emptyDeletedPinText(caseId: string): number {
         rewriteLocalRow(surface.pins, { id }, () => empty.run(id))
         emptied++
       }
+    }
+    const noteIds = getDb()
+      .prepare(`SELECT n.id FROM notes n WHERE n.case_id = ? AND ${OWN_DELETED_NOTE_TEXT}`)
+      .pluck()
+      .all(caseId) as string[]
+    const emptyNote = getDb().prepare(
+      `UPDATE notes SET title = '', body = '', body_doc = NULL
+        WHERE id = ? AND author_installation_id IS NULL`
+    )
+    for (const id of noteIds) {
+      rewriteLocalRow('notes', { id }, () => emptyNote.run(id))
+      rewriteReferencesForNote(id, [])
     }
     return emptied
   })
@@ -563,7 +642,12 @@ export function emptyUnsharedDeletedPinText(): number {
        JOIN cases k ON k.id = h.case_id
       WHERE k.shared_at IS NULL AND ${OWN_DELETED_PIN_TEXT}`
   const caseIds = getDb()
-    .prepare(`${unshared(CAPTURE)} UNION ${unshared(EXHIBIT)}`)
+    .prepare(
+      `${unshared(CAPTURE)} UNION ${unshared(EXHIBIT)}
+       UNION
+       SELECT n.case_id FROM notes n JOIN cases k ON k.id = n.case_id
+        WHERE k.shared_at IS NULL AND ${OWN_DELETED_NOTE_TEXT}`
+    )
     .pluck()
     .all() as string[]
   let emptied = 0
@@ -577,17 +661,65 @@ export function emptyUnsharedDeletedPinText(): number {
   return emptied
 }
 
+interface OwnPinRow extends PinRow {
+  version: number
+  deleted_at: string | null
+  // The Capture or image Exhibit the pin is on.
+  owner_id: string
+}
+
 // This installation's own pin, deleted or not, with the id of what it is on.
-function ownPin(
-  surface: Surface,
-  pinId: string
-): (PinRow & { deleted_at: string | null; owner_id: string }) | undefined {
+function ownPin(surface: Surface, pinId: string): OwnPinRow | undefined {
   return getDb()
     .prepare(
       `SELECT *, ${surface.column} AS owner_id FROM ${surface.pins}
         WHERE id = ? AND author_installation_id IS NULL`
     )
-    .get(pinId) as (PinRow & { deleted_at: string | null; owner_id: string }) | undefined
+    .get(pinId) as OwnPinRow | undefined
+}
+
+// The startup step of the storage design ("Pins that exist today", #2540): each of this
+// installation's live pins with no row under its id gets a Note that holds its text. Its `body` is
+// not changed. The Note is signed only when the pin's own row verifies under this installation's
+// key; a pin from an imported archive, or from before rows were signed, can be someone else's
+// work, and its Note is left unsigned for the first share to rule on (signOwnUnsignedRows). One
+// Case at a time; a failure in one Case is logged and the rest go on. After the signing key loads
+// and before the sync service starts. Returns the number of Notes written.
+export function writeOwnPinNotes(): number {
+  const byCase = new Map<string, ReturnType<typeof ownPinsWithoutNote>>()
+  for (const pin of ownPinsWithoutNote()) {
+    byCase.set(pin.caseId, [...(byCase.get(pin.caseId) ?? []), pin])
+  }
+  let written = 0
+  for (const [caseId, pins] of byCase) {
+    try {
+      withTransaction(() => {
+        for (const pin of pins) {
+          const signed = rowVerifiesAsOwn(pin.table, { id: pin.id })
+          insertPinNoteRow({ ...pin, bodyDoc: null })
+          if (signed) signLocalRow('notes', { id: pin.id })
+        }
+      })
+      written += pins.length
+    } catch (err) {
+      logger.error('db', 'db.pin_notes_failed', { caseId: ident(caseId) }, err)
+    }
+  }
+  // How many pins differ from their Note: the count an older release leaves by editing `body`
+  // alone, which the step reports and does not settle, since copying `body` over a Note would drop
+  // its Mentions.
+  const differing = ownPinsDifferingFromNote()
+  if (written > 0) logger.info('db', 'db.pin_notes_written', { count: written })
+  if (differing > 0) logger.info('db', 'db.pin_notes_differ', { count: differing })
+  return written
+}
+
+// An earlier archive still restores (storage design, "Case Archive"): after its notes land, in the
+// same transaction, each live pin it brought with no author and no Note gets an unsigned Note with
+// its text, as the startup step writes for an imported pin. Another member's pin keeps its own
+// text until that member writes its Note.
+export function writeImportedPinNotes(caseId: string): void {
+  for (const pin of ownPinsWithoutNote(caseId)) insertPinNoteRow({ ...pin, bodyDoc: null })
 }
 
 // --- Image Exhibits (#2552) ---
@@ -739,7 +871,41 @@ export function collectAnnotationPinsForCase(caseId: string): Record<string, unk
   )
 }
 
-export function importAnnotationRows(rows: Record<string, unknown>[], ctx: ImportCtx): void {
+// A layer's shapes with each pin under the id the import gave its row: left naming the old id, the
+// note's editor and Delete on this copy would act on the pin it was copied from. A pin whose row the
+// archive does not carry on this Capture or image gets an id of its own, since another Case here may
+// hold the one it names. A layer can draw one, such as a pin whose row a sync refused. Text that
+// holds no list of shapes is kept as it is, for the reader to report.
+function remapShapePins(
+  shapesJson: unknown,
+  carried: ReadonlySet<unknown>,
+  ctx: ImportCtx
+): unknown {
+  if (typeof shapesJson !== 'string') return shapesJson
+  let shapes: unknown
+  try {
+    shapes = JSON.parse(shapesJson)
+  } catch {
+    return shapesJson
+  }
+  if (!Array.isArray(shapes)) return shapesJson
+  let renamed = false
+  const next = shapes.map((shape: { kind?: unknown; pinId?: unknown } | null) => {
+    if (shape?.kind !== 'pin' || typeof shape.pinId !== 'string') return shape
+    const pinId = carried.has(shape.pinId) ? ctx.mapId(shape.pinId) : randomUUID()
+    if (pinId === shape.pinId) return shape
+    renamed = true
+    return { ...shape, pinId }
+  })
+  return renamed ? JSON.stringify(next) : shapesJson
+}
+
+// `pins` are the archive's rows for importAnnotationPinRows, which the layers draw.
+export function importAnnotationRows(
+  rows: Record<string, unknown>[],
+  pins: Record<string, unknown>[],
+  ctx: ImportCtx
+): void {
   const insert = getDb().prepare(
     `INSERT INTO annotations (capture_id, schema_version, shapes_json, image_width, image_height, updated_at, updated_by,
        author_installation_id, version, deleted_at, row_signature)
@@ -751,10 +917,11 @@ export function importAnnotationRows(rows: Record<string, unknown>[], ctx: Impor
     // The archive's Capture must have been imported: no key checks it since v41 (#1877).
     assertLiveReference('annotations', { capture_id: captureId }, 'An archived annotation layer')
     inCase(captureId, 'Capture')
+    const carried = new Set(pins.filter((p) => p.capture_id === a.capture_id).map((p) => p.id))
     insert.run(
       captureId,
       a.schema_version ?? null,
-      a.shapes_json ?? null,
+      remapShapePins(a.shapes_json, carried, ctx) ?? null,
       a.image_width ?? null,
       a.image_height ?? null,
       a.updated_at ?? null,
@@ -813,35 +980,6 @@ export function collectExhibitAnnotationPinsForCase(caseId: string): Record<stri
   return rows.map((p) =>
     p.author_installation_id === null && p.deleted_at !== null ? { ...p, body: '' } : p
   )
-}
-
-// A layer's shapes with each pin under the id the import gave its row: left naming the old id, the
-// note's editor and Delete on this copy would act on the pin it was copied from. A pin whose row the
-// archive does not carry on this image gets an id of its own, since another Case here may hold the one
-// it names. A layer can draw one, such as a pin whose row a sync refused. Text that holds no list of
-// shapes is kept as it is, for the reader to report.
-function remapShapePins(
-  shapesJson: unknown,
-  carried: ReadonlySet<unknown>,
-  ctx: ImportCtx
-): unknown {
-  if (typeof shapesJson !== 'string') return shapesJson
-  let shapes: unknown
-  try {
-    shapes = JSON.parse(shapesJson)
-  } catch {
-    return shapesJson
-  }
-  if (!Array.isArray(shapes)) return shapesJson
-  let renamed = false
-  const next = shapes.map((shape: { kind?: unknown; pinId?: unknown } | null) => {
-    if (shape?.kind !== 'pin' || typeof shape.pinId !== 'string') return shape
-    const pinId = carried.has(shape.pinId) ? ctx.mapId(shape.pinId) : randomUUID()
-    if (pinId === shape.pinId) return shape
-    renamed = true
-    return { ...shape, pinId }
-  })
-  return renamed ? JSON.stringify(next) : shapesJson
 }
 
 // `pins` are the archive's rows for importExhibitAnnotationPinRows, which the layers draw.

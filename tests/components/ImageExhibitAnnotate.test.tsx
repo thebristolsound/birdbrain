@@ -59,6 +59,8 @@ import {
   resetLayersStore,
   useLayersStore
 } from '@renderer/components/captures/annotation/layersStore'
+import { choosePin } from '@renderer/components/captures/annotation/openPin'
+import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { CAPTURE_A, CAPTURES } from '../renderer/dataFixtures'
@@ -246,6 +248,36 @@ describe('an image Exhibit on the Data screen (#2552)', () => {
     // Another image opens with its own shown.
     await showImage('img-b', 'dock.jpg')
     expect(screen.getByRole('button', { name: 'Hide annotations' })).toBeTruthy()
+  })
+
+  // From a pin note in Notes, or a pin note search result (#2540).
+  it('opens the editor of an image it is asked for, whatever the table shows, and once', async () => {
+    useAppStore.getState().openImageExhibit('img-b')
+    const { unmount } = renderExplorer()
+    expect(await screen.findByTestId('image-pins')).toBeTruthy()
+    await waitFor(() => expect(getAnnotations).toHaveBeenCalledWith('img-b'))
+    expect(useAppStore.getState().imageRequest).toBeNull()
+    unmount()
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-img-b')).toBeTruthy()
+    expect(screen.queryByTestId('image-pins')).toBeNull()
+  })
+
+  // An image shows one person's annotations: this Operator's once they have drawn on it (#2540).
+  it("opens the image with its annotations when the pin asked for is a member's, not shown there", async () => {
+    choosePin({ captureId: 'img-a', onImage: true }, 'their-pin')
+    renderExplorer()
+    expect(await screen.findByTestId('image-pins')).toBeTruthy()
+    await waitFor(() => expect(screen.getByTestId('editor-canvas').textContent).toBe('saved'))
+    await waitFor(() => expect(usePinFocusStore.getState().request).toBeNull())
+  })
+
+  it('drops a request for an image this Case does not hold', async () => {
+    useAppStore.getState().openImageExhibit('gone')
+    renderExplorer()
+    expect(await screen.findByTestId('artifact-row-img-b')).toBeTruthy()
+    await waitFor(() => expect(useAppStore.getState().imageRequest).toBeNull())
+    expect(screen.queryByTestId('image-pins')).toBeNull()
   })
 
   it('starts the editor with Annotate and with E, without the Redaction tool or its key', async () => {

@@ -4,6 +4,7 @@ import { EMPTY_NOTE_DOC } from '@shared/noteDoc'
 import { useNotesMutations } from '@renderer/lib/api/notes'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 import { useTimeTick } from '@renderer/hooks/useTimeTick'
+import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
 
 interface QuickNotesBlockProps {
   caseId: string
@@ -57,7 +58,7 @@ export function QuickNotesBlock({ caseId, notes }: QuickNotesBlockProps) {
             >
               <div className="flex items-baseline gap-2">
                 <span className="flex-1 truncate font-display text-xs font-semibold text-text-primary">
-                  {note.title || '(Untitled note)'}
+                  {noteLabel(note)}
                 </span>
                 <span className="shrink-0 font-mono text-[10px] text-text-faint">
                   {formatRelativeTime(note.createdAt, now)}

@@ -782,9 +782,10 @@ describe('working-layer rows (#1512)', () => {
         getPublicKeyPem()
       )
     ).toBe(true)
-    expect(listNotes(caseId)).toEqual([])
+    // The pin's own Note (#2540) is the one note left.
+    expect(listNotes(caseId).map((n) => n.id)).toEqual([pin.id])
     expect(getNote(note.id)).toBeUndefined()
-    expect(getNoteCount(caseId)).toBe(0)
+    expect(getNoteCount(caseId)).toBe(1)
     expect(searchNotes(caseId, 'searchable')).toEqual([])
     expect(updateNote({ id: note.id, title: 'x' })).toBeUndefined()
     expect(deleteNote(note.id)).toBe(false)
@@ -806,6 +807,8 @@ describe('working-layer rows (#1512)', () => {
     expect(raw('annotation_pins', 'id = ?', pin.id)!.deleted_at).not.toBeNull()
     // Only its number stays in sight, for the Pins tab's row of a retired number (#2541).
     expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [], deletedPins: [pin.number] })
+    // Its Note is deleted with it.
+    expect(listNotes(caseId)).toEqual([])
   })
 
   it('restores a tombstoned application or tag when it is applied or named again', () => {

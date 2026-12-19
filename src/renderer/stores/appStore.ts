@@ -63,6 +63,14 @@ interface AppState {
     lastError?: { message: string; timestamp: string }
   }
   commandPaletteOpen: boolean
+  // The search over the Case's pin notes (#2548): the text it opens with, or null while closed.
+  // `opening` tells one opening from the next, which can come during the exit animation.
+  pinSearch: { query: string; opening: number } | null
+  // A text handed to the Case's own search, which takes it and the caret. A new object each time,
+  // so the same text can be handed over twice.
+  caseSearchRequest: { query: string } | null
+  // An image Exhibit to open in its editor on the Data screen, which takes it (#2540).
+  imageRequest: string | null
   // The Case the launched browser's start dialog is open for, or null while it is closed or
   // open with no Case named.
   startDialogCaseId: string | null
@@ -128,6 +136,12 @@ interface AppState {
   setExtensionConnection: (event: ExtensionConnectionEvent) => void
   setCommandPaletteOpen: (open: boolean) => void
   toggleCommandPalette: () => void
+  openPinSearch: (query?: string) => void
+  closePinSearch: () => void
+  searchWholeCase: (query: string) => void
+  takeCaseSearchRequest: () => void
+  openImageExhibit: (exhibitId: string) => void
+  takeImageRequest: () => void
   openStartDialog: (caseId: string) => void
   openStartDialogPicker: () => void
   closeStartDialog: () => void
@@ -211,6 +225,8 @@ function capCaptureEvents(events: CaptureEvent[]): CaptureEvent[] {
   return kept.slice(0, MAX_CAPTURE_EVENTS)
 }
 
+let pinSearchOpenings = 0
+
 export const useAppStore = create<AppState>((set) => ({
   sessionActive: false,
   activeCaseId: null,
@@ -231,6 +247,9 @@ export const useAppStore = create<AppState>((set) => ({
   captureEvents: [],
   captureStats: { successCount: 0, failCount: 0, skipCount: 0 },
   commandPaletteOpen: false,
+  pinSearch: null,
+  caseSearchRequest: null,
+  imageRequest: null,
   startDialogCaseId: null,
   startDialogPicking: false,
   captureSessionPanelHidden: false,
@@ -261,6 +280,13 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   toggleCommandPalette: () => set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
+  openPinSearch: (query = '') => set({ pinSearch: { query, opening: ++pinSearchOpenings } }),
+  closePinSearch: () => set({ pinSearch: null }),
+  // Closes the pin note search in the same step, so its focus goes back before the field takes it.
+  searchWholeCase: (query) => set({ pinSearch: null, caseSearchRequest: { query } }),
+  takeCaseSearchRequest: () => set({ caseSearchRequest: null }),
+  openImageExhibit: (exhibitId) => set({ imageRequest: exhibitId }),
+  takeImageRequest: () => set({ imageRequest: null }),
   openStartDialog: (caseId) => set({ startDialogCaseId: caseId, startDialogPicking: false }),
   openStartDialogPicker: () => set({ startDialogCaseId: null, startDialogPicking: true }),
   closeStartDialog: () => set({ startDialogCaseId: null, startDialogPicking: false }),

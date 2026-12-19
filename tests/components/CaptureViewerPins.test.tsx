@@ -5,8 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Profiler, type ReactNode } from 'react'
 import type { AnnotationPin, AnnotationShape, Capture } from '@shared/types'
 import type { SaveAnnotationsParams, UpsertAnnotationPinParams } from '@shared/ipc'
+import { noteDocToText } from '@shared/noteDoc'
 
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
   useParams: () => ({ caseId: 'case1' })
 }))
 
@@ -110,7 +112,9 @@ function record(id: string, number: number, body: string): AnnotationPin {
   return { id, captureId: 'cap1', number, body, createdAt: at, updatedAt: at }
 }
 
-function storePin({ id, body }: UpsertAnnotationPinParams): AnnotationPin {
+// A note written in the pin's editor arrives as a document; main stores its text (#2540).
+function storePin({ id, body: plain, bodyDoc }: UpsertAnnotationPinParams): AnnotationPin {
+  const body = bodyDoc ? noteDocToText(JSON.parse(bodyDoc)) : plain
   const held = pins.find((p) => p.id === id)
   const next = held
     ? { ...held, body }
@@ -252,6 +256,10 @@ beforeEach(() => {
   save = vi.fn(async (params: SaveAnnotationsParams) => storeLayer(params))
   fakeBridge({
     captures: { list: vi.fn(async () => captureList), getContent: vi.fn(async () => 'AAAA') },
+    cases: { get: vi.fn(async () => ({ id: 'case1', name: 'Ferry Line' })) },
+    notes: { list: vi.fn(async () => []) },
+    selectors: { list: vi.fn(async () => []), matchCounts: vi.fn(async () => ({})) },
+    tags: { list: vi.fn(async () => []), usageCounts: vi.fn(async () => ({})) },
     annotations: {
       get: getAnnotations,
       save,
@@ -302,14 +310,25 @@ async function expectPaired() {
   await waitFor(() => expect(pins.map((p) => p.id).sort()).toEqual(markerPinIds().sort()))
 }
 
+// The pin's note is the Notes editor; text goes in as a transaction, as a keystroke does.
+type EditorElement = HTMLElement & {
+  editor: { commands: { insertContent(text: string): void }; getText(): string }
+}
+const noteEditor = async () =>
+  ((await screen.findByTestId('pin-note-input')) as EditorElement).editor
+async function typeNote(text: string) {
+  const editor = await noteEditor()
+  await act(async () => {
+    editor.commands.insertContent(text)
+  })
+}
+
 async function dropPin(note?: string) {
   const before = markers().length
   fireEvent.click(screen.getByText('drop pin'))
   await waitFor(() => expect(markers()).toHaveLength(before + 1))
   if (note === undefined) return
-  fireEvent.change(screen.getByPlaceholderText('What does this pin mark?'), {
-    target: { value: note }
-  })
+  await typeNote(note)
   fireEvent.click(button('Add pin'))
   await waitFor(() => expect(pins.at(-1)?.body).toBe(note))
 }
@@ -745,7 +764,7 @@ describe('a save that fails after the Operator has moved to the next Capture', (
 // layer read after one save can still be there when the next save finishes.
 describe('a change made around an autosave', () => {
   const undo = () => fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
-  const noteBox = () => screen.getByPlaceholderText('What does this pin mark?')
+  const noteText = async () => (await noteEditor()).getText()
 
   // Drops a pin, undoes it while the save that holds it is being written, and
   // lets that save finish.
@@ -809,7 +828,7 @@ describe('a change made around an autosave', () => {
     const finish = holdNextSave()
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1), { timeout: 3000 })
     await dropPin()
-    fireEvent.change(noteBox(), { target: { value: 'Half typed' } })
+    await typeNote('Half typed')
     finish()
     await waitFor(() => expect(readAt).toBe(1))
     await settle()
@@ -817,10 +836,10 @@ describe('a change made around an autosave', () => {
 
     await waitFor(() => expect(saves).toBe(2), { timeout: 3000 })
     await settle()
-    expect(noteBox()).toHaveProperty('value', 'Half typed')
+    expect(await noteText()).toBe('Half typed')
     reads.answerAll()
     await settle()
-    expect(noteBox()).toHaveProperty('value', 'Half typed')
+    expect(await noteText()).toBe('Half typed')
     expect(markers()).toEqual(['pin 1 at 400'])
   })
 

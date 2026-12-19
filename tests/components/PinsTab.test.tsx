@@ -86,6 +86,28 @@ describe('PinsTab', () => {
     expect((screen.getByTestId('pins-filter') as HTMLInputElement).value).toBe('')
   })
 
+  it('offers the search over the Case with the same text when no pin matches', () => {
+    renderTab()
+    fireEvent.change(screen.getByTestId('pins-filter'), { target: { value: ' zebra ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search the Case' }))
+    expect(useAppStore.getState().pinSearch?.query).toBe('zebra')
+    useAppStore.getState().closePinSearch()
+  })
+
+  it('offers the same search on a Capture with no pins, where nothing can match', () => {
+    renderTab([], [1])
+    fireEvent.change(screen.getByTestId('pins-filter'), { target: { value: 'zebra' } })
+    expect(screen.getByTestId('pins-tab-no-match').textContent).toContain(
+      'No pins match “zebra” here'
+    )
+    expect(screen.queryByTestId('pins-tab-empty')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Search the Case' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(screen.getByTestId('pins-tab-empty')).toBeDefined()
+    expect(screen.queryByTestId('pins-tab-no-match')).toBeNull()
+  })
+
   it('clears the filter on Escape, then gives the keys back', () => {
     renderTab()
     const field = screen.getByTestId('pins-filter') as HTMLInputElement

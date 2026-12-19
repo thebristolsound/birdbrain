@@ -261,6 +261,7 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
           updated_by: 'Op'
         }
       ],
+      [],
       identity
     )
     importAnnotationPinRows(
@@ -304,7 +305,7 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
       importSelectorRows(src.selectors, ctx)
       importSelectorMatchRows(src.selectorMatches, ctx)
       importCaptureFavoriteRows(src.captureFavorites, ctx)
-      importAnnotationRows(src.annotations, ctx)
+      importAnnotationRows(src.annotations, src.annotationPins, ctx)
       importAnnotationPinRows(src.annotationPins, ctx)
       importExtractedDataRows(src.extractedData, ctx)
       importWaybackRefRows(src.captureArchiveRefs, ctx)

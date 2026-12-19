@@ -287,7 +287,7 @@ test.describe('Annotations', () => {
       page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height * 0.3)
     const dropPin = async (dx: number, note: string) => {
       await clickStage(dx)
-      await page.getByPlaceholder('What does this pin mark?').fill(note)
+      await page.getByTestId('pin-note-input').fill(note)
       await tool('Add pin').click()
       await expect(legend).toContainText(note)
     }
@@ -385,7 +385,7 @@ test.describe('Annotations', () => {
     const at = (dx: number) => ({ x: box.x + box.width / 2 + dx, y: box.y + box.height * 0.3 })
     const dropPin = async (dx: number, note: string) => {
       await page.mouse.click(at(dx).x, at(dx).y)
-      await page.getByPlaceholder('What does this pin mark?').fill(note)
+      await page.getByTestId('pin-note-input').fill(note)
       await tool('Add pin').click()
       await expect(page.getByTestId('pin-popover')).toHaveCount(0)
     }
@@ -1068,7 +1068,7 @@ test.describe('Annotations on an image Exhibit', () => {
     await page.keyboard.press('p')
     const pinAt = at(760, 300)
     await page.mouse.click(pinAt.x, pinAt.y)
-    await page.getByPlaceholder('What does this pin mark?').fill('Ferry moored at North Pier')
+    await page.getByTestId('pin-note-input').fill('Ferry moored at North Pier')
     await page.getByRole('button', { name: 'Add pin', exact: true }).click()
     // The Pins tab sits beside the image's editor, where the Capture viewer's tabs are not shown.
     await expect(page.getByTestId('image-pins').getByTestId('pins-tab-row')).toContainText(
@@ -1118,6 +1118,52 @@ test.describe('Annotations on an image Exhibit', () => {
     await page.getByTestId('row-verify').click()
     await openNode(page, 'integrity-exceptions')
     await expect(page.getByTestId('bucket-verified')).toHaveText('1 verified')
+  })
+
+  // #2540, #2548: the note of a pin on an image is a Note in the Case, and leads back to the pin.
+  test('opens an image at a pin from the pin note search and from Notes', async ({
+    electronApp,
+    page
+  }) => {
+    test.setTimeout(90000)
+    const caseId = await createCase(page, 'Image pins')
+    const bytes = Buffer.from(await paint(page, 600, 400, 'image/png'), 'base64')
+    const ids = await commitImages(electronApp, page, caseId, { 'berth.png': bytes })
+    const pinId = await page.evaluate(async (captureId) => {
+      const { annotations } = (window as unknown as Win).birdbrain
+      const pin = await annotations.upsertPin({ captureId, body: 'Moored at the far berth' })
+      await annotations.save({
+        captureId,
+        shapes: [{ kind: 'pin', id: 'shape-1', x: 300, y: 200, number: 1, pinId: pin.id }],
+        imageWidth: 600,
+        imageHeight: 400
+      })
+      return pin.id
+    }, ids['berth.png'])
+    const chosen = page
+      .getByTestId('image-pins')
+      .locator(`[data-testid="pins-tab-row"][data-pin-id="${pinId}"]`)
+
+    await page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/notes`
+    }, caseId)
+    // The pin was written past the app's own writes, after the overview had read the notes.
+    await page.reload()
+    await expect(page.getByTestId(`note-row-${pinId}`)).toContainText('Pin 1 · berth.png')
+    await page.keyboard.press('Control+Shift+F')
+    await page.getByTestId('pin-note-search-input').fill('far berth')
+    await expect(page.getByTestId('pin-note-search-group')).toContainText('Image Exhibit')
+    await page.keyboard.press('Enter')
+    await page.waitForURL(/\/data/, { timeout: 10000 })
+    await expect(chosen).toHaveAttribute('aria-current', 'true', { timeout: 10000 })
+
+    await page.evaluate((id) => {
+      window.location.hash = `/cases/${id}/notes`
+    }, caseId)
+    await page.getByTestId(`note-row-${pinId}`).click()
+    await page.getByRole('button', { name: 'Show on image' }).click()
+    await page.waitForURL(/\/data/, { timeout: 10000 })
+    await expect(chosen).toHaveAttribute('aria-current', 'true', { timeout: 10000 })
   })
 
   test('takes text labels and freehand strokes, and shows them while reading', async ({

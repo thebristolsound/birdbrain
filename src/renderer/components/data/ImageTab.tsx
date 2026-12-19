@@ -455,6 +455,7 @@ export function ImageExhibitEditor({
       <div className="@container/viewer flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
         <ScreenshotTabPanel
           key={exhibitId}
+          caseId={caseId}
           captureId={exhibitId}
           imageUrl={data.dataUrl}
           title={name}
@@ -465,6 +466,7 @@ export function ImageExhibitEditor({
           onStopAnnotating={onDone}
           overlayVisible={overlayVisible}
           setOverlayVisible={setOverlayVisible}
+          layers={false}
           redaction={false}
           backLeaves
           placeAtFit

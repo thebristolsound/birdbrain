@@ -35,7 +35,8 @@ const noteRepo = vi.hoisted(() => ({
   updateNote: vi.fn(),
   deleteNote: vi.fn(),
   getNoteCount: vi.fn(),
-  searchNotes: vi.fn()
+  searchPinNotes: vi.fn(),
+  searchShownNotes: vi.fn()
 }))
 const noteReferenceRepo = vi.hoisted(() => ({
   MentionCaseMismatchError,
@@ -49,6 +50,8 @@ vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/extractedDataRepo', () => extractedDataRepo)
 vi.mock('@main/services/db/noteRepo', () => noteRepo)
 vi.mock('@main/services/db/noteReferenceRepo', () => noteReferenceRepo)
+const captureDeletions = vi.hoisted(() => vi.fn())
+vi.mock('@main/services/captureDeletions', () => ({ captureDeletions }))
 
 const { noteHandlers } = await import('@main/ipc/noteHandlers')
 
@@ -65,6 +68,15 @@ describe('noteHandlers', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('answers who deleted the Captures of a Case', () => {
+    const { handlers } = setup()
+    const deletions = [{ captureId: 'cap', operatorName: 'J. Lind', timestamp: '2026-12-13' }]
+    captureDeletions.mockReturnValueOnce(deletions)
+    expect(handlers['notes:captureDeletions'](caller, 'c1')).toBe(deletions)
+    expect(captureDeletions).toHaveBeenCalledWith('c1')
+    expect(() => handlers['notes:captureDeletions'](caller, 7 as never)).toThrow(IpcFailure)
   })
 
   it('maps cross-case anchor and mention errors on notes:create and notes:update', () => {
@@ -122,7 +134,7 @@ describe('noteHandlers', () => {
 
   it('maps FTS5 errors on notes:search and search:query to SEARCH_FAILED', () => {
     const { handlers } = setup()
-    noteRepo.searchNotes.mockImplementationOnce(() => {
+    noteRepo.searchShownNotes.mockImplementationOnce(() => {
       throw new Error('fts5 syntax error')
     })
     captureRepo.searchCaptures.mockImplementationOnce(() => {
@@ -140,6 +152,16 @@ describe('noteHandlers', () => {
         expect(err).toMatchObject({ code: 'SEARCH_FAILED' })
       }
     }
+  })
+
+  it('searches pin notes, and refuses a payload that is not two strings', () => {
+    const { handlers } = setup()
+    noteRepo.searchPinNotes.mockReturnValueOnce([])
+    expect(handlers['notes:searchPins'](caller, 'c1', 'ferry')).toEqual([])
+    expect(noteRepo.searchPinNotes).toHaveBeenCalledWith('c1', 'ferry')
+    expect(() => handlers['notes:searchPins'](caller, 'c1', undefined as never)).toThrow(
+      'Invalid pin note search'
+    )
   })
 
   it('forwards extractedData:* channels including reprocess', async () => {

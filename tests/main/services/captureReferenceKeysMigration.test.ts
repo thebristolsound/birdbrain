@@ -147,7 +147,8 @@ describe('migration v41 (Capture references checked in code)', () => {
       expect(after[table].sql, table).toEqual(before[table].sql)
       expect(after[table], table).toEqual(current[table])
     }
-    expect(after.notes.rows.map((r) => (r as Row).stored_rowid)).toEqual([1, 3])
+    // The two written notes and the two pins' Notes.
+    expect(after.notes.rows.map((r) => (r as Row).stored_rowid)).toEqual([1, 3, 4, 5])
     expect(after.annotations.keys).toEqual([])
     expect(after.annotation_pins.keys).toEqual([])
     expect(after.exhibit_tags.keys).toEqual([

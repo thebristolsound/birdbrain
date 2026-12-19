@@ -159,6 +159,21 @@ describe('annotations service', () => {
     expect(storedText().sort()).toEqual([UNKNOWN_KIND_LAYER, JSON.stringify([RECT])].sort())
   })
 
+  // A known answer for the pin notes of #2540: a pin an earlier release wrote has its text in its
+  // own row and no Note, and that text is what the pin shows.
+  it('reads the text of a pin an earlier release wrote, which has no Note', () => {
+    const cap = makeCapture()
+    getDb()
+      .prepare(
+        `INSERT INTO annotation_pins (id, capture_id, number, body, created_at, updated_at)
+         VALUES ('older-pin', ?, 1, 'Older text', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')`
+      )
+      .run(cap.id)
+    expect(getAnnotations(cap.id).pins.map((p) => [p.id, p.number, p.body])).toEqual([
+      ['older-pin', 1, 'Older text']
+    ])
+  })
+
   it('returns empty bundle for capture with no annotations', () => {
     const cap = makeCapture()
     const bundle = getAnnotations(cap.id)

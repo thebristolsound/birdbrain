@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import type { AnnotationShape, Capture } from '@shared/types'
 
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
   useParams: () => ({ caseId: 'case1' })
 }))
 

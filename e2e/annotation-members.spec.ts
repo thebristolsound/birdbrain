@@ -248,6 +248,27 @@ test.describe("another member's annotations", () => {
     ).toHaveAttribute('aria-checked', 'false')
     expect((await memberNodes(joinerPage)).count).toBe(0)
 
+    // The pin note search finds the Owner's note, and opening it switches the Owner back on (#2548).
+    await joinerPage.keyboard.press('Control+Shift+F')
+    await joinerPage.getByTestId('pin-note-search-input').fill(OWNER_NOTE)
+    const hit = joinerPage.getByTestId('pin-note-search-row')
+    await expect(hit).toHaveCount(1)
+    await expect(hit).toContainText(OWNER)
+    await joinerPage.keyboard.press('Enter')
+    await expect.poll(async () => (await memberNodes(joinerPage)).count).toBe(2)
+
+    // While annotating, the Owner's pin opens its note read-only, and leads to it in Notes (#2540).
+    await joinerPage.getByTestId('annotate-button').click()
+    await expect(joinerPage.getByRole('button', { name: 'Rectangle' })).toBeVisible()
+    await section.getByRole('tab', { name: /Pins/ }).click()
+    await section.getByTestId('pins-tab-row').click()
+    const popover = joinerPage.getByTestId('pin-popover')
+    await expect(popover.getByTestId('pin-note-read-only')).toHaveText(OWNER_NOTE)
+    await expect(popover.getByRole('button', { name: 'Delete pin' })).toHaveCount(0)
+    await popover.getByRole('button', { name: 'Open in Notes' }).click()
+    await expect(joinerPage.getByTestId('note-read-only')).toBeVisible({ timeout: 15000 })
+    await expect(joinerPage.getByTestId('note-body-input')).toHaveText(OWNER_NOTE)
+
     // The report ignores Layers: the joiner's export prints the Owner's pin and its note.
     const path = join(exportDir, 'members.zip')
     await joiner.evaluate(({ dialog }, filePath) => {

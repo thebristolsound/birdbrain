@@ -489,8 +489,9 @@ function matchingCopies(copies: Note[], query: string): Note[] {
     index.exec('CREATE VIRTUAL TABLE copies USING fts5(title, body)')
     const insert = index.prepare('INSERT INTO copies (rowid, title, body) VALUES (?, ?, ?)')
     copies.forEach((note, at) => insert.run(at + 1, note.title, note.body))
+    // FTS5 answers a query such as `*id` about the index itself, with a row 0 that is no copy.
     const rows = index
-      .prepare('SELECT rowid FROM copies WHERE copies MATCH ? ORDER BY rank')
+      .prepare('SELECT rowid FROM copies WHERE copies MATCH ? AND rowid > 0 ORDER BY rank')
       .all(toFtsMatchQuery(query, NOTES_FTS_COLUMNS)) as Array<{ rowid: number }>
     return rows.map(({ rowid }) => copies[rowid - 1])
   } finally {

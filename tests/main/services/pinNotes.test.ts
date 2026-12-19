@@ -686,6 +686,26 @@ describe('pin notes (#2540)', () => {
       expect(listShownNotes(cap.caseId)).toContainEqual(hit)
     })
 
+    it('returns each matching copy, the best match first, by whole words as for a Note', () => {
+      const cap = makeCapture()
+      member(cap.id, 'one', 'Ferry timetable')
+      member(cap.id, 'two', 'A long note on the harbor, the pier, the crew and one sailing')
+      member(cap.id, 'three', 'Sailing canceled')
+      const found = (query: string) => searchShownNotes(cap.caseId, query).map((n) => n.id)
+      expect(found('sailing')).toEqual(['three', 'two'])
+      expect(found('canceled')).toEqual(['three'])
+      expect(found('cancel')).toEqual([])
+    })
+
+    // FTS5 answers a query that starts with `*` about itself, with a row 0 that is no note.
+    it('finds nothing for a query FTS5 reads as a question about the index', () => {
+      const cap = makeCapture()
+      member(cap.id, 'theirs', 'id reads')
+      for (const query of ['*id', '*READS', '* reads']) {
+        expect(searchShownNotes(cap.caseId, query), query).toEqual([])
+      }
+    })
+
     it("finds a pin by its own copy when another Case's Note holds its id, and never that Note", () => {
       const cap = makeCapture()
       const other = makeCapture()

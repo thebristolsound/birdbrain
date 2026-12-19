@@ -708,9 +708,15 @@ test.describe('Annotations', () => {
       await page.keyboard.insertText('discard')
       await expect(field).toHaveValue('discard')
       await page.keyboard.press('Escape')
+      await expect(field).toBeHidden()
       await page.keyboard.press('v')
-      await page.mouse.click(x + 12, y + 12)
-      const grip = await handlePosition(page, 'e')
+      // The canvas redraws the label a frame after the edit is cancelled, so a click sent at once
+      // can miss it. Clicks are 500 ms apart so that a second one is not read as a double-click.
+      let grip = { count: 0, x: 0, y: 0 }
+      await expect(async () => {
+        await page.mouse.click(x + 12, y + 12)
+        grip = await handlePosition(page, 'e')
+      }).toPass({ intervals: [500] })
       expect(grip.count).toBe(2)
       await page.mouse.move(grip.x, grip.y)
       await page.mouse.down()

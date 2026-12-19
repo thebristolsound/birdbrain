@@ -487,6 +487,8 @@ export function AnnotationEditor(props: Props) {
     // The note open now gives way at once, so nothing more is typed in it to be lost.
     setHeldBackId(popoverPinShapeId)
     setMemberPopover(null)
+    setFocusedMemberPin(null)
+    editor.select(null)
     openNote.current = null
     let pin: AnnotationPin
     try {

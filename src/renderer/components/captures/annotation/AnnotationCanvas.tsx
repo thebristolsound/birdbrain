@@ -524,17 +524,19 @@ export function AnnotationCanvas(props: Props) {
         if (!e.evt.shiftKey) onSelect?.([])
         return
       }
-      onSelect?.([])
       const x = pos.x
       const y = pos.y
+      if (tool === 'pin') {
+        // Not a click on empty space, which closes the open note: the editor lets go of the
+        // selection itself, and keeps that note until the pin is stored.
+        onPinDrop?.(x, y)
+        return
+      }
+      onSelect?.([])
       if (tool === 'label') {
         drawButtonRef.current = null
         if (left)
           onDraftBegin?.({ kind: 'label', id: uid(), x, y, size: labelSize, color, text: '' })
-        return
-      }
-      if (tool === 'pin') {
-        onPinDrop?.(x, y)
         return
       }
       const beginDraft = (shape: AnnotationShape) => {

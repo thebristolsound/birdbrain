@@ -552,9 +552,10 @@ describe('Shared Case export, import and fork (#1511)', () => {
 
     // Exports the Case and imports it where nothing holds the ids, as on another machine, so the
     // entries of the source Case, which come along, still name the Capture.
-    async function moved(to = localId): Promise<void> {
+    async function moved(to = localId, edit?: (archive: string) => void): Promise<void> {
       const archive = join(tempDir, 'case.birdbrain')
       await exportCaseArchive(caseId, archive)
+      edit?.(archive)
       closeDatabase()
       const elsewhere = join(tempDir, 'elsewhere')
       initStorage(elsewhere)
@@ -582,6 +583,51 @@ describe('Shared Case export, import and fork (#1511)', () => {
         const self = operator(PEER_ID, 'Robin Peer')
         const added = memberAdd(PEER_ID, getPublicKeyPem(), 'RP', 'Robin', 'owner', self)
         appendManifestEntry(caseDir(), added as Parameters<typeof appendManifestEntry>[1])
+        expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+      }
+    )
+
+    // Nothing signs the author an archive gives a Capture, and the import stores it as it is. A chain
+    // of the source Case is known here by that Case's id and the member's, which an edit can write.
+    it.each(['the Owner, on a member’s', 'a member, on their own'] as const)(
+      'names nobody once an archive of %s gives the Capture a chain’s key as its author',
+      async (who) => {
+        replicas[who]()
+        const author = `${caseId}/${who === 'a member, on their own' ? localId : PEER_ID}`
+        await moved(localId, (archive) =>
+          rewriteRepairedArchive(archive, (entries) => {
+            const data = JSON.parse(entries.get('data.json')!.toString('utf-8')) as {
+              exhibits: Array<{ id: string; author_installation_id: string | null }>
+            }
+            data.exhibits.find(({ id }) => id === captureId)!.author_installation_id = author
+            entries.set('data.json', Buffer.from(JSON.stringify(data)))
+          })
+        )
+        const held = listExhibits(caseId).find(({ id }) => id === captureId)
+        expect(held?.authorInstallationId).toBe(author)
+        expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
+      }
+    )
+
+    // The peer made the Capture in the source Case, and their chain in this one names it again.
+    it.each(['the Owner, on a member’s', 'a member, on the Owner’s'] as const)(
+      'names nobody once the imported archive of %s is shared with the peer, whose chain names it',
+      async (who) => {
+        replicas[who]()
+        await moved()
+        const share = (...member: [string, string, string, string, 'owner' | 'member']): void => {
+          appendManifestEntry(
+            caseDir(),
+            memberAdd(...member, LOCAL()) as Parameters<typeof appendManifestEntry>[1]
+          )
+        }
+        share(localId, getPublicKeyPem(), 'CO', 'Casey', 'owner')
+        share(PEER_ID, PEER_KEY.publicKey, 'RP', 'Robin', 'member')
+        const peer = new Chain(signWith(PEER_KEY))
+        captured(peer, PEER)
+        writeFileSync(join(caseDir(), memberChainPath(PEER_ID)), peer.jsonl)
+        const { verification } = readSharedCaseSnapshot(caseDir(), readManifestSnapshot(caseDir()))
+        expect(verification?.entries.get(PEER_ID)).toHaveLength(1)
         expect(await namedAuthors()).toEqual(['Not recorded (imported)'])
       }
     )

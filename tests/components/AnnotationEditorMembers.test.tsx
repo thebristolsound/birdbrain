@@ -377,31 +377,44 @@ describe("the editor beside another member's annotations", () => {
     expect(canvas.members).toEqual([])
   })
 
-  // The report would show what their Redaction hides, so it leaves the image out.
-  it('says in the preview that the report leaves out an image with an unverified Redaction', async () => {
-    const notice = () => screen.queryByRole('status')
-    held = { ...held, others: [member({ verified: false })] }
+  // `undrawn` is what the export itself would find (planAnnotations).
+  it.each([
+    [
+      'leaves the image out',
+      { reason: 'The signature of a Redaction by B Member does not verify.', redaction: true },
+      'The report leaves this image out. The signature of a Redaction by B Member does not verify.'
+    ],
+    [
+      'prints it without its annotations',
+      { reason: 'It cannot be read.', redaction: false },
+      'The export asks before it prints this image without its annotations. It cannot be read.'
+    ]
+  ])('says in the preview when the report %s', async (_, undrawn, text) => {
+    held = { ...held, undrawn }
     renderEditor()
     await loaded()
-    expect(notice()).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
     act(() => setPreview(true))
-    expect(notice()?.textContent).toBe(
-      'The report leaves this image out. The signature of a Redaction by B Member does not verify.'
-    )
+    expect(screen.getByRole('status').textContent).toBe(text)
   })
 
-  it.each([
-    ['their Redaction verifies', {}],
-    [
-      'an unverified member has no Redaction',
-      { verified: false, layer: { ...layer([THEIR_RECT], 'v'), authorHue: 1 as const } }
-    ]
-  ])('says nothing of the kind when %s', async (_, overrides) => {
-    held = { ...held, others: [member(overrides)] }
+  it('says nothing of the kind when the report can draw everything', async () => {
+    held = { ...held, undrawn: null }
     renderEditor()
     await loaded()
     act(() => setPreview(true))
     expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('previews its own copy of their pin once, as theirs', async () => {
+    const copy = { ...THEIR_PIN, id: 'copied' }
+    held = { ...held, annotations: layer([OWN_RECT, copy], 'own-v1') }
+    renderEditor()
+    await loaded()
+    await waitFor(() => expect(canvas.shapes).toEqual([OWN_RECT, copy]))
+    act(() => setPreview(true))
+    expect(canvas.shapes).toEqual([OWN_RECT])
+    expect(canvas.members).toEqual([THEIR_VIEW])
   })
 })
 

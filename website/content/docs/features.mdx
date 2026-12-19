@@ -214,8 +214,9 @@ prove and what they do not.
 - The report in an export draws the annotations into its copy of each screenshot. In a shared case
   it draws every member's. A note above the image counts the annotations and redaction boxes, and a
   legend under it lists each pin with its author and note. Redaction boxes cover every other
-  annotation, and the legend still lists a pin under one. The report leaves out annotations whose
-  author's signature does not verify, and names that author.
+  annotation, and the legend still lists a pin under one. The report leaves out another
+  member's annotations when their signature does not verify, and names that member. In a case
+  imported from an archive, the report does not say who made the annotations that came with it.
 - Birdbrain assigns exhibit numbers to captures and cites them in exports.
 - Search the text of every capture in a case.
 - Search also finds link targets, the alt text of images inside links, image addresses, tracking
@@ -309,7 +310,8 @@ prove and what they do not.
 - Choose what the report draws on its screenshots. The dialog has a switch for rectangles and
   arrows, highlights, text labels, freehand strokes, pins with their notes, and redaction boxes.
   All of them start on, and only the redaction switch leaves redaction boxes out. A working copy
-  applies the same switches to the screenshots it copies.
+  applies the same switches to the screenshots it copies, and leaves out the thumbnail of a page
+  whose screenshot has a redaction box.
 - When an annotation cannot be drawn, the dialog names the capture and asks before it writes a
   file. If you continue, the report says what it left out. An image whose redaction box cannot be
   drawn is left out of the report.

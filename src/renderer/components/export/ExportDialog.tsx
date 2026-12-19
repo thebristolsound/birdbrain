@@ -2,7 +2,13 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence, useIsPresent } from 'motion/react'
 import { useQuery } from '@tanstack/react-query'
 import { Archive, ChevronDown, CircleAlert, Clock } from 'lucide-react'
-import type { CaseWaybackRef, ExportClass, ExportOptions, UndrawnCapture } from '@shared/types'
+import type {
+  CaseWaybackRef,
+  ExportClass,
+  ExportOptions,
+  UndrawnAgreement,
+  UndrawnCapture
+} from '@shared/types'
 import { ANNOTATION_GROUPS, type AnnotationGroup } from '@shared/annotationGroups'
 import { safeFilename } from '@shared/safeFilename'
 import { presets } from '@renderer/lib/motion'
@@ -158,7 +164,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   // The Captures the last export stopped at, while the Operator is asked about them.
   const [undrawn, setUndrawn] = useState<UndrawnCapture[] | null>(null)
   // Those agreed to before, kept for an export that stops again at others.
-  const [accepted, setAccepted] = useState<string[]>([])
+  const [accepted, setAccepted] = useState<UndrawnAgreement[]>([])
   const [archiveRun, setArchiveRun] = useState(false)
   const [purposeOrAuthority, setPurposeOrAuthority] = useState('')
   const [showChecklist, setShowChecklist] = useState(false)
@@ -272,7 +278,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
 
   // `undrawnAccepted` holds the Captures the Operator agreed to export without the annotations
   // that cannot be drawn.
-  const startExport = (undrawnAccepted: string[]) => {
+  const startExport = (undrawnAccepted: UndrawnAgreement[]) => {
     const safeName = safeFilename(caseName, 'case')
     // The default filename already tells the two classes apart on disk.
     const outputPath = workingCopy ? `${safeName}_working_copy.zip` : `${safeName}_evidence.zip`
@@ -393,7 +399,11 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                 workingCopy={workingCopy}
                 onCancel={() => setUndrawn(null)}
                 onContinue={() =>
-                  startExport([...accepted, ...undrawn.map(({ captureId }) => captureId)])
+                  startExport([
+                    // Asked again about a Capture, the Operator's newer answer stands.
+                    ...accepted.filter((a) => !undrawn.some((u) => u.captureId === a.captureId)),
+                    ...undrawn.map(({ captureId, redaction }) => ({ captureId, redaction }))
+                  ])
                 }
               />
             </motion.div>

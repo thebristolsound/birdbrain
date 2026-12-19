@@ -76,6 +76,7 @@ interface PinRow {
   body: string
   created_at: string
   updated_at: string
+  author_installation_id: string | null
 }
 
 // The stored shapes as they are, unknown kinds included, so the editor still
@@ -353,7 +354,8 @@ export function listAnnotatedCaptureIds(caseId: string): string[] {
 
 // One author's annotations on a Capture as the report reads them (#2549).
 export interface AuthorAnnotations {
-  // This installation's, which need no signature to be printed as the Operator's own.
+  // This installation's, which no signature is checked for: its own rows carry none, and those an
+  // archive brought back under its id print as they arrived.
   own: boolean
   // The name the Case roster holds for the author, or null when it holds none.
   name: string | null
@@ -364,18 +366,31 @@ export interface AuthorAnnotations {
   // Redaction. Null when this version cannot read the layer, and empty when there is none.
   shapes: readonly unknown[] | null
   // Their live pins, in number order.
-  pins: AnnotationPin[]
+  pins: Array<AnnotationPin & { received: boolean }>
+  // The layer is one this Case arrived with, and names no author. A pin has the same mark.
+  received: boolean
 }
 
 // The report's read (#2549): every author's annotations on a Capture, this installation's first and
 // then the others' by installation id, as its legend lists them.
-export function getAnnotationsByAuthor(captureId: string): AuthorAnnotations[] {
+//
+// `receivedAt` is when the Case arrived in an archive another installation may have written, or
+// null. A row with no author was the exporter's own there and reads as this installation's here, so
+// one last saved before that moment is marked: nothing stored says who made it. Two clocks are
+// compared, the exporter's for the row and this installation's for the import.
+export function getAnnotationsByAuthor(
+  captureId: string,
+  receivedAt: string | null = null
+): AuthorAnnotations[] {
   const self = getInstallationIdIfSet() ?? ''
   const own = ownRows(captureId, self)
   const { members, others } = otherAuthors(captureId, self)
+  const isReceived = (row: PinRow | AnnotationRow) =>
+    receivedAt !== null && row.author_installation_id === null && row.updated_at <= receivedAt
   const read = (layer: AnnotationRow | undefined, pins: PinRow[]) => ({
     shapes: layer ? storedShapes(layer) : [],
-    pins: pins.map((pin) => rowToPin(captureId, pin))
+    received: layer !== undefined && isReceived(layer),
+    pins: pins.map((pin) => ({ ...rowToPin(captureId, pin), received: isReceived(pin) }))
   })
   return [
     {

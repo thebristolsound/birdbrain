@@ -2,8 +2,14 @@ import { burnAnnotations, type DrawnLayer } from '@main/services/burnAnnotations
 import { assertDrawable, kindOf } from '@main/services/renderAnnotationsSvg'
 import type { AuthorAnnotations } from '@main/services/annotations'
 import { ANNOTATION_GROUPS, groupOf, type AnnotationGroup } from '@shared/annotationGroups'
+import { returnCopiedPins } from '@shared/copiedPins'
 import { pinColorFor } from '@shared/memberHues'
-import type { AnnotationShape, AnnotationSummary } from '@shared/types'
+import type {
+  AnnotationShape,
+  AnnotationSummary,
+  UndrawnAgreement,
+  UndrawnAnnotation
+} from '@shared/types'
 
 // What an export draws on one Capture's screenshot, and what its documents say about it (#2549,
 // #2550).
@@ -11,6 +17,8 @@ import type { AnnotationShape, AnnotationSummary } from '@shared/types'
 /** How many of each kind one author has in the image. */
 export interface DrawnByAuthor {
   author: string
+  /** The Operator this report names, so the report need not say who drew when nobody else did. */
+  self: boolean
   counts: Partial<Record<AnnotationShape['kind'], number>>
 }
 
@@ -31,29 +39,26 @@ export interface ExhibitAnnotations {
   leftOut: string[]
 }
 
-/** Why a Capture's annotations cannot be drawn. */
-export interface Undrawn {
-  reason: string
-  /** A Redaction that should print is among them, so the image would show what it hides. */
-  redaction: boolean
-}
-
 /** What the Operator chose for one Capture. */
 export interface AnnotationChoice {
   /** The groups switched off. */
   without: ReadonlySet<AnnotationGroup>
-  /** The Operator agreed to export this Capture without the annotations that cannot be drawn. */
-  undrawnAccepted: boolean
+  /** What the Operator agreed to for this Capture, when they were asked. */
+  agreed?: UndrawnAgreement
 }
 
 interface AnnotationPlan extends ExhibitAnnotations {
   /** Beneath to top, every Redaction last (burnAnnotations). */
   layers: DrawnLayer[]
-  undrawn: Undrawn | null
+  undrawn: UndrawnAnnotation | null
 }
 
 // An author neither the roster nor the settings name, as the viewer calls them.
 const UNKNOWN_AUTHOR = 'Unknown member'
+
+// Not approved yet: the author of annotations that came with a Case Archive, which does not say who
+// made them.
+const RECEIVED_AUTHOR = 'Not recorded (imported)'
 
 const UNREADABLE_LAYER = 'This version of Birdbrain cannot read the stored annotations.'
 
@@ -62,24 +67,38 @@ const DRAWING_FAILED = 'Birdbrain could not draw on the screenshot file.'
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
+/** Whether the Operator was told of everything this export would leave out of one Capture. */
+export const covers = (
+  agreed: UndrawnAgreement | undefined,
+  { redaction }: UndrawnAnnotation
+): boolean => agreed !== undefined && (agreed.redaction || !redaction)
+
 // The pins the author's layer draws and the pins they hold a note for. A drawn pin whose row is
-// not held is listed without a note, by the number in the image. A release before #2546 could save
-// a copy of a member's pin in this installation's layer; `listed` holds the ids of the pins the
-// other authors hold, and that copy is one of them.
+// not held is listed without a note, by the number in the image. An import can give a pin's row an
+// id the layer does not name (#2578). No two pins of one author on a Capture share a number, so a
+// row nothing draws is then the one with the drawn pin's number.
 function legendOf(
   { hue, pins }: AuthorAnnotations,
-  author: string,
   shapes: readonly AnnotationShape[],
-  listed: ReadonlySet<string>
+  nameOf: (received: boolean) => string,
+  received: boolean
 ): LegendPin[] {
   const color = pinColorFor(hue)
-  const held = new Set(pins.map((pin) => pin.id))
-  const noted = pins.map(({ number, body }) => ({ number, color, author, note: body.trim() }))
-  const bare = shapes.flatMap((shape) =>
-    shape.kind === 'pin' && !held.has(shape.pinId) && !listed.has(shape.pinId)
-      ? [{ number: shape.number, color, author, note: '' }]
-      : []
+  const drawn = shapes.filter((shape) => shape.kind === 'pin')
+  const drawnIds = new Set(drawn.map(({ pinId }) => pinId))
+  const held = new Set(pins.map(({ id }) => id))
+  const undrawnNumbers = new Set(
+    pins.filter(({ id }) => !drawnIds.has(id)).map(({ number }) => number)
   )
+  const noted = pins.map(({ number, body, received }) => ({
+    number,
+    color,
+    author: nameOf(received),
+    note: body.trim()
+  }))
+  const bare = drawn
+    .filter(({ pinId, number }) => !held.has(pinId) && !undrawnNumbers.has(number))
+    .map(({ number }) => ({ number, color, author: nameOf(received), note: '' }))
   return [...noted, ...bare].sort((a, b) => a.number - b.number)
 }
 
@@ -115,13 +134,12 @@ export function planAnnotations(
     const kind = kindOf(shape)
     return (kind === null || kind === 'redact') && !without.has('redactions')
   }
-  const own: DrawnLayer[] = []
-  const unverified: string[] = []
-  const listed = new Set(
-    authors
-      .filter(({ own, verified }) => !own && verified)
-      .flatMap(({ pins }) => pins.map(({ id }) => id))
-  )
+  const unverified = new Set<string>()
+  const printed: Array<{
+    layer: AuthorAnnotations
+    shapes: AnnotationShape[]
+    nameOf: (received: boolean) => string
+  }> = []
   for (const layer of authors) {
     const author = layer.name ?? (layer.own ? operatorName : UNKNOWN_AUTHOR)
     const pins = without.has('pins') ? [] : layer.pins
@@ -145,24 +163,39 @@ export function planAnnotations(
       }
     }
     if (!layer.verified) {
-      if (asked.length + pins.length > 0) unverified.push(author)
+      if (asked.length + pins.length > 0) unverified.add(author)
       if (shapes.some(hides)) {
         cannotDraw(`The signature of a Redaction by ${author} does not verify.`, true)
       }
       continue
     }
-    if (shapes.length > 0) {
-      // This installation's are drawn over the others', as on screen.
-      const target = layer.own ? own : plan.layers
-      target.push({ shapes, authorHue: layer.hue })
-      plan.drawn.push({ author, counts: countsOf(shapes) })
-    }
-    plan.legend.push(...legendOf({ ...layer, pins }, author, shapes, listed))
+    const nameOf = (received: boolean) => (received ? RECEIVED_AUTHOR : author)
+    printed.push({ layer: { ...layer, pins }, shapes, nameOf })
   }
-  plan.layers.push(...own)
-  if (unverified.length > 0) {
+  const own = printed.filter(({ layer }) => layer.own)
+  const others = printed.filter(({ layer }) => !layer.own)
+  for (const mine of own) {
+    const returned = returnCopiedPins(
+      mine.shapes,
+      others.map(({ layer, shapes }) => ({ shapes, pins: layer.pins }))
+    )
+    mine.shapes = returned.own
+    for (const [index, shapes] of returned.members.entries()) others[index].shapes = shapes
+  }
+  for (const { layer, shapes, nameOf } of printed) {
+    if (shapes.length > 0) {
+      const self = layer.own && !layer.received
+      plan.drawn.push({ author: nameOf(layer.received), self, counts: countsOf(shapes) })
+    }
+    plan.legend.push(...legendOf(layer, shapes, nameOf, layer.received))
+  }
+  // This installation's are drawn over the others', as on screen.
+  plan.layers = [...others, ...own]
+    .filter(({ shapes }) => shapes.length > 0)
+    .map(({ layer, shapes }) => ({ shapes, authorHue: layer.hue }))
+  if (unverified.size > 0) {
     plan.leftOut.push(
-      `The signatures of the annotations by ${unverified.join(', ')} did not verify, so they are left out.`
+      `The signatures of the annotations by ${[...unverified].join(', ')} did not verify, so they are left out.`
     )
   }
   return plan
@@ -171,16 +204,18 @@ export function planAnnotations(
 /**
  * Draws a Capture's annotations into its screenshot and describes them for its report.
  *
- * When some cannot be drawn and the Operator has not agreed to go without them, nothing is drawn
- * and the answer says why. When they have, the Redactions that can be drawn still are, and
- * `image` is null when one cannot be.
+ * When some cannot be drawn and the Operator has not agreed to go without them, or agreed before a
+ * Redaction was among them, nothing is drawn and the answer says why. When they have, the
+ * Redactions that can be drawn still are, and `image` is null when one cannot be.
  */
 export async function annotateScreenshot(
   screenshot: Buffer,
   authors: readonly AuthorAnnotations[],
   operatorName: string,
-  { without, undrawnAccepted }: AnnotationChoice
-): Promise<{ undrawn: Undrawn } | { image: Buffer | null; annotations: ExhibitAnnotations }> {
+  { without, agreed }: AnnotationChoice
+): Promise<
+  { undrawn: UndrawnAnnotation } | { image: Buffer | null; annotations: ExhibitAnnotations }
+> {
   const plan = planAnnotations(authors, operatorName, without)
   const { layers, legend, leftOut } = plan
   let { undrawn } = plan
@@ -205,9 +240,9 @@ export async function annotateScreenshot(
       undrawn = { reason: DRAWING_FAILED, redaction: true }
     }
   }
-  if (!undrawnAccepted) return { undrawn }
-  const drawn = plan.drawn.flatMap(({ author, counts: { redact } }) =>
-    image && redact ? [{ author, counts: { redact } }] : []
+  if (!covers(agreed, undrawn)) return { undrawn }
+  const drawn = plan.drawn.flatMap(({ counts: { redact }, ...by }) =>
+    image && redact ? [{ ...by, counts: { redact } }] : []
   )
   const why = image
     ? 'The annotations on this Capture could not be drawn, so they are left out.'
@@ -228,19 +263,23 @@ export function summarizeAnnotations(captures: Iterable<AuthorAnnotations[]>): A
   }
   const unverified = new Set<string>()
   for (const authors of captures) {
-    const { drawn, legend, undrawn } = planAnnotations(authors, '', new Set())
-    let redactions = 0
+    const { drawn, legend } = planAnnotations(authors, '', new Set())
     for (const { counts } of drawn) {
       for (const [kind, n] of Object.entries(counts)) {
         // The legend counts the pins, one with no mark on the image included.
-        if (kind === 'pin') continue
+        if (kind === 'pin' || kind === 'redact') continue
         summary.groups[groupOf(kind as AnnotationShape['kind'])] += n
-        if (kind === 'redact') redactions += n
       }
     }
     summary.groups.pins += legend.length
+    const redactions = authors
+      .flatMap(({ shapes }) => shapes ?? [])
+      .filter((shape) => kindOf(shape) === 'redact').length
+    summary.groups.redactions += redactions
     if (redactions > 0) summary.redactedCaptureCount++
-    if (drawn.length + legend.length > 0 || undrawn) summary.captureCount++
+    if (authors.some(({ shapes, pins }) => shapes?.length !== 0 || pins.length > 0)) {
+      summary.captureCount++
+    }
     for (const { verified, name, shapes, pins } of authors) {
       if (!verified && (shapes?.length !== 0 || pins.length > 0)) {
         unverified.add(name ?? UNKNOWN_AUTHOR)

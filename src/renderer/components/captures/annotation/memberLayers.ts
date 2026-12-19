@@ -1,4 +1,11 @@
-import type { AnnotationShape, MemberAnnotations, SharingMembers } from '@shared/types'
+import type {
+  AnnotationsBundle,
+  AnnotationShape,
+  MemberAnnotations,
+  SharingMembers,
+  UndrawnAnnotation
+} from '@shared/types'
+import { returnCopiedPins } from '@shared/copiedPins'
 import { hueFor, type MemberHue, type RosterHue } from '@shared/memberHues'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import {
@@ -91,22 +98,31 @@ export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
   return { x, y }
 }
 
-// The members whose annotations the report prints beside this installation's (#2549), which Preview
+// This installation's annotations and the members' as the report prints them (#2549), which Preview
 // report shows and the Redaction warning reads. The report leaves out an author whose rows do not
 // all verify (planAnnotations in the main process).
-export const printedMembers = (members: readonly MemberLayerView[]): MemberLayerView[] =>
-  members.filter((member) => member.verified)
-
-// Not approved yet: what Preview report says of an image the report leaves out, since it would show
-// what a Redaction it cannot print hides. Null when the report prints the image.
-export function imageLeftOutText(members: readonly MemberLayerView[]): string | null {
-  const author = members.find(
-    ({ verified, shapes }) => !verified && shapes.some(({ kind }) => kind === 'redact')
+export function printedLayers(
+  own: readonly AnnotationShape[],
+  bundle: Pick<AnnotationsBundle, 'others'> | null | undefined
+): { own: AnnotationShape[]; members: MemberLayerView[] } {
+  const others = (bundle?.others ?? []).filter((member) => member.verified)
+  const views = memberLayerViews(others)
+  const returned = returnCopiedPins(
+    own,
+    views.map(({ shapes }, index) => ({ shapes, pins: others[index].pins }))
   )
-  return author
-    ? `The report leaves this image out. The signature of a Redaction by ${author.name} does not verify.`
-    : null
+  return {
+    own: returned.own,
+    members: views.map((view, index) => ({ ...view, shapes: returned.members[index] }))
+  }
 }
+
+// Not approved yet: what Preview report says of a Capture whose annotations the report cannot draw,
+// as the export itself would find (planAnnotations).
+export const undrawnText = ({ reason, redaction }: UndrawnAnnotation): string =>
+  redaction
+    ? `The report leaves this image out. ${reason}`
+    : `The export asks before it prints this image without its annotations. ${reason}`
 
 // --- Layers (#2547) -------------------------------------------------------------------------
 

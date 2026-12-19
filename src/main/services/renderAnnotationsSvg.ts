@@ -123,6 +123,11 @@ function labelToSvg(s: Label, drawn: DrawnLabelWidths): string {
   )
 }
 
+function within([start, length]: [number, number], limit: number): [number, number] {
+  const from = Math.max(start, 0)
+  return [from, Math.max(Math.min(start + length, limit) - from, 0)]
+}
+
 function shapeToSvg(s: AnnotationShape, ctx: PinContext, drawn: DrawnLabelWidths): string {
   if (s.kind === 'draw') {
     return `<path d="${strokePath(s.points)}" stroke="${escape(s.stroke)}" stroke-width="${s.strokeWidth}" fill="none" stroke-linecap="round" stroke-linejoin="round" />`
@@ -135,8 +140,9 @@ function shapeToSvg(s: AnnotationShape, ctx: PinContext, drawn: DrawnLabelWidths
     return `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${escape(s.color)}" fill-opacity="0.4" stroke="none" />`
   }
   if (s.kind === 'redact') {
-    const [x, w] = coveredPixels(s.x, s.w)
-    const [y, h] = coveredPixels(s.y, s.h)
+    // Cut to the image: the engine draws nothing at all for a box many times its size.
+    const [x, w] = within(coveredPixels(s.x, s.w), ctx.width)
+    const [y, h] = within(coveredPixels(s.y, s.h), ctx.height)
     return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#000000" stroke="none" />`
   }
   if (s.kind === 'arrow') {

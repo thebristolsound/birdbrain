@@ -96,6 +96,8 @@ describe('the annotations an export draws', () => {
       .run(JSON.stringify(shapes), id)
   }
 
+  const agreed = (redaction = false) => [{ captureId, redaction }]
+
   // Which groups' marks an image shows.
   async function shownIn(image: Buffer): Promise<AnnotationGroup[]> {
     const at = await pixelsOf(image)
@@ -192,15 +194,15 @@ describe('the annotations an export draws', () => {
       expect(found).toHaveLength(2)
       expect(found).toEqual(expect.arrayContaining(expected))
       expect(await stopped()).toEqual(found)
-      expect(findings({ undrawnAccepted: [captureId] }).map((c) => c.captureId)).toEqual([second])
+      expect(findings({ undrawnAccepted: agreed() }).map((c) => c.captureId)).toEqual([second])
       expect(findings({ captureIds: [captureId] }).map((c) => c.captureId)).toEqual([captureId])
-      expect(await stopped({ undrawnAccepted: [captureId] })).toHaveLength(1)
+      expect(await stopped({ undrawnAccepted: agreed() })).toHaveLength(1)
     })
 
     it('leaves the annotations out once agreed, still draws the Redactions, and says so', async () => {
       store([RECT, BAD_RECT, REDACTION])
       held.ownPin(captureId, 'The note', 48, 60)
-      const { zip, verified } = await held.exportZip({ undrawnAccepted: [captureId] })
+      const { zip, verified } = await held.exportZip({ undrawnAccepted: agreed() })
       const html = zip.get('report.html')!.toString('utf-8')
       expect(await shownIn(reportImages(html)[0])).toEqual(['redactions'])
       const text = textOf(html)
@@ -218,7 +220,7 @@ describe('the annotations an export draws', () => {
       ['a kind that could be one', UNKNOWN]
     ])('leaves the image out when %s cannot be drawn, and says why', async (_, shape) => {
       store([RECT, shape])
-      const { zip, verified } = await held.exportZip({ undrawnAccepted: [captureId] })
+      const { zip, verified } = await held.exportZip({ undrawnAccepted: agreed(true) })
       const html = zip.get('report.html')!.toString('utf-8')
       expect(reportImages(html)).toEqual([])
       expect(html).not.toContain(held.screenshot.toString('base64').slice(0, 60))
@@ -231,7 +233,7 @@ describe('the annotations an export draws', () => {
       expect(verified.pass).toBe(true)
 
       const copy = (
-        await held.exportZip({ exportClass: 'working-copy', undrawnAccepted: [captureId] })
+        await held.exportZip({ exportClass: 'working-copy', undrawnAccepted: agreed(true) })
       ).zip
       expect([...copy.keys()].filter((name) => name.startsWith('screenshots/'))).toEqual([])
       const marker = JSON.parse(copy.get('WORKING-COPY.json')!.toString('utf-8'))
@@ -247,6 +249,23 @@ describe('the annotations an export draws', () => {
       const { zip } = await held.exportZip({ exportClass: 'working-copy' })
       const marker = JSON.parse(zip.get('WORKING-COPY.json')!.toString('utf-8'))
       expect(marker.captures[0]).not.toHaveProperty('annotationsLeftOut')
+    })
+
+    it('asks again when the Operator agreed before a Redaction was among them', async () => {
+      store([BAD_REDACTION])
+      const unaware = { undrawnAccepted: agreed(false) }
+      expect(findings(unaware)).toEqual([expect.objectContaining({ redaction: true })])
+      expect(await stopped(unaware)).toEqual([expect.objectContaining({ redaction: true })])
+      expect(findings({ undrawnAccepted: agreed(true) })).toEqual([])
+    })
+
+    // The stored annotations say nothing of it, so only the drawing finds it out.
+    it('asks again when the Redaction turns out not to be drawable either', async () => {
+      store([BAD_RECT, REDACTION])
+      burn.fail = ['redact']
+      expect(await stopped({ undrawnAccepted: agreed(false) })).toEqual([
+        expect.objectContaining({ redaction: true })
+      ])
     })
 
     it('does not stop on a group that is switched off', async () => {
@@ -265,7 +284,7 @@ describe('the annotations an export draws', () => {
       expect(findings({ withoutAnnotations })).toEqual([
         expect.objectContaining({ redaction: false, reason: UNKNOWN_REASON })
       ])
-      const html = await held.exportHtml({ withoutAnnotations, undrawnAccepted: [captureId] })
+      const html = await held.exportHtml({ withoutAnnotations, undrawnAccepted: agreed() })
       expect(reportImages(html)[0]).toEqual(held.screenshot)
     })
 
@@ -297,7 +316,7 @@ describe('the annotations an export draws', () => {
         })
       ])
       expect(findings({ withoutAnnotations: ['redactions'] })).toEqual([])
-      const html = await held.exportHtml({ undrawnAccepted: [captureId] })
+      const html = await held.exportHtml({ undrawnAccepted: agreed(true) })
       expect(reportImages(html)).toEqual([])
       expect(textOf(html)).toContain('did not verify, so they are left out.')
     })
@@ -322,14 +341,55 @@ describe('the annotations an export draws', () => {
           reason: 'Birdbrain could not draw on the screenshot file.'
         })
       ])
-      const html = await held.exportHtml({ undrawnAccepted: [captureId] })
+      const html = await held.exportHtml({ undrawnAccepted: agreed() })
       expect(await shownIn(reportImages(html)[0])).toEqual(['redactions'])
       // The drawing engine's own message names nothing a reader of the report knows.
       expect(html).not.toContain('The picture failed.')
 
       burn.fail = ['redact']
       expect(await stopped()).toEqual([expect.objectContaining({ redaction: true })])
-      expect(reportImages(await held.exportHtml({ undrawnAccepted: [captureId] }))).toEqual([])
+      expect(reportImages(await held.exportHtml({ undrawnAccepted: agreed(true) }))).toEqual([])
+    })
+  })
+
+  // The thumbnail is made from the screenshot as captured.
+  describe('the thumbnail in a Working Copy', () => {
+    const thumbnails = async (options: Partial<ExportOptions> = {}) => {
+      const { zip } = await held.exportZip({ exportClass: 'working-copy', ...options })
+      return [...zip.keys()].filter((name) => name.endsWith('_thumb.jpg'))
+    }
+    const include = {
+      captures: false,
+      screenshots: false,
+      auditTrail: true,
+      notes: false,
+      annotations: 'burned'
+    } as const
+
+    beforeEach(() => held.addThumbnails())
+
+    it('stays beside a screenshot that no Redaction changes', async () => {
+      held.save(captureId, [RECT])
+      expect(await thumbnails()).toEqual([`pages/${captureId}_thumb.jpg`])
+      held.save(captureId, [RECT, REDACTION])
+      expect(await thumbnails({ withoutAnnotations: ['redactions'] })).toHaveLength(1)
+    })
+
+    it('is left out where a Redaction is printed, with or without the screenshot', async () => {
+      const clean = await held.addCapture('Clean page')
+      await held.addThumbnails()
+      held.save(captureId, [REDACTION])
+      expect(await thumbnails()).toEqual([`pages/${clean}_thumb.jpg`])
+      expect(await thumbnails({ include })).toEqual([`pages/${clean}_thumb.jpg`])
+      // An Evidence Package keeps every original.
+      const { zip, verified } = await held.exportZip()
+      expect([...zip.keys()].filter((name) => name.endsWith('_thumb.jpg'))).toHaveLength(2)
+      expect(verified.pass).toBe(true)
+    })
+
+    it('is left out with an image that could not have its Redaction drawn', async () => {
+      store([BAD_REDACTION])
+      expect(await thumbnails({ undrawnAccepted: agreed(true) })).toEqual([])
     })
   })
 
@@ -356,13 +416,22 @@ describe('the annotations an export draws', () => {
       })
     })
 
-    it('names an author it leaves out, and counts none of theirs', () => {
+    it('names an author it leaves out, and counts only their Redactions', () => {
       held.share({ id: MEMBER, name: 'J. Lind' })
-      held.receive(captureId, 'Z-stranger', [RECT])
+      held.receive(captureId, 'Z-stranger', [RECT, REDACTION])
       expect(getExportPreflight(held.caseId).annotations).toMatchObject({
-        captureCount: 0,
-        groups: { boxes: 0 },
+        captureCount: 1,
+        groups: { boxes: 0, redactions: 1 },
+        redactedCaptureCount: 1,
         unverifiedAuthors: ['Unknown member']
+      })
+    })
+
+    it('counts a Redaction the export is about to ask about', () => {
+      store([BAD_REDACTION])
+      expect(getExportPreflight(held.caseId).annotations).toMatchObject({
+        captureCount: 1,
+        groups: { redactions: 1 }
       })
     })
 

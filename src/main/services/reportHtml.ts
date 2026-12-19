@@ -2909,10 +2909,10 @@ function annotationsBlock({ drawn, legend, leftOut }: ExhibitAnnotations): strin
     })
     return kinds.length > 0 ? [{ author, list: kinds.join(', ') }] : []
   })
-  const others =
-    drawn.length > 1
-      ? lists.map(({ author, list }) => `${esc(author)}, ${list}`).join('; ')
-      : lists.map(({ list }) => list).join('')
+  // Named unless this report's Operator drew all of it.
+  const others = drawn.some(({ self }) => !self)
+    ? lists.map(({ author, list }) => `${esc(author)}, ${list}`).join('; ')
+    : lists.map(({ list }) => list).join('')
   const sentences = [
     others && `${table ? 'Also drawn' : 'Drawn'}: ${others}.`,
     table &&

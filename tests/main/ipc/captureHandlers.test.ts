@@ -8,6 +8,8 @@ import { BatchCrossCaseError } from '@main/services/captureLifecycle'
 import { OperatorNameRequiredError } from '@main/services/operatorName'
 import type { Capture } from '@shared/types'
 
+const REDACTION = { kind: 'redact', id: 'r', x: 1, y: 1, w: 5, h: 5, mode: 'solid' }
+
 const captureRepo = vi.hoisted(() => ({
   listCaptures: vi.fn(),
   getCapture: vi.fn(),
@@ -22,6 +24,7 @@ const exhibitRepo = vi.hoisted(() => ({ getExhibit: vi.fn() }))
 const selectorRepo = vi.hoisted(() => ({ getCaptureMatchingSelectors: vi.fn() }))
 const annotations = vi.hoisted(() => ({
   getAnnotationsOf: vi.fn(),
+  getAnnotationsByAuthor: vi.fn(),
   saveAnnotationsOf: vi.fn(),
   deleteAnnotationsOf: vi.fn(),
   upsertPinOf: vi.fn(),
@@ -234,17 +237,30 @@ describe('captureHandlers', () => {
     })
   })
 
+  // The report draws no image Exhibit.
+  it('answers for an image Exhibit with its annotations alone', () => {
+    const { handlers } = setup()
+    const bundle = { annotations: null, pins: [], deletedPins: [] }
+    annotations.getAnnotationsOf.mockReturnValue(bundle)
+    expect(handlers['annotations:get'](caller, 'image-1')).toEqual(bundle)
+  })
+
   it('forwards all six annotations:* channels to the annotations module, which routes by id', () => {
     const { handlers } = setup()
     // #2546: the editor's read carries every other author's layer beside this installation's.
     annotations.getAnnotationsOf.mockReturnValue({ annotations: null, pins: [], others: [] })
+    // #2549: and why the report could not draw them, as the export finds it.
+    annotations.getAnnotationsByAuthor.mockReturnValue([
+      { own: false, name: 'B', hue: 1, verified: false, shapes: [REDACTION], pins: [] }
+    ])
     annotations.saveAnnotationsOf.mockReturnValue({ id: 'ann-1' })
     annotations.upsertPinOf.mockReturnValue({ id: 'pin-1' })
 
     expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({
       annotations: null,
       pins: [],
-      others: []
+      others: [],
+      undrawn: { reason: 'The signature of a Redaction by B does not verify.', redaction: true }
     })
     expect(annotations.getAnnotationsOf).toHaveBeenCalledWith('cap-1', '/storage')
     expect(

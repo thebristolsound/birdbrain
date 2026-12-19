@@ -5,7 +5,7 @@ import {
   memberLayerViews,
   memberRedactionText,
   readOnlyText,
-  printedMembers,
+  printedLayers,
   tagAnchor
 } from '@renderer/components/captures/annotation/memberLayers'
 import { stepThrough } from '@renderer/components/captures/annotation/pinsTabModel'
@@ -48,14 +48,31 @@ const member = (
   ...overrides
 })
 
-describe('printedMembers', () => {
+describe('printedLayers', () => {
+  const PIN = { kind: 'pin', id: 'p', pinId: 'a-pin', number: 1, x: 5, y: 5 } as const
+  const COPY = { ...PIN, id: 'copy', x: 9 }
+  const note = { id: 'a-pin', captureId: 'cap', number: 1, body: '', createdAt: '', updatedAt: '' }
+
   it('is every member the report prints: those whose rows all verify', () => {
-    const views = memberLayerViews([
+    const others = [
       member('A', [RECT]),
       member('B', [RECT], { verified: false }),
       member('C', null)
-    ])
-    expect(printedMembers(views).map((m) => m.authorInstallationId)).toEqual(['A', 'C'])
+    ]
+    const { own, members } = printedLayers([RECT], { others })
+    expect(own).toEqual([RECT])
+    expect(members.map((m) => m.authorInstallationId)).toEqual(['A', 'C'])
+    expect(printedLayers([RECT], undefined)).toEqual({ own: [RECT], members: [] })
+  })
+
+  // As the report draws it (reportEveryMember.test.ts).
+  it('shows a copy of a member’s pin once, as theirs', () => {
+    const held = printedLayers([RECT, COPY], { others: [member('A', [PIN], { pins: [note] })] })
+    expect([held.own, held.members[0].shapes]).toEqual([[RECT], [PIN]])
+    const gone = printedLayers([RECT, COPY], { others: [member('A', [], { pins: [note] })] })
+    expect([gone.own, gone.members[0].shapes]).toEqual([[RECT], [COPY]])
+    const unverified = member('A', [PIN], { pins: [note], verified: false })
+    expect(printedLayers([COPY], { others: [unverified] })).toEqual({ own: [COPY], members: [] })
   })
 })
 

@@ -15,14 +15,16 @@ import * as waybackRefRepo from '@main/services/db/waybackRefRepo'
 import { getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
 import { IpcFailure } from '@main/ipcWrap'
+import type { AnnotationGroup } from '@shared/annotationGroups'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
 import { getAnnotationsByAuthor, listAnnotatedCaptureIds } from '@main/services/annotations'
 import {
   annotateScreenshot,
+  covers,
   planAnnotations,
-  summarizeAnnotations,
-  type Undrawn
+  summarizeAnnotations
 } from '@main/services/reportAnnotations'
+import { THUMBNAIL_DERIVATION } from '@main/services/exhibitBackfill'
 import { getSettings } from '@main/services/settings'
 import { getInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem } from '@main/services/signingKey'
@@ -102,6 +104,8 @@ import type {
   HashVerification,
   Note,
   TrustedTime,
+  UndrawnAgreement,
+  UndrawnAnnotation,
   UndrawnCapture
 } from '@shared/types'
 
@@ -485,7 +489,7 @@ export class UndrawnAnnotations extends IpcFailure {
 function undrawnCapture(
   capture: Capture,
   citation: string | undefined,
-  undrawn: Undrawn
+  undrawn: UndrawnAnnotation
 ): UndrawnCapture {
   return {
     captureId: capture.id,
@@ -510,15 +514,56 @@ export function findUndrawnAnnotations(caseId: string, options: ExportOptions): 
   )
   const cite = exhibitCitationResolver(caseId, 'export')
   const without = new Set(options.withoutAnnotations)
-  const accepted = new Set(options.undrawnAccepted)
+  const agreed = agreementsIn(options)
   return annotatedAmong(caseId, captures).flatMap((capture) => {
-    if (accepted.has(capture.id)) return []
     const { undrawn } = planAnnotations(getAnnotationsByAuthor(capture.id), '', without)
+    if (!undrawn || covers(agreed.get(capture.id), undrawn)) return []
     // A Capture whose screenshot is gone has no image to draw on or to leave out.
-    if (!undrawn || !caseDirectoryByteSource().captureFile(capture, 'png')) return []
+    if (!caseDirectoryByteSource().captureFile(capture, 'png')) return []
     const exhibit = exhibits.find(({ id }) => id === capture.id)
     return [undrawnCapture(capture, exhibit && cite(exhibit), undrawn)]
   })
+}
+
+const agreementsIn = ({ undrawnAccepted = [] }: ExportOptions): Map<string, UndrawnAgreement> =>
+  new Map(undrawnAccepted.map((agreement) => [agreement.captureId, agreement]))
+
+/**
+ * When the Case last arrived in an archive whose rows with no author may be another installation's,
+ * or null when it never did. The archive of a Shared Case is imported under its Owner's id,
+ * whichever member exported it, so only the archive of a Case nobody shared names its exporter.
+ */
+function receivedAt(entries: Record<string, unknown>[]): string | null {
+  let at: string | null = null
+  let shared = false
+  for (const { type, sourceInstallationId, timestamp } of entries) {
+    if (type === 'member-add') shared = true
+    if (type !== 'import') continue
+    if (shared || sourceInstallationId !== getInstallationId()) at = String(timestamp)
+    shared = false
+  }
+  return at
+}
+
+/**
+ * The Captures whose small preview image a Working Copy leaves out: it is made from the screenshot
+ * as captured, and would show what a Redaction hides. That is each Capture with a Redaction to
+ * print, and each whose image this export leaves out.
+ */
+function withoutThumbnails(
+  captures: Capture[],
+  without: ReadonlySet<AnnotationGroup>,
+  data: ExportData
+): Set<string> {
+  const hidden = captures.filter(({ id }) => {
+    const printed = data.annotations.get(id)
+    if (printed && !data.screenshots.has(id)) return true
+    if (printed?.drawn.some(({ counts }) => counts.redact)) return true
+    // Asked of the stored annotations as well, since an export without screenshots draws none.
+    const { drawn, undrawn } = planAnnotations(getAnnotationsByAuthor(id), '', without)
+    return undrawn?.redaction || drawn.some(({ counts }) => counts.redact)
+  })
+  return new Set(hidden.map(({ id }) => id))
 }
 
 // Creating a Case writes no Case directory, and pooling a file writes only the
@@ -805,7 +850,15 @@ export async function generateReport(
   // captureId -> sha256 of the raw on-disk screenshot.
   const screenshotDigests = new Map<string, string>()
   const withoutGroups = new Set(options.withoutAnnotations)
-  const undrawnAccepted = new Set(options.undrawnAccepted)
+  const agreed = agreementsIn(options)
+  const annotatedCaptures =
+    options.include.annotations === 'burned' ? annotatedAmong(caseId, captures) : []
+  // Read ahead of the one snapshot the documents share: a Case's `import` entries are written as it
+  // is created, so no later append changes this answer.
+  const importedAt =
+    annotatedCaptures.length > 0
+      ? receivedAt(readManifestSnapshot(join(getStorageRoot(), caseId)).entries)
+      : null
   const undrawnCaptures: UndrawnCapture[] = []
 
   if (options.include.screenshots) {
@@ -826,9 +879,9 @@ export async function generateReport(
       if (options.include.annotations === 'burned') {
         const annotated = await annotateScreenshot(
           screenshotBuffer,
-          getAnnotationsByAuthor(cap.id),
+          getAnnotationsByAuthor(cap.id, importedAt),
           settings.operatorName,
-          { without: withoutGroups, undrawnAccepted: undrawnAccepted.has(cap.id) }
+          { without: withoutGroups, agreed: agreed.get(cap.id) }
         )
         if ('undrawn' in annotated) {
           const citation = data.exhibitCitationByCaptureId.get(cap.id)
@@ -874,6 +927,9 @@ export async function generateReport(
   data.entriesUnderCarriedKeys = signingKeyRanges(manifest.entries, getPublicKeyPem()).some(
     ({ carriedByImportAt }) => carriedByImportAt !== null
   )
+  const thumbless = workingCopy
+    ? withoutThumbnails(annotatedCaptures, withoutGroups, data)
+    : new Set<string>()
   // The one decision of what this export encloses, read by the report,
   // evidence.json, the Certification and the zip builders. An Evidence Package
   // encloses every screenshot a signed capture entry anchors, whatever
@@ -899,7 +955,14 @@ export async function generateReport(
     chainNames,
     captures,
     fileExhibits: scope.fileExhibits,
-    derivedFiles: derivedByExhibitId,
+    derivedFiles: new Map(
+      [...derivedByExhibitId].map(([id, files]) => [
+        id,
+        thumbless.has(id)
+          ? files.filter(({ derivation }) => derivation !== THUMBNAIL_DERIVATION)
+          : files
+      ])
+    ),
     derivedVerifications,
     source
   })

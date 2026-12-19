@@ -15,13 +15,15 @@ import { createCaptureLifecycle, ingestMhtmlCapture } from '@main/services/captu
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { saveAnnotations, upsertPin } from '@main/services/annotations'
 import { generateReport } from '@main/services/export'
+import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
+import { runExhibitBackfill } from '@main/services/exhibitBackfill'
 import { initSettings, updateSettings } from '@main/services/settings'
 import {
   getInstallationId,
   initInstallationId,
   resetInstallationId
 } from '@main/services/installationId'
-import { getPublicKeyPem, initSigningKey } from '@main/services/signingKey'
+import { getPublicKeyPem, initSigningKey, resetSigningKey } from '@main/services/signingKey'
 import { rowDigest } from '@main/services/sharing/workingRows'
 import { readStoredZip } from '@main/services/zipRead'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
@@ -61,7 +63,7 @@ export async function annotatedCase() {
   initSigningKey(tempDir, { confirmUnprotectedKey: () => true })
   initSettings(tempDir)
   updateSettings({ operatorName: 'Test Operator', operatorRole: '', operatorOrganization: '' })
-  const caseId = createCase({ name: 'Annotated' }).id
+  let caseId = createCase({ name: 'Annotated' }).id
   ensureCaseDir(caseId)
   initManifest(join(getStorageRoot(), caseId))
   const screenshot = await sharp({
@@ -245,6 +247,24 @@ export async function annotatedCase() {
     return { zip, verified: verifyEvidencePackage(dir) }
   }
 
+  /**
+   * Exports the Case as a Case Archive and imports it, here or on another installation, beside the
+   * original either way. The imported Case is the one exported from then on.
+   */
+  async function arrive({ elsewhere }: { elsewhere: boolean }): Promise<string> {
+    const archive = join(tempDir, `case-${++exported}.birdbrain`)
+    await exportCaseArchive(caseId, archive)
+    if (elsewhere) {
+      const other = mkdtempSync(join(tempDir, 'other-'))
+      resetInstallationId()
+      resetSigningKey()
+      initInstallationId(other)
+      initSigningKey(other, { confirmUnprotectedKey: () => true })
+    }
+    caseId = (await importCaseArchive(archive)).newCaseId
+    return caseId
+  }
+
   function close(): void {
     closeDatabase()
     resetInstallationId()
@@ -253,7 +273,9 @@ export async function annotatedCase() {
 
   return {
     tempDir,
-    caseId,
+    get caseId() {
+      return caseId
+    },
     screenshot,
     screenshotHash: createHash('sha256').update(screenshot).digest('hex'),
     addCapture,
@@ -266,6 +288,9 @@ export async function annotatedCase() {
     exportHtml: async (options: Partial<ExportOptions> = {}) =>
       readFileSync(await exportAs({ ...options, format: 'html' }), 'utf-8'),
     exportZip,
+    arrive,
+    // Adds each Capture's anchored thumbnail, as the app does when it starts.
+    addThumbnails: () => runExhibitBackfill({ toolVersion: '0.1.0' }),
     close
   }
 }

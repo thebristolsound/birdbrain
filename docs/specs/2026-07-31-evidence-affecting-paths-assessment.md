@@ -168,11 +168,12 @@ the launched browser signs that rule onto each `launched-passive` Capture's entr
 `passiveRule`, so a wrong choice is a wrong signed statement of why a page was taken. Neither file
 matched an entry before these rows.
 
-On 2026-12-18 four files that decide which annotations an export draws were added at blocking tier
+On 2026-12-18 five files that decide which annotations an export draws were added at blocking tier
 with #2549 and #2550: `src/main/services/reportAnnotations.ts`, `src/shared/annotationGroups.ts`,
-and the export dialog's `AnnotationChoices.tsx` and `UndrawnPrompt.tsx`. They decide whether a
-Redaction covers the report's image, what the report says it left out, and what the Operator is
-told before agreeing to an export without it. None of the four matched an entry before these rows.
+`src/shared/copiedPins.ts`, and the export dialog's `AnnotationChoices.tsx` and
+`UndrawnPrompt.tsx`. They decide whether a Redaction covers the report's image, who the report names
+for a pin, what it says it left out, and what the Operator is told before agreeing to an export
+without it. None of the five matched an entry before these rows.
 
 On 2026-11-09 the rows that stale-closed issues had left unwritten were added. The selection
 bar (`extension/src/selectionBar.ts`, ruling W25 on #967) and the two files of the capture
@@ -412,6 +413,7 @@ independent of the Operator who holds it.
 | `src/main/services/burnAnnotations.ts` | blocking | Composites annotations/redactions onto exported pixels |
 | `src/main/services/renderAnnotationsSvg.ts` | blocking | Shape rendering for burn-in — a wrong redact rect leaks or destroys content |
 | `src/main/services/reportAnnotations.ts` | blocking | Decides which members' annotations and Redactions each report image carries, what its legend lists, and when an image is left out. Added 2026-12-18 |
+| `src/shared/copiedPins.ts` | blocking | Decides which author the report names for a pin that two layers hold. Added 2026-12-18 |
 | `src/shared/annotationGroups.ts` | blocking | Maps each kind of annotation to the export switch that leaves it out; a Redaction in another group would be left out by the wrong switch. Added 2026-12-18 |
 | `src/main/services/noteAnchorResolver.ts` | blocking | Binds notes to hash-covered text |
 | `src/shared/noteDoc.ts` | blocking | Note document model + text derivation (feeds FTS and exported reports) |

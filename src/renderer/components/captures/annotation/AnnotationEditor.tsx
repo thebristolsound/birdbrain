@@ -29,8 +29,8 @@ import {
   OWN_LAYER,
   marked,
   memberLayerViews,
-  imageLeftOutText,
-  printedMembers,
+  printedLayers,
+  undrawnText,
   type MemberLayerView
 } from '@renderer/components/captures/annotation/memberLayers'
 import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
@@ -183,10 +183,10 @@ export function AnnotationEditor(props: Props) {
   const canEdit = overlayVisible && ownVisible && !previewing
   const members = allMembers.filter((m) => !hiddenMembers.includes(m.authorInstallationId))
   // What the report prints beside this installation's, switched off in Layers or not.
-  const printed = printedMembers(allMembers)
-  const leftOutText = imageLeftOutText(allMembers)
+  const { own: ownPrinted, members: printed } = printedLayers(editor.shapes, bundle)
+  const undrawn = bundle?.undrawn
   const memberRedactions = printed.flatMap((m) => m.shapes.filter((s) => s.kind === 'redact'))
-  const printedPins = [editor.shapes, ...printed.map((m) => m.shapes)].flatMap((shapes) =>
+  const printedPins = [ownPrinted, ...printed.map((m) => m.shapes)].flatMap((shapes) =>
     shapes.filter(isPin).sort((a, b) => a.number - b.number)
   )
 
@@ -504,7 +504,7 @@ export function AnnotationEditor(props: Props) {
         imageWidth={imageWidth}
         imageHeight={imageHeight}
         pinHue={bundle?.annotations?.authorHue}
-        shapes={layerOpacity > 0 && ownFade > 0 ? editor.shapes : []}
+        shapes={layerOpacity > 0 && ownFade > 0 ? (previewing ? ownPrinted : editor.shapes) : []}
         members={previewing ? printed : allMembers}
         memberFade={memberFade}
         ownFade={ownFade}
@@ -563,13 +563,13 @@ export function AnnotationEditor(props: Props) {
         onPan={handlePan}
         onResetView={handleResetView}
       />
-      {previewing && leftOutText && (
+      {previewing && undrawn && (
         <p
           role="status"
           className="neu-overlay pointer-events-none absolute inset-x-0 top-3 mx-auto flex w-fit max-w-[90%] gap-2 rounded-lg px-3 py-2 text-sm text-warning-fg"
         >
           <CircleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
-          {leftOutText}
+          {undrawnText(undrawn)}
         </p>
       )}
       <PinCommentPopover

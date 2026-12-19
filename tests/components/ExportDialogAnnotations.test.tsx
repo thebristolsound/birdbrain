@@ -346,11 +346,29 @@ describe('annotations that cannot be drawn', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
     expect(sent().map(({ undrawnAccepted }) => undrawnAccepted)).toEqual([
       undefined,
-      ['cap-a'],
-      ['cap-a', 'cap-b']
+      [{ captureId: 'cap-a', redaction: false }],
+      [
+        { captureId: 'cap-a', redaction: false },
+        { captureId: 'cap-b', redaction: true }
+      ]
     ])
     expect(sent().every(({ withoutAnnotations }) => withoutAnnotations?.[0] === 'pins')).toBe(true)
     expect(notifySuccess).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the newer answer about a Capture it asks about twice', async () => {
+    generateReport
+      .mockResolvedValueOnce({ canceled: false, undrawn: [BOX] })
+      .mockResolvedValueOnce({ canceled: false, undrawn: [{ ...BOX, redaction: true }] })
+    renderDialog()
+    exportNow()
+    await prompt()
+    fireEvent.click(screen.getByRole('button', { name: 'Export without' }))
+    await screen.findByTestId('export-undrawn-redactions')
+    fireEvent.click(screen.getByRole('button', { name: 'Export without' }))
+
+    await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(3))
+    expect(sent()[2].undrawnAccepted).toEqual([{ captureId: 'cap-a', redaction: true }])
   })
 
   it('forgets an earlier agreement when Export is pressed again from the form', async () => {

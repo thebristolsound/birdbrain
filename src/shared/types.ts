@@ -1638,23 +1638,36 @@ export interface ExportOptions {
   withoutAnnotations?: AnnotationGroup[]
   // The Captures whose annotations cannot all be drawn and which the Operator agreed to export
   // without them. Any other such Capture stops the export before a file is written.
-  undrawnAccepted?: string[]
+  undrawnAccepted?: UndrawnAgreement[]
 }
 
-// One Capture whose annotations an export cannot draw as asked.
-export interface UndrawnCapture {
+// The Operator's agreement to export one Capture without the annotations that cannot be drawn.
+export interface UndrawnAgreement {
   captureId: string
-  citation: string
-  title: string
+  // They were told that a Redaction was among them. An agreement given without that does not cover
+  // an export that meets one, which asks again.
+  redaction: boolean
+}
+
+// Why a Capture's annotations cannot be drawn as asked.
+export interface UndrawnAnnotation {
   reason: string
   // A Redaction that should print is among them, so exporting leaves the image out.
   redaction: boolean
 }
 
-// The annotations on the Captures an export would cover, counted as its report would print them
-// with every switch on.
+// One Capture whose annotations an export cannot draw as asked.
+export interface UndrawnCapture extends UndrawnAnnotation {
+  captureId: string
+  citation: string
+  title: string
+}
+
+// The annotations on the Captures an export would cover. The groups count what its report would
+// print with every switch on, except the Redactions, which count every one stored: the export asks
+// about one it cannot print.
 export interface AnnotationSummary {
-  // The Captures that have any.
+  // The Captures that have any stored, printed or not.
   captureCount: number
   groups: Record<AnnotationGroup, number>
   redactedCaptureCount: number
@@ -1962,6 +1975,9 @@ export interface AnnotationsBundle {
   // writes (#2546). Only the editor's read fills it, and `annotations`, `pins` and `deletedPins`
   // are then this installation's alone.
   others?: MemberAnnotations[]
+  // Why the report could not draw a Capture's annotations with every switch on, which Preview
+  // report says; null when it can. Set by the same read.
+  undrawn?: UndrawnAnnotation | null
 }
 
 // One other author's annotations on a Capture (#2546).

@@ -153,6 +153,9 @@ export function AnnotationEditor(props: Props) {
   const [memberPopover, setMemberPopover] = useState<MemberPin | null>(null)
   // Another member's pin chosen in the Pins tab or with ] and [, ringed while nothing is selected.
   const [focusedMemberPin, setFocusedMemberPin] = useState<MemberPin | null>(null)
+  // The open note a pin dropped meanwhile keeps out of sight until that pin is stored: the pin's own
+  // note then takes its place, and when the pin cannot be stored it comes back as typed.
+  const [heldBackId, setHeldBackId] = useState<string | null>(null)
   // The pin dropped in this sitting whose note has not been added yet.
   const [draftPinShapeId, setDraftPinShapeId] = useState<string | null>(null)
   // The pins whose notes are being written, and the text of each pin's note whose write failed: it
@@ -180,9 +183,11 @@ export function AnnotationEditor(props: Props) {
 
   const closePopover = () => {
     setPopoverPinShapeId(null)
+    setHeldBackId(null)
     setDraftPinShapeId(null)
     setMemberPopover(null)
   }
+  const noteHeldBack = popoverPinShapeId !== null && popoverPinShapeId === heldBackId
 
   // Every other member's annotations, read-only: never in the editor's shapes, so nothing that
   // selects, moves, resizes, deletes or saves reaches them.
@@ -271,7 +276,7 @@ export function AnnotationEditor(props: Props) {
     },
     escape: () => {
       if (closeMenu()) return
-      if (popoverPinShapeId !== null || memberPopover !== null) {
+      if ((popoverPinShapeId !== null && !noteHeldBack) || memberPopover !== null) {
         closePopover()
         return
       }
@@ -463,7 +468,7 @@ export function AnnotationEditor(props: Props) {
   }, [request, layerLoaded])
 
   // The note that is open, this installation's or another member's: one is open at a time.
-  const openNoteId = popoverPinShapeId ?? memberPopover?.shapeId ?? null
+  const openNoteId = (noteHeldBack ? null : popoverPinShapeId) ?? memberPopover?.shapeId ?? null
   const drops = useRef(0)
   const openNote = useRef(openNoteId)
   useLayoutEffect(() => {
@@ -472,6 +477,7 @@ export function AnnotationEditor(props: Props) {
   const openOwnNote = (shapeId: string) => {
     setMemberPopover(null)
     setFocusedMemberPin(null)
+    setHeldBackId(null)
     setPopoverPinShapeId(shapeId)
   }
 
@@ -479,9 +485,17 @@ export function AnnotationEditor(props: Props) {
     const tempPinId = crypto.randomUUID()
     const drop = ++drops.current
     // The note open now gives way at once, so nothing more is typed in it to be lost.
-    closePopover()
+    setHeldBackId(popoverPinShapeId)
+    setMemberPopover(null)
     openNote.current = null
-    const pin = await mutations.upsertPin.mutateAsync({ captureId, id: tempPinId, body: '' })
+    let pin: AnnotationPin
+    try {
+      pin = await mutations.upsertPin.mutateAsync({ captureId, id: tempPinId, body: '' })
+    } catch {
+      // The toast every failed change raises says so. A pin dropped since still holds the note back.
+      if (drop === drops.current) setHeldBackId(null)
+      return
+    }
     const dropped: AnnotationShape = {
       kind: 'pin',
       id: crypto.randomUUID(),
@@ -494,7 +508,11 @@ export function AnnotationEditor(props: Props) {
     // A pin whose record was slow to save opens no note over a label or another pin's note opened
     // meanwhile: it would take the caret, and the label would finish half typed or the note be lost.
     // Of two pins dropped in a row, the last opens its note.
-    if (editor.typingLabel() || openNote.current !== null || drop !== drops.current) return
+    if (openNote.current !== null || drop !== drops.current) return
+    if (editor.typingLabel()) {
+      closePopover()
+      return
+    }
     openOwnNote(dropped.id)
     setDraftPinShapeId(dropped.id)
   }
@@ -649,10 +667,16 @@ export function AnnotationEditor(props: Props) {
         warning={popoverShape && warnedPins.has(popoverShape.id) ? PIN_UNDER_REDACTION : undefined}
         style={
           popoverShape
-            ? pinPopoverStyle(popoverShape, zoomPan, imageHeight, containerWidth)
+            ? {
+                ...pinPopoverStyle(popoverShape, zoomPan, imageHeight, containerWidth),
+                ...(noteHeldBack && { visibility: 'hidden' as const })
+              }
             : undefined
         }
-        saving={popoverShape !== undefined && savingPinShapeIds.includes(popoverShape.id)}
+        saving={
+          popoverShape !== undefined &&
+          (noteHeldBack || savingPinShapeIds.includes(popoverShape.id))
+        }
         onSave={(text) => {
           if (popoverShape) void savePinNote(popoverShape, text)
         }}

@@ -80,6 +80,7 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
   const reduceMotion = useReduceMotion()
   const requestedId = useAppStore((s) => s.selectedNoteId)
   const [selectedId, setSelectedId] = useState<string | null>(requestedId)
+  const [shownKey, setShownKey] = useState<string | null>(null)
   const [createdNote, setCreatedNote] = useState<Note | null>(null)
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [searchKey, setSearchKey] = useState(0)
@@ -109,11 +110,14 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
       ? [createdNote, ...allNotes]
       : allNotes
   // By id too: a pin's copy gives way to its Note when that arrives.
-  const selected =
-    all.find((n) => rowKey(n) === selectedId) ??
-    all.find((n) => selectedId === copyRowKey(n.id)) ??
-    all.find((n) => n.id === selectedId) ??
-    all[0]
+  const noteOf = (key: string | null) =>
+    all.find((n) => rowKey(n) === key) ??
+    all.find((n) => key === copyRowKey(n.id)) ??
+    all.find((n) => n.id === key)
+  // With no row chosen the newest note opens, and stays open when a newer one arrives, such as a
+  // member's: the Operator may be typing in it.
+  const selected = noteOf(selectedId) ?? noteOf(shownKey) ?? all[0]
+  if (selected && rowKey(selected) !== shownKey) setShownKey(rowKey(selected))
   // The date filters are relative, so the memo also expires as the cutoff moves.
   const nowTick = useTimeTick(60_000)
   const nowMs = useMemo(() => Date.now(), [nowTick])
@@ -136,6 +140,11 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     if (createdNote && allNotes.some((note) => note.id === createdNote.id)) setCreatedNote(null)
   }, [allNotes, createdNote])
 
+  const listed = useRef(noteOf)
+  useEffect(() => {
+    listed.current = noteOf
+  })
+
   async function selectNote(note: Note) {
     if (flushRef.current && !(await flushRef.current())) return false
     setSelectedId(rowKey(note))
@@ -147,12 +156,15 @@ function NotesWorkspace({ caseId }: { caseId: string }) {
     let active = true
     void (async () => {
       if (flushRef.current && !(await flushRef.current())) return
-      if (active) setSelectedId(requestedId)
+      if (!active) return
+      setSelectedId(requestedId)
+      // The pin note search can ask for a note a sync round brought after this list was read.
+      if (!listed.current(requestedId)) void refetch()
     })()
     return () => {
       active = false
     }
-  }, [requestedId, selectedId])
+  }, [requestedId, selectedId, refetch])
 
   const newNoteRef = useRef<() => Promise<void>>(async () => {})
   async function newNote() {

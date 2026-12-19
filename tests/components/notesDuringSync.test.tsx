@@ -66,6 +66,7 @@ let stored: Note[]
 let finishRound: (payload: { caseId: string }) => void
 const update = vi.fn()
 const create = vi.fn()
+const listNotes = vi.fn()
 
 beforeEach(() => {
   stubMatchMedia(true)
@@ -73,6 +74,8 @@ beforeEach(() => {
   queryClient.clear()
   useAppStore.getState().setSelectedNoteId(null)
   stored = []
+  listNotes.mockReset()
+  listNotes.mockImplementation(async () => [...stored])
   update.mockReset()
   update.mockImplementation(async ({ id, ...change }: { id: string }) => ({
     ...stored.find((n) => n.id === id),
@@ -100,7 +103,7 @@ beforeEach(() => {
       return () => {}
     },
     notes: {
-      list: vi.fn(async () => [...stored]),
+      list: listNotes,
       update,
       create,
       search: vi.fn(async () => []),
@@ -208,6 +211,60 @@ describe('a sync round that brings a newer note while the Operator types', () =>
   })
 })
 
+// Other things than a round read the list again while the Operator types: a Mention once the list is
+// 30 seconds old, and the note's own autosave.
+describe("a member's pin note that arrived while the Operator types in Notes", () => {
+  const PIN_NOTE: Note = {
+    ...THEIRS,
+    pin: {
+      number: 1,
+      captureId: 'cap1',
+      captureTitle: 'Example',
+      captureDeleted: false,
+      authorName: 'M. Ashby',
+      authorHue: 2,
+      readOnly: true
+    }
+  }
+  const field = () => screen.getByTestId('note-body-input') as HTMLElement & { editor?: Editor }
+
+  it('leaves the note open and stores it when a Mention reads the list again', async () => {
+    stored = [MINE]
+    await show(<NotesOverview />)
+    queryClient.setQueryData(queryKeys.notes('case1'), [MINE], {
+      updatedAt: Date.now() - 31_000
+    })
+    stored = [PIN_NOTE, MINE]
+    act(() => {
+      field().editor!.commands.focus('end')
+      field().editor!.commands.insertContent([
+        { type: 'text', text: ' and more, see ' },
+        { type: 'mention', attrs: { targetType: 'capture', targetId: 'cap1', label: 'Example' } }
+      ])
+    })
+    await waitFor(() => expect(update).toHaveBeenCalled(), AUTOSAVE)
+    expect(update.mock.calls[0][0].id).toBe('mine')
+    expect(textOf(update.mock.calls[0][0].bodyDoc)).toContain('Mine and more, see ')
+    await waitFor(() => expect(screen.getByTestId('note-row-theirs')).toBeDefined())
+    expect(field().textContent).toContain('Mine and more')
+  })
+
+  it('leaves the note open when its own autosave reads the list again', async () => {
+    stored = [MINE]
+    await show(<NotesOverview />)
+    stored = [PIN_NOTE, MINE]
+    const typedIn = field().editor
+    act(() => {
+      typedIn!.commands.focus('end')
+      typedIn!.commands.insertContent(' and more')
+    })
+    await waitFor(() => expect(update).toHaveBeenCalled(), AUTOSAVE)
+    await waitFor(() => expect(screen.getByTestId('note-row-theirs')).toBeDefined())
+    expect(field().editor).toBe(typedIn)
+    expect(field().textContent).toBe('Mine and more')
+  })
+})
+
 // With no refresh during a round, opening Notes is what shows the notes a round brought.
 describe('Notes opened after a sync round', () => {
   it("reads its list again, so a member's note just asked for is the one that opens", async () => {
@@ -218,5 +275,28 @@ describe('Notes opened after a sync round', () => {
     await waitFor(() =>
       expect(screen.getByTestId('note-body-input').textContent).toBe('Colleague text')
     )
+  })
+
+  it('opens a note asked for while Notes is open, when a round brought it since', async () => {
+    stored = [MINE]
+    await show(<NotesOverview />)
+    stored = [THEIRS, MINE]
+    act(() => useAppStore.getState().setSelectedNoteId('theirs'))
+    await settle()
+    expect(screen.getByTestId('note-body-input').textContent).toBe('Colleague text')
+  })
+
+  it('stores what is typed before the list read on opening brings a newer note', async () => {
+    queryClient.setQueryData(queryKeys.notes('case1'), [MINE])
+    let answer = () => {}
+    listNotes.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve([THEIRS, MINE])))
+    )
+    await show(<NotesOverview />)
+    const field = screen.getByTestId('note-body-input') as HTMLElement & { editor?: Editor }
+    act(() => void field.editor!.commands.insertContentAt(5, ' and more'))
+    await act(async () => answer())
+    await waitFor(() => expect(update).toHaveBeenCalled(), AUTOSAVE)
+    expect(textOf(update.mock.calls[0][0].bodyDoc)).toBe('Mine and more')
   })
 })

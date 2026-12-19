@@ -396,14 +396,15 @@ export function deleteNote(id: string): boolean {
 }
 
 // For a Note removed outright, as Settings > Database does in a Case nobody shared: empties the copy
-// its pin keeps, which would otherwise show again, and come back as a Note at the next start.
+// its pin keeps, which would otherwise show again, and come back as a Note at the next start. A
+// deleted pin's copy too, which Undo would bring back; that pin stays deleted.
 export function emptyPinOfRemovedNote(id: string): void {
   const pin = ownPinOfNote(id)
-  if (!pin || pin.deleted) return
+  if (!pin) return
   getDb()
     .prepare(`UPDATE ${pin.table} SET body = '', updated_at = ? WHERE id = ?`)
     .run(new Date().toISOString(), id)
-  signLocalRow(pin.table, { id }, { deletedAt: null })
+  signLocalRow(pin.table, { id })
 }
 
 // Writes this installation's Note for its pin `id` with the text given: inserted, updated, or

@@ -441,6 +441,17 @@ describe('pin notes (#2540)', () => {
       expect(texts.pluck().all()).toEqual([''])
     })
 
+    it('Undo does not bring back the text of a Note removed there after its pin was deleted', () => {
+      const cap = makeCapture()
+      const pin = upsertPin({ captureId: cap.id, body: 'Removed for good' })
+      deletePin(pin.id)
+      expect(deleteRow('notes', { id: pin.id })).toBe(true)
+      expect(getAnnotations(cap.id).pins).toEqual([])
+      expect(verifies('annotation_pins', pin.id)).toBe(true)
+      expect(restorePin(pin.id).body).toBe('')
+      expect(listShownNotes(cap.caseId).map((note) => note.body)).toEqual([''])
+    })
+
     it("signs the Note only when the pin's row verifies under this installation's key", () => {
       const cap = makeCapture()
       olderPin(cap.id, 'unsigned', 'From an archive')

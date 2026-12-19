@@ -466,7 +466,7 @@ export interface AuthorAnnotations {
 // The report's read (#2549): every author's annotations on a Capture, this installation's first and
 // then the others' by installation id, as its legend lists them.
 //
-// `arrived` says that the Capture came in an archive another installation may have written
+// `arrived` says that nothing signed shows the Capture was made here: it can have come in an archive
 // (arrivedCaptures). A row with no author was the exporter's own there and reads as this
 // installation's here, and nothing stored tells its shapes or its pins from the ones added since, so
 // none of them shows who made it. A row under this installation's own id came back in an archive,
@@ -489,9 +489,16 @@ export function getAnnotationsByAuthor(captureId: string, arrived = false): Auth
     ...read(rows),
     pins: rows.pins.map((pin) => ({ ...rowToPin(captureId, pin), received: isReceived(pin) }))
   })
+  // Beside a layer of its own, a restored pin stays with the layer it came in, also where the
+  // first draws a copy of it.
+  const isRestored = (pin: PinRow) => own.apart !== null && pin.author_installation_id !== null
+  const apart = own.apart && {
+    ...own.apart,
+    pins: [...own.pins.filter(isRestored), ...own.apart.pins].sort((a, b) => a.number - b.number)
+  }
   return [
-    mine(own, 'accent'),
-    ...(own.apart ? [mine(own.apart, apartHue(members, self))] : []),
+    mine({ ...own, pins: own.pins.filter((pin) => !isRestored(pin)) }, 'accent'),
+    ...(apart ? [mine(apart, apartHue(members, self))] : []),
     ...others.map(({ member, hue, verified, pins, ...rows }) => ({
       own: false,
       name: member?.operatorName ?? null,

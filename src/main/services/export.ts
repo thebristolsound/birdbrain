@@ -535,35 +535,29 @@ const agreementsIn = ({ undrawnAccepted = [] }: ExportOptions): Map<string, Undr
   new Map(undrawnAccepted.map((agreement) => [agreement.captureId, agreement]))
 
 /**
- * Tells the Captures that came with the Case, in an archive another installation may have written,
- * from the ones made in it since. Only the second show that this Operator made the annotations that
- * hold no author: the signed chain of this Case, or of a member who joined it since, records the
- * Capture after the import. One the chains do not name counts as having arrived.
+ * Tells the Captures whose annotations with no author nothing signed shows to be this Operator's.
  *
- * The archive of a Shared Case is imported under its Owner's id, whichever member exported it, so
- * only the archive of a Case nobody shared names its exporter.
+ * An archive brings such rows too, whoever exported it: its header is not signed, and no chain
+ * covers the rows. So a Capture counts as made here only when its signed entry follows the last
+ * import in this Case's chain, verified under this installation's key, or stands in the verified
+ * chain of another member, which no import brings. A chain that is missing or does not verify, and
+ * a Capture that no chain names, count as having arrived.
  */
 function arrivedCaptures(caseId: string): (captureId: string) => boolean {
   const caseDir = join(getStorageRoot(), caseId)
   const manifest = readManifestSnapshot(caseDir)
-  let arrivedAt = -1
-  let shared = false
-  manifest.entries.forEach(({ type, sourceInstallationId }, index) => {
-    if (type === 'member-add') shared = true
-    if (type !== 'import') return
-    if (shared || sourceInstallationId !== getInstallationId()) arrivedAt = index
-    shared = false
+  const { valid } = verifyManifestChainText(manifest.jsonl.toString('utf-8'), {
+    publicKeyPem: getPublicKeyPem()
   })
-  if (arrivedAt < 0) return () => false
-  const { chains } = readSharedCaseSnapshot(caseDir, manifest)
-  const since = [
-    ...manifest.entries.slice(arrivedAt + 1),
-    ...chains
-      .filter(({ sourceCaseId }) => sourceCaseId === undefined)
-      .flatMap(({ jsonl }) => readEntries(jsonl.toString('utf-8')))
-  ]
+  const lastImport = manifest.entries.map(({ type }) => type).lastIndexOf('import')
+  const signed: Record<string, unknown>[] = valid ? manifest.entries.slice(lastImport + 1) : []
+  const { verification } = readSharedCaseSnapshot(caseDir, manifest)
+  for (const [id, accepted] of verification?.entries ?? []) {
+    // A lineage chain, keyed with its Case's id, is of a Case this one was forked from.
+    if (id !== verification?.localInstallationId && !id.includes('/')) signed.push(...accepted)
+  }
   const madeHere = new Set(
-    since.filter(({ type }) => type === 'capture').map(({ captureId }) => captureId)
+    signed.filter(({ type }) => type === 'capture').map(({ captureId }) => captureId)
   )
   return (captureId) => !madeHere.has(captureId)
 }

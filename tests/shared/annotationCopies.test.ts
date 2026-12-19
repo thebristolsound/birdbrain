@@ -113,18 +113,10 @@ describe('settleCopies', () => {
     ])
   })
 
-  it('takes a pin whose record an import renamed for its author’s, by its number', () => {
-    expect(settle(own([pin('before', 2)], { pins: [{ id: 'after', number: 2 }] }))).toEqual([
-      [['s-before', 0]]
-    ])
-    // A record another drawn pin names is that pin's.
-    expect(
-      settle(own([pin('before', 2), pin('after', 2)], { pins: [{ id: 'after', number: 2 }] }))
-    ).toEqual([
-      [
-        ['s-before', null],
-        ['s-after', 0]
-      ]
+  // The number says nothing: the record can be of another pin, which a layer of copies replaced.
+  it('names nobody for a pin no record names, though one has its number', () => {
+    expect(settle(own([pin('copied', 2)], { pins: [{ id: 'mine', number: 2 }] }))).toEqual([
+      [['s-copied', null]]
     ])
   })
 

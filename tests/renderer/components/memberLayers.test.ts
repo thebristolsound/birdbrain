@@ -13,6 +13,7 @@ import {
   printedLayers,
   tagAnchor
 } from '@renderer/components/captures/annotation/memberLayers'
+import { RECEIVED_AUTHOR } from '@shared/annotationCopies'
 import { stepThrough } from '@renderer/components/captures/annotation/pinsTabModel'
 
 const RECT: AnnotationShape = {
@@ -76,6 +77,12 @@ describe('printedLayers', () => {
   it('is this installation’s own from an archive too, which no signature here verifies', () => {
     const restored = member('A', [OTHER], { verified: false, restored: true })
     expect(printed([RECT], [restored])).toEqual([[RECT], [OTHER]])
+  })
+
+  it('leaves a restored pin with the layer it came in, where the own layer draws a copy', () => {
+    const restored = member('A', [OTHER], { verified: false, restored: true })
+    const pins = [{ ...note, readOnly: true }]
+    expect(printed([RECT, COPY], [restored], { pins })).toEqual([[RECT], [OTHER, COPY]])
   })
 
   // As the report draws it (reportEveryMember.test.ts).
@@ -154,6 +161,11 @@ describe('the wording of another member’s annotations', () => {
       'Only J. Lind can change this. You can hide it in Layers.'
     )
     expect(readOnlyText('J. Lind', false)).toBe('Only J. Lind can change this.')
+    // What came in a Case Archive has no author to name.
+    expect(memberRedactionText(RECEIVED_AUTHOR)).toBe('Redaction from a Case Archive. Read-only.')
+    expect(readOnlyText(RECEIVED_AUTHOR, true)).toBe(
+      'This came in a Case Archive and cannot be changed here. You can hide it in Layers.'
+    )
   })
 
   it("puts a tag at the top left of what it names, and of a pin's head", () => {

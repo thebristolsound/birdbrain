@@ -12,7 +12,7 @@ import { upsertCaseMember } from '@main/services/db/caseMemberRepo'
 import { readRow } from '@main/services/db/workingRowRepo'
 import { ensureCaseDir, getStorageRoot, initStorage } from '@main/services/storage'
 import { defaultCaptureStore } from '@main/services/captureStore'
-import { initManifest } from '@main/services/manifest'
+import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import { createCaptureLifecycle } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import {
@@ -87,6 +87,19 @@ describe("another member's annotation rows beside this installation's", () => {
       hash: 'h',
       timestamp: '2026-12-18T09:00:00.000Z'
     }).id
+    // The report names this Operator on a Capture whose signed entry is here (#2549).
+    appendManifestEntry(join(getStorageRoot(), caseId), {
+      type: 'capture',
+      captureId,
+      caseId,
+      url: 'https://example.com/layers',
+      timestamp: '2026-12-18T09:00:00.000Z',
+      contentHash: 'a'.repeat(64),
+      sizeBytes: 1,
+      operatorId: getInstallationId(),
+      operatorName: 'Test Operator',
+      toolVersion: '0.1.0'
+    })
     const white = await sharp({
       create: { width: SIZE, height: SIZE, channels: 3, background: '#ffffff' }
     })

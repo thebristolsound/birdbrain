@@ -83,7 +83,7 @@ interface PrintedLayer extends AuthorAnnotations {
 // The pins the author holds a note for, and the ones drawn in their color whose record is not held
 // live, which are listed without a note by the number in the image.
 function legendOf(
-  { hue, pins, settled }: PrintedLayer,
+  { hue, pins, settled, received: imported }: PrintedLayer,
   authorOf: (by: Pick<SettledShape, 'author'>, received: boolean) => string,
   index: number
 ): LegendPin[] {
@@ -97,8 +97,12 @@ function legendOf(
   const drawn = settled.flatMap((by) => (by.shape.kind === 'pin' ? [{ ...by, pin: by.shape }] : []))
   const drawnIds = new Set(drawn.map(({ pin }) => pin.pinId))
   const held = new Set(pins.map(({ id }) => id))
-  // An earlier import could give a record an id the layer does not name; settleCopies matches it.
-  const unmatched = new Set(pins.filter(({ id }) => !drawnIds.has(id)).map(({ number }) => number))
+  // An import by a release before #2540 could give a record an id the layer does not name (#2578),
+  // so in an imported layer a pin with no record is the one of that number. In any other it is a
+  // copy, and the record of that number is of another pin.
+  const unmatched = new Set(
+    imported ? pins.filter(({ id }) => !drawnIds.has(id)).map(({ number }) => number) : []
+  )
   const bare = drawn
     .filter(({ pin }) => !held.has(pin.pinId) && !unmatched.has(pin.number))
     .map((by) => ({ number: by.pin.number, color, author: authorOf(by, false), note: '' }))
@@ -194,8 +198,8 @@ export function planAnnotations(
     plan.legend.push(...legendOf(layer, labelOf(index), index))
   })
   plan.drawn = [...drawnBy.values()]
-  // This installation's are drawn over the others', as on screen.
-  plan.layers = [...printed.filter(({ own }) => !own), ...printed.filter(({ own }) => own)]
+  // This installation's layer, the first, is drawn over the others, as on screen.
+  plan.layers = [...printed.slice(1), ...printed.slice(0, 1)]
     .filter((layer) => layer.settled.length > 0)
     .map(({ settled, hue }) => ({ shapes: settled.map(({ shape }) => shape), authorHue: hue }))
   if (unverified.size > 0) {

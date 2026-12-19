@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AnnotationShape } from '@shared/types'
 import { listCaptures } from '@main/services/db/captureRepo'
+import { getCaptureAnnotations } from '@main/services/annotations'
 import { getExportPreflight } from '@main/services/export'
-import { getInstallationId } from '@main/services/installationId'
-import { appendManifestEntry } from '@main/services/manifest'
 import { getStorageRoot } from '@main/services/storage'
 import {
   annotatedCase,
@@ -288,6 +288,23 @@ describe('the report of a Capture that several members annotated', () => {
     expect([at(0, 0), at(50, 50), at(99, 99)]).toEqual([BLACK, BLACK, BLACK])
   })
 
+  // The Operator is named on the strength of the Capture's signed entry, never without it.
+  it.each([
+    [
+      'does not verify',
+      (text: string) => text.replace('https://example.com/', 'https://example.org/')
+    ],
+    ['is missing', () => '']
+  ])('names nobody when the chain that records the Capture %s', async (_, change) => {
+    held.save(captureId, [held.ownPin(captureId, 'Mine', 20, 60)])
+    const path = join(getStorageRoot(), held.caseId, 'manifest.jsonl')
+    const before = readFileSync(path, 'utf-8')
+    expect(legendRows(await held.exportHtml())[0][2]).toBe('Test Operator')
+    expect(change(before)).not.toBe(before)
+    writeFileSync(path, change(before))
+    expect(legendRows(await held.exportHtml())[0][2]).toBe('Not recorded (imported)')
+  })
+
   describe('of a Case that came in a Case Archive', () => {
     const pinned = () => {
       held.save(captureId, [
@@ -296,12 +313,13 @@ describe('the report of a Capture that several members annotated', () => {
       ])
     }
 
-    it('lists each pin once with its note, though the import gave its row a new id', async () => {
+    // The archive's header names its exporter and is not signed, and no chain covers its rows.
+    it('names nobody when the archive says this installation exported it', async () => {
       pinned()
       await held.arrive({ elsewhere: false })
       const html = await held.exportHtml()
-      expect(legendRows(html)).toEqual([['1', ACCENT, 'Test Operator', 'Mine']])
-      expect(textOf(html)).toContain('Also drawn: 1 rectangle.')
+      expect(legendRows(html)).toEqual([['1', ACCENT, 'Not recorded (imported)', 'Mine']])
+      expect(textOf(html)).toContain('Also drawn: Not recorded (imported), 1 rectangle.')
     })
 
     it('does not print what another installation made under this Operator’s name', async () => {
@@ -310,25 +328,6 @@ describe('the report of a Capture that several members annotated', () => {
       const html = await held.exportHtml()
       expect(legendRows(html)).toEqual([['1', ACCENT, 'Not recorded (imported)', 'Mine']])
       expect(textOf(html)).toContain('Also drawn: Not recorded (imported), 1 rectangle.')
-    })
-
-    // The archive of a Shared Case is imported under its Owner's id, whichever member exported it.
-    it('does not take a Shared Case’s archive for this Operator’s own', async () => {
-      held.share()
-      const dir = join(getStorageRoot(), held.caseId)
-      appendManifestEntry(dir, {
-        type: 'member-add',
-        caseId: held.caseId
-      } as Parameters<typeof appendManifestEntry>[1])
-      appendManifestEntry(dir, {
-        type: 'import',
-        caseId: held.caseId,
-        sourceInstallationId: getInstallationId(),
-        timestamp: '2099-01-01T00:00:00.000Z'
-      } as Parameters<typeof appendManifestEntry>[1])
-      pinned()
-      const html = await held.exportHtml()
-      expect(legendRows(html)).toEqual([['1', ACCENT, 'Not recorded (imported)', 'Mine']])
     })
 
     // An imported layer holds no author, and nothing stored tells what was added to it since.
@@ -428,6 +427,30 @@ describe('the report of a Capture that several members annotated', () => {
         expect(copied).toHaveLength(1)
         expect((await pixelsOf(copied[0][1]))(70, 70)).toEqual(BLACK)
         expect([...zip.keys()].filter((name) => name.endsWith('_thumb.jpg'))).toEqual([])
+      })
+
+      it('stacks the two layers as the editor does, the colleague’s on top', async () => {
+        const [{ id }] = listCaptures(held.caseId)
+        held.save(id, [box('b', 60, 10, 20, '#22c55e')])
+        held.setShapes(id, OPERATOR, [box('mine', 60, 10, 20, '#ef4444')])
+        const at = await pixelsOf(reportImages(await held.exportHtml())[0])
+        expect(at(60, 20)).toEqual(GREEN)
+      })
+
+      // A release before #2546 copied the Operator's pin into the colleague's layer.
+      it('draws a pin the colleague’s layer copied in the Operator’s color, once', async () => {
+        const [{ id }] = listCaptures(held.caseId)
+        const [color] = legendRows(await held.exportHtml())
+          .filter(([, , , note]) => note === 'My note')
+          .map(([, marker]) => marker)
+        const [theirs] = getCaptureAnnotations(id, getStorageRoot()).others!
+        held.save(
+          id,
+          theirs.layer!.shapes.filter((shape) => shape.kind === 'pin')
+        )
+        const rows = legendRows(await held.exportHtml()).filter(([, , , note]) => note)
+        expect(rows.map(([, marker, , note]) => [marker, note])).toContainEqual([color, 'My note'])
+        expect(rows.filter(([, , , note]) => note === 'My note')).toHaveLength(1)
       })
 
       it('counts it in the export dialog', () => {

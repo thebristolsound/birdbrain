@@ -219,6 +219,16 @@ export async function annotatedCase() {
       .run(captureId, author)
   }
 
+  /** Replaces the shapes of an author's stored layer, as they were before it arrived here. */
+  function setShapes(captureId: string, author: string, shapes: readonly unknown[]): void {
+    const { changes } = getDb()
+      .prepare(
+        'UPDATE annotations SET shapes_json = ? WHERE capture_id = ? AND author_installation_id = ?'
+      )
+      .run(JSON.stringify(shapes), captureId, author)
+    if (changes !== 1) throw new Error(`no layer of ${author}`)
+  }
+
   const pinIdOf = (captureId: string, author: string, number: number): string =>
     `${author}-${captureId}-${number}`
 
@@ -323,6 +333,7 @@ export async function annotatedCase() {
     receiveNote,
     deletePin,
     corrupt,
+    setShapes,
     memberPin,
     ownPin,
     save,

@@ -5,7 +5,7 @@ import type {
   SharingMembers,
   UndrawnAnnotation
 } from '@shared/types'
-import { settleCopies } from '@shared/annotationCopies'
+import { RECEIVED_AUTHOR, settleCopies } from '@shared/annotationCopies'
 import { hueFor, type MemberHue, type RosterHue } from '@shared/memberHues'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import {
@@ -79,15 +79,22 @@ const KIND_NAMES: Record<AnnotationShape['kind'], string> = {
   draw: 'Free-draw'
 }
 
-// The approved wording (#2546).
+// The approved wording (#2546). Not approved yet: the two sentences about what came in a Case
+// Archive, which has no author to name.
 export const hoverTagText = (name: string, kind: AnnotationShape['kind'], when: string): string =>
   when ? `${name} · ${KIND_NAMES[kind]} · ${when}` : `${name} · ${KIND_NAMES[kind]}`
-export const memberRedactionText = (name: string): string => `${name}'s Redaction. Read-only.`
+export const memberRedactionText = (name: string): string =>
+  name === RECEIVED_AUTHOR
+    ? 'Redaction from a Case Archive. Read-only.'
+    : `${name}'s Redaction. Read-only.`
 // The second sentence points at Layers, so it shows only where the Layers tab is.
-export const readOnlyText = (name: string, layers: boolean): string =>
-  layers
-    ? `Only ${name} can change this. You can hide it in Layers.`
-    : `Only ${name} can change this.`
+export const readOnlyText = (name: string, layers: boolean): string => {
+  const why =
+    name === RECEIVED_AUTHOR
+      ? 'This came in a Case Archive and cannot be changed here.'
+      : `Only ${name} can change this.`
+  return layers ? `${why} You can hide it in Layers.` : why
+}
 
 // Where a shape's name tag stands: its top left corner, in image pixels, or a pin's head's.
 export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
@@ -110,17 +117,22 @@ export function printedLayers(
 ): { own: AnnotationShape[]; members: MemberLayerView[] } {
   const others = bundle?.others ?? []
   const views = memberLayerViews(others)
+  // The editor lists a restored pin that this installation's layer draws as its own. The report
+  // leaves it with the layer it came in (getAnnotationsByAuthor).
+  const apart = others.some(({ restored }) => restored)
+  const pins = bundle?.pins ?? []
+  const restoredPins = apart ? pins.filter(({ readOnly }) => readOnly) : []
   const [ownPrinted, ...members] = settleCopies([
     {
       shapes: own,
-      pins: bundle?.pins ?? [],
+      pins: pins.filter((pin) => !restoredPins.includes(pin)),
       deletedPinIds: bundle?.deletedPinIds ?? [],
       own: true,
       printed: true
     },
     ...views.map(({ shapes, printed }, index) => ({
       shapes,
-      pins: others[index].pins,
+      pins: others[index].restored ? [...restoredPins, ...others[index].pins] : others[index].pins,
       deletedPinIds: others[index].deletedPinIds ?? [],
       own: others[index].restored === true,
       printed

@@ -6,7 +6,7 @@ import type { AnnotationShape } from '@shared/types'
 // where the stored records show who that is.
 
 // Not approved yet: who the report names when the stored records do not say who made an annotation.
-/** It came with a Case Archive that another installation may have written. */
+/** It can have come with a Case Archive, and nothing signed shows that the Operator made it. */
 export const RECEIVED_AUTHOR = 'Not recorded (imported)'
 /** It is in more than one author's annotations. */
 export const COPIED_AUTHOR = 'Not recorded (copied)'
@@ -58,21 +58,11 @@ export function settleCopies(layers: readonly HeldLayer[]): SettledShape[][] {
     }
   })
 
-  // The layer that holds a pin's record. An import by a release before #2540 could give the record an
-  // id the layer does not name (#2578). No two pins of one author on a Capture share a number, so a record that no drawn
-  // pin names is then the one with the drawn pin's number.
-  const holderOf = (pinId: string, number: number, index: number): number | undefined =>
-    pinHolder.get(pinId) ??
-    (layers[index].pins.some((pin) => pin.number === number && !holders.has(`pin ${pin.id}`))
-      ? index
-      : undefined)
-
   const copiesFrom = layers.map(
     ({ shapes }, index) =>
       new Set(
         shapes.flatMap((shape) => {
-          const holder =
-            shape.kind === 'pin' ? holderOf(shape.pinId, shape.number, index) : undefined
+          const holder = shape.kind === 'pin' ? pinHolder.get(shape.pinId) : undefined
           return holder === undefined || holder === index ? [] : [holder]
         })
       )
@@ -81,7 +71,7 @@ export function settleCopies(layers: readonly HeldLayer[]): SettledShape[][] {
   const authorOf = (shape: AnnotationShape, index: number): number | null => {
     const among = [...holders.get(keyOf(shape))!]
     if (shape.kind === 'pin') {
-      const holder = holderOf(shape.pinId, shape.number, index)
+      const holder = pinHolder.get(shape.pinId)
       if (holder !== undefined) return holder
       return among.length === 1 && !layers[index].own ? index : null
     }

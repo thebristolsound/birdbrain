@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readdirSync } from 'fs'
+import { readdirSync, rmSync } from 'fs'
+import { join } from 'path'
 import type { AnnotationShape, ExportOptions } from '@shared/types'
 import type { AnnotationGroup } from '@shared/annotationGroups'
 import {
@@ -299,6 +300,16 @@ describe('the annotations an export draws', () => {
       const html = await held.exportHtml({ undrawnAccepted: [captureId] })
       expect(reportImages(html)).toEqual([])
       expect(textOf(html)).toContain('did not verify, so they are left out.')
+    })
+
+    it('asks nothing about a Capture whose screenshot is gone, which has no image to draw on', () => {
+      store([BAD_RECT])
+      const stored = files()
+        .map(String)
+        .filter((path) => path.endsWith('.png'))
+      expect(stored).toHaveLength(1)
+      rmSync(join(held.tempDir, stored[0]))
+      expect(findings()).toEqual([])
     })
 
     it('asks when drawing itself fails, and prints the Redactions alone once agreed', async () => {

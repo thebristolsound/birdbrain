@@ -514,8 +514,10 @@ export function findUndrawnAnnotations(caseId: string, options: ExportOptions): 
   return annotatedAmong(caseId, captures).flatMap((capture) => {
     if (accepted.has(capture.id)) return []
     const { undrawn } = planAnnotations(getAnnotationsByAuthor(capture.id), '', without)
+    // A Capture whose screenshot is gone has no image to draw on or to leave out.
+    if (!undrawn || !caseDirectoryByteSource().captureFile(capture, 'png')) return []
     const exhibit = exhibits.find(({ id }) => id === capture.id)
-    return undrawn ? [undrawnCapture(capture, exhibit && cite(exhibit), undrawn)] : []
+    return [undrawnCapture(capture, exhibit && cite(exhibit), undrawn)]
   })
 }
 

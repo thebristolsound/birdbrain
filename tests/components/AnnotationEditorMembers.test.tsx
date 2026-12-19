@@ -361,7 +361,7 @@ describe("the editor beside another member's annotations", () => {
     expect(screen.getByTestId('pin-popover').textContent).toContain(PIN_UNDER_REDACTION)
   })
 
-  // The report leaves such an author out (annotateScreenshot), so the preview must.
+  // The report leaves such an author out (planAnnotations), so the preview must.
   it('draws an author whose rows did not verify, marked, and leaves them out of the preview', async () => {
     held = { ...held, others: [member({ verified: false })] }
     renderEditor()
@@ -375,6 +375,33 @@ describe("the editor beside another member's annotations", () => {
     expect(popover.textContent).not.toContain(PIN_UNDER_REDACTION)
     act(() => setPreview(true))
     expect(canvas.members).toEqual([])
+  })
+
+  // The report would show what their Redaction hides, so it leaves the image out.
+  it('says in the preview that the report leaves out an image with an unverified Redaction', async () => {
+    const notice = () => screen.queryByRole('status')
+    held = { ...held, others: [member({ verified: false })] }
+    renderEditor()
+    await loaded()
+    expect(notice()).toBeNull()
+    act(() => setPreview(true))
+    expect(notice()?.textContent).toBe(
+      'The report leaves this image out. The signature of a Redaction by B Member does not verify.'
+    )
+  })
+
+  it.each([
+    ['their Redaction verifies', {}],
+    [
+      'an unverified member has no Redaction',
+      { verified: false, layer: { ...layer([THEIR_RECT], 'v'), authorHue: 1 as const } }
+    ]
+  ])('says nothing of the kind when %s', async (_, overrides) => {
+    held = { ...held, others: [member(overrides)] }
+    renderEditor()
+    await loaded()
+    act(() => setPreview(true))
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })
 

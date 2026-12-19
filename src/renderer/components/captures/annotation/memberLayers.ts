@@ -93,9 +93,20 @@ export function tagAnchor(shape: AnnotationShape, view: PinView): Point {
 
 // The members whose annotations the report prints beside this installation's (#2549), which Preview
 // report shows and the Redaction warning reads. The report leaves out an author whose rows do not
-// all verify (annotateScreenshot in the main process).
+// all verify (planAnnotations in the main process).
 export const printedMembers = (members: readonly MemberLayerView[]): MemberLayerView[] =>
   members.filter((member) => member.verified)
+
+// Not approved yet: what Preview report says of an image the report leaves out, since it would show
+// what a Redaction it cannot print hides. Null when the report prints the image.
+export function imageLeftOutText(members: readonly MemberLayerView[]): string | null {
+  const author = members.find(
+    ({ verified, shapes }) => !verified && shapes.some(({ kind }) => kind === 'redact')
+  )
+  return author
+    ? `The report leaves this image out. The signature of a Redaction by ${author.name} does not verify.`
+    : null
+}
 
 // --- Layers (#2547) -------------------------------------------------------------------------
 

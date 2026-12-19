@@ -31,8 +31,8 @@ interface Props {
 }
 
 const TAG_TEXT = 'Hidden in report'
-// Not approved yet: the report leaves out an author whose signatures do not verify, and that
-// author's Redactions with them.
+// Not approved yet: the report prints no Redaction of an author whose signatures do not verify, and
+// leaves out the image instead (imageLeftOutText).
 const TAG_TEXT_NOT_IN_REPORT = 'Not in report'
 const TAG_GAP = 4
 const TAG_FONT_SIZE = 10

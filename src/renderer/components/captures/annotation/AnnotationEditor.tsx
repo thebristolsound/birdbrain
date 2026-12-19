@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnnotationShapeSchema } from '@shared/schemas'
 import { useQuery } from '@tanstack/react-query'
 import { animate } from 'motion/react'
+import { CircleAlert } from 'lucide-react'
 import { useReduceMotion } from '@renderer/hooks/useReduceMotion'
 import type { AnnotationShape } from '@shared/types'
 import { annotationsQueryOptions, useAnnotationsMutations } from '@renderer/lib/api/annotations'
@@ -28,6 +29,7 @@ import {
   OWN_LAYER,
   marked,
   memberLayerViews,
+  imageLeftOutText,
   printedMembers,
   type MemberLayerView
 } from '@renderer/components/captures/annotation/memberLayers'
@@ -182,6 +184,7 @@ export function AnnotationEditor(props: Props) {
   const members = allMembers.filter((m) => !hiddenMembers.includes(m.authorInstallationId))
   // What the report prints beside this installation's, switched off in Layers or not.
   const printed = printedMembers(allMembers)
+  const leftOutText = imageLeftOutText(allMembers)
   const memberRedactions = printed.flatMap((m) => m.shapes.filter((s) => s.kind === 'redact'))
   const printedPins = [editor.shapes, ...printed.map((m) => m.shapes)].flatMap((shapes) =>
     shapes.filter(isPin).sort((a, b) => a.number - b.number)
@@ -560,6 +563,15 @@ export function AnnotationEditor(props: Props) {
         onPan={handlePan}
         onResetView={handleResetView}
       />
+      {previewing && leftOutText && (
+        <p
+          role="status"
+          className="neu-overlay pointer-events-none absolute inset-x-0 top-3 mx-auto flex w-fit max-w-[90%] gap-2 rounded-lg px-3 py-2 text-sm text-warning-fg"
+        >
+          <CircleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.8} />
+          {leftOutText}
+        </p>
+      )}
       <PinCommentPopover
         // Remounted per pin, so moving straight from one pin to another never
         // carries the first one's half-typed note or edit state across.

@@ -274,7 +274,8 @@ describe('control boundaries', () => {
       'components/settings/OperatorConfig.tsx',
       'components/settings/UpdatesConfig.tsx',
       'components/signals/SignalDetailRail.tsx',
-      'components/signals/SignalRow.tsx'
+      'components/signals/SignalRow.tsx',
+      'components/ui/switch.tsx'
     ])
   })
 

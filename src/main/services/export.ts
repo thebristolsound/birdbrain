@@ -461,13 +461,15 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   const captures = captureIds ? all.filter((c) => captureIds.includes(c.id)) : all
   const caseDir = join(getStorageRoot(), caseId)
   const index = buildTrustedTimeIndex(caseDir, listExhibits(caseId))
+  const annotated = annotatedAmong(caseId, captures)
+  const hasArrived = annotated.length > 0 ? arrivedCaptures(caseId) : () => false
   return {
     ...resolveExportTrustedTime(captures, index).preflight,
     // Never scoped to the selection: every export that carries the Manifest
     // carries all of it (ADR-0009), deleted Captures' entries included.
     deletedCaptures: readDeletedCaptures(caseDir),
     annotations: summarizeAnnotations(
-      annotatedAmong(caseId, captures).map(({ id }) => getAnnotationsByAuthor(id))
+      annotated.map(({ id }) => getAnnotationsByAuthor(id, hasArrived(id)))
     )
   }
 }
@@ -539,9 +541,10 @@ const agreementsIn = ({ undrawnAccepted = [] }: ExportOptions): Map<string, Undr
  *
  * An archive brings such rows too, whoever exported it: its header is not signed, and no chain
  * covers the rows. So a Capture counts as made here only when its signed entry follows the last
- * import in this Case's chain, verified under this installation's key, or stands in the verified
- * chain of another member, which no import brings. A chain that is missing or does not verify, and
- * a Capture that no chain names, count as having arrived.
+ * import in this Case's chain, verified under this installation's key, or when another member made
+ * it and their verified chain says so. Nobody else's entry counts: an imported Capture can keep the
+ * id it had, so a member could name one. A chain that is missing or does not verify, and a Capture
+ * that no chain names, count as having arrived.
  */
 function arrivedCaptures(caseId: string): (captureId: string) => boolean {
   const caseDir = join(getStorageRoot(), caseId)
@@ -552,9 +555,12 @@ function arrivedCaptures(caseId: string): (captureId: string) => boolean {
   const lastImport = manifest.entries.map(({ type }) => type).lastIndexOf('import')
   const signed: Record<string, unknown>[] = valid ? manifest.entries.slice(lastImport + 1) : []
   const { verification } = readSharedCaseSnapshot(caseDir, manifest)
+  const authors = new Map(listExhibits(caseId).map((e) => [e.id, e.authorInstallationId]))
   for (const [id, accepted] of verification?.entries ?? []) {
-    // A lineage chain, keyed with its Case's id, is of a Case this one was forked from.
-    if (id !== verification?.localInstallationId && !id.includes('/')) signed.push(...accepted)
+    // This installation's own chain, read above from its last import on.
+    if (id === verification?.localInstallationId) continue
+    // A lineage chain is keyed with the Case it is of as well, so no author has its key.
+    signed.push(...accepted.filter((e) => e.type === 'capture' && authors.get(e.captureId) === id))
   }
   const madeHere = new Set(
     signed.filter(({ type }) => type === 'capture').map(({ captureId }) => captureId)

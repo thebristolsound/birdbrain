@@ -305,6 +305,17 @@ describe('the report of a Capture that several members annotated', () => {
     expect(legendRows(await held.exportHtml())[0][2]).toBe('Not recorded (imported)')
   })
 
+  it('gives a copied pin with no record no note of an own pin that has its number', async () => {
+    held.ownPin(captureId, 'My undrawn note', 20, 60)
+    held.save(captureId, [held.memberPin(captureId, MEMBER, 1, 40, 60)])
+    expect(
+      legendRows(await held.exportHtml()).map(([number, , author, note]) => [number, author, note])
+    ).toEqual([
+      ['1', 'Test Operator', 'My undrawn note'],
+      ['1', 'Not recorded (copied)', '(no note)']
+    ])
+  })
+
   describe('of a Case that came in a Case Archive', () => {
     const pinned = () => {
       held.save(captureId, [
@@ -328,6 +339,46 @@ describe('the report of a Capture that several members annotated', () => {
       const html = await held.exportHtml()
       expect(legendRows(html)).toEqual([['1', ACCENT, 'Not recorded (imported)', 'Mine']])
       expect(textOf(html)).toContain('Also drawn: Not recorded (imported), 1 rectangle.')
+    })
+
+    // Where nothing holds the Captures' ids they stay, so the entries from before the import name
+    // them, and only their place in the chain tells that they arrived.
+    it.each([
+      ['another installation', true],
+      ['this installation', false]
+    ])('names nobody when %s exported it and the Captures keep their ids', async (_, elsewhere) => {
+      pinned()
+      await held.arrive({ elsewhere, alone: true })
+      expect(listCaptures(held.caseId).map(({ id }) => id)).toContain(captureId)
+      const html = await held.exportHtml()
+      expect(legendRows(html)).toEqual([['1', ACCENT, 'Not recorded (imported)', 'Mine']])
+      expect(textOf(html)).toContain('Also drawn: Not recorded (imported), 1 rectangle.')
+    })
+
+    it('names nobody on a Capture made between two imports that kept its id', async () => {
+      await held.arrive({ elsewhere: true, alone: true })
+      const between = await held.addCapture('Between')
+      held.save(between, [held.ownPin(between, 'Mine', 20, 60)])
+      expect(legendRows(await held.exportHtml())[0][2]).toBe('Test Operator')
+      await held.arrive({ elsewhere: false, alone: true })
+      expect(legendRows(await held.exportHtml())[0][2]).toBe('Not recorded (imported)')
+    })
+
+    // v1.0.1-beta.27 gave a record a new id on import and left the old one in the layer (#2578).
+    it('lists and counts each pin once when an earlier import renamed only its record', async () => {
+      held.save(captureId, [
+        held.ownPin(captureId, 'First', 20, 60),
+        held.ownPin(captureId, 'Second', 60, 60)
+      ])
+      await held.arrive({ elsewhere: true })
+      held.renameDrawnPins(listCaptures(held.caseId)[0].id)
+      expect(
+        legendRows(await held.exportHtml()).map(([number, , , note]) => [number, note])
+      ).toEqual([
+        ['1', 'First'],
+        ['2', 'Second']
+      ])
+      expect(getExportPreflight(held.caseId).annotations.groups.pins).toBe(2)
     })
 
     // An imported layer holds no author, and nothing stored tells what was added to it since.

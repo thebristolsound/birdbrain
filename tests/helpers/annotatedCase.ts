@@ -229,6 +229,24 @@ export async function annotatedCase() {
     if (changes !== 1) throw new Error(`no layer of ${author}`)
   }
 
+  /** Makes this installation's layer name its pins by ids that no record has. */
+  function renameDrawnPins(captureId: string): void {
+    const row = getDb()
+      .prepare(
+        'SELECT shapes_json FROM annotations WHERE capture_id = ? AND author_installation_id IS NULL'
+      )
+      .pluck()
+      .get(captureId) as string
+    const shapes = (JSON.parse(row) as AnnotationShape[]).map((shape) =>
+      shape.kind === 'pin' ? { ...shape, pinId: `before-${shape.pinId}` } : shape
+    )
+    getDb()
+      .prepare(
+        'UPDATE annotations SET shapes_json = ? WHERE capture_id = ? AND author_installation_id IS NULL'
+      )
+      .run(JSON.stringify(shapes), captureId)
+  }
+
   const pinIdOf = (captureId: string, author: string, number: number): string =>
     `${author}-${captureId}-${number}`
 
@@ -294,11 +312,20 @@ export async function annotatedCase() {
   }
 
   /**
-   * Exports the Case as a Case Archive and imports it, here or on another installation, beside the
-   * original either way. The imported Case is the one exported from then on. `as` is the id of the
-   * other installation, for one that is a member already.
+   * Exports the Case as a Case Archive and imports it, here or on another installation. The imported
+   * Case is the one exported from then on. `as` is the id of the other installation, for one that is
+   * a member already. It arrives beside the original, whose ids the import then replaces, or, when
+   * `alone`, where nothing holds them, as on another machine: the Captures and pins keep their ids.
    */
-  async function arrive({ elsewhere, as }: { elsewhere: boolean; as?: string }): Promise<string> {
+  async function arrive({
+    elsewhere,
+    as,
+    alone = false
+  }: {
+    elsewhere: boolean
+    as?: string
+    alone?: boolean
+  }): Promise<string> {
     const archive = join(tempDir, `case-${++exported}.birdbrain`)
     await exportCaseArchive(caseId, archive)
     if (elsewhere) {
@@ -308,6 +335,11 @@ export async function annotatedCase() {
       if (as) writeFileSync(join(other, 'installation-id'), as)
       initInstallationId(other)
       initSigningKey(other, { confirmUnprotectedKey: () => true })
+    }
+    if (alone) {
+      closeDatabase()
+      initStorage(mkdtempSync(join(tempDir, 'captures-')))
+      await initDatabase(':memory:')
     }
     caseId = (await importCaseArchive(archive)).newCaseId
     return caseId
@@ -334,6 +366,7 @@ export async function annotatedCase() {
     deletePin,
     corrupt,
     setShapes,
+    renameDrawnPins,
     memberPin,
     ownPin,
     save,

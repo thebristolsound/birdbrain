@@ -2381,6 +2381,14 @@ describe("the runbook's receipt block under a plain shell", () => {
       says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
     },
     {
+      name: "the Owner's chain is missing from a member package holding only member exhibits",
+      damage: () => {
+        exportedByMember(memberPem(), null)
+        rmSync(join(dir, ownerChain))
+      },
+      says: `OWNER CHAIN MISSING: manifest.jsonl is a member's chain`
+    },
+    {
       name: "the Owner's chain sits under another member's name",
       damage: () => {
         exportedByMember(memberPem())

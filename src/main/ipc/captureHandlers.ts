@@ -7,6 +7,8 @@ import * as captureRepo from '@main/services/db/captureRepo'
 import * as exhibitRepo from '@main/services/db/exhibitRepo'
 import * as selectorRepo from '@main/services/db/selectorRepo'
 import * as annotations from '@main/services/annotations'
+import { planAnnotations } from '@main/services/reportAnnotations'
+import { captureDeletion } from '@main/services/sharing/captureDeletedBy'
 import { defaultCaptureStore } from '@main/services/captureStore'
 import { readCaptureLinks } from '@main/services/captureLinks'
 import { readMhtmlParts } from '@main/services/mhtmlParts'
@@ -82,6 +84,7 @@ type CaptureChannel =
   | 'annotations:delete'
   | 'annotations:upsertPin'
   | 'annotations:deletePin'
+  | 'annotations:restorePin'
 
 export function captureHandlers({
   dialog,
@@ -314,15 +317,40 @@ export function captureHandlers({
 
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 
-    // Annotations
-    'annotations:get': (_, captureId) => annotations.getAnnotations(captureId),
-    'annotations:save': (_, params) => annotations.saveAnnotations(params),
-    'annotations:delete': (_, captureId) => {
-      annotations.deleteAnnotations(captureId)
+    // Annotations, on a Capture's screenshot or an image Exhibit, which its id names (#2552)
+    'annotations:get': (_, captureId) => {
+      const bundle = annotations.getAnnotationsOf(captureId, getStorageRoot())
+      // The report draws no image Exhibit, whose read names no other author.
+      if (!bundle.others) return bundle
+      const authors = annotations.getAnnotationsByAuthor(captureId)
+      return { ...bundle, undrawn: planAnnotations(authors, '', new Set()).undrawn }
     },
-    'annotations:upsertPin': (_, params) => annotations.upsertPin(params),
-    'annotations:deletePin': (_, pinId) => {
-      annotations.deletePin(pinId)
-    }
+    // A save on a Capture another member deleted says who deleted it (#2535): the editor's banner
+    // names them. The refusal's message is that member's name, or empty when no other member's
+    // chain records the deletion. An image Exhibit's id names no deleted Capture, so its refusal
+    // answers as it was.
+    'annotations:save': (_, params) => {
+      try {
+        return annotations.saveAnnotationsOf(params)
+      } catch (err) {
+        // A lookup that fails itself leaves the save's own error to answer.
+        let deletion: ReturnType<typeof captureDeletion>
+        try {
+          deletion = captureDeletion(params.captureId, getStorageRoot())
+        } catch {
+          throw err
+        }
+        if (deletion) throw new IpcFailure(deletion.deletedBy ?? '', 'CAPTURE_DELETED')
+        throw err
+      }
+    },
+    'annotations:delete': (_, captureId) => {
+      annotations.deleteAnnotationsOf(captureId)
+    },
+    'annotations:upsertPin': (_, params) => annotations.upsertPinOf(params),
+    'annotations:deletePin': (_, pinId, captureId) => {
+      annotations.deletePinOf(pinId, captureId)
+    },
+    'annotations:restorePin': (_, pinId, captureId) => annotations.restorePinOf(pinId, captureId)
   }
 }

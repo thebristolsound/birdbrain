@@ -386,6 +386,14 @@ describe('useServerStatus', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.sharingSyncState('case-7') })
   })
 
+  // #2546: a sync round can bring a member's annotations to the Capture that is open.
+  it('reads the annotations of an open Capture again when a Shared Case changes', () => {
+    queryClient.setQueryData(queryKeys.annotations('cap-7'), { annotations: null })
+    renderHook(() => useServerStatus())
+    act(() => handlers.sharingChanged?.({ caseId: 'case-7' }))
+    expect(queryClient.getQueryState(queryKeys.annotations('cap-7'))?.isInvalidated).toBe(true)
+  })
+
   it('writes each launched browser status into its query', () => {
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     renderHook(() => useServerStatus())

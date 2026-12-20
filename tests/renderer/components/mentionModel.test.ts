@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest'
 import {
   EMPTY_MENTION_SOURCES,
   mentionDisplayText,
+  noteLabel,
   rankMentionCandidates,
-  resolveMention
+  resolveMention,
+  type MentionSources
 } from '@renderer/components/notes/mention/mentionModel'
 import { noteDocToText } from '@shared/noteDoc'
 
@@ -93,5 +95,65 @@ describe('rankMentionCandidates — capture citation', () => {
     })
     expect(row).not.toHaveProperty('citation')
     expect(mentionDisplayText(row)).toBe('Nightjar thread')
+  })
+})
+
+// #2540: a pin's Note has no title; it is named by its pin and the Capture the pin is on.
+describe('a pin note in Mentions', () => {
+  const pin = {
+    number: 2,
+    captureId: 'cap1',
+    captureTitle: 'Schedule change notice',
+    authorName: null,
+    authorHue: 'accent' as const,
+    captureDeleted: false,
+    readOnly: false
+  }
+  const pinNote = { id: 'p1', title: '', pin, sourceUrl: 'https://ferry.example/notices' }
+
+  it('offers a pin note by its pin and Capture, marked as a pin note', () => {
+    const sources = { ...EMPTY_MENTION_SOURCES, notes: [pinNote] }
+    const [row] = rankMentionCandidates({ sigil: '@', query: 'pin', sources })
+    expect(row).toMatchObject({
+      targetType: 'note',
+      targetId: 'p1',
+      label: 'Pin 2 · Schedule change notice',
+      meta: 'pin note'
+    })
+  })
+
+  it('names the host of the kept address once the Capture is deleted', () => {
+    const deleted = { ...pinNote, pin: { ...pin, captureTitle: null, captureDeleted: true } }
+    const sources = { ...EMPTY_MENTION_SOURCES, notes: [deleted] }
+    expect(resolveMention('note', 'p1', sources, loaded).label).toBe('Pin 2 · ferry.example')
+    const [row] = rankMentionCandidates({ sigil: '@', query: 'pin', sources })
+    expect(row.meta).toBe('pin note · Capture deleted')
+  })
+
+  // Review of #2581: no Note of the pin's author holds the id of a pin shown by its own copy, so a
+  // Mention of it would point at nothing, or at another author's or another Case's Note.
+  it("does not offer a pin's own copy, and offers and names the Note that holds its id", () => {
+    const copy = { ...pinNote, pin: { ...pin, readOnly: true, copy: true as const } }
+    const offered = (notes: MentionSources['notes']) =>
+      rankMentionCandidates({
+        sigil: '@',
+        query: '',
+        sources: { ...EMPTY_MENTION_SOURCES, notes }
+      }).map((row) => [row.targetId, row.label])
+    expect(offered([copy])).toEqual([])
+    const unrelated = { id: 'p1', title: 'Crew roster' }
+    expect(offered([copy, unrelated])).toEqual([['p1', 'Crew roster']])
+
+    const label = (notes: MentionSources['notes']) =>
+      resolveMention('note', 'p1', { ...EMPTY_MENTION_SOURCES, notes }, loaded).label
+    expect(label([copy, unrelated])).toBe('Crew roster')
+    // A member's note can mention a pin whose Note has not arrived: that pin is its copy.
+    expect(label([copy])).toBe('Pin 2 · Schedule change notice')
+  })
+
+  it('still names an ordinary note by its title', () => {
+    const sources = { ...EMPTY_MENTION_SOURCES, notes: [{ id: 'n1', title: 'Crew roster' }] }
+    expect(resolveMention('note', 'n1', sources, loaded).label).toBe('Crew roster')
+    expect(noteLabel({ title: '' })).toBe('(Untitled note)')
   })
 })

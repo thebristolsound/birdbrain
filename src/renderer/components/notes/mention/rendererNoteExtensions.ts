@@ -19,6 +19,8 @@ export interface RendererNoteExtensionsArgs {
   getExcludeNoteId?: () => string | undefined
   /** Backs the popup's create row; see MentionSuggestionOptions. */
   createTarget?: MentionCreate | null
+  /** False where the text is stored as plain text alone, which cannot hold a Mention. */
+  offerMentions?: boolean
 }
 
 /**
@@ -99,11 +101,13 @@ export function rendererNoteExtensions({
   caseId,
   getSources,
   getExcludeNoteId = () => undefined,
-  createTarget = null
+  createTarget = null,
+  offerMentions = true
 }: RendererNoteExtensionsArgs): Extensions {
   const MentionChip = createMentionNodeView(caseId)
   const base = noteExtensions().map((extension) =>
     extension.name === 'mention' ? withMentionChip(extension as TiptapNode, MentionChip) : extension
   )
+  if (!offerMentions) return base
   return [...base, MentionSuggestion.configure({ getSources, getExcludeNoteId, createTarget })]
 }

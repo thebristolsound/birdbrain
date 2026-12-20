@@ -250,6 +250,11 @@ const CODE_LABELS: Record<LogCode, string> = {
   'demoCase.artifact_cleanup_failed':
     "The demonstration case was removed, but its files couldn't be deleted",
   'exhibits.backfill_failed': "Couldn't finish the exhibit migration for a case",
+  'db.deleted_pin_text_failed': "Couldn't clear the note of a deleted pin in a case",
+  'db.pin_notes_failed': "Couldn't add the notes of a case's pins to its Notes",
+  'db.pin_notes_written': 'Added the notes of existing pins to Notes',
+  'db.pin_notes_differ': 'Found pins whose own text differs from their note in Notes',
+  'db.member_annotations_unreadable': "Couldn't read another member's annotations on a capture",
   'exhibits.backfill_deferred':
     "Held back a case's exhibit migration until an operator name is set in Settings",
   'exhibits.path_unrepaired': "Couldn't repair the file location of an imported exhibit",
@@ -270,12 +275,15 @@ const CODE_LABELS: Record<LogCode, string> = {
   'searchFields.unreviewed_failed': "Couldn't list this case's unreviewed captures",
   'sharing.stream_failed': 'An incoming sharing request failed',
   'sharing.first_session_failed': "Joined the Case, but the first sync didn't complete",
+  'sharing.older_member':
+    "A teammate's Birdbrain is older and sent no annotations on images this sync",
   'sharing.binding_unavailable': "Shared Cases can't run on this computer",
   'sharing.accept_failed': 'Stopped accepting connections from teammates',
   'sharing.connection_failed': "A teammate's connection failed before it started",
   'sharing.sync_off': 'Automatic sync is off: sharing is not available on this computer',
   'sharing.sync_start_failed': "Sharing didn't start; the next round tries again",
   'sharing.case_sync_failed': "Couldn't sync a Shared Case; the next round tries again",
+  'sharing.member_left_unreadable': "Couldn't read when a member left a shared case",
   'launchedBrowser.launch_failed': "Couldn't launch the browser",
   'launchedBrowser.egress_bypass':
     'Ended the Capture Session: a response in the launched browser did not come through the ' +

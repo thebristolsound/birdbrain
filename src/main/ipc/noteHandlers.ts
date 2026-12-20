@@ -5,6 +5,7 @@ import * as extractedDataRepo from '@main/services/db/extractedDataRepo'
 import * as noteRepo from '@main/services/db/noteRepo'
 import * as noteReferenceRepo from '@main/services/db/noteReferenceRepo'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
+import { captureDeletions } from '@main/services/captureDeletions'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcHandlers } from '@main/ipc/handlers'
 
@@ -37,6 +38,8 @@ type NoteChannel =
   | 'notes:backlinks'
   | 'notes:backlinkCounts'
   | 'notes:referenceEdges'
+  | 'notes:captureDeletions'
+  | 'notes:searchPins'
   | 'notes:search'
   | 'search:query'
   | 'extractedData:categories'
@@ -49,7 +52,7 @@ type NoteChannel =
 export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteChannel> {
   return {
     // Notes
-    'notes:list': (_, caseId) => noteRepo.listNotes(caseId),
+    'notes:list': (_, caseId) => noteRepo.listShownNotes(caseId),
     'notes:get': (_, id) => noteRepo.getNote(id),
     'notes:create': (_, params) => {
       try {
@@ -91,9 +94,21 @@ export function noteHandlers({ captureLifecycle }: NotePorts): IpcHandlers<NoteC
       }
       return noteReferenceRepo.referenceEdgesForCase(caseId)
     },
+    'notes:captureDeletions': (_, caseId) => {
+      if (typeof caseId !== 'string') {
+        throw new IpcFailure('Invalid caseId: expected string')
+      }
+      return captureDeletions(caseId)
+    },
+    'notes:searchPins': (_, caseId, query) => {
+      if (typeof caseId !== 'string' || typeof query !== 'string') {
+        throw new IpcFailure('Invalid pin note search: expected a caseId and a query')
+      }
+      return noteRepo.searchPinNotes(caseId, query)
+    },
     'notes:search': (_, caseId, query) => {
       try {
-        return noteRepo.searchNotes(caseId, query)
+        return noteRepo.searchShownNotes(caseId, query)
       } catch {
         // FTS5 still throws on a query toFtsMatchQuery leaves invalid, such as a dangling
         // `foo AND`. An empty array here would read as "no matches", so report the failure.

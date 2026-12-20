@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useAppStore } from '@renderer/stores/appStore'
 import { queryClient } from '@renderer/lib/queryClient'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { refetchAnnotationsAfterSync } from '@renderer/lib/api/annotations'
 import { invalidateAfterTagApply } from '@renderer/lib/api/tags'
 import { invalidateNoteQueries } from '@renderer/lib/api/notes'
 import { sessionQueryOptions } from '@renderer/lib/api/session'
@@ -124,6 +125,10 @@ export function useServerStatus() {
       // (#1514); a join, an approval or a finished round moved both.
       queryClient.invalidateQueries({ queryKey: queryKeys.sharingMembers(caseId) })
       queryClient.invalidateQueries({ queryKey: queryKeys.sharingSyncState(caseId) })
+      // An open Capture shows the members' annotations the round brought, as its report prints them.
+      refetchAnnotationsAfterSync(queryClient)
+      // The notes list is not refetched: a Capture's quick note is its newest note, so a member's
+      // would take the place of one being typed, unsaved (#2540).
     })
 
     // Deep links (birdbrain://) from the extension popup route the window here.

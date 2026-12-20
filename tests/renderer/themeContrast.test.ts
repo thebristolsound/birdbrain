@@ -204,6 +204,7 @@ describe('filled controls', () => {
     /(^|[\s'"`:!{}(])bg-(accent(-hover)?(\/[5-9]\d|\/100)?|ring|\[var\(--color-(accent|ring)\)\]|\(--color-(accent|ring)\))(?![-\w/[])/g
   const marks: Record<string, number> = {
     'components/captures/CaptureItem.tsx': 1,
+    'components/captures/annotation/DeleteToast.tsx': 1,
     'components/dashboard/caseTypeStyle.ts': 1,
     'components/dashboard/cases/NewCaseWizard.tsx': 1,
     'components/export/ExportProgress.tsx': 1,
@@ -266,13 +267,15 @@ describe('control boundaries', () => {
     expect(toggles.map(({ at }) => at.replace(/:\d+$/, '')).sort()).toEqual([
       'components/captures/CaptureItem.tsx',
       'components/captures/CaptureSelectionBar.tsx',
+      'components/captures/CaptureViewerToolbar.tsx',
       'components/notes/selection/NoteSelectionPopover.tsx',
       'components/settings/AppearanceConfig.tsx',
       'components/settings/CapturePreferences.tsx',
       'components/settings/OperatorConfig.tsx',
       'components/settings/UpdatesConfig.tsx',
       'components/signals/SignalDetailRail.tsx',
-      'components/signals/SignalRow.tsx'
+      'components/signals/SignalRow.tsx',
+      'components/ui/switch.tsx'
     ])
   })
 

@@ -18,6 +18,7 @@ import {
   StickyNote,
   ChevronRight,
   ChevronDown,
+  Pencil,
   UserRound
 } from 'lucide-react'
 import type { Capture, CaptureMethod } from '@shared/types'
@@ -36,8 +37,9 @@ import {
 } from '@renderer/components/sharing/useCaptureSharing'
 import { CaptureSharingDetails } from '@renderer/components/sharing/CaptureSharingDetails'
 import { notesQueryOptions, useNotesMutations } from '@renderer/lib/api/notes'
+import { annotationsQueryOptions } from '@renderer/lib/api/annotations'
 import { useRecaptureMutations } from '@renderer/lib/api/recapture'
-import { useVerifyCapture } from '@renderer/lib/api/captures'
+import { captureContentQueryOptions, useVerifyCapture } from '@renderer/lib/api/captures'
 import { settingsQueryOptions, useSettingsMutations } from '@renderer/lib/api/settings'
 import { personasQueryOptions } from '@renderer/lib/api/personas'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -60,6 +62,16 @@ import { ForensicsTab } from '@renderer/components/captures/ForensicsTab'
 import { CaptureMethodSection } from '@renderer/components/captures/CaptureMethodSection'
 import { CAPTURE_METHOD_LABELS } from '@renderer/components/captures/captureMethodLabel'
 import { RecaptureWithPersonaDialog } from '@renderer/components/captures/RecaptureWithPersonaDialog'
+import { PinsTab, type MemberPins } from '@renderer/components/captures/annotation/PinsTab'
+import {
+  layerRows,
+  memberLayerViews,
+  memberName
+} from '@renderer/components/captures/annotation/memberLayers'
+import {
+  useHiddenMembers,
+  useLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
 
 interface Props {
   capture: Capture
@@ -111,6 +123,56 @@ export function CaptureDetailsPanel({
   // An unread list offers no second Recapture, as no Persona does.
   const { data: personas = [] } = useQuery(personasQueryOptions)
   const [personaDialogOpen, setPersonaDialogOpen] = useState(false)
+  // Read before it says there are none, so a Capture with annotations never flashes the empty
+  // state while they load.
+  const { data: annotationBundle, isSuccess: annotationsRead } = useQuery(
+    annotationsQueryOptions(capture.id)
+  )
+  // The viewer's own query and test: a Capture with no screenshot has nothing to annotate.
+  const { data: screenshot } = useQuery(captureContentQueryOptions(capture.id, 'png'))
+  const annotationsKnown = !!screenshot && annotationsRead
+  // Every other member's annotations shown here (#2546).
+  const memberLayers = memberLayerViews(annotationBundle?.others)
+  const memberPins: MemberPins[] = (annotationBundle?.others ?? []).map((m) => ({
+    authorInstallationId: m.authorInstallationId,
+    name: memberName(m),
+    hue: m.authorHue,
+    verified: m.verified,
+    pins: m.pins,
+    deletedPins: m.deletedPins
+  }))
+  const annotationCount =
+    (annotationBundle?.annotations?.shapes.length ?? 0) +
+    memberLayers.reduce((n, m) => n + m.shapes.length, 0)
+  // Every Capture with a screenshot has the Pins tab, with its own empty state when there are no
+  // pins (#2541). A deleted pin's row counts as one: its number stays retired.
+  const noAnnotations =
+    annotationsKnown &&
+    annotationCount === 0 &&
+    annotationBundle.deletedPins.length === 0 &&
+    memberPins.every((m) => m.deletedPins.length === 0)
+  const ownName = sharing.members?.members.find(
+    (m) => m.installationId === sharing.members?.installationId
+  )?.operatorName
+  // The Layers tab, in a Shared Case only (#2547).
+  const hiddenMembers = useHiddenMembers(caseId)
+  const setMemberHidden = useLayersStore((s) => s.setHidden)
+  const layers =
+    sharing.caseShared && sharing.members && annotationBundle
+      ? {
+          rows: layerRows({
+            roster: sharing.members,
+            others: annotationBundle.others ?? [],
+            own: {
+              shapes: annotationBundle.annotations?.shapes ?? [],
+              pins: annotationBundle.pins.length
+            },
+            hidden: hiddenMembers
+          }),
+          onSwitch: (installationId: string, hidden: boolean) =>
+            setMemberHidden(caseId, installationId, hidden)
+        }
+      : undefined
 
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const tagAnchorRef = useRef<HTMLButtonElement>(null)
@@ -144,7 +206,9 @@ export function CaptureDetailsPanel({
     setTagPopoverOpen(false)
   }, [capture.id])
 
-  const captureNotes = notes.filter((n) => n.captureId === capture.id)
+  // Without the Notes of its pins (#2540): the field edits the latest note here, and typing in it
+  // would otherwise write over a pin's note.
+  const captureNotes = notes.filter((n) => n.captureId === capture.id && !n.pin)
   const noteCount = captureNotes.length
 
   const inline = useInlineNoteEditor({
@@ -213,6 +277,12 @@ export function CaptureDetailsPanel({
       await inline.flush()
     }
     onOpenAddNote()
+  }
+
+  function startAnnotating() {
+    const { setActiveViewerTab, setAnnotating } = useAppStore.getState()
+    setActiveViewerTab('screenshot')
+    setAnnotating(true)
   }
 
   function setCustodyOpen(open: boolean) {
@@ -437,6 +507,41 @@ export function CaptureDetailsPanel({
           />
         )}
       </section>
+
+      {noAnnotations && (
+        <section
+          data-testid="capture-details-annotations-empty"
+          className="border-b border-border px-5 py-4 [&:last-child]:border-b-0"
+        >
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-text-faint">
+            Annotations
+          </span>
+          <p className="mt-2 text-xs font-medium text-text-primary">No annotations yet</p>
+          <p className="mt-0.5 text-[11px] text-text-muted">The stored screenshot never changes.</p>
+          <button
+            type="button"
+            onClick={startAnnotating}
+            className="mt-2 -ml-2 flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-accent hover:bg-accent-subtle"
+          >
+            <Pencil className="h-3 w-3" />
+            Annotate
+          </button>
+        </section>
+      )}
+
+      {annotationsKnown && (
+        <PinsTab
+          // Its filter and flashes belong to one Capture.
+          key={capture.id}
+          captureId={capture.id}
+          pins={annotationBundle.pins}
+          deletedPins={annotationBundle.deletedPins}
+          hue={annotationBundle.annotations?.authorHue}
+          members={memberPins}
+          ownName={ownName}
+          layers={layers}
+        />
+      )}
 
       <CaptureMethodSection
         capture={capture}

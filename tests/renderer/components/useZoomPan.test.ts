@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { useZoomPan } from '@renderer/components/captures/annotation/useZoomPan'
 
@@ -122,5 +122,149 @@ describe('useZoomPan — reset and resize', () => {
     expect(result.current.fitScale).toBe(1)
     expect(result.current.userScale).toBe(2)
     expect(result.current.scale).toBe(2)
+  })
+})
+
+// #2530: the header's buttons and the keys zoom from the screenshot's top-left corner, in
+// 280 ms, or at once when motion is reduced (a duration of 0).
+describe('useZoomPan — zooming from the corner', () => {
+  // Frames run when the test says, at the time it says.
+  let now: number
+  let frames: Map<number, FrameRequestCallback>
+  let nextId: number
+  const runFrame = (at: number) => {
+    now = at
+    const due = [...frames.values()]
+    frames.clear()
+    act(() => due.forEach((cb) => cb(at)))
+  }
+
+  beforeEach(() => {
+    now = 0
+    frames = new Map()
+    nextId = 1
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.set(nextId, cb)
+      return nextId++
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  // fitScale = 0.5, and the image starts at the view's top-left corner.
+  const tall = () =>
+    renderHook(() =>
+      useZoomPan({ imageWidth: 1000, imageHeight: 8000, containerWidth: 500, containerHeight: 800 })
+    )
+
+  it('keeps the top-left corner where it is, at once when the duration is 0', () => {
+    const { result } = tall()
+    act(() => result.current.setPan(-100, -200))
+    expect([result.current.panX, result.current.panY]).toEqual([-100, -200])
+
+    act(() => result.current.zoomStep(2, 0))
+    expect(result.current.userScale).toBe(2)
+    // The corner is out of sight, so the view's own corner holds: image pixel (200, 400) stays
+    // there.
+    expect((0 - result.current.panX) / result.current.scale).toBeCloseTo(200, 5)
+    expect((0 - result.current.panY) / result.current.scale).toBeCloseTo(400, 5)
+  })
+
+  it('eases to the target over the duration, the corner held on every frame', () => {
+    const { result } = renderHook(() =>
+      useZoomPan({ imageWidth: 200, imageHeight: 200, containerWidth: 800, containerHeight: 800 })
+    )
+    // fitScale = 1, centered: the corner sits at (300, 300).
+    act(() => result.current.zoomStep(2, 280))
+    expect(result.current.userScale).toBe(1)
+
+    runFrame(140)
+    expect(result.current.userScale).toBeGreaterThan(1.5)
+    expect(result.current.userScale).toBeLessThan(2)
+    expect([result.current.panX, result.current.panY]).toEqual([300, 300])
+
+    runFrame(280)
+    expect(result.current.userScale).toBe(2)
+    expect([result.current.panX, result.current.panY]).toEqual([300, 300])
+    expect(frames.size).toBe(0)
+  })
+
+  it('steps on from where a running zoom is headed, not from where it has got to', () => {
+    const { result } = tall()
+    act(() => result.current.zoomStep(2, 280))
+    runFrame(50)
+    act(() => result.current.zoomStep(2, 280))
+    runFrame(400)
+    expect(result.current.userScale).toBe(4)
+  })
+
+  it('goes to actual size and back to fit', () => {
+    const { result } = tall()
+    act(() => result.current.actualSize(0))
+    expect(result.current.scale).toBe(1)
+    act(() => result.current.fit(0))
+    expect(result.current.userScale).toBe(1)
+    expect([result.current.panX, result.current.panY]).toEqual([0, 0])
+  })
+
+  // #2541: a pin chosen in the Pins tab comes into view at the zoom the Operator chose.
+  it('leaves the view where it is when the point already shows, clear of the edges', () => {
+    const { result } = tall()
+    act(() => result.current.setPan(0, -1000))
+    // Image y 2112 is 56 screen pixels from the top, where a pin's marker still shows.
+    act(() => result.current.reveal(500, 2112, 0))
+    // Image y 3440 is 80 screen pixels from the bottom, clear of the annotation toolbar.
+    act(() => result.current.reveal(500, 3440, 0))
+    expect([result.current.panX, result.current.panY]).toEqual([0, -1000])
+  })
+
+  it('centres a point that is out of view or under an edge, at the same zoom', () => {
+    const { result } = tall()
+    act(() => result.current.setPan(0, -1000))
+    act(() => result.current.reveal(500, 2110, 0))
+    expect(result.current.userScale).toBe(1)
+    expect([result.current.panX, result.current.panY]).toEqual([0, 400 - 1055])
+
+    act(() => result.current.zoomStep(2, 0))
+    act(() => result.current.reveal(500, 6000, 0))
+    expect(result.current.userScale).toBe(2)
+    expect(result.current.panY).toBe(400 - 6000)
+    expect(result.current.panX).toBe(250 - 500)
+  })
+
+  it('centres a point under the annotation toolbar at the bottom of the view', () => {
+    const { result } = tall()
+    act(() => result.current.setPan(0, -1000))
+    // 78 screen pixels from the bottom: behind the toolbar.
+    act(() => result.current.reveal(500, 3444, 0))
+    expect([result.current.panX, result.current.panY]).toEqual([0, 400 - 1722])
+  })
+
+  it('eases to the point over the duration, from where a running zoom is headed', () => {
+    const { result } = tall()
+    act(() => result.current.zoomStep(2, 280))
+    runFrame(50)
+    act(() => result.current.reveal(500, 6000, 280))
+    runFrame(400)
+    expect(result.current.userScale).toBe(2)
+    expect([result.current.panX, result.current.panY]).toEqual([250 - 500, 400 - 6000])
+    expect(frames.size).toBe(0)
+  })
+
+  it('stops a running zoom when the Operator pans or resets', () => {
+    const { result } = tall()
+    act(() => result.current.zoomStep(2, 280))
+    act(() => result.current.setPan(0, -10))
+    expect(frames.size).toBe(0)
+
+    act(() => result.current.fit(280))
+    act(() => result.current.reset())
+    expect(frames.size).toBe(0)
+    expect(result.current.userScale).toBe(1)
   })
 })

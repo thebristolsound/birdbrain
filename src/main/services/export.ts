@@ -11,12 +11,25 @@ import {
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
 import { verifyCaseDerivedFiles, verifyExhibit } from '@main/services/exhibits'
 import * as noteRepo from '@main/services/db/noteRepo'
+import { casePins } from '@main/services/db/pinNoteRepo'
 import * as waybackRefRepo from '@main/services/db/waybackRefRepo'
 import { getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
+import { IpcFailure } from '@main/ipcWrap'
+import type { AnnotationGroup } from '@shared/annotationGroups'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
-import { getAnnotations } from '@main/services/annotations'
-import { burnAnnotations } from '@main/services/burnAnnotations'
+import {
+  getAnnotationsByAuthor,
+  listAnnotatedCaptureIds,
+  type AuthorAnnotations
+} from '@main/services/annotations'
+import {
+  annotateScreenshot,
+  covers,
+  planAnnotations,
+  summarizeAnnotations
+} from '@main/services/reportAnnotations'
+import { THUMBNAIL_DERIVATION } from '@main/services/exhibitBackfill'
 import { getSettings } from '@main/services/settings'
 import { getInstallationId } from '@main/services/installationId'
 import { getPublicKeyPem } from '@main/services/signingKey'
@@ -94,8 +107,12 @@ import type {
   ExportOptions,
   ExportPreflight,
   HashVerification,
+  AnnotationPin,
   Note,
-  TrustedTime
+  TrustedTime,
+  UndrawnAgreement,
+  UndrawnAnnotation,
+  UndrawnCapture
 } from '@shared/types'
 
 // The report renderer owns this shape. Aliasing rather than restating it keeps
@@ -444,12 +461,136 @@ export function getExportPreflight(caseId: string, captureIds?: string[]): Expor
   const captures = captureIds ? all.filter((c) => captureIds.includes(c.id)) : all
   const caseDir = join(getStorageRoot(), caseId)
   const index = buildTrustedTimeIndex(caseDir, listExhibits(caseId))
+  const annotated = annotatedAmong(caseId, captures)
+  const hasArrived = annotated.length > 0 ? arrivedCaptures(caseId) : () => false
   return {
     ...resolveExportTrustedTime(captures, index).preflight,
     // Never scoped to the selection: every export that carries the Manifest
     // carries all of it (ADR-0009), deleted Captures' entries included.
-    deletedCaptures: readDeletedCaptures(caseDir)
+    deletedCaptures: readDeletedCaptures(caseDir),
+    annotations: summarizeAnnotations(
+      annotated.map(({ id }) => getAnnotationsByAuthor(id, hasArrived(id)))
+    )
   }
+}
+
+function annotatedAmong(caseId: string, captures: Capture[]): Capture[] {
+  const annotated = new Set(listAnnotatedCaptureIds(caseId))
+  return captures.filter(({ id }) => annotated.has(id))
+}
+
+/**
+ * Stops an export that would leave out annotations the Operator did not agree to leave out
+ * (#2550). Nothing is written before every image is ready, so a stopped export leaves no file and
+ * no Manifest Entry. The dialog asks about every Capture listed; the message names the first.
+ */
+export class UndrawnAnnotations extends IpcFailure {
+  constructor(public readonly captures: [UndrawnCapture, ...UndrawnCapture[]]) {
+    const [{ title, citation, reason }] = captures
+    super(
+      `The export stopped at the Capture "${title}" (Exhibit ${citation}), ` +
+        `and no file was written. ${reason}`
+    )
+  }
+}
+
+function undrawnCapture(
+  capture: Capture,
+  citation: string | undefined,
+  undrawn: UndrawnAnnotation
+): UndrawnCapture {
+  return {
+    captureId: capture.id,
+    citation: citation ?? 'number not recorded',
+    title: capture.title || capture.url,
+    ...undrawn
+  }
+}
+
+/**
+ * The Captures whose annotations this export could not draw, found from the stored annotations
+ * alone, so the dialog can ask before the Operator chooses a file. generateReport makes the same
+ * check and also meets the ones that fail only as they are drawn.
+ */
+export function findUndrawnAnnotations(caseId: string, options: ExportOptions): UndrawnCapture[] {
+  if (!options.include.screenshots || options.include.annotations !== 'burned') return []
+  const exhibits = listExhibits(caseId)
+  const { captures } = resolveScopedExhibits(
+    captureRepo.listCaptures(caseId),
+    exhibits,
+    options.captureIds
+  )
+  const cite = exhibitCitationResolver(caseId, 'export')
+  const without = new Set(options.withoutAnnotations)
+  const agreed = agreementsIn(options)
+  return annotatedAmong(caseId, captures).flatMap((capture) => {
+    const { undrawn } = planAnnotations(getAnnotationsByAuthor(capture.id), '', without)
+    if (!undrawn || covers(agreed.get(capture.id), undrawn)) return []
+    // A Capture whose screenshot is gone has no image to draw on or to leave out.
+    if (!caseDirectoryByteSource().captureFile(capture, 'png')) return []
+    const exhibit = exhibits.find(({ id }) => id === capture.id)
+    return [undrawnCapture(capture, exhibit && cite(exhibit), undrawn)]
+  })
+}
+
+const agreementsIn = ({ undrawnAccepted = [] }: ExportOptions): Map<string, UndrawnAgreement> =>
+  new Map(undrawnAccepted.map((agreement) => [agreement.captureId, agreement]))
+
+/**
+ * Tells the Captures whose annotations with no author nothing signed shows to be this Operator's.
+ *
+ * An archive brings such rows too, whoever exported it: its header is not signed, and no chain
+ * covers the rows, the author it gives a Capture included. So a Capture counts as made here only
+ * when its signed entry follows the last import in this Case's chain, verified under this
+ * installation's key, or stands in the verified chain of the member who made it. One that the
+ * signed history of a source Case names came with it, whatever any row or later entry says. A chain
+ * that is missing or does not verify, and a Capture that no chain names, count as having arrived.
+ */
+function arrivedCaptures(caseId: string): (captureId: string) => boolean {
+  const caseDir = join(getStorageRoot(), caseId)
+  const manifest = readManifestSnapshot(caseDir)
+  const { valid } = verifyManifestChainText(manifest.jsonl.toString('utf-8'), {
+    publicKeyPem: getPublicKeyPem()
+  })
+  const capturesIn = (entries: Record<string, unknown>[]) =>
+    entries.filter(({ type }) => type === 'capture').map(({ captureId }) => captureId)
+  const lastImport = manifest.entries.map(({ type }) => type).lastIndexOf('import')
+  const arrived = new Set(capturesIn(manifest.entries.slice(0, lastImport + 1)))
+  const madeHere = new Set(valid ? capturesIn(manifest.entries) : [])
+  const { verification } = readSharedCaseSnapshot(caseDir, manifest)
+  const authors = new Map<unknown, string | null>(
+    listExhibits(caseId).map((exhibit) => [exhibit.id, exhibit.authorInstallationId])
+  )
+  for (const [key, accepted] of verification?.entries ?? []) {
+    // `<source Case>/<installation>` is a lineage chain, of a Case this one was forked from.
+    const isLineage = key.includes('/')
+    for (const id of capturesIn(accepted)) {
+      if (isLineage) arrived.add(id)
+      else if (authors.get(id) === key) madeHere.add(id)
+    }
+  }
+  return (captureId) => arrived.has(captureId) || !madeHere.has(captureId)
+}
+
+/**
+ * The Captures whose small preview image a Working Copy leaves out: it is made from the screenshot
+ * as captured, and would show what a Redaction hides. That is each Capture with a Redaction to
+ * print, and each whose image this export leaves out.
+ */
+function withoutThumbnails(
+  captures: Capture[],
+  without: ReadonlySet<AnnotationGroup>,
+  data: ExportData
+): Set<string> {
+  const hidden = captures.filter(({ id }) => {
+    const printed = data.annotations.get(id)
+    if (printed && !data.screenshots.has(id)) return true
+    if (printed?.drawn.some(({ counts }) => counts.redact)) return true
+    // Asked of the stored annotations as well, since an export without screenshots draws none.
+    const { drawn, undrawn } = planAnnotations(getAnnotationsByAuthor(id), '', without)
+    return undrawn?.redaction || drawn.some(({ counts }) => counts.redact)
+  })
+  return new Set(hidden.map(({ id }) => id))
 }
 
 // Creating a Case writes no Case directory, and pooling a file writes only the
@@ -539,7 +680,8 @@ export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
  *
  * A Capture Mention in the note's body is a third pointer, read the same way:
  * it prints the Capture's label into notes.md, so one naming a Case Capture
- * outside the selection withholds the note on the same ground.
+ * outside the selection withholds the note on the same ground. So does a Mention
+ * of a pin's Note, whose label names the Capture or image the pin is on (#2540).
  *
  * An anchor or Mention naming a Capture the Case no longer holds is ignored
  * rather than treated as outside the selection. `anchor_json` and `body_doc`
@@ -556,22 +698,75 @@ export function resolveDeletedCaptures(entries: Record<string, unknown>[]): {
  * pins that property against both predicates rather than leaving it asserted
  * here. It is not a subset of the withdrawn anchor-only reading, and it does
  * not settle the question: answering it narrows or widens this one expression.
+ *
+ * The Note of a pin on an image Exhibit has no `capture_id`, so the test reads the image its pin
+ * is on (#2540, storage design "One rule for a pin's note"). `selectedIds` holds the selected
+ * Captures and the selected Exhibits of every other kind, `caseIds` those of the whole Case, and
+ * `pinnedOn` the Capture or image each pin of the Case is on, by the id the pin shares with its Note.
  */
 export function noteTravelsWithSelection(
   note: Note,
-  selectedCaptureIds: ReadonlySet<string>,
-  caseCaptureIds: ReadonlySet<string>
+  selectedIds: ReadonlySet<string>,
+  caseIds: ReadonlySet<string>,
+  pinnedOn: ReadonlyMap<string, string>
 ): boolean {
-  if (note.captureId === undefined || !selectedCaptureIds.has(note.captureId)) return false
-  const mentioned = note.bodyDoc
-    ? extractNoteMentions(note.bodyDoc)
-        .filter((mention) => mention.targetType === 'capture')
-        .map((mention) => mention.targetId)
-    : []
-  const pointers = [note.anchor?.captureId, ...mentioned]
-  return pointers.every(
-    (id) => id === undefined || !caseCaptureIds.has(id) || selectedCaptureIds.has(id)
+  const attachedTo = note.pin?.onImage ? note.pin.captureId : note.captureId
+  if (attachedTo === undefined || !selectedIds.has(attachedTo)) return false
+  const pointers = [note.anchor?.captureId, ...mentionedExhibits(note.bodyDoc, pinnedOn)]
+  return pointers.every((id) => id === undefined || !caseIds.has(id) || selectedIds.has(id))
+}
+
+// The Captures and images a note's Mentions name: a Capture Mention's own, and for a Mention of a
+// pin's Note the one the pin is on.
+function mentionedExhibits(
+  bodyDoc: string | undefined,
+  pinnedOn: ReadonlyMap<string, string>
+): Array<string | undefined> {
+  if (!bodyDoc) return []
+  return extractNoteMentions(bodyDoc).map(({ targetType, targetId }) =>
+    targetType === 'capture' ? targetId : targetType === 'note' ? pinnedOn.get(targetId) : undefined
   )
+}
+
+/**
+ * Whether a pin's note may leave with a selection export (storage design 2026-12-17, "One rule for
+ * a pin's note"; #2540): it has no Mention of a Capture of the Case outside the selection, nor of a
+ * pin on one. The legend and notes.md apply the same test, so neither prints what the other leaves
+ * out. The pin's own Capture is selected, or the pin would not be printed.
+ */
+export function pinNoteTravelsWithSelection(
+  pin: Pick<AnnotationPin, 'bodyDoc'>,
+  selectedIds: ReadonlySet<string>,
+  caseIds: ReadonlySet<string>,
+  pinnedOn: ReadonlyMap<string, string>
+): boolean {
+  return mentionedExhibits(pin.bodyDoc ?? undefined, pinnedOn).every(
+    (id) => id === undefined || !caseIds.has(id) || selectedIds.has(id)
+  )
+}
+
+/** What the legend prints for a pin whose note the selection keeps back, after its number. */
+export const PIN_NOTE_LEFT_OUT = '(note left out: it mentions a Capture outside this selection)'
+
+/**
+ * A pin's note leaves the app only with its pin (storage design, "One rule for a pin's note";
+ * #2540). Pins are included when the screenshots are, with annotations burned in and the `Pins and
+ * notes` switch on (#2550). A pin whose Capture was deleted can no longer be shown, and its Note
+ * follows the Notes choice alone, as an ordinary Note does.
+ */
+export function pinsIncluded({
+  include,
+  withoutAnnotations
+}: Pick<ExportOptions, 'include' | 'withoutAnnotations'>): boolean {
+  return (
+    include.screenshots &&
+    include.annotations === 'burned' &&
+    !(withoutAnnotations ?? []).includes('pins')
+  )
+}
+
+export function isPinNote(note: Note): boolean {
+  return note.pin !== undefined && !note.pin.captureDeleted
 }
 
 export async function generateReport(
@@ -620,14 +815,22 @@ export async function generateReport(
   //
   // Scoped with the Exhibits on a selection export (#985): `noteTravelsWithSelection`
   // holds the rule and its grounds.
-  const caseNotes = options.include.notes ? noteRepo.listNotes(caseId) : null
-  const selectedCaptureIds = new Set(captures.map((capture) => capture.id))
-  const caseCaptureIds = new Set(allCaptures.map((capture) => capture.id))
+  //
+  // A pin's note leaves only with its pin (#2540): with pins off, notes.md holds the other Notes
+  // and says how many pin notes it leaves out. A pin whose Note is not written yet is listed by its
+  // own text, as the Notes screen lists it and the legend prints it.
+  const listedNotes = options.include.notes ? noteRepo.listShownNotes(caseId) : null
+  const withPins = pinsIncluded(options)
+  const caseNotes =
+    listedNotes !== null && !withPins ? listedNotes.filter((note) => !isPinNote(note)) : listedNotes
+  const pinNotesLeftOut =
+    listedNotes !== null && caseNotes !== null ? listedNotes.length - caseNotes.length : 0
+  const caseIds = new Set([...allCaptures, ...allExhibits].map(({ id }) => id))
+  const selectedIds = new Set([...captures, ...scope.fileExhibits].map(({ id }) => id))
+  const pinnedOn = new Map(casePins(caseId).map((pin) => [pin.id, pin.captureId]))
   const notes =
     caseNotes !== null && scoped
-      ? caseNotes.filter((note) =>
-          noteTravelsWithSelection(note, selectedCaptureIds, caseCaptureIds)
-        )
+      ? caseNotes.filter((note) => noteTravelsWithSelection(note, selectedIds, caseIds, pinnedOn))
       : caseNotes
   // Stated rather than left to be counted, exactly as the excluded-Exhibit count
   // is: without it a notes.md holding three of the Case's ten notes reads as the
@@ -648,7 +851,7 @@ export async function generateReport(
     captures,
     verifications: [],
     screenshots: new Map(),
-    pins: new Map(),
+    annotations: new Map(),
     installationId: getInstallationId(),
     operatorName: settings.operatorName,
     operatorRole: settings.operatorRole ?? '',
@@ -733,10 +936,27 @@ export async function generateReport(
   // this, once, for its hash. The report's screenshot and the zip's bytes are
   // read again, and a read that differs from the first stops the export.
   const source = readOnce(caseDirectoryByteSource())
-  // captureId -> sha256 of the raw on-disk screenshot, and whether the copy
-  // reproduced in the report had annotations burned into its pixels.
+  // captureId -> sha256 of the raw on-disk screenshot.
   const screenshotDigests = new Map<string, string>()
-  const annotatedCaptureIds = new Set<string>()
+  const withoutGroups = new Set(options.withoutAnnotations)
+  const agreed = agreementsIn(options)
+  const annotatedCaptures =
+    options.include.annotations === 'burned' ? annotatedAmong(caseId, captures) : []
+  // Read ahead of the one snapshot the documents share: a Case's `import` entries are written as it
+  // is created, and a Capture's entry before its annotations, so no later append changes the answer
+  // for a Capture this export covers.
+  const hasArrived = annotatedCaptures.length > 0 ? arrivedCaptures(caseId) : () => false
+  const undrawnCaptures: UndrawnCapture[] = []
+  // A pin's note that mentions a Capture this selection leaves out is kept back, as in notes.md,
+  // and the pin keeps its number (#2540).
+  const withAllowedPinNotes = (author: AuthorAnnotations): AuthorAnnotations => ({
+    ...author,
+    pins: author.pins.map((pin) =>
+      !scoped || pinNoteTravelsWithSelection(pin, selectedIds, caseIds, pinnedOn)
+        ? pin
+        : { ...pin, body: PIN_NOTE_LEFT_OUT }
+    )
+  })
 
   if (options.include.screenshots) {
     onProgress?.('Loading screenshots...', 60)
@@ -752,23 +972,29 @@ export async function generateReport(
       if (!screenshot) continue
       const screenshotBuffer = screenshot.bytes()
 
-      let finalBuffer: Buffer = screenshotBuffer
+      let finalBuffer: Buffer | null = screenshotBuffer
       if (options.include.annotations === 'burned') {
-        const bundle = getAnnotations(cap.id)
-        if (bundle.annotations) {
-          finalBuffer = await burnAnnotations(screenshotBuffer, bundle.annotations)
-          // Shapes are what burnAnnotations actually draws; pins are numbered
-          // notes that may exist without any. Only shapes change the pixels, so
-          // only shapes make the reproduced image differ from the packaged copy.
-          if (bundle.annotations.shapes.length > 0) annotatedCaptureIds.add(cap.id)
+        const annotated = await annotateScreenshot(
+          screenshotBuffer,
+          getAnnotationsByAuthor(cap.id, hasArrived(cap.id)).map(withAllowedPinNotes),
+          settings.operatorName,
+          { without: withoutGroups, agreed: agreed.get(cap.id) }
+        )
+        if ('undrawn' in annotated) {
+          const citation = data.exhibitCitationByCaptureId.get(cap.id)
+          undrawnCaptures.push(undrawnCapture(cap, citation, annotated.undrawn))
+          continue
         }
-        data.pins.set(cap.id, bundle.pins)
+        finalBuffer = annotated.image
+        data.annotations.set(cap.id, annotated.annotations)
       }
       // Digest the raw bytes, not the possibly-annotated copy: the package
       // content-addresses the unannotated original.
       screenshotDigests.set(cap.id, screenshot.sha256)
-      data.screenshots.set(cap.id, finalBuffer.toString('base64'))
+      if (finalBuffer) data.screenshots.set(cap.id, finalBuffer.toString('base64'))
     }
+    const [first, ...rest] = undrawnCaptures
+    if (first) throw new UndrawnAnnotations([first, ...rest])
   }
 
   // One manifest snapshot, taken after every awaited stage and shared by the
@@ -798,6 +1024,9 @@ export async function generateReport(
   data.entriesUnderCarriedKeys = signingKeyRanges(manifest.entries, getPublicKeyPem()).some(
     ({ carriedByImportAt }) => carriedByImportAt !== null
   )
+  const thumbless = workingCopy
+    ? withoutThumbnails(annotatedCaptures, withoutGroups, data)
+    : new Set<string>()
   // The one decision of what this export encloses, read by the report,
   // evidence.json, the Certification and the zip builders. An Evidence Package
   // encloses every screenshot a signed capture entry anchors, whatever
@@ -823,7 +1052,14 @@ export async function generateReport(
     chainNames,
     captures,
     fileExhibits: scope.fileExhibits,
-    derivedFiles: derivedByExhibitId,
+    derivedFiles: new Map(
+      [...derivedByExhibitId].map(([id, files]) => [
+        id,
+        thumbless.has(id)
+          ? files.filter(({ derivation }) => derivation !== THUMBNAIL_DERIVATION)
+          : files
+      ])
+    ),
     derivedVerifications,
     source
   })
@@ -839,11 +1075,7 @@ export async function generateReport(
           // Recorded regardless of format: the exhibit reproduces the image
           // either way, so it must be able to label it with the digest of
           // what it shows.
-          screenshotDigest: screenshotDigests.get(capture.id) ?? screenshot?.sha256 ?? null,
-          // Not gated on the format either: burning happens whenever
-          // annotations are set to 'burned', so a standalone HTML report
-          // must disclose it just as loudly as a packaged one.
-          imageAnnotated: annotatedCaptureIds.has(capture.id)
+          screenshotDigest: screenshotDigests.get(capture.id) ?? screenshot?.sha256 ?? null
         }
       ]
     })
@@ -885,6 +1117,7 @@ export async function generateReport(
       isDemo: caseData.isDemo,
       purposeOrAuthority: options.purposeOrAuthority,
       notes: notes?.map((note) => noteNamedByChain(note, chainIdOf)) ?? null,
+      pinNotesLeftOut,
       deletedCaptureIds: new Set(
         (notes ?? []).flatMap(({ captureId }) =>
           captureId && captureRepo.getCapture(captureId) === undefined ? [captureId] : []
@@ -990,6 +1223,8 @@ interface PackageMeta {
   isDemo: boolean
   purposeOrAuthority?: string
   notes: Note[] | null
+  // Pin notes left out of notes.md because this export does not include pins (#2540).
+  pinNotesLeftOut: number
   deletedCaptureIds: ReadonlySet<string>
 }
 
@@ -1149,14 +1384,15 @@ export function resolveChainNames(
   return names
 }
 
-/** A note as notes.md states it: its Capture pointers in the ids the chain uses. */
+/** A note as notes.md states it: what it points at, in the ids the chain uses. */
 function noteNamedByChain(note: Note, chainIdOf: (id: string) => string): Note {
   return {
     ...note,
     ...(note.captureId ? { captureId: chainIdOf(note.captureId) } : {}),
     ...(note.anchor
       ? { anchor: { ...note.anchor, captureId: chainIdOf(note.anchor.captureId) } }
-      : {})
+      : {}),
+    ...(note.pin ? { pin: { ...note.pin, captureId: chainIdOf(note.pin.captureId) } } : {})
   }
 }
 
@@ -1568,7 +1804,8 @@ function buildEvidenceZip(
         data.exportTimestamp,
         meta.notes,
         data.selectionScope,
-        meta.deletedCaptureIds
+        meta.deletedCaptureIds,
+        meta.pinNotesLeftOut
       )
     )
   }
@@ -1809,6 +2046,7 @@ function buildWorkingCopyZip(
 
   const captureIndex = data.captures.map((capture) => {
     const { pageArchive, screenshot } = contents.ofCapture(capture.id)
+    const leftOut = data.annotations.get(capture.id)?.leftOut ?? []
     return {
       id: chainIdOf(capture.id),
       title: capture.title,
@@ -1816,6 +2054,8 @@ function buildWorkingCopyZip(
       capturedAt: capture.timestamp,
       pagePath: pageArchive?.path ?? null,
       screenshotPath: screenshot?.path ?? null,
+      // The only place a Working Copy can say it, having no report. Absent when nothing is missing.
+      ...(leftOut.length > 0 && { annotationsLeftOut: leftOut }),
       derivedFiles: derivedFileRows(data.derivedFilesByCaptureId.get(capture.id) ?? [])
     }
   })
@@ -1845,7 +2085,8 @@ function buildWorkingCopyZip(
         data.exportTimestamp,
         meta.notes,
         data.selectionScope,
-        meta.deletedCaptureIds
+        meta.deletedCaptureIds,
+        meta.pinNotesLeftOut
       )
     )
   }
@@ -1929,7 +2170,8 @@ export function buildNotesMarkdown(
   exportedAt: string,
   notes: Note[],
   scope?: NotesSelectionScope | null,
-  deletedCaptureIds?: ReadonlySet<string>
+  deletedCaptureIds?: ReadonlySet<string>,
+  pinNotesLeftOut = 0
 ): string {
   const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
   const head = [
@@ -1949,12 +2191,27 @@ export function buildNotesMarkdown(
             `${scope.omittedNoteCount === 1 ? 'is' : 'are'} not included`,
           'here: a note attached to no capture, or to a capture outside the selection, is left',
           'behind by the scope, and so is a note attached to a selected capture that also points',
-          "at another of the case's captures this export leaves out."
+          "at another of the case's captures this export leaves out.",
+          // An image Exhibit's pins are printed nowhere else (#2540).
+          ...(notes.some((note) => note.pin?.onImage)
+            ? ['It also holds the notes on pins on the images in the selection.']
+            : [])
+        ]
+      : []),
+    // A pin's note leaves the app only with its pin (#2540).
+    ...(pinNotesLeftOut > 0
+      ? [
+          '',
+          `Pin notes left out: ${pinNotesLeftOut} note${pinNotesLeftOut === 1 ? '' : 's'} on ` +
+            `pins ${pinNotesLeftOut === 1 ? 'is' : 'are'} not included here, because this ` +
+            'export does not include pins.'
         ]
       : [])
   ]
   const sections = notes.map((note) => {
     const facts = [
+      // A pin's Note has no title; the pin it belongs to names it (#2540).
+      ...(note.pin ? [`- Pin: ${note.pin.number}`] : []),
       `- Created: ${note.createdAt}`,
       `- Updated: ${note.updatedAt}`,
       // A note in a Shared Case keeps its link to a deleted Capture (#1877),
@@ -1967,6 +2224,7 @@ export function buildNotesMarkdown(
                 : '')
           ]
         : []),
+      ...(note.pin?.onImage ? [`- Attached to image: ${note.pin.captureId}`] : []),
       // The anchor is a second, independent pointer at a Capture, and the
       // selection scope reads it to withhold (#985), so a recipient has to be
       // able to see it: on a scoped package it is either a second selected
@@ -1985,7 +2243,7 @@ export function buildNotesMarkdown(
       '',
       '---',
       '',
-      `## ${oneLine(note.title) || 'Untitled note'}`,
+      `## ${oneLine(note.title) || (note.pin ? `Pin ${note.pin.number}` : 'Untitled note')}`,
       '',
       ...facts,
       '',

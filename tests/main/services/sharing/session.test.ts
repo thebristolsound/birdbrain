@@ -131,6 +131,7 @@ describe('sync session handshake (#1512)', () => {
       chainLines: () => [],
       blob: () => null,
       rowsSince: () => ({ rows: [], more: false }),
+      tableRowsSince: () => ({ rows: [], more: false }),
       sign: signWith(PEER_KEY),
       ...overrides
     }

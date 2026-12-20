@@ -6,6 +6,7 @@ const caseRepo = vi.hoisted(() => ({ getCase: vi.fn() }))
 const exhibits = vi.hoisted(() => ({
   getCaseInventory: vi.fn(),
   getManifestSnapshot: vi.fn(),
+  readStoredImage: vi.fn(),
   verifyExhibit: vi.fn()
 }))
 const staging = vi.hoisted(() => ({
@@ -40,14 +41,17 @@ describe('exhibitHandlers', () => {
     vi.clearAllMocks()
   })
 
-  it('forwards exhibits:inventory, exhibits:verify, and manifest:snapshot', () => {
+  it('forwards exhibits:inventory, exhibits:verify, exhibits:readImage, and manifest:snapshot', () => {
     const { handlers } = setup()
     exhibits.getCaseInventory.mockReturnValueOnce({ anchored: [], pooled: [] })
     exhibits.verifyExhibit.mockReturnValueOnce({ ok: true })
+    exhibits.readStoredImage.mockReturnValueOnce({ status: 'read' })
     exhibits.getManifestSnapshot.mockReturnValueOnce({ entries: [] })
 
     expect(handlers['exhibits:inventory'](caller, 'case-1')).toEqual({ anchored: [], pooled: [] })
     expect(handlers['exhibits:verify'](caller, 'case-1', 'ex-1')).toEqual({ ok: true })
+    expect(handlers['exhibits:readImage'](caller, 'case-1', 'img-1')).toEqual({ status: 'read' })
+    expect(exhibits.readStoredImage).toHaveBeenCalledWith('case-1', 'img-1')
     expect(handlers['manifest:snapshot'](caller, 'case-1')).toEqual({ entries: [] })
   })
 

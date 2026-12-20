@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'crypto'
+import { PassThrough } from 'stream'
 import sharp from 'sharp'
-import type { CdpSession } from '@main/services/launchedBrowser/cdpClient'
+import { createCdpClient, type CdpSession } from '@main/services/launchedBrowser/cdpClient'
 import {
   CaptureAbandoned,
   captureTab,
@@ -105,6 +106,24 @@ function loadDocument(page: FakePage, url = 'http://a.test/'): void {
   })
   page.emit('Network.loadingFinished', { requestId: 'D1' })
   page.emit('Page.frameNavigated', { frame: { id: TAB, loaderId: 'D1', url } })
+}
+
+const UNANSWERED = (): unknown => new Promise(() => {})
+
+function answerVisibility(page: FakePage, state: string): void {
+  const evaluate = page.replies.get('Runtime.evaluate')!
+  page.replies.set('Runtime.evaluate', (params) =>
+    params.expression === 'document.visibilityState'
+      ? { result: { value: state } }
+      : evaluate(params)
+  )
+}
+
+// A new document commits in the tab.
+function leavePage(page: FakePage): void {
+  page.emit('Page.frameNavigated', {
+    frame: { id: TAB, loaderId: 'D2', url: 'http://a.test/b' }
+  })
 }
 
 function setUp() {
@@ -286,6 +305,464 @@ describe('captureTab', () => {
     expect(page.sent).not.toContain('Page.captureScreenshot')
   })
 
+  // The tab's second visibility read, after the quiet wait. `duringWait` runs 10 ms from
+  // now, and a request the page never finishes keeps the wait going to `networkIdleMaxMs`.
+  describe('the visibility read before the cut', () => {
+    function holdQuietWait(page: FakePage, duringWait: () => void): void {
+      page.emit('Network.requestWillBeSent', {
+        requestId: 'HELD',
+        loaderId: 'D1',
+        frameId: TAB,
+        type: 'Fetch',
+        wallTime: 1_700_000_001,
+        request: { url: 'http://a.test/hold', method: 'GET', headers: {} }
+      })
+      setTimeout(duringWait, 10)
+    }
+
+    function visibilityReads(page: FakePage): number {
+      return page.params.filter(({ params }) => params.expression === 'document.visibilityState')
+        .length
+    }
+
+    // Answers the first visibility read `visible`, and the second with `second`.
+    function answerSecondRead(page: FakePage, second: () => unknown): void {
+      const evaluate = page.replies.get('Runtime.evaluate')!
+      page.replies.set('Runtime.evaluate', (params) =>
+        visibilityReads(page) === 2 && params.expression === 'document.visibilityState'
+          ? second()
+          : evaluate(params)
+      )
+    }
+
+    // Hides the tab during the wait.
+    function hideDuringWait(page: FakePage): void {
+      holdQuietWait(page, () => answerVisibility(page, 'hidden'))
+    }
+
+    it.each([false, true])(
+      'refuses a tab hidden by the cut whose screenshot does not come (Scroll-to-load %s)',
+      async (scrollToLoad) => {
+        const { page, input } = setUp()
+        loadDocument(page)
+        hideDuringWait(page)
+        page.replies.set('Page.captureScreenshot', UNANSWERED)
+        // The artifact bound outlasts the test, so a Capture that waited for it would fail here.
+        const timings = { ...TIMINGS, artifactMs: 60_000, hiddenScreenshotMs: 30 }
+        const capture = captureTab(input({ scrollToLoad, timings }))
+        await expect(capture).rejects.toBeInstanceOf(TabNotInFront)
+        expect(page.sent.filter((method) => method.startsWith('Page.'))).toEqual([
+          'Page.createIsolatedWorld',
+          'Page.getLayoutMetrics',
+          'Page.captureScreenshot'
+        ])
+      }
+    )
+
+    it('takes a tab hidden by the cut whose screenshot comes, and times the answer only', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      hideDuringWait(page)
+      // The fake answers at once, and trimming the picture takes longer than this limit.
+      const timings = { ...TIMINGS, hiddenScreenshotMs: 1 }
+      const { screenshot, inventory } = await captureTab(input({ timings }))
+      expect(screenshot.length).toBeGreaterThan(0)
+      expect(inventory.screenshot).toMatchObject({ present: true, width: 20, height: 10 })
+    })
+
+    const in60ms = (answer: unknown): Promise<unknown> =>
+      new Promise((resolve) => setTimeout(() => resolve(answer), 60))
+
+    // Each of the two commands is answered inside the limit, and both together are not.
+    function answerSlowly(page: FakePage): void {
+      page.replies.set('Page.getLayoutMetrics', () => in60ms({}))
+      page.replies.set('Page.captureScreenshot', () => in60ms({ data: PNG.toString('base64') }))
+    }
+
+    it("gives a hidden tab's layout metrics and screenshot one limit together", async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      hideDuringWait(page)
+      answerSlowly(page)
+      const timings = { ...TIMINGS, hiddenScreenshotMs: 100 }
+      await expect(captureTab(input({ timings }))).rejects.toBeInstanceOf(TabNotInFront)
+      expect(page.sent).toContain('Page.captureScreenshot')
+    })
+
+    it('gives each of the two the artifact bound for a tab still in front', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      answerSlowly(page)
+      const timings = { ...TIMINGS, artifactMs: 100 }
+      expect((await captureTab(input({ timings }))).screenshot.length).toBeGreaterThan(0)
+    })
+
+    it('gives the screenshot of a tab still in front the artifact bound', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      page.replies.set(
+        'Page.captureScreenshot',
+        () =>
+          new Promise((resolve) => setTimeout(() => resolve({ data: PNG.toString('base64') }), 100))
+      )
+      const timings = { ...TIMINGS, hiddenScreenshotMs: 10 }
+      expect((await captureTab(input({ timings }))).screenshot.length).toBeGreaterThan(0)
+    })
+
+    it("keeps the browser's own error for a hidden tab's screenshot", async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      hideDuringWait(page)
+      const failed = new Error('Page.captureScreenshot failed: Unable to capture screenshot')
+      page.replies.set('Page.captureScreenshot', () => {
+        throw failed
+      })
+      await expect(captureTab(input())).rejects.toBe(failed)
+    })
+
+    it('abandons the Capture when the page leaves while its hidden screenshot is awaited', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      hideDuringWait(page)
+      page.replies.set('Page.captureScreenshot', () => {
+        leavePage(page)
+        return UNANSWERED()
+      })
+      await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
+    })
+
+    it('sends no screenshot to a page that came in during the layout metrics', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      page.replies.set('Page.getLayoutMetrics', () => {
+        leavePage(page)
+        return {}
+      })
+      await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
+      expect(page.sent).not.toContain('Page.captureScreenshot')
+    })
+
+    it('reads the visibility last before the cut, and sends nothing between it and the screenshot', async () => {
+      const { page, recording, input } = setUp()
+      loadDocument(page)
+      const cut = (): ReturnType<typeof recording.cut> => {
+        page.params.push({ method: 'cut', params: {} })
+        return recording.cut()
+      }
+      await captureTab(input({ recording: { ...recording, cut }, scrollToLoad: true }))
+      const steps = page.params.map(({ method, params }) => params.expression ?? method)
+      const at = steps.indexOf('cut')
+      expect(steps.slice(at - 1, at + 2)).toEqual([
+        'document.visibilityState',
+        'cut',
+        'Page.getLayoutMetrics'
+      ])
+    })
+
+    it.each<[string, () => unknown]>([
+      ['answers hidden', () => ({ result: { value: 'hidden' } })],
+      [
+        'fails for a context that has gone',
+        () => {
+          throw new Error('Runtime.evaluate failed: Cannot find context with specified id')
+        }
+      ],
+      ['never answers', UNANSWERED]
+    ])('abandons the Capture when the page leaves and the read %s', async (_name, answer) => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      answerSecondRead(page, () => {
+        leavePage(page)
+        return answer()
+      })
+      await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
+      expect(visibilityReads(page)).toBe(2)
+      expect(page.sent).not.toContain('Page.getLayoutMetrics')
+    })
+
+    it('abandons the Capture when the page leaves during the quiet wait, and reads nothing more', async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      holdQuietWait(page, () => leavePage(page))
+      await expect(captureTab(input())).rejects.toBeInstanceOf(CaptureAbandoned)
+      expect(visibilityReads(page)).toBe(1)
+    })
+
+    it("fails with the closed tab's own error when the tab has closed by the read", async () => {
+      const { page, input } = setUp()
+      loadDocument(page)
+      const closed = new Error('Runtime.evaluate was not answered: its target detached')
+      answerSecondRead(page, () => {
+        throw closed
+      })
+      await expect(captureTab(input())).rejects.toBe(closed)
+      expect(page.sent).not.toContain('Page.getLayoutMetrics')
+    })
+  })
+
+  // The browser keeps a screenshot command that Birdbrain gave up on, and a picture taken as it
+  // answers is wrong (#2495).
+  describe('an earlier screenshot the browser has not answered', () => {
+    const shots = (page: FakePage): number =>
+      page.sent.filter((method) => method === 'Page.captureScreenshot').length
+    const soon = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 80))
+    const LIMITS = { ...TIMINGS, artifactMs: 30, hiddenScreenshotMs: 2_000 }
+    const NO_ANSWER = /An earlier screenshot of this tab did not answer/
+    const ANSWERED = /answered an earlier screenshot/
+
+    interface Settle {
+      resolve: (value: unknown) => void
+      reject: (error: Error) => void
+    }
+    const PICTURE = { data: PNG.toString('base64') }
+    const ANSWERS: Array<[string, (settle: Settle) => void]> = [
+      ['a picture', ({ resolve }) => resolve(PICTURE)],
+      [
+        'an error',
+        ({ reject }) => reject(Object.assign(new Error('failed'), { code: 'CDP_COMMAND_FAILED' }))
+      ]
+    ]
+
+    // The next screenshot stays open until `settle` runs, and every later one is answered at once.
+    function holdNextShot(page: FakePage): Settle {
+      const settle: Settle = { resolve: () => {}, reject: () => {} }
+      page.replies.set('Page.captureScreenshot', () => {
+        page.replies.set('Page.captureScreenshot', () => PICTURE)
+        return new Promise((resolve, reject) => Object.assign(settle, { resolve, reject }))
+      })
+      return settle
+    }
+
+    // Runs `act` as the browser gets the next `method`, and then answers it as before.
+    function actDuring(page: FakePage, method: string, act: () => void): void {
+      const reply = page.replies.get(method)!
+      page.replies.set(method, (params) => {
+        page.replies.set(method, reply)
+        act()
+        return reply(params)
+      })
+    }
+
+    // A Capture given up on at the artifact bound, its screenshot open.
+    async function giveUp() {
+      const set = setUp()
+      const { page, input } = set
+      loadDocument(page)
+      const settle = holdNextShot(page)
+      const again = (overrides: Partial<TabCaptureInput> = {}) =>
+        captureTab(input({ timings: LIMITS, ...overrides }))
+      await expect(again()).rejects.toThrow(/Page.captureScreenshot/)
+      return { ...set, again, settle }
+    }
+
+    it.each(ANSWERS)(
+      'holds the next Capture until the browser answers it with %s',
+      async (_name, answer) => {
+        const { page, again, settle } = await giveUp()
+        const before = page.sent.length
+        const next = again()
+        await soon()
+        expect(page.sent.slice(before)).toEqual(['Page.createIsolatedWorld', 'Runtime.evaluate'])
+        answer(settle)
+        expect((await next).screenshot.length).toBeGreaterThan(0)
+        expect(shots(page)).toBe(2)
+      }
+    )
+
+    it('ends the next Capture of that page without a screenshot when no answer comes', async () => {
+      const { page, again } = await giveUp()
+      const timings = { ...LIMITS, hiddenScreenshotMs: 30 }
+      await expect(again({ timings })).rejects.toThrow(NO_ANSWER)
+      expect(shots(page)).toBe(1)
+    })
+
+    it.each(['CDP_TIMEOUT', 'CDP_SESSION_DETACHED', 'CDP_DISCONNECTED'])(
+      'does not take %s for an answer',
+      async (code) => {
+        const { page, again, settle } = await giveUp()
+        const gone = Object.assign(new Error('not answered'), { code })
+        settle.reject(gone)
+        await expect(again()).rejects.toBe(gone)
+        expect(shots(page)).toBe(1)
+      }
+    )
+
+    it("holds the next Capture after the client's own timeout has passed", async () => {
+      const toBrowser = new PassThrough()
+      const fromBrowser = new PassThrough()
+      const session = createCdpClient({ toBrowser, fromBrowser, timeoutMs: 20 }).session('page')
+      const { page, input } = setUp()
+      loadDocument(page)
+      let answerOld = (): void => {}
+      // The browser's side: the fake page's answers, but none for the first screenshot.
+      toBrowser.on('data', (frame: Buffer) => {
+        const { id, method, params } = JSON.parse(frame.subarray(0, -1).toString('utf8'))
+        void page.send(method, params).then((result) => {
+          const reply = (): void => void fromBrowser.write(`${JSON.stringify({ id, result })}\0`)
+          if (method === 'Page.captureScreenshot' && shots(page) === 1) answerOld = reply
+          else reply()
+        })
+      })
+      const again = () => captureTab(input({ session, timings: LIMITS }))
+      await expect(again()).rejects.toThrow(/Page.captureScreenshot did not answer within 30 ms/)
+      const next = again()
+      await soon()
+      expect(shots(page)).toBe(1)
+      answerOld()
+      expect((await next).screenshot.length).toBeGreaterThan(0)
+      expect(shots(page)).toBe(2)
+    })
+
+    it('refuses the next Capture as not in front when the tab goes behind again meanwhile', async () => {
+      const { page, again } = await giveUp()
+      const next = again({ timings: { ...LIMITS, hiddenScreenshotMs: 60 } })
+      setTimeout(() => answerVisibility(page, 'hidden'), 20)
+      await expect(next).rejects.toBeInstanceOf(TabNotInFront)
+      expect(shots(page)).toBe(1)
+    })
+
+    it('ends the wait at once for a passive Capture that is no longer to be taken', async () => {
+      const { page, again } = await giveUp()
+      const stopped = new Error('Capture Session ended before its turn')
+      let running = true
+      setTimeout(() => {
+        running = false
+      }, 20)
+      const atCut = (): void => {
+        if (!running) throw stopped
+      }
+      const timings = { ...LIMITS, hiddenScreenshotMs: 60_000 }
+      await expect(again({ timings, passive: true, atCut })).rejects.toBe(stopped)
+      expect(shots(page)).toBe(1)
+    })
+
+    it('does not hold a Capture of another tab', async () => {
+      await giveUp()
+      const other = setUp()
+      loadDocument(other.page)
+      const timings = { ...LIMITS, artifactMs: 500, hiddenScreenshotMs: 60_000 }
+      const { screenshot } = await captureTab(other.input({ timings }))
+      expect(screenshot.length).toBeGreaterThan(0)
+    })
+
+    describe('from before the tab moved to another page', () => {
+      const timings = { ...LIMITS, artifactMs: 500, hiddenScreenshotMs: 30 }
+
+      it('is waited for, and then passed over', async () => {
+        const { page, again } = await giveUp()
+        leavePage(page)
+        const startedAt = Date.now()
+        expect((await again({ timings })).screenshot.length).toBeGreaterThan(0)
+        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(25)
+        // Only the last one sent is waited for, and it was answered, so the next Capture waits for
+        // nothing, with the first still open.
+        await again({ timings: { ...timings, hiddenScreenshotMs: 60_000 } })
+        expect(shots(page)).toBe(3)
+      })
+
+      describe.each(ANSWERS)('answered with %s', (_name, answer) => {
+        it.each(['Page.captureScreenshot', 'Page.captureSnapshot'])(
+          'fails the Capture when that comes during %s',
+          async (method) => {
+            const { page, again, settle } = await giveUp()
+            leavePage(page)
+            actDuring(page, method, () => answer(settle))
+            await expect(again({ timings })).rejects.toThrow(ANSWERED)
+          }
+        )
+
+        it('fails a later Capture too, though a newer one was sent and answered since', async () => {
+          const { page, again, settle } = await giveUp()
+          leavePage(page)
+          await again({ timings })
+          actDuring(page, 'Page.captureScreenshot', () => answer(settle))
+          await expect(again({ timings })).rejects.toThrow(ANSWERED)
+          // It counts once: the Capture after that is stored.
+          expect((await again({ timings })).screenshot.length).toBeGreaterThan(0)
+        })
+
+        it.each([0, 1])(
+          'fails one with two open at its cut, when number %i is answered',
+          async (which) => {
+            const { page, again, settle } = await giveUp()
+            leavePage(page)
+            const newer = holdNextShot(page)
+            await expect(again({ timings: { ...timings, artifactMs: 30 } })).rejects.toThrow(
+              /Page.captureScreenshot did not answer/
+            )
+            page.emit('Page.frameNavigated', {
+              frame: { id: TAB, loaderId: 'D3', url: 'http://a.test/c' }
+            })
+            actDuring(page, 'Page.captureScreenshot', () => answer([settle, newer][which]))
+            await expect(again({ timings })).rejects.toThrow(ANSWERED)
+            expect(shots(page)).toBe(3)
+          }
+        )
+
+        it('fails one that waited for a newer one to be answered', async () => {
+          const { page, again, settle } = await giveUp()
+          leavePage(page)
+          const newer = holdNextShot(page)
+          await expect(again({ timings: { ...timings, artifactMs: 30 } })).rejects.toThrow(
+            /Page.captureScreenshot did not answer/
+          )
+          const next = again()
+          await soon()
+          expect(shots(page)).toBe(2)
+          actDuring(page, 'Page.captureScreenshot', () => answer(settle))
+          newer.resolve(PICTURE)
+          await expect(next).rejects.toThrow(ANSWERED)
+        })
+      })
+
+      // The artifact bound outlasts the test, so a Capture that waited for it would fail here.
+      const hiddenMeanwhile = { ...timings, artifactMs: 60_000, hiddenScreenshotMs: 60 }
+
+      it("tries a tab's own screenshot when the tab is hidden as the wait ends", async () => {
+        const { page, again } = await giveUp()
+        leavePage(page)
+        setTimeout(() => answerVisibility(page, 'hidden'), 20)
+        const { screenshot } = await again({ timings: hiddenMeanwhile })
+        expect(screenshot.length).toBeGreaterThan(0)
+        expect(shots(page)).toBe(2)
+      })
+
+      it('refuses that tab as not in front when its own screenshot does not come either', async () => {
+        const { page, again } = await giveUp()
+        leavePage(page)
+        page.replies.set('Page.captureScreenshot', UNANSWERED)
+        setTimeout(() => answerVisibility(page, 'hidden'), 20)
+        await expect(again({ timings: hiddenMeanwhile })).rejects.toBeInstanceOf(TabNotInFront)
+        expect(shots(page)).toBe(2)
+      })
+
+      it('ends the Capture with the error when the tab closes during the wait', async () => {
+        const { page, again, settle } = await giveUp()
+        leavePage(page)
+        const gone = Object.assign(new Error('not answered'), { code: 'CDP_SESSION_DETACHED' })
+        setTimeout(() => settle.reject(gone), 20)
+        await expect(again({ timings: hiddenMeanwhile })).rejects.toBe(gone)
+        expect(shots(page)).toBe(1)
+      })
+
+      it('lets the Capture go on when its answer comes before the cut', async () => {
+        const { page, again, settle } = await giveUp()
+        leavePage(page)
+        let reads = 0
+        const evaluate = page.replies.get('Runtime.evaluate')!
+        page.replies.set('Runtime.evaluate', (params) => {
+          // The second read is the one before the cut, with the wait run out.
+          if (params.expression === 'document.visibilityState' && ++reads === 2) {
+            settle.resolve({ data: PNG.toString('base64') })
+          }
+          return evaluate(params)
+        })
+        expect((await again({ timings })).screenshot.length).toBeGreaterThan(0)
+        expect(reads).toBe(2)
+      })
+    })
+  })
+
   // A passive Capture (#600; spec, "Passive capture").
   it('prints nothing for a passive Capture, and records the PDF absent for that reason', async () => {
     const { page, input } = setUp()
@@ -326,6 +803,19 @@ describe('captureTab', () => {
     expect(page.sent.filter((method) => method.startsWith('Page.'))).toEqual([
       'Page.createIsolatedWorld'
     ])
+  })
+
+  it('refuses one for that when the tab went behind another during the wait too', async () => {
+    const { page, input } = setUp()
+    page.emit('Page.frameNavigated', {
+      frame: { id: TAB, loaderId: 'UNSEEN', url: 'http://a.test/' }
+    })
+    const evaluate = page.replies.get('Runtime.evaluate')!
+    page.replies.set('Runtime.evaluate', (params) => {
+      page.replies.set('Runtime.evaluate', () => ({ result: { value: 'hidden' } }))
+      return evaluate(params)
+    })
+    await expect(captureTab(input({ passive: true }))).rejects.toBeInstanceOf(PageNotRecorded)
   })
 
   it('abandons the Capture when a new document commits while an artifact command waits', async () => {

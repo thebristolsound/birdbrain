@@ -59,6 +59,7 @@ import {
   WEBVIEW_PARTITIONS
 } from '@main/webviewPolicy'
 import { forwardGuestMouseDown } from '@main/guestMouseDown'
+import { forwardGuestFindPins } from '@main/guestFindPins'
 import { createBlockedRequestCounter } from '@main/webviewBlockedRequests'
 import { createAttachedUrlRegistry } from '@main/webviewAttachedUrls'
 import { storageRootUrl } from '@main/storageRootUrl'
@@ -101,6 +102,7 @@ import {
 import { createTimestampWorker } from '@main/services/timestampWorker'
 import { runExhibitBackfill, runHeldSigningWork } from '@main/services/exhibitBackfill'
 import { runImportedPathRepair } from '@main/services/importedPathRepair'
+import { emptyUnsharedDeletedPinText, writeOwnPinNotes } from '@main/services/annotations'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { createRecaptureService } from '@main/services/recapture'
 import { resolveBackgroundWorkers } from '@main/services/backgroundJobPool'
@@ -651,6 +653,7 @@ app.on('web-contents-created', (_event, contents) => {
   if (partition === WAYBACK_PARTITION) {
     contents.setWebRTCIPHandlingPolicy(webRtcPolicyFor(getSettings().egress))
   }
+  forwardGuestFindPins(contents)
   // The stored-page viewer closes its link menu on a press in the guest (#1708).
   if (partition === MHTML_PARTITION) forwardGuestMouseDown(contents)
   if (webviewPolicyFor(partition)?.allowSubsequentNavigation === false) {
@@ -869,6 +872,14 @@ if (!gotSingleInstanceLock) {
       // Imported rows left naming the Case folder (#1610). After storage init for
       // the reason the backfill above gives; it changes only row paths.
       runImportedPathRepair()
+      // A deleted pin's note in a Case nobody shared, kept only so Undo can bring it back within
+      // the sitting (#2538). After the signing key, which re-signs the emptied rows, and before
+      // the sync service, which offers rows to members.
+      emptyUnsharedDeletedPinText()
+      // Each of this installation's pins from before #2540 gets its Note, which holds its text.
+      // After the signing key, which signs the Notes, and before the sync service, which offers
+      // them; a migration cannot do it, because migrations run before the key loads.
+      writeOwnPinNotes()
 
       // Build the Selector Lifecycle. Its emitter broadcasts rematched events
       // to every renderer; injecting via factory keeps Electron out of the

@@ -4,7 +4,7 @@ import type { Mock } from 'vitest'
 import { act, render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { BirdbrainSettings, Capture } from '@shared/types'
+import type { BirdbrainSettings, Capture, Note } from '@shared/types'
 import type { EnqueueResult, RecaptureEnqueuePayload } from '@shared/ipc'
 
 // The panel's own chrome is what is under test. The custody section's body, the
@@ -26,14 +26,23 @@ vi.mock('@renderer/components/captures/TagEditorPopover', () => ({
 vi.mock('@renderer/components/notes/NoteEditor', () => ({
   NoteEditor: () => null
 }))
+const editorArgs = vi.hoisted(() => vi.fn<(args: { noteId?: string }) => void>())
 vi.mock('@renderer/components/notes/useNoteEditor', () => ({
-  useNoteEditor: () => null
+  useNoteEditor: (args: { noteId?: string }) => {
+    editorArgs(args)
+    return null
+  }
 }))
 
 import { CaptureDetailsPanel } from '@renderer/components/captures/CaptureDetailsPanel'
+import { useAppStore } from '@renderer/stores/appStore'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
+import {
+  HIDDEN_MEMBERS_KEY,
+  resetLayersStore
+} from '@renderer/components/captures/annotation/layersStore'
 import { stubMatchMedia } from './matchMediaStub'
 import { pinNonUtcTimeZone } from './timeZoneStub'
 import { MAC_PLATFORM, restorePlatform, stubPlatform } from '../renderer/platformStub'
@@ -757,5 +766,357 @@ describe('CaptureDetailsPanel How it was taken (#1816)', () => {
     expect((await screen.findByText(/MHTML Archive/)).textContent).toMatch(
       / · MHTML Archive · Launched browser$/
     )
+  })
+})
+
+// #2540: a pin's Note names the Capture it is on, as the note written in this panel does.
+describe('CaptureDetailsPanel and the Notes of pins', () => {
+  const written = (id: string, updatedAt: string, pinned = false): Note => ({
+    id,
+    caseId: 'case1',
+    captureId: 'cap1',
+    title: pinned ? '' : 'Example',
+    body: id,
+    createdAt: updatedAt,
+    updatedAt,
+    ...(pinned
+      ? {
+          pin: {
+            number: 1,
+            captureId: 'cap1',
+            captureTitle: 'Example',
+            authorName: null,
+            authorHue: 'accent',
+            captureDeleted: false,
+            readOnly: false
+          }
+        }
+      : {})
+  })
+
+  function stubNotes(notes: Note[]) {
+    editorArgs.mockClear()
+    fakeBridge({
+      notes: { list: vi.fn(async () => notes) },
+      tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
+      captures: { listFavorites: vi.fn(async () => []), toggleFavorite },
+      settings: { get: settingsGet, update: settingsUpdate }
+    })
+    renderPanel()
+  }
+
+  it("edits the Capture's own note, though a pin's Note on it is newer, and counts no pin", async () => {
+    stubNotes([
+      written('pin-note', '2026-08-03T00:00:00.000Z', true),
+      written('own-note', '2026-08-02T00:00:00.000Z')
+    ])
+    await waitFor(() => expect(editorArgs.mock.lastCall?.[0].noteId).toBe('own-note'))
+    expect(screen.queryByText('2 notes')).toBeNull()
+  })
+
+  it("starts a new note where the Capture has only a pin's Note", async () => {
+    stubNotes([written('pin-note', '2026-08-03T00:00:00.000Z', true)])
+    await settingsSettled()
+    await waitFor(() => expect(client.getQueryData(queryKeys.notes('case1'))).toHaveLength(1))
+    await nextTurn()
+    expect(editorArgs.mock.lastCall?.[0].noteId).toBeUndefined()
+  })
+})
+
+// #2530: a Capture with nothing drawn on it says so, and offers the editor.
+describe('CaptureDetailsPanel with no annotations', () => {
+  function stubAnnotations(
+    shapes: number,
+    screenshot: string | null = 'AAAA',
+    deleted: number[] = shapes === 0 ? [] : [2]
+  ) {
+    fakeBridge({
+      notes: { list: vi.fn(async () => []) },
+      tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
+      captures: {
+        listFavorites: vi.fn(async () => []),
+        toggleFavorite,
+        getContent: vi.fn(async () => screenshot)
+      },
+      settings: { get: settingsGet, update: settingsUpdate },
+      annotations: {
+        get: vi.fn(async () => ({
+          annotations:
+            shapes === 0
+              ? null
+              : {
+                  captureId: 'cap1',
+                  schemaVersion: 1,
+                  shapes: [
+                    {
+                      kind: 'rect',
+                      id: 'r1',
+                      x: 1,
+                      y: 1,
+                      w: 9,
+                      h: 9,
+                      stroke: '#000',
+                      strokeWidth: 2
+                    }
+                  ],
+                  imageWidth: 100,
+                  imageHeight: 100,
+                  updatedAt: 'now',
+                  updatedBy: null
+                },
+          pins:
+            shapes === 0
+              ? []
+              : [
+                  {
+                    id: 'p1',
+                    captureId: 'cap1',
+                    number: 1,
+                    body: 'The login form',
+                    createdAt: '2026-08-01T12:00:00.000Z',
+                    updatedAt: '2026-08-01T12:00:00.000Z'
+                  }
+                ],
+          deletedPins: deleted
+        }))
+      }
+    })
+  }
+
+  afterEach(() => {
+    useAppStore.setState({ annotating: false, selectedCaptureId: null })
+  })
+
+  it('shows the empty state, whose Annotate opens the editor on the Screenshot view', async () => {
+    stubAnnotations(0)
+    useAppStore.getState().setSelectedCaptureId('cap1')
+    useAppStore.getState().setActiveViewerTab('page')
+    renderPanel()
+
+    const empty = await screen.findByTestId('capture-details-annotations-empty')
+    expect(empty.textContent).toContain('No annotations yet')
+    expect(empty.textContent).toContain('The stored screenshot never changes.')
+
+    fireEvent.click(within(empty).getByRole('button', { name: 'Annotate' }))
+    expect(useAppStore.getState().activeViewerTab).toBe('screenshot')
+    expect(useAppStore.getState().annotating).toBe(true)
+  })
+
+  it('offers no Annotate on a Capture with no screenshot to draw on', async () => {
+    stubAnnotations(0, null)
+    renderPanel()
+    await settingsSettled()
+    await waitFor(() => expect(window.birdbrain.captures.getContent).toHaveBeenCalled())
+    await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
+  })
+
+  it('says nothing about annotations on a Capture that has some', async () => {
+    stubAnnotations(1)
+    renderPanel()
+    await settingsSettled()
+    await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
+  })
+
+  // #2541: the Pins tab takes the place of the legend that floated over the screenshot.
+  it('lists the pins of a Capture that has annotations in the Pins tab', async () => {
+    stubAnnotations(1)
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    expect(within(section).getByRole('tab', { name: /Pins/ })).toBeDefined()
+    expect(within(section).getByTestId('pins-tab-row').textContent).toContain('The login form')
+    expect(within(section).getByTestId('pins-tab-deleted').textContent).toBe(
+      'Pin 2 deleted. Numbers are never reused.'
+    )
+  })
+
+  it('keeps the Pins tab for a Capture whose only annotation was a pin since deleted', async () => {
+    stubAnnotations(0, 'AAAA', [1])
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    expect(within(section).getByTestId('pins-tab-empty').textContent).toContain('No pins yet')
+    expect(within(section).getByTestId('pins-tab-deleted').textContent).toBe(
+      'Pin 1 deleted. Numbers are never reused.'
+    )
+    expect(screen.queryByTestId('capture-details-annotations-empty')).toBeNull()
+  })
+
+  it('starts the Pins tab filter empty on another Capture', async () => {
+    stubAnnotations(1)
+    const { rerender } = renderPanel()
+    const filter = await screen.findByTestId('pins-filter')
+    fireEvent.change(filter, { target: { value: 'zebra' } })
+    expect(screen.getByTestId('pins-tab-no-match')).toBeDefined()
+    rerender(panel({ capture: { ...capture, id: 'cap2' } }))
+    await waitFor(() =>
+      expect((screen.getByTestId('pins-filter') as HTMLInputElement).value).toBe('')
+    )
+    expect(screen.queryByTestId('pins-tab-no-match')).toBeNull()
+  })
+
+  // #2541 asks for the tab's own empty state. The rail's empty state stays above it: the design
+  // gives the two their own places, and no picture shows a Capture with neither.
+  it("shows the Pins tab with its empty state beside the rail's on a Capture with no annotations", async () => {
+    stubAnnotations(0)
+    renderPanel()
+    const empty = await screen.findByTestId('capture-details-annotations-empty')
+    expect(empty.textContent).toContain('No annotations yet')
+    const section = screen.getByTestId('capture-details-annotations')
+    expect(within(section).getByRole('tab', { name: /Pins/ })).toBeDefined()
+    expect(within(section).getByTestId('pins-tab-empty').textContent).toBe(
+      'No pins yetDrop a pin (P) to add a note.'
+    )
+  })
+
+  it('shows no Pins tab on a Capture with no screenshot', async () => {
+    stubAnnotations(1, null)
+    renderPanel()
+    await settingsSettled()
+    await waitFor(() => expect(window.birdbrain.captures.getContent).toHaveBeenCalled())
+    await waitFor(() => expect(window.birdbrain.annotations.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(screen.queryByTestId('capture-details-annotations')).toBeNull()
+  })
+})
+
+// #2547: a Shared Case has a Layers tab beside Pins, with a switch for each member.
+describe('CaptureDetailsPanel Layers tab', () => {
+  const rosterEntry = (installationId: string, code: string, name: string, index: number) => ({
+    caseId: 'case1',
+    installationId,
+    publicKeyPem: 'pem',
+    memberCode: code,
+    operatorName: name,
+    nodeId: `node-${code}`,
+    role: index === 0 ? 'owner' : 'member',
+    addedAtIndex: index,
+    revokedAtIndex: null,
+    fingerprint: null
+  })
+
+  function stubShared(sharedAt: string | null) {
+    fakeBridge({
+      notes: { list: vi.fn(async () => []) },
+      tags: { list: vi.fn(async () => []), getForCapture: vi.fn(async () => []) },
+      captures: {
+        listFavorites: vi.fn(async () => []),
+        toggleFavorite,
+        getContent: vi.fn(async () => 'AAAA')
+      },
+      settings: { get: settingsGet, update: settingsUpdate },
+      cases: {
+        get: vi.fn(async () => ({
+          id: 'case1',
+          name: 'Ferry Line',
+          sharedAt,
+          isDemo: false,
+          archived: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z'
+        }))
+      },
+      sharing: {
+        getMembers: vi.fn(async () => ({
+          caseId: 'case1',
+          installationId: 'inst-rv',
+          isOwner: true,
+          members: [
+            rosterEntry('inst-rv', 'RV', 'R. Vance', 0),
+            rosterEntry('inst-jl', 'JL', 'J. Lind', 1)
+          ],
+          invites: [],
+          pendingJoins: []
+        }))
+      },
+      manifest: {
+        snapshot: vi.fn(async () => ({
+          caseId: 'case1',
+          entries: [],
+          chain: { valid: true },
+          signers: [],
+          head: null,
+          citationRule: { prefixed: true, localMemberCode: 'RV' }
+        }))
+      },
+      annotations: {
+        get: vi.fn(async () => ({
+          annotations: null,
+          pins: [],
+          deletedPins: [],
+          others: [
+            {
+              authorInstallationId: 'inst-jl',
+              authorName: 'J. Lind',
+              authorHue: 1,
+              leftAt: null,
+              hasLayer: true,
+              verified: true,
+              layer: {
+                captureId: 'cap1',
+                schemaVersion: 1,
+                shapes: [
+                  {
+                    kind: 'rect',
+                    id: 'j1',
+                    x: 1,
+                    y: 1,
+                    w: 9,
+                    h: 9,
+                    stroke: '#000',
+                    strokeWidth: 2
+                  }
+                ],
+                imageWidth: 100,
+                imageHeight: 100,
+                updatedAt: 'now',
+                updatedBy: null
+              },
+              pins: [],
+              deletedPins: []
+            }
+          ]
+        }))
+      }
+    })
+  }
+
+  afterEach(() => {
+    localStorage.clear()
+    resetLayersStore()
+  })
+
+  it("switches a member's annotations off for this Case, and remembers it", async () => {
+    stubShared('2026-12-10T00:00:00.000Z')
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    fireEvent.click(await within(section).findByRole('tab', { name: /Layers/ }))
+    const rows = await within(section).findAllByTestId('layers-row')
+    expect(rows.map((r) => r.getAttribute('data-member'))).toEqual(['own', 'inst-jl'])
+    expect(within(rows[0]).getByTestId('layers-row-line').textContent).toBe('No annotations here')
+    expect(within(rows[1]).getByTestId('layers-row-line').textContent).toBe('1 annotation · 0 pins')
+    fireEvent.click(within(rows[1]).getByRole('switch'))
+    await waitFor(() =>
+      expect(within(section).getAllByTestId('layers-row-line')[1].textContent).toBe(
+        '1 annotation · 0 pins · hidden'
+      )
+    )
+    expect(within(section).getByRole('switch').getAttribute('aria-checked')).toBe('false')
+    expect(JSON.parse(localStorage.getItem(HIDDEN_MEMBERS_KEY)!)).toEqual({ case1: ['inst-jl'] })
+  })
+
+  it('has no Layers tab in a Case that is not shared', async () => {
+    stubShared(null)
+    renderPanel()
+    const section = await screen.findByTestId('capture-details-annotations')
+    await waitFor(() => expect(window.birdbrain.cases.get).toHaveBeenCalled())
+    await nextTurn()
+    expect(
+      within(section)
+        .getAllByRole('tab')
+        .map((t) => t.textContent)
+    ).toEqual(['Pins0'])
   })
 })

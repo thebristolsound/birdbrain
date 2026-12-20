@@ -24,6 +24,7 @@ import { noteReferenceEdgesQueryOptions, notesQueryOptions } from '@renderer/lib
 import { useLastVisit } from '@renderer/hooks/useLastVisit'
 import { useAppStore } from '@renderer/stores/appStore'
 import { Skeleton } from '@renderer/components/ui'
+import { noteLabel } from '@renderer/components/notes/mention/mentionModel'
 import { ACTIVITY_DAYS, computeOverview } from '@renderer/components/overview/overviewModel'
 import { CaseSubhead } from '@renderer/components/overview/CaseSubhead'
 import { SinceLastVisitBanner } from '@renderer/components/overview/SinceLastVisitBanner'
@@ -101,7 +102,7 @@ export function CaseOverview() {
     [captures, selectors, notes, lastVisitAt]
   )
 
-  const mapNotes = useMemo(() => notes.map(({ id, title }) => ({ id, title })), [notes])
+  const mapNotes = useMemo(() => notes.map((n) => ({ id: n.id, title: noteLabel(n, '') })), [notes])
 
   // Mention targets carry no label in the index — a Mention is identity, so the
   // display name is whatever the target is called now. Resolved here against
@@ -112,7 +113,7 @@ export function CaseOverview() {
       capture: Object.fromEntries(captures.map((c) => [c.id, c.title || c.url])),
       selector: Object.fromEntries(selectors.map((s) => [s.id, s.label || s.pattern])),
       tag: Object.fromEntries(tags.map((t) => [t.id, t.name])),
-      note: Object.fromEntries(notes.map((n) => [n.id, n.title || '(Untitled note)']))
+      note: Object.fromEntries(notes.map((n) => [n.id, noteLabel(n)]))
     }),
     [captures, selectors, tags, notes]
   )

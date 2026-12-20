@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  readFileSync,
+  existsSync,
+  writeFileSync
+} from 'fs'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -44,13 +52,18 @@ import {
   resolveDeletedCaptures,
   buildNotesMarkdown,
   noteTravelsWithSelection,
+  PIN_NOTE_LEFT_OUT,
   resolveRequiredReaderSchemaVersion
 } from '@main/services/export'
+import { IpcFailure } from '@main/ipcWrap'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { createNote } from '@main/services/db/noteRepo'
-import { saveAnnotations, upsertPin, deletePin } from '@main/services/annotations'
+import { saveAnnotations, upsertExhibitPin, upsertPin, deletePin } from '@main/services/annotations'
+import { burnAnnotations } from '@main/services/burnAnnotations'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
+import { STORED_LAYER_JSON } from '../../helpers/storedAnnotationShapes'
+import { legendRows } from '../../helpers/annotatedCase'
 import {
   seedMixedKindCase,
   seedUnanchoredDerivedFile,
@@ -78,7 +91,7 @@ import {
 } from '../../helpers/captureEnginePackage'
 import { updateRow } from '@main/services/db/dbAdmin'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
-import { discardStagedFiles, uploadToStaging } from '@main/services/staging'
+import { commitStagedFiles, discardStagedFiles, uploadToStaging } from '@main/services/staging'
 import {
   PDF_PACKAGE_DIRECTORY,
   TRANSACTION_RECORD_PACKAGE_DIRECTORY,
@@ -2682,7 +2695,7 @@ describe('export', () => {
     )
 
     const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('annotations burned in for legibility')
+    expect(html).toContain('This image differs from the original on purpose:')
     // The digest belongs to the unannotated original, not to the pixels shown,
     // and the caption must say so rather than inviting a false mismatch.
     expect(html).toContain('unannotated original SHA-256')
@@ -3220,8 +3233,241 @@ describe('export', () => {
     )
 
     const html = readFileSync(outputPath, 'utf-8')
-    expect(html).toContain('<li value="3">')
-    expect(html).toContain('<li value="4">')
+    expect(legendRows(html).map(([number, , , note]) => [number, note])).toEqual([
+      ['3', 'Third pin, first surviving entry.'],
+      ['4', 'Fourth pin.']
+    ])
+  })
+
+  // A pin's note leaves the app only with its pin, and a selection keeps back the same note in the
+  // legend and in notes.md (#2540, storage design "One rule for a pin's note").
+  describe("a pin's note in an export (#2540)", () => {
+    const mentionOf = (targetId: string, targetType = 'capture', label = 'Elsewhere') =>
+      JSON.stringify({
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'Compare with ' },
+              { type: 'mention', attrs: { targetType, targetId, label } }
+            ]
+          }
+        ]
+      })
+
+    const noteOfPin = (report: string, number: number) =>
+      legendRows(report)
+        .find(([label]) => label === String(number))
+        ?.at(-1)
+
+    async function pinnedImage() {
+      const file = join(tempDir, 'pier.png')
+      writeFileSync(
+        file,
+        await sharp({
+          create: { width: 8, height: 8, channels: 3, background: '#ffffff' }
+        })
+          .png()
+          .toBuffer()
+      )
+      const [staged] = await uploadToStaging(caseId, [file])
+      const {
+        outcomes: [outcome]
+      } = await commitStagedFiles(caseId, [staged.id])
+      if (outcome.status !== 'committed') throw new Error(`commit: ${outcome.status}`)
+      return outcome.exhibitId
+    }
+
+    async function pinnedCaptures() {
+      const white = await sharp({
+        create: { width: 60, height: 60, channels: 3, background: '#ffffff' }
+      })
+        .png()
+        .toBuffer()
+      const add = (url: string) => {
+        const cap = insertCapture({
+          caseId,
+          url,
+          title: url,
+          hash: 'h',
+          timestamp: '2026-04-05T12:00:00.000Z'
+        })
+        writeFileSync(defaultCaptureStore.artifactPaths(caseId, cap.id, 'png').abs, white)
+        saveAnnotations({ captureId: cap.id, shapes: [], imageWidth: 60, imageHeight: 60 })
+        return cap
+      }
+      const selected = add('https://example.com/selected')
+      const other = add('https://example.com/other')
+      upsertPin({ captureId: selected.id, body: 'Plain pin note on the selected page' })
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: mentionOf(other.id) })
+      createNote({ caseId, captureId: selected.id, title: 'Ordinary', body: 'An ordinary note' })
+      return { selected, other }
+    }
+
+    async function exported(
+      include: Partial<ExportOptions['include']>,
+      captureIds?: string[]
+    ): Promise<{ notesMd: string | undefined; report: string }> {
+      const outputPath = join(tempDir, `pins-${Math.random().toString(36).slice(2)}.zip`)
+      await generateReport(
+        caseId,
+        {
+          format: 'zip',
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: false,
+            notes: true,
+            annotations: 'burned',
+            ...include
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...(captureIds ? { captureIds } : {})
+        },
+        captureLifecycle
+      )
+      const entries = readStoredZipEntries(outputPath)
+      return {
+        notesMd: entries.get('notes.md')?.toString('utf-8'),
+        report: entries.get('report.html')!.toString('utf-8')
+      }
+    }
+
+    it('holds no pin text with pins off, and says the pin notes were left out', async () => {
+      await pinnedCaptures()
+      const { notesMd } = await exported({ annotations: 'none' })
+      expect(notesMd).toContain('An ordinary note')
+      expect(notesMd).not.toContain('Plain pin note')
+      expect(notesMd).not.toContain('Compare with')
+      expect(notesMd).toContain(
+        'Pin notes left out: 2 notes on pins are not included here, because this export does ' +
+          'not include pins.'
+      )
+    })
+
+    it('holds pin notes beside the other Notes with pins on, each named by its pin', async () => {
+      await pinnedCaptures()
+      const { notesMd, report } = await exported({})
+      expect(notesMd).toContain('## Pin 1')
+      expect(notesMd).toContain('Plain pin note on the selected page')
+      expect(notesMd).toContain('Compare with @Elsewhere')
+      expect(notesMd).not.toContain('Pin notes left out')
+      expect(noteOfPin(report, 1)).toBe('Plain pin note on the selected page')
+      expect(noteOfPin(report, 2)).toBe('Compare with @Elsewhere')
+    })
+
+    // An image Exhibit is not printed in the report, so its pin's note is in notes.md alone, by the
+    // image its pin is on: the note itself names no Capture.
+    it('holds the note of a pin on an image only with pins on and the image selected', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const imageId = await pinnedImage()
+      upsertExhibitPin({ captureId: imageId, body: 'Moored at the pier' })
+      upsertExhibitPin({ captureId: imageId, body: '', bodyDoc: mentionOf(other.id) })
+
+      const whole = await exported({})
+      expect(whole.notesMd).toContain('Moored at the pier')
+      expect(whole.notesMd).toContain(`- Attached to image: ${imageId}`)
+      expect(whole.report).not.toContain('Moored at the pier')
+
+      const pinsOff = await exported({ annotations: 'none' })
+      expect(pinsOff.notesMd).not.toContain('Moored at the pier')
+      expect(pinsOff.notesMd).toContain('Pin notes left out: 4 notes')
+
+      const withImage = await exported({}, [selected.id, imageId])
+      expect(withImage.notesMd).toContain('Moored at the pier')
+      expect(withImage.notesMd).toContain('It also holds the notes on pins on the images')
+      expect(withImage.notesMd).not.toContain('Compare with')
+
+      const without = await exported({}, [selected.id])
+      expect(without.notesMd).toContain('Plain pin note on the selected page')
+      expect(without.notesMd).not.toContain('Moored at the pier')
+      expect(without.notesMd).not.toContain('It also holds the notes on pins on the images')
+    })
+
+    // A Mention of a pin's Note is labelled with its pin and the title of the page the pin is on,
+    // so it discloses that Capture or image as a Mention of it would.
+    it('keeps back a note that mentions a pin on a Capture or image outside the selection', async () => {
+      const { selected, other } = await pinnedCaptures()
+      const imageId = await pinnedImage()
+      const onOther = upsertPin({ captureId: other.id, body: 'There' })
+      const onSelected = upsertPin({ captureId: selected.id, body: 'Here' })
+      const onImage = upsertExhibitPin({ captureId: imageId, body: 'Moored' })
+      const label = (title: string) => `Pin 1 · ${title}`
+      const toOther = mentionOf(onOther.id, 'note', label('Withheld page'))
+      const toImage = mentionOf(onImage.id, 'note', label('withheld.png'))
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: toOther })
+      upsertPin({ captureId: selected.id, body: '', bodyDoc: toImage })
+      upsertPin({
+        captureId: selected.id,
+        body: '',
+        bodyDoc: mentionOf(onSelected.id, 'note', label('Kept page'))
+      })
+      createNote({ caseId, captureId: selected.id, title: 'Names the pin', bodyDoc: toOther })
+      createNote({ caseId, captureId: selected.id, title: 'Names the image', bodyDoc: toImage })
+      // The label stays in the text when the pin it names is deleted.
+      deletePin(onOther.id)
+
+      const { notesMd, report } = await exported({}, [selected.id])
+      for (const text of [notesMd, report]) {
+        expect(text).toContain('Kept page')
+        expect(text).not.toContain('Withheld page')
+        expect(text).not.toContain('withheld.png')
+      }
+      expect(notesMd).not.toContain('Names the')
+      expect(noteOfPin(report, 4)).toBe(PIN_NOTE_LEFT_OUT)
+      expect(noteOfPin(report, 5)).toBe(PIN_NOTE_LEFT_OUT)
+
+      const withImage = await exported({}, [selected.id, imageId])
+      expect(withImage.report).toContain('withheld.png')
+      expect(withImage.notesMd).toContain('withheld.png')
+      expect(withImage.notesMd).not.toContain('Withheld page')
+      expect((await exported({})).notesMd).toContain('Withheld page')
+    })
+
+    // The read rule of the storage design: a pin whose Note is not there shows its own copy, so the
+    // legend prints it, and notes.md has to hold it too.
+    it('holds the text of a pin whose Note has not been written', async () => {
+      await pinnedCaptures()
+      getDb().prepare("DELETE FROM notes WHERE body LIKE 'Plain pin note%'").run()
+      const { notesMd, report } = await exported({})
+      expect(noteOfPin(report, 1)).toBe('Plain pin note on the selected page')
+      expect(notesMd).toContain('Plain pin note on the selected page')
+      const pinsOff = await exported({ annotations: 'none' })
+      expect(pinsOff.notesMd).not.toContain('Plain pin note')
+      expect(pinsOff.notesMd).toContain('Pin notes left out: 2 notes')
+    })
+
+    // An archive import gives a colliding image a new row id, and its signed entry keeps the old one.
+    it('names the image of a pin by the id its signed entry carries', async () => {
+      const imageId = await pinnedImage()
+      upsertExhibitPin({ captureId: imageId, body: 'Moored at the pier' })
+      getDb().pragma('foreign_keys = OFF')
+      getDb().prepare("UPDATE exhibits SET id = 'renamed-row' WHERE id = ?").run(imageId)
+      getDb()
+        .prepare(
+          "UPDATE exhibit_annotation_pins SET exhibit_id = 'renamed-row' WHERE exhibit_id = ?"
+        )
+        .run(imageId)
+      getDb().pragma('foreign_keys = ON')
+      const { notesMd } = await exported({})
+      expect(notesMd).toContain('Moored at the pier')
+      expect(notesMd).toContain(`- Attached to image: ${imageId}`)
+      expect(notesMd).not.toContain('renamed-row')
+    })
+
+    it('a selection export leaves the same note out of the legend and notes.md', async () => {
+      const { selected } = await pinnedCaptures()
+      const { notesMd, report } = await exported({}, [selected.id])
+      expect(noteOfPin(report, 1)).toBe('Plain pin note on the selected page')
+      expect(noteOfPin(report, 2)).toBe(
+        '(note left out: it mentions a Capture outside this selection)'
+      )
+      expect(report).not.toContain('Compare with')
+      expect(notesMd).toContain('Plain pin note on the selected page')
+      expect(notesMd).not.toContain('Compare with')
+    })
   })
 
   it('does not make package claims on the cover of a standalone export', async () => {
@@ -4458,7 +4704,7 @@ describe('export', () => {
       ])
 
       const shipped = withMentions.filter((note) =>
-        noteTravelsWithSelection(note, selected, inCase)
+        noteTravelsWithSelection(note, selected, inCase, new Map())
       )
       expect(shipped.length).toBeGreaterThan(0)
       for (const note of shipped) {
@@ -4567,7 +4813,7 @@ describe('export', () => {
         updatedAt: '2026-08-01T10:00:00.000Z'
       })
       const travels = (bodyDoc?: string) =>
-        noteTravelsWithSelection(note(bodyDoc), selected, inCase)
+        noteTravelsWithSelection(note(bodyDoc), selected, inCase, new Map())
 
       expect(travels()).toBe(true)
       expect(travels(captureMentionDoc('cap-also-in'))).toBe(true)
@@ -4796,7 +5042,7 @@ describe('export', () => {
         'The chain claims captures this package does not contain',
         'neither listed as exhibits below nor enclosed as stored page archives. The chain and ' +
           'the contents of this package therefore disagree',
-        'digest-anchored copy in the package',
+        'The original is in the Evidence Package.',
         'Birdbrain did not retrieve, hash or package the archived content',
         'this package contains no copy of it',
         'A reviewer holding the evidence package can reproduce every integrity claim it makes',
@@ -4810,7 +5056,7 @@ describe('export', () => {
         'The chain claims captures this case does not hold',
         'whose captures the case does not hold, so none is listed as an exhibit below. The ' +
           'chain and the case therefore disagree',
-        'digest-anchored copy held by the tool',
+        'The original is held by the tool.',
         'Birdbrain did not retrieve or hash the archived content',
         'this report contains no copy of it',
         'A reviewer holding an evidence package exported from this case can reproduce every ' +
@@ -5486,6 +5732,170 @@ describe('export', () => {
       })
       expect(marker.contents.derivedFileCount).toBe(1)
       expect(marker.exhibits.map((e) => e.kind).sort()).toEqual(['attachment', 'document', 'image'])
+    })
+  })
+
+  describe('annotation layers as stored (#2529)', () => {
+    let fixture: MixedKindCase
+    let outDir: string
+
+    beforeEach(async () => {
+      fixture = await seedMixedKindCase({ tempDir })
+      outDir = join(tempDir, 'out')
+      mkdirSync(outDir)
+    })
+
+    // Writes a row as text, as another version of the app or another member would have left it.
+    const storeLayer = (shapesJson: string, author: string | null = null) =>
+      getDb()
+        .prepare(
+          `INSERT INTO annotations (capture_id, schema_version, shapes_json, image_width,
+             image_height, updated_at, author_installation_id, version, row_signature)
+           VALUES (?, 1, ?, 24, 24, '2026-05-01T00:00:00.000Z', ?, 1, 'signed')`
+        )
+        .run(fixture.captureId, shapesJson, author)
+
+    const exportLayer = async (
+      options: Partial<Omit<ExportOptions, 'include'>> = {},
+      include: Partial<ExportOptions['include']> = {}
+    ): Promise<string> => {
+      const format = options.format ?? 'html'
+      const outputPath = join(outDir, `out.${format}`)
+      await generateReport(
+        fixture.caseId,
+        {
+          format,
+          include: {
+            captures: true,
+            screenshots: true,
+            auditTrail: false,
+            notes: false,
+            annotations: 'burned',
+            ...include
+          },
+          exportClass: 'evidence',
+          outputPath,
+          ...options
+        },
+        captureLifecycle
+      )
+      return outputPath
+    }
+
+    it('prints a stored label and freehand curve in the HTML report image', async () => {
+      storeLayer(
+        JSON.stringify([
+          { kind: 'label', id: 't', text: 'A', size: 'S', color: '#ef4444', x: 0, y: 0 },
+          {
+            kind: 'draw',
+            id: 'd',
+            points: [2, 22, 12, 2, 22, 22],
+            stroke: '#a855f7',
+            strokeWidth: 4
+          }
+        ])
+      )
+      const html = readFileSync(await exportLayer(), 'utf-8')
+      const image = Buffer.from(
+        html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)![1],
+        'base64'
+      )
+      const { data, info } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+      const pixel = (x: number, y: number) => {
+        const i = (y * info.width + x) * info.channels
+        return [...data.subarray(i, i + 3)]
+      }
+      expect(pixel(4, 4)).toEqual([239, 68, 68])
+      // At t = 2/3 the smoothed curve from (2,22) to (17,12) is at (13.11,8.67).
+      expect(pixel(13, 8)).toEqual([168, 85, 247])
+    })
+
+    it('burns a stored layer holding all five kinds into the report image', async () => {
+      storeLayer(STORED_LAYER_JSON)
+      const html = readFileSync(await exportLayer(), 'utf-8')
+      const image = Buffer.from(
+        html.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/)![1],
+        'base64'
+      )
+
+      const screenshot = readFileSync(
+        defaultCaptureStore.artifactPaths(fixture.caseId, fixture.captureId, 'png').abs
+      )
+      const burned = await burnAnnotations(screenshot, {
+        captureId: fixture.captureId,
+        schemaVersion: 1,
+        shapes: JSON.parse(STORED_LAYER_JSON),
+        imageWidth: 24,
+        imageHeight: 24,
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        updatedBy: null
+      })
+      expect(image).toEqual(burned)
+      const { data, info } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+      const redacted = (18 * info.width + 10) * info.channels
+      expect([...data.subarray(redacted, redacted + 3)]).toEqual([0, 0, 0])
+    })
+
+    const UNKNOWN_KIND_LAYER =
+      '[{"kind":"pin","id":"p","pinId":"p1","x":1,"y":1,"number":1}, {"kind":"text","id":"t","text":"Aa"}]'
+
+    // Every file below the test's folder with its bytes' hash, so a report, a package, a
+    // temporary file or a manifest entry the export left shows as a difference.
+    const filesOnDisk = () =>
+      readdirSync(tempDir, { recursive: true, withFileTypes: true })
+        .filter((file) => file.isFile())
+        .map((file) => join(file.parentPath, file.name))
+        .map((path) => `${path} ${sha256Hex(readFileSync(path))}`)
+        .sort()
+    const rows = () => getDb().prepare('SELECT * FROM annotations').all()
+
+    it.each<[string, Partial<ExportOptions>]>([
+      ['an HTML report', { format: 'html' }],
+      ['a PDF report', { format: 'pdf' }],
+      ['an Evidence Package', { format: 'zip' }],
+      ['a Working Copy', { format: 'zip', exportClass: 'working-copy' }]
+    ])('stops %s on a kind it cannot draw, and leaves no file', async (_form, options) => {
+      const stopped =
+        'The export stopped at the Capture "Page" (Exhibit 1), and no file was written. ' +
+        'This version of Birdbrain cannot draw an annotation of kind "text".'
+      for (const author of [null, 'remote-installation']) {
+        getDb().prepare('DELETE FROM annotations').run()
+        storeLayer(UNKNOWN_KIND_LAYER, author)
+        const [files, layers] = [filesOnDisk(), rows()]
+        await expect(exportLayer(options)).rejects.toThrow(stopped)
+        expect(filesOnDisk()).toEqual(files)
+        expect(rows()).toEqual(layers)
+      }
+    })
+
+    it('sends the stop as a refusal, so the notice shows its words alone', async () => {
+      storeLayer(UNKNOWN_KIND_LAYER)
+      await expect(exportLayer()).rejects.toBeInstanceOf(IpcFailure)
+    })
+
+    it('names a Capture without a title by its address', async () => {
+      getDb().prepare("UPDATE captures SET title = ''").run()
+      storeLayer(UNKNOWN_KIND_LAYER)
+      await expect(exportLayer()).rejects.toThrow('the Capture "https://example.com/page" (Exhibit')
+    })
+
+    it.each([
+      ['a Redaction it cannot read', '[{"kind":"redact","id":"r"}]'],
+      ['text that does not parse', '[{"kind":'],
+      ['no list of annotations', 'null'],
+      ['an empty string for a list', '""']
+    ])('stops on a layer holding %s', async (_case, stored) => {
+      storeLayer(stored)
+      const files = filesOnDisk()
+      await expect(exportLayer()).rejects.toThrow('stopped at the Capture "Page" (Exhibit 1)')
+      expect(filesOnDisk()).toEqual(files)
+    })
+
+    it('exports without annotations, or without screenshots, whatever kinds a layer holds', async () => {
+      storeLayer(UNKNOWN_KIND_LAYER)
+      const html = readFileSync(await exportLayer({}, { annotations: 'none' }), 'utf-8')
+      expect(html).toMatch(/data:image\/png;base64,/)
+      expect(existsSync(await exportLayer({ format: 'zip' }, { screenshots: false }))).toBe(true)
     })
   })
 })

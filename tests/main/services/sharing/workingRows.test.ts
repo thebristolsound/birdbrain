@@ -34,14 +34,21 @@ import {
 import {
   deleteAnnotations,
   deletePin,
+  deletePinOf,
   getAnnotations,
+  getExhibitAnnotations,
   saveAnnotations,
+  saveExhibitAnnotations,
+  upsertExhibitPin,
   upsertPin
 } from '@main/services/annotations'
+import { insertExhibit } from '@main/services/db/exhibitRepo'
 import { referencesForNote } from '@main/services/db/noteReferenceRepo'
 import {
   isInSharedCase,
+  isTableSyncedTable,
   maxAuthorVersionInCase,
+  maxAuthorVersionInTable,
   maxLocalVersion,
   ROWS_PAGE_LIMIT,
   completeOffer,
@@ -55,10 +62,12 @@ import {
 import {
   allocateLocalVersion,
   applyRemoteRows,
+  applyVerifiedTableRows,
   cursorAfter,
   offerPage,
   rowDigest,
   toWireRows,
+  verifyTableRows,
   verifyWireRow,
   type RowEnvelope
 } from '@main/services/sharing/workingRows'
@@ -256,6 +265,453 @@ describe('working-layer rows (#1512)', () => {
     expect(rowDigest({ ...envelope, caseId: null })).not.toBe(digest)
   })
 
+  // #2552 adds tables beside these two and must leave their envelopes as they are, so a layer or
+  // pin an older release signed still verifies. Computed outside this module, as above.
+  it.each<{ envelope: RowEnvelope; canonical: string; digest: string }>([
+    {
+      envelope: {
+        table: 'annotations',
+        author: 'installation-fixed-0001',
+        version: 4,
+        caseId: 'case-fixed-0001',
+        deletedAt: null,
+        fields: {
+          capture_id: 'capture-fixed-0001',
+          schema_version: 1,
+          shapes_json:
+            '[{"kind":"rect","id":"s1","x":10,"y":20,"w":30,"h":40,"color":"#ef4444","strokeWidth":2}]',
+          image_width: 800,
+          image_height: 600,
+          updated_at: '2026-10-01T00:00:00.000Z',
+          updated_by: null
+        }
+      },
+      canonical:
+        '{"author":"installation-fixed-0001","caseId":"case-fixed-0001","deletedAt":null,' +
+        '"fields":{"capture_id":"capture-fixed-0001","image_height":600,"image_width":800,' +
+        '"schema_version":1,"shapes_json":"[{\\"kind\\":\\"rect\\",\\"id\\":\\"s1\\",\\"x\\":10,' +
+        '\\"y\\":20,\\"w\\":30,\\"h\\":40,\\"color\\":\\"#ef4444\\",\\"strokeWidth\\":2}]",' +
+        '"updated_at":"2026-10-01T00:00:00.000Z","updated_by":null},"table":"annotations",' +
+        '"version":4}',
+      digest: 'c4281a9642b542b928133c6828d11e85400d19012bc03625135a7f73229d17d6'
+    },
+    {
+      envelope: {
+        table: 'annotation_pins',
+        author: 'installation-fixed-0001',
+        version: 5,
+        caseId: 'case-fixed-0001',
+        deletedAt: '2026-10-02T00:00:00.000Z',
+        fields: {
+          id: 'pin-fixed-0001',
+          capture_id: 'capture-fixed-0001',
+          number: 1,
+          body: 'Fixed pin',
+          created_at: '2026-10-01T00:00:00.000Z',
+          updated_at: '2026-10-01T00:00:00.000Z'
+        }
+      },
+      canonical:
+        '{"author":"installation-fixed-0001","caseId":"case-fixed-0001",' +
+        '"deletedAt":"2026-10-02T00:00:00.000Z","fields":{"body":"Fixed pin",' +
+        '"capture_id":"capture-fixed-0001","created_at":"2026-10-01T00:00:00.000Z",' +
+        '"id":"pin-fixed-0001","number":1,"updated_at":"2026-10-01T00:00:00.000Z"},' +
+        '"table":"annotation_pins","version":5}',
+      digest: '81b16f6f73788c4e266e5dd05d7bc832ca096dd6b73294668b165b4a9ff0c1d6'
+    }
+  ])(
+    'keeps the signed envelope of a Capture $envelope.table row, so an older signature verifies',
+    ({ envelope, canonical, digest }) => {
+      expect(canonicalStringify(envelope)).toBe(canonical)
+      expect(rowDigest(envelope)).toBe(digest)
+      const signature = signEntryHash(digest)
+      expect(verifyWireRow({ ...envelope, signature }, getPublicKeyPem())).toBe(true)
+    }
+  )
+
+  // An older release refuses a row of a table it does not know. A `rows` answer that holds a row
+  // of a table outside the synced list is refused here as well, however it is signed.
+  it('refuses a row of a table outside the synced list, signed or not', () => {
+    const envelope = {
+      table: 'exhibit_annotation_pins',
+      author: getInstallationId(),
+      version: 7,
+      caseId,
+      deletedAt: null,
+      fields: {
+        id: 'pin-fixed-0002',
+        exhibit_id: 'exhibit-fixed-0001',
+        number: 1,
+        body: 'MV Tern at North Pier',
+        created_at: '2026-12-18T00:00:00.000Z',
+        updated_at: '2026-12-18T00:00:00.000Z'
+      }
+    }
+    const signature = signEntryHash(rowDigest(envelope as unknown as RowEnvelope))
+    expect(verifyWireRow({ ...envelope, signature }, getPublicKeyPem())).toBe(false)
+  })
+
+  // The envelopes of the tables #2552 adds, fixed the same way: an image layer or pin signed by
+  // this release must verify on every later one. Computed outside this module.
+  it.each<{ envelope: RowEnvelope; digest: string }>([
+    {
+      envelope: {
+        table: 'exhibit_annotations',
+        author: 'installation-fixed-0001',
+        version: 6,
+        caseId: 'case-fixed-0001',
+        deletedAt: null,
+        fields: {
+          exhibit_id: 'exhibit-fixed-0001',
+          schema_version: 1,
+          shapes_json:
+            '[{"kind":"arrow","id":"s2","x1":1,"y1":2,"x2":3,"y2":4,"color":"#facc15","strokeWidth":2}]',
+          image_width: 4032,
+          image_height: 3024,
+          updated_at: '2026-12-18T00:00:00.000Z',
+          updated_by: null
+        }
+      },
+      digest: 'e4b7a1655cdbe210875b5e3fa0626dfaf3f30c5a11c4826fa7ee50c9f49d2e9a'
+    },
+    {
+      envelope: {
+        table: 'exhibit_annotation_pins',
+        author: 'installation-fixed-0001',
+        version: 7,
+        caseId: 'case-fixed-0001',
+        deletedAt: null,
+        fields: {
+          id: 'pin-fixed-0002',
+          exhibit_id: 'exhibit-fixed-0001',
+          number: 1,
+          body: 'MV Tern at North Pier',
+          created_at: '2026-12-18T00:00:00.000Z',
+          updated_at: '2026-12-18T00:00:00.000Z'
+        }
+      },
+      digest: 'c010de25af7c261ca52be42da93fba6a3403dde379a3c0f0e5cc695837d77e94'
+    }
+  ])(
+    'signs a $envelope.table row over its fixed envelope, verified as a row asked for by name',
+    ({ envelope, digest }) => {
+      expect(rowDigest(envelope)).toBe(digest)
+      const row = { ...envelope, signature: signEntryHash(digest) }
+      expect(verifyWireRow(row, getPublicKeyPem(), isTableSyncedTable)).toBe(true)
+      expect(verifyWireRow(row, getPublicKeyPem())).toBe(false)
+    }
+  )
+
+  describe('rows of a table asked for by name (#2552)', () => {
+    const IMAGE_ID = '0196f7a2-aaaa-bbbb-cccc-0000000000e1'
+
+    function image(id = IMAGE_ID): string {
+      insertExhibit({
+        id,
+        caseId,
+        kind: 'image',
+        origin: 'manual-upload',
+        name: 'pier.jpg',
+        contentHash: 'c'.repeat(64),
+        committedAt: '2026-12-18T00:00:00.000Z'
+      })
+      return id
+    }
+
+    const pinFields = (id: string, exhibitId: string, number = 1): RowFields => ({
+      id,
+      exhibit_id: exhibitId,
+      number,
+      body: `Pin ${number}`,
+      created_at: '2026-12-18T00:00:00.000Z',
+      updated_at: '2026-12-18T00:00:00.000Z'
+    })
+
+    const remoteTableRow = (
+      table: string,
+      fields: RowFields,
+      version: number,
+      rowCase: string = caseId
+    ): WireRow => {
+      const envelope = {
+        table,
+        author: REMOTE_ID,
+        version,
+        caseId: rowCase,
+        deletedAt: null,
+        fields
+      }
+      return { ...envelope, signature: signRemote(rowDigest(envelope as unknown as RowEnvelope)) }
+    }
+
+    it('signs a local layer and pin on an image Exhibit of a Shared Case', () => {
+      share()
+      const exhibitId = image()
+      saveExhibitAnnotations({ captureId: exhibitId, shapes: [], imageWidth: 10, imageHeight: 10 })
+      const pin = upsertExhibitPin({ captureId: exhibitId, body: 'Local' })
+      const stored = readRow('exhibit_annotation_pins', { id: pin.id }, null)!
+      const [wire] = toWireRows([stored], localId)
+      expect(verifyWireRow(wire, getPublicKeyPem(), isTableSyncedTable)).toBe(true)
+      expect(wire.caseId).toBe(caseId)
+      expect(readRow('exhibit_annotations', { exhibit_id: exhibitId }, null)?.version).toBe(
+        stored.version - 1
+      )
+    })
+
+    it('applies a member pin, and the cursor read is the highest version held', () => {
+      share()
+      const exhibitId = image()
+      const rows = [remoteTableRow('exhibit_annotation_pins', pinFields('p1', exhibitId), 9)]
+      const { accepted, refused, refusedByRule } = verifyTableRows(
+        rows,
+        'exhibit_annotation_pins',
+        roster(),
+        REMOTE_ID,
+        caseId
+      )
+      expect(refused).toEqual([])
+      applyVerifiedTableRows('exhibit_annotation_pins', accepted, caseId, refusedByRule)
+      expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotation_pins')).toBe(9)
+      expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotations')).toBe(0)
+      expect(maxAuthorVersionInCase(caseId, REMOTE_ID)).toBe(0)
+      expect(getDb().prepare('SELECT version FROM table_row_cursors').all()).toEqual([])
+    })
+
+    it('refuses a pin naming a Capture, and the stored cursor moves past it', () => {
+      share()
+      const captureId = capture()
+      const exhibitId = image()
+      const rows = [
+        remoteTableRow('exhibit_annotation_pins', pinFields('p1', captureId), 11),
+        remoteTableRow('exhibit_annotation_pins', pinFields('p2', exhibitId, 2), 12)
+      ]
+      const { accepted, refused, refusedByRule } = verifyTableRows(
+        rows,
+        'exhibit_annotation_pins',
+        roster(),
+        REMOTE_ID,
+        caseId
+      )
+      expect(refused.map(({ detail }) => detail)).toEqual([
+        expect.stringContaining(`names Capture ${captureId}`)
+      ])
+      expect(refusedByRule.map(({ version }) => version)).toEqual([11])
+      applyVerifiedTableRows('exhibit_annotation_pins', accepted, caseId, refusedByRule)
+      expect(
+        getDb()
+          .prepare(
+            'SELECT author_installation_id AS a, table_name AS t, version FROM table_row_cursors'
+          )
+          .all()
+      ).toEqual([{ a: REMOTE_ID, t: 'exhibit_annotation_pins', version: 11 }])
+      expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotation_pins')).toBe(12)
+      expect(getDb().prepare('SELECT id FROM exhibit_annotation_pins').all()).toEqual([
+        { id: 'p2' }
+      ])
+    })
+
+    it('refuses a pin naming a Capture deleted from the Case, as a copy that holds it does', () => {
+      share()
+      getDb()
+        .prepare('INSERT INTO deleted_captures (id, case_id) VALUES (?, ?)')
+        .run('capture-gone', caseId)
+      const { accepted, refusedByRule } = verifyTableRows(
+        [remoteTableRow('exhibit_annotation_pins', pinFields('p9', 'capture-gone'), 23)],
+        'exhibit_annotation_pins',
+        roster(),
+        REMOTE_ID,
+        caseId
+      )
+      expect(accepted).toEqual([])
+      expect(refusedByRule.map(({ version }) => version)).toEqual([23])
+    })
+
+    it('refuses a layer and a pin naming a document Exhibit, and the stored cursor moves past them', () => {
+      share()
+      const documentId = '0196f7a2-aaaa-bbbb-cccc-0000000000d1'
+      insertExhibit({
+        id: documentId,
+        caseId,
+        kind: 'document',
+        origin: 'manual-upload',
+        name: 'statement.pdf',
+        contentHash: 'd'.repeat(64),
+        committedAt: '2026-12-18T00:00:00.000Z'
+      })
+      const layer = {
+        exhibit_id: documentId,
+        schema_version: 1,
+        shapes_json: '[]',
+        image_width: 10,
+        image_height: 10,
+        updated_at: '2026-12-18T00:00:00.000Z',
+        updated_by: null
+      }
+      for (const [table, fields, version] of [
+        ['exhibit_annotations', layer, 21],
+        ['exhibit_annotation_pins', pinFields('p6', documentId), 22]
+      ] as const) {
+        const { accepted, refused, refusedByRule } = verifyTableRows(
+          [remoteTableRow(table, fields, version)],
+          table,
+          roster(),
+          REMOTE_ID,
+          caseId
+        )
+        expect(accepted).toEqual([])
+        expect(refused.map(({ detail }) => detail)).toEqual([
+          expect.stringContaining(`names Exhibit ${documentId}, which is not an image`)
+        ])
+        applyVerifiedTableRows(table, accepted, caseId, refusedByRule)
+      }
+      expect(
+        getDb().prepare('SELECT table_name AS t, version FROM table_row_cursors ORDER BY t').all()
+      ).toEqual([
+        { t: 'exhibit_annotation_pins', version: 22 },
+        { t: 'exhibit_annotations', version: 21 }
+      ])
+      expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotations').pluck().get()).toBe(0)
+      expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+    })
+
+    it('refuses without moving any cursor a row of another table, author, signature or Case', () => {
+      share()
+      const exhibitId = image()
+      const forged = remoteTableRow('exhibit_annotation_pins', pinFields('p3', exhibitId), 13)
+      const rows = [
+        remoteTableRow('exhibit_annotations', { exhibit_id: exhibitId }, 14),
+        {
+          ...remoteTableRow('exhibit_annotation_pins', pinFields('p4', exhibitId), 15),
+          author: localId
+        },
+        { ...forged, fields: { ...forged.fields, body: 'Edited' } },
+        remoteTableRow('exhibit_annotation_pins', pinFields('p5', exhibitId), 16, 'case-other')
+      ]
+      const { accepted, refused, refusedByRule } = verifyTableRows(
+        rows,
+        'exhibit_annotation_pins',
+        roster(),
+        REMOTE_ID,
+        caseId
+      )
+      expect(accepted).toEqual([])
+      expect(refusedByRule).toEqual([])
+      expect(refused.map(({ detail }) => detail.replace(/^.*: /, ''))).toEqual([
+        'not a row of exhibit_annotation_pins',
+        'author not requested',
+        'invalid signature',
+        `names Case case-other, this session syncs ${caseId}`
+      ])
+      applyVerifiedTableRows('exhibit_annotation_pins', accepted, caseId, refusedByRule)
+      expect(getDb().prepare('SELECT * FROM table_row_cursors').all()).toEqual([])
+    })
+
+    // #2577: an id in both pin tables would make Delete on one pin act on the other.
+    it('refuses an image pin under the id of a pin on a Capture, and the cursor moves past it', () => {
+      share()
+      const captureId = capture()
+      const mine = upsertPin({ captureId, body: 'Mine' })
+      const exhibitId = image()
+      const { accepted } = verifyTableRows(
+        [
+          remoteTableRow('exhibit_annotation_pins', pinFields(mine.id, exhibitId), 18),
+          remoteTableRow('exhibit_annotation_pins', pinFields('p7', exhibitId, 2), 17)
+        ],
+        'exhibit_annotation_pins',
+        roster(),
+        REMOTE_ID,
+        caseId
+      )
+      const outcome = applyVerifiedTableRows('exhibit_annotation_pins', accepted, caseId)
+      expect(outcome.applied).toBe(1)
+      expect(outcome.refused.map(({ detail }) => detail)).toEqual([
+        expect.stringContaining('collides with a pin of this installation in annotation_pins')
+      ])
+      expect(getDb().prepare('SELECT id FROM exhibit_annotation_pins').all()).toEqual([
+        { id: 'p7' }
+      ])
+      expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotation_pins')).toBe(18)
+      deletePinOf(mine.id, captureId)
+      expect(getAnnotations(captureId).pins).toEqual([])
+    })
+
+    it('refuses a Capture pin under the id of a pin on an image, and takes the rest', () => {
+      share()
+      const captureId = capture()
+      const exhibitId = image()
+      const mine = upsertExhibitPin({ captureId: exhibitId, body: 'Mine' })
+      const onCapture = (id: string, number: number): RowFields => ({
+        id,
+        capture_id: captureId,
+        number,
+        body: `Pin ${number}`,
+        created_at: '2026-12-18T00:00:00.000Z',
+        updated_at: '2026-12-18T00:00:00.000Z'
+      })
+      const outcome = applyRemoteRows(
+        [
+          remoteRow('annotation_pins', onCapture(mine.id, 1), 19),
+          remoteRow('annotation_pins', onCapture('p8', 2), 20)
+        ],
+        roster(),
+        new Set([REMOTE_ID]),
+        caseId
+      )
+      expect(outcome.applied).toBe(1)
+      expect(outcome.refused.map(({ detail }) => detail)).toEqual([
+        expect.stringContaining(
+          'collides with a pin of this installation in exhibit_annotation_pins'
+        )
+      ])
+      expect(getDb().prepare('SELECT id FROM annotation_pins').all()).toEqual([{ id: 'p8' }])
+      expect(maxAuthorVersionInCase(caseId, REMOTE_ID)).toBe(20)
+      deletePinOf(mine.id, exhibitId)
+      expect(getExhibitAnnotations(exhibitId).deletedPins).toEqual([1])
+    })
+
+    it('rolls back the rows of the table alone when their Exhibit is missing', () => {
+      share()
+      const layer = {
+        exhibit_id: image(),
+        schema_version: 1,
+        shapes_json: '[]',
+        image_width: 10,
+        image_height: 10,
+        updated_at: '2026-12-18T00:00:00.000Z',
+        updated_by: null
+      }
+      applyVerifiedTableRows(
+        'exhibit_annotations',
+        verifyTableRows(
+          [remoteTableRow('exhibit_annotations', layer, 16)],
+          'exhibit_annotations',
+          roster(),
+          REMOTE_ID,
+          caseId
+        ).accepted,
+        caseId
+      )
+      const rows = [
+        remoteTableRow('exhibit_annotation_pins', pinFields('p5', layer.exhibit_id), 17),
+        remoteTableRow('exhibit_annotation_pins', pinFields('p6', 'exhibit-not-held'), 18)
+      ]
+      const { accepted } = verifyTableRows(
+        rows,
+        'exhibit_annotation_pins',
+        roster(),
+        REMOTE_ID,
+        caseId
+      )
+      expect(() => applyVerifiedTableRows('exhibit_annotation_pins', accepted, caseId)).toThrow(
+        /neither holds nor records as deleted/
+      )
+      expect(getDb().prepare('SELECT COUNT(*) FROM exhibit_annotation_pins').pluck().get()).toBe(0)
+      expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotation_pins')).toBe(0)
+      // The layer received before them, in the other table, stays.
+      expect(maxAuthorVersionInTable(caseId, REMOTE_ID, 'exhibit_annotations')).toBe(16)
+    })
+  })
+
   it('signs every local write over its canonical envelope, with climbing versions', () => {
     const note = createNote({ caseId, title: 'First', body: 'text' })
     const stored = readRow('notes', { id: note.id }, null)!
@@ -326,9 +782,10 @@ describe('working-layer rows (#1512)', () => {
         getPublicKeyPem()
       )
     ).toBe(true)
-    expect(listNotes(caseId)).toEqual([])
+    // The pin's own Note (#2540) is the one note left.
+    expect(listNotes(caseId).map((n) => n.id)).toEqual([pin.id])
     expect(getNote(note.id)).toBeUndefined()
-    expect(getNoteCount(caseId)).toBe(0)
+    expect(getNoteCount(caseId)).toBe(1)
     expect(searchNotes(caseId, 'searchable')).toEqual([])
     expect(updateNote({ id: note.id, title: 'x' })).toBeUndefined()
     expect(deleteNote(note.id)).toBe(false)
@@ -348,7 +805,10 @@ describe('working-layer rows (#1512)', () => {
     expect(raw('annotations', 'capture_id = ?', cap)!.deleted_at).not.toBeNull()
     deletePin(pin.id)
     expect(raw('annotation_pins', 'id = ?', pin.id)!.deleted_at).not.toBeNull()
-    expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [] })
+    // Only its number stays in sight, for the Pins tab's row of a retired number (#2541).
+    expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [], deletedPins: [pin.number] })
+    // Its Note is deleted with it.
+    expect(listNotes(caseId)).toEqual([])
   })
 
   it('restores a tombstoned application or tag when it is applied or named again', () => {
@@ -465,6 +925,34 @@ describe('working-layer rows (#1512)', () => {
     saveAnnotations({ captureId: cap, shapes: [], imageWidth: 9, imageHeight: 9 })
     expect(getAnnotations(cap).annotations?.imageWidth).toBe(9)
     expect(getAnnotations(cap).pins.map((p) => p.body)).toEqual(['my pin'])
+  })
+
+  it('stores a received annotation layer holding a kind it does not know as signed (#2529)', () => {
+    share()
+    const cap = capture()
+    const shapes = '[{"kind":"text","id":"t", "text":"Aa"}]'
+    const layer = remoteRow(
+      'annotations',
+      {
+        capture_id: cap,
+        schema_version: 1,
+        shapes_json: shapes,
+        image_width: 5,
+        image_height: 5,
+        updated_at: '2026-10-01T00:00:00.000Z',
+        updated_by: null
+      },
+      1
+    )
+    expect(applyRemoteRows([layer], roster(), new Set([REMOTE_ID]), caseId)).toEqual({
+      applied: 1,
+      skipped: 0,
+      refused: []
+    })
+    expect(raw('annotations', 'capture_id = ?', cap)).toMatchObject({
+      shapes_json: shapes,
+      row_signature: layer.signature
+    })
   })
 
   it('merges this installation applications only, leaving another member application alone', () => {
@@ -1262,7 +1750,7 @@ describe('working-layer rows (#1512)', () => {
       ])
       // The tag still reaches the Case, through the kept application.
       expect(getTagUsageCountsForCase(caseId)).toEqual({})
-      expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [] })
+      expect(getAnnotations(cap)).toEqual({ annotations: null, pins: [], deletedPins: [] })
     })
 
     it("offers and counts another member's rows on a deleted Capture under the Case it signed", () => {

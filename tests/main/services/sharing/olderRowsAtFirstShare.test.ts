@@ -33,7 +33,7 @@ import {
   mergeTags,
   updateTag
 } from '@main/services/db/tagRepo'
-import { getAnnotations, saveAnnotations, upsertPin } from '@main/services/annotations'
+import { getAnnotations, saveAnnotations } from '@main/services/annotations'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
 import { readStoredZip } from '@main/services/zipRead'
 import { createStoredZip } from '@main/services/zip'
@@ -45,6 +45,7 @@ import {
   readRow,
   SYNCED_TABLES,
   type RowKey,
+  type RowTable,
   type SyncedTable
 } from '@main/services/db/workingRowRepo'
 import { addMember, revokeMember, shareCase } from '@main/services/sharing/membership'
@@ -101,8 +102,15 @@ function writeRows(caseId: string, captureId: string, label: string): Written {
   addTagToCapture({ captureId, tagId: tag.id })
   addTagToNote({ noteId: note.id, tagId: tag.id })
   saveAnnotations({ captureId, shapes: [], imageWidth: 800, imageHeight: 600 })
-  const pin = upsertPin({ captureId, body: `${label} pin` })
-  return { captureId, noteId: note.id, tagId: tag.id, pinId: pin.id }
+  // The pin as a release before its Note (#2540) wrote it: its text in its own row, and no Note.
+  const pinId = `${captureId}-pin`
+  getDb()
+    .prepare(
+      `INSERT INTO annotation_pins (id, capture_id, number, body, created_at, updated_at)
+       VALUES (?, ?, 1, ?, ?, ?)`
+    )
+    .run(pinId, captureId, `${label} pin`, TIME, TIME)
+  return { captureId, noteId: note.id, tagId: tag.id, pinId }
 }
 
 // The six rows in SYNCED_TABLES order.
@@ -119,7 +127,7 @@ function keysOf(w: Written): Array<{ table: SyncedTable; key: RowKey }> {
 
 // A tag and its applications: the first share signs no older tag, so its older applications
 // stay local with it.
-const TAG_TABLES: SyncedTable[] = ['tags', 'exhibit_tags', 'note_tags']
+const TAG_TABLES: RowTable[] = ['tags', 'exhibit_tags', 'note_tags']
 const tagRows = (w: Written) => keysOf(w).filter(({ table }) => TAG_TABLES.includes(table))
 const otherRows = (w: Written) => keysOf(w).filter(({ table }) => !TAG_TABLES.includes(table))
 
@@ -875,7 +883,7 @@ describe('older rows at first share (#1910)', () => {
     await addMember(newCaseId, memberOfB(B))
     const roster = listCaseMembers(newCaseId)
 
-    const name = ({ table, key }: { table: SyncedTable; key: RowKey }): string =>
+    const name = ({ table, key }: { table: RowTable; key: RowKey }): string =>
       `${table} ${JSON.stringify(key)}`
     expect(ownUnsignedRowsInCase(newCaseId).map(name).sort()).toEqual(
       [...carried, ...tagRows(fresh)].map(name).sort()
@@ -934,10 +942,11 @@ describe('older rows at first share (#1910)', () => {
   })
 
   // A row of the Owner signed after the upgrade can carry a signature that no longer covers
-  // it: deleting a Capture from a Case nobody shared clears a note's link and re-signs nothing
-  // (#1877), and a row edited outside the app's writers keeps its old signature. A member
-  // refuses that row, so an older tag application naming it would land without it and fail
-  // the deferred key, refusing every row of the session: it stays local and unsigned.
+  // it: a release before #2540 cleared a note's link and re-signed nothing when the note's
+  // Capture was deleted from a Case nobody shared (#1877), and a row edited outside the app's
+  // writers keeps its old signature. A member refuses that row, so an older tag application
+  // naming it would land without it and fail the deferred key, refusing every row of the
+  // session: it stays local and unsigned.
   it('an older tag application whose note or tag carries a stale signature stays unsigned, and the joiner receives the rest', async () => {
     const w = await olderRows()
     const { captureId: goneId } = await addCapture(caseId, A, 2)
@@ -956,8 +965,9 @@ describe('older rows at first share (#1910)', () => {
       ...children
     ])
     updateNote({ id: edited.id, body: 'edited after the upgrade' })
+    // As that release left the note: its link cleared, under the signature from before.
+    getDb().prepare('UPDATE notes SET capture_id = NULL WHERE id = ?').run(edited.id)
     expect(await lifecycle().delete(goneId)).toBe(true)
-    expect(readRow('notes', { id: edited.id }, null)?.fields.capture_id).toBeNull()
     signLocalRow('tags', { id: recoloured.id })
     getDb().prepare("UPDATE tags SET color = '#123456' WHERE id = ?").run(recoloured.id)
 

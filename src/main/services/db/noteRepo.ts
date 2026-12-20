@@ -1,8 +1,13 @@
+import Database from 'better-sqlite3'
 import { v4 as uuid } from 'uuid'
-import type { Note } from '@shared/types'
+import type { Note, NotePin } from '@shared/types'
 import type { CreateNoteParams, UpdateNoteParams } from '@shared/ipc'
+import { hueFor } from '@shared/memberHues'
+import { textMatcher } from '@shared/textMatch'
 import { getDb, syncColumnValues, withTransaction, type ImportCtx } from '@main/services/db/core'
+import { listCaseMembers } from '@main/services/db/caseMemberRepo'
 import { toFtsMatchQuery } from '@main/services/db/ftsQuery'
+import { getInstallationIdIfSet } from '@main/services/installationId'
 import {
   extractNoteMentions,
   noteDocToText,
@@ -11,8 +16,23 @@ import {
   type NoteMention
 } from '@shared/noteDoc'
 import { assertMentionsInCase, rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
-import { assertLiveReference, isLiveLocalRow } from '@main/services/db/workingRowRepo'
-import { deleteLocalRow, signLocalRow } from '@main/services/sharing/workingRows'
+import {
+  assertLiveReference,
+  isLiveLocalRow,
+  isSharedCaseId,
+  readRow
+} from '@main/services/db/workingRowRepo'
+import {
+  casePins,
+  insertPinNoteRow,
+  ownPinOfNote,
+  type CasePinNote
+} from '@main/services/db/pinNoteRepo'
+import {
+  allocateLocalVersion,
+  deleteLocalRow,
+  signLocalRow
+} from '@main/services/sharing/workingRows'
 import {
   parseNoteAnchor,
   remapAnchorIds,
@@ -135,16 +155,116 @@ function resolveBody(params: { body?: string; bodyDoc?: string }): {
   return { body: params.body ?? '', bodyDoc: null, mentions: [] }
 }
 
+// The pins of a Case as Notes lists them, each with its author's color.
+function notePins(caseId: string, pins: CasePinNote[]): Map<string, NotePin> {
+  const members = listCaseMembers(caseId)
+  const self = getInstallationIdIfSet() ?? ''
+  return new Map(
+    pins.map((pin) => [
+      pin.id,
+      {
+        number: pin.number,
+        captureId: pin.captureId,
+        ...(pin.onImage ? { onImage: true } : {}),
+        captureTitle: pin.captureTitle,
+        authorName: pin.authorName,
+        authorHue: pin.author === null ? 'accent' : hueFor(members, self, pin.author),
+        captureDeleted: pin.captureDeleted,
+        // Another member's pin, or a pin's own copy standing in for its Note.
+        readOnly: pin.author !== null || !pin.hasNote,
+        ...(pin.hasNote ? {} : { copy: true as const })
+      }
+    ])
+  )
+}
+
+// Notes with the pin each belongs to (#2540): a pin with its id and author on a Capture or image
+// Exhibit of the Case, or on a Capture deleted from it.
+function withPins(caseId: string, notes: Note[], casePinNotes = casePins(caseId)): Note[] {
+  const pins = notePins(
+    caseId,
+    casePinNotes.filter((pin) => pin.hasNote)
+  )
+  return notes.map((note) => {
+    const pin = pins.get(note.id)
+    return pin ? { ...note, pin } : note
+  })
+}
+
+// The given pins' own copies as Notes lists them, read from the pin rows and stored nowhere.
+function pinCopies(caseId: string, copies: CasePinNote[]): Note[] {
+  const pins = notePins(caseId, copies)
+  return copies.map((pin) => ({
+    id: pin.id,
+    caseId,
+    captureId: pin.onImage ? undefined : pin.captureId,
+    title: '',
+    body: pin.body,
+    sourceUrl: pin.captureUrl ?? undefined,
+    createdAt: pin.createdAt,
+    updatedAt: pin.updatedAt,
+    pin: pins.get(pin.id)
+  }))
+}
+
 // Every reader skips tombstoned rows: a note deleted in a Shared Case keeps
 // its row so the deletion syncs (#1512), and is as gone to the app as one
 // removed outright.
 export function listNotes(caseId: string): Note[] {
+  return withPins(caseId, liveNotes(caseId))
+}
+
+function liveNotes(caseId: string): Note[] {
   const rows = getDb()
     .prepare(
       'SELECT * FROM notes WHERE case_id = ? AND deleted_at IS NULL ORDER BY created_at DESC'
     )
     .all(caseId) as Array<Record<string, unknown>>
   return rows.map(rowToNote)
+}
+
+// A live pin on a live Capture whose author's Note is not there, so its own copy is its text.
+const showsOwnCopy = (pin: CasePinNote) => !pin.hasNote && !pin.pinDeleted && !pin.captureDeleted
+
+// Every note as it is shown, on the Notes screen and in an export: each Note, and for a live pin
+// whose author's Note is not there, the pin's own text (storage design, "Another member's pins").
+export function listShownNotes(caseId: string): Note[] {
+  const pins = casePins(caseId)
+  const notes = withPins(caseId, liveNotes(caseId), pins)
+  return [...notes, ...pinCopies(caseId, pins.filter(showsOwnCopy))].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt)
+  )
+}
+
+// The pins of a Case whose note holds the text, whatever its case (#2548). It searches what each
+// pin shows by the storage design's read rule: its live Note, or its own copy when its author's
+// Note is not there. A deleted Note or pin is not found, not even a pin an older release deleted
+// without its Note. Only a deleted Capture's pins, which went with it, are found by the Notes they
+// keep. The newest Capture comes first and a deleted one last; on a Capture this installation's
+// pins come first, each author's by number.
+export function searchPinNotes(caseId: string, query: string): Note[] {
+  if (!query.trim()) return []
+  const matches = textMatcher(query)
+  const pins = casePins(caseId).filter((pin) => !pin.pinDeleted || pin.captureDeleted)
+  const own = (pin: CasePinNote) => (pin.author === null ? 0 : 1)
+  const order = new Map(
+    [...pins]
+      .sort(
+        (a, b) =>
+          (b.captureCreatedAt ?? '').localeCompare(a.captureCreatedAt ?? '') ||
+          a.captureId.localeCompare(b.captureId) ||
+          own(a) - own(b) ||
+          (a.author ?? '').localeCompare(b.author ?? '') ||
+          a.number - b.number
+      )
+      .map((pin, at) => [pin.id, at])
+  )
+  return [
+    ...withPins(caseId, liveNotes(caseId), pins).filter((note) => note.pin),
+    ...pinCopies(caseId, pins.filter(showsOwnCopy))
+  ]
+    .filter((note) => matches(note.body))
+    .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
 }
 
 export function getNote(id: string): Note | undefined {
@@ -238,14 +358,95 @@ export function updateNote(params: UpdateNoteParams): Note | undefined {
     // branch above — an unrelated title edit must not re-validate mentions a
     // rule change or case move has since made questionable.
     if (touchesBody) rewriteReferencesForNote(params.id, resolved.mentions)
-    signLocalRow('notes', { id: params.id })
+    // A pin's Note edited in Notes changes the pin's copy too, at one version (storage design,
+    // "Writing a pin's text": the rule lives here, so either screen keeps the two together).
+    const pin = touchesBody ? ownPinOfNote(params.id) : undefined
+    if (pin && !pin.deleted) {
+      const version = allocateLocalVersion()
+      getDb()
+        .prepare(`UPDATE ${pin.table} SET body = ?, updated_at = ? WHERE id = ?`)
+        .run(resolved.body, now, params.id)
+      signLocalRow(pin.table, { id: params.id }, { version })
+      signLocalRow('notes', { id: params.id }, { version })
+    } else {
+      signLocalRow('notes', { id: params.id })
+    }
     return getNote(params.id)
   })
 }
 
-// A tombstone in a Shared Case, a removed row elsewhere (workingRows.ts).
+// A tombstone in a Shared Case, a removed row elsewhere (workingRows.ts). A pin's Note is kept as
+// a tombstone in every Case, as its pin is, and its pin stays: its copy is emptied at the same
+// version, so the pin reads `No note` (storage design, "Deleting and restoring": a pin is a mark
+// on evidence, and removing it from a screen that does not show the image would be hard to see).
 export function deleteNote(id: string): boolean {
-  return deleteLocalRow('notes', { id })
+  const pin = ownPinOfNote(id)
+  if (!pin) return deleteLocalRow('notes', { id })
+  return withTransaction(() => {
+    if (!isLiveLocalRow('notes', { id })) return false
+    const version = allocateLocalVersion()
+    signLocalRow('notes', { id }, { deletedAt: new Date().toISOString(), version })
+    if (!pin.deleted) {
+      getDb()
+        .prepare(`UPDATE ${pin.table} SET body = '', updated_at = ? WHERE id = ?`)
+        .run(new Date().toISOString(), id)
+      signLocalRow(pin.table, { id }, { version })
+    }
+    return true
+  })
+}
+
+// For a Note removed outright, as Settings > Database does in a Case nobody shared: empties the copy
+// its pin keeps, which would otherwise show again, and come back as a Note at the next start. A
+// deleted pin's copy too, which Undo would bring back; that pin stays deleted.
+export function emptyPinOfRemovedNote(id: string): void {
+  const pin = ownPinOfNote(id)
+  if (!pin) return
+  getDb()
+    .prepare(`UPDATE ${pin.table} SET body = '', updated_at = ? WHERE id = ?`)
+    .run(new Date().toISOString(), id)
+  signLocalRow(pin.table, { id })
+}
+
+// Writes this installation's Note for its pin `id` with the text given: inserted, updated, or
+// restored when it was deleted, and signed at `version`, the version the caller signs the pin's
+// own row at. Returns the plain text, which the pin keeps as its copy: a Mention appears there as
+// its label (storage design, "Writing a pin's text"). The caller has ruled out a row of another
+// author or Case under the id.
+export function writePinNote(params: {
+  id: string
+  caseId: string
+  onId: string
+  body: string
+  bodyDoc?: string
+  at: string
+  version: number
+}): string {
+  const { body, bodyDoc, mentions } = resolveBody(params)
+  return withTransaction(() => {
+    assertMentionsInCase(mentions, params.caseId)
+    if (readRow('notes', { id: params.id }, null) === undefined) {
+      insertPinNoteRow({
+        id: params.id,
+        caseId: params.caseId,
+        onId: params.onId,
+        body,
+        bodyDoc,
+        createdAt: params.at,
+        updatedAt: params.at
+      })
+    } else {
+      getDb()
+        .prepare(
+          `UPDATE notes SET body = ?, body_doc = ?, updated_at = ?
+            WHERE id = ? AND author_installation_id IS NULL`
+        )
+        .run(body, bodyDoc, params.at, params.id)
+    }
+    rewriteReferencesForNote(params.id, mentions)
+    signLocalRow('notes', { id: params.id }, { deletedAt: null, version: params.version })
+    return body
+  })
 }
 
 export function getNoteCount(caseId: string): number {
@@ -268,7 +469,34 @@ export function searchNotes(caseId: string, query: string): Note[] {
        ORDER BY rank`
     )
     .all(toFtsMatchQuery(query, NOTES_FTS_COLUMNS), caseId) as Array<Record<string, unknown>>
-  return rows.map(rowToNote)
+  return withPins(caseId, rows.map(rowToNote))
+}
+
+// The notes `listShownNotes` lists that match the query: the stored Notes by rank, then the pins
+// shown by their own copy, which notes_fts does not hold.
+export function searchShownNotes(caseId: string, query: string): Note[] {
+  if (!query.trim()) return []
+  const copies = pinCopies(caseId, casePins(caseId).filter(showsOwnCopy))
+  return [...searchNotes(caseId, query), ...matchingCopies(copies, query)]
+}
+
+// Matches through an index in memory with the columns and tokenizer of notes_fts, so that a query
+// means the same for a pin's copy as for a Note.
+function matchingCopies(copies: Note[], query: string): Note[] {
+  if (copies.length === 0) return []
+  const index = new Database(':memory:')
+  try {
+    index.exec('CREATE VIRTUAL TABLE copies USING fts5(title, body)')
+    const insert = index.prepare('INSERT INTO copies (rowid, title, body) VALUES (?, ?, ?)')
+    copies.forEach((note, at) => insert.run(at + 1, note.title, note.body))
+    // FTS5 answers a query such as `*id` about the index itself, with a row 0 that is no copy.
+    const rows = index
+      .prepare('SELECT rowid FROM copies WHERE copies MATCH ? AND rowid > 0 ORDER BY rank')
+      .all(toFtsMatchQuery(query, NOTES_FTS_COLUMNS)) as Array<{ rowid: number }>
+    return rows.map(({ rowid }) => copies[rowid - 1])
+  } finally {
+    index.close()
+  }
 }
 
 function rowToNote(row: Record<string, unknown>): Note {
@@ -298,6 +526,10 @@ function rowToNote(row: Record<string, unknown>): Note {
 // deleted Capture, so no archive carried one, and a release at schema v40 inserts the column
 // under that key and would refuse the whole import. The note's row in this database
 // keeps its link as signed.
+//
+// In a Case nobody shared, this installation's deleted Notes are written with no text (#2540): a
+// pin's Note is kept as a tombstone there for Undo within the sitting, and deleted text must not
+// travel because of that (storage design, "Deleting and restoring").
 export function collectNotesForCase(caseId: string): Record<string, unknown>[] {
   const db = getDb()
   const carried = db.prepare('SELECT 1 FROM captures WHERE id = ? AND case_id = ?')
@@ -305,11 +537,18 @@ export function collectNotesForCase(caseId: string): Record<string, unknown>[] {
     string,
     unknown
   >[]
-  return rows.map((n) =>
-    typeof n.capture_id === 'string' && carried.get(n.capture_id, caseId) === undefined
-      ? { ...n, capture_id: null }
-      : n
-  )
+  const shared = isSharedCaseId(caseId)
+  return rows
+    .map((n) =>
+      typeof n.capture_id === 'string' && carried.get(n.capture_id, caseId) === undefined
+        ? { ...n, capture_id: null }
+        : n
+    )
+    .map((n) =>
+      !shared && n.author_installation_id === null && n.deleted_at !== null
+        ? { ...n, title: '', body: '', body_doc: null }
+        : n
+    )
 }
 
 export function importNoteRows(rows: Record<string, unknown>[], ctx: ImportCtx): void {

@@ -1,14 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
 import type { IpcCaller } from '@main/ipc/handlers'
-import type { ExportOptions } from '@shared/types'
+import type { ExportOptions, UndrawnCapture } from '@shared/types'
 
 // The export handlers, called from their table with a fake save dialog. The
 // export service is replaced, as tests/main/ipcHandlers.test.ts replaces it:
 // what is under test is what the handlers pass to it and do around it.
 const generateReport = vi.hoisted(() => vi.fn())
 const getExportPreflight = vi.hoisted(() => vi.fn())
-vi.mock('@main/services/export', () => ({ generateReport, getExportPreflight }))
+const findUndrawnAnnotations = vi.hoisted(() => vi.fn())
+const UndrawnAnnotations = vi.hoisted(
+  () =>
+    class extends Error {
+      constructor(public readonly captures: UndrawnCapture[]) {
+        super('undrawn')
+      }
+    }
+)
+vi.mock('@main/services/export', () => ({
+  findUndrawnAnnotations,
+  generateReport,
+  getExportPreflight,
+  UndrawnAnnotations
+}))
 
 const { exportHandlers } = await import('@main/ipc/exportHandlers')
 
@@ -40,6 +54,8 @@ describe('exportHandlers', () => {
     generateReport.mockReset()
     getExportPreflight.mockReset()
     generateReport.mockResolvedValue(undefined)
+    findUndrawnAnnotations.mockReset()
+    findUndrawnAnnotations.mockReturnValue([])
   })
 
   it('asks the export service for the preflight of a Case or a selection', () => {
@@ -74,6 +90,34 @@ describe('exportHandlers', () => {
       canceled: true
     })
     expect(generateReport).not.toHaveBeenCalled()
+    expect(remember).not.toHaveBeenCalled()
+  })
+
+  const UNDRAWN: UndrawnCapture[] = [
+    { captureId: 'a', citation: '1', title: 'Page', reason: 'No.', redaction: false }
+  ]
+
+  it('answers with what it cannot draw before it asks for a file', async () => {
+    const { showSaveDialog, caller, handlers } = setup()
+    findUndrawnAnnotations.mockReturnValue(UNDRAWN)
+
+    await expect(handlers['export:generate'](caller, 'case-1', options)).resolves.toEqual({
+      canceled: false,
+      undrawn: UNDRAWN
+    })
+    expect(findUndrawnAnnotations).toHaveBeenCalledWith('case-1', options)
+    expect(showSaveDialog).not.toHaveBeenCalled()
+    expect(generateReport).not.toHaveBeenCalled()
+  })
+
+  it('answers with what failed as it was drawn, and permits revealing nothing', async () => {
+    const { remember, caller, handlers } = setup()
+    generateReport.mockRejectedValueOnce(new UndrawnAnnotations(UNDRAWN))
+
+    await expect(handlers['export:generate'](caller, 'case-1', options)).resolves.toEqual({
+      canceled: false,
+      undrawn: UNDRAWN
+    })
     expect(remember).not.toHaveBeenCalled()
   })
 

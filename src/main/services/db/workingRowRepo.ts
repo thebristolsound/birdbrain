@@ -1,4 +1,10 @@
-import { getDb, withTransaction } from '@main/services/db/core'
+import {
+  getDb,
+  isPinTable,
+  PIN_TABLES,
+  withTransaction,
+  type ImportCtx
+} from '@main/services/db/core'
 import { rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
 import { extractNoteMentions, type NoteMention } from '@shared/noteDoc'
 import { parseNoteAnchor } from '@shared/noteAnchor'
@@ -26,13 +32,30 @@ export function isSyncedTable(table: string): table is SyncedTable {
   return (SYNCED_TABLES as readonly string[]).includes(table)
 }
 
+// The annotations on image Exhibits (#2552). They are signed as the tables above are, and never
+// travel in a `rows` answer: an older release refuses a row of a table it does not know, and
+// the refusal moves its cursor past rows it has not received. A dialer asks for each by name
+// (`table-rows-request`), under a cursor of its own (docs/specs/2026-12-17-annotation-storage-
+// design.md, "How these rows travel instead"). They must not join SYNCED_TABLES, which the
+// `rows` cursor and offer are built from.
+export const TABLE_SYNCED_TABLES = ['exhibit_annotations', 'exhibit_annotation_pins'] as const
+export type TableSyncedTable = (typeof TABLE_SYNCED_TABLES)[number]
+
+export function isTableSyncedTable(table: string): table is TableSyncedTable {
+  return (TABLE_SYNCED_TABLES as readonly string[]).includes(table)
+}
+
+// Every table whose rows are signed, by either way of travelling.
+export type RowTable = SyncedTable | TableSyncedTable
+const ROW_TABLES: readonly RowTable[] = [...SYNCED_TABLES, ...TABLE_SYNCED_TABLES]
+
 export type RowFields = Record<string, string | number | null>
 
 // The columns that name one author's row.
 export type RowKey = Record<string, string>
 
 export interface StoredRow {
-  table: SyncedTable
+  table: RowTable
   // NULL is this installation.
   author: string | null
   version: number
@@ -74,7 +97,12 @@ const ON_CAPTURE_IN_CASE = `EXISTS (SELECT 1 FROM captures c
                              OR EXISTS (SELECT 1 FROM deleted_captures d
                                          WHERE d.id = t.capture_id AND d.case_id = @case_id)`
 
-const SPECS: Record<SyncedTable, TableSpec> = {
+// A row on an Exhibit of the Case: a live one, or one deleted from it (#1877).
+const ON_EXHIBIT_IN_CASE = `EXISTS (SELECT 1 FROM exhibits e WHERE e.id = t.exhibit_id AND e.case_id = @case_id)
+             OR EXISTS (SELECT 1 FROM deleted_captures d
+                         WHERE d.id = t.exhibit_id AND d.case_id = @case_id)`
+
+const SPECS: Record<RowTable, TableSpec> = {
   notes: {
     key: ['id'],
     columns: [
@@ -124,9 +152,7 @@ const SPECS: Record<SyncedTable, TableSpec> = {
     columns: ['exhibit_id', 'tag_id'],
     caseIds: `SELECT case_id FROM exhibits WHERE id = @exhibit_id
               UNION ${DELETED('@exhibit_id')}`,
-    inCase: `EXISTS (SELECT 1 FROM exhibits e WHERE e.id = t.exhibit_id AND e.case_id = @case_id)
-             OR EXISTS (SELECT 1 FROM deleted_captures d
-                         WHERE d.id = t.exhibit_id AND d.case_id = @case_id)`,
+    inCase: ON_EXHIBIT_IN_CASE,
     caseOf: { via: 'exhibits', column: 'exhibit_id' },
     references: { column: 'exhibit_id', parent: 'exhibits' }
   },
@@ -166,10 +192,41 @@ const SPECS: Record<SyncedTable, TableSpec> = {
     inCase: ON_CAPTURE_IN_CASE,
     caseOf: { via: 'captures', column: 'capture_id' },
     references: { column: 'capture_id', parent: 'captures' }
+  },
+  // The columns of `annotations` and `annotation_pins`, keyed by an image Exhibit (#2552).
+  exhibit_annotations: {
+    key: ['exhibit_id'],
+    columns: [
+      'exhibit_id',
+      'schema_version',
+      'shapes_json',
+      'image_width',
+      'image_height',
+      'updated_at',
+      'updated_by'
+    ],
+    caseIds: `SELECT case_id FROM exhibits WHERE id = @exhibit_id
+              UNION ${DELETED('@exhibit_id')}`,
+    inCase: ON_EXHIBIT_IN_CASE,
+    caseOf: { via: 'exhibits', column: 'exhibit_id' },
+    references: { column: 'exhibit_id', parent: 'exhibits' }
+  },
+  exhibit_annotation_pins: {
+    key: ['id'],
+    columns: ['id', 'exhibit_id', 'number', 'body', 'created_at', 'updated_at'],
+    caseIds: `SELECT e.case_id FROM exhibit_annotation_pins p JOIN exhibits e ON e.id = p.exhibit_id
+               WHERE p.id = @id
+              UNION
+              SELECT d.case_id FROM exhibit_annotation_pins p
+                JOIN deleted_captures d ON d.id = p.exhibit_id
+               WHERE p.id = @id`,
+    inCase: ON_EXHIBIT_IN_CASE,
+    caseOf: { via: 'exhibits', column: 'exhibit_id' },
+    references: { column: 'exhibit_id', parent: 'exhibits' }
   }
 }
 
-export function signedColumns(table: SyncedTable): readonly string[] {
+export function signedColumns(table: RowTable): readonly string[] {
   return SPECS[table].columns
 }
 
@@ -212,7 +269,7 @@ const CASE_OF_CAPTURE = `SELECT case_id FROM captures WHERE id = ?
 // records one id at once: deleteCapture records it as the row goes, and the
 // evidence step and the archive import refuse or remap a recorded id. Settings
 // > Database can still create a Capture under a recorded id typed by hand.
-export function caseOfRow(table: SyncedTable, fields: RowFields): string | null | undefined {
+export function caseOfRow(table: RowTable, fields: RowFields): string | null | undefined {
   const { caseOf } = SPECS[table]
   if (caseOf === null) return null
   if (!('via' in caseOf)) return String(fields[caseOf.column])
@@ -267,7 +324,7 @@ export interface Reference {
 // The Capture or Exhibit a row with these content columns names, and whether this database
 // holds it, records it as deleted, or neither; null when the table names none or the column
 // is NULL.
-export function referenceOf(table: SyncedTable, fields: RowFields): Reference | null {
+export function referenceOf(table: RowTable, fields: RowFields): Reference | null {
   const { references } = SPECS[table]
   if (references === null) return null
   const value = fields[references.column]
@@ -284,9 +341,10 @@ export function referenceOf(table: SyncedTable, fields: RowFields): Reference | 
 // neither holds nor records as deleted: what foreign_key_check reported for those columns
 // before v41 (#1877). Notes are left out: a note's link may name a Capture this database never
 // held, as an imported note's link to a deleted Capture does.
-export function danglingReferences(): Array<{ table: SyncedTable; rowid: number; parent: string }> {
+export function danglingReferences(): Array<{ table: RowTable; rowid: number; parent: string }> {
   const db = getDb()
-  return (['annotations', 'annotation_pins', 'exhibit_tags'] as const).flatMap((table) => {
+  const tables = ['annotations', 'annotation_pins', 'exhibit_tags', ...TABLE_SYNCED_TABLES] as const
+  return tables.flatMap((table) => {
     const { column, parent } = SPECS[table].references!
     const rows = db
       .prepare(
@@ -309,7 +367,7 @@ export function referenceError(detail: string): Error {
 }
 
 // Throws unless the Capture or Exhibit the row names, if any, is held here.
-export function assertLiveReference(table: SyncedTable, fields: RowFields, what: string): void {
+export function assertLiveReference(table: RowTable, fields: RowFields, what: string): void {
   const reference = referenceOf(table, fields)
   if (reference !== null && reference.state !== 'live') {
     throw referenceError(
@@ -318,10 +376,52 @@ export function assertLiveReference(table: SyncedTable, fields: RowFields, what:
   }
 }
 
+// Throws unless the row an archived tag application, annotation layer or pin names is one of the
+// new Case, which only the import itself writes. An id the archive does not carry would otherwise
+// land on whatever row another Case holds under it (see ImportCtx.mapId). `what` names the row.
+export function importedRowCheck(
+  table: 'captures' | 'exhibits' | 'notes',
+  ctx: ImportCtx,
+  what: string
+): (id: string, noun: string) => void {
+  const held = getDb().prepare(`SELECT 1 FROM ${table} WHERE id = ? AND case_id = ?`)
+  return (id, noun) => {
+    if (held.get(id, ctx.newCaseId) === undefined) {
+      throw new Error(`${what} names ${noun} ${id}, which the archive does not carry`)
+    }
+  }
+}
+
 // A note of a Case nobody shared that links a Capture of another Case (Settings > Database can
 // move one) loses the link when that Capture goes, as SET NULL cleared it before v41. A note of
 // a Shared Case keeps its link as signed, whichever Case the Capture was in.
 const UNSHARED_NOTE = 'case_id IN (SELECT id FROM cases WHERE shared_at IS NULL)'
+
+// This installation's notes of a Case nobody shared linked to any of the Captures `captureIds`: the
+// notes whose link clearUnsharedNoteLinks, removeCaptureDependents or removeCaseDependents clears.
+// The notes of a Case in `exceptCaseIds`, which is being deleted, are left out.
+export function ownNotesLinkingUnshared(
+  captureIds: string[],
+  exceptCaseIds: string[] = []
+): string[] {
+  if (captureIds.length === 0) return []
+  return getDb()
+    .prepare(
+      `SELECT id FROM notes
+        WHERE capture_id IN (SELECT value FROM json_each(?)) AND author_installation_id IS NULL
+          AND ${UNSHARED_NOTE} AND case_id NOT IN (SELECT value FROM json_each(?))
+        ORDER BY rowid`
+    )
+    .pluck()
+    .all(JSON.stringify(captureIds), JSON.stringify(exceptCaseIds)) as string[]
+}
+
+export function captureIdsOfCases(caseIds: string[]): string[] {
+  return getDb()
+    .prepare('SELECT id FROM captures WHERE case_id IN (SELECT value FROM json_each(?))')
+    .pluck()
+    .all(JSON.stringify(caseIds)) as string[]
+}
 
 export function clearUnsharedNoteLinks(id: string): void {
   getDb()
@@ -335,7 +435,9 @@ export function clearUnsharedNoteLinks(id: string): void {
 // a Case only through an archive import. The note update fires the notes triggers as SET NULL
 // did, and re-signs nothing.
 export function removeExhibitDependents(id: string): void {
-  getDb().prepare('DELETE FROM exhibit_tags WHERE exhibit_id = ?').run(id)
+  for (const table of ['exhibit_tags', ...TABLE_SYNCED_TABLES]) {
+    getDb().prepare(`DELETE FROM ${table} WHERE exhibit_id = ?`).run(id)
+  }
 }
 
 export function removeCaptureDependents(id: string): void {
@@ -366,10 +468,12 @@ export function removeCaseDependents(caseIds: string[]): void {
         WHERE capture_id IN (SELECT id FROM captures WHERE ${inCases} UNION ${deleted})`
     ).run({ ids })
   }
-  db.prepare(
-    `DELETE FROM exhibit_tags
-      WHERE exhibit_id IN (SELECT id FROM exhibits WHERE ${inCases} UNION ${deleted})`
-  ).run({ ids })
+  for (const table of ['exhibit_tags', ...TABLE_SYNCED_TABLES]) {
+    db.prepare(
+      `DELETE FROM ${table}
+        WHERE exhibit_id IN (SELECT id FROM exhibits WHERE ${inCases} UNION ${deleted})`
+    ).run({ ids })
+  }
 }
 
 // This installation's rows on a Capture, live and tombstoned: its annotation layer, its pins
@@ -407,19 +511,32 @@ export function ownLiveRowsOnCapture(id: string): Array<{ table: SyncedTable; ke
   ]
 }
 
+// The image Exhibit of the pin a note shares its id with (#2552), or NULL. Such a note is that
+// pin's Note, and has no Capture to test (storage design, "How these rows travel instead"). The id
+// alone does not make it so: every member sees it, so another author could sign a pin under a
+// note's id, and an import can bring one into another Case. The author and the Case match too.
+const pinExhibitOf = (note: string): string =>
+  `(SELECT p.exhibit_id FROM exhibit_annotation_pins p JOIN exhibits e ON e.id = p.exhibit_id
+     WHERE p.id = ${note}.id AND e.case_id = ${note}.case_id
+       AND COALESCE(p.author_installation_id, '') = COALESCE(${note}.author_installation_id, ''))`
+
 // The Capture or Exhibit a member's copy must hold for a row to land there: the one the row
-// names, and for a tag application on a note, the Capture its note links. NULL for a tag.
-const NEEDS: Record<SyncedTable, string> = {
-  notes: 't.capture_id',
+// names, for a note the Exhibit of the image pin it belongs to, and for a tag application on a
+// note, what its note needs. NULL for a tag.
+const NOTE_NEEDS = (note: string): string => `COALESCE(${note}.capture_id, ${pinExhibitOf(note)})`
+const NEEDS: Record<RowTable, string> = {
+  notes: NOTE_NEEDS('t'),
   tags: 'NULL',
   exhibit_tags: 't.exhibit_id',
-  note_tags: '(SELECT n.capture_id FROM notes n WHERE n.id = t.note_id)',
+  note_tags: `(SELECT ${NOTE_NEEDS('n')} FROM notes n WHERE n.id = t.note_id)`,
   annotations: 't.capture_id',
-  annotation_pins: 't.capture_id'
+  annotation_pins: 't.capture_id',
+  exhibit_annotations: 't.exhibit_id',
+  exhibit_annotation_pins: 't.exhibit_id'
 }
 
 export interface UnsignedLocalRow {
-  table: SyncedTable
+  table: RowTable
   key: RowKey
   // The Capture or Exhibit id the row needs on a member's copy, or null.
   needs: string | null
@@ -429,11 +546,12 @@ export interface UnsignedLocalRow {
 // before rows were signed, and the rows an archive import brought. An archive of any schema
 // carries its exporter's own rows with no author, so those read as this installation's too
 // (the first share reads the chain's `import` entries for that). By table in SYNCED_TABLES
-// order, then as written. A tag is the Case's when an application in the Case names it, any
-// author's, live or not: the rule the offer reads (`inCase`); the first share never signs one.
-// Tombstones are included; rows of other authors and signed rows are not.
+// order, then the image Exhibit tables, then as written. A tag is the Case's when an
+// application in the Case names it, any author's, live or not: the rule the offer reads
+// (`inCase`); the first share never signs one. Tombstones are included; rows of other authors
+// and signed rows are not.
 export function ownUnsignedRowsInCase(caseId: string): UnsignedLocalRow[] {
-  return SYNCED_TABLES.flatMap((table) => {
+  return ROW_TABLES.flatMap((table) => {
     const { key, inCase } = SPECS[table]
     const rows = getDb()
       .prepare(
@@ -451,6 +569,15 @@ export function ownUnsignedRowsInCase(caseId: string): UnsignedLocalRow[] {
   })
 }
 
+// Every Case with `shared_at` set, archived ones included: the Cases whose
+// rows and files other members hold copies of (#1512).
+export function listSharedCaseIds(): Set<string> {
+  const rows = getDb().prepare('SELECT id FROM cases WHERE shared_at IS NOT NULL').all() as Array<{
+    id: string
+  }>
+  return new Set(rows.map((row) => row.id))
+}
+
 export function isSharedCaseId(caseId: string): boolean {
   return (
     getDb().prepare('SELECT 1 FROM cases WHERE id = ? AND shared_at IS NOT NULL').get(caseId) !==
@@ -462,11 +589,11 @@ export function isSharedCaseId(caseId: string): boolean {
 // unique indexes are built on.
 const AUTHOR_MATCH = "COALESCE(t.author_installation_id, '') = COALESCE(@author, '')"
 
-function keyPredicate(table: SyncedTable): string {
+function keyPredicate(table: RowTable): string {
   return SPECS[table].key.map((column) => `t.${column} = @${column}`).join(' AND ')
 }
 
-function toStoredRow(table: SyncedTable, raw: Record<string, unknown>): StoredRow {
+function toStoredRow(table: RowTable, raw: Record<string, unknown>): StoredRow {
   const fields: RowFields = {}
   for (const column of SPECS[table].columns) {
     fields[column] = (raw[column] as string | number | null | undefined) ?? null
@@ -483,7 +610,7 @@ function toStoredRow(table: SyncedTable, raw: Record<string, unknown>): StoredRo
 
 // One author's row by key, tombstoned or not; undefined when absent.
 export function readRow(
-  table: SyncedTable,
+  table: RowTable,
   key: RowKey,
   author: string | null
 ): StoredRow | undefined {
@@ -494,13 +621,13 @@ export function readRow(
 }
 
 // Whether this installation holds a live (not tombstoned) row under `key`.
-export function isLiveLocalRow(table: SyncedTable, key: RowKey): boolean {
+export function isLiveLocalRow(table: RowTable, key: RowKey): boolean {
   const row = readRow(table, key, null)
   return row !== undefined && row.deletedAt === null
 }
 
 // Whether a row belongs to a Shared Case, by the Cases its key reaches.
-export function isInSharedCase(table: SyncedTable, key: RowKey): boolean {
+export function isInSharedCase(table: RowTable, key: RowKey): boolean {
   return (
     getDb()
       .prepare(
@@ -513,7 +640,7 @@ export function isInSharedCase(table: SyncedTable, key: RowKey): boolean {
 
 // Writes the sync columns of this installation's row under `key`.
 export function writeRowSync(
-  table: SyncedTable,
+  table: RowTable,
   key: RowKey,
   sync: { version: number; deletedAt: string | null; signature: string }
 ): void {
@@ -526,7 +653,7 @@ export function writeRowSync(
     .run({ ...key, ...sync })
 }
 
-export function hardDeleteLocalRow(table: SyncedTable, key: RowKey): boolean {
+export function hardDeleteLocalRow(table: RowTable, key: RowKey): boolean {
   const predicate = SPECS[table].key.map((column) => `${column} = @${column}`).join(' AND ')
   return (
     getDb()
@@ -535,9 +662,10 @@ export function hardDeleteLocalRow(table: SyncedTable, key: RowKey): boolean {
   )
 }
 
-// The highest version this installation has given any of its rows, or 0.
+// The highest version this installation has given any of its rows, or 0. Every signed table
+// counts: versions are one sequence across them, and one missed would be given twice.
 export function maxLocalVersion(): number {
-  const union = SYNCED_TABLES.map(
+  const union = ROW_TABLES.map(
     (table) => `SELECT MAX(version) AS v FROM ${table} WHERE author_installation_id IS NULL`
   ).join(' UNION ALL ')
   const row = getDb().prepare(`SELECT COALESCE(MAX(v), 0) AS v FROM (${union})`).get() as {
@@ -591,6 +719,70 @@ export function recordAuthorRowCursor(caseId: string, author: string, version: n
     .run(caseId, author, version)
 }
 
+// The cursor for one table asked for by name (#2552): the higher of the highest version held in
+// it from `author` in the Case, and the version a rule of this release last refused there. Rows
+// of other tables never move it, and its rows never move the cursor for `rows`.
+export function maxAuthorVersionInTable(
+  caseId: string,
+  author: string,
+  table: TableSyncedTable
+): number {
+  const row = getDb()
+    .prepare(
+      `SELECT COALESCE(MAX(v), 0) AS v FROM (
+         SELECT MAX(t.version) AS v FROM ${table} t
+          WHERE t.author_installation_id = @author AND (${SPECS[table].inCase})
+         UNION ALL SELECT version AS v FROM table_row_cursors
+          WHERE case_id = @case_id AND author_installation_id = @author AND table_name = @table)`
+    )
+    .get({ case_id: caseId, author, table }) as { v: number }
+  return row.v
+}
+
+// Called only after a verified batch of the table applies, inside its transaction, for a row
+// whose signature and Case verified and that a rule of this release refused.
+export function recordTableRowCursor(
+  caseId: string,
+  author: string,
+  table: TableSyncedTable,
+  version: number
+): void {
+  getDb()
+    .prepare(
+      `INSERT INTO table_row_cursors (case_id, author_installation_id, table_name, version)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (case_id, author_installation_id, table_name)
+         DO UPDATE SET version = excluded.version
+        WHERE excluded.version > table_row_cursors.version`
+    )
+    .run(caseId, author, table, version)
+}
+
+// Whether `id` is a Capture's: one this database holds in `captures` or as an Exhibit of the kind
+// `capture`, or one it records as deleted from a Shared Case. A Capture's screenshot keeps its
+// annotations in `annotations`, so a row of the image Exhibit tables on one is refused, written
+// here or received (#2552).
+export function isCaptureExhibit(id: string): boolean {
+  return (
+    getDb()
+      .prepare(
+        `SELECT 1 FROM captures WHERE id = @id
+         UNION ALL SELECT 1 FROM exhibits WHERE id = @id AND kind = 'capture'
+         UNION ALL SELECT 1 FROM deleted_captures WHERE id = @id LIMIT 1`
+      )
+      .get({ id }) !== undefined
+  )
+}
+
+// Whether this database holds `id` as an Exhibit of a kind other than `image`, a document say.
+// Only an image Exhibit takes annotations of its own, so a received row on another kind is
+// refused, as the local writer refuses one (#2552).
+export function isNonImageExhibit(id: string): boolean {
+  return (
+    getDb().prepare(`SELECT 1 FROM exhibits WHERE id = ? AND kind <> 'image'`).get(id) !== undefined
+  )
+}
+
 // The most rows of one cursor-bound table a page reads. The query stops at
 // it, so the work of answering a page is bounded whatever the backlog; the
 // page is then cut from what the tables offer (`offerPage`, workingRows.ts).
@@ -622,11 +814,61 @@ export function completeOffer<T extends { version: number }>(
   return { rows: whole.length > 0 ? whole : wholeGroup(beyond), complete: false }
 }
 
-// What one page of `author`'s rows in a Case may draw on, by table: every
-// signed row of a cursor-free table that the Case reaches, and the lowest
-// whole version groups above `sinceVersion` of each other table, at most
-// `limit` rows unless one group is longer. `author` NULL is this
-// installation's rows.
+// What one table offers a page of `author`'s rows in a Case: every signed row the Case reaches
+// for a cursor-free table, and the lowest whole version groups above `sinceVersion` for any
+// other, at most `limit` rows unless one group is longer. With `membersHold`, a row whose
+// Capture or Exhibit no member's copy can hold is left out before the limit, and so are a note
+// and its tag applications when that note is the Note of a pin on such an Exhibit.
+function offerOfTable(
+  table: RowTable,
+  caseId: string,
+  author: string | null,
+  sinceVersion: number,
+  limit: number,
+  membersHold: ReadonlySet<string> | undefined
+): TableOffer {
+  const members_hold = membersHold === undefined ? null : JSON.stringify([...membersHold])
+  const reachesMember = (column: string): string =>
+    `(${column} IS NULL OR ${column} IN (SELECT value FROM json_each(@members_hold)))`
+  const noteReaches = (note: string): string =>
+    `${reachesMember(`${note}.capture_id`)} AND ${reachesMember(pinExhibitOf(note))}`
+  const { references } = SPECS[table]
+  const reachable =
+    table === 'notes'
+      ? noteReaches('t')
+      : table === 'note_tags'
+        ? `EXISTS (SELECT 1 FROM notes n WHERE n.id = t.note_id AND ${noteReaches('n')})`
+        : references === null
+          ? '1'
+          : reachesMember(`t.${references.column}`)
+  // Filter before the page limit, including note applications whose parent stays local.
+  const inCase = `(${SPECS[table].inCase})
+                    AND (@members_hold IS NULL OR ${reachable})`
+  const select = (predicate: string, tail: string, version?: number): StoredRow[] =>
+    (
+      getDb()
+        .prepare(
+          `SELECT t.* FROM ${table} t
+            WHERE ${AUTHOR_MATCH} AND t.row_signature IS NOT NULL
+              AND ${inCase} ${predicate}
+            ORDER BY t.version ${tail}`
+        )
+        .all({
+          case_id: caseId,
+          author,
+          since: sinceVersion,
+          fetch: limit + 1,
+          members_hold,
+          ...(version === undefined ? {} : { version })
+        }) as Record<string, unknown>[]
+    ).map((r) => toStoredRow(table, r))
+  if (CURSOR_FREE_TABLES.has(table)) return { rows: select('', ''), complete: true }
+  const fetched = select('AND t.version > @since', 'LIMIT @fetch')
+  return completeOffer(fetched, limit, (version) => select('AND t.version = @version', '', version))
+}
+
+// What one page of `author`'s rows in a Case may draw on, by table of the `rows` list
+// (offerOfTable). `author` NULL is this installation's rows.
 export function rowsOfAuthorByTable(
   caseId: string,
   author: string | null,
@@ -635,59 +877,22 @@ export function rowsOfAuthorByTable(
   membersHold?: ReadonlySet<string>
 ): Map<SyncedTable, TableOffer> {
   const byTable = new Map<SyncedTable, TableOffer>()
-  const members_hold = membersHold === undefined ? null : JSON.stringify([...membersHold])
-  const reachesMember = (column: string): string =>
-    `(${column} IS NULL OR ${column} IN (SELECT value FROM json_each(@members_hold)))`
   for (const table of SYNCED_TABLES) {
-    const { references } = SPECS[table]
-    const reachable =
-      table === 'note_tags'
-        ? `EXISTS (SELECT 1 FROM notes n WHERE n.id = t.note_id
-                     AND ${reachesMember('n.capture_id')})`
-        : references === null
-          ? '1'
-          : reachesMember(`t.${references.column}`)
-    // Filter before the page limit, including note applications whose parent stays local.
-    const inCase = `(${SPECS[table].inCase})
-                      AND (@members_hold IS NULL OR ${reachable})`
-    const select = (predicate: string, tail: string): StoredRow[] =>
-      (
-        getDb()
-          .prepare(
-            `SELECT t.* FROM ${table} t
-              WHERE ${AUTHOR_MATCH} AND t.row_signature IS NOT NULL
-                AND ${inCase} ${predicate}
-              ORDER BY t.version ${tail}`
-          )
-          .all({
-            case_id: caseId,
-            author,
-            since: sinceVersion,
-            fetch: limit + 1,
-            members_hold
-          }) as Record<string, unknown>[]
-      ).map((r) => toStoredRow(table, r))
-    if (CURSOR_FREE_TABLES.has(table)) {
-      byTable.set(table, { rows: select('', ''), complete: true })
-      continue
-    }
-    const fetched = select('AND t.version > @since', 'LIMIT @fetch')
-    byTable.set(
-      table,
-      completeOffer(fetched, limit, (version) =>
-        (
-          getDb()
-            .prepare(
-              `SELECT t.* FROM ${table} t
-                WHERE ${AUTHOR_MATCH} AND t.row_signature IS NOT NULL
-                  AND ${inCase} AND t.version = @version`
-            )
-            .all({ case_id: caseId, author, version, members_hold }) as Record<string, unknown>[]
-        ).map((r) => toStoredRow(table, r))
-      )
-    )
+    byTable.set(table, offerOfTable(table, caseId, author, sinceVersion, limit, membersHold))
   }
   return byTable
+}
+
+// What one table asked for by name offers a page of `author`'s rows in a Case (offerOfTable).
+export function rowsOfAuthorInTable(
+  table: TableSyncedTable,
+  caseId: string,
+  author: string | null,
+  sinceVersion: number,
+  limit = ROWS_PAGE_LIMIT,
+  membersHold?: ReadonlySet<string>
+): TableOffer {
+  return offerOfTable(table, caseId, author, sinceVersion, limit, membersHold)
 }
 
 // The same rows flattened, oldest version first.
@@ -715,7 +920,7 @@ export interface RemoteRow extends StoredRow {
   signature: string
 }
 
-function conflictTarget(table: SyncedTable): string {
+function conflictTarget(table: RowTable): string {
   const { key } = SPECS[table]
   // The id-keyed tables conflict on the id alone; the rest on the per-author
   // unique index.
@@ -726,14 +931,23 @@ function conflictTarget(table: SyncedTable): string {
 
 // An id-keyed row cannot take an id already held by another author, including an archive's
 // local copy. An archive header cannot establish authorship, so the held row stays untouched.
+// Nor can a pin take an id held in the other pin table, whoever holds it (#2577).
 export function rowIdCollision(row: RemoteRow): string | null {
   const { table, author, fields } = row
   if (conflictTarget(table) !== 'id') return null
   const holder = getDb()
     .prepare(`SELECT author_installation_id FROM ${table} WHERE id = ?`)
     .get(fields.id) as { author_installation_id: string | null } | undefined
-  return holder && holder.author_installation_id !== author
-    ? `${table} row ${fields.id} of ${author} collides with a row of ${holder.author_installation_id ?? 'this installation'}`
+  if (holder && holder.author_installation_id !== author) {
+    return `${table} row ${fields.id} of ${author} collides with a row of ${holder.author_installation_id ?? 'this installation'}`
+  }
+  if (!isPinTable(table)) return null
+  const [other] = PIN_TABLES.filter((t) => t !== table)
+  const pin = getDb()
+    .prepare(`SELECT author_installation_id FROM ${other} WHERE id = ?`)
+    .get(fields.id) as { author_installation_id: string | null } | undefined
+  return pin
+    ? `${table} row ${fields.id} of ${author} collides with a pin of ${pin.author_installation_id ?? 'this installation'} in ${other}`
     : null
 }
 

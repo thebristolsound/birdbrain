@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 import { SinceLastVisitBanner } from '@renderer/components/overview/SinceLastVisitBanner'
-import { PinLegend } from '@renderer/components/captures/annotation/PinLegend'
+import { PinCommentPopover } from '@renderer/components/captures/annotation/PinCommentPopover'
 
 // Counts calls to the compiler's cache allocator, which only compiled components
 // make. Without this, dropping the compiler from the jsdom project would leave
@@ -39,7 +39,22 @@ describe('React Compiler in the jsdom tests', () => {
   })
 
   it('leaves a blocking-tier component uncompiled', () => {
-    render(<PinLegend rows={[]} openShapeId={null} onToggle={vi.fn()} />)
+    // It renders nothing from outside the tier, which the compiler would compile.
+    render(
+      <PinCommentPopover
+        open
+        isDraft={false}
+        caseId="case1"
+        caseName="Ferry Line"
+        initialBody=""
+        meta=""
+        onSave={vi.fn()}
+        onCancelDraft={vi.fn()}
+        onDelete={vi.fn()}
+        onDiscardUnsaved={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
     expect(cache.calls).toBe(0)
   })
 })

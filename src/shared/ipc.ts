@@ -27,6 +27,7 @@ import type {
   StagingFile,
   StagingToolReportResult,
   DiagnosticsSnapshot,
+  UndrawnCapture,
   UnreconciledDeletionReport,
   ExportOptions,
   ExportDialogPreflight,
@@ -51,6 +52,7 @@ import type {
   NoteBacklinkCount,
   NoteReference,
   NoteReferenceEdge,
+  CaptureDeletion,
   OperatorIdentity,
   RecentActivityEvent,
   Selector,
@@ -252,6 +254,8 @@ export const IPC_CHANNELS = {
   NOTES_BACKLINKS: 'notes:backlinks',
   NOTES_BACKLINK_COUNTS: 'notes:backlinkCounts',
   NOTES_REFERENCE_EDGES: 'notes:referenceEdges',
+  NOTES_CAPTURE_DELETIONS: 'notes:captureDeletions',
+  NOTES_SEARCH_PINS: 'notes:searchPins',
 
   // Wayback Machine corroboration
   WAYBACK_LOOKUP: 'wayback:lookup',
@@ -277,6 +281,7 @@ export const IPC_CHANNELS = {
   ANNOTATIONS_DELETE: 'annotations:delete',
   ANNOTATIONS_UPSERT_PIN: 'annotations:upsertPin',
   ANNOTATIONS_DELETE_PIN: 'annotations:deletePin',
+  ANNOTATIONS_RESTORE_PIN: 'annotations:restorePin',
 
   // Extension
   EXTENSION_PATH: 'extension:path',
@@ -290,6 +295,8 @@ export const IPC_CHANNELS = {
   // populated kind, and commit/discard arrive with the Staging Pool.
   EXHIBITS_INVENTORY: 'exhibits:inventory',
   EXHIBITS_VERIFY: 'exhibits:verify',
+  // Read-only: an image Exhibit's or pooled image's stored file, for the Data screen (#2551).
+  EXHIBITS_READ_IMAGE: 'exhibits:readImage',
 
   // Manifest
   MANIFEST_SNAPSHOT: 'manifest:snapshot',
@@ -388,6 +395,7 @@ export const IPC_CHANNELS = {
   GUEST_FRAME_REPLACED: 'event:guestFrameReplaced',
   GUEST_MOUSE_DOWN: 'event:guestMouseDown',
   GUEST_MOUSE_UP: 'event:guestMouseUp',
+  GUEST_FIND_PINS: 'event:guestFindPins',
   WEBVIEW_REQUESTS_BLOCKED: 'event:webviewRequestsBlocked',
   INVESTIGATION_PROGRESS: 'event:investigationProgress',
   WAYBACK_LINK_PROGRESS: 'event:waybackLinkProgress',
@@ -451,10 +459,13 @@ export interface ExportProgressEvent {
 
 // Result of an export:generate invocation. `canceled` is true when the user
 // dismissed the native save dialog (no file written); `filePath` is the saved
-// path on success.
+// path on success. `undrawn` is set, and no file is written, when annotations on
+// those Captures cannot be drawn and the options did not accept exporting
+// without them (#2550).
 export interface ExportResult {
   canceled: boolean
   filePath?: string
+  undrawn?: UndrawnCapture[]
 }
 
 // Progress updates for cases:exportArchive / cases:importArchive. `caseId` is
@@ -563,12 +574,33 @@ export interface GuestMouseUpEvent {
   modifiers: GuestKeyModifier[]
 }
 
+// The keys of the pin note search went down in a guest (#2548), where no document of the app sees
+// them.
+export interface GuestFindPinsEvent {
+  guestWebContentsId: number
+}
+
 // How many of a guest's requests its partition's allow-list has refused since the guest was
 // created (#898). A count and nothing else: no address, host or path of a refused request.
 export interface WebviewRequestsBlockedEvent {
   guestWebContentsId: number
   count: number
 }
+
+export type StoredImageRefusal =
+  // No Exhibit or pooled file with this id in the Case.
+  | { reason: 'not-found' }
+  // No file at the row's path. Null when the row records no path.
+  | { reason: 'missing'; path: string | null }
+  // The stored bytes start as none of the formats an `image` row can hold.
+  | { reason: 'not-an-image' }
+  | { reason: 'unsupported-format'; format: 'TIFF' }
+  | { reason: 'too-large'; size: number; limit: number }
+
+// A stored image for the Data screen's Image tab (#2551). `read` says the bytes were read and
+// start as a format the app displays: not that they decode, and not that they match the digest.
+export type StoredImageResult =
+  { status: 'read'; dataUrl: string } | { status: 'refused'; refusal: StoredImageRefusal }
 
 export type SelectorRematchedStatus = 'done' | 'error'
 
@@ -819,6 +851,7 @@ export interface PinWaybackSnapshotParams {
 }
 
 export interface SaveAnnotationsParams {
+  // The Capture whose screenshot is annotated, or the image Exhibit (#2552): the id says which.
   captureId: string
   shapes: AnnotationShape[]
   imageWidth: number
@@ -826,9 +859,14 @@ export interface SaveAnnotationsParams {
 }
 
 export interface UpsertAnnotationPinParams {
+  // As in SaveAnnotationsParams: a Capture's id or an image Exhibit's.
   captureId: string
   id?: string
+  // Plain text, used when no document is given.
   body: string
+  // The note as a document, with its Mentions (#2540). It wins over `body`, and the pin's own
+  // copy is the plain text derived from it.
+  bodyDoc?: string
 }
 
 export interface BulkCreateSelectorsParams {
@@ -1386,6 +1424,10 @@ export interface IpcInvokeContract {
   'notes:backlinks': { args: [params: NoteBacklinksParams]; result: NoteBacklink[] }
   'notes:backlinkCounts': { args: [caseId: string]; result: NoteBacklinkCount[] }
   'notes:referenceEdges': { args: [caseId: string]; result: NoteReferenceEdge[] }
+  // Who deleted each Capture of a Case, from the signed chains (#2540).
+  'notes:captureDeletions': { args: [caseId: string]; result: CaptureDeletion[] }
+  // The pin notes of a Case that hold a text, grouped by Capture (#2548).
+  'notes:searchPins': { args: [caseId: string, query: string]; result: Note[] }
 
   'session:snapshot': { args: []; result: SessionStateEvent }
   'session:activateCase': { args: [caseId: string]; result: SessionStateEvent }
@@ -1456,10 +1498,15 @@ export interface IpcInvokeContract {
   'wayback:unpin': { args: [refId: string]; result: boolean }
 
   'annotations:get': { args: [captureId: string]; result: AnnotationsBundle }
-  'annotations:save': { args: [params: SaveAnnotationsParams]; result: CaptureAnnotations }
+  // Null when the save left this installation with no layer, as one with no shapes does.
+  'annotations:save': { args: [params: SaveAnnotationsParams]; result: CaptureAnnotations | null }
   'annotations:delete': { args: [captureId: string]; result: void }
   'annotations:upsertPin': { args: [params: UpsertAnnotationPinParams]; result: AnnotationPin }
-  'annotations:deletePin': { args: [pinId: string]; result: void }
+  'annotations:deletePin': { args: [pinId: string, captureId: string]; result: void }
+  'annotations:restorePin': {
+    args: [pinId: string, captureId: string]
+    result: AnnotationPin
+  }
 
   'extractedData:categories': { args: [caseId: string]; result: ExtractedDataCategory[] }
   'extractedData:subcategories': {
@@ -1516,6 +1563,8 @@ export interface IpcInvokeContract {
 
   'exhibits:inventory': { args: [caseId: string]; result: CaseInventory }
   'exhibits:verify': { args: [caseId: string, exhibitId: string]; result: ExhibitVerification }
+  // `id` is an Exhibit's or a pooled file's. Main resolves the path from that row.
+  'exhibits:readImage': { args: [caseId: string, id: string]; result: StoredImageResult }
 
   'manifest:snapshot': { args: [caseId: string]; result: CaseManifestSnapshot }
 
@@ -1696,6 +1745,7 @@ export interface IpcEventContract {
   'event:guestFrameReplaced': GuestFrameReplacedEvent
   'event:guestMouseDown': GuestMouseDownEvent
   'event:guestMouseUp': GuestMouseUpEvent
+  'event:guestFindPins': GuestFindPinsEvent
   'event:webviewRequestsBlocked': WebviewRequestsBlockedEvent
   'event:logEntry': LogEntry
   // Shared Cases (#1810): any invite, pending join or roster change in a

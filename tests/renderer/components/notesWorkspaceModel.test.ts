@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { getSchema } from '@tiptap/core'
 import { noteExtensions } from '@shared/noteDoc'
 import {
+  captureDeletionText,
+  deletedCaptureNotices,
   editorMentions,
   filterNotes,
   noteAge,
@@ -144,5 +146,85 @@ describe('editorMentions', () => {
       { targetType: 'tag', targetId: 't1', label: 'Lead' }
     ])
     expect(editorMentions(doc)).toEqual(noteMentions(JSON.stringify(json)))
+  })
+})
+
+// #2540: pin notes are filtered and labelled with the rest.
+describe('pin notes in the Notes model', () => {
+  const pinNote: Note = {
+    id: 'p',
+    caseId: 'c',
+    title: '',
+    body: 'Pin text',
+    createdAt: '2026-09-23T11:00:00Z',
+    updatedAt: '',
+    pin: {
+      number: 1,
+      captureId: 'cap',
+      captureTitle: 'Booking page',
+      authorName: null,
+      authorHue: 'accent',
+      captureDeleted: false,
+      readOnly: false
+    }
+  }
+
+  it('keeps only pin notes under the pin filter, and every note without it', () => {
+    const all = [...notes, pinNote]
+    expect(filterNotes(all, 'newest', '', 'all', now, 'pins').map((n) => n.id)).toEqual(['p'])
+    expect(filterNotes(all, 'newest', '', 'all', now).map((n) => n.id)).toEqual([
+      'p',
+      'a',
+      'b',
+      'c'
+    ])
+  })
+
+  it('sorts a pin note by the name it is shown with', () => {
+    const all = [...notes, pinNote]
+    expect(filterNotes(all, 'title', '', 'all', now).map((n) => n.id)).toEqual(['b', 'c', 'p', 'a'])
+  })
+
+  it('says who deleted a Capture and when, or only that it was deleted', () => {
+    expect(
+      captureDeletionText({
+        captureId: 'cap',
+        operatorName: 'J. Lind',
+        timestamp: '2026-12-13T23:30:00.000Z'
+      })
+    ).toBe('J. Lind deleted this Capture on Dec 13, 2026. The note is kept.')
+    expect(captureDeletionText(undefined)).toBe('Capture deleted. The note is kept.')
+    expect(
+      captureDeletionText({ captureId: 'cap', operatorName: '', timestamp: '2026-12-13' })
+    ).toBe('Capture deleted. The note is kept.')
+  })
+
+  it("reads the Note a Mention points at, not a pin's own copy that shares its id", () => {
+    const copy = { ...pinNote, pin: { ...pinNote.pin!, readOnly: true, copy: true as const } }
+    const gone = { ...pinNote, pin: { ...pinNote.pin!, number: 4, captureDeleted: true } }
+    const mentions = [{ targetType: 'note' as const, targetId: 'p', label: '' }]
+    expect(
+      deletedCaptureNotices(notes[0], mentions, [copy, gone], []).map((n) => n.mention)
+    ).toEqual(['@Pin 4 · Booking page'])
+  })
+
+  it('lists its own deleted Capture once, and each mentioned pin note whose Capture is gone', () => {
+    const gone = { ...pinNote, pin: { ...pinNote.pin!, captureDeleted: true } }
+    const other = { ...gone, id: 'q', pin: { ...gone.pin, number: 3, captureId: 'cap2' } }
+    const live = { ...pinNote, id: 'r' }
+    const mentions = ['q', 'q', 'r', 'p'].map((id) => ({
+      targetType: 'note' as const,
+      targetId: id,
+      label: ''
+    }))
+    const deletions = [{ captureId: 'cap2', operatorName: 'R. Vance', timestamp: '2026-12-01' }]
+    expect(deletedCaptureNotices(gone, mentions, [gone, other, live], deletions)).toEqual([
+      { key: 'p', mention: null, text: 'Capture deleted. The note is kept.' },
+      {
+        key: 'q',
+        mention: '@Pin 3 · Booking page',
+        text: 'R. Vance deleted this Capture on Dec 1, 2026. The note is kept.'
+      }
+    ])
   })
 })

@@ -4,6 +4,8 @@
 import type { NoteAnchor } from '@shared/noteAnchor'
 import type { MentionTargetType } from '@shared/noteDoc'
 import type { ClaimCheck } from '@shared/investigation'
+import type { RosterHue } from '@shared/memberHues'
+import type { AnnotationGroup } from '@shared/annotationGroups'
 import type { BoundTls, CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 import type { ToolReport } from '../packages/tool-report/index'
 
@@ -172,8 +174,8 @@ export interface LaunchedBrowserSummary {
   // The passive rule the launch named (#600); absent when it named none. Passive capture stops
   // when the browser closes, so a closed browser's rule is only the one a joining launch names.
   passive?: PassiveCaptureRule
-  // The latest route change passive capture reported as not captured in this Capture Session, in
-  // its current Case.
+  // The latest route change passive capture reported as not captured; `LaunchedRouteChange` says
+  // since when.
   routeChange?: LaunchedRouteChange
   // The version `Browser.getVersion` reported; null until the browser is open.
   version: string | null
@@ -192,7 +194,8 @@ export interface LaunchedBrowserSummary {
 }
 
 // A same-document navigation passive capture took no Capture of (#600): the address the latest
-// one moved its tab to, and how many came before it in the Capture Session's current Case.
+// one moved its tab to, and how many came before it since the Capture Session started or last
+// moved to its current Case, so a move to another Case and back starts the count again.
 export interface LaunchedRouteChange {
   url: string
   earlier: number
@@ -1354,6 +1357,21 @@ export const LOG_CODES = [
   // The same backfill holding a Case back because no operator name is set (X47): it signs
   // nothing for that Case and runs again once a name is saved.
   'exhibits.backfill_deferred',
+  // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
+  // startup for one Case (#2538). The note stays until the next launch tries again; the first
+  // share and a Case Archive still leave it out.
+  'db.deleted_pin_text_failed',
+  // Writing the Note of this installation's pins from before #2540 failed at startup for one
+  // Case. Those pins show their own text until the next launch tries again.
+  'db.pin_notes_failed',
+  // The startup step wrote Notes for this installation's pins (#2540).
+  'db.pin_notes_written',
+  // The same step found pins whose own copy differs from their Note, as an older release opened
+  // on this database leaves them. The Note's text is the one shown.
+  'db.pin_notes_differ',
+  // Another member's annotation layer this version cannot read (#2546). Layers says so, and this
+  // installation's annotations still open.
+  'db.member_annotations_unreadable',
   // An imported row whose path the startup repair (#1610) could not point at
   // a file: none or several carry its id, or the directory could not be read.
   // The row keeps the bare Case id as its path and is retried next launch.
@@ -1395,6 +1413,10 @@ export const LOG_CODES = [
   // session that failed after the Case was adopted (Sync now retries it).
   'sharing.stream_failed',
   'sharing.first_session_failed',
+  // A member's Birdbrain did not know the request for annotations on image Exhibits (#2552) and
+  // ended the session there: an older release. Everything before it landed, and the session
+  // counts as a success. Logged because a real protocol error at that point looks the same.
+  'sharing.older_member',
   // The Iroh transport (#1809): the native binding did not load, so sharing
   // is unavailable on this computer; the listener stopped accepting
   // connections; and one incoming connection failed before its first stream.
@@ -1408,6 +1430,8 @@ export const LOG_CODES = [
   'sharing.sync_off',
   'sharing.sync_start_failed',
   'sharing.case_sync_failed',
+  // The Owner's chain could not be read for the date a member left, so Layers leaves it out.
+  'sharing.member_left_unreadable',
   // The launched browser (#1831): a launch that failed, with its error code; a Capture Session
   // Birdbrain ended because a response bypassed the Egress proxy, because a tab stayed open
   // after its setup failed and so sent no responses to check, or because the Egress changed; a
@@ -1616,6 +1640,47 @@ export interface ExportOptions {
   // means whole-case. Every id must exist in the case — the export refuses to
   // silently narrow a selection.
   captureIds?: string[]
+  // The groups of annotations the Operator switched off (#2550), which no image, legend or copied
+  // screenshot then shows. Absent means none: every annotation is drawn. Read only where
+  // `include.annotations` is 'burned'.
+  withoutAnnotations?: AnnotationGroup[]
+  // The Captures whose annotations cannot all be drawn and which the Operator agreed to export
+  // without them. Any other such Capture stops the export before a file is written.
+  undrawnAccepted?: UndrawnAgreement[]
+}
+
+// The Operator's agreement to export one Capture without the annotations that cannot be drawn.
+export interface UndrawnAgreement {
+  captureId: string
+  // They were told that a Redaction was among them. An agreement given without that does not cover
+  // an export that meets one, which asks again.
+  redaction: boolean
+}
+
+// Why a Capture's annotations cannot be drawn as asked.
+export interface UndrawnAnnotation {
+  reason: string
+  // A Redaction that should print is among them, so exporting leaves the image out.
+  redaction: boolean
+}
+
+// One Capture whose annotations an export cannot draw as asked.
+export interface UndrawnCapture extends UndrawnAnnotation {
+  captureId: string
+  citation: string
+  title: string
+}
+
+// The annotations on the Captures an export would cover. The groups count what its report would
+// print with every switch on, except the Redactions, which count every one stored: the export asks
+// about one it cannot print.
+export interface AnnotationSummary {
+  // The Captures that have any stored, printed or not.
+  captureCount: number
+  groups: Record<AnnotationGroup, number>
+  redactedCaptureCount: number
+  // The authors left out because their signatures do not verify.
+  unverifiedAuthors: string[]
 }
 
 export interface ExportPreflight {
@@ -1644,6 +1709,7 @@ export type DeletedCaptureSummary =
 // ExportPreflight part, from its own snapshot.
 export interface ExportDialogPreflight extends ExportPreflight {
   deletedCaptures: DeletedCaptureSummary
+  annotations: AnnotationSummary
 }
 
 export interface HashVerification {
@@ -1750,6 +1816,42 @@ export interface Note {
   screenshotPath?: string
   createdAt: string
   updatedAt: string
+  /** The pin this note belongs to (#2540): it has the pin's id, author and Case. */
+  pin?: NotePin
+}
+
+/**
+ * A pin's Note as Notes lists it (#2540). A pin of another member whose installation has not
+ * written its Note yet is listed from the pin's own row, read only, with nothing stored.
+ */
+export interface NotePin {
+  number: number
+  /** The Capture the pin is on, or the image Exhibit when `onImage` is set. */
+  captureId: string
+  /** The pin is on an image Exhibit, whose editor is on the Data screen. */
+  onImage?: boolean
+  /** The Capture's title or the image Exhibit's name; null once the Capture is deleted. */
+  captureTitle: string | null
+  /** The member who wrote the pin, by name; null for this installation's own pins. */
+  authorName: string | null
+  /** The author's member hue, which colors the pin's number; `accent` for this installation's. */
+  authorHue: RosterHue
+  /** The Capture was deleted; the note is kept. */
+  captureDeleted: boolean
+  /** Another member's pin, or its own copy listed in place of a Note: read only here. */
+  readOnly: boolean
+  /**
+   * The row is the pin's own copy, with no Note behind it. A Note of another author can hold the
+   * pin's id, so beside that Note the id alone does not name this row.
+   */
+  copy?: true
+}
+
+/** Who deleted a Capture of a Shared Case, and when, as their chain records it. */
+export interface CaptureDeletion {
+  captureId: string
+  operatorName: string
+  timestamp: string
 }
 
 // --- Cross-case recent activity (#403) ---
@@ -1837,7 +1939,26 @@ export interface NoteReferenceEdge {
   mentionCount: number
 }
 
+export type LabelSize = 'S' | 'M' | 'L'
+
 export type AnnotationShape =
+  | {
+      kind: 'draw'
+      id: string
+      points: number[]
+      stroke: string
+      strokeWidth: number
+    }
+  | {
+      kind: 'label'
+      id: string
+      x: number
+      y: number
+      text: string
+      color: string
+      size: LabelSize
+      wrapWidth?: number
+    }
   | {
       kind: 'rect'
       id: string
@@ -1864,6 +1985,7 @@ export type AnnotationShape =
   | { kind: 'pin'; id: string; x: number; y: number; number: number; pinId: string }
 
 export interface CaptureAnnotations {
+  // The Capture whose screenshot carries the layer, or the image Exhibit (#2552).
   captureId: string
   schemaVersion: number
   shapes: AnnotationShape[]
@@ -1871,20 +1993,75 @@ export interface CaptureAnnotations {
   imageHeight: number
   updatedAt: string
   updatedBy: string | null
+  // The member hue of the layer's author, which its pins are drawn in on screen and in the
+  // report (#2542). The annotations service sets it on every layer it returns; a layer without
+  // one is drawn as this installation's.
+  authorHue?: RosterHue
 }
 
 export interface AnnotationPin {
   id: string
+  // As in CaptureAnnotations: a Capture's id or an image Exhibit's.
   captureId: string
   number: number
+  // The text the pin shows, by the storage design's read rule (#2540): its Note's text when the
+  // Note is live, nothing when the Note was deleted, and the pin's own copy when no Note exists.
   body: string
   createdAt: string
   updatedAt: string
+  // The Note's document, when the text is a live Note's, so the editor opens it with its Mentions.
+  bodyDoc?: string
+  // Where the text came from: the pin's Note, its deleted Note, or the pin's own copy. 'taken' is
+  // a pin whose id a row of another author or Case holds: it shows its own copy, and no Note can
+  // be written for it, so its editor offers no Mentions.
+  noteState?: PinNoteState
+  // Another member's pin, which this installation reads and does not edit.
+  readOnly?: boolean
 }
+
+export type PinNoteState = 'note' | 'deleted' | 'pin' | 'taken'
 
 export interface AnnotationsBundle {
   annotations: CaptureAnnotations | null
   pins: AnnotationPin[]
+  // The numbers of the same author's deleted pins on the Capture, which no pin takes again
+  // (#2538). The Pins tab shows a row for each.
+  deletedPins: number[]
+  // The ids of the same deleted pins, which another author's copy of one can still name
+  // (settleCopies). Only the editor's read fills it.
+  deletedPinIds?: string[]
+  // Every other author's annotations on the Capture, which this installation shows and never
+  // writes (#2546). Only the editor's read fills it, and `annotations`, `pins` and `deletedPins`
+  // are then this installation's alone.
+  others?: MemberAnnotations[]
+  // Why the report could not draw a Capture's annotations with every switch on, which Preview
+  // report says; null when it can. Set by the same read.
+  undrawn?: UndrawnAnnotation | null
+}
+
+// One other author's annotations on a Capture (#2546).
+export interface MemberAnnotations {
+  authorInstallationId: string
+  // The name the Case roster holds for the author, or null when it holds none.
+  authorName: string | null
+  authorHue: RosterHue
+  // When the author left the Case, from the Owner's chain; null when they have not, or when no
+  // chain here says. Their annotations stay.
+  leftAt: string | null
+  // True only when every row of the author's here verifies under the key the roster holds for
+  // them: a row with no signature, or no key to check it with, does not pass. Their annotations
+  // are shown either way, and say that they are not verified when this is false.
+  verified: boolean
+  // A live layer row of theirs is held. With `layer` null, this version cannot read it.
+  hasLayer: boolean
+  layer: CaptureAnnotations | null
+  pins: AnnotationPin[]
+  deletedPins: number[]
+  // The ids of the same deleted pins, which a copy of one can still name (settleCopies).
+  deletedPinIds?: string[]
+  // This installation's own, which came back in an archive beside a colleague's with no author. The
+  // report prints them, although no signature here can verify them.
+  restored?: boolean
 }
 
 export type AutoCaptureMode = 'auto' | 'notify' | 'per-case'

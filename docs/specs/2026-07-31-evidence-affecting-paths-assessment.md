@@ -168,6 +168,13 @@ the launched browser signs that rule onto each `launched-passive` Capture's entr
 `passiveRule`, so a wrong choice is a wrong signed statement of why a page was taken. Neither file
 matched an entry before these rows.
 
+On 2026-12-18 five files that decide which annotations an export draws were added at blocking tier
+with #2549 and #2550: `src/main/services/reportAnnotations.ts`, `src/shared/annotationGroups.ts`,
+`src/shared/annotationCopies.ts`, and the export dialog's `AnnotationChoices.tsx` and
+`UndrawnPrompt.tsx`. They decide whether a Redaction covers the report's image, who the report names
+for a pin, what it says it left out, and what the Operator is told before agreeing to an export
+without it. None of the five matched an entry before these rows.
+
 On 2026-11-09 the rows that stale-closed issues had left unwritten were added. The selection
 bar (`extension/src/selectionBar.ts`, ruling W25 on #967) and the two files of the capture
 interface suppression protocol (`captureSuppression.ts`, `captureHygiene.ts`) joined Acquisition
@@ -405,6 +412,9 @@ independent of the Operator who holds it.
 | `src/main/services/annotations.ts` | blocking | Persists annotation shapes incl. redaction rects burned into exports |
 | `src/main/services/burnAnnotations.ts` | blocking | Composites annotations/redactions onto exported pixels |
 | `src/main/services/renderAnnotationsSvg.ts` | blocking | Shape rendering for burn-in — a wrong redact rect leaks or destroys content |
+| `src/main/services/reportAnnotations.ts` | blocking | Decides which members' annotations and Redactions each report image carries, what its legend lists, and when an image is left out. Added 2026-12-18 |
+| `src/shared/annotationCopies.ts` | blocking | Decides which annotations that two layers hold are drawn, and which author the report names for each. Added 2026-12-18 |
+| `src/shared/annotationGroups.ts` | blocking | Maps each kind of annotation to the export switch that leaves it out; a Redaction in another group would be left out by the wrong switch. Added 2026-12-18 |
 | `src/main/services/noteAnchorResolver.ts` | blocking | Binds notes to hash-covered text |
 | `src/shared/noteDoc.ts` | blocking | Note document model + text derivation (feeds FTS and exported reports) |
 | `src/shared/noteAnchor.ts` | blocking | Anchor model deciding which evidence a note points at |
@@ -428,6 +438,8 @@ independent of the Operator who holds it.
 | `src/main/services/packageFile.ts` | blocking | Hashes each file an export encloses and reads it again for the zip and the report's screenshot, stopping the export when the second read differs. Added 2026-11-28 (#932) |
 | `src/main/services/csvEscape.ts` | blocking | Escaping behind CSV exports of case data |
 | `src/renderer/components/export/ExportDialog.tsx` | blocking | Export options directly shape the package. Narrowed from `src/renderer/components/export/**` on 2026-08-23. See the tier amendment |
+| `src/renderer/components/export/AnnotationChoices.tsx` | blocking | The switches that choose which annotations the report draws, Redactions among them. Added 2026-12-18 |
+| `src/renderer/components/export/UndrawnPrompt.tsx` | blocking | Names the Captures whose annotations cannot be drawn and asks before the export goes on without them. Added 2026-12-18 |
 
 ### AI analysis
 

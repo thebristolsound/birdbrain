@@ -46,6 +46,7 @@ import {
   DialogFooter
 } from '@renderer/components/ui'
 import { useAppStore } from '@renderer/stores/appStore'
+import { useLayersStore } from '@renderer/components/captures/annotation/layersStore'
 import { useViewWidth } from '@renderer/components/investigate/useViewWidth'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
@@ -156,6 +157,18 @@ export function CapturesRoute() {
   const sessionPanel = sessionView !== null
   const { view, setView } = useCaptureView()
   const { collapsed: listCollapsed, setCollapsed: setListCollapsed } = useListColumnCollapsed()
+  // Annotating folds the list to its rail without touching the saved choice, so leaving brings
+  // it back at the width it had. Expanding the rail while annotating unfolds it for that sitting.
+  const annotating = useAppStore((s) => s.annotating)
+  const [listOpenedWhileAnnotating, setListOpenedWhileAnnotating] = useState(false)
+  const [wasAnnotating, setWasAnnotating] = useState(annotating)
+  if (annotating !== wasAnnotating) {
+    setWasAnnotating(annotating)
+    setListOpenedWhileAnnotating(false)
+  }
+  const listFolded = listCollapsed || (annotating && !listOpenedWhileAnnotating)
+  // Leaving the screen ends annotating, so the next visit opens for reading.
+  useEffect(() => () => useAppStore.getState().setAnnotating(false), [])
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   // The capture the note composer is open for, rather than a bare boolean: a
@@ -252,7 +265,7 @@ export function CapturesRoute() {
     () =>
       visibleCaptureColumns({
         waybackActive,
-        listCollapsed,
+        listCollapsed: listFolded,
         detailsCollapsed: panelDisplayedCollapsed,
         hasSelection: selectedCapture !== null,
         sessionPanel,
@@ -260,7 +273,7 @@ export function CapturesRoute() {
       }),
     [
       waybackActive,
-      listCollapsed,
+      listFolded,
       panelDisplayedCollapsed,
       selectedCapture,
       sessionPanel,
@@ -299,6 +312,18 @@ export function CapturesRoute() {
     else if (sessionPanel) setSessionCollapsed(false)
     else toggleUserPref()
   }
+
+  // Open Layers, in the message a try at changing another member's annotation raises, shows the
+  // details with their Layers tab, opening a folded panel (#2547).
+  const openLayersSeq = useLayersStore((s) => s.openSeq)
+  const handledLayersSeq = useRef(openLayersSeq)
+  useEffect(() => {
+    if (openLayersSeq === handledLayersSeq.current) return
+    handledLayersSeq.current = openLayersSeq
+    if (panelDisplayedCollapsed) expandPanel('details')
+    else setRightTab('details')
+    // Only a new press acts; the panel it reads is the one current then.
+  }, [openLayersSeq])
 
   async function handleDelete() {
     if (!selectedCaptureId) return
@@ -411,7 +436,10 @@ export function CapturesRoute() {
           icon={Camera}
           testId="capture-list-rail"
           count={captures.length}
-          onExpand={() => setListCollapsed(false)}
+          onExpand={() => {
+            setListCollapsed(false)
+            if (annotating) setListOpenedWhileAnnotating(true)
+          }}
           onPrev={goPrev}
           onNext={goNext}
           canGoPrev={currentIndex > 0}

@@ -63,7 +63,11 @@ import {
   importAnnotationPinRows
 } from '@main/services/annotations'
 import { listDerivedFilesForCase } from '@main/services/db/derivedFileRepo'
-import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
+import {
+  CASE_ARCHIVE_SCHEMA_VERSION,
+  exportCaseArchive,
+  importCaseArchive
+} from '@main/services/caseArchive'
 import { verifyCaseDerivedFiles } from '@main/services/exhibits'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import { ensureCaseDir, getStorageRoot, initStorage } from '@main/services/storage'
@@ -257,6 +261,7 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
           updated_by: 'Op'
         }
       ],
+      [],
       identity
     )
     importAnnotationPinRows(
@@ -300,7 +305,7 @@ describe('case archive round-trip fidelity (repo bulk ops)', () => {
       importSelectorRows(src.selectors, ctx)
       importSelectorMatchRows(src.selectorMatches, ctx)
       importCaptureFavoriteRows(src.captureFavorites, ctx)
-      importAnnotationRows(src.annotations, ctx)
+      importAnnotationRows(src.annotations, src.annotationPins, ctx)
       importAnnotationPinRows(src.annotationPins, ctx)
       importExtractedDataRows(src.extractedData, ctx)
       importWaybackRefRows(src.captureArchiveRefs, ctx)
@@ -732,7 +737,7 @@ describe('case archive round-trip of the Transaction Record and PDF', () => {
     expect(zip.get(`files/${CAPTURE_ID}.warc.gz`)).toEqual(ENGINE_FILES.transactionRecord)
     expect(zip.get(`files/${CAPTURE_ID}.pdf`)).toEqual(ENGINE_FILES.pdf)
     const header = JSON.parse(zip.get('package.json')!.toString('utf-8'))
-    expect(header.schemaVersion).toBe(17)
+    expect(header.schemaVersion).toBe(CASE_ARCHIVE_SCHEMA_VERSION)
   })
 
   it('restores both files under the id the Capture keeps', async () => {

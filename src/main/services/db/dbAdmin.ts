@@ -8,19 +8,21 @@ import {
   parseArtifactFilename,
   type CaptureStore
 } from '@main/services/captureStore'
-import { listSharedCaseIds } from '@main/services/db/caseRepo'
 import { deleteExhibit } from '@main/services/db/exhibitRepo'
 import {
   assertLiveReference,
   danglingReferences,
   deletedCaptureCase,
-  removeCaptureDependents,
-  removeCaseDependents,
+  listSharedCaseIds,
   removeExhibitDependents
 } from '@main/services/db/workingRowRepo'
+import {
+  removeCaptureDependentsSigned,
+  removeCaseDependentsSigned
+} from '@main/services/sharing/workingRows'
 import { buildCsv } from '@main/services/csvEscape'
 import { parseNoteAnchor } from '@shared/noteAnchor'
-import { assertAnchorInCase } from '@main/services/db/noteRepo'
+import { assertAnchorInCase, emptyPinOfRemovedNote } from '@main/services/db/noteRepo'
 import { assertMentionsInCase, rewriteReferencesForNote } from '@main/services/db/noteReferenceRepo'
 import { extractNoteMentions, noteDocToText, parseNoteDoc, type NoteMention } from '@shared/noteDoc'
 import type { DbStats, DbTableRowsParams, DbTableRowsResult, OrphanReport } from '@shared/ipc'
@@ -517,8 +519,10 @@ export function deleteRow(table: string, pk: Record<string, string>): boolean {
   const run = db.transaction(() => {
     // What the keys cascaded before v41 (#1877). A Shared Case's rows were
     // refused above, so these are rows of a Case nobody shared.
-    if (table === 'captures' && typeof pk.id === 'string') removeCaptureDependents(pk.id)
-    if (table === 'cases' && typeof pk.id === 'string') removeCaseDependents([pk.id])
+    if (table === 'captures' && typeof pk.id === 'string') removeCaptureDependentsSigned(pk.id)
+    if (table === 'cases' && typeof pk.id === 'string') removeCaseDependentsSigned([pk.id])
+    // While the Note is still there to name its pin.
+    if (table === 'notes' && typeof pk.id === 'string') emptyPinOfRemovedNote(pk.id)
     return db.prepare(`DELETE FROM "${table}" WHERE ${whereClauses}`).run(...values)
   })
 
@@ -630,7 +634,7 @@ export function purgeArchived(): { casesDeleted: number; capturesDeleted: number
     const archived = db.prepare('SELECT id FROM cases WHERE archived = 1').all() as Array<{
       id: string
     }>
-    removeCaseDependents(archived.map(({ id }) => id))
+    removeCaseDependentsSigned(archived.map(({ id }) => id))
     return db.prepare('DELETE FROM cases WHERE archived = 1').run()
   })()
 
@@ -787,7 +791,7 @@ export function cleanOrphans(report: OrphanReport): {
       // note links go first, as the keys took them before v41 (#1877); a
       // Shared Case's Captures never reach here.
       removeExhibitDependents(orphan.id)
-      removeCaptureDependents(orphan.id)
+      removeCaptureDependentsSigned(orphan.id)
       deleteExhibit(orphan.id)
       return db.prepare(`DELETE FROM "${orphan.table}" WHERE id = ?`).run(orphan.id)
     })

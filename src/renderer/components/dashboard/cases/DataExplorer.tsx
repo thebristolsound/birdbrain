@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Search, ShieldCheck, Upload, X } from 'lucide-react'
@@ -12,6 +12,7 @@ import {
 import {
   exhibitInventoryQueryOptions,
   manifestSnapshotQueryOptions,
+  storedImageQueryOptions,
   useVerifyAll
 } from '@renderer/lib/api/exhibits'
 import {
@@ -38,6 +39,12 @@ import {
 } from '@renderer/components/data/toolReportModel'
 import { ExtractedTextTab } from '@renderer/components/data/ExtractedTextTab'
 import { HeadersTlsTab, hasHeadersOrTls } from '@renderer/components/data/HeadersTlsTab'
+import {
+  IMAGE_TAB_HINT,
+  ImageExhibitEditor,
+  ImageTab,
+  type ImageAnnotations
+} from '@renderer/components/data/ImageTab'
 import { MhtmlPartsTab } from '@renderer/components/data/MhtmlPartsTab'
 import { PARTS_TAB_HINT } from '@renderer/components/data/mhtmlPartsModel'
 import {
@@ -162,6 +169,24 @@ function MhtmlPartsRead({ captureId, anchored }: { captureId: string; anchored: 
   )
 }
 
+// Mounted only while its tab shows, as the parts read is.
+function StoredImageRead({
+  caseId,
+  id,
+  name,
+  annotations
+}: {
+  caseId: string
+  id: string
+  name: string
+  annotations?: ImageAnnotations
+}) {
+  const { data, isPending, isError, error, refetch } = useQuery(storedImageQueryOptions(caseId, id))
+  if (isError) return <ReadFailed what="the image" error={error} onRetry={() => void refetch()} />
+  if (isPending) return <p className="p-4 text-xs text-text-muted">Reading the stored image…</p>
+  return <ImageTab name={name} result={data} annotations={annotations} />
+}
+
 export function DataExplorer() {
   const { caseId } = useParams({ from: '/cases/$caseId/data' })
   const [node, setNode] = useState<DataNodeKey>('data-sources')
@@ -192,6 +217,7 @@ export function DataExplorer() {
     data: inventory,
     isLoading,
     isError: inventoryFailed,
+    isFetching: inventoryFetching,
     error: inventoryError,
     refetch: refetchInventory
   } = useQuery(exhibitInventoryQueryOptions(caseId))
@@ -320,6 +346,38 @@ export function DataExplorer() {
   // is empty.
   const shownRow = tableRows.find((row) => row.id === selectedId) ?? tableRows[0]
   const selectedRow = shownRow?.raw ?? null
+
+  // The image Exhibit being annotated (#2552), whose editor takes the table's and the strip's
+  // place. Another row, or another node, ends it.
+  const [annotatingId, setAnnotatingId] = useState<string | null>(null)
+  if (annotatingId !== null && annotatingId !== selectedRow?.id) setAnnotatingId(null)
+  const stopAnnotating = useCallback(() => setAnnotatingId(null), [])
+  // The image Exhibit whose annotations the Operator hid, as a Capture's are (#2543): reading
+  // and annotating share it, and another image opens with its own shown.
+  const [hiddenOn, setHiddenOn] = useState<string | null>(null)
+  const annotatedImage =
+    selectedRow?.entity === 'exhibit' && selectedRow.kind === 'image' ? selectedRow : null
+  const overlayVisible = annotatedImage === null || hiddenOn !== annotatedImage.id
+  const setOverlayVisible = (next: boolean) =>
+    setHiddenOn(next ? null : (annotatedImage?.id ?? null))
+  // An image Exhibit opened at one of its pins from a pin note or the pin note search (#2540),
+  // whatever the table shows. It waits for the inventory, and one this Case does not hold is
+  // dropped, so it cannot open on a later visit.
+  const imageRequest = useAppStore((s) => s.imageRequest)
+  const takeImageRequest = useAppStore((s) => s.takeImageRequest)
+  useEffect(() => {
+    if (imageRequest === null || !inventory) return
+    const held = inventory.rows.some((row) => row.entity === 'exhibit' && row.id === imageRequest)
+    if (!held && inventoryFetching) return
+    takeImageRequest()
+    if (!held) return
+    setNode('data-sources')
+    setQuery('')
+    setMultiIds(new Set())
+    setSelectedId(imageRequest)
+    setAnnotatingId(imageRequest)
+    setHiddenOn(null)
+  }, [imageRequest, inventory, inventoryFetching, takeImageRequest])
   const selectedCapture =
     selectedRow?.entity === 'exhibit' ? captureById.get(selectedRow.id) : undefined
   const { data: extractedText, isPending: textPending } = useQuery({
@@ -532,6 +590,37 @@ export function DataExplorer() {
   // A tab with no data for the row's kind is absent, not empty (#1150).
   const tabs: ArtifactTab[] = []
   if (selectedRow) {
+    // A pooled image too, so the Operator sees what a Commit would anchor.
+    if (selectedRow.entity !== 'derived-file' && selectedRow.kind === 'image') {
+      tabs.push({
+        id: 'image',
+        label: 'Image',
+        hint: IMAGE_TAB_HINT,
+        content: (
+          <StoredImageRead
+            key={selectedRow.id}
+            caseId={caseId}
+            id={selectedRow.id}
+            name={selectedRow.name}
+            annotations={
+              annotatedImage
+                ? {
+                    exhibitId: annotatedImage.id,
+                    overlayVisible,
+                    toggleOverlay: () => setOverlayVisible(!overlayVisible),
+                    // Selects it as well: unselected, it shows only while it is the first row, and
+                    // a row a sync brings above it would end the edit.
+                    onAnnotate: () => {
+                      setSelectedId(annotatedImage.id)
+                      setAnnotatingId(annotatedImage.id)
+                    }
+                  }
+                : undefined
+            }
+          />
+        )
+      })
+    }
     // A zero-byte sidecar is no text, not one empty line.
     if (selectedCapture && typeof extractedText === 'string' && extractedText.length > 0) {
       tabs.push({
@@ -720,6 +809,15 @@ export function DataExplorer() {
           />
         ) : node === 'unreviewed' ? (
           <UnreviewedView caseId={caseId} onTotal={reportUnreviewed} />
+        ) : annotatedImage && annotatingId === annotatedImage.id ? (
+          <ImageExhibitEditor
+            caseId={caseId}
+            exhibitId={annotatedImage.id}
+            name={annotatedImage.name}
+            overlayVisible={overlayVisible}
+            setOverlayVisible={setOverlayVisible}
+            onDone={stopAnnotating}
+          />
         ) : (
           <>
             <section className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -63,6 +63,14 @@ interface AppState {
     lastError?: { message: string; timestamp: string }
   }
   commandPaletteOpen: boolean
+  // The search over the Case's pin notes (#2548): the text it opens with, or null while closed.
+  // `opening` tells one opening from the next, which can come during the exit animation.
+  pinSearch: { query: string; opening: number } | null
+  // A text handed to the Case's own search, which takes it and the caret. A new object each time,
+  // so the same text can be handed over twice.
+  caseSearchRequest: { query: string } | null
+  // An image Exhibit to open in its editor on the Data screen, which takes it (#2540).
+  imageRequest: string | null
   // The Case the launched browser's start dialog is open for, or null while it is closed or
   // open with no Case named.
   startDialogCaseId: string | null
@@ -98,6 +106,10 @@ interface AppState {
   // capture's tab (the full-width Wayback tab above all) onto the next.
   activeViewerTab: CaptureViewerTab
   viewerTabs: Record<string, CaptureViewerTab>
+  // Whether the Operator is annotating the selected Capture's screenshot. The route folds the
+  // Capture list for it and the viewer swaps its header. It holds only on the Screenshot tab, so
+  // selecting no Capture, or one that opens on another tab, ends it.
+  annotating: boolean
   // Which archive.org snapshot the Wayback compare shows on the right (#401).
   // It lives here because the panel that picks it is an aside of the captures
   // route while the pane that replays it is inside the viewer, and neither is
@@ -124,6 +136,12 @@ interface AppState {
   setExtensionConnection: (event: ExtensionConnectionEvent) => void
   setCommandPaletteOpen: (open: boolean) => void
   toggleCommandPalette: () => void
+  openPinSearch: (query?: string) => void
+  closePinSearch: () => void
+  searchWholeCase: (query: string) => void
+  takeCaseSearchRequest: () => void
+  openImageExhibit: (exhibitId: string) => void
+  takeImageRequest: () => void
   openStartDialog: (caseId: string) => void
   openStartDialogPicker: () => void
   closeStartDialog: () => void
@@ -139,6 +157,7 @@ interface AppState {
   unregisterOpenDialog: () => void
   setPanelCollapsedForced: (forced: boolean) => void
   setActiveViewerTab: (tab: CaptureViewerTab) => void
+  setAnnotating: (annotating: boolean) => void
   setWaybackSelection: (selection: WaybackSelection | null) => void
   setViewerHit: (hit: FieldHit | null) => void
   setSelectedCaptureId: (id: string | null) => void
@@ -172,10 +191,11 @@ function selectedCaptureState(
   captureTrail: string[] = [],
   unviewedTab: CaptureViewerTab = 'screenshot'
 ) {
-  return ({ viewerHit, viewerTabs }: AppState) => {
+  return ({ viewerHit, viewerTabs, annotating }: AppState) => {
     const activeViewerTab = (id && viewerTabs[id]) || unviewedTab
     return {
       selectedCaptureId: id,
+      annotating: annotating && id !== null && activeViewerTab === 'screenshot',
       viewerHit: viewerHit?.exhibitId === id ? viewerHit : null,
       activeViewerTab,
       // Recorded on open, not only on a tab click, so Back and a reselect return a
@@ -205,6 +225,8 @@ function capCaptureEvents(events: CaptureEvent[]): CaptureEvent[] {
   return kept.slice(0, MAX_CAPTURE_EVENTS)
 }
 
+let pinSearchOpenings = 0
+
 export const useAppStore = create<AppState>((set) => ({
   sessionActive: false,
   activeCaseId: null,
@@ -225,6 +247,9 @@ export const useAppStore = create<AppState>((set) => ({
   captureEvents: [],
   captureStats: { successCount: 0, failCount: 0, skipCount: 0 },
   commandPaletteOpen: false,
+  pinSearch: null,
+  caseSearchRequest: null,
+  imageRequest: null,
   startDialogCaseId: null,
   startDialogPicking: false,
   captureSessionPanelHidden: false,
@@ -239,6 +264,7 @@ export const useAppStore = create<AppState>((set) => ({
   panelCollapsedForced: false,
   activeViewerTab: 'screenshot',
   viewerTabs: {},
+  annotating: false,
   waybackSelection: null,
   viewerHit: null,
   viewerHitOpening: 0,
@@ -254,6 +280,13 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   toggleCommandPalette: () => set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
+  openPinSearch: (query = '') => set({ pinSearch: { query, opening: ++pinSearchOpenings } }),
+  closePinSearch: () => set({ pinSearch: null }),
+  // Closes the pin note search in the same step, so its focus goes back before the field takes it.
+  searchWholeCase: (query) => set({ pinSearch: null, caseSearchRequest: { query } }),
+  takeCaseSearchRequest: () => set({ caseSearchRequest: null }),
+  openImageExhibit: (exhibitId) => set({ imageRequest: exhibitId }),
+  takeImageRequest: () => set({ imageRequest: null }),
   openStartDialog: (caseId) => set({ startDialogCaseId: caseId, startDialogPicking: false }),
   openStartDialogPicker: () => set({ startDialogCaseId: null, startDialogPicking: true }),
   closeStartDialog: () => set({ startDialogCaseId: null, startDialogPicking: false }),
@@ -271,9 +304,14 @@ export const useAppStore = create<AppState>((set) => ({
   unregisterOpenDialog: () => set((s) => ({ openDialogCount: Math.max(0, s.openDialogCount - 1) })),
   setPanelCollapsedForced: (forced) => set({ panelCollapsedForced: forced }),
   setActiveViewerTab: (tab) =>
-    set(({ selectedCaptureId, viewerTabs }) => ({
+    set(({ selectedCaptureId, viewerTabs, annotating }) => ({
       activeViewerTab: tab,
-      viewerTabs: selectedCaptureId ? { ...viewerTabs, [selectedCaptureId]: tab } : viewerTabs
+      viewerTabs: selectedCaptureId ? { ...viewerTabs, [selectedCaptureId]: tab } : viewerTabs,
+      annotating: annotating && tab === 'screenshot'
+    })),
+  setAnnotating: (annotating) =>
+    set(({ selectedCaptureId, activeViewerTab }) => ({
+      annotating: annotating && selectedCaptureId !== null && activeViewerTab === 'screenshot'
     })),
   setWaybackSelection: (selection) => set({ waybackSelection: selection }),
   setViewerHit: (hit) => set((s) => ({ viewerHit: hit, viewerHitOpening: s.viewerHitOpening + 1 })),

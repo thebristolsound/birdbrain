@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase, updateCase } from '@main/services/db/caseRepo'
 import { insertCapture, setCaptureVerification } from '@main/services/db/captureRepo'
+import { upsertPin } from '@main/services/annotations'
 import { createNote, updateNote } from '@main/services/db/noteRepo'
 import { listRecentActivity } from '@main/services/db/activityRepo'
 import { MAX_RECENT_ACTIVITY_LIMIT } from '@shared/constants'
@@ -71,6 +72,20 @@ describe('activityRepo.listRecentActivity', () => {
         lastVerifiedStatus: 'verified'
       }
     ])
+  })
+
+  it('names a pin note by its pin and Capture', () => {
+    const c = createCase({ name: 'Alpha' })
+    const capture = insertCapture({
+      caseId: c.id,
+      url: 'https://example.com/notice',
+      title: 'Schedule change notice',
+      hash: 'abc',
+      timestamp: '2026-08-01T09:00:00.000Z'
+    })
+    const pin = upsertPin({ captureId: capture.id, body: 'See this' })
+    const note = listRecentActivity().find((e) => e.kind === 'note')
+    expect(note).toMatchObject({ noteId: pin.id, title: 'Pin 1 · Schedule change notice' })
   })
 
   it('reports note events dated by their last edit', () => {

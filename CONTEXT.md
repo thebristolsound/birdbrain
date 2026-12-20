@@ -269,15 +269,17 @@ An Operator's per-Capture bookmark, used to filter the capture list. Purely orga
 _Avoid_: pin, star.
 
 **Annotation**:
-A geometric shape drawn over a Capture's screenshot - rectangle, arrow, highlight, redaction, or pin.
+A mark on a Capture's screenshot or on an image Exhibit, such as a rectangle, arrow, highlight, text
+label, freehand stroke, Redaction or Pin. The image is never changed. An image Exhibit takes no
+Redaction until the report prints image Exhibits.
 _Avoid_: markup, drawing, note.
 
 **Pin**:
-A numbered Annotation carrying its own body text, so a mark on the image has a written explanation.
+A numbered Annotation whose written explanation is a **Note** in the Case: the Note has the Pin's id, author and Case, and appears in Notes beside every other Note. The Pin keeps a plain text copy of that Note for releases that do not read it, and shows that copy only while its author has written no Note for it.
 _Avoid_: callout, marker.
 
 **Redaction**:
-An Annotation that obscures a region. Burned into the reproduced image in `report.html` only - the stored original and the content-addressed copy inside the Evidence Package stay unannotated.
+An Annotation that obscures a region. Burned into the reproduced image in `report.html`, and into the screenshots a Working Copy copies, unless the Operator switches Redactions off for that export - the stored original and the content-addressed copy inside the Evidence Package stay unannotated.
 _Avoid_: blackout, mask, censor.
 
 **Mention**:
@@ -441,7 +443,7 @@ _Avoid_: risky change, core change, forensic change.
 
 - "hash" spans integrity and subject matter: **Entry Hash**, **Content Hash**, and **Package Hash** are integrity constructs, while the MD5/SHA-1/SHA-256 values under **Extracted Datum** are findings pulled out of page text. Qualify every use.
 
-- "pin" spans three unrelated actions: a **Pin** is a numbered Annotation with body text; a **Wayback Ref** is "pinned" corroboration; and bookmarking a Capture in the list is a **Favorite**, never a pin. Any capture-list action labelled "pin" is a Favorite.
+- "pin" spans three unrelated actions: a **Pin** is a numbered Annotation explained by its **Note**; a **Wayback Ref** is "pinned" corroboration; and bookmarking a Capture in the list is a **Favorite**, never a pin. Any capture-list action labelled "pin" is a Favorite.
 
 - "Signals" is the user-facing name of the screen that shows Selectors and Tags together. The domain terms are **Selector** and **Tag** everywhere else (lifecycles, Persisted Match, routes, repos, schemas); "signal" is not a domain term, appears in code only in that screen's component names and its coverage strip, and never in schemas, channel names, or domain discussion.
 

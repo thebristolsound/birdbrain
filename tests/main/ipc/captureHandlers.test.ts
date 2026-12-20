@@ -8,6 +8,8 @@ import { BatchCrossCaseError } from '@main/services/captureLifecycle'
 import { OperatorNameRequiredError } from '@main/services/operatorName'
 import type { Capture } from '@shared/types'
 
+const REDACTION = { kind: 'redact', id: 'r', x: 1, y: 1, w: 5, h: 5, mode: 'solid' }
+
 const captureRepo = vi.hoisted(() => ({
   listCaptures: vi.fn(),
   getCapture: vi.fn(),
@@ -21,11 +23,13 @@ const captureRepo = vi.hoisted(() => ({
 const exhibitRepo = vi.hoisted(() => ({ getExhibit: vi.fn() }))
 const selectorRepo = vi.hoisted(() => ({ getCaptureMatchingSelectors: vi.fn() }))
 const annotations = vi.hoisted(() => ({
-  getAnnotations: vi.fn(),
-  saveAnnotations: vi.fn(),
-  deleteAnnotations: vi.fn(),
-  upsertPin: vi.fn(),
-  deletePin: vi.fn()
+  getAnnotationsOf: vi.fn(),
+  getAnnotationsByAuthor: vi.fn(),
+  saveAnnotationsOf: vi.fn(),
+  deleteAnnotationsOf: vi.fn(),
+  upsertPinOf: vi.fn(),
+  deletePinOf: vi.fn(),
+  restorePinOf: vi.fn()
 }))
 const defaultCaptureStore = vi.hoisted(() => ({
   readArtifact: vi.fn(),
@@ -41,6 +45,8 @@ const resolveTrustedTime = vi.hoisted(() => vi.fn())
 const readCaptureLinks = vi.hoisted(() => vi.fn())
 const readMhtmlParts = vi.hoisted(() => vi.fn())
 const readCaptureMethodFacts = vi.hoisted(() => vi.fn())
+// No Capture of these tests was deleted, unless a test says otherwise.
+const captureDeletion = vi.hoisted(() => vi.fn((): { deletedBy: string | null } | null => null))
 
 vi.mock('@main/services/db/captureRepo', () => captureRepo)
 vi.mock('@main/services/db/exhibitRepo', () => exhibitRepo)
@@ -56,6 +62,7 @@ vi.mock('@main/services/trustedTime', () => ({ resolveTrustedTime }))
 vi.mock('@main/services/captureLinks', () => ({ readCaptureLinks }))
 vi.mock('@main/services/mhtmlParts', () => ({ readMhtmlParts }))
 vi.mock('@main/services/captureMethodFacts', () => ({ readCaptureMethodFacts }))
+vi.mock('@main/services/sharing/captureDeletedBy', () => ({ captureDeletion }))
 
 const { captureHandlers } = await import('@main/ipc/captureHandlers')
 
@@ -230,13 +237,41 @@ describe('captureHandlers', () => {
     })
   })
 
-  it('forwards all five annotations:* channels to the annotations module', () => {
+  // The report draws no image Exhibit.
+  it('answers for an image Exhibit with its annotations alone', () => {
     const { handlers } = setup()
-    annotations.getAnnotations.mockReturnValue({ annotations: null, pins: [] })
-    annotations.saveAnnotations.mockReturnValue({ id: 'ann-1' })
-    annotations.upsertPin.mockReturnValue({ id: 'pin-1' })
+    const bundle = { annotations: null, pins: [], deletedPins: [] }
+    annotations.getAnnotationsOf.mockReturnValue(bundle)
+    expect(handlers['annotations:get'](caller, 'image-1')).toEqual(bundle)
+  })
 
-    expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({ annotations: null, pins: [] })
+  it('forwards all six annotations:* channels to the annotations module, which routes by id', () => {
+    const { handlers } = setup()
+    // #2546: the editor's read carries every other author's layer beside this installation's.
+    annotations.getAnnotationsOf.mockReturnValue({ annotations: null, pins: [], others: [] })
+    // #2549: and why the report could not draw them, as the export finds it.
+    annotations.getAnnotationsByAuthor.mockReturnValue([
+      {
+        own: false,
+        name: 'B',
+        hue: 1,
+        verified: false,
+        received: false,
+        shapes: [REDACTION],
+        pins: [],
+        deletedPinIds: []
+      }
+    ])
+    annotations.saveAnnotationsOf.mockReturnValue({ id: 'ann-1' })
+    annotations.upsertPinOf.mockReturnValue({ id: 'pin-1' })
+
+    expect(handlers['annotations:get'](caller, 'cap-1')).toEqual({
+      annotations: null,
+      pins: [],
+      others: [],
+      undrawn: { reason: 'The signature of a Redaction by B does not verify.', redaction: true }
+    })
+    expect(annotations.getAnnotationsOf).toHaveBeenCalledWith('cap-1', '/storage')
     expect(
       handlers['annotations:save'](caller, {
         captureId: 'cap-1',
@@ -248,10 +283,81 @@ describe('captureHandlers', () => {
     expect(handlers['annotations:upsertPin'](caller, { captureId: 'cap-1', body: 'note' })).toEqual(
       { id: 'pin-1' }
     )
-    handlers['annotations:deletePin'](caller, 'pin-1')
+    handlers['annotations:deletePin'](caller, 'pin-1', 'cap-1')
+    annotations.restorePinOf.mockReturnValue({ id: 'pin-1', number: 1 })
+    expect(handlers['annotations:restorePin'](caller, 'pin-1', 'cap-1')).toEqual({
+      id: 'pin-1',
+      number: 1
+    })
     handlers['annotations:delete'](caller, 'cap-1')
 
-    expect(annotations.deletePin).toHaveBeenCalledWith('pin-1')
-    expect(annotations.deleteAnnotations).toHaveBeenCalledWith('cap-1')
+    expect(annotations.deletePinOf).toHaveBeenCalledWith('pin-1', 'cap-1')
+    expect(annotations.restorePinOf).toHaveBeenCalledWith('pin-1', 'cap-1')
+    expect(annotations.deleteAnnotationsOf).toHaveBeenCalledWith('cap-1')
+  })
+
+  it('passes on a refused save of a Capture this database holds unchanged', () => {
+    const { handlers } = setup()
+    const refused = Object.assign(new Error('attempt to write a readonly database'), {
+      code: 'SQLITE_READONLY'
+    })
+    annotations.saveAnnotationsOf.mockImplementation(() => {
+      throw refused
+    })
+    expect(() =>
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    ).toThrow(refused)
+    expect(captureDeletion).toHaveBeenCalledWith('cap-1', '/storage')
+  })
+
+  // #2535: the editor's banner names the member who deleted the Capture.
+  it.each([
+    ['names the member who deleted it', 'R. Vance'],
+    ['names nobody when no other member did', null]
+  ])('refuses a save of a Capture deleted from a Shared Case, and %s', (_title, deletedBy) => {
+    const { handlers } = setup()
+    annotations.saveAnnotationsOf.mockImplementation(() => {
+      throw Object.assign(new Error('FOREIGN KEY constraint failed'), {
+        code: 'SQLITE_CONSTRAINT_FOREIGNKEY'
+      })
+    })
+    captureDeletion.mockReturnValueOnce({ deletedBy })
+    let thrown: unknown
+    try {
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(IpcFailure)
+    expect(thrown).toMatchObject({ code: 'CAPTURE_DELETED', message: deletedBy ?? '' })
+  })
+
+  it('passes the save refusal on when finding who deleted the Capture fails too', () => {
+    const { handlers } = setup()
+    const refused = Object.assign(new Error('database or disk is full'), { code: 'SQLITE_FULL' })
+    annotations.saveAnnotationsOf.mockImplementation(() => {
+      throw refused
+    })
+    captureDeletion.mockImplementationOnce(() => {
+      throw new Error('EACCES: permission denied')
+    })
+    expect(() =>
+      handlers['annotations:save'](caller, {
+        captureId: 'cap-1',
+        shapes: [],
+        imageWidth: 100,
+        imageHeight: 100
+      })
+    ).toThrow(refused)
   })
 })

@@ -1,0 +1,129 @@
+import { useId } from 'react'
+import { CircleAlert, Info } from 'lucide-react'
+import type { AnnotationSummary } from '@shared/types'
+import type { AnnotationGroup } from '@shared/annotationGroups'
+import { Switch } from '@renderer/components/ui'
+import { RedactionIcon } from '@renderer/components/captures/annotation/RedactionIcon'
+import { captureCount } from '@renderer/components/export/captureCount'
+
+// The approved wording (#2550).
+const KINDS: ReadonlyArray<readonly [Exclude<AnnotationGroup, 'redactions'>, string]> = [
+  ['boxes', 'Rectangles and arrows'],
+  ['highlights', 'Highlights'],
+  ['labels', 'Text labels'],
+  ['strokes', 'Free-draw'],
+  ['pins', 'Pins and notes']
+]
+const REDACTIONS_EVIDENCE =
+  'Solid black in the report only. The Evidence Package keeps every original.'
+const REDACTIONS_WORKING_COPY =
+  'Solid black in the report and in the copied screenshots. The Case keeps every original.'
+const EVERY_MEMBER = "Includes every member's annotations. Legends name each author."
+
+interface AnnotationChoicesProps {
+  // Absent while it is read, and when the read failed: the switches still work, without counts.
+  summary: AnnotationSummary | undefined
+  // How many Captures the export covers.
+  total: number | undefined
+  without: ReadonlySet<AnnotationGroup>
+  onSwitch: (group: AnnotationGroup, on: boolean) => void
+  workingCopy: boolean
+  sharedCase: boolean
+}
+
+/** The annotations the report draws: a switch for each group, and Redactions on their own. */
+export function AnnotationChoices({
+  summary,
+  total,
+  without,
+  onSwitch,
+  workingCopy,
+  sharedCase
+}: AnnotationChoicesProps) {
+  const id = useId()
+  const redactions = summary?.groups.redactions ?? 0
+  const unverified = summary?.unverifiedAuthors ?? []
+  return (
+    <section className="mb-4" aria-labelledby={`${id}-heading`} data-testid="export-annotations">
+      <h3 id={`${id}-heading`} className="mb-2 text-sm text-text-muted">
+        Annotations in the report
+        {summary && total !== undefined && ` · ${summary.captureCount} of ${captureCount(total)}`}
+      </h3>
+      <ul className="overflow-hidden rounded-md border border-border">
+        {KINDS.map(([group, label]) => (
+          <li
+            key={group}
+            className="flex items-center gap-2 border-b border-border px-3 py-2 last:border-b-0"
+          >
+            <span id={`${id}-${group}`} className="text-sm font-medium text-text-primary">
+              {label}
+            </span>
+            {summary && (
+              <span
+                className="font-mono text-[11px] text-text-muted"
+                data-testid={`export-annotations-${group}`}
+              >
+                {summary.groups[group]}
+              </span>
+            )}
+            <Switch
+              className="ml-auto"
+              aria-labelledby={`${id}-${group}`}
+              checked={!without.has(group)}
+              onChange={(on) => onSwitch(group, on)}
+            />
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex items-start gap-2 rounded-md border border-border-strong px-3 py-2">
+        <span className="mt-0.5 shrink-0 text-text-primary">
+          <RedactionIcon />
+        </span>
+        <div className="min-w-0 flex-1">
+          <span id={`${id}-redactions`} className="text-sm font-medium text-text-primary">
+            Redactions
+          </span>
+          {summary && (
+            <span
+              className="ml-2 font-mono text-[11px] text-text-muted"
+              data-testid="export-annotations-redactions"
+            >
+              {redactions > 0
+                ? `${redactions} on ${captureCount(summary.redactedCaptureCount)}`
+                : '0'}
+            </span>
+          )}
+          <p id={`${id}-redactions-line`} className="text-xs text-text-secondary">
+            {workingCopy ? REDACTIONS_WORKING_COPY : REDACTIONS_EVIDENCE}
+          </p>
+        </div>
+        <Switch
+          className="mt-0.5"
+          aria-labelledby={`${id}-redactions`}
+          aria-describedby={`${id}-redactions-line`}
+          checked={!without.has('redactions')}
+          onChange={(on) => onSwitch('redactions', on)}
+        />
+      </div>
+      {sharedCase && (
+        <p className="mt-2 flex gap-1.5 text-[11px] text-text-muted">
+          <Info aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+          {EVERY_MEMBER}
+        </p>
+      )}
+      {/* Not approved yet: the report names the same authors. */}
+      {unverified.length > 0 && (
+        <p
+          className="mt-2 flex gap-1.5 text-[11px] text-warning-fg"
+          data-testid="export-annotations-unverified"
+        >
+          <CircleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+          <span className="min-w-0 break-words">
+            Left out, because their signatures did not verify: annotations by{' '}
+            {unverified.join(', ')}.
+          </span>
+        </p>
+      )}
+    </section>
+  )
+}

@@ -23,6 +23,16 @@ export const manifestSnapshotQueryOptions = (caseId: string) =>
     enabled: !!caseId
   })
 
+// A stored image (#2551). Read on every open and dropped on close: it can be a 100 MB file, and
+// an answer kept by id could outlive the file it was read from.
+export const storedImageQueryOptions = (caseId: string, id: string) =>
+  queryOptions({
+    queryKey: queryKeys.storedImage(caseId, id),
+    queryFn: () => birdbrain.exhibits.readImage(caseId, id),
+    staleTime: 0,
+    gcTime: 0
+  })
+
 export function useExhibitsMutations(caseId: string) {
   const queryClient = useQueryClient()
 

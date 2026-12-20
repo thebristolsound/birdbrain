@@ -61,7 +61,11 @@ export const queryKeys = {
   notes: (caseId: string) => ['notes', caseId] as const,
   noteCount: (caseId: string) => ['notes', 'count', caseId] as const,
   notesSearch: (caseId: string, query: string) => ['notes', 'search', caseId, query] as const,
+  // Under the note search's prefix, so whatever makes one stale makes the other stale too.
+  pinNoteSearch: (caseId: string, query: string) =>
+    ['notes', 'search', caseId, 'pins', query] as const,
   noteReferenceEdges: (caseId: string) => ['notes', 'referenceEdges', caseId] as const,
+  captureDeletions: (caseId: string) => ['notes', 'captureDeletions', caseId] as const,
   extractedDataCategories: (caseId: string) => ['extractedData', 'categories', caseId] as const,
   extractedDataSubcategories: (caseId: string, category: string) =>
     ['extractedData', 'subcategories', caseId, category] as const,
@@ -70,6 +74,7 @@ export const queryKeys = {
   extractedDataCount: (caseId: string) => ['extractedData', 'count', caseId] as const,
   extractedDataSearch: (caseId: string, query: string) =>
     ['extractedData', 'search', caseId, query] as const,
+  annotationsAll: ['annotations'] as const,
   annotations: (captureId: string) => ['annotations', captureId] as const,
   // The Exhibit model's read paths (ADR-0023). One inventory per case, one
   // manifest snapshot per case; a verify result is keyed per Exhibit so the
@@ -77,6 +82,7 @@ export const queryKeys = {
   exhibitInventory: (caseId: string) => ['exhibits', 'inventory', caseId] as const,
   exhibitVerification: (caseId: string, exhibitId: string) =>
     ['exhibits', 'verification', caseId, exhibitId] as const,
+  storedImage: (caseId: string, id: string) => ['exhibits', 'image', caseId, id] as const,
   manifestSnapshot: (caseId: string) => ['manifest', 'snapshot', caseId] as const,
   // A pooled file read as a tool report (#2443): one reading per pooled row.
   stagingToolReport: (caseId: string, stagingId: string) =>

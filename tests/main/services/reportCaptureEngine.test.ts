@@ -81,7 +81,7 @@ function reportData(captures: Capture[], extra: Partial<ReportData> = {}): Repor
     captures,
     verifications: [],
     screenshots: new Map(),
-    pins: new Map(),
+    annotations: new Map(),
     installationId: 'install-1',
     operatorName: 'Casey Operator',
     operatorRole: '',

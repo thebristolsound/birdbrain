@@ -2290,7 +2290,7 @@ describe("the runbook's receipt block under a plain shell", () => {
     // verify.sh's pem() trims only the ends, so a blank inside a line makes another key.
     {
       name: 'a member exported the package under a key with a blank inside a line',
-      damage: () => exportedByMember(memberPem().replace('\n', ' \n')),
+      damage: () => exportedByMember(memberPem().split('\n').join(' \n')),
       says: `MEMBER CHAIN MISSING: ${memberChain} (member RM)`
     },
     {

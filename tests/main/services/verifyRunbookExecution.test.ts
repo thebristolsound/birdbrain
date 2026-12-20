@@ -2149,6 +2149,7 @@ describe("the runbook's receipt block under a plain shell", () => {
   // passed. These chains carry no receipt, so each status comes from the roster alone. The
   // block reads no signature, so the entries appended here go unsigned.
   const OTHER_ID = 'installation-other-2254'
+  const REVOKED_ID = 'installation-revoked-2254'
   const entriesOf = (path: string): Array<Record<string, unknown>> =>
     readFileSync(join(dir, path), 'utf-8')
       .trim()
@@ -2263,6 +2264,17 @@ describe("the runbook's receipt block under a plain shell", () => {
       name: 'a revoked member whose chain a merge named before the revoke is missing',
       damage: () =>
         append('manifest.jsonl', memberAdd(OTHER_ID, 'OT'), merge(OTHER_ID), revoke(OTHER_ID)),
+      says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
+    },
+    {
+      name: 'a never-merged member is missing after another member is revoked',
+      damage: () =>
+        append(
+          'manifest.jsonl',
+          memberAdd(OTHER_ID, 'OT'),
+          memberAdd(REVOKED_ID, 'XX'),
+          revoke(REVOKED_ID)
+        ),
       says: `MEMBER CHAIN MISSING: ${memberChainPath(OTHER_ID)} (member OT)`
     },
     {

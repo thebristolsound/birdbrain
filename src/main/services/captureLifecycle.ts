@@ -37,7 +37,9 @@ import type {
   AuthorChain,
   CaptureChainEntry,
   CaptureEntryContext,
-  ManifestImportEntry
+  CaseChains,
+  ManifestImportEntry,
+  SharedCaseSnapshot
 } from '@main/services/manifest'
 import { captureRowOf } from '@main/services/captureRow'
 import { reconcileCaptureTrustedTime, resolveTrustedTime } from '@main/services/trustedTime'
@@ -417,7 +419,9 @@ export interface CaptureLifecycle {
   // written while it did — between #580 and #614 — carry its `pipeline-test`;
   // older ones hold its capture entry with no deletion at all. Throws
   // OperatorNameRequiredError, writing nothing, when a `deletion` entry is due and no
-  // operator name is set (X47); `deleteMany` reports the same refusal as an outcome.
+  // operator name is set (X47), and UnconfirmedExhibitIdError, writing nothing, when no signed
+  // record confirms the id the entry would name the Capture by (ADR-0059); `deleteMany` reports
+  // both refusals as outcomes.
   delete: (captureId: string, reason?: string) => Promise<boolean>
   // Batch delete over a same-case id set (#394). Prefix-commit over the manifest
   // chain: one ordinary deletion entry per capture, in order, until the first
@@ -464,12 +468,13 @@ interface DeleteOneResult {
   cause?: unknown
 }
 
-// What a `deletion` entry needs from the case's own chain: the id it names the Capture by, and
-// whether the Capture's `capture` entry is in the chain's current segment, from its last `import`
-// on. A member reads another member's chain only from there, so a Capture before it, one this
-// copy imported, never reached any other member (#1877).
+// What a `deletion` entry needs from the case's own chain: the id it names the Capture by, or
+// undefined when no signed record confirms one (ADR-0059), and whether the Capture's `capture`
+// entry is in the chain's current segment, from its last `import` on. A member reads another
+// member's chain only from there, so a Capture before it, one this copy imported, never reached
+// any other member (#1877).
 interface DeletionChain {
-  idOf: (capture: Capture) => string
+  idOf: (capture: Capture) => string | undefined
   reachesMembers: (capture: Capture) => boolean
 }
 
@@ -1069,6 +1074,89 @@ export function signedCaptureId(
   return describes({ caseId, rowId: captureId }, row) ? captureId : id
 }
 
+// The ids `capture` and `exhibit` entries acquired an Exhibit under (ADR-0059, rule 1). No other
+// entry naming an id, a `deletion` among them, confirms it.
+export function acquiredIds(entries: readonly Record<string, unknown>[]): Set<string> {
+  const ids = new Set<string>()
+  for (const { type, captureId, exhibitId } of entries) {
+    const id = type === 'capture' ? captureId : type === 'exhibit' ? exhibitId : undefined
+    if (typeof id === 'string') ids.add(id)
+  }
+  return ids
+}
+
+// The ids the Case's chains acquired an Exhibit under: the local Manifest's, and those of every
+// member and lineage chain, which are read only when the local ones do not answer.
+export interface CaseAcquiredIds {
+  local: ReadonlySet<string>
+  others: () => ReadonlySet<string>
+}
+
+// Every entry the Shared Case walk accepted, the set Package Verification reads beside the local
+// Manifest. Empty for a Case nobody shared or forked.
+export function acceptedEntries(shared: SharedCaseSnapshot): Record<string, unknown>[] {
+  return [...(shared.verification?.entries.values() ?? [])].flat()
+}
+
+// The id a signed entry may name an Exhibit by (ADR-0059): its own id when the local Manifest
+// acquired it under that id; else the one Chain Id the anchored id map renamed to it, when one of
+// the Case's chains acquired that id; else its own id when another of the Case's chains acquired
+// it. Undefined otherwise, and the writer refuses. `custody` is a verified read of the local
+// Manifest, or undefined when that does not verify: no rename is confirmed then (rule 6). It and
+// the id maps are read at most once, and only for a row the local ids do not answer.
+export function confirmedIdResolver(
+  caseDir: string,
+  custody: () => Custody | undefined,
+  acquired: CaseAcquiredIds
+): (row: { id: string; caseId: string }) => string | undefined {
+  let verified: { custody: Custody | undefined } | undefined
+  const renamedTo = new Map<string, Map<string, string[]>>()
+  const chainIdsOf = ({ id, caseId }: { id: string; caseId: string }): string[] => {
+    verified ??= { custody: custody() }
+    if (!verified.custody) return []
+    let byRow = renamedTo.get(caseId)
+    if (!byRow) {
+      byRow = new Map()
+      const map = readAnchoredIdMap(caseDir, caseId, verified.custody) ?? {}
+      for (const [from, to] of Object.entries(map)) {
+        if (typeof to === 'string' && from !== to) byRow.set(to, [...(byRow.get(to) ?? []), from])
+      }
+      renamedTo.set(caseId, byRow)
+    }
+    return byRow.get(id) ?? []
+  }
+  const isAcquired = (id: string): boolean => acquired.local.has(id) || acquired.others().has(id)
+  return (row) => {
+    if (acquired.local.has(row.id)) return row.id
+    const renamed = chainIdsOf(row).filter(isAcquired)
+    if (renamed.length === 1) return renamed[0]
+    if (renamed.length === 0 && acquired.others().has(row.id)) return row.id
+    return undefined
+  }
+}
+
+// `confirmedIdResolver` over one read of a Case directory's chains.
+export function caseIdResolver(
+  caseDir: string,
+  chains: CaseChains
+): (row: { id: string; caseId: string }) => string | undefined {
+  const { own } = chains
+  let others: ReadonlySet<string> | undefined
+  return confirmedIdResolver(caseDir, () => (own.chain.valid ? own : undefined), {
+    local: acquiredIds(own.entries),
+    others: () => (others ??= acquiredIds(acceptedEntries(chains.shared())))
+  })
+}
+
+// A delete refused because the Case's signed records do not confirm the id its `deletion` entry
+// would name the Capture by (ADR-0059, rule 2). Nothing was written and the Capture is intact.
+export class UnconfirmedExhibitIdError extends Error {
+  constructor(public readonly captureId: string) {
+    super(`No signed record confirms the id of Capture ${captureId}`)
+    this.name = 'UnconfirmedExhibitIdError'
+  }
+}
+
 // The id-collision remap archive import wrote into this case directory, read
 // back ONLY when its digest matches the `idMapSha256` the import's signed entry
 // anchors — an unanchored file in the case directory must not be able to point
@@ -1327,6 +1415,10 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
       if (!operatorName) {
         return { outcome: { captureId, status: 'rejected', reason: 'operator_name_required' } }
       }
+      const signedId = deletionChain.idOf(capture)
+      if (signedId === undefined) {
+        return { outcome: { captureId, status: 'rejected', reason: 'unconfirmed_id' } }
+      }
       const caseDir = store.caseDir(capture.caseId)
       const headBefore = getManifestHead(caseDir).nextIndex
       let stage: 'artifacts' | 'db' = 'artifacts'
@@ -1334,7 +1426,7 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         await withDeletionEntry(
           caseDir,
           {
-            captureId: deletionChain.idOf(capture),
+            captureId: signedId,
             caseId: capture.caseId,
             contentHash: capture.hash,
             operatorId: getInstallationId(),
@@ -1404,33 +1496,38 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
   // The id each `deletion` entry names its Capture by, and whether the Capture
   // reaches other members, for one delete or one batch under the case slot. A
   // batch appends only `deletion` entries, so the existing entries and imports
-  // stay fixed across it, and one verified read, taken for the first MHTML row,
-  // serves every row. So does one read of the id maps, taken for the first
-  // renamed row: deleting rows can only relax that read, never tighten it, so
-  // the batch keeps the stricter answer. Only an archive import writes an
-  // `import` entry, and it writes the anchored id map beside it, so without
-  // that file every row keeps its own id, every chained Capture is in the
-  // current segment, and no chain is read.
+  // stay fixed across it, and one read serves every row. A row whose own id a
+  // `capture` or `exhibit` entry of the local Manifest acquired keeps it, read
+  // from the raw lines with no verification: where the chain does not verify,
+  // the row's own id is what rule 6 of ADR-0059 signs anyway. Any other row
+  // takes one verified read, for the first such row, and one read of the id
+  // maps: deleting rows can only relax that read, never tighten it, so the batch
+  // keeps the stricter answer. Only an archive import writes an `import` entry,
+  // and it writes the anchored id map beside it, so without that file every
+  // chained Capture is in the current segment.
   function deletionChainOf(caseDir: string): DeletionChain {
-    const chained = (capture: Capture): boolean => capture.manifestIndex !== undefined
-    if (!existsSync(join(caseDir, IMPORT_ID_MAP_FILENAME))) {
-      return { idOf: ({ id }) => id, reachesMembers: chained }
-    }
-    let read: { own: AuthorChain; describes: ReturnType<typeof rowDescriber> } | undefined
+    let local: Set<string> | undefined
+    let read: { own: AuthorChain; confirmed: ReturnType<typeof caseIdResolver> } | undefined
     const readOnce = (): NonNullable<typeof read> => {
       if (!read) {
-        const { own } = readCaseChains(caseDir)
-        read = { own, describes: rowDescriber(caseDir, own) }
+        const chains = readCaseChains(caseDir)
+        read = { own: chains.own, confirmed: caseIdResolver(caseDir, chains) }
       }
       return read
     }
+    const mapped = existsSync(join(caseDir, IMPORT_ID_MAP_FILENAME))
     return {
       idOf: (capture) => {
-        const { own, describes } = readOnce()
-        return own.chain.valid ? signedCaptureId(capture, own.entries, describes) : capture.id
+        local ??= acquiredIds(readManifestSnapshot(caseDir).entries)
+        if (local.has(capture.id)) return capture.id
+        const { own, confirmed } = readOnce()
+        // A delete on a Case whose local Manifest does not verify keeps signing the row's own id
+        // (ADR-0059, rule 6).
+        return own.chain.valid ? confirmed(capture) : capture.id
       },
       reachesMembers: ({ manifestIndex }) =>
-        manifestIndex !== undefined && entryReachesMembers(manifestIndex, readOnce().own.imports)
+        manifestIndex !== undefined &&
+        (!mapped || entryReachesMembers(manifestIndex, readOnce().own.imports))
     }
   }
 
@@ -1911,6 +2008,9 @@ export function createCaptureLifecycle(deps: CaptureLifecycleDeps): CaptureLifec
         if (cause !== undefined && !(cause instanceof ManifestRollback)) throw cause
         if (outcome.status === 'rejected' && outcome.reason === 'operator_name_required') {
           throw new OperatorNameRequiredError()
+        }
+        if (outcome.status === 'rejected' && outcome.reason === 'unconfirmed_id') {
+          throw new UnconfirmedExhibitIdError(captureId)
         }
         return outcome.status === 'deleted' || outcome.status === 'deleted_unmanifested'
       })

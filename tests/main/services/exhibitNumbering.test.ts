@@ -468,9 +468,10 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
       })
     }
 
-    it('reports a repeat that a renumber after the import assigns under the renamed id', async () => {
+    it('reports a repeat that a renumber after the import assigns under the chain id', async () => {
       // The source was never backfilled, so the imported chain holds no
-      // renumber and the one appended here names the rows by their new ids.
+      // renumber, and the one appended here names each renamed row by the id
+      // the anchored id map confirms (ADR-0059).
       ingestPreX46(1)
       ingestPreX46(2)
       const newCaseId = await importCopy()
@@ -487,8 +488,8 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
         {
           category: 'repeated-exhibit-number',
           exhibitNumber: 2,
-          exhibitIds: [renamed?.id, 'other'],
-          reason: expect.stringContaining(`${renamed?.id}, other`)
+          exhibitIds: ['pre-x46-2', 'other'],
+          reason: expect.stringContaining('pre-x46-2, other')
         }
       ])
     })
@@ -536,6 +537,88 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
       expect(result.status).toBe('chain-broken')
       expect(result.reason).toBe('Exhibit not anchored in manifest chain')
       expect(result.exceptions).toBeUndefined()
+    })
+  })
+
+  // ADR-0059, rule 2: the one-time `renumber` entry names an Exhibit only by a confirmed id.
+  describe('the renumber of a renamed import (#2283)', () => {
+    function renumberOf(dir: string): Record<string, unknown> | undefined {
+      return manifestLines(dir).find((line) => line.type === 'renumber')
+    }
+
+    // Two Captures from before X46, one with an entry and one with none, imported while the
+    // source is present, so the import renames both rows.
+    async function renamedPreX46(): Promise<{ newCaseId: string; legacyRow: string }> {
+      ingestPreX46(1)
+      insertCapture({
+        id: 'no-entry',
+        caseId,
+        url: 'https://example.com/no-entry',
+        title: 'no-entry',
+        hash: createHash('sha256').update('no-entry').digest('hex'),
+        timestamp: '2026-09-01T10:00:00.000Z'
+      })
+      const archivePath = join(tempDir, 'renumber.birdbrain')
+      await exportCaseArchive(caseId, archivePath)
+      const { newCaseId } = await importCaseArchive(archivePath)
+      const legacyRow = listExhibits(newCaseId).find((row) => row.manifestSeq === null)!.id
+      expect(legacyRow).not.toBe('no-entry')
+      return { newCaseId, legacyRow }
+    }
+
+    it('numbers a renamed row under the id its anchored id map confirms', async () => {
+      const { newCaseId, legacyRow } = await renamedPreX46()
+
+      const result = await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+
+      expect(result.renumbered).toBe(true)
+      expect(renumberOf(join(storageRoot, newCaseId))?.assignments).toEqual([
+        { exhibitId: 'pre-x46-1', exhibitNumber: 1, manifestIndex: 0 },
+        { exhibitId: legacyRow, exhibitNumber: 2 }
+      ])
+    })
+
+    it('leaves out, and logs, a renamed row no signed record confirms', async () => {
+      const { newCaseId, legacyRow } = await renamedPreX46()
+      const dir = join(storageRoot, newCaseId)
+      rmSync(join(dir, IMPORT_ID_MAP_FILENAME))
+      const { logger } = await import('@main/services/logger')
+      const warned = vi.spyOn(logger, 'warn')
+      const renamed = listExhibits(newCaseId).find((row) => row.manifestSeq !== null)!.id
+
+      const result = await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+
+      expect(result.renumbered).toBe(true)
+      // The Capture with no Manifest Entry keeps its number under its row id (ADR-0023).
+      expect(renumberOf(dir)?.assignments).toEqual([{ exhibitId: legacyRow, exhibitNumber: 2 }])
+      expect(warned).toHaveBeenCalledWith('exhibits', 'exhibits.renumber_unconfirmed_id', {
+        caseId: newCaseId,
+        exhibitId: renamed
+      })
+      expect(verifyManifestChain(dir).valid).toBe(true)
+      warned.mockRestore()
+    })
+
+    // Rule 6: on a Case whose local Manifest does not verify, the renumber is written as before.
+    it('numbers every row under its row id on a Case whose Manifest does not verify', async () => {
+      const { newCaseId, legacyRow } = await renamedPreX46()
+      const dir = join(storageRoot, newCaseId)
+      rmSync(join(dir, IMPORT_ID_MAP_FILENAME))
+      const lines = manifestLines(dir).map((line) =>
+        line.type === 'capture' ? { ...line, url: 'https://tampered.example' } : line
+      )
+      writeFileSync(
+        join(dir, MANIFEST_FILENAME),
+        lines.map((line) => JSON.stringify(line)).join('\n') + '\n'
+      )
+      const renamed = listExhibits(newCaseId).find((row) => row.manifestSeq !== null)!.id
+
+      await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+
+      expect(renumberOf(dir)?.assignments).toEqual([
+        { exhibitId: renamed, exhibitNumber: 1, manifestIndex: 0 },
+        { exhibitId: legacyRow, exhibitNumber: 2 }
+      ])
     })
   })
 })

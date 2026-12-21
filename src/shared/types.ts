@@ -1357,6 +1357,11 @@ export const LOG_CODES = [
   // The same backfill holding a Case back because no operator name is set (X47): it signs
   // nothing for that Case and runs again once a name is saved.
   'exhibits.backfill_deferred',
+  // The same backfill leaving an Exhibit out of the Case's `renumber` entry, or signing no
+  // thumbnail `derivation` entry for it, because no signed record of the Case confirms the id
+  // the entry would name it by (ADR-0059).
+  'exhibits.renumber_unconfirmed_id',
+  'exhibits.thumbnail_unconfirmed_id',
   // Emptying the note of this installation's deleted pins in a Case nobody shared failed at
   // startup for one Case (#2538). The note stays until the next launch tries again; the first
   // share and a Case Archive still leave it out.

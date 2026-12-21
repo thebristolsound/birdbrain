@@ -19,17 +19,15 @@ import {
   readCaseChains,
   readManifestSnapshot,
   withManifestEntry,
-  type AuthorChain,
   type CaptureChainEntry
 } from '@main/services/manifest'
-import { rowDescriber } from '@main/services/captureLifecycle'
+import { caseIdResolver } from '@main/services/captureLifecycle'
 import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
 import { trimmedOperatorName } from '@main/services/operatorName'
 import { getInstallationId } from '@main/services/installationId'
 import { renderThumbnail } from '@main/services/thumbnails'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
-import { ManifestEntrySchema } from '@shared/schemas'
 import type { Exhibit } from '@shared/types'
 import { inCasePath } from '../../packages/evidence-package-layout/index'
 
@@ -87,6 +85,33 @@ function operator(operatorName: string, toolVersion: string): Operator {
   return { operatorId: getInstallationId(), operatorName, toolVersion }
 }
 
+// One assignment of the `renumber` entry: the Exhibit, and the id the entry numbers it under.
+interface Renumbering {
+  exhibit: Exhibit
+  exhibitId: string
+}
+
+// The ids the `renumber` entry numbers the Exhibits `awaitingRenumber` returns under (ADR-0059).
+// A Capture with no Manifest Entry keeps its number under its row id (ADR-0023), and so does
+// every Exhibit of a Case whose local Manifest does not verify (rule 6). Any other Exhibit is
+// numbered under its confirmed id, and one that has none is left out and logged: the entry is
+// written once, so it stays unnumbered.
+function renumberings(caseId: string, caseDir: string, exhibits: Exhibit[]): Renumbering[] {
+  const chains = readCaseChains(caseDir)
+  if (!chains.own.chain.valid)
+    return exhibits.map((exhibit) => ({ exhibit, exhibitId: exhibit.id }))
+  const confirmed = caseIdResolver(caseDir, chains)
+  return exhibits.flatMap((exhibit) => {
+    const exhibitId = exhibit.manifestSeq === null ? exhibit.id : confirmed(exhibit)
+    if (exhibitId !== undefined) return [{ exhibit, exhibitId }]
+    logger.warn('exhibits', 'exhibits.renumber_unconfirmed_id', {
+      caseId: ident(caseId),
+      exhibitId: ident(exhibit.id)
+    })
+    return []
+  })
+}
+
 // Appends the Case's single `renumber` entry (X18), listing the Exhibits
 // `awaitingRenumber` returns in number order. `manifestIndex` is OMITTED for a
 // Capture with no Manifest Entry, which is how the chain records that its
@@ -94,15 +119,15 @@ function operator(operatorName: string, toolVersion: string): Operator {
 function appendRenumberEntry(
   caseId: string,
   caseDir: string,
-  exhibits: Exhibit[],
+  numbered: Renumbering[],
   who: Operator
 ): void {
   initManifest(caseDir)
   appendManifestEntry(caseDir, {
     type: 'renumber',
     caseId,
-    assignments: exhibits.map((exhibit) => ({
-      exhibitId: exhibit.id,
+    assignments: numbered.map(({ exhibit, exhibitId }) => ({
+      exhibitId,
       exhibitNumber: exhibit.exhibitNumber,
       ...(exhibit.manifestSeq !== null ? { manifestIndex: exhibit.manifestSeq } : {})
     })),
@@ -192,32 +217,15 @@ function verifiedParent(
   return { screenshot: bytes, contentHash: chainEntry.contentHash }
 }
 
-// The id a `derivation` entry names the Capture by: the `captureId` of its own
-// verified `capture` entry when an import renamed the row (#1814). Both package
-// verifiers look a derivation's parent up among the ids active entries carry,
-// so an entry signed under the row's new id names a parent no entry anchors.
-// The rename is accepted only through `entryDescribesRow`'s rule, the custody
-// records and the id map the import anchored, never through an editable row
-// column. Any other row, a native Capture included, keeps its own id.
-function signedParentId(
-  exhibit: Exhibit,
-  own: AuthorChain,
-  describes: ReturnType<typeof rowDescriber>
-): string {
-  const { manifestSeq } = exhibit
-  if (manifestSeq === null || !own.chain.captureEntriesByIndex.has(manifestSeq)) return exhibit.id
-  const parsed = ManifestEntrySchema.safeParse(own.entries[manifestSeq])
-  if (!parsed.success || parsed.data.type !== 'capture') return exhibit.id
-  const { caseId, captureId } = parsed.data
-  if (captureId === exhibit.id) return exhibit.id
-  return describes({ caseId, rowId: captureId }, exhibit) ? captureId : exhibit.id
-}
-
 // One Capture whose thumbnail has no `derived_files` row yet, with what its
-// `derivation` entry would be written against.
+// `derivation` entry would be written against. `parentId` is the id the entry
+// names the Capture by: the `captureId` of its own `capture` entry when an
+// import renamed the row (#1814), since both package verifiers look a
+// derivation's parent up among the ids active entries carry. Undefined when no
+// signed record confirms one (ADR-0059): no entry is signed for it then.
 interface PendingThumbnail {
   exhibit: Exhibit
-  parentId: string
+  parentId: string | undefined
   chainEntry: CaptureChainEntry | undefined
   prior: PriorDerivation | undefined
 }
@@ -233,9 +241,10 @@ function thumbnailsPending(
   store: CaptureStore,
   caseDir: string
 ): PendingThumbnail[] {
-  const own = readCaseChains(caseDir).own
+  const chains = readCaseChains(caseDir)
+  const { own } = chains
   const prior = priorDerivations(caseDir)
-  const describes = rowDescriber(caseDir, own)
+  const confirmed = caseIdResolver(caseDir, chains)
   const pending: PendingThumbnail[] = []
   for (const exhibit of exhibits) {
     if (exhibit.kind !== 'capture') continue
@@ -249,7 +258,8 @@ function thumbnailsPending(
       exhibit.manifestSeq === null
         ? undefined
         : own.chain.captureEntriesByIndex.get(exhibit.manifestSeq)
-    const parentId = signedParentId(exhibit, own, describes)
+    // A broken chain anchors nothing, so the row keeps its own id for the lookups below.
+    const parentId = own.chain.valid ? confirmed(exhibit) : exhibit.id
     const { rel } = store.thumbnailPaths(exhibit.caseId, exhibit.id)
     pending.push({
       exhibit,
@@ -258,7 +268,9 @@ function thumbnailsPending(
       // An entry for the row's own file, under either id: the signed one is what
       // this build writes, the row's own is what a build before #1814 wrote.
       prior:
-        prior.get(derivationKey(parentId, THUMBNAIL_DERIVATION, rel)) ??
+        (parentId === undefined
+          ? undefined
+          : prior.get(derivationKey(parentId, THUMBNAIL_DERIVATION, rel))) ??
         prior.get(derivationKey(exhibit.id, THUMBNAIL_DERIVATION, rel))
     })
   }
@@ -268,11 +280,12 @@ function thumbnailsPending(
 // Whether `backfillThumbnail` would sign a `derivation` entry for one of them:
 // it has no entry on the chain yet and a parent the signed chain vouches for.
 function wouldSignDerivation(
-  { exhibit, chainEntry, prior }: PendingThumbnail,
+  { exhibit, parentId, chainEntry, prior }: PendingThumbnail,
   store: CaptureStore
 ): boolean {
   return (
     prior === undefined &&
+    parentId !== undefined &&
     verifiedParent(exhibit.caseId, exhibit.id, store, chainEntry) !== undefined
   )
 }
@@ -327,6 +340,14 @@ async function backfillThumbnail(
       manifestSeq: null
     })
     return 'unanchored'
+  }
+
+  if (parentId === undefined) {
+    logger.warn('exhibits', 'exhibits.thumbnail_unconfirmed_id', {
+      caseId: ident(exhibit.caseId),
+      exhibitId: ident(exhibit.id)
+    })
+    return 'skipped'
   }
 
   // The operator gate (X47), at the branch that signs: the Case-wide check ran on an earlier
@@ -422,7 +443,8 @@ async function backfillCaseInSlot(
   const { entries } = readManifestSnapshot(caseDir)
   // At most one per Case, and none when every Exhibit's own entry carries its
   // number: a Case begun since X46 has nothing to renumber.
-  const unnumbered = hasRenumberEntry(entries) ? [] : awaitingRenumber(exhibits, entries)
+  const awaiting = hasRenumberEntry(entries) ? [] : awaitingRenumber(exhibits, entries)
+  const unnumbered = awaiting.length === 0 ? [] : renumberings(caseId, caseDir, awaiting)
   if (!operatorName) {
     // A Case that needs a signed entry gets no thumbnail rows either, signed or
     // not, so the run once a name is saved does the Case in one pass. Any other

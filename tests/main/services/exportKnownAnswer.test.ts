@@ -18,12 +18,12 @@ import { createCaptureLifecycle, ingestMhtmlCapture } from '@main/services/captu
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
 import { commitStagedFiles, uploadToStaging } from '@main/services/staging'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
-import { generateReport } from '@main/services/export'
+import { generateReport, UnconfirmedSelection } from '@main/services/export'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import * as signingKey from '@main/services/signingKey'
 import { readStoredZip } from '@main/services/zipRead'
-import { MANIFEST_FILENAME } from '@shared/constants'
+import { IMPORT_ID_MAP_FILENAME, MANIFEST_FILENAME } from '@shared/constants'
 import { WORKING_COPY_MARKER_FILENAME } from '@shared/schemas'
 import { canonicalStringify } from '@shared/verify'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
@@ -799,6 +799,57 @@ describe.skipIf(sep !== '/')('export known answers', () => {
     expect(indexed.sort()).toEqual([source.page.id, source.plain.id, source.engine.id].sort())
     expect(answer.verification.outcome).toBe('verified')
     expectKnownAnswer('renamed-rows', answer)
+  })
+
+  // ADR-0059, rule 3: a selection signs each Exhibit under its confirmed id, here the one the
+  // anchored id map renames to the row. Without the map nothing confirms it, and the same
+  // selection refuses and writes nothing.
+  it('pins a selection whose rows an import renamed, signed under their confirmed ids', async () => {
+    const source = await seedLocalCase()
+    ids.scope(0x6000)
+    at('2026-11-03T12:00:00.000Z')
+    const archive = join(tempDir, 'source.birdbrain')
+    await exportCaseArchive(source.caseId, archive)
+    ids.scope(0x6001)
+    at('2026-11-03T13:00:00.000Z')
+    const { newCaseId } = await importCaseArchive(archive)
+    const rowOf = (hash: string): string =>
+      listExhibits(newCaseId).find(({ contentHash }) => contentHash === hash)!.id
+    const selected = [rowOf(source.page.hash), rowOf(source.attachment.contentHash)]
+    expect(selected).not.toContain(source.page.id)
+    expect(selected).not.toContain(source.attachment.id)
+
+    const { answer, exportEntry } = await exportZip(newCaseId, {
+      include: include(),
+      exportClass: 'evidence',
+      captureIds: selected
+    })
+
+    expect(exportEntry).toMatchObject({
+      scope: 'selection',
+      captureIds: [source.page.id, source.attachment.id]
+    })
+    expect(answer.verification.outcome).toBe('verified')
+    expectKnownAnswer('renamed-rows-selection', answer)
+
+    rmSync(join(caseDirOf(newCaseId), IMPORT_ID_MAP_FILENAME))
+    const before = readFileSync(join(caseDirOf(newCaseId), MANIFEST_FILENAME))
+    const outputPath = join(tempDir, 'refused.zip')
+    await expect(
+      generateReport(
+        newCaseId,
+        {
+          include: include(),
+          exportClass: 'evidence',
+          captureIds: selected,
+          format: 'zip',
+          outputPath
+        },
+        lifecycle
+      )
+    ).rejects.toThrow(UnconfirmedSelection)
+    expect(existsSync(outputPath)).toBe(false)
+    expect(readFileSync(join(caseDirOf(newCaseId), MANIFEST_FILENAME))).toEqual(before)
   })
 
   // The three selections the Export dialog submits for a whole Case with its purpose field

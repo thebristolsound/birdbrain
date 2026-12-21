@@ -471,6 +471,56 @@
       "ce44e7e53d32f192b0a50ded303db5572c351f8cf99d9aa04729ff496cf630ee 62 pages/00000000-0000-4000-8000-000200000001_thumb.jpg"
     ]
   },
+  "renamed-rows-selection": {
+    "zipSha256": "f712ea10c37f07726f370e82337fc2119caad722d082d80ec0926751c0ce5660",
+    "packageHash": "b129ece62c9a679f9f6da52b3d79cc118587fbb565cdafdd6ba2a9889da92cca",
+    "verification": {
+      "outcome": "verified",
+      "checks": [
+        "pass manifest chain",
+        "pass export entry",
+        "pass export scope",
+        "pass evidence.json valid",
+        "pass capture 00000000-0000-4000-8000-000200000001 content",
+        "skip capture 00000000-0000-4000-8000-000200000001 screenshot",
+        "skip capture 00000000-0000-4000-8000-000200000001 transaction record",
+        "skip capture 00000000-0000-4000-8000-000200000001 pdf",
+        "pass capture 00000000-0000-4000-8000-000200000001 timestamp",
+        "skip capture 00000000-0000-4000-8000-000300000001",
+        "skip capture 0196f7a2-aaaa-bbbb-cccc-000000000003",
+        "pass exhibit 00000000-0000-4000-8000-000500000003",
+        "pass exhibit 00000000-0000-4000-8000-000500000003 timestamp",
+        "skip exhibit 00000000-0000-4000-8000-000500000004",
+        "pass derivation thumbnail of 00000000-0000-4000-8000-000200000001",
+        "skip derivation text of 00000000-0000-4000-8000-000500000004",
+        "pass evidence.json head",
+        "pass evidence.json coverage",
+        "pass evidence.json exhibits",
+        "pass evidence.json derived files",
+        "pass evidence.json artifact sweep",
+        "pass package hash"
+      ]
+    },
+    "members": [
+      "4df25ffd54780a424dc45a24622cc10a5ee5570223bc9aa1e5fcd6eebb5d280c 778 export-entry.json",
+      "e924184e6d40e3004761ddd7b254d4e34e110380724cacddb63124ea232226c6 6918 evidence.json",
+      "a99b2e75b03daf45e5dcbe63d12ae3b6ff36d2d91e4c443aa094aa2ff096a299 154 timestamps/00000000-0000-4000-8000-000200000001.tst",
+      "e7049feb6593b2582784449949f45771dba6e82cff8c46efd2af88f9cd91302e 154 timestamps/00000000-0000-4000-8000-000500000003.tst",
+      "0783fd30ed712d24b613f377da529ab1144fb2d8c7aada34008cd4947411a393 10026 manifest.jsonl",
+      "b62a62e991fac804b770b9d32b05f101e760f6022be5cf50d4e04f75d92bd387 41026 report.html",
+      "c42489dea35e0c8eefbb965d234e9408d5ea39c80e991578c8dda7c77eeae529 17005 certification.html",
+      "c1b596cdf432534ade61ffd4d1ae938478935dfa4eda099576cf7981d9fb5765 451 signing-public-key.pem",
+      "ae52c08e0d2db2349774124b27206a98783f9ddcfb8839c9952294b6507ce26f 39273 VERIFY.md",
+      "c716b5bdae0227b411442cbd325526f62d2eae0faa9e300bad6bbeadb92ed8a9 84184 verify.sh",
+      "984bdfcd3ebfcbf946ada64b7430853077a8cdeb467b17e2c21cf4d231f27da5 812 notes.md",
+      "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b 1 tsa-intermediates.pem",
+      "ce7d6b44f5d510391be98c8d76b18709400a30cd87659bfebe1c6f97ff5181ee 1988 tsa-root.pem",
+      "10924dd775a16a8c8f53db52d2e04d82be03c3cd44c1b930d13fe01b8bf108ff 43 pages/00000000-0000-4000-8000-000200000001.mhtml",
+      "39e3318861ffb25a3d561f365887507e61974d27237fd0400f28e7a1b7dc7d82 40 screenshots/39e3318861ffb25a3d561f365887507e61974d27237fd0400f28e7a1b7dc7d82.png",
+      "ffe85aefd0cb525069c431f39cfd2917075b09d990b6647c49f7c4be3c6e7caa 35 attachments/00000000-0000-4000-8000-000500000003.zip",
+      "ce44e7e53d32f192b0a50ded303db5572c351f8cf99d9aa04729ff496cf630ee 62 pages/00000000-0000-4000-8000-000200000001_thumb.jpg"
+    ]
+  },
   "report-html": {
     "sha256": "04b832d45a4d8b4a9f49152425b7c4a202c0f8b72c740aeec0c00dd895b6e6b0",
     "bytes": 56870

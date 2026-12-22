@@ -599,6 +599,61 @@ describe('Exhibit Numbers from the chain (#1270)', () => {
       warned.mockRestore()
     })
 
+    // The entry is written once, so the warning comes with it and not from a run that writes none.
+    it('logs a row it leaves out once, when the entry is written after a name is saved', async () => {
+      const { newCaseId } = await renamedPreX46()
+      const dir = join(storageRoot, newCaseId)
+      rmSync(join(dir, IMPORT_ID_MAP_FILENAME))
+      updateSettings({ operatorName: '' })
+      const { logger } = await import('@main/services/logger')
+      const warned = vi.spyOn(logger, 'warn')
+      const unconfirmedWarnings = (): number =>
+        warned.mock.calls.filter(([, code]) => code === 'exhibits.renumber_unconfirmed_id').length
+
+      expect(await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })).toMatchObject({
+        skipped: 'operator_name_required'
+      })
+      expect(unconfirmedWarnings()).toBe(0)
+
+      updateSettings({ operatorName: 'Test Operator' })
+      await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+      await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+      expect(unconfirmedWarnings()).toBe(1)
+      warned.mockRestore()
+    })
+
+    it('writes no entry and logs nothing while no row is confirmed, then numbers it', async () => {
+      ingestPreX46(1)
+      const archivePath = join(tempDir, 'unconfirmed.birdbrain')
+      await exportCaseArchive(caseId, archivePath)
+      const { newCaseId } = await importCaseArchive(archivePath)
+      const dir = join(storageRoot, newCaseId)
+      const mapPath = join(dir, IMPORT_ID_MAP_FILENAME)
+      const map = readFileSync(mapPath)
+      rmSync(mapPath)
+      const { logger } = await import('@main/services/logger')
+      const warned = vi.spyOn(logger, 'warn')
+
+      for (let launch = 0; launch < 2; launch++) {
+        expect((await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })).renumbered).toBe(
+          false
+        )
+      }
+      expect(warned).not.toHaveBeenCalledWith(
+        'exhibits',
+        'exhibits.renumber_unconfirmed_id',
+        expect.anything()
+      )
+      expect(renumberOf(dir)).toBeUndefined()
+
+      writeFileSync(mapPath, map)
+      expect((await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })).renumbered).toBe(true)
+      expect(renumberOf(dir)?.assignments).toEqual([
+        { exhibitId: 'pre-x46-1', exhibitNumber: 1, manifestIndex: 0 }
+      ])
+      warned.mockRestore()
+    })
+
     // Rule 6: on a Case whose local Manifest does not verify, the renumber is written as before.
     it('numbers every row under its row id on a Case whose Manifest does not verify', async () => {
       const { newCaseId, legacyRow } = await renamedPreX46()

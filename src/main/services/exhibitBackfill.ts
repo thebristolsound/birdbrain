@@ -94,22 +94,28 @@ interface Renumbering {
 // The ids the `renumber` entry numbers the Exhibits `awaitingRenumber` returns under (ADR-0059).
 // A Capture with no Manifest Entry keeps its number under its row id (ADR-0023), and so does
 // every Exhibit of a Case whose local Manifest does not verify (rule 6). Any other Exhibit is
-// numbered under its confirmed id, and one that has none is left out and logged: the entry is
-// written once, so it stays unnumbered.
-function renumberings(caseId: string, caseDir: string, exhibits: Exhibit[]): Renumbering[] {
+// numbered under its confirmed id, and one that has none is returned as `unconfirmed`, to be
+// left out of the entry.
+function renumberings(
+  caseDir: string,
+  exhibits: Exhibit[]
+): { numbered: Renumbering[]; unconfirmed: Exhibit[] } {
   const chains = readCaseChains(caseDir)
-  if (!chains.own.chain.valid)
-    return exhibits.map((exhibit) => ({ exhibit, exhibitId: exhibit.id }))
+  if (!chains.own.chain.valid) {
+    return {
+      numbered: exhibits.map((exhibit) => ({ exhibit, exhibitId: exhibit.id })),
+      unconfirmed: []
+    }
+  }
   const confirmed = caseIdResolver(caseDir, chains)
-  return exhibits.flatMap((exhibit) => {
+  const numbered: Renumbering[] = []
+  const unconfirmed: Exhibit[] = []
+  for (const exhibit of exhibits) {
     const exhibitId = exhibit.manifestSeq === null ? exhibit.id : confirmed(exhibit)
-    if (exhibitId !== undefined) return [{ exhibit, exhibitId }]
-    logger.warn('exhibits', 'exhibits.renumber_unconfirmed_id', {
-      caseId: ident(caseId),
-      exhibitId: ident(exhibit.id)
-    })
-    return []
-  })
+    if (exhibitId === undefined) unconfirmed.push(exhibit)
+    else numbered.push({ exhibit, exhibitId })
+  }
+  return { numbered, unconfirmed }
 }
 
 // Appends the Case's single `renumber` entry (X18), listing the Exhibits
@@ -444,13 +450,14 @@ async function backfillCaseInSlot(
   // At most one per Case, and none when every Exhibit's own entry carries its
   // number: a Case begun since X46 has nothing to renumber.
   const awaiting = hasRenumberEntry(entries) ? [] : awaitingRenumber(exhibits, entries)
-  const unnumbered = awaiting.length === 0 ? [] : renumberings(caseId, caseDir, awaiting)
+  const { numbered, unconfirmed } =
+    awaiting.length === 0 ? { numbered: [], unconfirmed: [] } : renumberings(caseDir, awaiting)
   if (!operatorName) {
     // A Case that needs a signed entry gets no thumbnail rows either, signed or
     // not, so the run once a name is saved does the Case in one pass. Any other
     // Case goes on below, where every row it has left signs nothing.
     const toSign =
-      unnumbered.length > 0 ||
+      numbered.length > 0 ||
       thumbnailsPending(exhibits, store, caseDir).some((pending) =>
         wouldSignDerivation(pending, store)
       )
@@ -459,9 +466,18 @@ async function backfillCaseInSlot(
       return { ...result, skipped: 'operator_name_required' }
     }
   }
-  if (unnumbered.length > 0) {
-    appendRenumberEntry(caseId, caseDir, unnumbered, who)
+  // Logged only when the entry is written. It is written once, so an Exhibit it leaves out is
+  // never numbered on the chain; until it is written, each launch tries the Exhibits again and
+  // logs nothing.
+  if (numbered.length > 0) {
+    appendRenumberEntry(caseId, caseDir, numbered, who)
     result.renumbered = true
+    for (const exhibit of unconfirmed) {
+      logger.warn('exhibits', 'exhibits.renumber_unconfirmed_id', {
+        caseId: ident(caseId),
+        exhibitId: ident(exhibit.id)
+      })
+    }
   }
 
   for (const pending of thumbnailsPending(exhibits, store, caseDir)) {

@@ -42,6 +42,7 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
   const [value, setValue] = useState('')
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [queued, setQueued] = useState(false)
+  const [sending, setSending] = useState(false)
   const [choice, setChoice] = useState(NO_PERSONA)
   const { enqueue } = useRecaptureMutations(caseId)
   // While the list loads, or when it cannot be read, there is no Persona to offer.
@@ -72,6 +73,7 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
     const urls = parseUrlEntries(value)
     if (urls.length === 0 || picked === '') return
     const sentPersona = persona
+    setSending(true)
     try {
       const { accepted, rejected } = await enqueue.mutateAsync({
         urls,
@@ -96,6 +98,8 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
         summary: err instanceof Error ? err.message : 'Failed to queue captures',
         rejected: []
       })
+    } finally {
+      setSending(false)
     }
   }
 
@@ -178,8 +182,10 @@ export function AddUrlsBox({ caseId, onQueued, onCancel }: AddUrlsBoxProps) {
         </div>
       )}
       <div className="flex justify-end gap-2">
+        {/* Once Capture is pressed, dismissing leaves the sent request running, so the button
+            reads Close: Cancel would claim to stop it. */}
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-          {queued ? 'Close' : 'Cancel'}
+          {queued || sending ? 'Close' : 'Cancel'}
         </Button>
         <Button
           type="button"

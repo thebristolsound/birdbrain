@@ -2,9 +2,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Persona } from '@shared/types'
 import { AddUrlsBox } from '@renderer/components/captures/AddUrlsBox'
+import { PasteUrlsDialog } from '@renderer/components/captures/PasteUrlsDialog'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 
 let enqueue: ReturnType<typeof vi.fn>
@@ -102,6 +103,105 @@ describe('AddUrlsBox', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
 
     expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads Close while a send is pending, and closing neither stops nor resends it', async () => {
+    let reply!: (result: { accepted: number; rejected: [] }) => void
+    enqueue.mockImplementation(() => new Promise((resolve) => (reply = resolve)))
+    const onCancel = vi.fn()
+    const onQueued = renderBox(vi.fn(), onCancel)
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+
+    paste('https://example.com/a')
+    const close = await screen.findByRole('button', { name: 'Close' })
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(close.hasAttribute('disabled')).toBe(false)
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+    fireEvent.click(close)
+
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    reply({ accepted: 1, rejected: [] })
+    await waitFor(() => expect(onQueued).toHaveBeenCalledTimes(1))
+    expect(enqueue).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads Cancel again when a pending send fails', async () => {
+    let fail!: (err: Error) => void
+    enqueue.mockImplementation(() => new Promise((_, reject) => (fail = reject)))
+    renderBox()
+
+    paste('https://example.com/a')
+    await screen.findByRole('button', { name: 'Close' })
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+    fail(new Error('queue offline'))
+
+    expect((await screen.findByTestId('add-urls-feedback')).textContent).toBe('queue offline')
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+  })
+
+  it('reads Cancel again when a pending send queues nothing', async () => {
+    let reply!: (result: {
+      accepted: number
+      rejected: Array<{ url: string; reason: string }>
+    }) => void
+    enqueue.mockImplementation(() => new Promise((resolve) => (reply = resolve)))
+    renderBox()
+
+    paste('ftp://example.com')
+    await screen.findByRole('button', { name: 'Close' })
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+    reply({ accepted: 0, rejected: [{ url: 'ftp://example.com', reason: 'unsupported scheme' }] })
+
+    expect((await screen.findByTestId('add-urls-feedback')).textContent).toContain('0 queued')
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+  })
+})
+
+describe('AddUrlsBox in the Paste URLs dialog', () => {
+  function Harness() {
+    const [open, setOpen] = useState(true)
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Reopen</button>
+        <PasteUrlsDialog caseId="case1" open={open} onOpenChange={setOpen} />
+      </>
+    )
+  }
+
+  // A reply that lands after the Operator closed the dialog and opened it again belongs to the
+  // closed opening, so it must leave the new draft and the open dialog alone. The closing
+  // animation keeps the old content on screen for a moment, and the dialog can reopen inside it.
+  it.each([
+    ['after the closed content has gone', true],
+    ['before the closed content has gone', false]
+  ])('leaves a draft reopened %s intact when the earlier send replies late', async (_, settle) => {
+    let reply!: (result: { accepted: number; rejected: [] }) => void
+    enqueue.mockImplementation(() => new Promise((resolve) => (reply = resolve)))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <Harness />
+      </QueryClientProvider>
+    )
+
+    paste('https://example.com/a')
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    if (settle) await waitFor(() => expect(screen.queryByTestId('add-urls-input')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen' }))
+    fireEvent.change(await screen.findByTestId('add-urls-input'), {
+      target: { value: 'https://example.com/b' }
+    })
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1))
+    reply({ accepted: 1, rejected: [] })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(screen.getByTestId<HTMLTextAreaElement>('add-urls-input').value).toBe(
+      'https://example.com/b'
+    )
+    expect(screen.queryByTestId('add-urls-feedback')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(enqueue).toHaveBeenCalledTimes(1)
   })
 })
 

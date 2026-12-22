@@ -20,6 +20,7 @@ import { createCase } from '@main/services/db/caseRepo'
 import { insertCapture, setCaptureTrustedTime } from '@main/services/db/captureRepo'
 import { getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
 import { insertDerivedFile } from '@main/services/db/derivedFileRepo'
+import * as stagingRepo from '@main/services/db/stagingRepo'
 import { getStagingFile, listStagingFiles } from '@main/services/db/stagingRepo'
 import {
   commitStagedFiles,
@@ -83,6 +84,9 @@ const PNG = Buffer.concat([
   Buffer.from('not really an image but the magic is right')
 ])
 const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('zip payload')])
+
+const ONE_MB = 1024 * 1024
+const OVER_1_MB = Buffer.alloc(ONE_MB + 1)
 
 function sha256(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex')
@@ -200,12 +204,65 @@ describe('staging pool', () => {
 
     it('refuses a file over the ceiling and leaves neither file nor row', async () => {
       await expect(
-        uploadToStaging(caseId, [sourceFile('big.bin', ZIP)], { maxSizeBytes: 4 })
-      ).rejects.toThrow(/ceiling/)
+        uploadToStaging(caseId, [sourceFile('big.bin', OVER_1_MB)], { maxSizeBytes: ONE_MB })
+      ).rejects.toMatchObject({
+        name: 'IpcFailure',
+        code: 'STAGING_UPLOAD_FAILED',
+        message: 'big.bin was not added: it is over the 1 MB limit.'
+      })
       expect(listStagingFiles(caseId)).toHaveLength(0)
       expect(
         existsSync(join(caseDir, 'staging')) ? readdirEmpty(join(caseDir, 'staging')) : true
       ).toBe(true)
+    })
+
+    it.each([
+      { before: ['a.pdf', 'b.pdf'], says: ' 2 files before it are in the Staging Pool.' },
+      { before: ['a.pdf'], says: ' 1 file before it is in the Staging Pool.' },
+      { before: [], says: ' No other file was added.' }
+    ])('stops at a refused file and says what is pooled: $before', async ({ before, says }) => {
+      const upload = uploadToStaging(
+        caseId,
+        [
+          ...before.map((name) => sourceFile(name, PDF)),
+          sourceFile('big.bin', OVER_1_MB),
+          sourceFile('after.zip', ZIP)
+        ],
+        { maxSizeBytes: ONE_MB }
+      )
+      await expect(upload).rejects.toMatchObject({
+        name: 'IpcFailure',
+        code: 'STAGING_UPLOAD_FAILED',
+        message: `big.bin was not added: it is over the 1 MB limit.${says}`
+      })
+      expect(
+        listStagingFiles(caseId)
+          .map(({ name }) => name)
+          .sort()
+      ).toEqual(before)
+      expect(manifestLines(caseDir)).toEqual([])
+    })
+
+    it('names the file whose row could not be written, after one that was pooled', async () => {
+      const { insertStagingFile } = stagingRepo
+      const insert = vi
+        .spyOn(stagingRepo, 'insertStagingFile')
+        .mockImplementationOnce(insertStagingFile)
+        .mockImplementationOnce(() => {
+          throw new Error('database is locked')
+        })
+      try {
+        await expect(
+          uploadToStaging(caseId, [sourceFile('a.pdf', PDF), sourceFile('b.pdf', PDF)])
+        ).rejects.toMatchObject({
+          code: 'STAGING_UPLOAD_FAILED',
+          message:
+            'b.pdf was not added: database is locked. 1 file before it is in the Staging Pool.'
+        })
+      } finally {
+        insert.mockRestore()
+      }
+      expect(listStagingFiles(caseId).map(({ name }) => name)).toEqual(['a.pdf'])
     })
   })
 

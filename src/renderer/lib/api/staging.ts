@@ -5,11 +5,17 @@ import type {
   StagingFile,
   StagingToolReportResult
 } from '@shared/types'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { notify } from '@renderer/lib/notify'
 import { birdbrain } from '@renderer/lib/birdbrain'
 
-const COMMIT_NEEDS_OPERATOR = 'Set an operator name in Settings before committing a pooled file'
+// Main names the file that stopped an upload, the reason and the files pooled before it. Any other
+// failure of the call keeps the general sentence.
+function uploadFailure(err: unknown): string {
+  const named = err instanceof Error && 'code' in err && err.code === 'STAGING_UPLOAD_FAILED'
+  return named ? err.message : "Couldn't add files to the staging pool."
+}
 
 // The read is what checks the bytes against the hash recorded on arrival, so a reading is
 // stale from the moment it lands and each open of the row reads the file again (the design
@@ -45,7 +51,8 @@ export function useStagingMutations(caseId: string) {
     onSettled: (staged) => {
       if (staged === undefined || staged.length > 0) invalidateInventory()
     },
-    meta: { action: 'add files to the staging pool' }
+    onError: (err) => notify.error(uploadFailure(err), { code: 'mutation.failed', cause: err }),
+    meta: { toast: false }
   })
 
   const commit = useMutation<StagingCommitResult, unknown, string[]>({
@@ -62,7 +69,7 @@ export function useStagingMutations(caseId: string) {
       }
       // The refusal names something the operator can act on, so it is said (X47).
       if (outcomes.some((o) => o.status === 'refused' && o.reason === 'operator_name_required')) {
-        notify.warn(COMMIT_NEEDS_OPERATOR)
+        notify.warn(NO_OPERATOR_NAME)
       }
     },
     meta: { action: 'commit pooled files' }

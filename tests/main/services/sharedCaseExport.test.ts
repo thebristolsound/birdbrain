@@ -730,6 +730,34 @@ describe('Shared Case export, import and fork (#1511)', () => {
     expect(certification).not.toContain('Exclusions (enclosed, not omitted)')
   })
 
+  // ADR-0059, rule 3: a selection names another member's Exhibit by the id its author's chain
+  // acquired it under, which only that chain confirms.
+  it("signs a selection of another member's Exhibit under the id its author's chain acquired", async () => {
+    const { peerDoc } = ownerReplica()
+    const { dir, zip } = await exportPackage(caseId, [peerDoc])
+
+    const exportEntry = JSON.parse(zip.get('export-entry.json')!.toString('utf-8'))
+    expect(exportEntry).toMatchObject({ scope: 'selection', captureIds: [peerDoc] })
+    expect(failures(dir)).toEqual([])
+  })
+
+  // The same in a fork: the import renamed the row, and only the lineage chain acquired the id the
+  // anchored id map renames to it.
+  it("signs a fork's selection of an earlier member's Exhibit under its lineage chain's id", async () => {
+    const { peerDoc } = ownerReplica()
+    const out = join(tempDir, 'fork.birdbrain')
+    await exportCaseArchive(caseId, out)
+    const { newCaseId } = await importCaseArchive(out)
+    const forked = listExhibits(newCaseId).find((e) => e.authorInstallationId === PEER_ID)!
+    expect(forked.id).not.toBe(peerDoc)
+
+    const { dir, zip } = await exportPackage(newCaseId, [forked.id])
+
+    const exportEntry = JSON.parse(zip.get('export-entry.json')!.toString('utf-8'))
+    expect(exportEntry).toMatchObject({ scope: 'selection', captureIds: [peerDoc] })
+    expect(failures(dir)).toEqual([])
+  })
+
   it("verifies another member's Exhibit against the chain its author signed", async () => {
     const { peerDoc, ownDoc } = ownerReplica()
     expect((await verifyExhibit(caseId, peerDoc)).status).toBe('verified')

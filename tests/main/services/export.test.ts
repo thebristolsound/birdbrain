@@ -53,7 +53,8 @@ import {
   buildNotesMarkdown,
   noteTravelsWithSelection,
   PIN_NOTE_LEFT_OUT,
-  resolveRequiredReaderSchemaVersion
+  resolveRequiredReaderSchemaVersion,
+  UnconfirmedSelection
 } from '@main/services/export'
 import { IpcFailure } from '@main/ipcWrap'
 import { resolveToolVersion } from '@main/services/toolVersion'
@@ -995,6 +996,77 @@ describe('export', () => {
         captureLifecycle
       )
     ).rejects.toThrow(/at least one exhibit/)
+  })
+
+  // ADR-0059, rule 3: a Capture with no Manifest Entry has no confirmed id, so a selection that
+  // includes one refuses before anything is written. A standalone report signs no list.
+  it('refuses a selection that includes a Capture with no Manifest Entry', async () => {
+    const { capture: anchored } = await ingest(caseId, '<html><body>Anchored</body></html>')
+    const legacy = insertCapture({
+      caseId,
+      url: 'https://legacy.example',
+      title: 'Legacy page',
+      hash: 'x'.repeat(64),
+      timestamp: '2024-01-01T00:00:00Z'
+    })
+    const caseDir = join(tempDir, 'captures', caseId)
+    const headBefore = getManifestHead(caseDir)
+    const options = (format: 'zip' | 'html', outputPath: string): ExportOptions => ({
+      format,
+      include: {
+        captures: true,
+        screenshots: false,
+        auditTrail: true,
+        notes: false,
+        annotations: 'none'
+      },
+      exportClass: 'evidence',
+      outputPath,
+      captureIds: [anchored.id, legacy.id]
+    })
+
+    const refused = generateReport(
+      caseId,
+      options('zip', join(tempDir, 'no.zip')),
+      captureLifecycle
+    )
+    await expect(refused).rejects.toThrow(UnconfirmedSelection)
+    await expect(refused).rejects.toThrow(/stopped at "Legacy page" \(Exhibit 2\)/)
+    expect(existsSync(join(tempDir, 'no.zip'))).toBe(false)
+    expect(getManifestHead(caseDir)).toEqual(headBefore)
+
+    const report = join(tempDir, 'selection.html')
+    await generateReport(caseId, options('html', report), captureLifecycle)
+    expect(existsSync(report)).toBe(true)
+  })
+
+  it('signs a native selection under the ids its entries acquired', async () => {
+    const { capture: first } = await ingest(caseId, '<html><body>First</body></html>')
+    const { capture: second } = await ingest(caseId, '<html><body>Second</body></html>')
+    const outputPath = join(tempDir, 'native-selection.zip')
+
+    await generateReport(
+      caseId,
+      {
+        format: 'zip',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: true,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath,
+        captureIds: [second.id, first.id]
+      },
+      captureLifecycle
+    )
+
+    const exportEntry = JSON.parse(
+      readStoredZipEntries(outputPath).get('export-entry.json')!.toString('utf-8')
+    )
+    expect(exportEntry).toMatchObject({ scope: 'selection', captureIds: [first.id, second.id] })
   })
 
   it('rolls the export entry back when the zip write fails', async () => {
@@ -3285,20 +3357,15 @@ describe('export', () => {
       })
         .png()
         .toBuffer()
-      const add = (url: string) => {
-        const cap = insertCapture({
-          caseId,
-          url,
-          title: url,
-          hash: 'h',
-          timestamp: '2026-04-05T12:00:00.000Z'
-        })
+      // Ingested, not inserted: a selection signs only ids a Manifest Entry acquired (ADR-0059).
+      const add = async (url: string) => {
+        const { capture: cap } = await ingest(caseId, url, url, url)
         writeFileSync(defaultCaptureStore.artifactPaths(caseId, cap.id, 'png').abs, white)
         saveAnnotations({ captureId: cap.id, shapes: [], imageWidth: 60, imageHeight: 60 })
         return cap
       }
-      const selected = add('https://example.com/selected')
-      const other = add('https://example.com/other')
+      const selected = await add('https://example.com/selected')
+      const other = await add('https://example.com/other')
       upsertPin({ captureId: selected.id, body: 'Plain pin note on the selected page' })
       upsertPin({ captureId: selected.id, body: '', bodyDoc: mentionOf(other.id) })
       createNote({ caseId, captureId: selected.id, title: 'Ordinary', body: 'An ordinary note' })

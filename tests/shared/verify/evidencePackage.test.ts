@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
@@ -11,8 +11,9 @@ import { listExhibits } from '@main/services/db/exhibitRepo'
 import { initStorage, ensureCaseDir } from '@main/services/storage'
 import { appendManifestEntry, initManifest } from '@main/services/manifest'
 import { ingestMhtmlCapture, createCaptureLifecycle } from '@main/services/captureLifecycle'
+import * as captureLifecycleModule from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
-import { generateReport } from '@main/services/export'
+import { generateReport, UnconfirmedSelection } from '@main/services/export'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { signEntryHash } from '@main/services/signingKey'
@@ -1383,9 +1384,10 @@ describe('verifyEvidencePackage', () => {
     })
 
     it('FAILs the scope check when the signed selection names a capture with no chain entry', async () => {
-      // A DB row with no manifest entry (the legacy no-entry shape): the writer
-      // will sign a selection containing it, and the verifier must refuse to
-      // treat a capture the chain cannot bind as a verifiable member.
+      // A DB row with no manifest entry (the legacy no-entry shape). This
+      // build's writer refuses to sign a selection containing it (ADR-0059);
+      // an earlier one signed it under its row id, and the verifier must
+      // refuse to treat a capture the chain cannot bind as a verifiable member.
       const orphan = insertCapture({
         caseId,
         url: 'https://unchained.example',
@@ -1394,23 +1396,35 @@ describe('verifyEvidencePackage', () => {
         timestamp: '2026-04-05T10:00:00.000Z'
       })
       const outputPath = join(tempDir, 'unchained-selection.zip')
-      await generateReport(
-        caseId,
-        {
-          format: 'zip',
-          include: {
-            captures: true,
-            screenshots: false,
-            auditTrail: false,
-            notes: false,
-            annotations: 'none'
+      const exportSelection = (): Promise<void> =>
+        generateReport(
+          caseId,
+          {
+            format: 'zip',
+            include: {
+              captures: true,
+              screenshots: false,
+              auditTrail: false,
+              notes: false,
+              annotations: 'none'
+            },
+            exportClass: 'evidence',
+            outputPath,
+            captureIds: [orphan.id]
           },
-          exportClass: 'evidence',
-          outputPath,
-          captureIds: [orphan.id]
-        },
-        lifecycle
-      )
+          lifecycle
+        )
+      await expect(exportSelection()).rejects.toThrow(UnconfirmedSelection)
+      expect(existsSync(outputPath)).toBe(false)
+      // The package an earlier writer made: every selected row named by its own id.
+      const earlierWriter = vi
+        .spyOn(captureLifecycleModule, 'confirmedIdResolver')
+        .mockReturnValue(({ id }) => id)
+      try {
+        await exportSelection()
+      } finally {
+        earlierWriter.mockRestore()
+      }
       const dir = mkdtempSync(join(tmpdir(), 'bb-unchained-'))
       try {
         unzipToDir(outputPath, dir)

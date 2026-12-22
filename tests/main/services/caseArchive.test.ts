@@ -66,6 +66,7 @@ import type { AnnotationShape } from '@shared/types'
 import {
   createCaptureLifecycle,
   ingestMhtmlCapture,
+  UnconfirmedExhibitIdError,
   verifyCapture
 } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
@@ -2848,7 +2849,8 @@ describe("an import's id map holds only its own renames", () => {
     chainOf(caseId).find((entry) => entry.type === 'deletion')!
 
   // What main gives a Case imported twice: the first import's renames are
-  // lost, so the renamed document and Capture are refused their entries.
+  // lost, so the renamed document and Capture are refused their entries, and
+  // a delete of the Capture refuses rather than sign its row id (ADR-0059).
   async function expectBoundAsMain(
     newCaseId: string,
     { renamedCaptureId, renamedDocumentId }: { renamedCaptureId: string; renamedDocumentId: string }
@@ -2868,8 +2870,8 @@ describe("an import's id map holds only its own renames", () => {
       reason: 'not_verified',
       detail: 'entry-mismatch'
     })
-    expect(await lifecycle().delete(row.id)).toBe(true)
-    expect(deletionIn(newCaseId).captureId).toBe(row.id)
+    await expect(lifecycle().delete(row.id)).rejects.toEqual(new UnconfirmedExhibitIdError(row.id))
+    expect(chainOf(newCaseId).some((entry) => entry.type === 'deletion')).toBe(false)
   }
 
   // A row renamed at the first import binds to its entries after the second.

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IpcFailure } from '@main/ipcWrap'
 import type { IpcCaller } from '@main/ipc/handlers'
-import { BatchCrossCaseError } from '@main/services/captureLifecycle'
+import { BatchCrossCaseError, UnconfirmedExhibitIdError } from '@main/services/captureLifecycle'
 import { OperatorNameRequiredError } from '@main/services/operatorName'
 import type { Capture } from '@shared/types'
 
@@ -130,6 +130,16 @@ describe('captureHandlers', () => {
     await expect(handlers['captures:delete'](caller, 'cap-1')).resolves.toEqual({
       deleted: false,
       reason: 'operator_name_required'
+    })
+  })
+
+  it('maps UnconfirmedExhibitIdError on captures:delete without rejecting', async () => {
+    const { captureLifecycle, handlers } = setup()
+    captureLifecycle.delete.mockRejectedValueOnce(new UnconfirmedExhibitIdError('cap-1'))
+
+    await expect(handlers['captures:delete'](caller, 'cap-1')).resolves.toEqual({
+      deleted: false,
+      reason: 'unconfirmed_id'
     })
   })
 

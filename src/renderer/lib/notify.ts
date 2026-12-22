@@ -257,6 +257,10 @@ const CODE_LABELS: Record<LogCode, string> = {
   'db.member_annotations_unreadable': "Couldn't read another member's annotations on a capture",
   'exhibits.backfill_deferred':
     "Held back a case's exhibit migration until an operator name is set in Settings",
+  'exhibits.renumber_unconfirmed_id':
+    "Left an exhibit unnumbered: the case's records do not confirm which entry it is",
+  'exhibits.thumbnail_unconfirmed_id':
+    "Left an exhibit's thumbnail unrecorded: the case's records do not confirm which entry it is",
   'exhibits.path_unrepaired': "Couldn't repair the file location of an imported exhibit",
   'staging.path_unrepaired': "Couldn't repair the file location of an imported pooled file",
   'staging.commit_failed': "Couldn't commit a pooled file to the case",

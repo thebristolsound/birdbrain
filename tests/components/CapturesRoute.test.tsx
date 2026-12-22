@@ -410,6 +410,20 @@ describe('CapturesRoute', () => {
       expect(useAppStore.getState().selectedCaptureId).toBe('cap1')
     })
 
+    // ADR-0059: main keeps a Capture whose id no signed record confirms, and the Operator is told
+    // which one and why.
+    it('names the capture a delete kept because its id is not confirmed', async () => {
+      await confirmDelete(vi.fn(async () => ({ deleted: false, reason: 'unconfirmed_id' })))
+
+      await waitFor(() =>
+        expect(notifyWarn).toHaveBeenCalledWith(
+          '"Example" was kept: the case\'s signed records do not confirm which entry it is, so ' +
+            'its deletion cannot be signed'
+        )
+      )
+      expect(useAppStore.getState().selectedCaptureId).toBe('cap1')
+    })
+
     it('moves the selection off a deleted capture and says nothing', async () => {
       await confirmDelete(vi.fn(async () => ({ deleted: true })))
 
@@ -520,6 +534,33 @@ describe('CapturesRoute', () => {
           /2 were kept: set an operator name in Settings before deleting a capture/
         )
       ).toBeDefined()
+      expect(within(result).queryByText(/All selected captures were removed/)).toBeNull()
+      expect(within(result).queryByText(/Retry/)).toBeNull()
+    })
+
+    it('names each capture a batch kept because its id is not confirmed', async () => {
+      deleteMany.mockResolvedValue({
+        outcomes: [
+          { captureId: 'cap1', status: 'rejected', reason: 'unconfirmed_id' },
+          { captureId: 'cap2', status: 'rejected', reason: 'unconfirmed_id' }
+        ],
+        deletedIds: [],
+        failedIds: [],
+        manifest: { baseIndex: 4, committedEntries: 0 }
+      } satisfies BatchDeleteResult)
+      const second: Capture = { ...capture, id: 'cap2', exhibitCitation: '2' }
+      fakeBridge({
+        captures: { list: vi.fn(async () => [capture, second]), deleteMany },
+        settings: { get: vi.fn(async () => ({ detailsPanelCollapsed: false })) },
+        launchedBrowser: { popOutState: vi.fn(async () => false) }
+      })
+
+      const result = await runBatchDelete()
+
+      expect(within(result).getByTestId('batch-delete-unconfirmed').textContent).toBe(
+        '"Example", "Example" (Exhibit 2) were kept: the case\'s signed records do not confirm ' +
+          'which entries they are, so their deletions cannot be signed.'
+      )
       expect(within(result).queryByText(/All selected captures were removed/)).toBeNull()
       expect(within(result).queryByText(/Retry/)).toBeNull()
     })

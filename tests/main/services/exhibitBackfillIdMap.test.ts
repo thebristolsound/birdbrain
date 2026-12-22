@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { basename, dirname, join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
+import sharp from 'sharp'
 import { closeDatabase, initDatabase } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { listExhibits } from '@main/services/db/exhibitRepo'
@@ -15,6 +16,7 @@ import { backfillCase, THUMBNAIL_DERIVATION } from '@main/services/exhibitBackfi
 import { verifyCaseDerivedFiles } from '@main/services/exhibits'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { initSettings, updateSettings } from '@main/services/settings'
+import { logger } from '@main/services/logger'
 import { IMPORT_ID_MAP_FILENAME } from '@shared/constants'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 import { signDerivedFile } from '../../helpers/archiveDerivedFiles'
@@ -268,4 +270,154 @@ describe('the backfill on a renamed import of many Captures', () => {
       .filter(({ type }) => type === 'deletion')
     expect(deletions.map(({ captureId }) => captureId).sort()).toEqual([...signedIds].sort())
   })
+
+  // #2283 as triage reproduced it: with the latest map gone, nothing confirms the renames, so a
+  // batch refuses every row rather than sign their row ids (ADR-0059, rule 2).
+  it('refuses every renamed Capture of a batch delete once the latest id map is gone', async () => {
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle
+    })
+    const source = await ingestCase(lifecycle, 'Unconfirmed', 12)
+    const once = join(tempDir, 'once.birdbrain')
+    await exportCaseArchive(source, once)
+    const { newCaseId: renamedCaseId } = await importCaseArchive(once)
+    const twice = join(tempDir, 'twice.birdbrain')
+    await exportCaseArchive(renamedCaseId, twice)
+    const { newCaseId } = await importCaseArchive(twice)
+    const caseDir = join(tempDir, 'captures', newCaseId)
+    rmSync(join(caseDir, IMPORT_ID_MAP_FILENAME))
+    const before = readFileSync(join(caseDir, 'manifest.jsonl'))
+    const rows = listExhibits(newCaseId).map(({ id }) => id)
+
+    const { outcomes, deletedIds } = await lifecycle.deleteMany(newCaseId, rows)
+
+    expect(deletedIds).toEqual([])
+    expect(outcomes).toEqual(
+      rows.map((captureId) => ({ captureId, status: 'rejected', reason: 'unconfirmed_id' }))
+    )
+    expect(readFileSync(join(caseDir, 'manifest.jsonl'))).toEqual(before)
+    expect(listExhibits(newCaseId)).toHaveLength(12)
+  })
+
+  // ADR-0059, rule 2: the backfill signs no `derivation` entry under an unconfirmed id, and logs.
+  // It records nothing either, so the next launch logs it again (the log bridge does not toast it).
+  it('signs no thumbnail for a renamed Capture whose id map is gone', async () => {
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle
+    })
+    const screenshot = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: '#3366cc' }
+    })
+      .png()
+      .toBuffer()
+    const source = await ingestCase(lifecycle, 'Thumbless', 1, screenshot)
+    const archive = join(tempDir, 'thumbless.birdbrain')
+    await exportCaseArchive(source, archive)
+    const { newCaseId } = await importCaseArchive(archive)
+    const caseDir = join(tempDir, 'captures', newCaseId)
+    rmSync(join(caseDir, IMPORT_ID_MAP_FILENAME))
+    const [row] = listExhibits(newCaseId)
+    const warned = vi.spyOn(logger, 'warn')
+
+    const result = await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+    await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+
+    expect(result.thumbnailsAnchored).toBe(0)
+    const unconfirmed = warned.mock.calls.filter(
+      ([, code]) => code === 'exhibits.thumbnail_unconfirmed_id'
+    )
+    expect(unconfirmed).toEqual([
+      ['exhibits', 'exhibits.thumbnail_unconfirmed_id', { caseId: newCaseId, exhibitId: row.id }],
+      ['exhibits', 'exhibits.thumbnail_unconfirmed_id', { caseId: newCaseId, exhibitId: row.id }]
+    ])
+    const derivations = readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter(({ type }) => type === 'derivation')
+    expect(derivations).toEqual([])
+    warned.mockRestore()
+  })
+
+  // With no operator name, a thumbnail it would not sign holds nothing back (X47).
+  it('does not hold the Case back for a renamed Capture whose id map is gone', async () => {
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle
+    })
+    const screenshot = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: '#3366cc' }
+    })
+      .png()
+      .toBuffer()
+    const source = await ingestCase(lifecycle, 'Nameless', 1, screenshot)
+    const archive = join(tempDir, 'nameless.birdbrain')
+    await exportCaseArchive(source, archive)
+    const { newCaseId } = await importCaseArchive(archive)
+    rmSync(join(tempDir, 'captures', newCaseId, IMPORT_ID_MAP_FILENAME))
+    updateSettings({ operatorName: '' })
+
+    const result = await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+
+    expect(result.skipped).toBeUndefined()
+    expect(result.thumbnailsAnchored).toBe(0)
+  })
+
+  // The same Case with its map in place signs the thumbnail under the id the map confirms.
+  it('signs the thumbnail of a renamed Capture under the id its id map confirms', async () => {
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle
+    })
+    const screenshot = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: '#3366cc' }
+    })
+      .png()
+      .toBuffer()
+    const source = await ingestCase(lifecycle, 'Thumbed', 1, screenshot)
+    const [signed] = listExhibits(source)
+    const archive = join(tempDir, 'thumbed.birdbrain')
+    await exportCaseArchive(source, archive)
+    const { newCaseId } = await importCaseArchive(archive)
+    const caseDir = join(tempDir, 'captures', newCaseId)
+
+    const result = await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+
+    expect(result.thumbnailsAnchored).toBe(1)
+    const derivations = readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter(({ type }) => type === 'derivation')
+    expect(derivations.map(({ parentExhibitId }) => parentExhibitId)).toEqual([signed.id])
+  })
+
+  async function ingestCase(
+    lifecycle: ReturnType<typeof createCaptureLifecycle>,
+    name: string,
+    count: number,
+    screenshot?: Buffer
+  ): Promise<string> {
+    const source = createCase({ name }).id
+    ensureCaseDir(source)
+    initManifest(join(tempDir, 'captures', source))
+    for (let n = 0; n < count; n++) {
+      const body = `${name} ${n}`
+      await lifecycle.ingest({
+        caseId: source,
+        url: `https://example.com/${n}`,
+        title: `Capture ${n}`,
+        timestamp: '2026-04-05T12:00:00.000Z',
+        stream: Readable.from([Buffer.from(body)]) as unknown as ReadableStream<Uint8Array>,
+        textContent: body,
+        ...(screenshot ? { screenshot } : {}),
+        headers: {},
+        browserVersion: 'Chrome/120',
+        userAgent: 'Mozilla/5.0',
+        httpStatus: 200,
+        operatorId: 'op-1',
+        operatorName: 'Test Operator',
+        toolVersion: TOOL_VERSION
+      })
+    }
+    return source
+  }
 })

@@ -405,8 +405,8 @@ describe("the capture control's menu", () => {
   it('shows an unknown Egress in the danger colour', async () => {
     setup({ egress: { kind: 'unavailable' } })
     const row = within(openMenu()).getByTestId('launch-control-egress')
-    await waitFor(() => expect(row.textContent).toBe('EgressEgress unknown · nothing sent'))
-    expect(within(row).getByText('Egress unknown · nothing sent').className).toContain(
+    await waitFor(() => expect(row.textContent).toBe('EgressEgress unknown · see Settings'))
+    expect(within(row).getByText('Egress unknown · see Settings').className).toContain(
       'text-danger-fg'
     )
   })

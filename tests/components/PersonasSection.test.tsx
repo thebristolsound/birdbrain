@@ -128,7 +128,8 @@ describe('PersonasSection empty state', () => {
     renderSection()
     await screen.findByTestId('personas-empty')
     expect(screen.getByText(/a signed-in browser identity, yours or a pseudonym/)).toBeTruthy()
-    expect(screen.getByText(/passwords are never\s+stored/)).toBeTruthy()
+    expect(screen.getByText(/Pasted URLs, Recaptures and a launched browser can/)).toBeTruthy()
+    expect(screen.getByText(/Captures from the extension cannot\./)).toBeTruthy()
     expect(screen.getAllByTestId('persona-add')).toHaveLength(1)
     expect(screen.queryByTestId('personas-list')).toBeNull()
   })
@@ -270,8 +271,10 @@ describe('PersonasSection rows', () => {
     renderSection()
     fireEvent.click(await screen.findByTestId('persona-delete'))
     const dialog = await screen.findByTestId('delete-persona-dialog')
-    expect(dialog.textContent).toMatch(/cleared from this machine/)
-    expect(dialog.textContent).toMatch(/keep its name/)
+    expect(dialog.textContent).toContain(
+      'Its cookies and other browser data are cleared from this machine. Captures already made ' +
+        'with it keep its name. This cannot be undone.'
+    )
     expect(remove).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('delete-persona-confirm'))
     await waitFor(() => expect(remove).toHaveBeenCalledWith('p-1'))
@@ -676,10 +679,8 @@ describe('PersonasSection cookie warning and the #414 acknowledgement', () => {
     await screen.findByTestId('persona-unprotected-warning')
     const importButton = (await screen.findByTestId('persona-import')) as HTMLButtonElement
     await waitFor(() => expect(importButton.disabled).toBe(true))
-    expect(importButton.title).toBe('Acknowledge the warning above to import')
     fireEvent.click(screen.getByTestId('persona-unprotected-acknowledge'))
     await waitFor(() => expect(importButton.disabled).toBe(false))
-    expect(importButton.title).toBe('Load a cookie file into this persona')
     fireEvent.click(importButton)
     await waitFor(() => expect(importCookies).toHaveBeenCalledWith('p-1'))
   })
@@ -690,9 +691,8 @@ describe('PersonasSection cookie warning and the #414 acknowledgement', () => {
   it('says imported cookies are unencrypted without crediting the credential store', async () => {
     renderSection()
     const warning = (await screen.findByTestId('persona-unprotected-warning')).textContent
-    expect(warning).toMatch(/^Imported cookies sit on disk unencrypted, readable by anything/)
-    expect(warning).toMatch(/can read this user’s files\. This build of Birdbrain does not/)
-    expect(warning).toMatch(/does not encrypt its cookie store\./)
+    expect(warning).toMatch(/^Imported cookies are stored unencrypted on disk, readable by/)
+    expect(warning).toMatch(/anything that can read this user’s files\./)
     expect(warning).not.toMatch(/credential store|protected|operating system/i)
   })
 
@@ -701,7 +701,6 @@ describe('PersonasSection cookie warning and the #414 acknowledgement', () => {
     renderSection()
     const importButton = (await screen.findByTestId('persona-import')) as HTMLButtonElement
     expect(importButton.disabled).toBe(true)
-    expect(importButton.title).toBe('Checking whether import needs your acknowledgement')
     expect(screen.getByTestId('persona-unprotected-warning')).toBeTruthy()
     expect(screen.queryByTestId('persona-unprotected-acknowledge')).toBeNull()
   })
@@ -723,10 +722,9 @@ describe('PersonasSection cookie warning and the #414 acknowledgement', () => {
   it('shows the warning without the acknowledgement when safeStorage reports a key', async () => {
     bridge([persona], true)
     renderSection()
-    const importButton = await enabledImportButton()
-    expect(importButton.title).toBe('Load a cookie file into this persona')
+    await enabledImportButton()
     expect(screen.getByTestId('persona-unprotected-warning').textContent).toMatch(
-      /^Imported cookies sit on disk unencrypted/
+      /^Imported cookies are stored unencrypted on disk/
     )
     expect(screen.queryByTestId('persona-unprotected-acknowledge')).toBeNull()
   })

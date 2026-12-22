@@ -3,9 +3,10 @@ import type { EgressSetting } from '@shared/types'
 import { egressIcon, egressIndicatorText } from '@renderer/components/status/egressText'
 
 describe('egressIndicatorText', () => {
-  it('says nothing is sent while the saved Egress cannot be read', () => {
+  // Shared Case sync does not read the Egress, so the text claims nothing about what is sent.
+  it('sends the Operator to Settings while the saved Egress cannot be read', () => {
     expect(egressIndicatorText({ kind: 'unavailable' }, undefined)).toBe(
-      'Egress unknown · nothing sent'
+      'Egress unknown · see Settings'
     )
   })
 

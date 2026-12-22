@@ -339,6 +339,29 @@ describe('the backfill on a renamed import of many Captures', () => {
     warned.mockRestore()
   })
 
+  // With no operator name, a thumbnail it would not sign holds nothing back (X47).
+  it('does not hold the Case back for a renamed Capture whose id map is gone', async () => {
+    const lifecycle = createCaptureLifecycle({
+      selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle
+    })
+    const screenshot = await sharp({
+      create: { width: 8, height: 8, channels: 3, background: '#3366cc' }
+    })
+      .png()
+      .toBuffer()
+    const source = await ingestCase(lifecycle, 'Nameless', 1, screenshot)
+    const archive = join(tempDir, 'nameless.birdbrain')
+    await exportCaseArchive(source, archive)
+    const { newCaseId } = await importCaseArchive(archive)
+    rmSync(join(tempDir, 'captures', newCaseId, IMPORT_ID_MAP_FILENAME))
+    updateSettings({ operatorName: '' })
+
+    const result = await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+
+    expect(result.skipped).toBeUndefined()
+    expect(result.thumbnailsAnchored).toBe(0)
+  })
+
   // The same Case with its map in place signs the thumbnail under the id the map confirms.
   it('signs the thumbnail of a renamed Capture under the id its id map confirms', async () => {
     const lifecycle = createCaptureLifecycle({

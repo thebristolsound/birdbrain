@@ -50,6 +50,7 @@ import { useLayersStore } from '@renderer/components/captures/annotation/layersS
 import { useViewWidth } from '@renderer/components/investigate/useViewWidth'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import type { BatchDeleteOutcome, BatchDeleteResult } from '@shared/ipc'
 import type { Capture } from '@shared/types'
 
@@ -153,8 +154,8 @@ function BatchDeleteSummary({
       )}
       {rejectedNoOperator > 0 && (
         <span className="mt-1.5 block">
-          {rejectedNoOperator} {rejectedNoOperator === 1 ? 'was' : 'were'} kept: set an operator
-          name in Settings before deleting a capture.
+          {rejectedNoOperator} {rejectedNoOperator === 1 ? 'was' : 'were'} kept:{' '}
+          {NO_OPERATOR_NAME.replace(/^No /, 'no ')}
         </span>
       )}
       {unconfirmed.length > 0 && (
@@ -166,9 +167,6 @@ function BatchDeleteSummary({
     </>
   )
 }
-
-// The single delete's refusal, worded as the batch summary words it (X47).
-const DELETE_NEEDS_OPERATOR = 'Set an operator name in Settings before deleting a capture'
 
 export function CapturesRoute() {
   const { caseId } = useParams({ from: '/cases/$caseId/captures' })
@@ -365,7 +363,7 @@ export function CapturesRoute() {
     const result = await removeCapture.mutateAsync(id)
     setShowDeleteConfirm(false)
     if (!result.deleted && result.reason === 'operator_name_required') {
-      notify.warn(DELETE_NEEDS_OPERATOR)
+      notify.warn(NO_OPERATOR_NAME)
       return
     }
     if (!result.deleted && result.reason === 'unconfirmed_id') {

@@ -403,9 +403,7 @@ describe('CapturesRoute', () => {
       await confirmDelete(vi.fn(async () => ({ deleted: false, reason: 'operator_name_required' })))
 
       await waitFor(() =>
-        expect(notifyWarn).toHaveBeenCalledWith(
-          'Set an operator name in Settings before deleting a capture'
-        )
+        expect(notifyWarn).toHaveBeenCalledWith('No Operator name. Set one in Settings → Operator.')
       )
       expect(useAppStore.getState().selectedCaptureId).toBe('cap1')
     })
@@ -530,9 +528,7 @@ describe('CapturesRoute', () => {
 
       expect(within(result).getByText('Deleted 0 of 2')).toBeDefined()
       expect(
-        within(result).getByText(
-          /2 were kept: set an operator name in Settings before deleting a capture/
-        )
+        within(result).getByText('2 were kept: no Operator name. Set one in Settings → Operator.')
       ).toBeDefined()
       expect(within(result).queryByText(/All selected captures were removed/)).toBeNull()
       expect(within(result).queryByText(/Retry/)).toBeNull()

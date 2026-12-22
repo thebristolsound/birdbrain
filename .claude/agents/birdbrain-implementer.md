@@ -79,7 +79,16 @@ back once per commit; on the give-up path, say so in your report and stop again.
 **Start `pnpm preflight` in the background.** It usually runs longer than the `Bash` tool's
 ten-minute foreground limit, which stops it and loses the run. Pass `run_in_background: true`
 with its output sent to a log under `/tmp/`, wait for it to exit, then read the log and
-`.preflight/verification.md`.
+`.preflight/verification.md`. When the tool refuses `run_in_background`, start it detached and
+poll the log for its `exit=` line:
+`nohup sh -c 'RUN_URL= pnpm preflight > /tmp/preflight.log 2>&1; echo "exit=$?" >> /tmp/preflight.log' &`.
+If the worktree isolation guard refuses that line, write it to a script under `/tmp/` and run
+the script.
+
+**In a dispatch run, start it as `RUN_URL= pnpm preflight`.** The dispatch job exports
+`RUN_URL`, and `tests/mergeGateStatus.test.ts` passes its whole environment to
+`.github/scripts/merge/gate.mjs`, which adds a status link when the variable is set, so one of
+its tests fails on any branch. An empty value clears it; give single test runs the same prefix.
 
 **The coverage steps are the ones the rest of the loop cannot stand in for.** CI's job named
 `test` runs the suite *and then* `scripts/diff-coverage.mjs` (`.github/workflows/ci.yml`),

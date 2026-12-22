@@ -124,7 +124,7 @@ const sha256 = (data: Buffer): string => createHash('sha256').update(data).diges
 // What verify.sh prints under every PASS.
 const PASS_LIMITS =
   'The signatures show which key signed each signed entry, not who held the key.\n' +
-  'report.html, certification.html and any notes.md were checked only against\n' +
+  'No check here binds report.html, certification.html or any notes.md beyond\n' +
   'the unsigned index.\n'
 
 /** Stored (uncompressed) ZIP local-file entries — the reader the export tests use. */
@@ -860,7 +860,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       says: [
         'unsigned but follows a signed entry',
         'needs no private key, so the package fails',
-        '1 pre-signing entr(ies) carry no signature, so step 2 does not cover them'
+        '1 entr(ies) carry no signature, so step 2 does not cover them'
       ],
       saysNot: ['tampering']
     },
@@ -1279,8 +1279,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       steps: [5],
       says: [
         'FAIL [step 5] export-entry.json is missing',
-        'was sealed with a signed export entry, so either the file was removed or the index was ' +
-          'changed'
+        'Birdbrain seals every package at or above version 2 with a signed export entry, so ' +
+          'either the file was removed or the index was changed'
       ]
     },
     {

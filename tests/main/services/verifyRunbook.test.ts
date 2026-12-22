@@ -189,14 +189,24 @@ describe('what the verification documents say a check proves', () => {
 
   it('says in VERIFY.md what the checks show and what they do not', () => {
     expect(runbook).toContain(
-      'They do not show that a page was genuine, and they do not constrain the Operator, who ' +
+      "signed each token step 6 requires, once you have confirmed that authority's root by step 6a."
+    )
+    expect(runbook).toContain(
+      'The checks do not show that a page was genuine, and they do not constrain the Operator, who ' +
         "holds this installation's signing key (see Trust model). No step here binds " +
         '`report.html`, `certification.html` or `notes.md` beyond the unsigned index.'
     )
     expect(runbook).toContain(
       'The Operator holds that key and can write a new chain that passes every step here.'
     )
+    expect(runbook).toContain(
+      "does not rest on the Operator, once you have confirmed the authority's root by step 6a:"
+    )
     expect(runbook).toContain('It dates that hash only, not the Manifest Entry')
+    expect(runbook).toContain(
+      "no step here can re-derive the index's rows for `report.html`, `certification.html` or " +
+        '`notes.md`.'
+    )
   })
 
   it('claims no cover for an unsigned entry in either document', () => {
@@ -207,6 +217,17 @@ describe('what the verification documents say a check proves', () => {
     expect(VERIFY_SCRIPT).toContain('carry no signature, so step 2 does not cover them"')
     for (const document of [runbook, VERIFY_SCRIPT]) {
       expect(document).not.toMatch(/covered by|what covers them|rely on steps/)
+    }
+  })
+
+  // An entry at schemaVersion 2 or above owes a signature, so a missing one is no sign of age.
+  it('excuses a missing signature only at schemaVersion 1', () => {
+    expect(runbook).toContain(
+      'Skip an entry with no `signature` field only when its `schemaVersion` is 1 (see Trust ' +
+        'model). At 2 or above a missing signature fails the package.'
+    )
+    for (const document of [runbook, VERIFY_SCRIPT]) {
+      expect(document).not.toContain('pre-signing')
     }
   })
 

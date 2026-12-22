@@ -898,15 +898,15 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # is a FAILURE, not a silence; a deleted or out-of-selection capture's token is
 # expected absent, exactly like its page and screenshot. What exit 0 does NOT
 # mean: it does not recompute a package-wide hash the way the binary verifier
-# does, so a document with no signed entry of its own (${ROOT.report},
-# ${ROOT.certification} and any ${ROOT.notes}) is checked only against the unsigned
-# index in ${stepRef(1)}, and evidence.json, which that index does not list, is not
-# hashed by any step. The signatures show which key signed each signed entry,
-# not who held the key. Nor does it mean the
+# does, so no check here binds a document with no signed entry of its own
+# (${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes}) beyond the unsigned
+# index, and evidence.json, which that index does not list, is not hashed by
+# any step. Nor does it mean the
 # enclosed TSA root is the authority's real root — ${stepRef('6a')} prints that root's
 # fingerprint so you can check it against a source outside this package. Until
 # you have, the trusted-time result is conditional on a file whoever built this
-# package supplied.
+# package supplied. The signatures show which key signed each signed entry, not
+# who held the key.
 
 set -u
 
@@ -1238,7 +1238,7 @@ else
   note "${KEY_COMPARISON}"
   note "$signed_count signed entr(ies) verified"
   if [ "$unsigned_count" -gt 0 ]; then
-    note "$unsigned_count pre-signing entr(ies) carry no signature, so ${stepRef(2)} does not cover them"
+    note "$unsigned_count entr(ies) carry no signature, so ${stepRef(2)} does not cover them"
   fi
 fi
 
@@ -1320,10 +1320,10 @@ if [ -f "$EXPORT_ENTRY_FILE" ]; then
   fi
 else
   # #853: absent is not automatically old, and it must not be silent either.
-  # evidence.json names the era this package was sealed in, and every package
-  # at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} was sealed with an export entry - so at that
-  # version an absent file means a removed file or a changed index, and the
-  # Birdbrain verifier fails it too. The index is unsigned (${ROOT.verifyRunbook}
+  # evidence.json names the era this package was sealed in, and Birdbrain seals
+  # every package at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} with an export entry - so when the
+  # index states such a version, an absent file means a removed file or a
+  # changed index, and the Birdbrain verifier fails it too. The index is unsigned (${ROOT.verifyRunbook}
   # trust model), so a version edited downward still reaches the lenient branch;
   # reporting whose claim the era is, is what this step can do, not settling it.
   # jq compares the number, not its text: 2.0 and 2e0 are version 2 to the
@@ -1342,7 +1342,7 @@ else
     "$EVIDENCE_INDEX_FILE" 2>/dev/null)
   case "$era" in
   'sealed '*)
-    fail "$EXPORT_ENTRY_FILE is missing: $EVIDENCE_INDEX_FILE states schema version \${era#sealed }, and every package at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} was sealed with a signed export entry, so either the file was removed or the index was changed"
+    fail "$EXPORT_ENTRY_FILE is missing: $EVIDENCE_INDEX_FILE states schema version \${era#sealed }, and Birdbrain seals every package at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} with a signed export entry, so either the file was removed or the index was changed"
     ;;
   'pre '*)
     note "no $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE states schema version \${era#pre }. Packages at version \${era#pre } were written both before export entries and after, so this script cannot tell which this package is: an old one, or one whose entry was removed. Its scope is not signed"
@@ -1871,7 +1871,7 @@ else
   printf 'RFC 3161 token, so this package makes no trusted-time claim for you to check.\\n'
 fi
 printf 'The signatures show which key signed each signed entry, not who held the key.\\n'
-printf '${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes} were checked only against\\n'
+printf 'No check here binds ${ROOT.report}, ${ROOT.certification} or any ${ROOT.notes} beyond\\n'
 printf 'the unsigned index.\\n'
 exit 0
 `

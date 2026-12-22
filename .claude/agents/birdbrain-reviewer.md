@@ -74,10 +74,17 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    longer head.
 
    **Run the full suite once with coverage:**
-   `BIRDBRAIN_REQUIRE_OPENSSL=1 BIRDBRAIN_REQUIRE_JQ=1 pnpm test:coverage`, then
+   `RUN_URL= BIRDBRAIN_REQUIRE_OPENSSL=1 BIRDBRAIN_REQUIRE_JQ=1 pnpm test:coverage`, then
    `pnpm coverage:diff -- --base origin/<base>` (the script defaults to `origin/main`, which
    scores the parent PR's lines on a stacked PR). The coverage command reports both test
-   results and coverage thresholds; a separate full `pnpm test` run is unnecessary. Targeted
+   results and coverage thresholds; a separate full `pnpm test` run is unnecessary. The empty
+   `RUN_URL` is needed in a dispatch or review job, which exports the variable: with it set,
+   `tests/mergeGateStatus.test.ts` fails and no coverage file is written. Give targeted test
+   runs the same prefix. The run can outlast the `Bash` tool's ten-minute foreground limit,
+   which stops it and loses the run, so start it in the background with its output sent to a
+   log under `/tmp/`, or detached as
+   `nohup sh -c '<command> > /tmp/coverage.log 2>&1; echo "exit=$?" >> /tmp/coverage.log' &`
+   when the tool has no background option, and poll the log for its `exit=` line. Targeted
    reproductions remain part of source review: run one in a tree that has its dependencies (the
    `teardown` skill, "Creating a scratch tree"), with `pnpm test <path> --silent=false`, because
    an agent session otherwise drops console output from a passing test. CI's `test` job also

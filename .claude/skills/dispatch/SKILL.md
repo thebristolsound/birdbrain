@@ -234,8 +234,12 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
   repository terms, and the detail collapsed in `<details>` blocks. Write the comment to a
   file, run
   `.claude/skills/post-comment/scripts/check.sh <file>`, then post it with `--body-file` or
-  `--input`; never `--body`. The same skill's template is the one the reviewer's verdict and
-  the implementer's replies are written against.
+  `--input`; never `--body`. Build each comment or payload file in one `Bash` call and post
+  it in the next, and give each write its own call with no `pulls/<n>` read beside it: both
+  posting hooks run before the command does and lint every file a command with a write in it
+  names, so a file the same command builds is missing, and a comment that shares a command
+  with a `pulls/<n>` read or write is linted as a PR body. The same skill's template is the
+  one the reviewer's verdict and the implementer's replies are written against.
 
 ## 1. Slot check
 

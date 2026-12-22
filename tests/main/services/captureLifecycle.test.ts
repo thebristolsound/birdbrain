@@ -22,7 +22,8 @@ import {
   initManifest,
   verifyManifestChain,
   appendManifestEntry,
-  getManifestHead
+  getManifestHead,
+  type ManifestImportEntry
 } from '@main/services/manifest'
 import * as manifestModule from '@main/services/manifest'
 import { createCaptureStore, StagedRestoreError } from '@main/services/captureStore'
@@ -44,6 +45,7 @@ import {
   seedEngineCapture
 } from '../../helpers/captureEngineCapture'
 import { BoundTlsSchema, CaptureInventorySchema, ManifestEntrySchema } from '@shared/schemas'
+import { canonicalStringify } from '@shared/verify'
 import {
   acquiredIds,
   confirmedIdResolver,
@@ -3184,6 +3186,30 @@ describe('confirmedIdResolver', () => {
     })
     expect(confirmed(row)).toBe('row')
     expect(confirmed({ id: 'renamed', caseId: 'case' })).toBeUndefined()
+  })
+
+  // Rule 1 accepts the one Chain Id the anchored id map renames to a row. Two leave the row
+  // unconfirmed, whichever chains acquired them and whether or not one acquired the row's own id.
+  it('confirms one id the anchored map renames to the row, and none when it renames two', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bb-resolver-'))
+    try {
+      const map = { sourceCaseId: 'source', caseId: 'case', remapped: { a: 'row', b: 'row' } }
+      writeFileSync(join(dir, IMPORT_ID_MAP_FILENAME), canonicalStringify(map))
+      const idMapSha256 = createHash('sha256').update(canonicalStringify(map)).digest('hex')
+      // Only the fields `readAnchoredIdMap` reads of the import that anchored the map.
+      const imports = [{ caseId: 'case', idMapSha256 }] as unknown as ManifestImportEntry[]
+      const resolver = (local: string[], others: string[]) =>
+        confirmedIdResolver(dir, () => ({ entries: [], imports }), {
+          local: new Set(local),
+          others: () => new Set(others)
+        })
+
+      expect(resolver(['a'], [])(row)).toBe('a')
+      expect(resolver([], ['b'])(row)).toBe('b')
+      expect(resolver(['a'], ['b', 'row'])(row)).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('counts only capture and exhibit entries as acquiring an id', () => {

@@ -236,3 +236,28 @@ describe.each([
 it('keeps a page below the default limit complete', async () => {
   expect(await dispatchAsync(FULL_PAGE)).toEqual({ screenshot: SCREENSHOT })
 })
+
+// The background falls back to the visible area only when the page script answers with an
+// error, so a screenshot stitched from no frame must not come back as one.
+describe.each([
+  { route: 'full-page', request: FULL_PAGE },
+  { route: 'scrolling', request: SCROLLING }
+])('every frame refused on the $route route (#2510)', ({ request }) => {
+  it('answers with an error and builds no image', async () => {
+    onFrame = () => false
+
+    expect(await dispatchAsync(request)).toEqual({
+      error: 'Error: No frame of the full-page screenshot could be taken'
+    })
+    expect(frames).toBe(3)
+    expect(canvasDims).toBeNull()
+    expect(drawCalls).toEqual([])
+  })
+
+  it('still answers with the frames taken when only some were refused', async () => {
+    onFrame = (frame) => frame !== 1
+
+    expect(await dispatchAsync(request)).toEqual({ screenshot: SCREENSHOT })
+    expect(drawCalls.map((c) => c[5])).toEqual([0, Math.round(1300 * DPR)])
+  })
+})

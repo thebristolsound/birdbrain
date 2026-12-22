@@ -17,11 +17,11 @@ import { formatRelativeTime } from '@renderer/lib/formatRelativeTime'
 // The Shared Case members screens as pure functions of the IPC payloads
 // (#1514): the roster (`sharing:getMembers`), the sync state
 // (`sharing:getSyncState`) and the local chain (`manifest:snapshot`). Every
-// string the screens show is here or derived here, verbatim from
-// docs/design-handoff/2026-09-19-shared-case-members/ and the entry points
-// of docs/design-handoff/2026-10-28-share-a-case/, so one test can read
-// them all against the brief's copy constraints. Nothing here computes an
-// integrity claim: the verdict stays in the snapshot.
+// string the screens show is here or derived here, so one test can read them
+// all against the brief's copy constraints. The wording began as that of
+// docs/design-handoff/2026-09-19-shared-case-members/ and the entry points of
+// docs/design-handoff/2026-10-28-share-a-case/, and #2361 changes it. Nothing
+// here computes an integrity claim: the verdict stays in the snapshot.
 
 // --- Hues -------------------------------------------------------------------
 
@@ -92,13 +92,8 @@ export function roleLabel(role: CaseMember['role'], isSelf: boolean): string {
   return isSelf ? `${base} · you` : base
 }
 
-// The Egress kind as the notice names it: the kind with its first letter
-// upper-cased, as the mock computes it. 'unavailable' reads as not Direct
-// (fails closed) and prints as 'Unavailable'.
-export function egressLabel(kind: string): string {
-  return kind.charAt(0).toUpperCase() + kind.slice(1)
-}
-
+// 'unavailable', an Egress that could not be read, counts as not Direct (fails
+// closed).
 export function egressIsNotDirect(kind: string | undefined): boolean {
   return kind !== undefined && kind !== 'direct'
 }
@@ -143,13 +138,28 @@ export function expiryPhrase(expiresAt: string, nowMs: number): string {
   return formatClock(expiresAt, nowMs)
 }
 
+// Follows the join card's "Valid until". The Owner's open invites are held in
+// memory (inviteRegistry.ts), so one also ends when the Owner's app quits.
+export function joinValidUntil(expiresAt: string, ownerName: string, nowMs: number): string {
+  return `${expiryPhrase(expiresAt, nowMs)}, or until ${ownerName} quits Birdbrain`
+}
+
 // --- Copy -------------------------------------------------------------------
 
-// Verbatim from the mock. A string with a value in it is a function; the
-// rest are constants.
+// A string with a value in it is a function; the rest are constants.
 export const COPY = {
   navLabel: 'Case settings',
   networkNoticeTitle: 'Teammates and the relay can see this computer’s network addresses',
+  // The long notice, on the Members tab and the join card.
+  networkNoticeBody:
+    'Sync does not use the Egress: it connects from this computer directly. Members receive ' +
+    'every network address this computer has, a system VPN’s included, and the relay sees the ' +
+    'one you reach it from. No setting changes this. If these addresses must stay private, do ' +
+    'not share or join a Case on this computer.',
+  // The short notice, in the tip on the top bar's warning mark.
+  networkNoticeShort:
+    'Sync does not use the Egress. Members and the relay can see this computer’s network ' +
+    'addresses.',
   fingerprintLabel: 'Key fingerprint',
   fingerprintToggleTitle: 'Show full fingerprint',
   fingerprintExplainer:
@@ -216,18 +226,12 @@ export const COPY = {
   decline: 'Decline',
   approve: 'Approve',
   joinTitle: 'Join a shared Case',
-  joinSubtitle: 'Paste the invite the Owner sent you.',
   joinFrom: 'From',
   joinValidUntil: 'Valid until',
-  joinCaution:
-    'The name comes from the invite, so it is what the sender typed. If it is not who you ' +
-    'expected, stop here.',
+  joinCaution: 'The sender typed this name. If it is not who you expected, stop here.',
   back: 'Back',
   join: 'Join',
-  joinWaitingBody:
-    'Connected to their installation. They see your name and fingerprint and pick your Member ' +
-    'Code.',
-  joinFingerprintLead: 'Your fingerprint, if they ask:',
+  joinWaitingBody: 'They see your name and key fingerprint, and choose your Member Code.',
   excludedPill: 'Excluded from export',
   excludedIntegrity: 'At the last verification, the entry, bytes, and hash verified.',
   excludedStays:
@@ -258,10 +262,8 @@ export const COPY = {
     'who sat at a member’s machine.',
   glyphLabel: 'Network addresses visible to teammates and the relay',
   detailsInMembers: 'Details in Members',
-  clickToOpen: 'Click to open Members.',
   share: 'Share',
   earlyAccess: 'Early access',
-  shareTitle: 'Share this Case with teammates. Opens Members.',
   inviteWaiting: 'invite waiting',
   shareThisCase: 'Share this Case…',
   membersAction: 'Members…',
@@ -270,8 +272,8 @@ export const COPY = {
   sharedBadge: 'Shared',
   shareMarkTitle: 'New: share a Case with teammates',
   shareMarkBody:
-    'Other people who run Birdbrain, each with a full copy that stays in sync. You approve ' +
-    'every join. Share this Case… is in the menu on the Case name.',
+    'Each member keeps its own copy, synced while Birdbrain is open on both computers. You ' +
+    'approve every join.',
   showMe: 'Show me',
   gotIt: 'Got it'
 } as const
@@ -300,27 +302,6 @@ export function refusalMessage(code: SharingErrorCode | null, fallback: string):
     default:
       return fallback
   }
-}
-
-// The long notice on the Members tab. `egress` is the label from egressLabel.
-export function networkNoticeBody(egress: string): string {
-  return (
-    `Egress is set to ${egress}. That covers captures, not sync: connections to members leave ` +
-    'this computer directly. While a connection is set up, a member’s installation receives ' +
-    'every network address this computer has, on every interface. A system VPN does not hide ' +
-    'them; its own addresses are on that list. The relay sees the address this computer ' +
-    'reaches it from. No setting changes this. If these addresses must stay private, do not ' +
-    'share this Case from this computer.'
-  )
-}
-
-// The short notice in the sync pill's popover.
-export function networkNoticeShort(egress: string): string {
-  return (
-    `Egress is set to ${egress}; sync does not use it. During connection setup a member’s ` +
-    'installation receives every address on this computer, including a system VPN’s own. The ' +
-    'relay sees the address this computer reaches it from.'
-  )
 }
 
 export function identityLine(role: CaseMember['role'], code: string): string {
@@ -804,7 +785,7 @@ export function syncPillModel(state: SyncState | undefined): SyncPill | null {
       ? { a: 'Synced', b: peersWord(peersTotal), chrome: 'idle', dot: 'success', spinner: false }
       : { a: 'Synced', b: some, chrome: 'idle', dot: 'warning', spinner: false }
   }
-  return { ...pill, glyph, title: `${pill.a} · ${pill.b}. ${COPY.clickToOpen}` }
+  return { ...pill, glyph, title: `${pill.a} · ${pill.b}` }
 }
 
 // --- Share pill ------------------------------------------------------------------
@@ -823,6 +804,7 @@ export interface SharePill {
   // the sync pill's own cells.
   a: string
   b: string | null
+  // Empty on a Case nobody has shared.
   title: string
   // The warning dot that stands in for the users icon while the pill waits:
   // pulsing for an invite, still for a join request.
@@ -924,7 +906,7 @@ export function sharePillModel({
       sync: null
     }
   }
-  return { state: 'share', a: COPY.share, b: null, title: COPY.shareTitle, ...still }
+  return { state: 'share', a: COPY.share, b: null, title: '', ...still }
 }
 
 // --- Member Code validation ------------------------------------------------------
@@ -1113,14 +1095,11 @@ const ACTION_LABELS: Record<JoinFailureAction, string> = {
   close: 'Close'
 }
 
-// The five rows of 1d, by the refusal code main returns; any other code or a
-// code-less rejection takes the same row shape with main's message as the
-// title.
+// One row per refusal a join can end in, by the code main returns. A
+// rejection with no code shows main's own message as the title.
 export function joinFailure(
   code: SharingErrorCode | null,
   ownerName: string,
-  expiresAt: string | null,
-  nowMs: number,
   fallbackMessage: string
 ): JoinFailure {
   const row = (
@@ -1130,54 +1109,79 @@ export function joinFailure(
     icon: JoinFailure['icon'],
     tone: JoinFailure['tone']
   ): JoinFailure => ({ title, body, action, actionLabel: ACTION_LABELS[action], icon, tone })
+  const pasteAnother = (title: string, body: string): JoinFailure =>
+    row(title, body, 'paste-another', 'alert', 'warning')
+  const close = (title: string, body: string): JoinFailure =>
+    row(title, body, 'close', 'x', 'muted')
   switch (code) {
+    case 'invite-malformed':
+      return pasteAnother('Not a complete Birdbrain invite', '')
     case 'invite-expired':
-      return row(
-        'This invite has expired',
-        `Invites last 24 hours. Ask ${ownerName} for a new one.`,
-        'paste-another',
-        'alert',
-        'warning'
-      )
+      return pasteAnother('This invite has expired', `Ask ${ownerName} for a new one.`)
     case 'invite-reused':
-      return row(
+      return pasteAnother(
         'This invite was already used',
-        `Each invite works once. If that was not you, tell ${ownerName} before asking for another.`,
-        'paste-another',
-        'alert',
-        'warning'
+        `If that was not you, tell ${ownerName} before asking for another.`
       )
+    case 'invite-unknown':
+      return pasteAnother('This invite no longer works', `Ask ${ownerName} for a new one.`)
+    case 'invite-cancelled':
+      return pasteAnother(`${ownerName} cancelled this invite`, `Ask ${ownerName} for a new one.`)
     case 'owner-unreachable':
       return row(
         `${ownerName} is not online`,
-        'The Owner has to be running Birdbrain to approve you.' +
-          (expiresAt === null
-            ? ''
-            : ` The invite is still valid until ${expiryPhrase(expiresAt, nowMs)}.`),
+        'The Owner has to be running Birdbrain to approve you. If they quit Birdbrain since ' +
+          'sending it, the invite no longer works.',
         'try-again',
         'wifi-off',
         'muted'
       )
     case 'relay-unreachable':
-    case 'sharing-unavailable':
       return row(
-        `Cannot reach ${ownerName} or the relay`,
-        'No direct connection and the relay did not answer. Check your network; the relay URL ' +
-          'is in Settings.',
+        'Cannot reach the relay',
+        `${ownerName} was not contacted. Check your network.`,
         'retry',
         'wifi-off',
         'danger'
       )
-    case 'declined':
-      return row(
-        `${ownerName} declined`,
-        'Nothing was created on either machine. Contact them outside Birdbrain if this is ' +
-          'unexpected.',
-        'close',
-        'x',
-        'muted'
+    case 'sharing-unavailable':
+      return close('Sharing is not available on this computer', '')
+    case 'relay-url-invalid':
+      return close('The relay URL is not one this build can use', '')
+    case 'operator-name-required':
+      return close(
+        'No Operator name. Set one in Settings → Operator.',
+        `${ownerName} sees it on your join request.`
       )
+    case 'case-exists':
+      return close('This Case is already on this computer', '')
+    case 'already-member':
+      return close(
+        'This installation is already on the Case’s roster',
+        'A member cannot join again, even after being revoked.'
+      )
+    case 'declined':
+      return close(`${ownerName} declined`, 'Nothing was created on either computer.')
+    case 'join-signature-invalid':
+      return close(
+        `${ownerName}’s Birdbrain refused this join`,
+        'The signature on the request did not verify.'
+      )
+    case 'welcome-invalid':
+      return close(
+        `${ownerName}’s answer failed Birdbrain’s checks`,
+        'Nothing was saved on this computer.'
+      )
+    case 'join-interrupted':
+      return close(
+        `The connection to ${ownerName} closed before the join finished`,
+        'Nothing was saved on this computer.'
+      )
+    case null:
+      return close(fallbackMessage, '')
+    // joinCase raises none of the other codes itself, so one that arrives here
+    // is the reason the Owner's installation sent with its refusal.
     default:
-      return row(fallbackMessage, '', 'close', 'x', 'muted')
+      return close(`${ownerName}’s Birdbrain refused this join`, '')
   }
 }

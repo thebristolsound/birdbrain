@@ -1,12 +1,7 @@
 import type { ReactNode } from 'react'
 import { TriangleAlert, type LucideIcon } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
-import {
-  COPY,
-  egressIsNotDirect,
-  egressLabel,
-  networkNoticeBody
-} from '@renderer/components/sharing/memberModel'
+import { COPY, egressIsNotDirect } from '@renderer/components/sharing/memberModel'
 
 // The warning frame the Members tab draws twice (#1514): the network notice
 // and the relay-unreachable banner. Warning tint, never danger: nothing is
@@ -52,7 +47,7 @@ export function NetworkNotice({ egress }: { egress: string | undefined }) {
   return (
     <WarnBanner icon={TriangleAlert} title={COPY.networkNoticeTitle} data-testid="network-notice">
       <p className="mt-[3px] text-[11px] leading-[1.55] text-text-secondary">
-        {networkNoticeBody(egressLabel(egress as string))}
+        {COPY.networkNoticeBody}
       </p>
     </WarnBanner>
   )

@@ -8,8 +8,7 @@ afterEach(cleanup)
 const TITLE = 'Teammates and the relay can see this computer’s network addresses'
 
 // Ruling 1 of 2026-10-10: the notice shows whenever the Egress is not Direct,
-// with the mock's long copy verbatim, and an unreadable Egress counts as not
-// Direct.
+// and an unreadable Egress counts as not Direct.
 describe('NetworkNotice', () => {
   it('renders nothing for a Direct egress', () => {
     render(<NetworkNotice egress="direct" />)
@@ -21,26 +20,15 @@ describe('NetworkNotice', () => {
     expect(screen.queryByTestId('network-notice')).toBeNull()
   })
 
-  it.each([
-    ['proxy', 'Proxy'],
-    ['tor', 'Tor'],
-    ['unavailable', 'Unavailable']
-  ])('names the %s egress as "%s"', (kind, label) => {
+  it.each(['proxy', 'tor', 'unavailable'])('shows the whole notice for the %s egress', (kind) => {
     render(<NetworkNotice egress={kind} />)
     expect(screen.getByText(TITLE)).toBeTruthy()
-    expect(screen.getByText(new RegExp(`^Egress is set to ${label}\\. `))).toBeTruthy()
-  })
-
-  it('carries the long body verbatim', () => {
-    render(<NetworkNotice egress="proxy" />)
     expect(
       screen.getByText(
-        'Egress is set to Proxy. That covers captures, not sync: connections to members leave ' +
-          'this computer directly. While a connection is set up, a member’s installation receives ' +
-          'every network address this computer has, on every interface. A system VPN does not ' +
-          'hide them; its own addresses are on that list. The relay sees the address this ' +
-          'computer reaches it from. No setting changes this. If these addresses must stay ' +
-          'private, do not share this Case from this computer.'
+        'Sync does not use the Egress: it connects from this computer directly. Members receive ' +
+          'every network address this computer has, a system VPN’s included, and the relay sees ' +
+          'the one you reach it from. No setting changes this. If these addresses must stay ' +
+          'private, do not share or join a Case on this computer.'
       )
     ).toBeTruthy()
   })

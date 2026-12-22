@@ -276,14 +276,12 @@ describe('the Case menu on the Case name', () => {
 
 describe('sharing in the Case menu', () => {
   it('offers Share this Case… on a Case nobody has shared, without polling its sync state', async () => {
-    const { getSyncState } = setup()
+    const { client, getSyncState } = setup()
     const item = within(openMenu()).getByTestId('case-menu-sharing')
     expect(item.textContent).toBe('Share this Case…')
-    await waitFor(() =>
-      expect(item.getAttribute('title')).toBe(
-        'Early access. Share this Case with teammates. Opens Members.'
-      )
-    )
+    // The title is the same before the roster loads, so read it after.
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(item.getAttribute('title')).toBe('Early access')
     expect(getSyncState).not.toHaveBeenCalled()
     expect(screen.queryByTestId('case-sync-state')).toBeNull()
   })
@@ -413,7 +411,9 @@ describe('the sync state beside the Case name', () => {
     const notice = await screen.findByLabelText(
       'Network addresses visible to teammates and the relay'
     )
-    expect(screen.getByRole('tooltip').textContent).toContain('including a system VPN’s own')
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'Sync does not use the Egress. Members and the relay can see this computer’s network addresses.'
+    )
     // It is a control of its own, not part of the button that opens the menu.
     expect(trigger().contains(notice)).toBe(false)
     // Outside a button, it has to leave the bar's window drag region itself.

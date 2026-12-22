@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { CaseManifestSnapshot, ManifestSnapshotEntry } from '@shared/manifestSnapshot'
 import type { ManifestEntry } from '@shared/schemas'
 import type {
+  SharingErrorCode,
   SharingMember,
   SharingMembers,
   SharingPendingJoin,
@@ -17,7 +18,6 @@ import {
   caseMenuSharingLabel,
   caseRoleLine,
   egressIsNotDirect,
-  egressLabel,
   errorKindLabel,
   excludeBody,
   excludeTitle,
@@ -35,6 +35,7 @@ import {
   inviteTitle,
   inviteWaitingLine,
   joinFailure,
+  joinValidUntil,
   joinRequestLead,
   joinRequestsToApprove,
   joinWaitingTitle,
@@ -46,8 +47,6 @@ import {
   memberCount,
   memberRows,
   mergeReceiving,
-  networkNoticeBody,
-  networkNoticeShort,
   nextFreeHue,
   notSharedBody,
   pausedStrip,
@@ -270,9 +269,6 @@ describe('fingerprints, roles and labels', () => {
     expect(roleLabel('member', true)).toBe('Member · you')
     expect(identityLine('owner', 'AR')).toBe('Owner · Member Code AR')
     expect(identityLine('member', 'NK')).toBe('Member · Member Code NK')
-    expect(egressLabel('proxy')).toBe('Proxy')
-    expect(egressLabel('tor')).toBe('Tor')
-    expect(egressLabel('unavailable')).toBe('Unavailable')
     expect(egressIsNotDirect('direct')).toBe(false)
     expect(egressIsNotDirect(undefined)).toBe(false)
     for (const kind of ['proxy', 'tor', 'unavailable']) expect(egressIsNotDirect(kind)).toBe(true)
@@ -509,7 +505,7 @@ describe('syncPillModel', () => {
       dot: 'success',
       spinner: false,
       glyph: false,
-      title: 'Synced · 3 peers. Click to open Members.'
+      title: 'Synced · 3 peers'
     })
     expect(syncPillModel(sync({ peersReachable: 2 }))).toMatchObject({
       a: 'Synced',
@@ -588,7 +584,7 @@ describe('sharePillModel', () => {
       state: 'share',
       a: 'Share',
       b: null,
-      title: 'Share this Case with teammates. Opens Members.',
+      title: '',
       dot: false,
       pulse: false,
       sync: null
@@ -649,7 +645,7 @@ describe('sharePillModel', () => {
     expect(pill).toMatchObject({
       a: 'Synced',
       b: '3 peers',
-      title: 'Synced · 3 peers. Click to open Members.',
+      title: 'Synced · 3 peers',
       dot: false,
       pulse: false
     })
@@ -850,84 +846,104 @@ describe('chain facts', () => {
 })
 
 describe('joinFailure', () => {
-  const EXPIRES = '2026-09-20T14:07:00.000Z'
+  const read = (code: SharingErrorCode | null) => joinFailure(code, 'A. Renner', 'main’s message')
+  const NEW_ONE = 'Ask A. Renner for a new one.'
+  const NOT_SAVED = 'Nothing was saved on this computer.'
 
-  it('draws the five rows of 1d and a fallback for any other rejection', () => {
-    expect(joinFailure('invite-expired', 'A. Renner', EXPIRES, NOW, 'x')).toEqual({
-      title: 'This invite has expired',
-      body: 'Invites last 24 hours. Ask A. Renner for a new one.',
-      action: 'paste-another',
-      actionLabel: 'Paste another',
-      icon: 'alert',
-      tone: 'warning'
-    })
-    expect(joinFailure('invite-reused', 'A. Renner', EXPIRES, NOW, 'x')).toMatchObject({
-      title: 'This invite was already used',
-      body: 'Each invite works once. If that was not you, tell A. Renner before asking for another.',
-      actionLabel: 'Paste another',
-      tone: 'warning'
-    })
-    expect(joinFailure('owner-unreachable', 'A. Renner', EXPIRES, NOW, 'x')).toMatchObject({
-      title: 'A. Renner is not online',
-      body:
-        'The Owner has to be running Birdbrain to approve you. The invite is still valid until ' +
-        'tomorrow 14:07.',
-      action: 'try-again',
-      actionLabel: 'Try again',
-      icon: 'wifi-off',
-      tone: 'muted'
-    })
-    expect(joinFailure('owner-unreachable', 'A. Renner', null, NOW, 'x').body).toBe(
-      'The Owner has to be running Birdbrain to approve you.'
-    )
-    for (const code of ['relay-unreachable', 'sharing-unavailable'] as const) {
-      expect(joinFailure(code, 'A. Renner', EXPIRES, NOW, 'x')).toMatchObject({
-        title: 'Cannot reach A. Renner or the relay',
-        body:
-          'No direct connection and the relay did not answer. Check your network; the relay URL ' +
-          'is in Settings.',
-        action: 'retry',
-        actionLabel: 'Retry',
-        icon: 'wifi-off',
-        tone: 'danger'
-      })
+  it.each<[SharingErrorCode, string, string, string]>([
+    ['invite-malformed', 'Not a complete Birdbrain invite', '', 'Paste another'],
+    ['invite-expired', 'This invite has expired', NEW_ONE, 'Paste another'],
+    [
+      'invite-reused',
+      'This invite was already used',
+      'If that was not you, tell A. Renner before asking for another.',
+      'Paste another'
+    ],
+    ['invite-unknown', 'This invite no longer works', NEW_ONE, 'Paste another'],
+    ['invite-cancelled', 'A. Renner cancelled this invite', NEW_ONE, 'Paste another'],
+    [
+      'owner-unreachable',
+      'A. Renner is not online',
+      'The Owner has to be running Birdbrain to approve you. If they quit Birdbrain since ' +
+        'sending it, the invite no longer works.',
+      'Try again'
+    ],
+    [
+      'relay-unreachable',
+      'Cannot reach the relay',
+      'A. Renner was not contacted. Check your network.',
+      'Retry'
+    ],
+    ['sharing-unavailable', 'Sharing is not available on this computer', '', 'Close'],
+    ['relay-url-invalid', 'The relay URL is not one this build can use', '', 'Close'],
+    [
+      'operator-name-required',
+      'No Operator name. Set one in Settings → Operator.',
+      'A. Renner sees it on your join request.',
+      'Close'
+    ],
+    ['case-exists', 'This Case is already on this computer', '', 'Close'],
+    [
+      'already-member',
+      'This installation is already on the Case’s roster',
+      'A member cannot join again, even after being revoked.',
+      'Close'
+    ],
+    ['declined', 'A. Renner declined', 'Nothing was created on either computer.', 'Close'],
+    [
+      'join-signature-invalid',
+      'A. Renner’s Birdbrain refused this join',
+      'The signature on the request did not verify.',
+      'Close'
+    ],
+    ['welcome-invalid', 'A. Renner’s answer failed Birdbrain’s checks', NOT_SAVED, 'Close'],
+    [
+      'join-interrupted',
+      'The connection to A. Renner closed before the join finished',
+      NOT_SAVED,
+      'Close'
+    ]
+  ])('names %s', (code, title, body, actionLabel) => {
+    expect(read(code)).toMatchObject({ title, body, actionLabel })
+  })
+
+  it('gives each kind of row its icon and tone', () => {
+    expect(read('invite-expired')).toMatchObject({ icon: 'alert', tone: 'warning' })
+    expect(read('owner-unreachable')).toMatchObject({ icon: 'wifi-off', tone: 'muted' })
+    expect(read('relay-unreachable')).toMatchObject({ icon: 'wifi-off', tone: 'danger' })
+    expect(read('declined')).toMatchObject({ icon: 'x', tone: 'muted' })
+  })
+
+  it('shows main’s message only for a rejection with no code, and never a bare code', () => {
+    expect(read(null)).toMatchObject({ title: 'main’s message', body: '', action: 'close' })
+    // A refusal carries its code as its message when it has no other.
+    for (const code of SHARING_ERROR_CODES) {
+      expect(joinFailure(code, 'A. Renner', code).title).not.toBe(code)
     }
-    expect(joinFailure('declined', 'A. Renner', EXPIRES, NOW, 'x')).toMatchObject({
-      title: 'A. Renner declined',
-      body: 'Nothing was created on either machine. Contact them outside Birdbrain if this is unexpected.',
-      action: 'close',
-      actionLabel: 'Close',
-      icon: 'x',
-      tone: 'muted'
-    })
-    expect(
-      joinFailure('case-exists', 'A. Renner', EXPIRES, NOW, 'Case already here')
-    ).toMatchObject({
-      title: 'Case already here',
-      body: '',
-      action: 'close'
-    })
-    expect(joinFailure(null, 'A. Renner', EXPIRES, NOW, 'disk full')).toMatchObject({
-      title: 'disk full',
-      action: 'close'
-    })
+    expect(read('not-shared').title).toBe('A. Renner’s Birdbrain refused this join')
   })
 })
 
 describe('copy', () => {
   it('interpolates the mock’s strings', () => {
-    expect(networkNoticeBody('Proxy')).toBe(
-      'Egress is set to Proxy. That covers captures, not sync: connections to members leave this ' +
-        'computer directly. While a connection is set up, a member’s installation receives every ' +
-        'network address this computer has, on every interface. A system VPN does not hide them; ' +
-        'its own addresses are on that list. The relay sees the address this computer reaches it ' +
-        'from. No setting changes this. If these addresses must stay private, do not share this ' +
-        'Case from this computer.'
+    expect(COPY.networkNoticeBody).toBe(
+      'Sync does not use the Egress: it connects from this computer directly. Members receive ' +
+        'every network address this computer has, a system VPN’s included, and the relay sees ' +
+        'the one you reach it from. No setting changes this. If these addresses must stay ' +
+        'private, do not share or join a Case on this computer.'
     )
-    expect(networkNoticeShort('Tor')).toBe(
-      'Egress is set to Tor; sync does not use it. During connection setup a member’s ' +
-        'installation receives every address on this computer, including a system VPN’s own. The ' +
-        'relay sees the address this computer reaches it from.'
+    expect(COPY.networkNoticeShort).toBe(
+      'Sync does not use the Egress. Members and the relay can see this computer’s network ' +
+        'addresses.'
+    )
+    expect(COPY.joinCaution).toBe(
+      'The sender typed this name. If it is not who you expected, stop here.'
+    )
+    expect(COPY.joinWaitingBody).toBe(
+      'They see your name and key fingerprint, and choose your Member Code.'
+    )
+    expect(joinValidUntil('2026-09-20T14:07:00.000Z', 'A. Renner', NOW)).toBe(
+      'tomorrow 14:07, or until A. Renner quits Birdbrain'
     )
     expect(notSharedBody('AR')).toContain('Exhibit Numbers gain your Member Code (AR-7)')
     expect(yourCodeWillBe('AR')).toBe('Your Member Code will be AR')
@@ -987,8 +1003,6 @@ describe('copy', () => {
   it('emits no unqualified assurance word and never says "Chain verified"', () => {
     const emitted: string[] = [
       ...Object.values(COPY).flatMap((v) => (typeof v === 'string' ? [v] : [...v])),
-      networkNoticeBody('Proxy'),
-      networkNoticeShort('Proxy'),
       notSharedBody('AR'),
       relayUnreachableBody(['NK'], ['MB']),
       trustNote('J. Okafor'),
@@ -1000,6 +1014,7 @@ describe('copy', () => {
       youAreLine('AR'),
       youOwnLine(3),
       sharedByOwnerLine('A. Renner'),
+      joinValidUntil('2026-09-20T14:07:00.000Z', 'A. Renner', NOW),
       inviteWaitingLine('2026-09-20T14:07:00.000Z', NOW),
       sharedBadge(3),
       sharedWithTeammates(3),
@@ -1017,12 +1032,12 @@ describe('copy', () => {
         return pill ? [pill.a, pill.b, pill.title] : []
       }),
       ...SHARING_ERROR_CODES.flatMap((code) => {
-        const row = joinFailure(code, 'A. Renner', '2026-09-20T14:07:00.000Z', NOW, 'x')
+        const row = joinFailure(code, 'A. Renner', 'x')
         return [row.title, row.body]
       })
     ]
     const allowed = new Set([
-      'If these addresses must stay private, do not share this Case from this computer.'
+      'If these addresses must stay private, do not share or join a Case on this computer.'
     ])
     const forbidden = [
       /chain verified/i,

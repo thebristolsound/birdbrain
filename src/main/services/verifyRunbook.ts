@@ -26,6 +26,7 @@ import {
   transactionRecordPath
 } from '../../packages/evidence-package-layout/index'
 import {
+  KEY_COMPARISON,
   MEMBER_CHAINS_STEP,
   VERIFY_RECIPES,
   sentenceStart,
@@ -86,8 +87,14 @@ export function buildVerifyRunbook(
 ): string {
   return `# Verifying this evidence package by hand
 
-This package can be re-verified by a third party **without running Birdbrain**,
-using only stock tools: \`sha256sum\`, \`openssl\`, and \`jq\`.
+You can check this package **without running Birdbrain**, using \`sha256sum\`,
+\`openssl\` and \`jq\`. The checks show whether the files match the Manifest,
+whether each signed entry verifies under the key that applies to it, and whether
+a time-stamping authority (TSA) signed each token. They do not show that a page
+was genuine, and they do not constrain the Operator, who holds this
+installation's signing key (see Trust model). No step here binds
+\`${ROOT.report}\`, \`${ROOT.certification}\` or \`${ROOT.notes}\` beyond the
+unsigned index.
 
 ## One command — \`${ROOT.verifyScript}\`
 
@@ -110,7 +117,7 @@ step below can be run by hand, which is what the rest of this document is for.
 A package that encloses a signed selection reports the exhibits it deliberately
 leaves out as a single counted line. Run \`sh ${ROOT.verifyScript} -v\` to
 list them one by one.
-Read ${stepRef('6a')} before treating its PASS as proof of trusted time.
+Read ${stepRef('6a')} before you take its PASS to show that the authority signed a token.
 
 ## Manifest schema version
 
@@ -143,27 +150,34 @@ additionally carry an RSA \`signature\` over that hash.
 
 **Not every entry is signed.** Per-entry signing was added after the chain
 itself, so a case that predates it can contain \`schemaVersion\` 1 entries with
-no \`signature\` field. They are legitimate, and they are not silently accepted:
-what covers them is the recomputed entry hashes and chain linkage
-(${stepRef(3, 4)}) and any RFC 3161 timestamp appended later (${stepRef(6)}), not a
-signature. ${sentenceStart(stepRef(2))} does not apply to them. Identify them with:
+no \`signature\` field. They are legitimate, and they carry no signature of
+their own, so ${stepRef(2)} does not apply to them. Identify them with:
 
 \`\`\`sh
 jq -r 'select((.schemaVersion // 1) < 2) | "index \\(.index) \\(.type) — unsigned"' ${ROOT.manifest}
 \`\`\`
 
 A chain may go v1 → v2 as the tool was upgraded. It must never go **back**: a
-\`schemaVersion\` 1 entry appearing after a signed one is tampering, because
+\`schemaVersion\` 1 entry appearing after a signed one fails the package, because
 rewriting a signed entry as an unsigned one needs no private key. Birdbrain's
 verifier rejects that; a hand check should too.
 
 \`${ROOT.evidenceIndex}\` is an **unsigned convenience index**. Do not trust it on its
 own — its own integrity is established by re-deriving everything from the chain.
-The signing key (\`${ROOT.signingPublicKey}\`) is installation-local and is **not**
-an independent trust anchor; it defeats casual tampering. The independent anchor
-for *timestamped* captures is the RFC 3161 timestamp, verified in ${stepRef(6)}.
 
-**Not every signed entry is signed by that key.** A case imported from a case
+The signing key belongs to the installation that wrote this package. A signature
+shows that whoever held the private key signed the entry. The Operator holds that
+key and can write a new chain that passes every step here.
+
+${KEY_COMPARISON}
+
+A Timestamp Token is the one check that does not rest on the Operator:
+${stepRef(6)} shows the authority saw an exhibit's Content Hash no later than the time
+in the token. It dates that hash only, not the Manifest Entry or the chain around
+it. A receipt stamp, in a Shared Case, dates the Entry Hash of a \`merge\` entry
+instead.
+
+**Not every signed entry is signed by the enclosed key.** A case imported from a case
 archive continues a chain the archive holds, and its \`import\` entry carries,
 as \`sourcePublicKeyPem\`, the key of the installation whose chain it continues.
 The rule is the same for every entry: it verifies under the key the first
@@ -202,9 +216,9 @@ Read it as a number: \`2.0\` and \`2e0\` are both version 2. If it prints
 states no era and Birdbrain's verifier fails it as malformed. So does
 \`${ROOT.verifyScript}\`, and so should a hand check: there is no stated era
 for the leniency below to rest on, so an absent export entry cannot be excused
-as an age. At ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} or above the package was sealed with an export entry, so an
-absent one is a **removed file**, not an age: treat the package as tampered
-with, and accept no statement of its scope. Birdbrain's verifier and
+as an age. At ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} or above the package was sealed with an export entry, so when
+one is absent, either the file was removed or the index was changed: fail the
+package, and accept no statement of its scope. Birdbrain's verifier and
 \`${ROOT.verifyScript}\` both fail such a package; a hand check should too.
 
 Below ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} the version does not settle it. Packages that predate this file
@@ -224,8 +238,8 @@ newer Birdbrain.
 **What the programmatic/binary verifier does vs. this runbook:** the binary
 checks timestamp tokens **structurally only** (the token's message imprint binds
 the capture's content hash, and the \`.tst\` bytes match the signed manifest
-token). It does **not** verify the TSA's CMS signature. That canonical check is
-${stepRef(6)}'s \`openssl ts -verify\`. A binary PASS therefore means *integrity +
+token). It does **not** verify the TSA's Cryptographic Message Syntax (CMS)
+signature. That canonical check is ${stepRef(6)}'s \`openssl ts -verify\`. A binary PASS therefore means *integrity +
 internal consistency*, **not** timestamp authenticity — this runbook's
 \`openssl ts -verify\` is what proves the TSA actually signed the imprint.
 
@@ -233,10 +247,10 @@ internal consistency*, **not** timestamp authenticity — this runbook's
 
 | File | Role |
 |---|---|
-| \`${ROOT.manifest}\` | Signed, hash-linked audit chain (root of trust) |
+| \`${ROOT.manifest}\` | The Manifest: hash-linked entries, each signed except those older than per-entry signing (root of trust) |
 | \`${ROOT.signingPublicKey}\` | RSA public key for the per-entry signatures, except those of entries before an \`import\` entry, which verify under the key the first \`import\` after them carries (see ${stepRef(2)}) |
 | \`${ROOT.verifyScript}\` | The steps below as a runnable script (see above) |
-| \`${ROOT.tsaRoot}\` | Self-signed TSA root — the trust anchor for ${stepRef(6)} (absent when no anchor is bundled for the configured authority) |
+| \`${ROOT.tsaRoot}\` | A copy of the authority's self-signed root. It becomes the anchor for ${stepRef(6)} only once ${stepRef('6a')} checks its fingerprint against a source outside this package (absent when no root is bundled for the configured authority) |
 | \`${ROOT.tsaIntermediates}\` | Responder + intermediate certs lifted from the tokens (chain-building only, never trusted on their own) |
 | \`${capturePagePath('{captureId}')}\` | Captured content (hashed as \`contentHash\`) |
 | \`${screenshotPath('{sha256}')}\` | Captured screenshot (hashed as \`screenshotHash\`) |
@@ -247,6 +261,7 @@ internal consistency*, **not** timestamp authenticity — this runbook's
 | \`${TIMESTAMP_PACKAGE_DIRECTORY}/*.tst\` | RFC 3161 tokens, when present (see ${stepRef('6c')} on their encoding) |
 | \`${ROOT.evidenceIndex}\` | Unsigned index (reconcile, do not trust) |
 | \`${ROOT.exportEntry}\` | Signed export entry for this package — scope of the enclosed captures (absent only from packages whose \`${ROOT.evidenceIndex}\` states a \`schemaVersion\` below ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION}; see Trust model) |
+| \`${ROOT.report}\`, \`${ROOT.certification}\`, \`${ROOT.notes}\` (when present), \`${ROOT.verifyRunbook}\` | Documents with no signed entry of their own. ${sentenceStart(stepRef(1))} checks them against the unsigned index. Only the Package Hash in \`${ROOT.exportEntry}\` binds them, which Birdbrain's verifier checks and no step here recomputes |
 | \`${memberChainPath('{installationId}')}\` | Another member's signed chain, present only in a Shared Case package (see Shared Case packages) |
 | \`${lineageChainPath('{sourceCaseId}', '{installationId}')}\` | A member chain of the Case this one was forked from, present only in a fork's package |
 
@@ -267,7 +282,7 @@ signed it: the \`sourcePublicKeyPem\` of the first \`import\` entry after it, or
 model). The signature is over the **bare \`entryHash\` hex string** with **no
 trailing newline** — a stray newline makes verification fail spuriously.
 Entries with no \`signature\` field are the pre-signing entries described under
-Trust model; skip them here and rely on ${stepRef(3, 6)}.
+Trust model; skip them here.
 
 \`\`\`sh
 # Pick an entry (e.g. the first line):
@@ -296,8 +311,8 @@ echo "$line" | ${VERIFY_RECIPES.canonicalEntryBody} | sha256sum
 # compare the hex to: echo "$line" | jq -r '.entryHash'
 \`\`\`
 
-**Caveats** — these, not key ordering, are the real edges. Manifest keys are
-fixed ASCII, so \`jq\`'s codepoint key sort matches Birdbrain's. What *can*
+**Where a hand recompute can differ from Birdbrain's.** Manifest keys are fixed
+ASCII, so \`jq\`'s codepoint key sort matches Birdbrain's. What *can*
 differ: (a) string **escaping** of non-ASCII / control characters in values
 like \`url\` / \`operatorName\` / \`title\`, and (b) **number formatting** of
 \`index\` / \`sizeBytes\`. Both \`jq -c\` and Birdbrain emit minimal integer forms
@@ -422,7 +437,7 @@ rm -f "$list"
 \`\`\`
 
 **Derived files.** A derived file is bytes the tool computed FROM an exhibit —
-a thumbnail, extracted text, a metadata sidecar — anchored by its own
+a thumbnail, extracted text, document metadata — anchored by its own
 \`derivation\` entry naming the parent exhibit, the derivation, the output path
 and the output hash. It carries no exhibit number of its own: it is cited by its
 parent and its derivation. The package encloses it beside its parent, under the
@@ -462,8 +477,9 @@ on it, printing \`CHAIN UNREADABLE\`.
 
 ${runbookHeading(6)}
 
-**This is the authenticity step the binary does NOT perform.** Verify each RFC
-3161 token's CMS signature up to an independently trusted root.
+**Birdbrain's verifier does not do this step**: it checks each token's imprint,
+not the authority's signature. Verify each RFC 3161 token's CMS signature up to
+an independently trusted root.
 
 **6a. Confirm the trust anchor before using it.** \`${ROOT.tsaRoot}\` is a
 convenience copy shipped inside the package; anyone who can rewrite the package
@@ -497,9 +513,10 @@ selection if one is declared — and look up each one's token by
 its \`contentHash\`: a signed token found that way with no enclosed file is a
 failure, not an absence of work, even when a deleted capture shares that hash.
 A token no such capture leads you to is expected absent, as its page and
-screenshot are in ${stepRef(5)}. The \`.tst\` files are bare RFC 3161 tokens (DER
-\`TimeStampToken\`), not full \`TimeStampResp\` structures, so \`-token_in\` is
-required — without it OpenSSL reports an ASN.1 error, not a verdict.
+screenshot are in ${stepRef(5)}. The \`.tst\` files are bare RFC 3161 tokens,
+each a \`TimeStampToken\` in Distinguished Encoding Rules (DER), not full
+\`TimeStampResp\` structures, so \`-token_in\` is required — without it OpenSSL
+reports an ASN.1 error, not a verdict.
 
 \`\`\`sh
 openssl ts -verify -digest <contentHash> -in ${timestampTokenPath('<token>')} -token_in \\
@@ -510,7 +527,7 @@ openssl ts -verify -digest <contentHash> -in ${timestampTokenPath('<token>')} -t
 A token whose imprint matches the content hash but whose TSA signature is invalid
 (a forged token) PASSES the binary's structural check and is caught **only**
 here. That is why this runbook's \`openssl ts -verify\` — not the binary — is the
-canonical proof of trusted time.
+check that shows the authority signed the token.
 
 A Shared Case package can also carry **receipt stamps**: \`timestamp\` entries
 with \`subject\` set to \`entry\`, which the binary reports as \`merge <n> receipt
@@ -681,16 +698,16 @@ field carrying the responder's chain is — to appear sorted by their encodings
 (X.690 §11.6). Birdbrain's default authority, DigiCert, returns tokens whose
 \`certificates\` are not in that order, so a library that enforces the rule
 rejects the token outright instead of reporting a verdict — \`rfc3161-client\`,
-for one, raises \`Invalid Set Ordering Error\`. The bytes are exactly as the TSA
-emitted and signed them.
+for one, raises \`Invalid Set Ordering Error\`. Birdbrain keeps the certificates
+in the order the authority sent them.
 
 Such a refusal is **not** evidence that this package was altered, and it is not a
 failed verification. The \`certificates\` set sits outside the data the TSA's
 signature covers, so its order can neither break nor repair that signature, and
 the imprint that binds the token to the content hash is untouched by it. Treat
 \`openssl ts -verify\` (${stepRef('6b')}) as the reference check: it accepts the encoding,
-and it is what proves trusted time for this package. A strict parser's refusal is
-a statement about the issuing authority's encoder.
+and it is the check that shows the authority signed the token. A strict
+parser's refusal is a statement about the issuing authority's encoder.
 
 Which authority issued a token is carried by the responder certificate embedded
 in the token, not by its \`TSTInfo\`: DigiCert leaves \`TSTInfo\`'s optional
@@ -703,10 +720,11 @@ openssl pkcs7 -inform DER -in ${timestampTokenPath('<token>')} -print_certs -noo
 \`\`\`
 
 Birdbrain measures this deviation over its own sample tokens: the DigiCert
-samples carry it and the IdenTrust and SINPE samples do not, so an authority of
-the latter kind is not expected to produce it. That measurement covers \`SET\`
-ordering and length form only, so a token it finds clean is not thereby
-guaranteed to satisfy every DER rule.
+samples carry it and the IdenTrust samples and those of SINPE, run by the
+Central Bank of Costa Rica, do not, so an authority of the latter kind is not
+expected to produce it. That measurement covers \`SET\` ordering and length form
+only, so a token it finds clean is not thereby guaranteed to satisfy every DER
+rule.
 
 ## Shared Case packages (manifest schema ${SHARED_CASE_SCHEMA_VERSION})
 

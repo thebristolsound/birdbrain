@@ -420,15 +420,12 @@ describe('report citation invariants', () => {
 
     expect(runbookSteps.map(([n]) => n)).toEqual(runbookSteps.map((_, i) => i + 1))
     expect(reportSteps.map((title, i) => [title, runbookSteps[i]?.[1]])).toEqual([
-      ['Check file integrity against the index.', 'File integrity (index self-consistency)'],
+      ['Check file integrity against the index.', 'File hashes against the unsigned index'],
       ['Check the entry signatures.', 'Entry signature (`schemaVersion` 2 and above)'],
       ['Recompute each entry hash.', 'Recompute `entryHash` (canonicalization recipe)'],
       ['Check the chain linkage.', 'Chain linkage'],
-      [
-        'Bind the content to its manifest entries.',
-        'Content bind (load-bearing for the evidence itself)'
-      ],
-      ['Validate the timestamp tokens.', 'Timestamp (canonical TSA verification)']
+      ['Bind the content to its manifest entries.', 'Content bind (the exhibit files themselves)'],
+      ['Validate the timestamp tokens.', "Timestamp (the authority's signature)"]
     ])
     expect(reportSteps).toHaveLength(runbookSteps.length)
   })

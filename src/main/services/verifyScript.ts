@@ -34,6 +34,7 @@ import {
 } from '../../packages/evidence-package-layout/index'
 import { renderShellPathHelpers } from '../../packages/evidence-package-layout/shell'
 import {
+  KEY_COMPARISON,
   MEMBER_CHAINS_STEP,
   VERIFY_RECIPES,
   sentenceStart,
@@ -288,7 +289,7 @@ def keep($own; $all): select(. as $id | any($own[]; . == $id) or (any($all[]; . 
 | ($l[] | select(.type == "deletion") | .captureId | keep($la; $la + $ra)),
   ($r[] | select(.type == "deletion") | .captureId | keep($ra; $la + $ra))`
 
-// describeRoster, as the verifier enclosed beside this script words it.
+// describeRoster, as the Birdbrain verifier words it.
 const JQ_DESCRIBE_ROSTER = String.raw`"\(.members | length) member(s): "
   + ([.members[] | "\(.memberCode)=\(.installationId)"
       + (if .revokedAt == null then "" else " (revoked)" end)] | join(", "))`
@@ -897,9 +898,11 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # is a FAILURE, not a silence; a deleted or out-of-selection capture's token is
 # expected absent, exactly like its page and screenshot. What exit 0 does NOT
 # mean: it does not recompute a package-wide hash the way the binary verifier
-# does, so a file with no signed entry of its own (${ROOT.report}) is checked only
-# against the unsigned index in ${stepRef(1)}, and evidence.json, which that index
-# does not list, is not hashed by any step. Nor does it mean the
+# does, so a document with no signed entry of its own (${ROOT.report},
+# ${ROOT.certification} and any ${ROOT.notes}) is checked only against the unsigned
+# index in ${stepRef(1)}, and evidence.json, which that index does not list, is not
+# hashed by any step. The signatures show which key signed each signed entry,
+# not who held the key. Nor does it mean the
 # enclosed TSA root is the authority's real root — ${stepRef('6a')} prints that root's
 # fingerprint so you can check it against a source outside this package. Until
 # you have, the trusted-time result is conditional on a file whoever built this
@@ -1106,7 +1109,7 @@ recompute_entry_hash() {
   printf '%s' "$1" | ${VERIFY_RECIPES.canonicalEntryBody} | sha256_stdin
 }
 
-printf '${ROOT.verifyScript} - Birdbrain evidence package, by-hand verification (see ${ROOT.verifyRunbook})\\n'
+printf '${ROOT.verifyScript} - checks this Birdbrain Evidence Package with standard tools (${ROOT.verifyRunbook} explains each step)\\n'
 
 exec 3>&1 4>&2
 stdout_saved=1
@@ -1219,7 +1222,7 @@ else
     if [ -z "$(field "$line" '.signature // empty')" ]; then
       unsigned_count=$((unsigned_count + 1))
       if [ "$seen_signed" -eq 1 ]; then
-        fail "entry $idx is unsigned but follows a signed entry: rewriting a signed entry as an unsigned one needs no private key, so this is tampering"
+        fail "entry $idx is unsigned but follows a signed entry: rewriting a signed entry as an unsigned one needs no private key, so the package fails"
       fi
       continue
     fi
@@ -1232,9 +1235,10 @@ else
     fi
   done <"$MANIFEST_FILE"
   [ -n "$run_key" ] && key_run_note "$run_key" "$run_from" $((position - 1)) "$run_signed"
+  note "${KEY_COMPARISON}"
   note "$signed_count signed entr(ies) verified"
   if [ "$unsigned_count" -gt 0 ]; then
-    note "$unsigned_count pre-signing entr(ies) carry no signature - covered by ${stepRef(3, 4, 6)}"
+    note "$unsigned_count pre-signing entr(ies) carry no signature, so ${stepRef(2)} does not cover them"
   fi
 fi
 
@@ -1318,8 +1322,8 @@ else
   # #853: absent is not automatically old, and it must not be silent either.
   # evidence.json names the era this package was sealed in, and every package
   # at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} was sealed with an export entry - so at that
-  # version an absent file is a removed one, which is what the binary verifier
-  # enclosed beside this script also concludes. The index is unsigned (${ROOT.verifyRunbook}
+  # version an absent file means a removed file or a changed index, and the
+  # Birdbrain verifier fails it too. The index is unsigned (${ROOT.verifyRunbook}
   # trust model), so a version edited downward still reaches the lenient branch;
   # reporting whose claim the era is, is what this step can do, not settling it.
   # jq compares the number, not its text: 2.0 and 2e0 are version 2 to the
@@ -1328,8 +1332,8 @@ else
   # An unreadable era is a FAIL, not a note. The binary verifier rejects an
   # index whose schemaVersion is absent, a string, fractional or non-positive
   # before it ever reaches this question, so noting it here would let the two
-  # verifiers in one zip disagree: this script would print PASS over a package
-  # the binary FAILs. Leniency needs a stated era to rest on; with none, the
+  # verifiers disagree: this script would print PASS over a package the binary
+  # FAILs. Leniency needs a stated era to rest on; with none, the
   # export-entry requirement cannot be settled either way.
   era=''
   [ -f "$EVIDENCE_INDEX_FILE" ] && era=$(jq -r '.schemaVersion
@@ -1338,13 +1342,13 @@ else
     "$EVIDENCE_INDEX_FILE" 2>/dev/null)
   case "$era" in
   'sealed '*)
-    fail "$EXPORT_ENTRY_FILE is missing: $EVIDENCE_INDEX_FILE states schema version \${era#sealed }, and every package at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} was sealed with a signed export entry, so the file was removed rather than never written"
+    fail "$EXPORT_ENTRY_FILE is missing: $EVIDENCE_INDEX_FILE states schema version \${era#sealed }, and every package at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} was sealed with a signed export entry, so either the file was removed or the index was changed"
     ;;
   'pre '*)
     note "no $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE states schema version \${era#pre }. Packages at version \${era#pre } were written both before export entries and after, so this script cannot tell which this package is: an old one, or one whose entry was removed. Its scope is not signed"
     ;;
   *)
-    fail "$EXPORT_ENTRY_FILE is missing and $EVIDENCE_INDEX_FILE states no readable schema version - absent, not a number, or not a positive whole number - so the era that would excuse the absence cannot be read, and the Birdbrain verifier enclosed beside this script rejects such an index outright"
+    fail "$EXPORT_ENTRY_FILE is missing and $EVIDENCE_INDEX_FILE states no readable schema version - absent, not a number, or not a positive whole number - so the era that would excuse the absence cannot be read, and the Birdbrain verifier rejects such an index outright"
     ;;
   esac
 fi
@@ -1866,5 +1870,8 @@ else
   printf 'That is an integrity and internal-consistency result only. The signed chain carries no\\n'
   printf 'RFC 3161 token, so this package makes no trusted-time claim for you to check.\\n'
 fi
+printf 'The signatures show which key signed each signed entry, not who held the key.\\n'
+printf '${ROOT.report}, ${ROOT.certification} and any ${ROOT.notes} were checked only against\\n'
+printf 'the unsigned index.\\n'
 exit 0
 `

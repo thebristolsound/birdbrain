@@ -40,6 +40,7 @@ import {
   resetSigningKey,
   signEntryHash
 } from '@main/services/signingKey'
+import { KEY_COMPARISON } from '@main/services/verifyProcedure'
 import { readStoredZip } from '@main/services/zipRead'
 import { canonicalStringify } from '@shared/verify'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
@@ -444,6 +445,8 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
       `${entriesLabel(at, last)}: ${last - at + 1} signed entr(ies) verified under ` +
         `signing-public-key.pem (SHA-256 ${localFingerprint})`
     )
+    // The carried key belongs to another installation, so only the enclosed key is compared.
+    expect(output.split(KEY_COMPARISON)).toHaveLength(2)
 
     const certification = readFileSync(join(dir, PACKAGE_ROOT_FILES.certification), 'utf-8')
     const field = (label: string, fingerprint: string): string =>

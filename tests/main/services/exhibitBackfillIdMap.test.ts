@@ -300,6 +300,7 @@ describe('the backfill on a renamed import of many Captures', () => {
   })
 
   // ADR-0059, rule 2: the backfill signs no `derivation` entry under an unconfirmed id, and logs.
+  // It records nothing either, so the next launch logs it again (the log bridge does not toast it).
   it('signs no thumbnail for a renamed Capture whose id map is gone', async () => {
     const lifecycle = createCaptureLifecycle({
       selectorLifecycle: { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle
@@ -319,12 +320,16 @@ describe('the backfill on a renamed import of many Captures', () => {
     const warned = vi.spyOn(logger, 'warn')
 
     const result = await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
+    await backfillCase(newCaseId, { toolVersion: TOOL_VERSION })
 
     expect(result.thumbnailsAnchored).toBe(0)
-    expect(warned).toHaveBeenCalledWith('exhibits', 'exhibits.thumbnail_unconfirmed_id', {
-      caseId: newCaseId,
-      exhibitId: row.id
-    })
+    const unconfirmed = warned.mock.calls.filter(
+      ([, code]) => code === 'exhibits.thumbnail_unconfirmed_id'
+    )
+    expect(unconfirmed).toEqual([
+      ['exhibits', 'exhibits.thumbnail_unconfirmed_id', { caseId: newCaseId, exhibitId: row.id }],
+      ['exhibits', 'exhibits.thumbnail_unconfirmed_id', { caseId: newCaseId, exhibitId: row.id }]
+    ])
     const derivations = readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8')
       .trim()
       .split('\n')

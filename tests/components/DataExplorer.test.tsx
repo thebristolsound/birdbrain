@@ -280,6 +280,45 @@ describe('DataExplorer (#1149)', () => {
     expect(screen.queryByTestId('artifact-table')).toBeNull()
   })
 
+  // #2346: the group's view asks for a category from the rail, so picking the
+  // collapsed group has to show its categories.
+  it('opens the collapsed Indicators group when its label is picked', async () => {
+    window.birdbrain.extractedData.subcategories = vi.fn(async () => [
+      { subcategory: 'personal', count: 1 }
+    ])
+    renderExplorer()
+    const rail = await tree()
+    const emailsKey = 'data-tree-node-indicator-category:emails'
+    const group = () => within(rail.getByTestId('data-tree-node-indicators')).getByRole('treeitem')
+    await rail.findByTestId(emailsKey)
+    fireEvent.click(rail.getByLabelText('Collapse Indicators'))
+    expect(rail.queryByTestId(emailsKey)).toBeNull()
+
+    fireEvent.click(group())
+    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+    expect(group().getAttribute('aria-selected')).toBe('true')
+    expect(group().getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(within(rail.getByTestId(emailsKey)).getByRole('treeitem'))
+    expect(await screen.findByText('personal')).toBeTruthy()
+
+    // The chevron still closes the selected group, and the selection stays on it.
+    fireEvent.click(group())
+    fireEvent.click(rail.getByLabelText('Collapse Indicators'))
+    expect(rail.queryByTestId(emailsKey)).toBeNull()
+    expect(group().getAttribute('aria-selected')).toBe('true')
+    expect(group().getAttribute('aria-expanded')).toBe('false')
+
+    // A re-pick of the group during a search ends the search and opens it again.
+    const input = screen.getByPlaceholderText('Search indicators...') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'someone' } })
+    expect(await screen.findByText(/No indicators match/)).toBeTruthy()
+    fireEvent.click(group())
+    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+    expect(input.value).toBe('')
+    expect(group().getAttribute('aria-selected')).toBe('true')
+    expect(rail.getByTestId(emailsKey)).toBeTruthy()
+  })
+
   // The unreviewed view (docs/plans/2026-10-09-case-retrieval-first-slice.md, D8): its
   // rail row under Views replaces the table and the strip, and takes the view's total.
   it('opens the unreviewed view from its row under Views, with no Verify there', async () => {

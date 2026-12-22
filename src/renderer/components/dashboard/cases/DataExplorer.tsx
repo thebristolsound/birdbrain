@@ -463,6 +463,16 @@ export function DataExplorer() {
     setSelectedId(null)
     setMultiIds(new Set())
   }, [])
+  const setExpandedKeys = useCallback((keys: DataNodeKey[], open: boolean) => {
+    setExpanded((current) => {
+      const next = new Set(current)
+      for (const key of keys) {
+        if (open) next.add(key)
+        else next.delete(key)
+      }
+      return next
+    })
+  }, [])
   // Counts rail clicks so the Indicators view can leave search mode even when
   // the click re-picks the node already selected.
   const [railPicks, setRailPicks] = useState(0)
@@ -470,8 +480,11 @@ export function DataExplorer() {
     (key: DataNodeKey) => {
       selectNode(key)
       setRailPicks((picks) => picks + 1)
+      // The Indicators group's view asks for a category from the rail, so a
+      // pick of the group opens it to show its categories (#2346).
+      if (key === 'indicators') setExpandedKeys(['indicators'], true)
     },
-    [selectNode]
+    [selectNode, setExpandedKeys]
   )
   const toggleMulti = useCallback((id: string) => {
     setMultiIds((current) => {
@@ -490,16 +503,6 @@ export function DataExplorer() {
       return next
     })
   }
-  const setExpandedKeys = useCallback((keys: DataNodeKey[], open: boolean) => {
-    setExpanded((current) => {
-      const next = new Set(current)
-      for (const key of keys) {
-        if (open) next.add(key)
-        else next.delete(key)
-      }
-      return next
-    })
-  }, [])
 
   // Show target (ledger) and Show only this: land on the row under its own
   // node so the selection is visible whatever the rail was showing.

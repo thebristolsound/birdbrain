@@ -326,7 +326,9 @@ The zip saves **only to your computer**. Birdbrain never uploads it or sends
 it anywhere. Attach it to the issue yourself, the same way you'd attach any
 other file. It contains:
 
-- the diagnostic log, plus the previous log file if the log has rotated
+- the diagnostic log, and the one before it if the log has rotated: ids, error codes, counts,
+  timings, stack traces, and the app's version and platform, with no URLs, case names or paths
+  from your computer
 - what you typed in the report form, the time you made the report, and, if you opened it with
   **Report this** on an error message, that error's log entry ID
 - your installation identifier
@@ -344,9 +346,9 @@ other file. It contains:
 It does **not** contain your captures, your case database, or your settings file. That is why no
 bug report needs a case archive, and there is no channel for sending one.
 
-Birdbrain writes the same installation identifier into the manifest entry of every capture you
-take, so attaching the bundle to a public issue links that issue to the evidence packages you
-export.
+An evidence package carries the same installation identifier, and the same case and capture ids
+that the log holds. A public issue with the bundle attached can therefore be linked to the
+packages you export.
 
 If Birdbrain stopped on a fatal error last time, it will offer to create a report
 automatically the next time you open it. Click **Create a report** on that prompt

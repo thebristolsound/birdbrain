@@ -25,20 +25,36 @@ describe('ReportProblemDialog', () => {
     render(<ReportProblemDialog open onOpenChange={() => {}} />)
     expect(screen.getByText(/diagnostics.json/)).toBeTruthy()
     expect(screen.getByText(/birdbrain.log/)).toBeTruthy()
-    expect(screen.getByText(/never sends it anywhere/i)).toBeTruthy()
+    expect(
+      screen.getByText(
+        'No captures, database or settings file. Saved on your computer and never sent: you attach it yourself.'
+      )
+    ).toBeTruthy()
   })
 
   // report.md carries getInstallationId(), the value captures record as their
-  // operatorId, so the dialog has to say what attaching it publicly links.
-  it('discloses the installation identifier', () => {
+  // operatorId, and the log carries Case and Capture ids that a package carries
+  // too, so the dialog has to say what attaching it publicly links.
+  it('discloses the ids that link the bundle to an export', () => {
     render(<ReportProblemDialog open onOpenChange={() => {}} />)
-    expect(screen.getByText(/and installation identifier/i)).toBeTruthy()
-    expect(screen.getByText(/links that issue to evidence you export/i)).toBeTruthy()
+    expect(screen.getByText(/platform, installation ID, and/)).toBeTruthy()
+    expect(
+      screen.getByText(
+        'Exports carry your installation ID and the Case and Capture ids in the log, so a public issue with this file can be linked to them.'
+      )
+    ).toBeTruthy()
   })
 
-  it('points the tester at their issue, not a tester chat', () => {
+  // The log keeps stack frames, relative to the app's own folder (logSafe.ts).
+  it('says what the log holds and what it leaves out', () => {
     render(<ReportProblemDialog open onOpenChange={() => {}} />)
-    expect(screen.getByText(/attach to your issue/i)).toBeTruthy()
+    expect(
+      screen.getByText(/ids, error codes and stack traces but no URLs, Case names or paths/)
+    ).toBeTruthy()
+  })
+
+  it('does not point the tester at a tester chat', () => {
+    render(<ReportProblemDialog open onOpenChange={() => {}} />)
     expect(screen.queryByText(/chat/i)).toBeNull()
     expect(screen.queryByText(/api key/i)).toBeNull()
   })

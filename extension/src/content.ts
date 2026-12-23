@@ -413,6 +413,12 @@ async function captureFullPage(
       }
     }
 
+    // With no frame the canvas below would be blank, and a blank image reads as a screenshot
+    // to the background, which then skips its visible-area fallback (#2510).
+    if (slices.length === 0) {
+      throw new Error('No frame of the full-page screenshot could be taken')
+    }
+
     // Stitch slices onto OffscreenCanvas. Geometry comes from the bitmaps
     // Chrome actually returned, not from devicePixelRatio: on fractional-DPR
     // displays (Windows 125%/150%) the two disagree by rounding, and stitching

@@ -51,6 +51,8 @@ const events: string[] = []
 
 let prepareResponse: Record<string, unknown> = { ok: true }
 let mhtmlFails = false
+// Makes captureVisibleTab reject, as Chrome does when it refuses the visible-area frame.
+let viewportRefused = false
 const FULL_PAGE_SHOT = { screenshot: 'data:image/png;base64,AAAA' }
 let fullPageResponse: Record<string, unknown> = FULL_PAGE_SHOT
 // What chrome.tabs.get answers once the frames are in — the navigation cases
@@ -196,6 +198,7 @@ beforeAll(async () => {
       },
       captureVisibleTab: () => {
         events.push('captureVisibleTab')
+        if (viewportRefused) return Promise.reject(new Error('Cannot access contents of the page'))
         return Promise.resolve('data:image/png;base64,BBBB')
       },
       sendMessage: (_tabId: number, message: { type: string }) => {
@@ -246,6 +249,7 @@ beforeEach(() => {
   events.length = 0
   prepareResponse = { ok: true }
   mhtmlFails = false
+  viewportRefused = false
   fullPageResponse = FULL_PAGE_SHOT
   tabAfterFrames = TAB
   tabGetQueue = []
@@ -674,6 +678,27 @@ describe('SELECTION_ACTION: tag and quote ride the #392 attach endpoints', () =>
     })
     expect(events).toContain('captureVisibleTab')
     expect(vi.mocked(createNoteOnUrl).mock.calls[0][0].payload.screenshot).toBeInstanceOf(Blob)
+  })
+
+  it('says so inline when no screenshot could be taken at all (#2510)', async () => {
+    // What the page script answers when Chrome refused every frame of the full-page screenshot.
+    fullPageResponse = { error: 'Error: No frame of the full-page screenshot could be taken' }
+    viewportRefused = true
+
+    const response = (await dispatchWithResponse({
+      type: 'SELECTION_ACTION',
+      action: 'quote',
+      text: 'evil@example.com',
+      rawText: 'evil@example.com'
+    })) as SelectionActionResponse
+
+    expect(response).toEqual({
+      ok: true,
+      detail: 'Quote saved to case notes — full-page screenshot failed; no screenshot taken',
+      captured: true
+    })
+    expect(events).toContain('captureVisibleTab')
+    expect(vi.mocked(createNoteOnUrl).mock.calls[0][0].payload.screenshot).toBeUndefined()
   })
 
   it('says so inline when the full-page screenshot was cut short (#2508)', async () => {

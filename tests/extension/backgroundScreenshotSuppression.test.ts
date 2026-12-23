@@ -479,6 +479,21 @@ describe('a screenshot fallback is reported to the operator (#1667)', () => {
     expect(outcomeMessages.at(-1)?.card).toBeDefined()
   })
 
+  it('names no screenshot on the card when the visible area was refused too (#2510)', async () => {
+    // What the page script answers when Chrome refused every frame of the full-page screenshot.
+    fullPageResponse = { error: 'Error: No frame of the full-page screenshot could be taken' }
+    viewportFails = true
+
+    await captureFullPage()
+
+    expect(outcomeMessages.at(-1)).toMatchObject({
+      status: 'degraded',
+      message: 'Captured (full-page screenshot failed; no screenshot taken)',
+      storedScreenshot: 'none'
+    })
+    expect(uploadedScreenshot()).toBeUndefined()
+  })
+
   it('carries no stored screenshot kind on the outcome whose upload was dropped', async () => {
     vi.mocked(sendMhtmlCapture).mockResolvedValueOnce({
       ...UPLOAD_RESULT,

@@ -727,7 +727,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     })
     return
   }
-  // Read after the check: the ignore rules it loaded are the new Case's.
+  // Read after the check, which loaded the ignore rules from its answer. A status check
+  // already in flight can replace them first; they are advisory either way (see checkStatus).
   if (blockedCaptureReason(tab.url) !== null) return
 
   const scrolling = info.menuItemId === CONTEXT_MENU_SCROLLING_ID

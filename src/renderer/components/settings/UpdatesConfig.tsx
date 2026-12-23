@@ -180,7 +180,8 @@ export function UpdatesConfig({ settings, onUpdate }: UpdatesConfigProps) {
             </div>
             {settings.releaseChannel === 'beta' && (
               <p className="mt-1.5 text-xs text-text-muted">
-                Switching to Stable keeps this version until a newer stable release.
+                Switching to Stable keeps this version until a newer stable release, unless an
+                update download has started.
               </p>
             )}
           </div>

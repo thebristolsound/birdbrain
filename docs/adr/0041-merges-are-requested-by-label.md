@@ -52,6 +52,11 @@ now the only `merge-gate` report. A branch cut before the removal still holds `m
 runs the job until it merges `main` in, so the scripts that re-run a red `merge-gate` run stay
 until no such branch is open.
 
+**Amended 2026-12-22:** [ADR-0067](0067-nothing-merges-without-a-second-family-review.md) adds a
+requirement to the `merge-gate` rule of decision 1. A model from another provider than the
+author's must have finished a review of the head commit, and no P0 or P1 finding from Codex may be
+open. A `review/second-family` status and a Codex summary comment also start the gate.
+
 ## Context
 
 The `main` ruleset requires one approving review from a code owner, and `CODEOWNERS` names only

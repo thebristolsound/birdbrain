@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { liveIdentity, generationVerdict } from '../review-fleet/generation.mjs'
+import { readThreads, secondFamily, secondFamilyReasons } from './second-family.mjs'
 
 const AGENT_LABELS = ['agent-pr', 'agent-authored']
 
@@ -144,6 +145,8 @@ export function decide(f) {
         : `review/fleet is ${f.fleet} at head: it must succeed, or ${f.maintainer} applies break-glass`
     )
   }
+  // Every PR, whoever opened it (ADR-0067). break-glass stands in for this review too.
+  if (!f.breakGlass) reasons.push(...secondFamilyReasons(f.secondFamily))
   return {
     pass: reasons.length === 0,
     agent,
@@ -161,12 +164,12 @@ export function lastLabeler(repo, n, name) {
 }
 
 // Every reader asks for a PR's whole event history, which outgrows Node's 1 MiB default.
+function gh(args) {
+  return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+}
+
 function api(path) {
-  const out = execFileSync('gh', ['api', '--paginate', '--slurp', path], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024
-  })
-  return JSON.parse(out).flat()
+  return JSON.parse(gh(['api', '--paginate', '--slurp', path])).flat()
 }
 
 export const GATE_CONTEXT = 'merge-gate'
@@ -218,6 +221,7 @@ function readFacts(repo, pr) {
     sameRepo: pr.head.repo?.full_name === repo,
     labels
   })
+  const comments = api(`repos/${repo}/issues/${n}/comments?per_page=100`)
   let fleet = fleetVerdict(statuses, machine)
   const status = statuses.find(
     (row) => row.context === 'review/fleet' && row.creator?.login === machine
@@ -228,7 +232,6 @@ function readFacts(repo, pr) {
     (process.env.REVIEW_FLEET_GENERATIONS === 'true' ||
       /#issuecomment-/.test(status?.target_url ?? ''))
   ) {
-    const comments = api(`repos/${repo}/issues/${n}/comments?per_page=100`)
     const identity = liveIdentity(pr, repo, {
       read: (path) => api(path)[0] ?? null,
       list: api,
@@ -251,6 +254,14 @@ function readFacts(repo, pr) {
     prepass: trustedPrepass(statuses, [maintainer, machine]),
     fleet,
     fleetRequired,
+    secondFamily: secondFamily({
+      headSha,
+      body: pr.body,
+      comments,
+      threads: readThreads(repo, n, gh),
+      statuses,
+      trusted: [maintainer, machine]
+    }),
     autoMerge: pr.auto_merge === null ? false : pr.auto_merge ? true : null,
     breakGlass: breakGlassAuthorized(
       labels,

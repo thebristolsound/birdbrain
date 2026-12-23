@@ -14,7 +14,10 @@ name: Merge gate status
 # - pull_request_target: the PR, its labels or its description changed. A close counts, because the
 #   closed PR may be all that held another open PR on the same commit. A push leaves the old head
 #   for the same reason, and the `left` job has that commit judged again.
-# - status: the machine account posted a `review/fleet` or `agent/pre-pass` verdict.
+# - status: a `review/fleet`, `agent/pre-pass` or `review/second-family` verdict was posted.
+# - issue_comment: Codex posted or edited its review summary. The payload names no commit, so
+#   the `codex` job reads the head and has it judged in that commit's own group (ADR-0067).
+#   Resolving a review thread starts no workflow; the merge paths ask for a fresh verdict.
 # - workflow_run: the maintainer reviewed (review-signal.yml).
 # - workflow_dispatch: the `left` job; merge-on-label.yml after it posts a stamp, whose own label event may have
 #   been judged before the stamp existed and whose status starts no workflow; merge.sh and
@@ -24,6 +27,8 @@ on:
   pull_request_target:
     types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review, edited, closed]
   status:
+  issue_comment:
+    types: [created, edited]
   workflow_run:
     workflows: [Review signal]
     types: [completed]
@@ -45,7 +50,7 @@ permissions:
 # not show yet, and that PR stays pending until its next event. A run whose job is skipped judges nothing, so
 # it takes a group of its own rather than a place in that queue.
 concurrency:
-  group: merge-gate-status-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha || inputs.sha }}${{ ((github.event_name == 'status' && github.event.context != 'review/fleet' && github.event.context != 'agent/pre-pass') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success')) && format('-skipped-{0}', github.run_id) || '' }}
+  group: merge-gate-status-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha || inputs.sha }}${{ (github.event_name == 'issue_comment' || (github.event_name == 'status' && github.event.context != 'review/fleet' && github.event.context != 'agent/pre-pass' && github.event.context != 'review/second-family') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success')) && format('-skipped-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -55,7 +60,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
       (github.event_name == 'status' &&
-        (github.event.context == 'review/fleet' || github.event.context == 'agent/pre-pass'))
+        (github.event.context == 'review/fleet' || github.event.context == 'agent/pre-pass' ||
+          github.event.context == 'review/second-family'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -100,3 +106,24 @@ jobs:
             .[] | select(.head.sha == $sha and (.number | tostring) != $pr) | .number')"
           [ -n "$others" ] || { echo "no other open PR has ${BEFORE:0:12}"; exit 0; }
           gh workflow run merge-gate-status.yml --repo "$GITHUB_REPOSITORY" -f sha="$BEFORE"
+
+  codex:
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+    permissions:
+      actions: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Judge the head of the PR Codex reported on
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cannot read the head of #$PR" >&2; exit 1; }
+          gh workflow run merge-gate-status.yml --repo "$GITHUB_REPOSITORY" -f sha="$sha"

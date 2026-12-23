@@ -106,7 +106,12 @@ most one pull request of wording and hook fixes and never merges
 ([ADR-0062](docs/adr/0062-a-weekly-task-drafts-the-friction-fixes.md)).
 The review fleet is off (`REVIEW_FLEET_ENABLED` is `false`). A session that opens a PR runs one
 `birdbrain-reviewer` pre-pass at its head, and a session the maintainer started runs one
-`sol-loop` round as well when the PR changes a blocking-tier file. Turned back on, the fleet runs four Claude passes and a Codex review on
+`sol-loop` round as well when the PR changes a blocking-tier file. Whether the fleet is on or off,
+`merge-gate` needs a finished review of the head by a model from another provider than the
+author's, and no open Codex P0 or P1 thread
+([ADR-0067](docs/adr/0067-nothing-merges-without-a-second-family-review.md)). Codex does not read a
+draft: mark the PR ready when your own review step starts, and follow "The second-family review" in
+[Background jobs](docs/agents/background-jobs.md). Turned back on, the fleet runs four Claude passes and a Codex review on
 each push to a non-draft PR that carries the `review:fleet` label, and posts the `review/fleet`
 status that `merge-gate` then requires
 ([ADR-0057](docs/adr/0057-a-two-family-review-fleet-reads-every-pr-and-gates-the-merge.md)). Its
@@ -167,8 +172,8 @@ text to a file, run the skill's `scripts/check.sh <file>`, then pass the file (`
 `--body-file`, `--input`). The maintainer merges by applying the `merge` label, which enables
 auto-merge with the composed message once the `merge-gate` check passes; a PR from another
 account that changes a release-credential file also needs the maintainer's approving review or
-`approved` label at head (ADR-0048), and a PR the review fleet covers needs `review/fleet` success at head or the maintainer's
-`break-glass` label (ADR-0057). Scripted
+`approved` label at head (ADR-0048), a PR the review fleet covers needs `review/fleet` success at head (ADR-0057), and every PR needs
+the second-family review (ADR-0067). The maintainer's `break-glass` label stands in for both reviews. Scripted
 merges, the dispatcher's included, go through `.claude/skills/merge-pr/scripts/merge.sh <n>`
 (ADR-0022).
 

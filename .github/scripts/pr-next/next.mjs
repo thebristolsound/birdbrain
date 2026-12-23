@@ -18,6 +18,7 @@ import {
   maintainerOf,
   trustedPrepass
 } from '../merge/gate.mjs'
+import { readThreads, secondFamily } from '../merge/second-family.mjs'
 
 const MAINTAINER_RED = 'b60205'
 const WAIT_GREY = 'cfd3d7'
@@ -46,7 +47,7 @@ export const LABELS = {
   wait: [
     'next: wait',
     WAIT_GREY,
-    'Nobody: checks, the pre-pass, the review fleet or a requested review are still running'
+    'Nobody: checks, the pre-pass, a second-family or requested review are still running'
   ],
   merging: [
     'next: merging',
@@ -128,6 +129,11 @@ export function decideNext(f) {
     return answer('fix', 'the requested review found a blocking issue; see its verdict comment')
   if (fleetOwed && ['failure', 'error'].includes(f.fleet))
     return answer('fix', 'the review fleet failed; its state comment says why')
+  const second = f.breakGlass ? null : f.secondFamily
+  if (second && (second.open > 0 || second.unlocated || second.localBlocker))
+    return answer('fix', 'the second-family review left a P0 or P1 finding open')
+  if (second && ['failed', 'same'].includes(second.kind))
+    return answer('fix', `needs a second-family review: ${second.detail}`)
   if (f.crossRepo && missing.length)
     return answer('review', `outside PR whose checks have not started; approve its workflow runs`)
   if (pending.length) return answer('wait', `waiting on ${list(pending)}`)
@@ -135,6 +141,8 @@ export function decideNext(f) {
     return answer('wait', 'waiting on the reviewer pre-pass')
   if (f.labels.includes('review:requested')) return answer('wait', 'a requested review is queued')
   if (fleetOwed) return answer('wait', 'waiting on the review fleet')
+  if (second && !second.reviewed)
+    return answer('wait', `waiting on a second-family review: ${second.detail}`)
   const ownPr = f.author === f.maintainer && !f.crossRepo && !f.labels.includes('agent-pr')
   if (f.gate.credential && !f.gate.signedOff) {
     return answer(
@@ -157,7 +165,7 @@ export function decideNext(f) {
 }
 
 function gh(args) {
-  return execFileSync('gh', args, { encoding: 'utf8' })
+  return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 }
 
 function api(path) {
@@ -244,6 +252,14 @@ function readFacts(repo, n, ctx) {
       ctx.maintainer,
       headSha
     ),
+    secondFamily: secondFamily({
+      headSha,
+      body: pr.body,
+      comments: api(`repos/${repo}/issues/${n}/comments?per_page=100`),
+      threads: readThreads(repo, n, gh),
+      statuses,
+      trusted: [ctx.maintainer, ctx.machine]
+    }),
     approvalStamp: approvalStamp(statuses),
     reviews: pr.reviews.map((r) => ({
       state: r.state,

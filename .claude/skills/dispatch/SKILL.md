@@ -197,10 +197,10 @@ exits immediately unless `CLAUDE_CODE_REMOTE=true`, by design. So:
   cap bounds those, and the schedule does once runs are
   deleted.
 - **You never push to `main` and never force-merge.** You may merge exactly one class of PR,
-  under the three conditions in section 2a: an agent PR with every required check green and an
+  under the four conditions in section 2a: an agent PR with every required check green and an
   `agent/pre-pass` success verdict (ADR-0014). Since ADR-0064 that includes a PR on the evidence
   path; the `evidence-affecting` label gates nothing. Everything else waits for a human. If you
-  cannot establish all three conditions, you do not merge. An unreadable check
+  cannot establish all four conditions, you do not merge. An unreadable check
   state counts against the merge, never for it.
 - **One writer per branch (ADR-0006).** During a cycle only the implementer pushes to the
   working branch — you never do. The implementer fetches before pushing and pushes only if the
@@ -343,7 +343,8 @@ comments. Classify:
   `mcp__github__add_issue_comment` or `add_reply_to_pull_request_comment`). A reply on an
   inline thread is in the `post-comment` review-reply shape, `Applied.` with the commit
   collapsed in a `<details>` block, `Applied in the description.` for a finding a body edit
-  fixed, or `Not applied: <one plain sentence>`. A pre-pass verdict
+  fixed, or `Not applied: <one plain sentence>`. After the reply to a Codex P0 or P1 thread, resolve
+  the thread: `merge-gate` holds the PR while it is open (ADR-0067). A pre-pass verdict
   has no thread, so the replies to its findings go in one PR comment, the `post-comment`
   keyed-replies shape: a numbered plain line per finding, and inside the `<details>` block
   one entry per finding headed `**<verdict comment id>-finding-<n>**` (`finding-<n>-and-<m>`
@@ -501,7 +502,7 @@ parked.
 ## 2a. Auto-merge — the one merge you may perform
 
 ADR-0014 lets an agent PR merge without a human, and ADR-0064 removed the exception for one on
-the evidence path. **All three conditions must hold, and
+the evidence path. **All four conditions must hold, and
 each must be established by a command whose exit status you checked.** An unreadable answer counts
 against the merge.
 
@@ -513,19 +514,24 @@ not in the set this section iterates, and they merge by human hand. If you find 
    ("Session rules"): each required check must be in `passed` or `skipped` and in neither
    `failing` nor `pending`. A check that never reported is not a green either. `merge-gate`
    is the one required check the script leaves out (section 4, "Wait for CI first"): it is
-   green once condition 2 holds, and `merge.sh` has it judged again when the verdict came after
+   green once conditions 2 and 4 hold, and `merge.sh` has it judged again when the verdict came after
    its last run.
 2. **`agent/pre-pass` reports `success`.** The context must exist on *this* head sha, from a
    creator "Session rules" counts. A verdict posted against an earlier sha says nothing about
    the current one; section 4's pin-the-sha rule is the same rule.
 3. **It is not a draft.** Since ADR-0025 the approve verdict in section 4 marks the PR ready, so
    a draft here means that step was skipped; `merge.sh` marks it ready again as a safeguard.
+4. **The second-family review is in.** Codex, or a `review/second-family` status, has read this
+   head, and no Codex P0 or P1 thread is open (ADR-0067). `merge-gate` checks this and its reason
+   names what is missing; `docs/agents/background-jobs.md`, "The second-family review", says how to
+   ask Codex again as the machine account. A review that has not arrived holds the merge for the
+   next cycle.
 
 A blocking-tier hit in `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` does not
 block the merge by itself: the pre-pass already read it under the evidence gate, and its
 `success` is condition 2. An advisory-tier hit wants a one-line disposition in your report.
 
-If all three hold, merge through the `merge-pr` skill, which marks the PR ready, composes the
+If all four hold, merge through the `merge-pr` skill, which marks the PR ready, composes the
 squash subject (`<PR title> (#<n>)`) and body (the PR's `## Summary`), merges against the head
 sha you reviewed, and reads back the merge commit, branch deletion and issue closure:
 
@@ -540,9 +546,9 @@ them on that one command as shown. `--wait 8` waits for the `merge-gate` runs th
 re-runs or the status it asks for, inside the Bash tool's ten-minute cap; without it the script reads the result from before the
 verdict and refuses.
 
-It re-checks condition 3 mechanically; conditions 1 and 2 remain yours. Never call `pr merge` directly.
+It re-checks condition 3 mechanically; conditions 1, 2 and 4 remain yours. Never call `pr merge` directly.
 
-Note the merge in the end-of-cycle report with the three conditions as you found them. If any
+Note the merge in the end-of-cycle report with the four conditions as you found them. If any
 does not hold, do not merge, and say which one failed.
 
 No PR whose final pre-pass verdict was `request changes` takes this path, even if a later push turned CI green: that needs a fresh `success` verdict
@@ -1082,7 +1088,7 @@ found and did not act on ("Session rules"), and
 anything a human must do next.
 
 A cycle can touch more than one PR, so report them as a list rather than one narrative. If you
-merged under section 2a, state the three conditions as you found them, and name any advisory-tier
+merged under section 2a, state the four conditions as you found them, and name any advisory-tier
 backstop hits with their one-line dispositions.
 
 **Leave the cycle's friction notes (ADR-0050), on every exit path.** Take the `Friction notes`

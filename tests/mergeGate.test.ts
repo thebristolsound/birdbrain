@@ -26,7 +26,8 @@ const base = {
   prepass: 'absent',
   reviews: [] as Array<{ state: string; user: string; commit: string }>,
   approvalStamp: 'absent',
-  autoMerge: false
+  autoMerge: false,
+  secondFamily: { reviewed: true, open: 0, unlocated: false, localBlocker: false }
 }
 
 describe('merge-gate decide', () => {

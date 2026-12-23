@@ -39,13 +39,14 @@ This skill is for a session the maintainer started and handed one change to. A j
 5. **Review.** Spawn one `birdbrain-reviewer` in the foreground on the pull request at its
    head. When the change touches a blocking-tier file, also run one `sol-loop` round, so a
    second model family reads it (ADR-0057, amended 2026-12-06); without that skill, say in
-   step 6 that the round did not run. Wait for CI with the harness's
-   pull request watcher, and for `review/fleet` only on a pull request that carries
+   step 6 that the round did not run. Codex reads the non-draft pull request by itself, and
+   `merge-gate` needs its review of the head (`docs/agents/background-jobs.md`, "The second-family
+   review"). Wait for CI and for Codex with the harness's pull request watcher, and for `review/fleet` only on a pull request that carries
    `review:fleet` while the fleet is on. Then sort every finding by the table below; a fix push
    gets one more reviewer round, a delta pass only when it changed no executable line. Done when the reviewer has a verdict
    at head, every required check, `merge-gate` included, is green at head, and each finding
    has its row in the description's Review findings section and, when it came on a thread, its
-   reply there. While the hourly light review is on, the machine account may also post a
+   reply there, and each Codex P0 or P1 thread is resolved. While the hourly light review is on, the machine account may also post a
    `Depth: light` verdict on the pull request (ADR-0046): it is advisory, and its findings go
    through the same table. The
    `evidence-affecting` label gates nothing (ADR-0064), so no label holds `merge-gate` here.
@@ -104,7 +105,7 @@ reason names are the `post-pr-body` skill's.
 
 | Finding | What it gets |
 | --- | --- |
-| Must-fix: a blocking finding the other model family confirmed (the one that fails `review/fleet`), a required check that fails, a `blocking` or `gate` finding in a `request changes` pre-pass, an evidence-gate finding, or a request the maintainer wrote | A fix and a new head. |
+| Must-fix: a blocking finding the other model family confirmed (the one that fails `review/fleet`), a required check that fails, a `blocking` or `gate` finding in a `request changes` pre-pass, an evidence-gate finding, a Codex P0 or P1 finding you confirmed in the code, or a request the maintainer wrote | A fix and a new head. |
 | Non-blocking, a behaviour bug you reproduced or traced, in a file the change already edits and inside its scope, or a missing test for a branch the change adds | A fix in a push that a must-fix finding already forces. With no such push, a `needs its own push` row. |
 | Non-blocking, about wording, style or the strength of a test | A `test or style only` row. Never a push. |
 | Must-fix, left unfixed when the PR is parked for the maintainer | A `needs its own push` row. The maintainer decides the next push. |
@@ -119,7 +120,9 @@ findings have no thread.
 - **A round with no must-fix finding pushes nothing.** Edit the description and reply
   on the threads; neither starts a review fleet round.
 - **The reviewer's severity stands.** You may dispute a finding, as a `disputed` row citing the
-  `file:line` at head that shows it is wrong. You may not relabel it as something smaller.
+  `file:line` at head that shows it is wrong. You may not relabel it as something smaller. A Codex
+  P0 or P1 finding you dispute gets that citation as its reply, and then you resolve the thread
+  (ADR-0067).
 - **A gate no push of yours will clear goes to the maintainer.** A must-fix finding you dispute,
   or a `review/fleet` failure you can answer only in the description, leaves the gate red: say
   so in the hand-over (dispatch parks the PR for the maintainer instead).

@@ -17,9 +17,11 @@ const PROVIDER_NAMES = {
   xai: /grok/i
 }
 
-// The providers the description's last attribution line names, in the two forms post-pr-body
-// accepts. None for a person or Dependabot, whose change any provider may review.
-export function authorProviders(body) {
+// Who the description's last attribution line says wrote the change, in the two forms
+// post-pr-body accepts. `unknown` when the line names a model no pattern matches: that model may
+// be the reviewer's own family. No line at all is a person or Dependabot, whose change any
+// provider may review.
+export function authorship(body) {
   const models = (body ?? '')
     .split(/\r?\n/)
     .map(
@@ -29,8 +31,16 @@ export function authorProviders(body) {
     )
     .filter(Boolean)
   const last = models[models.length - 1]
-  if (!last) return []
-  return Object.keys(PROVIDER_NAMES).filter((provider) => PROVIDER_NAMES[provider].test(last))
+  if (!last) return { attributed: false, unknown: false, providers: [] }
+  // One line can name two models: `Created with GPT-6.1 Sol and Claude Opus 5.5 in Codex`.
+  const named = last
+    .split(/ and |,|&|\+/)
+    .map((model) => Object.keys(PROVIDER_NAMES).filter((p) => PROVIDER_NAMES[p].test(model)))
+  return {
+    attributed: true,
+    unknown: named.some((providers) => providers.length === 0),
+    providers: [...new Set(named.flat())]
+  }
 }
 
 export function codexState(body) {
@@ -48,13 +58,34 @@ const namedProvider = (status) => {
   return Object.keys(PROVIDER_NAMES).includes(first) ? first : null
 }
 
-// The newest finished local review at head from a trusted account and another provider.
+// The newest local report at head from a trusted account. A success counts only when it names
+// another provider than the author's. Any other finished report is a blocker, whatever its
+// description says: a report this cannot place must not be dropped.
 function localReview(statuses, trusted, authors) {
   return statuses.find((s) => {
     if (s.context !== SECOND_FAMILY || s.state === 'pending') return false
+    if (!trusted.includes(s.creator?.login)) return false
+    if (s.state !== 'success') return true
     const provider = namedProvider(s)
-    return trusted.includes(s.creator?.login) && provider !== null && !authors.includes(provider)
+    return provider !== null && !authors.includes(provider)
   })
+}
+
+// When the Code Review row of Codex's summary says that review completed.
+const completedAt = (body) =>
+  /\*\*Code Review\*\* \|[^|\n]*Completed[^|\n]*datetime="([^"]+)"/.exec(body ?? '')?.[1]
+
+// A review reads the diff against the base branch of that moment. After the base changed, only
+// a review that ended later counts, and a time nobody can read is not later.
+const covers = (at, baseChangedAt) =>
+  !baseChangedAt || Date.parse(at ?? '') > Date.parse(baseChangedAt)
+
+const BASE_CHANGES = ['base_ref_changed', 'automatic_base_change_succeeded']
+
+// When the PR last moved to another base branch, from its issue events; null when it never did.
+export function lastBaseChange(events) {
+  const times = events.filter((e) => BASE_CHANGES.includes(e.event)).map((e) => e.created_at)
+  return times.length > 0 ? times.sort()[times.length - 1] : null
 }
 
 const byCodex = (thread) => {
@@ -69,15 +100,18 @@ const blocks = (thread) => {
   return badge === null || Number(badge[1]) <= 1
 }
 
-// What the rule sees on one pull request. `kind` says why nothing counts as reviewed.
-export function secondFamily({ headSha, body, comments, threads, statuses, trusted }) {
-  const authors = authorProviders(body)
+// What the rule sees on one pull request. `kind` says why nothing counts as reviewed. `agent`
+// is whether the PR carries an agent label, so that a model wrote it.
+export function secondFamily(f) {
+  const { headSha, body, agent, comments, threads, statuses, trusted, baseChangedAt } = f
+  const { attributed, unknown, providers: authors } = authorship(body)
   const states = comments
     .filter((c) => c.user?.login === CODEX)
-    .map((c) => codexState(c.body)?.code_review)
-    .filter((s) => s?.commit_sha)
+    .map((c) => ({ ...codexState(c.body)?.code_review, at: completedAt(c.body) }))
+    .filter((s) => s.commit_sha)
   const atHead = states.filter((s) => s.commit_sha === headSha)
   const finished = atHead.filter((s) => s.status === 'completed')
+  const current = finished.filter((s) => covers(s.at, baseChangedAt))
   const local = localReview(statuses, trusted, authors)
   const codexThreads = threads.filter(byCodex)
   const facts = {
@@ -87,12 +121,17 @@ export function secondFamily({ headSha, body, comments, threads, statuses, trust
     unlocated: finished.some((s) => s.has_unresolved_findings) && codexThreads.length === 0,
     localBlocker: local !== undefined && local.state !== 'success'
   }
-  if (local?.state === 'success') return { ...facts, reviewed: true, kind: 'local', detail: '' }
-  if (finished.length > 0 && !authors.includes('openai')) {
-    return { ...facts, reviewed: true, kind: 'codex', detail: '' }
-  }
   const why = (kind, detail) => ({ ...facts, reviewed: false, kind, detail })
-  if (finished.length > 0) return why('same', 'OpenAI wrote it, so Codex does not count')
+  if (unknown) return why('unknown', 'the description names a model this rule does not know')
+  if (agent && !attributed) return why('unknown', 'the description names no model')
+  if (local?.state === 'success' && covers(local.created_at, baseChangedAt)) {
+    return { ...facts, reviewed: true, kind: 'local', detail: '' }
+  }
+  if (finished.length > 0 && authors.includes('openai')) {
+    return why('same', 'OpenAI wrote it, so Codex does not count')
+  }
+  if (current.length > 0) return { ...facts, reviewed: true, kind: 'codex', detail: '' }
+  if (finished.length > 0) return why('base', 'Codex read it before its base branch changed')
   if (atHead.some((s) => s.status === 'failed')) return why('failed', 'the Codex review failed')
   if (atHead.length > 0) return why('running', 'Codex is still reading it')
   if (states.length > 0) {

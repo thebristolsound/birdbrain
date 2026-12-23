@@ -14,11 +14,13 @@ import {
   effectiveReview,
   fleetCovers,
   fleetVerdict,
+  hasAgentLabel,
   lastLabeler,
   maintainerOf,
+  readEvents,
   trustedPrepass
 } from '../merge/gate.mjs'
-import { readThreads, secondFamily } from '../merge/second-family.mjs'
+import { lastBaseChange, readThreads, secondFamily } from '../merge/second-family.mjs'
 
 const MAINTAINER_RED = 'b60205'
 const WAIT_GREY = 'cfd3d7'
@@ -42,7 +44,7 @@ export const LABELS = {
   fix: [
     'next: fix',
     'd93f0b',
-    'Author: a required check failed, main conflicts, or a review asked for changes'
+    'Author: a required check failed, main conflicts, or a review asked for changes or never came'
   ],
   wait: [
     'next: wait',
@@ -58,6 +60,7 @@ export const LABELS = {
 const NAMES = Object.values(LABELS).map(([name]) => name)
 const STATUS_CONTEXT = 'next-action'
 const MERGE_GATE = 'merge-gate'
+const SECOND_FAMILY_HOURS = 2
 const REVIEW_STATES = [
   'review:passed',
   'review:changes',
@@ -132,7 +135,7 @@ export function decideNext(f) {
   const second = f.breakGlass ? null : f.secondFamily
   if (second && (second.open > 0 || second.unlocated || second.localBlocker))
     return answer('fix', 'the second-family review left a P0 or P1 finding open')
-  if (second && ['failed', 'same'].includes(second.kind))
+  if (second && ['failed', 'same', 'unknown'].includes(second.kind))
     return answer('fix', `needs a second-family review: ${second.detail}`)
   if (f.crossRepo && missing.length)
     return answer('review', `outside PR whose checks have not started; approve its workflow runs`)
@@ -141,8 +144,12 @@ export function decideNext(f) {
     return answer('wait', 'waiting on the reviewer pre-pass')
   if (f.labels.includes('review:requested')) return answer('wait', 'a requested review is queued')
   if (fleetOwed) return answer('wait', 'waiting on the review fleet')
-  if (second && !second.reviewed)
-    return answer('wait', `waiting on a second-family review: ${second.detail}`)
+  if (second && !second.reviewed) {
+    // Codex answers in minutes, so past this it was not asked or did not hear.
+    return f.headHours >= SECOND_FAMILY_HOURS
+      ? answer('fix', `no second-family review in ${SECOND_FAMILY_HOURS} hours: ${second.detail}`)
+      : answer('wait', `waiting on a second-family review: ${second.detail}`)
+  }
   const ownPr = f.author === f.maintainer && !f.crossRepo && !f.labels.includes('agent-pr')
   if (f.gate.credential && !f.gate.signedOff) {
     return answer(
@@ -221,6 +228,9 @@ function readFacts(repo, n, ctx) {
   const labels = pr.labels.map((l) => l.name)
   const author = pr.author?.login
   const statuses = api(`repos/${repo}/commits/${headSha}/statuses?per_page=100`)
+  // merge-gate posts a status as soon as a head arrives, and the list is newest first.
+  const firstStatus = Date.parse(statuses[statuses.length - 1]?.created_at ?? '')
+  const events = readEvents(repo, n)
   // Only a PR someone else opened can trip the credential rule, so only it needs the file list.
   const files =
     author === ctx.maintainer
@@ -248,13 +258,15 @@ function readFacts(repo, n, ctx) {
     breakGlass: breakGlassAuthorized(
       labels,
       statuses,
-      lastLabeler(repo, n, 'break-glass'),
+      lastLabeler(repo, n, 'break-glass', events),
       ctx.maintainer,
       headSha
     ),
     secondFamily: secondFamily({
       headSha,
       body: pr.body,
+      agent: hasAgentLabel(labels),
+      baseChangedAt: lastBaseChange(events),
       comments: api(`repos/${repo}/issues/${n}/comments?per_page=100`),
       threads: readThreads(repo, n, gh),
       statuses,
@@ -275,6 +287,7 @@ function readFacts(repo, n, ctx) {
     mergeLabel: labels.includes('merge'),
     autoMerge: pr.autoMergeRequest != null,
     mergeState: pr.mergeStateStatus,
+    headHours: (Date.now() - firstStatus) / 3_600_000,
     required: ctx.required,
     checks: latestChecks(pr.statusCheckRollup),
     gate: gate(gateFacts),

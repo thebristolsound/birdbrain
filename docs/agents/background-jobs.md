@@ -79,8 +79,9 @@ of the head commit, and Codex has no P0 or P1 finding open (ADR-0067). `Codex` b
 
 **Get the review.** Codex starts when a pull request opens ready or is marked ready, and usually
 takes one to four minutes. It does not read a draft. It usually reads a later push by itself. When
-the gate still says `Codex last read <older sha>` ten minutes after a push, or says the review
-failed, ask again:
+the gate still says `Codex last read <older sha>` ten minutes after a push, says the review failed,
+or says Codex read it before its base branch changed, ask again. The hourly pre-gate does this once
+per commit for a pull request that Dispatch owns.
 
 - With the maintainer's `gh`, comment `@codex review` on the pull request. That comment is the one
   exception to the `post-comment` shapes.
@@ -99,6 +100,8 @@ gh api "repos/{owner}/{repo}/statuses/<head sha>" -f state=success \
 
 **Name the author.** The gate reads the author's provider from the description's attribution line.
 That line names the model that wrote the change, also when another model opened the pull request.
+The gate knows Claude, GPT, Gemini and Grok models. It holds a pull request whose line names any
+other model, and an agent-labelled one with no such line.
 
 **Clear each P0 and P1 thread.** Fix the finding or answer it, post the reply, then resolve the
 thread. Resolve no thread that has neither. List the open Codex threads, then resolve one by its

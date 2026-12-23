@@ -199,7 +199,10 @@ describe('merge-gate review fleet (ADR-0057)', () => {
     expect(decide({ ...covered, fleet: 'success' }).pass).toBe(true)
   })
 
-  it('lets break-glass stand in for the fleet, and nothing else', () => {
+  it('lets break-glass stand in for the fleet and the second-family review, and nothing else', () => {
+    const secondFamily = { reviewed: false, detail: 'Codex has not read it' }
+    expect(decide({ ...covered, fleet: 'success', secondFamily }).pass).toBe(false)
+    expect(decide({ ...covered, secondFamily, breakGlass: true }).pass).toBe(true)
     expect(decide({ ...covered, breakGlass: true }).pass).toBe(true)
     const files = ['.github/workflows/ci.yml']
     const credential = { ...covered, author: 'someone', breakGlass: true, files }

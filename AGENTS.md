@@ -110,7 +110,7 @@ The review fleet is off (`REVIEW_FLEET_ENABLED` is `false`). A session that open
 `merge-gate` needs a finished review of the head by a model from another provider than the
 author's, and no open Codex P0 or P1 thread
 ([ADR-0067](docs/adr/0067-nothing-merges-without-a-second-family-review.md)). Codex does not read a
-draft: mark the PR ready when your own review step starts, and follow "The second-family review" in
+draft: mark the PR ready when your own review step starts (Dispatch waits for the pre-pass), and follow "The second-family review" in
 [Background jobs](docs/agents/background-jobs.md). Turned back on, the fleet runs four Claude passes and a Codex review on
 each push to a non-draft PR that carries the `review:fleet` label, and posts the `review/fleet`
 status that `merge-gate` then requires

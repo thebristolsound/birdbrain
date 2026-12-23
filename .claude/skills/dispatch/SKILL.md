@@ -523,9 +523,9 @@ not in the set this section iterates, and they merge by human hand. If you find 
    a draft here means that step was skipped; `merge.sh` marks it ready again as a safeguard.
 4. **The second-family review is in.** Codex, or a `review/second-family` status, has read this
    head, and no Codex P0 or P1 thread is open (ADR-0067). `merge-gate` checks this and its reason
-   names what is missing; `docs/agents/background-jobs.md`, "The second-family review", says how to
-   ask Codex again as the machine account. A review that has not arrived holds the merge for the
-   next cycle.
+   names what is missing. A review that has not arrived holds the merge, and the pre-gate asks
+   Codex again by itself, once per head. After that the PR needs a local review or the maintainer
+   (`docs/agents/background-jobs.md`, "The second-family review").
 
 A blocking-tier hit in `docs/specs/2026-07-31-evidence-affecting-paths-assessment.md` does not
 block the merge by itself: the pre-pass already read it under the evidence gate, and its
@@ -858,7 +858,8 @@ checks are still pending, so run it again. Do not write your own poll loop. Once
 list is empty, branch on its `failing` list, which counts only the checks "Session rules"
 counts. A check it lists as `ignored` neither holds the poll nor makes CI red; name it in the
 report. The `merge-gate` status (ADR-0041) is in no list: its rule reads the verdict this step
-precedes, so it stays pending on every agent PR until the pre-pass posts `success`. A branch cut
+precedes, so it stays pending on every agent PR until the pre-pass posts `success`, and after that until
+Codex has read the head (section 2a, condition 4). A branch cut
 before 2026-12-02 still runs the old `merge-gate` job, and the script leaves that out for the same
 reason. `probe`
 (`test-reliability.yml`) lands under `ignored` too and is advisory: the test pass below runs the probe itself when that job did not succeed. A non-zero exit is not a green: do

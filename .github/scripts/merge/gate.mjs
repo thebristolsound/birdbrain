@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { liveIdentity, generationVerdict } from '../review-fleet/generation.mjs'
-import { readThreads, secondFamily, secondFamilyReasons } from './second-family.mjs'
+import { lastBaseChange, readThreads, secondFamily, secondFamilyReasons } from './second-family.mjs'
 
 const AGENT_LABELS = ['agent-pr', 'agent-authored']
 
@@ -120,7 +120,7 @@ export function decide(f) {
   // The reviewer pre-pass stands in for the maintainer's attention on PRs the machine account
   // opened. A PR opened under the maintainer's account comes from a session the maintainer
   // watched, so its agent label alone does not demand one.
-  const agent = f.labels.some((l) => AGENT_LABELS.includes(l))
+  const agent = hasAgentLabel(f.labels)
   if (agent && f.author === f.machine && f.prepass !== 'success') {
     reasons.push(`agent PR without a success agent/pre-pass at head (it is ${f.prepass})`)
   }
@@ -156,12 +156,16 @@ export function decide(f) {
   }
 }
 
-export function lastLabeler(repo, n, name) {
-  const events = api(`repos/${repo}/issues/${n}/events?per_page=100`).filter(
-    (e) => e.event === 'labeled' && e.label?.name === name
-  )
-  return events[events.length - 1]?.actor?.login ?? ''
+export function lastLabeler(repo, n, name, events = readEvents(repo, n)) {
+  const labeled = events.filter((e) => e.event === 'labeled' && e.label?.name === name)
+  return labeled[labeled.length - 1]?.actor?.login ?? ''
 }
+
+export function readEvents(repo, n) {
+  return api(`repos/${repo}/issues/${n}/events?per_page=100`)
+}
+
+export const hasAgentLabel = (labels) => labels.some((label) => AGENT_LABELS.includes(label))
 
 // Every reader asks for a PR's whole event history, which outgrows Node's 1 MiB default.
 function gh(args) {
@@ -222,6 +226,7 @@ function readFacts(repo, pr) {
     labels
   })
   const comments = api(`repos/${repo}/issues/${n}/comments?per_page=100`)
+  const events = readEvents(repo, n)
   let fleet = fleetVerdict(statuses, machine)
   const status = statuses.find(
     (row) => row.context === 'review/fleet' && row.creator?.login === machine
@@ -257,6 +262,8 @@ function readFacts(repo, pr) {
     secondFamily: secondFamily({
       headSha,
       body: pr.body,
+      agent: hasAgentLabel(labels),
+      baseChangedAt: lastBaseChange(events),
       comments,
       threads: readThreads(repo, n, gh),
       statuses,
@@ -266,7 +273,7 @@ function readFacts(repo, pr) {
     breakGlass: breakGlassAuthorized(
       labels,
       statuses,
-      lastLabeler(repo, n, 'break-glass'),
+      lastLabeler(repo, n, 'break-glass', events),
       maintainer,
       headSha
     ),

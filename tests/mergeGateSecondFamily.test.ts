@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 // @ts-expect-error - workflow script with no type declarations; the tsconfigs exclude .github/
 import { decide } from '../.github/scripts/merge/gate.mjs'
 import {
-  authorProviders,
+  authorship,
   CODEX,
+  lastBaseChange,
   readThreads,
   SECOND_FAMILY,
   secondFamily,
@@ -143,6 +144,23 @@ describe('second-family review: a review a session ran', () => {
     expect(judge({ statuses: [s] }).reviewed).toBe(false)
   })
 
+  it.each(['openai: 1 open blocker', 'OpenAI sol: 1 blocker', '1 blocker', 'anthropic: 1 blocker'])(
+    'holds a reported blocker however its description is written: %s',
+    (description) => {
+      const statuses = [status(description, { state: 'failure' })]
+      expect(judge({ comments: [summary()], statuses }).reasons).toEqual([
+        'review/second-family reports an open blocker'
+      ])
+      const own = status('anthropic claude-opus-5-6: no open blocker')
+      expect(judge({ comments: [summary()], statuses: [own, ...statuses] }).localBlocker).toBe(true)
+    }
+  )
+
+  it('does not hold on a blocker an untrusted account reported', () => {
+    const statuses = [status('1 blocker', { state: 'failure', creator: { login: 'someone' } })]
+    expect(judge({ comments: [summary()], statuses }).reasons).toEqual([])
+  })
+
   it('holds an open blocker, even beside a finished Codex review, until a newer success', () => {
     const blocker = status('openai gpt-6.1-sol: 1 open blocker', { state: 'failure' })
     const comments = [summary()]
@@ -160,15 +178,45 @@ describe('second-family review: a review a session ran', () => {
 })
 
 describe('second-family review: who wrote the change', () => {
-  it('reads the provider from the last attribution line', () => {
-    expect(authorProviders(BY_CLAUDE)).toEqual(['anthropic'])
-    expect(authorProviders(BY_GPT)).toEqual(['openai'])
-    expect(authorProviders('Created with Claude Opus 5.6 in T3 Code (Codex)\r\n')).toEqual([
-      'anthropic'
+  it.each([
+    [BY_CLAUDE, ['anthropic']],
+    [BY_GPT, ['openai']],
+    ['Created with Claude Opus 5.6 in T3 Code (Codex)\r\n', ['anthropic']],
+    [`${BY_GPT}\n${BY_CLAUDE}`, ['anthropic']],
+    [
+      'Created with GPT-6.1 Sol and Claude Opus 5.5 in Codex and Claude Code (T3 Code)',
+      ['openai', 'anthropic']
+    ]
+  ])('reads the provider from the last attribution line: %j', (body, providers) => {
+    expect(authorship(body)).toEqual({ attributed: true, unknown: false, providers })
+  })
+
+  it.each(['Bumps x from 1 to 2.', '> Created with GPT-6.1 Sol in Codex', '', null])(
+    'reads no author where there is no attribution line: %j',
+    (body) => {
+      expect(authorship(body)).toEqual({ attributed: false, unknown: false, providers: [] })
+    }
+  )
+
+  // Every one of these fits the byline form post-pr-body accepts.
+  it.each([
+    'Created with O3 in Codex',
+    'Created with Sol 6.1 in Codex (T3 Code)',
+    'Created with Composer 2 in Cursor',
+    'Created with Claude Opus 5.6 and O3 in T3 Code'
+  ])('holds a change by a model it does not know, whoever reviewed it: %s', (body) => {
+    const statuses = [status('google gemini-3: no open blocker')]
+    for (const over of [{ comments: [summary()] }, { statuses }]) {
+      expect(judge({ body, ...over })).toMatchObject({ reviewed: false, kind: 'unknown' })
+    }
+  })
+
+  it('holds an agent PR with no attribution line', () => {
+    const over = { body: 'Text', comments: [summary()] }
+    expect(judge({ ...over, agent: true }).reasons).toEqual([
+      'no second-family review of this commit: the description names no model'
     ])
-    expect(authorProviders(`${BY_GPT}\n${BY_CLAUDE}`)).toEqual(['anthropic'])
-    expect(authorProviders('Bumps x from 1 to 2.')).toEqual([])
-    expect(authorProviders(null)).toEqual([])
+    expect(judge({ ...over, agent: false }).reasons).toEqual([])
   })
 
   it('does not let Codex review a change OpenAI wrote, and takes a Claude review instead', () => {
@@ -182,6 +230,47 @@ describe('second-family review: who wrote the change', () => {
 
   it('takes Codex for a change with no attribution line', () => {
     expect(judge({ body: 'Bumps x.', comments: [summary()] }).reviewed).toBe(true)
+  })
+})
+
+describe('second-family review: a changed base branch', () => {
+  const row = (at: string) =>
+    `| \u{1F4DD} **Code Review** | \u2705 **Completed** <relative-time datetime="${at}">${at}</relative-time> | \`aaaaaaa\` | PR opened |`
+  const readAt = (at: string) => {
+    const s = summary()
+    return { ...s, body: `${s.body}\n${row(at)}` }
+  }
+  const baseChangedAt = '2026-11-11T06:31:46Z'
+
+  it('counts only a review that ended after the base changed', () => {
+    const before = [readAt('2026-11-11T06:20:58.942223Z')]
+    expect(judge({ comments: before }).reasons).toEqual([])
+    expect(judge({ comments: before, baseChangedAt }).reasons).toEqual([
+      'no second-family review of this commit: Codex read it before its base branch changed'
+    ])
+    const after = [readAt('2026-11-11T06:40:00.000001Z')]
+    expect(judge({ comments: after, baseChangedAt }).reasons).toEqual([])
+  })
+
+  it('does not count a review whose time it cannot read', () => {
+    expect(judge({ comments: [summary()], baseChangedAt }).kind).toBe('base')
+  })
+
+  it('holds a local review to the same rule', () => {
+    const local = (at: string) => [status('openai sol: no open blocker', { created_at: at })]
+    expect(judge({ statuses: local('2026-11-11T06:00:00Z'), baseChangedAt }).reviewed).toBe(false)
+    expect(judge({ statuses: local('2026-11-11T07:00:00Z'), baseChangedAt }).reviewed).toBe(true)
+  })
+
+  it('finds the last base change, by hand or by GitHub', () => {
+    expect(
+      lastBaseChange([
+        { event: 'base_ref_changed', created_at: '2026-11-10T00:00:00Z' },
+        { event: 'automatic_base_change_succeeded', created_at: baseChangedAt },
+        { event: 'labeled', created_at: '2026-11-12T00:00:00Z' }
+      ])
+    ).toBe(baseChangedAt)
+    expect(lastBaseChange([])).toBeNull()
   })
 })
 

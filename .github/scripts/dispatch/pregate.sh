@@ -360,6 +360,44 @@ report_untrusted() {
       | "PR #\($pr) has activity from outside the trust list, not counted: \(join(", "))"' \
     <<<"$2" >> "$summary"
 }
+# Marking PR $1 ready is how the machine account asks Codex for a review (ADR-0067).
+mark_ready() {
+  gh pr ready "$1" -R "$R" >/dev/null || gh pr ready "$1" -R "$R" >/dev/null
+}
+# The draft and ready events on PR $1 after time $2, oldest first.
+draft_events() {
+  # The $since is jq's.
+  # shellcheck disable=SC2016
+  list "repos/$R/issues/$1/events?per_page=100" | jq -c --arg since "$2" '
+    [.[] | select((.event == "convert_to_draft" or .event == "ready_for_review") and .created_at > $since)
+      | {event, by: (.actor.login // ""), at: .created_at}] | sort_by(.at)'
+}
+# Asks Codex once more to read head $2 of PR $1, committed at $3, when merge-gate waits only on
+# that review. No model runs here. Codex answers in minutes, so half an hour of silence means it
+# missed the push. Fails when it asked nothing, so the caller has the gate judged again instead.
+ask_codex_again() {
+  local gate events since cutoff
+  [ -n "$me" ] || return 1
+  gate="$(list "repos/$R/commits/$2/statuses?per_page=100" | jq -r '[.[]
+    | select(.context == "merge-gate" and .creator.login == "github-actions[bot]")][0].description // ""')" \
+    || return 1
+  # Any other reason, such as a change OpenAI wrote, needs more than a new request.
+  [[ "$gate" =~ no\ second-family\ review\ of\ this\ commit:\ (the\ )?Codex ]] || return 1
+  events="$(draft_events "$1" "$3")" || return 1
+  if jq -e 'any(.[]; .event == "convert_to_draft")' <<<"$events" >/dev/null; then
+    echo "PR #$1: Codex was already asked again for ${2:0:8} and has not finished it; it needs a local review or the maintainer" >> "$summary"
+    return 1
+  fi
+  since="$(jq -r --arg head "$3" 'last.at // $head' <<<"$events")" || return 1
+  cutoff="$(date -u -d '30 minutes ago' +%FT%TZ)"
+  [[ "$since" < "$cutoff" ]] || return 1
+  gh pr ready "$1" -R "$R" --undo >/dev/null || return 1
+  if mark_ready "$1"; then
+    echo "PR #$1 is approved, but Codex has not finished reading ${2:0:8}; asked it again" >> "$summary"
+  else
+    echo "PR #$1 was made a draft to ask Codex again and could not be marked ready; the next fire retries" >> "$summary"
+  fi
+}
 
 # Every open PR is read, because one whose agent-pr someone else removed still
 # holds the slot. A PR is an agent PR when agent-pr is on in its trusted state.
@@ -589,9 +627,17 @@ for n in $(jq -r '.[]' <<<"$prs"); do
   if [ -n "$newest" ] && [[ "$newest" > "$after" ]]; then
     start "$n" "PR #$n has activity at $newest newer than $than" || continue
   fi
+  # A request to Codex that stopped between its two halves left the PR a draft.
+  if [ "$state" = success ] && [ "$draft" = true ] && [ -n "$me" ] \
+    && jq -e --arg me "$me" 'last | .event == "convert_to_draft" and .by == $me' \
+      <<<"$(draft_events "$n" "$head_at")" >/dev/null; then
+    mark_ready "$n" && echo "PR #$n was left a draft by an earlier request to Codex; marked it ready" >> "$summary"
+  fi
   if [ "$state" = success ] && [ "$draft" = false ]; then
     refused="$(merge_refusal "$sha")"
-    if [ "$refused" = merge-gate ] || [ "$refused" = 'merge-gate (missing)' ]; then
+    if [ "$refused" = merge-gate ] && ask_codex_again "$n" "$sha" "$head_at"; then
+      : # The ready event has merge-gate judged again, and Codex's answer does once more.
+    elif [ "$refused" = merge-gate ] || [ "$refused" = 'merge-gate (missing)' ]; then
       # The verdict that made this PR mergeable is a commit status, which reruns nothing, so
       # merge-gate may still hold its pre-verdict result (ADR-0041). Re-run its red run, or have
       # the status judged again when no run is red, and leave the merge to the next fire,

@@ -830,7 +830,7 @@ describe('Stop capture and Stop session', () => {
       act(async () => void fireEvent.click(target, { detail }))
     const second = () => press(screen.getByRole('button', { name: 'Stop capture' }), 2)
 
-    it('picks the Case from a menu row and leaves the Capture running', async () => {
+    it('picks the Case from a menu row and leaves the Capture running on a triple click', async () => {
       const KESTREL = { id: 'case-b', name: 'Kestrel' }
       vi.mocked(activateCase).mockImplementation(async () => {
         vi.mocked(getStatus).mockResolvedValue(status({ activeCase: KESTREL, sessionActive: true }))
@@ -841,6 +841,7 @@ describe('Stop capture and Stop session', () => {
       await press(screen.getByRole('menuitem', { name: /Kestrel/ }), 1)
       expect(screen.queryByRole('menu')).toBeNull()
       await second()
+      await press(screen.getByRole('button', { name: 'Stop capture' }), 3)
 
       expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b', expect.any(AbortSignal))
       expect(await screen.findByRole('button', { name: /Kestrel/ })).toBeTruthy()

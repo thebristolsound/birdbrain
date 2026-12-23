@@ -21,8 +21,14 @@ import {
   insertCapture,
   toggleFavorite,
   listCaptures,
+  listFavorites,
   searchCaptures
 } from '@main/services/db/captureRepo'
+import {
+  collectExtractedDataForCase,
+  insertExtractedData
+} from '@main/services/db/extractedDataRepo'
+import { createWaybackRef, listWaybackRefs } from '@main/services/db/waybackRefRepo'
 import {
   createTag,
   addTagToCapture,
@@ -34,6 +40,7 @@ import {
 import {
   collectSelectorMatchesForCase,
   createSelector,
+  getSelectorMatchCounts,
   listSelectors,
   matchSelectorAgainstCaptures
 } from '@main/services/db/selectorRepo'
@@ -1362,6 +1369,151 @@ describe('caseArchive import', () => {
       expect(getAnnotations(elsewhere)).toEqual({ annotations: null, pins: [], deletedPins: [] })
     }
   )
+
+  // #2585: each of these rows names its Capture by id, which the collision remap leaves as it is
+  // when the archive does not carry it, so a row naming another Case's Capture landed on it.
+  describe('favorites, selector matches, extracted data and Wayback references', () => {
+    const at = '2026-01-02T03:04:05.000Z'
+    const snapshot = {
+      timestamp: '2025-12-31T00:00:00.000Z',
+      snapshotUrl: 'https://web.archive.org/web/20251231000000/https://example.com/mhtml',
+      originalUrl: taggedCaptureUrl,
+      statusCode: 200,
+      mimeType: 'text/html',
+      digest: 'SHA1DIGEST'
+    }
+    let otherCaseId: string
+    let elsewhere: string
+
+    // The other Case's Capture holds a row of each kind but a favorite, whose key is the Capture
+    // alone: a favorite there already would refuse the archive's whether or not it is checked.
+    beforeEach(() => {
+      otherCaseId = createCase({ name: 'Elsewhere' }).id
+      elsewhere = insertCapture({
+        caseId: otherCaseId,
+        url: 'https://example.com/elsewhere',
+        title: 'Elsewhere',
+        hash: 'h',
+        timestamp: '2026-01-01T00:00:00.000Z'
+      }).id
+      const otherSelector = createSelector({ caseId: otherCaseId, pattern: 'bar' }).id
+      matchSelectorAgainstCaptures(otherSelector, [{ captureId: elsewhere, text: 'bar' }], 'rescan')
+      insertExtractedData(elsewhere, otherCaseId, 'https://example.com/elsewhere', [
+        { category: 'email', subcategory: 'address', value: 'held@example.com' }
+      ])
+      createWaybackRef({ captureId: elsewhere, snapshot, checkedAt: at })
+    })
+
+    const heldElsewhere = (): Record<string, unknown> => ({
+      ...Object.fromEntries(
+        ['capture_favorites', 'selector_matches', 'extracted_data', 'capture_archive_refs'].map(
+          (table) => [
+            table,
+            getDb()
+              .prepare(`SELECT * FROM ${table} WHERE capture_id = ? ORDER BY rowid`)
+              .all(elsewhere)
+          ]
+        )
+      ),
+      matchCounts: getSelectorMatchCounts(otherCaseId)
+    })
+
+    const rowOf: Record<string, (data: Record<string, unknown>) => Record<string, unknown>> = {
+      captureFavorites: () => ({ created_at: at }),
+      selectorMatches: (data) => ({
+        selector_id: (data.selectors as Array<{ id: string }>)[0].id,
+        matched_at: at,
+        match_origin: 'rescan'
+      }),
+      extractedData: () => ({
+        id: 'datum-elsewhere',
+        category: 'email',
+        subcategory: 'address',
+        value: 'archived@example.com',
+        source_url: 'https://example.com/elsewhere',
+        created_at: at
+      }),
+      captureArchiveRefs: () => ({
+        id: 'ref-elsewhere',
+        snapshot_timestamp: snapshot.timestamp,
+        snapshot_url: snapshot.snapshotUrl,
+        original_url: snapshot.originalUrl,
+        digest: null,
+        status_code: 200,
+        mime_type: 'text/html',
+        checked_at: at,
+        pinned_at: at
+      })
+    }
+
+    it.each(Object.keys(rowOf))(
+      'refuses an archive whose %s name a Capture of another Case, and that Case keeps its rows',
+      async (key) => {
+        const before = heldElsewhere()
+        const path = join(tempDir, `elsewhere-${key}.birdbrain`)
+        copyFileSync(archivePath, path)
+        rewriteDataJson(path, (data) => ({
+          ...data,
+          [key]: [{ ...rowOf[key](data), capture_id: elsewhere }]
+        }))
+
+        await expect(importCaseArchive(path)).rejects.toThrow(
+          `names Capture ${elsewhere}, which the archive does not carry`
+        )
+        expect(heldElsewhere()).toEqual(before)
+      }
+    )
+
+    it.each([
+      ['beside the Case it came from, under new ids', false],
+      ['into a database without that Case, under the ids it carries', true]
+    ])('restores a row of each kind on the Capture the archive carries, %s', async (_, gone) => {
+      // The outer fixture favorites the MHTML Capture; one row of each other kind joins it.
+      const [{ id: selectorId }] = listSelectors(caseId)
+      matchSelectorAgainstCaptures(
+        selectorId,
+        [{ captureId: mhtmlCaptureId, text: 'foo' }],
+        'create'
+      )
+      insertExtractedData(mhtmlCaptureId, caseId, taggedCaptureUrl, [
+        { category: 'email', subcategory: 'address', value: 'carried@example.com' }
+      ])
+      const ref = createWaybackRef({ captureId: mhtmlCaptureId, snapshot, checkedAt: at })
+      const [match] = collectSelectorMatchesForCase(caseId)
+      const [datum] = collectExtractedDataForCase(caseId)
+      const path = join(tempDir, 'carried-rows.birdbrain')
+      await exportCaseArchive(caseId, path)
+      if (gone) deleteCase(caseId)
+      const before = heldElsewhere()
+
+      const { newCaseId } = await importCaseArchive(path)
+
+      const restored = listCaptures(newCaseId).find((c) => c.url === taggedCaptureUrl)!.id
+      expect(restored === mhtmlCaptureId).toBe(gone)
+      expect(listFavorites(newCaseId)).toEqual([restored])
+      expect(collectSelectorMatchesForCase(newCaseId)).toEqual([
+        { ...match, selector_id: listSelectors(newCaseId)[0].id, capture_id: restored }
+      ])
+      const [restoredDatum] = collectExtractedDataForCase(newCaseId)
+      expect(restoredDatum).toEqual({
+        ...datum,
+        id: restoredDatum.id,
+        capture_id: restored,
+        case_id: newCaseId
+      })
+      expect(restoredDatum.id === datum.id).toBe(gone)
+      const [restoredRef] = listWaybackRefs(restored)
+      expect(restoredRef).toEqual({ ...ref, id: restoredRef.id, captureId: restored })
+      expect(restoredRef.id === ref.id).toBe(gone)
+      expect(heldElsewhere()).toEqual(before)
+      if (!gone) {
+        expect(listFavorites(caseId)).toEqual([mhtmlCaptureId])
+        expect(collectSelectorMatchesForCase(caseId)).toEqual([match])
+        expect(collectExtractedDataForCase(caseId)).toEqual([datum])
+        expect(listWaybackRefs(mhtmlCaptureId)).toEqual([ref])
+      }
+    })
+  })
 
   // A Capture whose id another Case holds in `exhibits` gets no row there of its own, which a
   // Capture moved between Cases in Settings > Database leads to.

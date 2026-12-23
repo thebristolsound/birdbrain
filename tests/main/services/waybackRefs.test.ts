@@ -140,14 +140,15 @@ describe('case-wide pinned refs', () => {
 describe('untrusted status_code', () => {
   const HOSTILE = '"><script>alert(1)</script>'
 
-  const importCtx: ImportCtx = {
-    newCaseId: 'unused',
+  // The import of the Case the Capture is in: one naming a Capture of another Case is refused.
+  const importCtx = (newCaseId: string): ImportCtx => ({
+    newCaseId,
     mapId: (id) => id,
     mapTag: (id) => id,
     getText: () => ''
-  }
+  })
 
-  function importRef(captureId: string, statusCode: unknown) {
+  function importRef(caseId: string, captureId: string, statusCode: unknown) {
     importWaybackRefRows(
       [
         {
@@ -163,14 +164,14 @@ describe('untrusted status_code', () => {
           pinned_at: '2026-06-30T00:00:00.000Z'
         }
       ],
-      importCtx
+      importCtx(caseId)
     )
   }
 
   it('drops a non-numeric status_code instead of handing it on as a number', () => {
     const c = createCase({ name: 'Imported' })
     const cap = makeCapture(c.id)
-    importRef(cap.id, HOSTILE)
+    importRef(c.id, cap.id, HOSTILE)
 
     // Kept deliberately, against CodeRabbit's suggestion to drop it as an
     // internal detail. The coercion only earns its place if INTEGER affinity
@@ -190,7 +191,7 @@ describe('untrusted status_code', () => {
   it('keeps a genuine status_code', () => {
     const c = createCase({ name: 'Imported' })
     const cap = makeCapture(c.id)
-    importRef(cap.id, 404)
+    importRef(c.id, cap.id, 404)
 
     expect(listWaybackRefs(cap.id)[0].statusCode).toBe(404)
   })

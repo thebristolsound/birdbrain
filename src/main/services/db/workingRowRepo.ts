@@ -376,9 +376,9 @@ export function assertLiveReference(table: RowTable, fields: RowFields, what: st
   }
 }
 
-// Throws unless the row an archived tag application, annotation layer or pin names is one of the
-// new Case, which only the import itself writes. An id the archive does not carry would otherwise
-// land on whatever row another Case holds under it (see ImportCtx.mapId). `what` names the row.
+// Throws unless the row an archived row names is one of the new Case, which only the import itself
+// writes. An id the archive does not carry would otherwise land on whatever row another Case holds
+// under it (see ImportCtx.mapId). `what` names the archived row.
 export function importedRowCheck(
   table: 'captures' | 'exhibits' | 'notes',
   ctx: ImportCtx,

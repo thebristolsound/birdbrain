@@ -330,6 +330,25 @@ describe('the right-click Capture after a switch in the app (#2516)', () => {
       expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
       expect(toasts()).toEqual([['error', 'Not captured — Birdbrain did not answer']])
     })
+
+    it('captures into the Case the status named when only the selector list is late', async () => {
+      appAnswers(CASE_B)
+      vi.mocked(getActiveSelectors).mockReturnValueOnce(new Promise(() => undefined))
+      vi.useFakeTimers()
+      const clicked = menuListener?.(CAPTURE_FULL_PAGE, TAB)
+
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await clicked
+      vi.useRealTimers()
+      await flush()
+
+      expect(vi.mocked(sendMhtmlCapture)).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ caseId: 'case-b' })
+      )
+      expect(toasts().filter(([state]) => state === 'error')).toEqual([])
+    })
   })
 })
 

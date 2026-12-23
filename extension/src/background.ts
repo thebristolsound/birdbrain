@@ -445,11 +445,11 @@ function rescanActiveTab(): void {
   })
 }
 
-// What one status check read from the app, for a click that files into the Case it names.
-type StatusCheck =
-  { answered: true; connected: boolean; activeCaseId: string | null } | { answered: false }
+// What the app's status named, for a click that files into the Case it names.
+type StatusAnswer = { connected: boolean; activeCaseId: string | null }
 
-async function checkStatus(): Promise<StatusCheck> {
+// `onAnswered` hears the status as soon as it is read, before the selector list is asked for.
+async function checkStatus(onAnswered?: (answer: StatusAnswer) => void): Promise<void> {
   try {
     const status = await getStatus()
     const wasConnected = connected
@@ -467,6 +467,7 @@ async function checkStatus(): Promise<StatusCheck> {
     userIgnoredPatterns = status.effectiveIgnoredUrlPatterns || status.ignoredUrlPatterns || []
     ignoreRulesLoaded = true
     captureScreenshotsEnabled = status.captureScreenshots !== false
+    onAnswered?.({ connected: status.running, activeCaseId: status.activeCase?.id || null })
 
     if (connected && !wasConnected) {
       updateIcon('connected')
@@ -535,16 +536,10 @@ async function checkStatus(): Promise<StatusCheck> {
     const menuEnabled = connected && !!activeCaseId
     chrome.contextMenus.update(CONTEXT_MENU_PARENT_ID, { enabled: menuEnabled }).catch(() => {})
     chrome.contextMenus.update(SELECTOR_CONTEXT_MENU_ID, { enabled: menuEnabled }).catch(() => {})
-    return {
-      answered: true,
-      connected: status.running,
-      activeCaseId: status.activeCase?.id || null
-    }
   } catch {
     connected = false
     sessionActive = false
     updateIcon('disconnected')
-    return { answered: false }
   }
 }
 
@@ -557,15 +552,18 @@ type ClickCase = { caseId: string } | { refusal: 'unanswered' | 'no-case' }
 // click (#2516). The copy the 30 s alarm keeps can name the Case the Operator has since left in
 // the app, and nothing tells the worker about a switch made there.
 async function activeCaseAtClick(): Promise<ClickCase> {
+  let answer: StatusAnswer | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
-  const unanswered = new Promise<StatusCheck>((resolve) => {
-    timer = setTimeout(() => resolve({ answered: false }), CLICK_STATUS_MS)
+  const timeUp = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, CLICK_STATUS_MS)
   })
-  const check = await Promise.race([checkStatus(), unanswered])
+  // A status that answered within the limit stands, even when the selector list the check
+  // asks for next is still outstanding there.
+  await Promise.race([checkStatus((read) => (answer = read)), timeUp])
   clearTimeout(timer)
-  if (!check.answered) return { refusal: 'unanswered' }
-  if (!check.connected || !check.activeCaseId) return { refusal: 'no-case' }
-  return { caseId: check.activeCaseId }
+  if (!answer) return { refusal: 'unanswered' }
+  if (!answer.connected || !answer.activeCaseId) return { refusal: 'no-case' }
+  return { caseId: answer.activeCaseId }
 }
 
 const CLICK_REFUSAL_REASON: Record<'unanswered' | 'no-case', string> = {

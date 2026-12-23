@@ -445,7 +445,11 @@ function rescanActiveTab(): void {
   })
 }
 
-async function checkStatus(): Promise<void> {
+// What one status check read from the app, for a click that files into the Case it names.
+type StatusCheck =
+  { answered: true; connected: boolean; activeCaseId: string | null } | { answered: false }
+
+async function checkStatus(): Promise<StatusCheck> {
   try {
     const status = await getStatus()
     const wasConnected = connected
@@ -531,11 +535,42 @@ async function checkStatus(): Promise<void> {
     const menuEnabled = connected && !!activeCaseId
     chrome.contextMenus.update(CONTEXT_MENU_PARENT_ID, { enabled: menuEnabled }).catch(() => {})
     chrome.contextMenus.update(SELECTOR_CONTEXT_MENU_ID, { enabled: menuEnabled }).catch(() => {})
+    return {
+      answered: true,
+      connected: status.running,
+      activeCaseId: status.activeCase?.id || null
+    }
   } catch {
     connected = false
     sessionActive = false
     updateIcon('disconnected')
+    return { answered: false }
   }
+}
+
+// How long a click waits for the app to name its Active Case before it is refused.
+const CLICK_STATUS_MS = 10_000
+
+type ClickCase = { caseId: string } | { refusal: 'unanswered' | 'no-case' }
+
+// The Case a right-click item or a selection-bar button files into, asked of the app at the
+// click (#2516). The copy the 30 s alarm keeps can name the Case the Operator has since left in
+// the app, and nothing tells the worker about a switch made there.
+async function activeCaseAtClick(): Promise<ClickCase> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const unanswered = new Promise<StatusCheck>((resolve) => {
+    timer = setTimeout(() => resolve({ answered: false }), CLICK_STATUS_MS)
+  })
+  const check = await Promise.race([checkStatus(), unanswered])
+  clearTimeout(timer)
+  if (!check.answered) return { refusal: 'unanswered' }
+  if (!check.connected || !check.activeCaseId) return { refusal: 'no-case' }
+  return { caseId: check.activeCaseId }
+}
+
+const CLICK_REFUSAL_REASON: Record<'unanswered' | 'no-case', string> = {
+  unanswered: 'Birdbrain did not answer',
+  'no-case': 'no case is active in Birdbrain'
 }
 
 // Poll for status using chrome.alarms for MV3 service worker persistence.
@@ -633,8 +668,6 @@ function selectorFailureMessage(err: unknown): string {
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === SELECTOR_CONTEXT_MENU_ID) {
     if (!tab?.id || !tab.url) return
-    if (!connected) return
-    if (!activeCaseId) return
 
     const selectedText = info.selectionText?.trim()
     if (!selectedText) return
@@ -649,8 +682,17 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       status: 'capturing',
       message: 'Creating selector...'
     })
+    const target = await activeCaseAtClick()
+    if ('refusal' in target) {
+      sendToastWhenCaptureIdle(tab.id, {
+        type: 'UPDATE_CAPTURE_TOAST',
+        status: 'error',
+        message: `Selector not created — ${CLICK_REFUSAL_REASON[target.refusal]}`
+      })
+      return
+    }
     try {
-      await createSelectorFromSelection(tab.id, tab.url, activeCaseId, selectedText)
+      await createSelectorFromSelection(tab.id, tab.url, target.caseId, selectedText)
 
       sendToastWhenCaptureIdle(tab.id, {
         type: 'UPDATE_CAPTURE_TOAST',
@@ -675,17 +717,23 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   )
     return
   if (!tab?.id || !tab.url) return
-  if (!connected) return
-  if (blockedCaptureReason(tab.url) !== null) return
 
-  const targetCaseId = activeCaseId
-  if (!targetCaseId) {
-    console.warn('[Birdbrain] Manual capture skipped: no active case')
+  // Asked even when the copy says the app is not running: a worker started for
+  // this click has not heard from the app yet.
+  const target = await activeCaseAtClick()
+  if ('refusal' in target) {
+    sendCaptureOutcomeToast(tab.id, {
+      type: 'UPDATE_CAPTURE_TOAST',
+      status: 'error',
+      message: `Not captured — ${CLICK_REFUSAL_REASON[target.refusal]}`
+    })
     return
   }
+  // Read after the check: the ignore rules it loaded are the new Case's.
+  if (blockedCaptureReason(tab.url) !== null) return
 
   const scrolling = info.menuItemId === CONTEXT_MENU_SCROLLING_ID
-  manualCaptureTab(tab.id, tab.url, targetCaseId, scrolling)
+  manualCaptureTab(tab.id, tab.url, target.caseId, scrolling)
 })
 
 // --- Capture orchestration ---
@@ -1031,12 +1079,19 @@ async function handleSelectionAction(
   requestText: string,
   requestRawText: string
 ): Promise<SelectionActionResponse> {
-  const caseId = activeCaseId
-  if (!connected || !caseId) {
-    // The bar disables itself on this state, but it may have gone stale
-    // between its render and the click; the answer of record is taken now.
-    return { ok: false, error: 'Not connected to Birdbrain with an active case' }
+  // The bar disables itself without an active case, but it may have gone stale
+  // between its render and the click; the answer of record is taken now.
+  const target = await activeCaseAtClick()
+  if ('refusal' in target) {
+    return {
+      ok: false,
+      error:
+        target.refusal === 'unanswered'
+          ? `${CLICK_REFUSAL_REASON.unanswered}; nothing was done`
+          : 'Not connected to Birdbrain with an active case'
+    }
   }
+  const { caseId } = target
   const text = requestText.trim()
   if (!text) return { ok: false, error: 'Nothing selected' }
   const quoteText = requestRawText.trim()

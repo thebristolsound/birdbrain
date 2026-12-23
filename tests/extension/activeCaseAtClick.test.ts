@@ -309,6 +309,7 @@ describe('the right-click Capture after a switch in the app (#2516)', () => {
 
     expect(vi.mocked(sendMhtmlCapture)).not.toHaveBeenCalled()
     expect(tabMessages.map((m) => m.type)).not.toContain('PREPARE_FOR_CAPTURE')
+    expect(toasts()).toEqual([])
   })
 
   describe('when the app takes too long', () => {

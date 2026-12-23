@@ -107,6 +107,8 @@ describe('JoinCaseCard', () => {
     fireEvent.change(screen.getByLabelText('Invite'), { target: { value: 'bbinvite1ex' } })
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Not a complete Birdbrain invitePaste another')
+    // The refusal is one line: no empty second line under it.
+    expect(alert.querySelectorAll('p')).toHaveLength(1)
   })
 
   it('disables leaving and a second submission during approval', async () => {

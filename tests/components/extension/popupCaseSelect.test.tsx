@@ -731,17 +731,27 @@ describe('Stop capture and Stop session', () => {
     }
   )
 
-  it('stops the Capture alone and leaves the session running', async () => {
-    await openPopup({ session: true, capture: true })
-    await click('Stop capture')
+  // A pointer press counts one click, and a key press on the focused button none.
+  it.each([
+    ['a pointer', 1],
+    ['a key', 0]
+  ])(
+    'stops the Capture alone on one press from %s, leaving the session running',
+    async (_from, detail) => {
+      await openPopup({ session: true, capture: true })
+      await act(
+        async () =>
+          void fireEvent.click(screen.getByRole('button', { name: 'Stop capture' }), { detail })
+      )
 
-    expect(sent('STOP_CAPTURE')).toEqual([{ type: 'STOP_CAPTURE', tabId: 7 }])
-    expect(alerts()).toEqual([STOPPING])
-    expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
-    expect(sent('SESSION_STOPPED')).toEqual([])
-    expect(dot()).toBe('Recording')
-    expect(button('Stop session')).toBeTruthy()
-  })
+      expect(sent('STOP_CAPTURE')).toEqual([{ type: 'STOP_CAPTURE', tabId: 7 }])
+      expect(alerts()).toEqual([STOPPING])
+      expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
+      expect(sent('SESSION_STOPPED')).toEqual([])
+      expect(dot()).toBe('Recording')
+      expect(button('Stop session')).toBeTruthy()
+    }
+  )
 
   it('stops the session alone and leaves the Capture running', async () => {
     await openPopup({ session: true, capture: true })
@@ -809,6 +819,61 @@ describe('Stop capture and Stop session', () => {
     expect(alerts()).toEqual([STOPPING])
     expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
     expect(dot()).toBe('Recording')
+  })
+
+  // #2556: the first Case menu row lies over Stop capture until a pick closes the menu, and Retry
+  // connection is where Stop capture is drawn once the popup reconnects. The second click of a
+  // double click reaches what is under the pointer then with a count of two. jsdom lays nothing
+  // out, so each test sends both clicks itself.
+  describe('the second click of a double click', () => {
+    const press = (target: HTMLElement, detail: number) =>
+      act(async () => void fireEvent.click(target, { detail }))
+    const second = () => press(screen.getByRole('button', { name: 'Stop capture' }), 2)
+
+    it('picks the Case from a menu row and leaves the Capture running', async () => {
+      const KESTREL = { id: 'case-b', name: 'Kestrel' }
+      vi.mocked(activateCase).mockImplementation(async () => {
+        vi.mocked(getStatus).mockResolvedValue(status({ activeCase: KESTREL, sessionActive: true }))
+        return { status: 'ok', case: KESTREL }
+      })
+      await openPopup({ session: true, capture: true })
+      fireEvent.click(screen.getByRole('button', { name: /Operation Nightjar/ }))
+      await press(screen.getByRole('menuitem', { name: /Kestrel/ }), 1)
+      expect(screen.queryByRole('menu')).toBeNull()
+      await second()
+
+      expect(vi.mocked(activateCase)).toHaveBeenCalledWith('case-b', expect.any(AbortSignal))
+      expect(await screen.findByRole('button', { name: /Kestrel/ })).toBeTruthy()
+      expect(sent('STOP_CAPTURE')).toEqual([])
+      expect(alerts()).toEqual([])
+      expect(stops()).toEqual(['Stop capture', 'Stop session'])
+    })
+
+    it('reconnects from Retry connection and leaves the Capture running', async () => {
+      vi.mocked(getStatus).mockResolvedValue(status({ sessionActive: true }))
+      vi.mocked(getStatus).mockRejectedValueOnce(new Error('ECONNREFUSED'))
+      backgroundReplies = {
+        GET_PAGE_STATUS: pageStatus({ capturing: true }),
+        STOP_CAPTURE: { message: STOPPING }
+      }
+      await renderPopup()
+      await press(await screen.findByRole('button', { name: 'Retry connection' }), 1)
+      await screen.findByRole('button', { name: 'Stop capture' })
+      await second()
+
+      expect(sent('STOP_CAPTURE')).toEqual([])
+      expect(alerts()).toEqual([])
+      expect(stops()).toEqual(['Stop capture', 'Stop session'])
+    })
+
+    it('asks once when the double click is on Stop capture itself', async () => {
+      await openPopup({ session: true, capture: true })
+      await press(screen.getByRole('button', { name: 'Stop capture' }), 1)
+      await second()
+
+      expect(sent('STOP_CAPTURE')).toEqual([{ type: 'STOP_CAPTURE', tabId: 7 }])
+      expect(vi.mocked(stopSession)).not.toHaveBeenCalled()
+    })
   })
 
   it.each([

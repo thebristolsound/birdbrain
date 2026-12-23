@@ -570,7 +570,11 @@ export function Popup(): React.JSX.Element {
   }
 
   // Stops this tab's Capture and leaves the Capture Session, and the browser it launched, open.
-  async function handleStopCapture(): Promise<void> {
+  // A click whose count is past one ends a double click begun on a control that was over this
+  // spot until the first click, a Case menu row or Retry connection, so it stops nothing (#2556).
+  // A first click counts one and a key press zero.
+  async function handleStopCapture({ detail }: React.MouseEvent): Promise<void> {
+    if (detail > 1) return
     const tab = await currentTab()
     const reply =
       tab?.id === undefined

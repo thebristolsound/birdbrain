@@ -127,8 +127,13 @@ timeout 5400 bash -c 'until s=$(gh api "repos/thebristolsound/birdbrain/commits/
 `success` goes on; `failure` or `error` sends the PR back to **fix**. Exit 124 means the fleet
 never reported, so put the status description (the daily cap can hold a head) to the maintainer.
 
-Then start `gh pr checks <n> --required --watch --interval 60` as a background command the same
-way. When it exits green, or red on merge-gate alone (`--wait` below re-runs it), confirm
+Every PR also needs the second-family review (ADR-0067). `merge-gate` stays pending, never red,
+while Codex has not read the head or has a P0 or P1 thread open, so read its reason before you
+watch anything: `node .github/scripts/merge/gate.mjs thebristolsound/birdbrain <n>`. Clear a reason that names the
+review or a thread by "The second-family review" in `docs/agents/background-jobs.md`.
+
+Then start `timeout 5400 gh pr checks <n> --required --watch --interval 60` as a background command
+the same way. When it exits green, or 124 with merge-gate alone pending (`--wait` below has it judged again), confirm
 `mergeable` settled to `MERGEABLE` (it reads `UNKNOWN` for a few seconds after any merge; poll)
 and a `success` pre-pass on head.
 

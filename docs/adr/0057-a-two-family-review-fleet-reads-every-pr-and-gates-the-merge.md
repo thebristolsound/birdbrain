@@ -71,6 +71,10 @@ before. This adds no status that `merge-gate` reads: with the
 variable `false` the gate requires no `review/fleet` (decision 6), and its other rules stand.
 Decisions 1 to 5 describe the fleet as it runs when the variable is `true`.
 
+**Amended 2026-12-22:** [ADR-0067](0067-nothing-merges-without-a-second-family-review.md) makes a
+second provider's review of the head commit a `merge-gate` requirement on every pull request, with
+the fleet on or off. The maintainer's `break-glass` label stands in for that review too.
+
 **Implementation checkpoint, 2026-12-02:** generation handling is behind
 `REVIEW_FLEET_GENERATIONS=true`, which remains inactive. Each finder claim gets a distinct
 machine-authored report carrying repository, pull request, head, effective merge base,

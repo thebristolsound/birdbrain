@@ -25,6 +25,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FLEET_LABEL, STACKED_REVIEW, breakGlassAuthorized, lastLabeler } from '../merge/gate.mjs'
+import { CODEX, codexState } from '../merge/second-family.mjs'
 import { validOutput } from './output.mjs'
 import { ledgerBody, newLedger, readLedger, reserveVerification } from './ledger.mjs'
 import { STATE_MARK, RELAY_MARK } from './markers.mjs'
@@ -38,7 +39,7 @@ import {
 } from './generation.mjs'
 export { STATE_MARK, RELAY_MARK } from './markers.mjs'
 
-export const CODEX = 'chatgpt-codex-connector[bot]'
+export { CODEX }
 export const CONTEXT = 'review/fleet'
 export const BREAK_GLASS = 'break-glass'
 export const FINDER_LEGS = ['correctness', 'claims', 'contract', 'tests']
@@ -198,16 +199,6 @@ export function codexFindings(reviewComments, sha, after = '') {
 }
 
 export const codexBlocks = (f) => f.severity === 'P0' || f.severity === 'P1'
-
-function codexState(body) {
-  const m = /<!-- codex-review-state:v1 (\{.*?\}) -->/s.exec(body ?? '')
-  if (!m) return null
-  try {
-    return JSON.parse(m[1])
-  } catch {
-    return null
-  }
-}
 
 // Whether Codex finished a review of this head after the relay asked for one.
 export function codexAnswered({ reviews, comments }, sha, after) {

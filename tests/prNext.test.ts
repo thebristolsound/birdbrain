@@ -40,6 +40,8 @@ type Facts = {
   fleetEnabled?: boolean
   fleetRequested?: boolean
   breakGlass?: boolean
+  secondFamily?: Record<string, unknown>
+  headHours?: number
 }
 
 function facts(over: Facts = {}) {
@@ -62,10 +64,20 @@ function facts(over: Facts = {}) {
       sameRepo: !(over.crossRepo ?? false),
       labels: over.fleetRequested === false ? [] : ['review:fleet']
     }),
-    breakGlass: over.breakGlass ?? false
+    breakGlass: over.breakGlass ?? false,
+    secondFamily: {
+      reviewed: true,
+      kind: 'codex',
+      detail: '',
+      open: 0,
+      unlocated: false,
+      localBlocker: false,
+      ...over.secondFamily
+    }
   }
   return {
     ...gateFacts,
+    headHours: over.headHours ?? 0,
     draft: over.draft ?? false,
     crossRepo: over.crossRepo ?? false,
     mergeLabel: gateFacts.labels.includes('merge'),
@@ -216,6 +228,28 @@ describe('decideNext', () => {
       label: 'next: fix',
       reason: 'the review fleet failed; its state comment says why'
     })
+  })
+
+  it.each([
+    [{ reviewed: false, kind: 'absent', detail: 'Codex has not read it' }, 'next: wait'],
+    [{ reviewed: false, kind: 'old', detail: 'Codex last read b' }, 'next: wait'],
+    [{ reviewed: false, kind: 'failed', detail: 'the Codex review failed' }, 'next: fix'],
+    [{ reviewed: false, kind: 'same', detail: 'OpenAI wrote it' }, 'next: fix'],
+    [{ reviewed: false, kind: 'unknown', detail: 'names no model' }, 'next: fix'],
+    [{ open: 1 }, 'next: fix'],
+    [{ unlocated: true }, 'next: fix'],
+    [{ localBlocker: true }, 'next: fix']
+  ])('never asks for a merge the second-family rule holds: %o', (secondFamily, label) => {
+    const f = facts({ secondFamily })
+    expect(f.gate.pass).toBe(false)
+    expect(decideNext(f).label).toBe(label)
+    expect(next({ secondFamily, breakGlass: true })).toBe('next: merge')
+  })
+
+  it('hands a review that never arrived to the author after two hours', () => {
+    const secondFamily = { reviewed: false, kind: 'old', detail: 'Codex last read b' }
+    const label = (headHours: number) => next({ secondFamily, headHours })
+    expect([label(NaN), label(1.9), label(2)]).toEqual(['next: wait', 'next: wait', 'next: fix'])
   })
 
   it('hands the PR to the maintainer once the review fleet passes, with no review label', () => {

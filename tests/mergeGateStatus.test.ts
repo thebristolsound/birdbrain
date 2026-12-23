@@ -8,6 +8,8 @@ import {
   gateStatus
   // @ts-expect-error - workflow script with no type declarations; the tsconfigs exclude .github/
 } from '../.github/scripts/merge/gate.mjs'
+// @ts-expect-error - workflow script with no type declarations; the tsconfigs exclude .github/
+import { CODEX } from '../.github/scripts/merge/second-family.mjs'
 import {
   reviewIdentity,
   newGeneration,
@@ -42,12 +44,29 @@ const pr = (number: number, over: Partial<Pr> = {}) => ({
   ...over
 })
 
+// Codex's finished review of one commit, and the review threads GraphQL returns (ADR-0067).
+const codexSummary = (sha: string, over: Record<string, unknown> = {}) => ({
+  user: { login: CODEX },
+  body: `<!-- codex-review-state:v1 ${JSON.stringify({
+    code_review: { commit_sha: sha, status: 'completed', has_unresolved_findings: false, ...over }
+  })} -->`
+})
+const threads = (...nodes: unknown[]) => ({
+  data: {
+    repository: {
+      pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } }
+    }
+  }
+})
+
 // What the gate reads for one PR; a single object is wrapped as `gh api --slurp` wraps a page. A fork PR by an outside author needs no fleet and no pre-pass.
 const prRoutes = (p: ReturnType<typeof pr>): GhRoutes => ({
   [`repos/${REPO}/pulls/${p.number}`]: [p],
   [`repos/${REPO}/pulls/${p.number}/files?per_page=100`]: [],
   [`repos/${REPO}/pulls/${p.number}/reviews?per_page=100`]: [],
-  [`repos/${REPO}/issues/${p.number}/events?per_page=100`]: []
+  [`repos/${REPO}/issues/${p.number}/events?per_page=100`]: [],
+  [`repos/${REPO}/issues/${p.number}/comments?per_page=100`]: [codexSummary(p.head.sha)],
+  graphql: threads()
 })
 
 const routes = (...prs: ReturnType<typeof pr>[]): GhRoutes =>
@@ -130,7 +149,7 @@ describe('gate.mjs --status', () => {
           target_url: generationUrl(review, 10)
         }
       ],
-      [`repos/${REPO}/issues/1/comments?per_page=100`]: [record],
+      [`repos/${REPO}/issues/1/comments?per_page=100`]: [record, codexSummary(SHA)],
       [`repos/${REPO}/compare/${OTHER}...${SHA}?per_page=1`]: [
         { merge_base_commit: { sha: OTHER } }
       ],
@@ -164,6 +183,53 @@ describe('gate.mjs --status', () => {
     expect(states(posts)).toEqual(['pending', 'pending'])
     expect(posts[1].description).toMatch(/^Blocked: agent PR without a success agent\/pre-pass/)
     expect(posts[1].description?.length).toBeLessThanOrEqual(140)
+  })
+
+  it('holds a commit Codex has not finished reading, and passes it once Codex has', () => {
+    const comments = `repos/${REPO}/issues/1/comments?per_page=100`
+    const unread = run({ ...routes(pr(1)), [comments]: [codexSummary(OTHER)] }, SHA, '1')
+    expect(states(unread.posts)).toEqual(['pending', 'pending'])
+    expect(unread.posts[1].description).toBe(
+      `Blocked: no second-family review of this commit: Codex last read ${OTHER.slice(0, 9)}`
+    )
+    stub?.cleanup()
+    expect(states(run(routes(pr(1)), SHA, '1').posts)).toEqual(['pending', 'success'])
+  })
+
+  it('holds a commit while a Codex P1 thread is open', () => {
+    const thread = {
+      isResolved: false,
+      comments: {
+        nodes: [
+          {
+            author: { login: 'chatgpt-codex-connector', __typename: 'Bot' },
+            body: '![P1 Badge](x)  A bug'
+          }
+        ]
+      }
+    }
+    const { posts } = run({ ...routes(pr(1)), graphql: threads(thread) }, SHA, '1')
+    expect(states(posts)).toEqual(['pending', 'pending'])
+    expect(posts[1].description).toContain('1 Codex P0 or P1 thread(s) open')
+  })
+
+  it.each([
+    ['the comments cannot be read', `repos/${REPO}/issues/1/comments?per_page=100`],
+    ['the review threads cannot be read', 'graphql']
+  ])('leaves the status pending and exits 2 when %s', (_, route) => {
+    const r = routes(pr(1))
+    delete r[route]
+    const { status, posts } = run(r, SHA, '1')
+    expect(status).toBe(2)
+    expect(states(posts)).toEqual(['pending'])
+  })
+
+  it('exits 2 when the thread answer holds no thread list', () => {
+    const answer = { data: { repository: { pullRequest: null } } }
+    const { status, stderr, posts } = run({ ...routes(pr(1)), graphql: answer }, SHA, '1')
+    expect(status).toBe(2)
+    expect(stderr).toContain('cannot read the review threads of #1')
+    expect(states(posts)).toEqual(['pending'])
   })
 
   it('leaves the status pending and exits 2 when the PR cannot be read', () => {
@@ -334,6 +400,40 @@ describe('the workflows that post the merge-gate status', () => {
       expect(left).toContain("github.event.action == 'synchronize'")
     }
   )
+
+  it.skipIf(!HAS_JQ)("has a PR's head judged when Codex reports on it, and only then", () => {
+    const text = workflow('merge-gate-status.yml')
+    const codex = text.split(/^ {2}codex:$/m)[1]
+    const script = codex.split(/^ {8}run: \|$/m)[1].replace(/^ {10}/gm, '')
+    const report = (head: unknown) => {
+      stub?.cleanup()
+      stub = makeGhStub({ [`repos/${REPO}/pulls/1`]: { head } })
+      const result = spawnSync('bash', ['-c', script], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: stub.path, GITHUB_REPOSITORY: REPO, PR: '1' }
+      })
+      const asked = stub.calls().filter((call) => call.startsWith('workflow run'))
+      return { status: result.status, asked }
+    }
+    // The stub answers only `gh api`, so the dispatch itself fails here.
+    expect(report({ sha: SHA }).asked).toEqual([
+      `workflow run merge-gate-status.yml --repo ${REPO} -f sha=${SHA}`
+    ])
+    expect(report({})).toEqual({ status: 1, asked: [] })
+    expect(codex).toContain(`github.event.comment.user.login == '${CODEX}'`)
+    expect(codex).toContain('github.event.issue.pull_request')
+    expect(text).toMatch(/^ {2}issue_comment:\n {4}types: \[created, edited\]$/m)
+  })
+
+  it('starts on a local second-family review, in the group of its commit', () => {
+    const text = workflow('merge-gate-status.yml')
+    const judge = text.split(/^ {2}judge:$/m)[1].split(/^ {4}runs-on:/m)[0]
+    expect(judge).toContain("github.event.context == 'review/second-family'")
+    const group = /^ {2}group: (.*)$/m.exec(text)?.[1]
+    expect(group).toContain("github.event.context != 'review/second-family'")
+    // A comment names no commit, so its run must not queue in, or be dropped from, a shared group.
+    expect(group).toContain("(github.event_name == 'issue_comment' ||")
+  })
 
   it('names no job merge-gate, which would be a second required result', () => {
     expect(workflow('merge-gate-status.yml')).not.toMatch(/^ {2}merge-gate:/m)

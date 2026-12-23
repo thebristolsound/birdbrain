@@ -124,7 +124,9 @@ in a harness without that tool, spawn the same agents with the Agent tool:
    with the maintainer's `gh` and labels it `agent-authored`; an implementer not told so
    pushes a branch and opens nothing. Each ends on that pull request, with a green
    `pnpm preflight` block at head and its ticket on line 1.
-2. **Review.** One `birdbrain-reviewer` pre-pass per pull request at its head. A pull request
+2. **Review.** Mark each pull request ready first, because Codex reads no draft and `merge-gate`
+   needs its review (`docs/agents/background-jobs.md`, "The second-family review"). Its findings
+   then arrive before the one fix push. One `birdbrain-reviewer` pre-pass per pull request at its head. A pull request
    that changes a blocking-tier file gets two, run independently and each told to refute the
    change, and one `sol-loop` round, so a second model family reads it; a session without that
    skill says in the hand-over that the round did not run. Write each review into the row as
@@ -134,7 +136,8 @@ in a harness without that tool, spawn the same agents with the Agent tool:
    blocker in the code; a blocker it could not confirm goes to the hand-over as an open
    finding.
 3. **Fix.** Sort each finding by the table in `.claude/skills/ship-unit/SKILL.md`, "Sorting a
-   finding"; a `sol-loop` blocker the session confirmed in the code counts as must-fix. A pull
+   finding"; a `sol-loop` blocker the session confirmed in the code counts as must-fix, and so does a Codex P0
+   or P1 finding it confirmed. Reply to each Codex P0 or P1 thread and resolve it. A pull
    request with a must-fix finding gets one fix push and one more round from each reviewer it
    had, with no second `sol-loop` round; the round is a delta pass only when the fix changed
    no executable line. Write the fix push into the row with its head, so a restarted
@@ -146,7 +149,7 @@ builds on it waits, in whatever wave it sits, until the failed ticket is retried
 the maintainer replans. The maintainer retries one by clearing its `failed` mark; the next
 planner they invoke finds that wave unfinished in step 1 and starts it under this step's
 rules, the small wave rule included. Done when every ticket in the wave has a pull request with a verdict
-at head, or a `failed` row.
+and a Codex review at head, or a `failed` row.
 
 ## 5. Hand over
 

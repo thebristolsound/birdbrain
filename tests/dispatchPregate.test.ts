@@ -26,6 +26,11 @@ const BRANCH = 'agent/7-fix'
 // the key "<method> <endpoint>".
 const GH_STUB = `#!/usr/bin/env bash
 set -euo pipefail
+if [ "$1 $2" = 'pr ready' ]; then
+  echo "$*" >> "$GH_STUB_DIR/writes"
+  [ "\${GH_READY_FAILS:-}" != true ] || [ "\${*: -1}" = --undo ] || exit 1
+  exit 0
+fi
 [ "$1" = api ] || { echo "stub gh: unsupported command $*" >&2; exit 2; }
 shift
 endpoint='' expr='' method='' fields=''
@@ -1866,7 +1871,7 @@ describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refus
   })
 
   // The status counts only from the workflow token, as the ruleset has it (ADR-0041).
-  const withGate = (gate: { by: string; state: string }[]) => {
+  const withGate = (gate: { by: string; state: string; description?: string }[]) => {
     const fx = withChecks([green('lint'), green('test')])
     const rules = fx[`repos/${REPO}/rules/branches/main`] as Array<{ parameters?: unknown }>
     rules[0].parameters = {
@@ -1876,9 +1881,10 @@ describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refus
     return {
       ...fx,
       [key]: [
-        ...gate.map(({ by, state }) => ({
+        ...gate.map(({ by, state, description }) => ({
           context: 'merge-gate',
           state,
+          description,
           creator: { login: by },
           created_at: AFTER_WAKE
         })),
@@ -1918,6 +1924,87 @@ describe.skipIf(!HAS_JQ)('pregate.sh holds section 2a while merge.sh would refus
     expect(result.writes).toContain(`${DISPATCH} ref=main inputs[sha]=${SHA}`)
     expect(result.summary).toContain('merge-gate was not green, so it is judged again')
     expect(result.outputs.run).not.toBe('true')
+  })
+
+  // The pre-gate asks Codex itself, because no session starts on a PR that only waits (ADR-0067).
+  const UNREAD = 'Blocked: no second-family review of this commit: '
+  const EVENTS = `repos/${REPO}/issues/${PR}/events?per_page=100`
+  const ASK = [`pr ready ${PR} -R ${REPO} --undo`, `pr ready ${PR} -R ${REPO}`]
+  const waiting = (
+    detail: string,
+    { events = [] as { event: string; at: string; by?: string }[], head = HEAD_AT } = {}
+  ) => {
+    const fx = withGate([
+      { by: 'github-actions[bot]', state: 'pending', description: `${UNREAD}${detail}` }
+    ]) as Record<string, unknown>
+    return {
+      ...fx,
+      [DISPATCH]: {},
+      [`repos/${REPO}/commits/${SHA}`]: { commit: { committer: { date: head } } },
+      [EVENTS]: [
+        ...(fx[EVENTS] as unknown[]),
+        ...events.map(({ event, at, by = PIPELINE }) => ({
+          event,
+          actor: { login: by },
+          created_at: at
+        }))
+      ]
+    }
+  }
+
+  it.each(['Codex last read bbbbbbbbb', 'Codex has not read it', 'the Codex review failed'])(
+    'asks Codex once more when the gate waits on it: %s',
+    (detail) => {
+      const result = run(waiting(detail))
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.writes).toEqual(ASK)
+      expect(result.summary).toContain('asked it again')
+      expect(result.outputs.run).not.toBe('true')
+    }
+  )
+
+  it.each([
+    ['OpenAI wrote the change', waiting('OpenAI wrote it, so Codex does not count')],
+    ['the author is unknown', waiting('the description names no model')],
+    ['the head is new', waiting('Codex has not read it', { head: hoursAgo(0.25) })],
+    [
+      'the PR was just marked ready',
+      waiting('Codex has not read it', {
+        events: [{ event: 'ready_for_review', at: hoursAgo(0.25) }]
+      })
+    ],
+    [
+      'Codex was asked again for this head',
+      waiting('Codex has not read it', {
+        events: [
+          { event: 'convert_to_draft', at: hoursAgo(2) },
+          { event: 'ready_for_review', at: hoursAgo(1.9) }
+        ]
+      })
+    ]
+  ])('does not ask Codex again when %s, and has the gate judged instead', (_, fx) => {
+    const result = run(fx)
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.writes).toEqual([`${DISPATCH} ref=main inputs[sha]=${SHA}`])
+  })
+
+  it('marks a PR ready again when a request to Codex left it a draft', () => {
+    const failed = run(waiting('Codex has not read it'), { GH_READY_FAILS: 'true' })
+    expect(failed.status, failed.stderr).toBe(0)
+    expect(failed.writes).toEqual([...ASK, ASK[1]])
+    expect(failed.summary).toContain('could not be marked ready')
+
+    const drafted = (by: string) => {
+      const fx = waiting('Codex has not read it', {
+        events: [{ event: 'convert_to_draft', at: hoursAgo(1), by }]
+      }) as Record<string, unknown>
+      const open = `repos/${REPO}/pulls?state=open&per_page=100`
+      const pulls = fx[open] as Array<{ draft?: boolean }>
+      return { ...fx, [open]: pulls.map((pull) => ({ ...pull, draft: true })) }
+    }
+    expect(run(drafted(PIPELINE)).writes).toEqual([ASK[1]])
+    // A draft someone else made is theirs to end.
+    expect(run(drafted(MAINTAINER)).writes).toEqual([])
   })
 
   it('judges the status again rather than re-running a merge-gate run still in progress', () => {

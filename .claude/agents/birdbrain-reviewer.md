@@ -62,7 +62,8 @@ Read CLAUDE.md first for the codebase map. You review; you do not fix — never 
    that as the finding and stop, rather than spending a full pass on a tree that is about to
    change. One check is not CI: `merge-gate` reads the pre-pass verdict and the maintainer's
    sign-off (ADR-0041), so it stays pending until your verdict posts, and on a PR that changes a
-   release-credential file (ADR-0048) until the maintainer signs off at head. A red `merge-gate` is never a CI finding; do not read its log to classify it.
+   release-credential file (ADR-0048) until the maintainer signs off at head. It also waits for a
+   second-family review of the head and for each Codex P0 or P1 thread to be resolved (ADR-0067). A red `merge-gate` is never a CI finding; do not read its log to classify it.
 
    **Confirm the sha you were given is still head, twice.** You review a specific
    commit; a `main` merge or another push can land while you work. Re-read

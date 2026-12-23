@@ -482,6 +482,32 @@ describe('a Case switch and the Capture after it', () => {
       expect(screen.getByRole('button', { name: 'Capture now' })).toBeTruthy()
     })
   })
+
+  // #2516: the background's copy of the Active Case is read again only when the popup says so.
+  it('tells the background on Retry after a switch whose status check failed', async () => {
+    vi.mocked(activateCase).mockImplementation(async () => {
+      vi.mocked(getStatus).mockRejectedValueOnce(new Error('ECONNRESET'))
+      appHolds(KESTREL)
+      return { status: 'ok', case: KESTREL }
+    })
+    await renderPopup()
+    await pickKestrel()
+
+    expect(await screen.findByText("Birdbrain isn't running")).toBeTruthy()
+    const types = () => sentMessages.map((m) => m.type)
+    expect(types()).not.toContain('CASE_ACTIVATED')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
+    expect(await screen.findByText('Logging to')).toBeTruthy()
+    await waitFor(() => expect(types()).toContain('CASE_ACTIVATED'))
+    // Asked after the background has read the app again, so it counts the new Case's Selectors.
+    await waitFor(() =>
+      expect(types().lastIndexOf('GET_PAGE_STATUS')).toBeGreaterThan(
+        types().indexOf('CASE_ACTIVATED')
+      )
+    )
+    expect(trigger(/Kestrel/).disabled).toBe(false)
+  })
 })
 
 describe('popup page status', () => {

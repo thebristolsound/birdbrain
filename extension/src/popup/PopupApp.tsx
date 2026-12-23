@@ -440,23 +440,27 @@ export function Popup(): React.JSX.Element {
     return stops === sessionStopsRef.current ? status : { ...status, sessionActive: false }
   }, [])
 
-  const checkStatus = useCallback(async (): Promise<void> => {
-    try {
-      const status = await readStatus()
-      setConnected(status.running)
-      if (status.theme) applyExtensionTheme(status.theme)
-      setSessionActive(status.sessionActive)
-      setActiveCase(status.activeCase)
-      if (status.running) {
-        setCases(await getCases())
-        await refreshPageStatus()
+  const checkStatus = useCallback(
+    async (tellBackground = false): Promise<void> => {
+      try {
+        const status = await readStatus()
+        setConnected(status.running)
+        if (status.theme) applyExtensionTheme(status.theme)
+        setSessionActive(status.sessionActive)
+        setActiveCase(status.activeCase)
+        if (status.running) {
+          setCases(await getCases())
+          if (tellBackground) await askBackground({ type: 'CASE_ACTIVATED' })
+          await refreshPageStatus()
+        }
+      } catch {
+        setConnected(false)
+      } finally {
+        setLoading(false)
       }
-    } catch {
-      setConnected(false)
-    } finally {
-      setLoading(false)
-    }
-  }, [readStatus, refreshPageStatus])
+    },
+    [readStatus, refreshPageStatus]
+  )
 
   useEffect(() => {
     checkStatus()
@@ -715,7 +719,8 @@ export function Popup(): React.JSX.Element {
           </p>
           <button
             type="button"
-            onClick={checkStatus}
+            // A switch whose status read failed lands here without telling the background (#2516).
+            onClick={() => void checkStatus(true)}
             className="mt-[11px] h-7 w-full cursor-pointer rounded border-none bg-accent font-body text-xs font-semibold text-white hover:bg-accent-hover"
           >
             Retry connection

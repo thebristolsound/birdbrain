@@ -134,15 +134,17 @@ function appAnswers(answer: CaptureServerStatus | Error): void {
   else vi.mocked(getStatus).mockResolvedValue(answer)
 }
 
-// Brings the worker's copy back to Case A, as the alarm would.
-async function pollCaseA(): Promise<void> {
-  appAnswers(CASE_A)
+// Sets the worker's copy from one status check, as the alarm would.
+async function poll(answer: CaptureServerStatus | Error): Promise<void> {
+  appAnswers(answer)
   await new Promise((resolve) => {
     for (const listener of runtimeListeners) {
       listener({ type: 'CASE_ACTIVATED' }, { id: EXTENSION_ID }, resolve)
     }
   })
 }
+
+const pollCaseA = () => poll(CASE_A)
 
 const toasts = () =>
   tabMessages.filter((m) => m.type === 'UPDATE_CAPTURE_TOAST').map((m) => [m.status, m.message])
@@ -232,6 +234,40 @@ describe('a worker that has not heard from the app yet', () => {
       expect.objectContaining({ caseId: 'case-b', url: TAB.url })
     )
   })
+})
+
+describe('a worker whose copy names no Case (#2516)', () => {
+  const copies = [
+    { copy: 'says the app is not running', answer: new TypeError('Failed to fetch') },
+    { copy: 'has no Active Case', answer: NO_CASE }
+  ]
+
+  it.each(copies)(
+    'creates a right-click Selector in the Case the app names when its copy $copy',
+    async ({ answer }) => {
+      await poll(answer)
+      appAnswers(CASE_B)
+      await menuListener?.(CREATE_SELECTOR, TAB)
+
+      expect(vi.mocked(createSelector)).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ caseId: 'case-b', pattern: 'evil@example.com' })
+      )
+    }
+  )
+
+  it.each(copies)(
+    'creates a selection bar Selector in the Case the app names when its copy $copy',
+    async ({ answer }) => {
+      await poll(answer)
+      appAnswers(CASE_B)
+      const response = (await selectionAction('selector')) as SelectionActionResponse
+
+      expect(response).toMatchObject({ ok: true, detail: 'Selector created' })
+      expect(vi.mocked(createSelector)).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ caseId: 'case-b' })
+      )
+    }
+  )
 })
 
 describe('the right-click Capture after a switch in the app (#2516)', () => {

@@ -67,6 +67,13 @@ describe('UpdatesConfig', () => {
     ).toBeTruthy()
   })
 
+  it('draws no empty line under a channel that has no description', () => {
+    renderWithStatus(downloaded)
+
+    const stableText = screen.getByRole('radio', { name: 'Stable' }).nextElementSibling
+    expect(stableText?.childElementCount).toBe(1)
+  })
+
   it('reports a failed update check in the danger token', async () => {
     renderWithStatus({
       state: 'error',

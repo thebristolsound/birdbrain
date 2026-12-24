@@ -13,8 +13,8 @@ import {
 } from '@renderer/lib/api/sharing'
 import {
   COPY,
-  expiryPhrase,
   joinFailure,
+  joinValidUntil,
   joinWaitingTitle
 } from '@renderer/components/sharing/memberModel'
 
@@ -39,8 +39,6 @@ export function JoinCaseCard({
     ? joinFailure(
         sharingErrorCode(error),
         owner,
-        preview.data?.expiresAt ?? null,
-        nowMs,
         error instanceof Error ? error.message : String(error)
       )
     : null
@@ -67,7 +65,6 @@ export function JoinCaseCard({
   return (
     <Card className="mx-auto w-full max-w-[480px] p-6" data-testid="join-case-card">
       <h2 className="font-display text-lg font-extrabold text-text-primary">{COPY.joinTitle}</h2>
-      <p className="mt-1 text-xs text-text-muted">{COPY.joinSubtitle}</p>
       <div className="mt-3">
         <NetworkNotice egress={settings?.egress.kind ?? 'unavailable'} />
       </div>
@@ -108,7 +105,7 @@ export function JoinCaseCard({
                 <dt className="text-text-muted">{COPY.joinFrom}</dt>
                 <dd>{owner}</dd>
                 <dt className="text-text-muted">{COPY.joinValidUntil}</dt>
-                <dd>{expiryPhrase(preview.data.expiresAt, nowMs)}</dd>
+                <dd>{joinValidUntil(preview.data.expiresAt, owner, nowMs)}</dd>
               </dl>
               <p className="mt-2 text-[11px] text-text-faint">{COPY.joinCaution}</p>
             </>
@@ -127,7 +124,7 @@ export function JoinCaseCard({
               />
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium">{problem.title}</p>
-                <p className="mt-1 text-[11px] text-text-muted">{problem.body}</p>
+                {problem.body && <p className="mt-1 text-[11px] text-text-muted">{problem.body}</p>}
               </div>
               <Button
                 variant="outline"

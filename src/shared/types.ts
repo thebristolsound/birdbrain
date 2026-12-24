@@ -2497,6 +2497,7 @@ export const SHARING_ERROR_CODES = [
   'already-member',
   'member-code-rejected',
   'welcome-invalid',
+  'join-interrupted',
   'case-exists',
   'owner-unreachable',
   'not-owner',

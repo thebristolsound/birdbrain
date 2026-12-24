@@ -720,6 +720,105 @@ describe('sharing service (#1810)', () => {
       return { joins, invite, routed }
     }
 
+    describe('when the connection ends before the join does (#2597)', () => {
+      // An Owner's node whose join stream is handed to `answer`, and Bob joining it.
+      async function joinAnsweredBy(
+        answer: (stream: ByteStream) => Promise<void>,
+        node: MemoryTransport = hub.createTransport('bob-node')
+      ): Promise<{ joining: Promise<unknown>; close: () => Promise<void> }> {
+        const { node: ownerNode } = await listening('alice-node', {
+          join: async (stream) => {
+            await new MessageReader(stream).next()
+            await answer(stream)
+          },
+          hello: async (stream) => stream.close()
+        })
+        const invite = encodeInvite({
+          ticket: ownerNode.ticket,
+          caseId: OTHER_CASE,
+          operatorName: 'Alice Owner',
+          secret: randomBytes(16),
+          expiresAt: new Date(Date.now() + 60_000).toISOString()
+        })
+        await activate(B)
+        const service = newService()
+        service.setTransportProvider(async () => node)
+        return { joining: service.joinCase(invite), close: () => service.close() }
+      }
+
+      const OTHER_CASE = '0196f7a2-aaaa-bbbb-cccc-0000000000ff'
+
+      it.each<[string, (stream: ByteStream) => Promise<void>, string]>([
+        [
+          'the Owner’s stream closes while the join waits for approval',
+          async (stream) => {
+            await writeMessage(stream, { t: 'join-pending' })
+            stream.close()
+          },
+          'ProtocolError'
+        ],
+        [
+          'the Owner’s installation says bye',
+          (stream) => writeMessage(stream, { t: 'bye', reason: 'quitting' }),
+          'PeerByeError'
+        ],
+        [
+          'the answer is not one a join has',
+          (stream) => writeMessage(stream, { t: 'heads', heads: [] }),
+          'ProtocolError'
+        ]
+      ])('refuses join-interrupted when %s', async (_case, answer, name) => {
+        const info = vi.spyOn(logger, 'info')
+        const { joining, close } = await joinAnsweredBy(answer)
+        expect(await refused(() => joining)).toBe('join-interrupted')
+        expect(getCase(OTHER_CASE)).toBeUndefined()
+        expect(info).toHaveBeenCalledWith(
+          'sharing',
+          'sharing.stream_failed',
+          undefined,
+          expect.objectContaining({ name })
+        )
+        await close()
+      })
+
+      // Bob's node, whose streams reject every read with `err`.
+      function nodeFailingReads(err: Error): MemoryTransport {
+        const node = hub.createTransport('bob-node')
+        const open = node.openStream.bind(node)
+        vi.spyOn(node, 'openStream').mockImplementation(async (connection) => {
+          const stream = await open(connection)
+          return {
+            write: (chunk) => stream.write(chunk),
+            read: () => Promise.reject(err),
+            close: () => stream.close()
+          }
+        })
+        return node
+      }
+
+      it('refuses join-interrupted when the network ends the stream', async () => {
+        const lost = new TransportError('ConnectionLost(TimedOut)', 'TIMED_OUT')
+        const { joining, close } = await joinAnsweredBy(async () => {}, nodeFailingReads(lost))
+        expect(await refused(() => joining)).toBe('join-interrupted')
+        await close()
+      })
+
+      it('keeps the error of any other fault', async () => {
+        const fault = new Error('disk full')
+        const broken = await joinAnsweredBy(async () => {}, nodeFailingReads(fault))
+        await expect(broken.joining).rejects.toBe(fault)
+        await broken.close()
+      })
+
+      it('keeps the code of a refusal the Owner sends', async () => {
+        const { joining, close } = await joinAnsweredBy((stream) =>
+          writeMessage(stream, { t: 'join-refused', reason: 'declined' })
+        )
+        expect(await refused(() => joining)).toBe('declined')
+        await close()
+      })
+    })
+
     it("a syncNow during joinCase's first session shares it (#1881)", async () => {
       // The Owner holds every hello until released, so the joiner's first
       // session is still running when Sync now is pressed.

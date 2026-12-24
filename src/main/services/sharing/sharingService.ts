@@ -34,6 +34,7 @@ import {
 import {
   MAX_HANDSHAKE_FRAME_BYTES,
   MessageReader,
+  PeerByeError,
   ProtocolError
 } from '@main/services/sharing/messages'
 import {
@@ -241,6 +242,19 @@ export async function routeIncomingStream(
   stream.close()
 }
 
+// The join handshake's error for a connection that ended before the join did:
+// a stream that closed or sent something other than an answer, a peer that said
+// `bye`, or the network. The join card names it by this code, so what ended the
+// connection goes to the log, at info: the card already tells the Operator.
+// Any other error is returned as it is.
+function asJoinInterrupted(err: unknown): unknown {
+  const interrupted =
+    err instanceof ProtocolError || err instanceof PeerByeError || err instanceof TransportError
+  if (!interrupted) return err
+  logger.info('sharing', 'sharing.stream_failed', undefined, err)
+  return new SharingError('join-interrupted', err.message)
+}
+
 interface Started {
   transport: Transport
   joins: JoinServer
@@ -382,7 +396,14 @@ export class SharingService {
     const { caseId, operatorName: ownerName } = invite
     const step = (s: SharingJoinProgressEvent['step']): void =>
       this.deps.emitJoinProgress?.({ caseId, ownerName, step: s })
-    const { welcome, connection } = await requestJoin({ transport, invite, identity, onStep: step })
+    const { welcome, connection } = await requestJoin({
+      transport,
+      invite,
+      identity,
+      onStep: step
+    }).catch((err: unknown) => {
+      throw asJoinInterrupted(err)
+    })
     try {
       step('adopting')
       const result = adoptWelcome(welcome, invite.ticket)

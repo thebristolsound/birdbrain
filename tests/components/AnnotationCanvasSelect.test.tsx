@@ -1253,4 +1253,22 @@ describe('a double-click on empty space (#2584)', () => {
       expect(onReset).not.toHaveBeenCalled()
     }
   )
+
+  it('is not a pan out and back followed by a click', () => {
+    pick('hand')
+    press([1000, 1000], null, { detail: 1 })
+    move([1100, 1000])
+    move([1000, 1000])
+    release([1000, 1000], { detail: 1 })
+    press([1000, 1000], null, { detail: 2 })
+    release([1000, 1000], { detail: 2 })
+    expect(onReset).not.toHaveBeenCalled()
+  })
+
+  it('needs both clicks on empty space', () => {
+    click([150, 100], 'r', { detail: 1 })
+    press([150, 98], null, { detail: 2 })
+    release([150, 98], { detail: 2 })
+    expect(onReset).not.toHaveBeenCalled()
+  })
 })

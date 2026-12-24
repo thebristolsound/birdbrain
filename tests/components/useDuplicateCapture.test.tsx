@@ -115,9 +115,9 @@ describe('duplicateRefusalMessage', () => {
     expect(duplicateRefusalMessage({ status: 'rejected', reason: 'not_found' })).toMatch(
       /no longer in this case/
     )
-    expect(
-      duplicateRefusalMessage({ status: 'rejected', reason: 'operator_name_required' })
-    ).toMatch(/operator name/)
+    expect(duplicateRefusalMessage({ status: 'rejected', reason: 'operator_name_required' })).toBe(
+      'No Operator name. Set one in Settings → Operator.'
+    )
     expect(duplicateRefusalMessage({ status: 'rejected', reason: 'copy_mismatch' })).toMatch(
       /nothing was added/
     )

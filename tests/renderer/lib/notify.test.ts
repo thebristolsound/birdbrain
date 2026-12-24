@@ -120,4 +120,12 @@ describe('labelForCode', () => {
     expect(label).not.toMatch(/until an Egress is chosen/)
     expect(label).toMatch(/unless an Egress is chosen/)
   })
+
+  // The label is built from the shared constant, so its text is not in the source.
+  it('says what waits for an Operator name in the words the refusals use', async () => {
+    const { labelForCode } = await import('@renderer/lib/notify')
+    expect(labelForCode('exhibits.backfill_deferred')).toBe(
+      'Exhibit migration waits for an Operator name. Set one in Settings → Operator.'
+    )
+  })
 })

@@ -30,6 +30,7 @@ import { getInstallationId } from '@main/services/installationId'
 import { resolveToolVersion } from '@main/services/toolVersion'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
+import { IpcFailure } from '@main/ipcWrap'
 
 // The Staging Pool (ADR-0024, #1148): the one place bytes can sit inside a Case
 // directory without being evidence. Upload hashes on arrival and writes no
@@ -127,7 +128,7 @@ async function copyHashed(
     transform(chunk: Buffer, _encoding, callback) {
       size += chunk.byteLength
       if (size > maxSizeBytes) {
-        callback(new Error(`File size exceeds the ${maxSizeBytes}-byte ceiling`))
+        callback(new Error(`it is over the ${maxSizeBytes / (1024 * 1024)} MB limit`))
         return
       }
       hasher.update(chunk)
@@ -189,6 +190,18 @@ async function readBoundedFile(
   }
 }
 
+// What the Operator reads when an upload stops. The files before the one that failed are pooled
+// and stay pooled, and the caller gets no list back from a rejected upload, so the text counts
+// them. Nothing after the failed file was tried.
+function uploadStopped(name: string, err: unknown, pooled: number, requested: number): IpcFailure {
+  const reason = err instanceof Error ? err.message : String(err)
+  let others = ''
+  if (pooled === 1) others = ' 1 file before it is in the Staging Pool.'
+  else if (pooled > 1) others = ` ${pooled} files before it are in the Staging Pool.`
+  else if (requested > 1) others = ' No other file was added.'
+  return new IpcFailure(`${name} was not added: ${reason}.${others}`, 'STAGING_UPLOAD_FAILED')
+}
+
 // Copies each file into `{caseId}/staging/` under its own id (the original
 // name is recorded on the row, never derived from the path — X35), hashes it
 // on arrival, and inserts the row. Nothing touches the manifest.
@@ -203,35 +216,27 @@ export async function uploadToStaging(
   for (const source of filePaths) {
     const id = randomUUID()
     const name = basename(source)
-    const { rel, abs } = store.stagingPaths(caseId, id + extname(name))
-    mkdirSync(dirname(abs), { recursive: true })
-    let copied: { hash: string; sizeBytes: number }
     try {
-      copied = await copyHashed(source, abs, maxSizeBytes)
-    } catch (err) {
-      // The files before this one are pooled and stay pooled; the error says
-      // so, because the caller gets no list back from a rejected upload.
-      throw new Error(
-        `${name}: ${err instanceof Error ? err.message : String(err)}` +
-          (staged.length > 0 ? ` (${staged.length} earlier file(s) were added to the pool)` : ''),
-        { cause: err }
+      const { rel, abs } = store.stagingPaths(caseId, id + extname(name))
+      mkdirSync(dirname(abs), { recursive: true })
+      const { hash, sizeBytes } = await copyHashed(source, abs, maxSizeBytes)
+      const kind = detectExhibitKind(await readHead(abs))
+      staged.push(
+        insertStagingFile({
+          id,
+          caseId,
+          kind,
+          origin: MANUAL_UPLOAD_ORIGIN,
+          name,
+          contentHash: hash,
+          path: rel,
+          sizeBytes,
+          arrivedAt: new Date().toISOString()
+        })
       )
+    } catch (err) {
+      throw uploadStopped(name, err, staged.length, filePaths.length)
     }
-    const { hash, sizeBytes } = copied
-    const kind = detectExhibitKind(await readHead(abs))
-    staged.push(
-      insertStagingFile({
-        id,
-        caseId,
-        kind,
-        origin: MANUAL_UPLOAD_ORIGIN,
-        name,
-        contentHash: hash,
-        path: rel,
-        sizeBytes,
-        arrivedAt: new Date().toISOString()
-      })
-    )
   }
   return staged
 }

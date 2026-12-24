@@ -8,7 +8,7 @@ recommendations; the "Design input" section of
 [#1500](https://github.com/thebristolsound/birdbrain/issues/1500) records it. The text below is the spec
 as proposed, with each answer noted under its question. The probe of step 1 has run, and
 [Amendments proposed from the probe](#amendments-proposed-from-the-probe) lists the seven changes
-its answers ask for. Four are ruled and three are still proposals.
+its answers ask for. The maintainer ruled on four on 2026-12-08 and on the other three on 2026-12-22.
 
 **Decisions this rests on:**
 [ADR-0034](../adr/0034-the-app-acquires-and-the-extension-is-a-companion.md) (the app is the only
@@ -970,9 +970,9 @@ Answered 2026-12-05: (a). ADR-0034 carries the amendment under that date.
 
 **Status of this section:** proposed on 2026-12-08. The text above is unchanged. In a T3 Code
 chat on 2026-12-08 the maintainer ruled on the four amendments that hold a choice, A1, A4, A5, and
-A6, taking the recommended option of each; the ruling is noted under each. A2, A3, and A7 hold no
-choice and are still proposals. The relay and capture steps of the
-[PR split](#proposed-pr-split) wait for those three.
+A6, taking the recommended option of each. A2, A3, and A7 hold no choice, and the maintainer
+accepted them in a T3 Code chat on 2026-12-22. Each ruling is noted under its amendment, and the
+relay and capture steps of the [PR split](#proposed-pr-split) build to it.
 
 The [probe](2026-12-06-capture-engine-companion-probe-spike.md) measured P1 to P12 on Chromium 155
 and Chrome for Testing 159 on Linux, and on Brave 158 and Chrome 158 on Windows. Seven of its
@@ -1029,6 +1029,8 @@ tools docked proceeds, at the width the docked tools leave the page. Open: the p
 that the artifacts of such a Capture are sound, so the capture step's validation adds one Capture
 with the tools docked.
 
+Ruled 2026-12-22: accepted.
+
 **A3. The infobar has two buttons (the `debugger` permission, P5).** The bullet "The infobar's
 only button is **Cancel**" becomes: the infobar has **Cancel** and a close button. On Chromium
 155, Brave 158, and Chrome 158 a click on either detached the session with the reason
@@ -1037,6 +1039,8 @@ Chrome for Testing 159 only **Cancel** was clicked. The failure row for **Cancel
 buttons. After **Cancel** the infobar closed within half a second on the Linux builds. After a
 detach by the extension it stays about five seconds, in every window, as Q3's amended wording says. It took 55 to 57 CSS pixels
 from the viewport.
+
+Ruled 2026-12-22: accepted.
 
 **A4. Another extension's debugger session does not refuse the attach (P6).** Two extensions held
 a session on one tab at the same time. P6 lists "another extension attached" among refused
@@ -1094,6 +1098,8 @@ the end of the session, detaches, and the engine abandons the Capture. The failu
 changes during the Capture" gains this as a second way to reach the same outcome and the same
 toast. The probe sent one further command after the navigation and did not test whether a later
 one would answer.
+
+Ruled 2026-12-22: accepted.
 
 **Further answers the plan has to account for.** None contradicts this spec.
 

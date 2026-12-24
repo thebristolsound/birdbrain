@@ -264,10 +264,14 @@ jobs:
 
       # Under coverage, so the merged report can be scored. BIRDBRAIN_VITEST_SHARD marks a shard
       # run for vitest.config.ts; `test` merges without it.
+      #
+      # Through the package script, as `pnpm preflight` and the unsharded job ran it, and not
+      # through `pnpm exec`: only a script run sets npm_package_version, which
+      # resolveToolVersion() reads under the test harness. Without it every test would see the
+      # '0.0.0' fallback where a local run sees the real version.
       - name: Run unit test shard
         run: >-
-          pnpm exec cross-env ELECTRON_RUN_AS_NODE=1 electron ./node_modules/vitest/vitest.mjs run
-          --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob --coverage
+          pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob
         env:
           BIRDBRAIN_REQUIRE_OPENSSL: '1'
           BIRDBRAIN_VITEST_SHARD: '1'

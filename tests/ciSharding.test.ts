@@ -1256,6 +1256,11 @@ type OpenProvider = {
 }
 
 describe('the shard-safe coverage provider', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
   const openProvider = async () =>
     (await shardSafeCoverage.getProvider()) as unknown as OpenProvider
 
@@ -1298,10 +1303,33 @@ describe('the shard-safe coverage provider', () => {
   })
 
   it('reports no unloaded files from a shard', async () => {
+    vi.stubEnv('BIRDBRAIN_VITEST_SHARD', '1')
     const provider = await openProvider()
     provider.ctx = { config: { shard: { index: 1, count: 4 } } }
     const coverageMap = await provider.getCoverageMapForUncoveredFiles(['/repo/src/loaded.ts'])
     expect(coverageMap.files()).toEqual([])
+  })
+
+  // vitest.config.ts keeps the thresholds on for such a run, and they would otherwise score
+  // the loaded files alone.
+  it('keeps the unloaded files of a --shard run that lacks the shard variable', async () => {
+    vi.stubEnv('BIRDBRAIN_VITEST_SHARD', undefined)
+    const provider = await openProvider()
+    provider.ctx = { config: { shard: { index: 1, count: 4 } } }
+    const unloaded = (
+      provider as unknown as {
+        createCoverageMap(): ReportedMap & { addFileCoverage(data: unknown): void }
+      }
+    ).createCoverageMap()
+    unloaded.addFileCoverage(fileCoverage('/repo/src/unloaded.ts', 0, [1]))
+    const stock = Object.getPrototypeOf(Object.getPrototypeOf(provider)) as OpenProvider
+    const fromStock = vi.spyOn(stock, 'getCoverageMapForUncoveredFiles').mockResolvedValue(unloaded)
+
+    const coverageMap = await provider.getCoverageMapForUncoveredFiles(['/repo/src/loaded.ts'])
+
+    expect(fromStock).toHaveBeenCalledWith(['/repo/src/loaded.ts'])
+    expect(coverageMap.files()).toEqual(['/repo/src/unloaded.ts'])
+    expect(coverageMap.fileCoverageFor('/repo/src/unloaded.ts').toJSON().all).toBe(true)
   })
 
   it('merges shards so that real coverage replaces a placeholder, not adds to it', async () => {

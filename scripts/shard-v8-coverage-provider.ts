@@ -90,8 +90,13 @@ const createProvider = async (): Promise<CoverageProvider> => {
 
   class ShardSafeV8CoverageProvider extends OpenProvider {
     override async getCoverageMapForUncoveredFiles(testedFiles: string[]): Promise<CoverageMap> {
-      // A shard knows only the files its own tests loaded. The merge adds the rest.
-      if (this.ctx.config.shard) return this.createCoverageMap()
+      // A shard knows only the files its own tests loaded. The merge adds the rest. The
+      // variable is the one vitest.config.ts reads to switch a shard's thresholds off: a
+      // --shard run without it keeps its thresholds, so it keeps its unloaded files too, or
+      // the thresholds would score the loaded files alone.
+      if (this.ctx.config.shard && process.env.BIRDBRAIN_VITEST_SHARD === '1') {
+        return this.createCoverageMap()
+      }
       return markAsPlaceholders(await super.getCoverageMapForUncoveredFiles(testedFiles))
     }
 

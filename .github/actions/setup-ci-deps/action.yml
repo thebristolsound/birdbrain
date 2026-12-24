@@ -8,13 +8,13 @@ inputs:
     description: "'true' downloads the Electron binary. A job that never starts Electron skips it."
     default: 'false'
   native:
-    description: "'true' rebuilds better-sqlite3 for Electron. A job that never loads it skips it."
+    description: "'true' rebuilds better-sqlite3 for Electron. A job that never loads it there skips that."
     default: 'false'
   save-pnpm-store:
     description: "'true' saves the pnpm store, off pull requests, when the restore missed."
     default: 'false'
   save-electron-cache:
-    description: "'true' saves the Electron binary and node-gyp headers when the restore missed."
+    description: "'true' saves the Electron binary and node-gyp headers, off pull requests, when the restore missed."
     default: 'false'
 
 runs:
@@ -97,10 +97,13 @@ runs:
         fi
         pnpm install --frozen-lockfile
 
+    # None of the three saves runs on a pull request: GitHub scopes a cache saved there to that
+    # pull request, so each one would add to the cache quota what main and the other pull
+    # requests cannot restore. A push to main saves, and every pull request restores from it.
     - name: Save Electron binary cache
       if: >-
         inputs.electron == 'true' && inputs.save-electron-cache == 'true' &&
-        steps.electron_cache.outputs.cache-hit != 'true'
+        github.event_name != 'pull_request' && steps.electron_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/electron
@@ -109,14 +112,12 @@ runs:
     - name: Save node-gyp headers cache
       if: >-
         inputs.native == 'true' && inputs.save-electron-cache == 'true' &&
-        steps.node_gyp_cache.outputs.cache-hit != 'true'
+        github.event_name != 'pull_request' && steps.node_gyp_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/node-gyp
         key: ${{ steps.node_gyp_cache.outputs.cache-primary-key }}
 
-    # Not on a pull request: GitHub scopes a cache saved there to that pull request, so each one
-    # would add a store to the cache quota that main and the other pull requests cannot restore.
     - name: Save pnpm store
       if: >-
         inputs.save-pnpm-store == 'true' && github.event_name != 'pull_request' &&

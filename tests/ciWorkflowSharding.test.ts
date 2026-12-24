@@ -532,12 +532,17 @@ describe('setup-ci-deps: the caches', () => {
       if: "inputs.native == 'true'",
       with: { path: '~/.cache/node-gyp', key: `node-gyp-v1-${suffix}` }
     })
+  })
+
+  it('saves the Electron binary and the node-gyp headers only off pull requests', () => {
     expect(conjuncts(step(depsSteps, 'Save Electron binary cache').if)).toEqual([
+      "github.event_name != 'pull_request'",
       "inputs.electron == 'true'",
       "inputs.save-electron-cache == 'true'",
       "steps.electron_cache.outputs.cache-hit != 'true'"
     ])
     expect(conjuncts(step(depsSteps, 'Save node-gyp headers cache').if)).toEqual([
+      "github.event_name != 'pull_request'",
       "inputs.native == 'true'",
       "inputs.save-electron-cache == 'true'",
       "steps.node_gyp_cache.outputs.cache-hit != 'true'"
@@ -829,13 +834,17 @@ describe('the unit test shards', () => {
     expect(strategy).toEqual(['fail-fast: false', 'matrix:', 'shard: [1, 2, 3, 4]'])
   })
 
-  it('runs one shard under Electron, with coverage and a blob report', () => {
+  // The package script, not `pnpm exec`: a script run is what sets npm_package_version, which
+  // resolveToolVersion() falls back on under the test harness.
+  it('runs one shard through the coverage script, with a blob report', () => {
     expect(step(shard.steps, 'Run unit test shard')).toMatchObject({
-      run:
-        'pnpm exec cross-env ELECTRON_RUN_AS_NODE=1 electron ./node_modules/vitest/vitest.mjs run' +
-        ' --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob --coverage',
+      run: 'pnpm test:coverage --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob',
       env: { BIRDBRAIN_REQUIRE_OPENSSL: '1', BIRDBRAIN_VITEST_SHARD: '1' }
     })
+    const { scripts } = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
+    expect(scripts['test:coverage']).toMatch(
+      /cross-env ELECTRON_RUN_AS_NODE=1 electron \.\/node_modules\/vitest\/vitest\.mjs run --coverage$/
+    )
   })
 
   it('uploads the report, hidden directory included, unless the run was cancelled', () => {

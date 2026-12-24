@@ -6,7 +6,7 @@ import { execFileSync } from 'child_process'
 // closes — a runbook nobody ran.
 //
 // It differs from the openssl helper in where the requirement comes from.
-// BIRDBRAIN_REQUIRE_OPENSSL=1 is set on the `test` job in ci.yml; this one
+// BIRDBRAIN_REQUIRE_OPENSSL=1 is set on the `test-shard` job in ci.yml; this one
 // defaults to required whenever CI is set (GitHub Actions sets CI=true), so the
 // guarantee lives in the repository rather than in a workflow file. That is
 // deliberate: the machine account's token carries no `workflow` scope, so an

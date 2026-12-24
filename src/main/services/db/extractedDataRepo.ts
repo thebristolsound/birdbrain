@@ -7,6 +7,7 @@ import type {
 } from '@shared/types'
 import type { ExtractedDatum } from '@main/services/dataExtractor'
 import { getDb, type ImportCtx } from '@main/services/db/core'
+import { importedRowCheck } from '@main/services/db/workingRowRepo'
 
 export function insertExtractedData(
   captureId: string,
@@ -184,10 +185,13 @@ export function importExtractedDataRows(rows: Record<string, unknown>[], ctx: Im
     `INSERT INTO extracted_data (id, capture_id, case_id, category, subcategory, value, source_url, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('captures', ctx, 'An archived extracted datum')
   for (const ed of rows) {
+    const captureId = ctx.mapId(ed.capture_id as string)
+    inCase(captureId, 'Capture')
     insert.run(
       ctx.mapId(ed.id as string),
-      ctx.mapId(ed.capture_id as string),
+      captureId,
       ctx.newCaseId,
       ed.category ?? null,
       ed.subcategory ?? null,

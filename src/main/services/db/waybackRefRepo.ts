@@ -10,6 +10,7 @@
 import { v4 as uuid } from 'uuid'
 import type { CaseWaybackRef, WaybackRef, WaybackSnapshot } from '@shared/types'
 import { getDb, type ImportCtx } from '@main/services/db/core'
+import { importedRowCheck } from '@main/services/db/workingRowRepo'
 
 export function createWaybackRef(params: {
   captureId: string
@@ -127,10 +128,13 @@ export function importWaybackRefRows(rows: Record<string, unknown>[], ctx: Impor
     `INSERT INTO capture_archive_refs (id, capture_id, snapshot_timestamp, snapshot_url, original_url, digest, status_code, mime_type, checked_at, pinned_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('captures', ctx, 'An archived Wayback reference')
   for (const ar of rows) {
+    const captureId = ctx.mapId(ar.capture_id as string)
+    inCase(captureId, 'Capture')
     insert.run(
       ctx.mapId(ar.id as string),
-      ctx.mapId(ar.capture_id as string),
+      captureId,
       ar.snapshot_timestamp ?? null,
       ar.snapshot_url ?? null,
       ar.original_url ?? null,

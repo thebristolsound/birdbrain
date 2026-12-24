@@ -9,6 +9,7 @@ import { isMatchOrigin, isSelectorOrigin } from '@shared/types'
 import type { CreateSelectorParams, UpdateSelectorParams } from '@shared/ipc'
 import { selectorMatchesText } from '@main/services/selectorMatch'
 import { getDb, type ImportCtx } from '@main/services/db/core'
+import { importedRowCheck } from '@main/services/db/workingRowRepo'
 
 export function listSelectors(caseId: string): Selector[] {
   const rows = getDb()
@@ -427,10 +428,13 @@ export function importSelectorMatchRows(rows: Record<string, unknown>[], ctx: Im
     `INSERT INTO selector_matches (selector_id, capture_id, matched_at, match_origin)
      VALUES (?, ?, ?, ?)`
   )
+  const inCase = importedRowCheck('captures', ctx, 'An archived selector match')
   for (const sm of rows) {
+    const captureId = ctx.mapId(sm.capture_id as string)
+    inCase(captureId, 'Capture')
     insert.run(
       ctx.mapId(sm.selector_id as string),
-      ctx.mapId(sm.capture_id as string),
+      captureId,
       isMatchedAt(sm.matched_at) ? sm.matched_at : null,
       isMatchOrigin(sm.match_origin) ? sm.match_origin : null
     )

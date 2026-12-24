@@ -1222,8 +1222,35 @@ describe('a double-click on empty space (#2584)', () => {
     click([900, 900], null, { detail: 1 })
     click([400, 1200], null, { detail: 1 })
     expect(onReset).not.toHaveBeenCalled()
-    // Konva pairs clicks, so the pair it hears as one double-click starts here.
     doubleClick([900, 900])
     expect(onReset).toHaveBeenCalledTimes(1)
   })
+
+  it('resets the view right after a click somewhere else', () => {
+    // Konva pairs the first two clicks as its double-click, and hears none on the third.
+    click([400, 1200], null, { detail: 1 })
+    doubleClick([1000, 1000])
+    expect(onReset).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['both presses drag', [1100, 1000], [1100, 1000]],
+    ['only the first drags', [1100, 1000], [1000, 1000]],
+    ['only the second drags', [1000, 1000], [1100, 1000]]
+  ] as Array<[string, Point, Point]>)(
+    'is not two presses at one place when %s',
+    (_name, firstEnd, secondEnd) => {
+      // The platform counts presses by place and time, whatever the pointer did between them.
+      pick('hand')
+      for (const [detail, end] of [
+        [1, firstEnd],
+        [2, secondEnd]
+      ] as Array<[number, Point]>) {
+        press([1000, 1000], null, { detail })
+        move(end)
+        release(end, { detail })
+      }
+      expect(onReset).not.toHaveBeenCalled()
+    }
+  )
 })

@@ -51,3 +51,29 @@ for (const gapMs of [0, 600]) {
     expect(Math.max(...drift), JSON.stringify(starts)).toBeLessThan(3)
   })
 }
+
+test('a double click with Select still fits the screenshot', async ({ page }) => {
+  const caseId = await createCase(page, 'View fits')
+  const title = 'View fits Page'
+  const captureId = await seedTitledCapture(page, caseId, 'https://example.com/fit', title)
+  await page.evaluate((id) => {
+    window.location.hash = `/cases/${id}/captures`
+  }, caseId)
+  await page.locator('[role="button"]', { hasText: title }).first().click()
+  await page.getByTestId('annotate-button').click({ timeout: 10000 })
+  await expect(page.getByRole('button', { name: 'Redaction' })).toBeEnabled()
+
+  const box = await page.locator('.konvajs-content').first().boundingBox()
+  if (!box) throw new Error('Konva stage has no bounding box')
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await page.mouse.dblclick(middle.x, middle.y)
+
+  // Fit centers the 100 x 100 screenshot, so its middle is now the middle of the stage.
+  await page.getByRole('button', { name: 'Redaction' }).click()
+  await page.mouse.move(middle.x - 20, middle.y - 10)
+  await page.mouse.down()
+  await page.mouse.move(middle.x + 20, middle.y + 10, { steps: 3 })
+  await page.mouse.up()
+  const [[x, y]] = await storedRedactions(page, captureId, 1)
+  expect(Math.hypot(x - 30, y - 40), `${x}, ${y}`).toBeLessThan(3)
+})

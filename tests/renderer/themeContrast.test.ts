@@ -270,7 +270,6 @@ describe('control boundaries', () => {
       'components/captures/CaptureViewerToolbar.tsx',
       'components/notes/selection/NoteSelectionPopover.tsx',
       'components/settings/AppearanceConfig.tsx',
-      'components/settings/CapturePreferences.tsx',
       'components/settings/OperatorConfig.tsx',
       'components/settings/UpdatesConfig.tsx',
       'components/signals/SignalDetailRail.tsx',

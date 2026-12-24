@@ -197,7 +197,7 @@ export function CaptureLog({ selfTest }: { selfTest: SelfTest }) {
       <div className="max-h-60 overflow-y-auto">
         {captureEvents.length === 0 ? (
           <div className="px-3 py-6 text-center text-[11px] text-text-faint">
-            No capture activity yet
+            No capture activity
           </div>
         ) : (
           <AnimatePresence>
@@ -238,7 +238,7 @@ export function CaptureLog({ selfTest }: { selfTest: SelfTest }) {
             className={`px-3 py-2 text-[11px] ${testResult.success ? 'text-success-fg' : 'text-danger-fg'}`}
           >
             {testResult.success
-              ? `${testResult.check} OK, verified in ${testResult.durationMs}ms`
+              ? `${testResult.check} passed in ${testResult.durationMs}ms`
               : `${testResult.check} failed: ${testResult.error}`}
           </div>
         )}

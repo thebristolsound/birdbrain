@@ -31,6 +31,10 @@ function screenshotsCheckbox() {
   return screen.getByRole('checkbox', { name: 'Capture screenshots' })
 }
 
+function patternInput() {
+  return screen.getByRole('textbox', { name: 'Ignored URL patterns' })
+}
+
 describe('CapturePreferences screenshots toggle', () => {
   afterEach(cleanup)
 
@@ -85,47 +89,15 @@ describe('CapturePreferences screenshots toggle', () => {
   })
 })
 
-describe('CapturePreferences Auto-capture switch', () => {
+describe('CapturePreferences auto-capture mode', () => {
   afterEach(cleanup)
 
-  function autoCaptureSwitch() {
-    return screen.getByRole('switch', { name: 'Auto-capture' })
-  }
-
-  it('reads off for notify and writes per-case when switched on', () => {
-    const { onUpdate } = renderPanel({ autoCaptureMode: 'notify' })
-    expect(autoCaptureSwitch().getAttribute('aria-checked')).toBe('false')
-    fireEvent.click(autoCaptureSwitch())
-    expect(onUpdate).toHaveBeenCalledWith({ autoCaptureMode: 'per-case' })
-  })
-
-  it('reads on for per-case and writes notify when switched off', () => {
-    const { onUpdate } = renderPanel({ autoCaptureMode: 'per-case' })
-    expect(autoCaptureSwitch().getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(autoCaptureSwitch())
-    expect(onUpdate).toHaveBeenCalledWith({ autoCaptureMode: 'notify' })
-  })
-
-  // A two-state control cannot represent 'auto', and silently rewriting a
-  // capture policy to something narrower is the wrong failure on this tool.
-  it('locks on for the auto mode rather than downgrading it', () => {
-    const { onUpdate } = renderPanel({ autoCaptureMode: 'auto' })
-    expect(autoCaptureSwitch().getAttribute('aria-checked')).toBe('true')
-    expect(autoCaptureSwitch()).toHaveProperty('disabled', true)
-    fireEvent.click(autoCaptureSwitch())
+  // The setting is still stored and reported by /api/status, but nothing acts on it.
+  it.each(['auto', 'notify', 'per-case'] as const)('shows no control for %s', (mode) => {
+    const { onUpdate } = renderPanel({ autoCaptureMode: mode })
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByText(/auto-capture/i)).toBeNull()
     expect(onUpdate).not.toHaveBeenCalled()
-    expect(screen.getByTestId('auto-capture-locked').textContent).toContain('capture every page')
-  })
-
-  it('says it is locked in the auto mode, and in no other', () => {
-    renderPanel({ autoCaptureMode: 'auto' })
-    expect(screen.getByTestId('auto-capture-locked')).toBeDefined()
-    cleanup()
-    for (const autoCaptureMode of ['per-case', 'notify'] as const) {
-      renderPanel({ autoCaptureMode })
-      expect(screen.queryByTestId('auto-capture-locked')).toBeNull()
-      cleanup()
-    }
   })
 
   it('says passive capture is chosen at launch', () => {
@@ -151,14 +123,14 @@ describe('CapturePreferences ignored URL patterns', () => {
 
   it('adds a trimmed pattern', () => {
     const { onUpdate } = renderPanel({ ignoredUrlPatterns: ['a.com'] })
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\./), { target: { value: '  b.com  ' } })
+    fireEvent.change(patternInput(), { target: { value: '  b.com  ' } })
     fireEvent.click(screen.getByText('Add'))
     expect(onUpdate).toHaveBeenCalledWith({ ignoredUrlPatterns: ['a.com', 'b.com'] })
   })
 
   it('adds on Enter', () => {
     const { onUpdate } = renderPanel()
-    const input = screen.getByPlaceholderText(/e\.g\./)
+    const input = patternInput()
     fireEvent.change(input, { target: { value: 'b.com' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onUpdate).toHaveBeenCalledWith({ ignoredUrlPatterns: ['b.com'] })
@@ -166,7 +138,7 @@ describe('CapturePreferences ignored URL patterns', () => {
 
   it('ignores a blank pattern', () => {
     const { onUpdate } = renderPanel()
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\./), { target: { value: '   ' } })
+    fireEvent.change(patternInput(), { target: { value: '   ' } })
     fireEvent.click(screen.getByText('Add'))
     expect(onUpdate).not.toHaveBeenCalled()
   })
@@ -179,7 +151,7 @@ describe('CapturePreferences ignored URL patterns', () => {
 
   it('adds a regex pattern that compiles', () => {
     const { onUpdate } = renderPanel()
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\./), { target: { value: '/^https:/i' } })
+    fireEvent.change(patternInput(), { target: { value: '/^https:/i' } })
     fireEvent.click(screen.getByText('Add'))
     expect(onUpdate).toHaveBeenCalledWith({ ignoredUrlPatterns: ['/^https:/i'] })
     expect(screen.queryByTestId('ignore-pattern-error')).toBeNull()
@@ -189,7 +161,7 @@ describe('CapturePreferences ignored URL patterns', () => {
   // engine's reason, and the typed pattern kept so it can be corrected.
   it('refuses an uncompilable pattern inline and stores nothing', () => {
     const { onUpdate } = renderPanel({ ignoredUrlPatterns: ['a.com'] })
-    const input = screen.getByPlaceholderText(/e\.g\./) as HTMLInputElement
+    const input = patternInput() as HTMLInputElement
     fireEvent.change(input, { target: { value: '/[/' } })
     fireEvent.click(screen.getByText('Add'))
     expect(onUpdate).not.toHaveBeenCalled()
@@ -203,7 +175,7 @@ describe('CapturePreferences ignored URL patterns', () => {
 
   it('clears the refusal once a valid pattern is added', () => {
     renderPanel()
-    const input = screen.getByPlaceholderText(/e\.g\./)
+    const input = patternInput()
     fireEvent.change(input, { target: { value: '/some/path' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(screen.getByTestId('ignore-pattern-error')).toBeDefined()
@@ -242,7 +214,7 @@ describe('CapturePreferences ignored URL patterns', () => {
     // Only the typed pattern is checked: main exempts what is already stored.
     it('does not stop another pattern being added', () => {
       const { onUpdate } = renderPanel({ ignoredUrlPatterns: stored })
-      fireEvent.change(screen.getByPlaceholderText(/e\.g\./), { target: { value: 'b.com' } })
+      fireEvent.change(patternInput(), { target: { value: 'b.com' } })
       fireEvent.click(screen.getByText('Add'))
       expect(onUpdate).toHaveBeenCalledWith({ ignoredUrlPatterns: [...stored, 'b.com'] })
       expect(screen.queryByTestId('ignore-pattern-error')).toBeNull()

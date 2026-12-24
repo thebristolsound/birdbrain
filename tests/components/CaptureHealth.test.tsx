@@ -90,7 +90,7 @@ describe('CaptureLog', () => {
     renderHealth()
     fireEvent.click(screen.getByText('Test pipeline'))
 
-    expect(await screen.findByText('Pipeline OK, verified in 42ms')).toBeDefined()
+    expect(await screen.findByText('Pipeline passed in 42ms')).toBeDefined()
   })
 
   it('surfaces a rejected http test as a failure rather than swallowing it', async () => {

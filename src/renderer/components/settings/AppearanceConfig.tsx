@@ -94,10 +94,7 @@ export function AppearanceConfig() {
             </div>
           </div>
           <div className="flex items-center justify-between">
-            <div>
-              <div className="text-sm text-text-primary">Reduce motion</div>
-              <div className="text-xs text-text-muted">Disable animations throughout the app</div>
-            </div>
+            <div className="text-sm text-text-primary">Reduce motion</div>
             <button
               type="button"
               role="switch"

@@ -29,8 +29,8 @@ export const INSTALL_STEPS: InstallStep[] = [
     title: 'Select the extension folder',
     brief: (
       <>
-        Use Open extension folder on the dashboard to reveal the Birdbrain extension in your file
-        manager. Pick that folder containing{' '}
+        Use <span className="font-semibold text-text-primary">Open extension folder</span> on the
+        dashboard, then pick the folder holding{' '}
         <span className="font-mono text-text-secondary">manifest.json</span>.
       </>
     )

@@ -567,6 +567,9 @@ describe('DbUtilities — ages of database copies', () => {
     })
     await act(() => client.invalidateQueries({ queryKey: dbSnapshotsQueryOptions.queryKey }))
 
-    expect(within(rowFor(later.fileName)).getByText(/ · 2 hours ago · /)).toBeDefined()
+    // React Query tells the panel about the new list in a later timer task, which act does not wait
+    // for.
+    const row = await waitFor(() => rowFor(later.fileName))
+    expect(within(row).getByText(/ · 2 hours ago · /)).toBeDefined()
   })
 })

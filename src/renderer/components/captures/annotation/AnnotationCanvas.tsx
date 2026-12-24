@@ -593,8 +593,23 @@ export function AnnotationCanvas(props: Props) {
     ]
   )
 
+  // The last press, for a double-click on empty space: whether it travelled, whether it was the
+  // first click of one, and whether it follows such a click.
+  const viewClickRef = useRef<{
+    screen: Point
+    dragged: boolean
+    first: boolean
+    afterFirst: boolean
+  } | null>(null)
+
   const handleMouseMove = useCallback(
     (evt: MouseEvent) => {
+      const press = viewClickRef.current
+      if (
+        press &&
+        Math.hypot(evt.clientX - press.screen.x, evt.clientY - press.screen.y) >= DRAG_SLOP
+      )
+        press.dragged = true
       // A gesture whose button is up was released where the window could not hear
       // it, as when focus left mid-drag, so it ends before this move counts.
       const isUp = (button: number) => (evt.buttons & heldBit(button)) === 0
@@ -810,18 +825,33 @@ export function AnnotationCanvas(props: Props) {
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
       if (!stage) return
-      if (!isEmpty(e.target, stage)) {
-        // Konva counts any two clicks on one shape within 400 ms, even with a key press and a
-        // tool change between them. The platform's own count says it was one double-click.
-        if (editable && tool === 'select' && e.evt.detail >= 2) {
-          reopenLabel(e.target)
-        }
-        return
+      // Konva counts any two clicks on one shape within 400 ms, even with a key press and a
+      // tool change between them. The platform's own count says it was one double-click.
+      if (!isEmpty(e.target, stage) && editable && tool === 'select' && e.evt.detail >= 2) {
+        reopenLabel(e.target)
       }
-      onResetView?.()
     },
-    [onResetView, editable, tool, shapes, onSelect, onDraftBegin, members]
+    [editable, tool, shapes, onSelect, onDraftBegin, members]
   )
+
+  // A double-click on empty space resets the view. Konva's own pairs any two releases there within
+  // 400 ms, wherever they land, so the clicks are read one by one: the platform counts the second,
+  // both land on empty space, and neither press may travel, as a drag or a pan does.
+  const handleViewPress = (evt: MouseEvent) => {
+    const afterFirst = evt.detail >= 2 && viewClickRef.current?.first === true
+    const screen = { x: evt.clientX, y: evt.clientY }
+    viewClickRef.current = { screen, dragged: false, first: false, afterFirst }
+  }
+  const handleViewClick = (e: Konva.KonvaEventObject<MouseEvent>) => {
+    const press = viewClickRef.current
+    const stage = e.target.getStage()
+    if (!press || press.dragged || !stage || !isEmpty(e.target, stage)) return
+    press.first = e.evt.detail < 2
+    // Two quick presses with a drawing tool draw. Moving the view under them would put the next
+    // shape, such as a Redaction, off what it is aimed at (#2584).
+    if (editable && tool !== 'select' && tool !== 'hand') return
+    if (press.afterFirst && e.evt.detail >= 2) onResetView?.()
+  }
 
   // While a drag moves the selection or resizes it, it is drawn where it would land.
   const selected = new Set(selectedIds)
@@ -935,7 +965,11 @@ export function AnnotationCanvas(props: Props) {
       y={panY}
       // While annotating, a touch on the screenshot draws or moves; the browser does not scroll.
       style={editable ? { touchAction: 'none' } : undefined}
-      onMouseDown={handleMouseDown}
+      onMouseDown={(e) => {
+        handleViewPress(e.evt)
+        handleMouseDown(e)
+      }}
+      onClick={handleViewClick}
       onPointerDown={handlePointerDown}
       onWheel={handleWheel}
       onDblClick={handleDblClick}

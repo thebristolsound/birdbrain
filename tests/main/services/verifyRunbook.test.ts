@@ -1,7 +1,11 @@
+import { createHash, generateKeyPairSync } from 'crypto'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
+import { fingerprintPem } from '@main/services/sharing/joinHandshake'
+import { KEY_COMPARISON } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
+import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { GITHUB_RELEASES_URL, MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 
 // ADR-0023: the package names the manifest schema version it needs and where a
@@ -176,5 +180,80 @@ describe('buildVerifyRunbook on a package holding a launched-passive Capture', (
   // #599 criterion 1, as the design's "Capture Methods" section states it.
   it('calls the Capture witnessed only to say it never is', () => {
     expect(prose(holding).match(/[^ ]+ [^ ]*witness[^ ]*/gi)).toEqual(['never operator-witnessed.'])
+  })
+})
+
+// #2599: neither document may say a check proves more than it does.
+describe('what the verification documents say a check proves', () => {
+  const runbook = prose(render(3))
+
+  it('says in VERIFY.md what the checks show and what they do not', () => {
+    expect(runbook).toContain(
+      "signed each token step 6 requires, once you have confirmed that authority's root by step 6a."
+    )
+    expect(runbook).toContain(
+      'The checks do not show that a page was genuine, and they do not constrain the Operator, who ' +
+        "holds this installation's signing key (see Trust model). No step here binds " +
+        '`report.html`, `certification.html` or `notes.md` beyond the unsigned index.'
+    )
+    expect(runbook).toContain(
+      'The Operator holds that key and can write a new chain that passes every step here.'
+    )
+    expect(runbook).toContain(
+      "does not rest on the Operator, once you have confirmed the authority's root by step 6a:"
+    )
+    expect(runbook).toContain('It dates that hash only, not the Manifest Entry')
+    expect(runbook).toContain(
+      "no step here can re-derive the index's rows for `report.html`, `certification.html` or " +
+        '`notes.md`.'
+    )
+  })
+
+  it('claims no cover for an unsigned entry in either document', () => {
+    expect(runbook).toContain(
+      'They are legitimate, and they carry no signature of their own, so step 2 does not apply ' +
+        'to them.'
+    )
+    expect(VERIFY_SCRIPT).toContain('carry no signature, so step 2 does not cover them"')
+    for (const document of [runbook, VERIFY_SCRIPT]) {
+      expect(document).not.toMatch(/covered by|what covers them|rely on steps/)
+    }
+  })
+
+  // An entry at schemaVersion 2 or above owes a signature, so a missing one is no sign of age.
+  it('excuses a missing signature only at schemaVersion 1', () => {
+    expect(runbook).toContain(
+      'Skip an entry with no `signature` field only when its `schemaVersion` is 1 (see Trust ' +
+        'model). At 2 or above a missing signature fails the package.'
+    )
+    for (const document of [runbook, VERIFY_SCRIPT]) {
+      expect(document).not.toContain('pre-signing')
+    }
+  })
+
+  // No package encloses a verifier binary (#847).
+  it('names no verifier enclosed in the package', () => {
+    for (const document of [runbook, prose(VERIFY_SCRIPT)]) {
+      expect(document).not.toMatch(/verifier (# )?enclosed/)
+    }
+  })
+
+  it('states the key comparison once in each document, in the same words', () => {
+    for (const document of [runbook, VERIFY_SCRIPT]) {
+      expect(document.split(KEY_COMPARISON)).toHaveLength(2)
+    }
+    // verify.sh prints it inside double quotes.
+    expect(KEY_COMPARISON).not.toMatch(/["'$`\\]/)
+  })
+
+  it('is right that the fingerprint the app shows is not the SHA-256 of the key file', () => {
+    const { publicKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+    })
+    const shown = fingerprintPem(publicKey)
+    expect(shown).toMatch(/^[0-9a-f]{64}$/)
+    expect(shown).not.toBe(createHash('sha256').update(publicKey).digest('hex'))
   })
 })

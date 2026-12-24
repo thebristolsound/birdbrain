@@ -8,6 +8,8 @@
 // It holds no step bodies: the script's steps share shell state (step 4's head
 // hash feeds step 5), so per-step strings here would hide that coupling.
 
+import { PACKAGE_ROOT_FILES } from '../../packages/evidence-package-layout/index'
+
 export type VerifyStepNumber = 1 | 2 | 3 | 4 | 5 | 6
 export type VerifySubStep = '4a' | '6a' | '6b' | '6c'
 
@@ -23,7 +25,7 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
   {
     number: 1,
     scriptTitle: 'file integrity against the unsigned index',
-    runbookTitle: 'File integrity (index self-consistency)'
+    runbookTitle: 'File hashes against the unsigned index'
   },
   {
     number: 2,
@@ -39,12 +41,12 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
   {
     number: 5,
     scriptTitle: 'content bind to the signed chain',
-    runbookTitle: 'Content bind (load-bearing for the evidence itself)'
+    runbookTitle: 'Content bind (the exhibit files themselves)'
   },
   {
     number: 6,
-    scriptTitle: 'timestamp, the canonical TSA verification',
-    runbookTitle: 'Timestamp (canonical TSA verification)'
+    scriptTitle: 'timestamps, the signature of the authority',
+    runbookTitle: "Timestamp (the authority's signature)"
   }
 ]
 
@@ -55,6 +57,16 @@ export const MEMBER_CHAINS_STEP: { id: VerifySubStep; scriptTitle: string } = {
   id: '4a',
   scriptTitle: 'member chains of a Shared Case'
 }
+
+/**
+ * How a recipient checks the enclosed key against the Operator. verify.sh prints it inside
+ * double quotes, so it holds no quote, `$`, backtick or backslash.
+ */
+export const KEY_COMPARISON =
+  `${PACKAGE_ROOT_FILES.signingPublicKey} is enclosed in this package, and anyone who ` +
+  'rewrites the package can enclose a key of their own. Compare its SHA-256 with the ' +
+  'SHA-256 of the same file obtained from the Operator outside this package. The Key ' +
+  'fingerprint shown in the app is computed differently and will not match it.'
 
 export function verifyStep(number: VerifyStepNumber): VerifyStep {
   return VERIFY_STEPS[number - 1]

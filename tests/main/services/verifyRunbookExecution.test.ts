@@ -32,6 +32,7 @@ import { listExhibits } from '@main/services/db/exhibitRepo'
 import { seedUnanchoredDerivedFile } from '../../helpers/mixedKindCase'
 import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
+import { KEY_COMPARISON } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { canonicalStringify } from '@shared/verify'
@@ -119,6 +120,12 @@ vi.mock('@main/services/tsaTrust', async (importOriginal) => {
 const RUNS = HAS_OPENSSL && HAS_JQ
 
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
+
+// What verify.sh prints under every PASS.
+const PASS_LIMITS =
+  'The signatures show which key signed each signed entry, not who held the key.\n' +
+  'No check here binds report.html, certification.html or any notes.md beyond\n' +
+  'the unsigned index.\n'
 
 /** Stored (uncompressed) ZIP local-file entries — the reader the export tests use. */
 function readStoredZipEntries(path: string): Map<string, Buffer> {
@@ -460,6 +467,9 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         `(SHA-256 ${sha256(entries.get(PACKAGE_ROOT_FILES.signingPublicKey)!)})`
     )
     expect(run.output).not.toContain('import entry')
+    // #2599: what a PASS leaves the recipient to check, each stated once.
+    expect(run.output.split(KEY_COMPARISON)).toHaveLength(2)
+    expect(run.output.split(PASS_LIMITS)).toHaveLength(2)
     expect(entries.get(PACKAGE_ROOT_FILES.certification)!.toString('utf-8')).toContain(
       'Signing key (SHA-256 of signing-public-key.pem)'
     )
@@ -832,6 +842,27 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       script: 'fail',
       steps: [1, 3],
       says: ['does not hash to its own entryHash']
+    },
+    {
+      name: 'a signed entry whose signature was removed',
+      build: () => {
+        const dir = corruptedCopy('removed-signature')
+        const lines = readFileSync(join(dir, 'manifest.jsonl'), 'utf-8').split('\n')
+        const entry = JSON.parse(lines[1]) as Record<string, unknown>
+        delete entry.signature
+        lines[1] = JSON.stringify(entry)
+        writeFileSync(join(dir, 'manifest.jsonl'), lines.join('\n'))
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [1, 2],
+      says: [
+        'unsigned but follows a signed entry',
+        'needs no private key, so the package fails',
+        '1 entr(ies) carry no signature, so step 2 does not cover them'
+      ],
+      saysNot: ['tampering']
     },
     {
       // read drops a NUL byte, so steps 2 to 4 once verified the line, and jq
@@ -1246,7 +1277,11 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'fail',
       script: 'fail',
       steps: [5],
-      says: ['FAIL [step 5] export-entry.json is missing', 'was sealed with a signed export entry']
+      says: [
+        'FAIL [step 5] export-entry.json is missing',
+        'Birdbrain seals every package at or above version 2 with a signed export entry, so ' +
+          'either the file was removed or the index was changed'
+      ]
     },
     {
       // JSON.stringify cannot write 2.0, so the float goes in as text. The
@@ -1275,7 +1310,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'pass',
       script: 'pass',
       steps: [],
-      says: ['cannot tell which'],
+      says: ['cannot tell which', PASS_LIMITS],
       saysNot: ['FAIL']
     },
     {
@@ -1288,7 +1323,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       binary: 'fail',
       script: 'fail',
       steps: [1, 5],
-      says: ['no readable schema version']
+      says: [
+        'no readable schema version',
+        'and the Birdbrain verifier rejects such an index outright'
+      ]
     },
     // Codex review of #1495. These three are well-formed JSON whose `artifacts`
     // all match, so step 1 passes and only `schemaVersion` is unusable. The

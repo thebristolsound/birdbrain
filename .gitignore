@@ -50,6 +50,11 @@ playwright-report/
 # Coverage
 coverage/
 
+# Shard reports: Vitest blobs, and Playwright blobs as written and as downloaded for the merge
+.vitest/
+blob-report/
+blob-reports/
+
 # Worktrees
 *.worktree*
 

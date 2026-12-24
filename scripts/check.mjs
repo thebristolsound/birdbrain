@@ -66,7 +66,16 @@ const DEPENDENCY_METADATA = ['package.json', 'pnpm-lock.yaml']
 const BOUNDARY_CONFIG = ['.dependency-cruiser.cjs', 'tsconfig.boundaries.json', 'tsconfig.json']
 const TEST_ROOTS = ['src/', 'tests/', 'extension/', 'scripts/', 'e2e/']
 const GRAPH_ROOTS = ['src/', 'extension/src/', 'tests/', 'e2e/']
-const WHOLE_SUITE_INPUTS = [/^vitest\.config\.ts$/, /^tests\/setup\//, /^pnpm-lock\.yaml$/]
+// The last three decide which test files a shard holds and how the suite's coverage is counted,
+// which a run of only the tests that import them does not show.
+const WHOLE_SUITE_INPUTS = [
+  /^vitest\.config\.ts$/,
+  /^tests\/setup\//,
+  /^pnpm-lock\.yaml$/,
+  /^scripts\/shard-v8-coverage-provider\.ts$/,
+  /^scripts\/weighted-shard-sequencer\.ts$/,
+  /^scripts\/ci\/shard-plan\.mjs$/
+]
 const isWholeSuiteInput = (path) =>
   WHOLE_SUITE_INPUTS.some((pattern) => pattern.test(path)) ||
   (path.startsWith('tests/') && !CODE_FILE.test(path))

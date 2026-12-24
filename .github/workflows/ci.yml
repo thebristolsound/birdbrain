@@ -31,44 +31,13 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # apt ships with no retries and no acquire timeout, so a mirror that accepts the
-  # connection and then stalls blocks until something else kills the job. Retries
-  # are the fix; the timeouts are what make a retry reachable.
-  APT_OPTS: -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15
-  # Drop Azure's Ubuntu mirror before apt ever sees it. When it goes dark, apt burns
-  # most of a step's timeout failing over to archive.ubuntu.com and then has none left
-  # to install — the cap meant to stop a hang instead kills a run that was recovering
-  # (#620, and the same mirror behind #475 and #539). Failing over up front costs
-  # nothing when Azure is healthy. Interpolated into every apt step so the two cannot
-  # drift apart.
-  #
-  # The target is /etc/apt/apt-mirrors.txt, NOT sources.list: the runner image points
-  # its sources at `mirror+file:/etc/apt/apt-mirrors.txt` and lists the hosts there, so
-  # rewriting sources.list edits a file that names no mirror and changes nothing. A run
-  # of this workflow with the sources.list version still fetched from Azure throughout —
-  # verified in the e2e job log, which is the only thing that distinguishes "the rewrite
-  # worked" from "Azure happened to be healthy".
-  #
-  # Rewrite rather than delete the line: the file may list Azure alone, and an empty
-  # mirrorlist breaks apt outright. A duplicated archive.ubuntu.com entry is inert.
-  #
-  # The swap goes to https, and only when archive.ubuntu.com answers a probe there.
-  # On 2026-11-11 the ubuntu-24.04 runners could not reach either host on port 80 for
-  # hours while https worked, so the old swap to plain http timed out every apt step
-  # on main and on every open PR.
-  DROP_AZURE_MIRROR: >-
-    if curl -fsS --max-time 10 -o /dev/null https://archive.ubuntu.com/ubuntu/dists/;
-    then sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g'
-    /etc/apt/apt-mirrors.txt 2>/dev/null || true; fi
-
 # Draft PRs are gated at the `changes` job below, which every other job needs — its
-# gate step leaves the job's outputs empty, which skips the five code jobs and
+# gate step leaves the job's outputs empty, which skips the code jobs and
 # `docs-build`. A draft is not asking to merge, and the author has already run the
 # same gates locally (lint, typecheck, test, coverage:diff, build).
 #
 # `agent-pr` is exempt and must stay exempt: the dispatch routine polls `gh pr checks`
-# on a draft agent PR and will not start the reviewer pre-pass until the six ci.yml
+# on a draft agent PR and will not start the reviewer pre-pass until the ci.yml
 # jobs report a conclusion (.claude/skills/dispatch/SKILL.md, "Wait for CI first").
 # Skipping CI there would strand that loop. (`skipped` is itself a conclusion, which is
 # why `docs-build` skipping on a PR that touches no docs does not.)
@@ -208,17 +177,14 @@ jobs:
       - name: Check working plan paths
         run: bash scripts/check-working-plans.sh
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      # The one job that saves the pnpm store: jobs that save one key in parallel race for it,
+      # and every upload but the first is wasted.
+      - uses: ./.github/actions/setup-ci-deps
         if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - run: pnpm install
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+          electron: 'false'
+          native: 'false'
+          save-pnpm-store: 'true'
 
       - run: pnpm lint
         if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
@@ -242,28 +208,113 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - run: pnpm install
+          electron: 'false'
+          native: 'false'
 
       - run: pnpm typecheck
 
-  test:
+  # The unit suite, split four ways. Each shard uploads a blob report that carries its coverage,
+  # and `test` merges the four.
+  test-shard:
     # Not ubuntu-latest: on Ubuntu 26.04 the unit tests that load sharp under Electron
     # segfault (electron/electron#46323). See "sharp under Electron on Linux" in
     # docs/agents/testing.md.
     runs-on: ubuntu-24.04
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
-    timeout-minutes: 20
+    if: >-
+      needs.changes.outputs.run == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+    timeout-minutes: 15
+    strategy:
+      # A failing shard must not cancel the others: `test` reports the failures of the whole
+      # suite, not of the first shard to finish.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner image ships the compiler toolchain the native rebuild needs, so nothing is
+      # installed from apt. Each tool is checked on its own: `command -v` given several names
+      # succeeds when any one of them exists.
+      #
+      # The canonical RFC 3161 proof (G2) shells out to `openssl ts -verify`. Fail loudly here
+      # if openssl is missing so the keystone test can never turn green-but-skipped;
+      # BIRDBRAIN_REQUIRE_OPENSSL=1 enforces the same in-test.
+      - name: Verify native toolchain and openssl
+        run: |
+          for tool in gcc g++ make python3; do
+            command -v "$tool" && continue
+            echo "::error::$tool is missing from the runner image"
+            exit 1
+          done
+          openssl version
+
+      # Shard 1 alone saves the Electron binary and the node-gyp headers, for the reason `lint`
+      # alone saves the pnpm store.
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          electron: 'true'
+          native: 'true'
+          save-electron-cache: ${{ matrix.shard == 1 && 'true' || 'false' }}
+
+      # Under coverage, so the merged report can be scored. BIRDBRAIN_VITEST_SHARD marks a shard
+      # run for vitest.config.ts; `test` merges without it.
+      - name: Run unit test shard
+        run: >-
+          pnpm exec cross-env ELECTRON_RUN_AS_NODE=1 electron ./node_modules/vitest/vitest.mjs run
+          --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob --coverage
+        env:
+          BIRDBRAIN_REQUIRE_OPENSSL: '1'
+          BIRDBRAIN_VITEST_SHARD: '1'
+
+      # A shard whose tests failed still uploads, so the merged report names the failures. The
+      # report sits under a dot directory, which upload-artifact leaves out unless told to.
+      - name: Upload shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vitest-blob-${{ matrix.shard }}
+          path: .vitest/blob/blob-${{ matrix.shard }}-4.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # Merges the four shard reports, checks the coverage thresholds against the whole suite and
+  # scores diff coverage. It keeps the name `test`: that is the context the ruleset requires.
+  #
+  # `always()` because a required job that is skipped counts as passing. Without it a failed or
+  # cancelled `changes` or `test-shard` would skip this job, and the ruleset would let the PR
+  # merge. The rest of the condition is the one the shards carry, so a docs-only PR and a draft
+  # without an agent label still skip.
+  test:
+    runs-on: ubuntu-latest
+    needs: [changes, test-shard]
+    if: >-
+      always() &&
+      (
+        needs.changes.result != 'success' ||
+        (
+          needs.changes.outputs.run == 'true' &&
+          (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+        )
+      )
+    timeout-minutes: 10
     outputs:
       coverage-lines: ${{ steps.coverage-badge.outputs.lines }}
     steps:
+      # The condition above lets a `changes` job that failed or was cancelled through, so that
+      # this step can fail the job where a skip would have read as a pass.
+      - name: Fail if changes job did not succeed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::changes job finished with result '${{ needs.changes.result }}'"
+          exit 1
+
       # fetch-depth: 0 so diff coverage can resolve a merge base with the base
       # branch; a shallow clone has no common ancestor to diff against.
       #
@@ -275,38 +326,32 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      # No Electron binary and no native rebuild: merging the reports runs no test.
+      - uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
+          electron: 'false'
+          native: 'false'
 
-      # Retries and acquire timeouts because apt has neither by default: a mirror
-      # that accepts the connection and then stops sending blocks forever. On
-      # 2026-08-15 that cost the e2e job 19m13s and read as a failing gate (#475).
-      - name: Install native build dependencies
-        timeout-minutes: 5
-        run: |
-          ${{ env.DROP_AZURE_MIRROR }}
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y build-essential python3
+      # `always()` here and on the last step, so that a step that failed in between still
+      # leaves the shard check to run. Both wait on `changes`, which the first step answers for.
+      - name: Download shard reports
+        if: always() && needs.changes.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vitest-blob-*
+          path: .vitest/blob
+          merge-multiple: true
 
-      - run: pnpm install
+      # A merge of three reports would score three quarters of the suite and could still pass.
+      - name: Check every shard reported
+        run: >-
+          node scripts/ci/verify-shards.mjs --dir .vitest/blob --pattern 'blob-{i}-4.json'
+          --count 4 --check-files-only --label "unit test shards"
 
-      # The canonical RFC 3161 proof (G2) shells out to `openssl ts -verify`.
-      # Fail loudly here if openssl is missing so the keystone test can never
-      # turn green-but-skipped; BIRDBRAIN_REQUIRE_OPENSSL=1 enforces the same in-test.
-      - name: Verify openssl is available
-        run: openssl version
-
-      # Runs the suite under coverage so the thresholds in vitest.config.ts are
-      # actually evaluated. They were defined long before this and never ran in
-      # CI, because `pnpm test` omits --coverage and vitest only checks
-      # thresholds when coverage is enabled.
-      - run: pnpm test:coverage
-        env:
-          BIRDBRAIN_REQUIRE_OPENSSL: '1'
+      # Merging under coverage is what evaluates the thresholds in vitest.config.ts: vitest
+      # checks them only when coverage is enabled, and here it reads the whole suite's.
+      - name: Merge shard reports
+        run: node ./node_modules/vitest/vitest.mjs run --merge-reports=.vitest/blob --coverage
 
       - name: Read measured line coverage
         id: coverage-badge
@@ -322,6 +367,15 @@ jobs:
           node scripts/diff-coverage.mjs --base "origin/${BASE_REF}"
         env:
           BASE_REF: ${{ github.base_ref }}
+
+      # The merge reads only the reports it was given, so it cannot see a shard that was
+      # cancelled or that crashed before its upload. This check is given the `test-shard`
+      # result, and fails on anything but success and on a missing report.
+      - name: Verify shard results
+        if: always() && needs.changes.result == 'success'
+        run: >-
+          node scripts/ci/verify-shards.mjs --dir .vitest/blob --pattern 'blob-{i}-4.json'
+          --count 4 --upstream "${{ needs.test-shard.result }}" --label "unit test shards"
 
   # Only successful main pushes publish the measured coverage. Pull requests exercise
   # measurement and its tests, but never get a publishing token. The separate branch
@@ -358,14 +412,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - run: pnpm install
+          electron: 'false'
+          native: 'false'
 
       - name: Build Electron app
         run: pnpm build
@@ -381,56 +431,157 @@ jobs:
       - name: Third-party notices
         run: pnpm build:notices
 
+  # Merges the five shard reports and reports the specs that needed a retry. It keeps the name
+  # `e2e`: that is the context the ruleset requires. Its condition and its first step are the
+  # ones `test` explains.
   e2e:
     runs-on: ubuntu-latest
+    needs: [changes, e2e-shard]
+    if: >-
+      always() &&
+      (
+        needs.changes.result != 'success' ||
+        (
+          needs.changes.outputs.run == 'true' &&
+          (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+        )
+      )
+    timeout-minutes: 10
+    steps:
+      - name: Fail if changes job did not succeed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::changes job finished with result '${{ needs.changes.result }}'"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # For Playwright, which merges the reports. No Electron binary: no spec runs here.
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          electron: 'false'
+          native: 'false'
+
+      - name: Download shard reports
+        if: always() && needs.changes.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-blob-*
+          path: blob-reports
+          merge-multiple: true
+
+      # Merges whatever arrived, so the report still lists the shards that did finish when
+      # another is missing. The last step is the one that fails the job for the missing shard.
+      - name: Merge shard reports
+        if: always() && needs.changes.result == 'success'
+        run: |
+          if [ -d blob-reports ] && [ -n "$(ls -A blob-reports 2>/dev/null)" ]; then
+            npx playwright merge-reports --config playwright.config.ts ./blob-reports
+          fi
+
+      # The two CI retries (playwright.config.ts) turn a spec that fails then passes green, so
+      # without this step a flake leaves no trace on the run that absorbed it.
+      - name: Report specs that passed on a retry
+        if: always() && needs.changes.result == 'success'
+        run: node scripts/e2e-flaky-summary.mjs test-results/e2e-results.json
+
+      # The job's verdict. The steps above only assemble reports. This check is given the
+      # `e2e-shard` result and the merged JSON, and fails on anything but success, on a missing
+      # shard report and on a missing merged report.
+      - name: Verify shard results
+        if: always() && needs.changes.result == 'success'
+        run: >-
+          node scripts/ci/verify-shards.mjs --dir blob-reports --pattern 'report-{i}.zip'
+          --count 5 --upstream "${{ needs.e2e-shard.result }}"
+          --playwright-json test-results/e2e-results.json --label "E2E shards"
+
+  # The Playwright suite, split five ways. Each shard uploads a blob report and `e2e` merges
+  # the five.
+  e2e-shard:
+    runs-on: ubuntu-latest
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+    if: >-
+      needs.changes.outputs.run == 'true' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     # A main-process hang does not crash this job, it makes every spec burn its own
     # timeout: the green job runs ~5m, two runs that wedged in whenReady() ran 2h24m
     # each (32 specs x 3 attempts x ~90s) before anyone noticed. Bound the next one.
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # The reasons for every line of the apt setup are in the action.
+      - uses: ./.github/actions/setup-apt-mirrors
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      # Whether this list is still needed at all — the runner image ships a
-      # baseline — is #476.
-      - name: Install system dependencies
-        timeout-minutes: 5
+      # In the background, so apt downloads while the next two steps install and build. The
+      # redirects detach it from this step's input and output, and its exit status and log go
+      # to files that "Finish installing runtime libraries" reads.
+      #
+      # Whether this list is still needed at all is #476: the runner image ships a baseline.
+      - name: Start installing runtime libraries
         run: |
-          ${{ env.DROP_AZURE_MIRROR }}
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y build-essential python3 \
-            libgtk-3-0 libnotify-dev libnss3 libxss1 \
-            libasound2t64 libxtst6 xauth libgbm1 libsecret-1-0
+          (
+            status=0
+            {
+              sudo apt-get update &&
+                sudo apt-get install -y --no-install-recommends \
+                  libgtk-3-0 libnotify4 libnss3 libxss1 libasound2t64 libxtst6 xauth libgbm1 \
+                  libsecret-1-0
+            } || status=$?
+            echo "$status" > "$RUNNER_TEMP/apt-status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
 
-      - run: pnpm install
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          electron: 'true'
+          native: 'true'
 
       # No `playwright install`: the suite is Electron-only (e2e/fixtures/electronApp.ts
       # drives _electron), so the Chromium/Firefox/WebKit downloads were unused, and
-      # `--with-deps` ran its own apt-get without APT_OPTS or a step timeout — a mirror
-      # stall there consumed the whole 20m job budget four times on 2026-08-18 (#539).
+      # `--with-deps` ran its own apt-get with no retries and no step timeout. A mirror stall
+      # there consumed the whole 20m job budget four times on 2026-08-18 (#539).
       # xvfb and the Chromium shared libs already ship in the runner image.
 
       - name: Build app
         run: pnpm build
 
-      - name: Run E2E tests
-        run: xvfb-run --auto-servernum npx playwright test
+      # Waits 280 seconds at most inside a five-minute step, so an apt that stalls fails here
+      # with its log and its own message, not as a step the timeout cancelled. A status file
+      # that never arrived is a failure, never a pass.
+      - name: Finish installing runtime libraries
+        timeout-minutes: 5
+        run: |
+          for _ in $(seq 280); do
+            [ -s "$RUNNER_TEMP/apt-status" ] && break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/apt.log" || true
+          if [ ! -s "$RUNNER_TEMP/apt-status" ]; then
+            echo "::error::apt did not finish within 280s"
+            exit 1
+          fi
+          exit "$(cat "$RUNNER_TEMP/apt-status")"
 
-      # The two CI retries (playwright.config.ts) turn a spec that fails then passes green, so
-      # without this step a flake leaves no trace on the run that absorbed it.
-      - name: Report specs that passed on a retry
-        if: always()
-        run: node scripts/e2e-flaky-summary.mjs test-results/e2e-results.json
+      - name: Run E2E shard
+        run: xvfb-run --auto-servernum node scripts/ci/e2e-shard.mjs --shard=${{ matrix.shard }}/5
+
+      # A shard whose specs failed still uploads, so the merged report names the failures.
+      - name: Upload shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-blob-${{ matrix.shard }}
+          path: blob-report/report-${{ matrix.shard }}.zip
+          if-no-files-found: error
+          retention-days: 1
 
   # Checks the docs site on PRs that change it. Mintlify builds website/content only
   # after a merge to main, so a broken internal link or a missing image would otherwise

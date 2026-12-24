@@ -13,7 +13,7 @@ name: Test reliability
 # that never reports blocks the merge. .github/scripts/dispatch/checks.sh leaves the job out of
 # the CI the dispatch pre-pass waits on.
 #
-# No secrets and a read-only token. It runs the PR's own code, as ci.yml's test job does.
+# No secrets and a read-only token. It runs the PR's own code, as ci.yml's test-shard jobs do.
 
 on:
   pull_request:
@@ -32,14 +32,6 @@ concurrency:
   group: test-reliability-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-env:
-  # The same apt hardening as ci.yml; its comments explain both.
-  APT_OPTS: -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15
-  DROP_AZURE_MIRROR: >-
-    if curl -fsS --max-time 10 -o /dev/null https://archive.ubuntu.com/ubuntu/dists/;
-    then sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g'
-    /etc/apt/apt-mirrors.txt 2>/dev/null || true; fi
-
 jobs:
   probe:
     # Not ubuntu-latest: on Ubuntu 26.04 the unit tests that load sharp under Electron
@@ -55,21 +47,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - name: Install native build dependencies
-        timeout-minutes: 5
+      # The runner image ships the compiler toolchain the native rebuild needs, so nothing is
+      # installed from apt. Each tool is checked on its own: `command -v` given several names
+      # succeeds when any one of them exists.
+      - name: Verify native toolchain
         run: |
-          ${{ env.DROP_AZURE_MIRROR }}
-          sudo apt-get $APT_OPTS update
-          sudo apt-get $APT_OPTS install -y build-essential python3
+          for tool in gcc g++ make python3; do
+            command -v "$tool" && continue
+            echo "::error::$tool is missing from the runner image"
+            exit 1
+          done
 
-      - run: pnpm install
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          electron: 'true'
+          native: 'true'
 
       - name: Probe the changed lines
         env:

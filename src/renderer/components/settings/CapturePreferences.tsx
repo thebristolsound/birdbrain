@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Check } from 'lucide-react'
 import type { BirdbrainSettings } from '@shared/types'
 import { validateIgnorePattern, validateIgnorePatternAsStored } from '@shared/urlPatterns'
-import { cn } from '@renderer/lib/utils'
 import { Card, CardContent, Input, Button, Label } from '@renderer/components/ui'
 import { FoundBrowsers } from '@renderer/components/launchedBrowser/FoundBrowsers'
 
@@ -14,11 +13,7 @@ interface CapturePreferencesProps {
 export function CapturePreferences({ settings, onUpdate }: CapturePreferencesProps) {
   const [newPattern, setNewPattern] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const { ignoredUrlPatterns, autoCaptureMode } = settings
-  // 'auto' captures every page, not only selector matches. A two-state switch cannot say
-  // that, so it reads on and refuses to move rather than narrowing the stored mode.
-  const modeIsAuto = autoCaptureMode === 'auto'
-  const switchOn = autoCaptureMode !== 'notify'
+  const { ignoredUrlPatterns } = settings
 
   const savePatterns = (next: string[]) => {
     setError(null)
@@ -74,21 +69,20 @@ export function CapturePreferences({ settings, onUpdate }: CapturePreferencesPro
             <span className="text-sm text-text-secondary">Capture screenshots</span>
           </label>
 
-          {/* The session dedupe window is hidden for the same reason as the mode radio
-              below: its only consumer is the commented-out background.ts:322, so moving the
-              slider changes nothing. It governs the auto paths only — repeat manual captures
-              are deduped server-side by MANUAL_DEDUPE_WINDOW_MS, which is unaffected. */}
+          {/* autoCaptureMode and dedupeWindowSeconds have no control: the extension code that
+              acted on them is gone (#2377), so neither changes what is captured. Both stay in
+              the settings schema and in /api/status. */}
 
           <div>
-            <Label>Ignored URL patterns</Label>
+            <Label htmlFor="ignored-url-pattern">Ignored URL patterns</Label>
             <div className="mb-2 flex gap-2">
               <Input
+                id="ignored-url-pattern"
                 type="text"
                 value={newPattern}
                 onChange={(e) => setNewPattern(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && addPattern()}
                 className="flex-1 py-1.5 font-mono"
-                placeholder="e.g. *.google.com or facebook.com"
               />
               <Button variant="ghost" size="sm" onClick={addPattern}>
                 Add
@@ -132,48 +126,9 @@ export function CapturePreferences({ settings, onUpdate }: CapturePreferencesPro
             </div>
           </div>
 
-          {/* The selector auto-capture mode radio is not rendered: the extension has no
-              auto-capture code (removed in #2377), so every mode behaves as 'notify' —
-              selector matches update the extension badge and nothing is captured. The
-              stored setting and its schema are left untouched; see #570, and #571 for
-              their future. The switch writes that setting between 'notify' and
-              'per-case'. */}
-          <div>
-            <div className="flex items-center justify-between">
-              <span id="auto-capture-label" className="text-sm text-text-secondary">
-                Auto-capture
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={switchOn}
-                aria-labelledby="auto-capture-label"
-                disabled={modeIsAuto}
-                data-testid="auto-capture-switch"
-                onClick={() => onUpdate({ autoCaptureMode: switchOn ? 'notify' : 'per-case' })}
-                className={cn(
-                  'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors',
-                  switchOn ? 'bg-accent-fill' : 'bg-control',
-                  modeIsAuto && 'cursor-not-allowed opacity-60'
-                )}
-              >
-                <span
-                  className={cn(
-                    'inline-block h-3.5 w-3.5 rounded-full bg-accent-foreground transition-transform',
-                    switchOn ? 'translate-x-[18px]' : 'translate-x-0.5'
-                  )}
-                />
-              </button>
-            </div>
-            <p className="text-xs text-text-muted" data-testid="auto-capture-suspended">
-              Passive capture is chosen when you launch a browser.
-            </p>
-            {modeIsAuto && (
-              <p className="mt-1 text-xs text-text-muted" data-testid="auto-capture-locked">
-                Locked: auto-capture is set to capture every page.
-              </p>
-            )}
-          </div>
+          <p className="text-xs text-text-muted" data-testid="auto-capture-suspended">
+            Passive capture is chosen when you launch a browser.
+          </p>
 
           <FoundBrowsers />
         </div>

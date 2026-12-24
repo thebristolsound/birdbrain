@@ -12,19 +12,21 @@ import { createElement, type ReactNode } from 'react'
 import { fakeBridge } from '../fakeBridge'
 import { stagingToolReportQueryOptions, useStagingMutations } from '@renderer/lib/api/staging'
 import { queryKeys } from '@renderer/lib/api/keys'
+import { queryClient as appQueryClient } from '@renderer/lib/queryClient'
 
 const notifyWarn = vi.hoisted(() => vi.fn())
+const notifyError = vi.hoisted(() => vi.fn())
 vi.mock('@renderer/lib/notify', () => ({
-  notify: { error: vi.fn(), warn: notifyWarn, success: vi.fn(), info: vi.fn() }
+  notify: { error: notifyError, warn: notifyWarn, success: vi.fn(), info: vi.fn() }
 }))
 
 afterEach(() => {
   cleanup()
   notifyWarn.mockReset()
+  notifyError.mockReset()
 })
 
-function setup() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function setup(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children)
@@ -47,6 +49,36 @@ describe('useStagingMutations', () => {
     await waitFor(() =>
       expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.exhibitInventory('case1') })
     )
+  })
+
+  // On the app's own client, whose mutation cache raises the generic notice.
+  it.each([
+    {
+      failure: 'names the file, the reason and the files already pooled',
+      rejection: {
+        message:
+          'big.bin was not added: it is over the 200 MB limit. ' +
+          '2 files before it are in the Staging Pool.',
+        code: 'STAGING_UPLOAD_FAILED'
+      },
+      said:
+        'big.bin was not added: it is over the 200 MB limit. ' +
+        '2 files before it are in the Staging Pool.'
+    },
+    {
+      failure: 'keeps the general sentence for any other refusal',
+      rejection: { message: 'Case not found', code: 'NOT_FOUND' },
+      said: "Couldn't add files to the staging pool."
+    }
+  ])('a failed upload $failure, in one notice', async ({ rejection, said }) => {
+    fakeBridge({ staging: { upload: vi.fn(() => Promise.reject(rejection)) } })
+    const { result, invalidate } = setup(appQueryClient)
+    result.current.upload.mutate()
+    await waitFor(() => expect(result.current.upload.isError).toBe(true))
+    expect(notifyError.mock.calls).toEqual([
+      [said, { code: 'mutation.failed', cause: expect.any(Error) }]
+    ])
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.exhibitInventory('case1') })
   })
 
   it('commit refreshes the inventory and the manifest snapshot', async () => {
@@ -72,9 +104,7 @@ describe('useStagingMutations', () => {
     const { result } = setup()
     result.current.commit.mutate(['s1', 's2'])
     await waitFor(() => expect(result.current.commit.isSuccess).toBe(true))
-    expect(notifyWarn.mock.calls).toEqual([
-      ['Set an operator name in Settings before committing a pooled file']
-    ])
+    expect(notifyWarn.mock.calls).toEqual([['No Operator name. Set one in Settings → Operator.']])
   })
 
   it('says nothing about a commit no operator check refused', async () => {

@@ -69,6 +69,19 @@ describe('mainLogBridge', () => {
     expect(toastFns.warning).not.toHaveBeenCalled()
   })
 
+  it('does not toast an exhibit id the startup backfill could not confirm', async () => {
+    const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
+    subscribeToMainLog()
+    listener?.({ ...entry('warn'), source: 'exhibits', code: 'exhibits.renumber_unconfirmed_id' })
+    listener?.({
+      ...entry('warn'),
+      id: 'a2',
+      source: 'exhibits',
+      code: 'exhibits.thumbnail_unconfirmed_id'
+    })
+    expect(toastFns.warning).not.toHaveBeenCalled()
+  })
+
   it('does not toast a failed background job, which the capture activity already shows', async () => {
     const { subscribeToMainLog } = await import('@renderer/lib/mainLogBridge')
     subscribeToMainLog()

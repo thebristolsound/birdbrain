@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import type { Capture } from '@shared/types'
 import type { DuplicateCaptureResult } from '@shared/ipc'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import { useCapturesMutations } from '@renderer/lib/api/captures'
 import { notify } from '@renderer/lib/notify'
 
@@ -15,7 +16,7 @@ export function duplicateRefusalMessage(
     case 'not_found':
       return 'That capture is no longer in this case'
     case 'operator_name_required':
-      return 'Set an operator name in Settings before duplicating a capture'
+      return NO_OPERATOR_NAME
     case 'copy_mismatch':
       return 'The capture changed while it was being copied — nothing was added'
     case 'not_verified':

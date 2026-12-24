@@ -32,6 +32,7 @@ import {
   type ExhibitCitationResolver
 } from '@main/services/db/caseMemberRepo'
 import { settleRowsOnDeletedCapture } from '@main/services/sharing/workingRows'
+import { importedRowCheck } from '@main/services/db/workingRowRepo'
 
 // The list and single reads join the Capture's Exhibit row so the screens can
 // cite it (#1510). A Capture's Exhibit id IS its capture id, so the join is by
@@ -663,7 +664,10 @@ export function importCaptureFavoriteRows(rows: Record<string, unknown>[], ctx: 
   const insert = getDb().prepare(
     'INSERT INTO capture_favorites (capture_id, created_at) VALUES (?, ?)'
   )
+  const inCase = importedRowCheck('captures', ctx, 'An archived favorite')
   for (const f of rows) {
-    insert.run(ctx.mapId(f.capture_id as string), f.created_at ?? null)
+    const captureId = ctx.mapId(f.capture_id as string)
+    inCase(captureId, 'Capture')
+    insert.run(captureId, f.created_at ?? null)
   }
 }

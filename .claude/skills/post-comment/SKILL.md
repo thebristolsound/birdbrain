@@ -40,6 +40,8 @@ checked as top layer.
 | anything else | free | 20 lines | optional | none |
 
 Keyed replies answer a pre-pass verdict, which has no thread to reply into, in one comment.
+A row of the verdict's test-pass table, numbered `T<n>`, is keyed
+`**<verdict comment id>-finding-T<n>**`.
 The linter reads it as `anything else`, so the entry rules are the author's to keep;
 `scripts/review-outcomes.mjs` reads the keys to tally what happened to each finding.
 

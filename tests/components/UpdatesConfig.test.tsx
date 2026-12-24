@@ -50,6 +50,30 @@ describe('UpdatesConfig', () => {
     expect(screen.getByText('chrome://extensions')).toBeTruthy()
   })
 
+  it('says what the Beta channel and the automatic check do', () => {
+    renderWithStatus(downloaded)
+
+    expect(screen.getByRole('radio', { name: 'Stable' })).toBeTruthy()
+    expect(screen.getByText('Also offers prereleases.')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'Switching to Stable keeps this version until a newer stable release, unless an update download has started.'
+      )
+    ).toBeTruthy()
+    expect(
+      screen.getByText(
+        'Checks GitHub shortly after launch and every four hours, and downloads any new release this install can apply itself.'
+      )
+    ).toBeTruthy()
+  })
+
+  it('draws no empty line under a channel that has no description', () => {
+    renderWithStatus(downloaded)
+
+    const stableText = screen.getByRole('radio', { name: 'Stable' }).nextElementSibling
+    expect(stableText?.childElementCount).toBe(1)
+  })
+
   it('reports a failed update check in the danger token', async () => {
     renderWithStatus({
       state: 'error',

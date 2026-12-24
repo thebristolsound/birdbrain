@@ -335,6 +335,7 @@ describe('merge-gate and a narrow review', () => {
     prepass: 'absent',
     fleet,
     fleetRequired: true,
+    secondFamily: { reviewed: true, open: 0, unlocated: false, localBlocker: false },
     breakGlass: false,
     approvalStamp: 'absent',
     reviews: []

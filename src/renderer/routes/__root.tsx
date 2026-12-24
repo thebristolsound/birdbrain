@@ -179,7 +179,6 @@ const rootRoute = createRootRoute({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4">
         <h1 className="text-2xl font-semibold text-text-primary">Page Not Found</h1>
-        <p className="text-text-muted">The page you're looking for doesn't exist.</p>
         <button
           onClick={() => navigate({ to: '/' })}
           className="rounded-lg bg-accent-fill px-4 py-2 text-sm font-medium text-white hover:bg-accent-fill-hover"

@@ -145,6 +145,15 @@ describe.skipIf(!HAS_JQ)('merge.sh gates on the required checks of main', () => 
     }
     Object.assign(r, {
       user: { login: 'thebristolsound' },
+      graphql: {
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] }
+            }
+          }
+        }
+      },
       [`${API}/pulls/7`]: p,
       'repos/o/r/pulls/7': [p],
       'repos/o/r/pulls/7/files?per_page=100': [],

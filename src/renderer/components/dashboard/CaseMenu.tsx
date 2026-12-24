@@ -44,8 +44,6 @@ import { MemberCodeChip } from '@renderer/components/sharing/MemberCodeChip'
 import {
   caseMenuSharingLabel,
   COPY,
-  egressLabel,
-  networkNoticeShort,
   sharePillModel,
   youAreLine,
   type SharePill
@@ -368,8 +366,9 @@ function NameMenu({ caseId, caseData }: Extract<CaseMenuProps, { place: 'name' }
             caseId={caseId}
             shared={Boolean(caseData?.sharedAt)}
             testId="case-menu-sharing"
-            // Sharing ships as early access, so its tooltip leads with that.
-            title={pill ? `${COPY.earlyAccess}. ${pill.title}` : COPY.earlyAccess}
+            // Sharing ships as early access, so its tooltip leads with that. A Case nobody has
+            // shared adds nothing to it.
+            title={pill?.title ? `${COPY.earlyAccess}. ${pill.title}` : COPY.earlyAccess}
           >
             <Users className={NAME_ITEM_ICON} strokeWidth={1.8} />
           </SharingItem>
@@ -414,7 +413,7 @@ function NameMenu({ caseId, caseData }: Extract<CaseMenuProps, { place: 'name' }
             role="tooltip"
             className="absolute left-0 top-full z-50 hidden w-[300px] rounded border border-border-strong bg-elevated px-3 py-2.5 text-left text-[11px] text-text-secondary shadow-xl group-hover/notice:block group-focus/notice:block"
           >
-            {networkNoticeShort(egressLabel(syncState?.egress ?? 'unavailable'))}
+            {COPY.networkNoticeShort}
             <span className="mt-1 block text-accent">{COPY.detailsInMembers}</span>
           </span>
         </span>

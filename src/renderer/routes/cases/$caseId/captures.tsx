@@ -50,12 +50,35 @@ import { useLayersStore } from '@renderer/components/captures/annotation/layersS
 import { useViewWidth } from '@renderer/components/investigate/useViewWidth'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
+import { NO_OPERATOR_NAME } from '@shared/constants'
 import type { BatchDeleteOutcome, BatchDeleteResult } from '@shared/ipc'
+import type { Capture } from '@shared/types'
+
+// How a refusal names a Capture: its title, and its Exhibit Number when it has one.
+function captureName(capture: Capture | undefined): string {
+  if (!capture) return 'A capture'
+  const citation = capture.exhibitCitation ? ` (Exhibit ${capture.exhibitCitation})` : ''
+  return `"${capture.title || capture.url}"${citation}`
+}
+
+// Why a delete keeps Captures whose ids no signed record of the case confirms (ADR-0059).
+function unconfirmedIdReason(count: number): string {
+  return count === 1
+    ? "the case's signed records do not confirm which entry it is, so its deletion cannot be signed"
+    : "the case's signed records do not confirm which entries they are, so their deletions " +
+        'cannot be signed'
+}
 
 // Prefix-commit result, stated without an atomicity claim (batch-ops brief):
 // committed entries, the single rolled-back failure and its stage, the ids
 // never attempted, and rejected ids shown but excluded from retry.
-function BatchDeleteSummary({ result }: { result: BatchDeleteResult }) {
+function BatchDeleteSummary({
+  result,
+  captures
+}: {
+  result: BatchDeleteResult
+  captures: Capture[]
+}) {
   const rolledBack = result.outcomes.find(
     (o): o is Extract<BatchDeleteOutcome, { status: 'rolled_back' }> => o.status === 'rolled_back'
   )
@@ -72,6 +95,11 @@ function BatchDeleteSummary({ result }: { result: BatchDeleteResult }) {
   const rejectedNoOperator = result.outcomes.filter(
     (o) => o.status === 'rejected' && o.reason === 'operator_name_required'
   ).length
+  const unconfirmed = result.outcomes.flatMap((o) =>
+    o.status === 'rejected' && o.reason === 'unconfirmed_id'
+      ? [captureName(captures.find(({ id }) => id === o.captureId))]
+      : []
+  )
   const { committedEntries } = result.manifest
   const clean =
     !rolledBack &&
@@ -79,7 +107,8 @@ function BatchDeleteSummary({ result }: { result: BatchDeleteResult }) {
     rejectedGone === 0 &&
     rejectedDuplicate === 0 &&
     rejectedNotAuthor === 0 &&
-    rejectedNoOperator === 0
+    rejectedNoOperator === 0 &&
+    unconfirmed.length === 0
   return (
     <>
       {clean && <span>All selected captures were removed from this machine.</span>}
@@ -125,16 +154,19 @@ function BatchDeleteSummary({ result }: { result: BatchDeleteResult }) {
       )}
       {rejectedNoOperator > 0 && (
         <span className="mt-1.5 block">
-          {rejectedNoOperator} {rejectedNoOperator === 1 ? 'was' : 'were'} kept: set an operator
-          name in Settings before deleting a capture.
+          {rejectedNoOperator} {rejectedNoOperator === 1 ? 'was' : 'were'} kept:{' '}
+          {NO_OPERATOR_NAME.replace(/^No /, 'no ')}
+        </span>
+      )}
+      {unconfirmed.length > 0 && (
+        <span className="mt-1.5 block" data-testid="batch-delete-unconfirmed">
+          {unconfirmed.join(', ')} {unconfirmed.length === 1 ? 'was' : 'were'} kept:{' '}
+          {unconfirmedIdReason(unconfirmed.length)}.
         </span>
       )}
     </>
   )
 }
-
-// The single delete's refusal, worded as the batch summary words it (X47).
-const DELETE_NEEDS_OPERATOR = 'Set an operator name in Settings before deleting a capture'
 
 export function CapturesRoute() {
   const { caseId } = useParams({ from: '/cases/$caseId/captures' })
@@ -331,7 +363,13 @@ export function CapturesRoute() {
     const result = await removeCapture.mutateAsync(id)
     setShowDeleteConfirm(false)
     if (!result.deleted && result.reason === 'operator_name_required') {
-      notify.warn(DELETE_NEEDS_OPERATOR)
+      notify.warn(NO_OPERATOR_NAME)
+      return
+    }
+    if (!result.deleted && result.reason === 'unconfirmed_id') {
+      notify.warn(
+        `${captureName(captures.find((c) => c.id === id))} was kept: ${unconfirmedIdReason(1)}`
+      )
       return
     }
     const remaining = captures.filter((c) => c.id !== id)
@@ -635,7 +673,7 @@ export function CapturesRoute() {
                   Deleted {batchDelete.result.deletedIds.length} of {batchDelete.requested}
                 </DialogTitle>
                 <DialogDescription className="text-xs">
-                  <BatchDeleteSummary result={batchDelete.result} />
+                  <BatchDeleteSummary result={batchDelete.result} captures={captures} />
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter className="mt-4">

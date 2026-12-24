@@ -1060,15 +1060,17 @@ export type BatchDeleteOutcome =
       captureId: string
       status: 'rejected'
       // operator_name_required: no operator name is set, so no `deletion` entry can be
-      // signed (X47). Nothing was written and the Capture is intact.
-      reason: 'not_found' | 'duplicate' | 'not_author' | 'operator_name_required'
+      // signed (X47). unconfirmed_id: no signed record of the Case confirms the id the entry
+      // would name the Capture by (ADR-0059). Either way nothing was written and the Capture is
+      // intact.
+      reason: 'not_found' | 'duplicate' | 'not_author' | 'operator_name_required' | 'unconfirmed_id'
     }
 
 // A single delete (`captures:delete`). `deleted` false with no reason: there was no row to
-// delete, or the Capture is another member's. With `operator_name_required`: refused before
-// anything was written, as `BatchDeleteOutcome` states it.
+// delete, or the Capture is another member's. With a reason: refused before anything was
+// written, as `BatchDeleteOutcome` states it.
 export type CaptureDeleteResult =
-  { deleted: true } | { deleted: false; reason?: 'operator_name_required' }
+  { deleted: true } | { deleted: false; reason?: 'operator_name_required' | 'unconfirmed_id' }
 
 // What a Case search field pass did with each Exhibit: built fields from its stored
 // files, did not find its stored page, or failed.

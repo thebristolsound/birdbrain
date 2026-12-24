@@ -17,7 +17,12 @@ import { getStorageRoot } from '@main/services/storage'
 import { defaultCaptureStore, STAGING_SUBDIRECTORY } from '@main/services/captureStore'
 import { IpcFailure } from '@main/ipcWrap'
 import type { AnnotationGroup } from '@shared/annotationGroups'
-import type { CaptureLifecycle } from '@main/services/captureLifecycle'
+import {
+  acceptedEntries,
+  acquiredIds,
+  confirmedIdResolver,
+  type CaptureLifecycle
+} from '@main/services/captureLifecycle'
 import {
   getAnnotationsByAuthor,
   listAnnotatedCaptureIds,
@@ -36,6 +41,7 @@ import { getPublicKeyPem } from '@main/services/signingKey'
 import {
   appendManifestEntry,
   createArtifactAccumulator,
+  importEntriesOf,
   initManifest,
   MIN_READER_SCHEMA_VERSION,
   packageHash as computePackageHash,
@@ -492,6 +498,58 @@ export class UndrawnAnnotations extends IpcFailure {
         `and no file was written. ${reason}`
     )
   }
+}
+
+/**
+ * Stops a selection export that includes an Exhibit no signed record of the Case confirms an id
+ * for (ADR-0059, rule 3): its `export` entry would sign a list the Case's chains may not bear out.
+ * Thrown before anything is written, so it leaves no file and no Manifest Entry. The message names
+ * the first such Exhibit.
+ */
+export class UnconfirmedSelection extends IpcFailure {
+  constructor(name: string, citation: string | undefined) {
+    super(
+      `The export stopped at "${name}" (Exhibit ${citation ?? 'number not recorded'}), and no ` +
+        "file was written. The Case's signed records do not confirm which entry this Exhibit " +
+        'is, so a selection that includes it cannot be signed. Export the whole Case, or a ' +
+        'selection without it.',
+      'EXPORT_UNCONFIRMED_ID'
+    )
+  }
+}
+
+/**
+ * The ids a selection's `export` entry lists its Exhibits by (ADR-0059, rule 3), read from the
+ * snapshot the package encloses: each Exhibit's confirmed id, never one resolveChainNames inferred
+ * or the row id it falls back to. The local Manifest is verified only when a row's own id is not
+ * among the ids its entries acquired; where it does not verify no rename is confirmed (rule 6).
+ * Throws UnconfirmedSelection when an Exhibit has no confirmed id.
+ */
+function confirmedSelection(
+  caseDir: string,
+  manifest: ManifestSnapshot,
+  sharedCase: SharedCaseSnapshot,
+  selected: Array<{ id: string; caseId: string; name: string; citation: string | undefined }>
+): string[] {
+  let others: ReadonlySet<string> | undefined
+  const confirmed = confirmedIdResolver(
+    caseDir,
+    () =>
+      manifest.jsonl.length === 0 ||
+      verifyManifestChainText(manifest.jsonl.toString('utf-8'), { publicKeyPem: getPublicKeyPem() })
+        .valid
+        ? { entries: manifest.entries, imports: importEntriesOf(manifest) }
+        : undefined,
+    {
+      local: acquiredIds(manifest.entries),
+      others: () => (others ??= acquiredIds(acceptedEntries(sharedCase)))
+    }
+  )
+  return selected.map((exhibit) => {
+    const id = confirmed(exhibit)
+    if (id === undefined) throw new UnconfirmedSelection(exhibit.name, exhibit.citation)
+    return id
+  })
 }
 
 function undrawnCapture(
@@ -1017,6 +1075,24 @@ export async function generateReport(
     caseEntries
   )
   const chainIdOf = (id: string): string => chainNames.get(id)?.id ?? id
+  // Only a zip signs its selection; the documents may still use the inferred names (ADR-0059).
+  const signedSelection =
+    scoped && options.format === 'zip'
+      ? confirmedSelection(join(getStorageRoot(), caseId), manifest, sharedCase, [
+          ...captures.map(({ id, caseId: rowCaseId, title, url }) => ({
+            id,
+            caseId: rowCaseId,
+            name: title || url,
+            citation: data.exhibitCitationByCaptureId.get(id)
+          })),
+          ...scope.fileExhibits.map((exhibit) => ({
+            id: exhibit.id,
+            caseId: exhibit.caseId,
+            name: exhibit.name,
+            citation: cite(exhibit)
+          }))
+        ])
+      : undefined
   // An exclusion names the Exhibit by the id its chain carries.
   const inScope = new Set([...captures, ...scope.fileExhibits].map(({ id }) => chainIdOf(id)))
   data.sharedCase = resolveExportSharedCase(sharedCase, (id) => inScope.has(id))
@@ -1175,13 +1251,8 @@ export async function generateReport(
       // what it encloses, so an Exhibit left out has to be accounted for here
       // or the verifier has nothing to read its absence from. Each id is the
       // one the Exhibit's own entry carries, which is the id the verifier
-      // matches it against (#1657).
-      ...(scoped
-        ? {
-            scope: 'selection' as const,
-            captureIds: [...captures, ...scope.fileExhibits].map(({ id }) => chainIdOf(id))
-          }
-        : {}),
+      // matches it against (#1657), and a confirmed one (ADR-0059).
+      ...(signedSelection ? { scope: 'selection' as const, captureIds: signedSelection } : {}),
       // Omitted — never 'evidence'/null — on evidence exports, the same
       // omit-when-absent discipline as `scope` (#399, ADR-0010).
       ...(workingCopy ? { exportClass: 'working-copy' as const } : {})

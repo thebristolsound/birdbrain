@@ -53,6 +53,9 @@ authenticates as the machine account.
    `approved` label or a body edit that left the gate stale usually costs one call. It takes another
    when both a run and the status were stale, or when an earlier run's verdict ends the wait.
 
+A gate that stays red with `second-family` in its reason needs a review or a resolved thread, not
+another run: see "The second-family review" in `docs/agents/background-jobs.md` (ADR-0067).
+
 If the PR carries `review:fleet`, run the script as the maintainer through `gh`. It disables
 any existing auto-merge before reading checks. After those checks pass, it re-reads the fleet's
 linked contracts through the live merge gate and immediately requests a squash merge at the

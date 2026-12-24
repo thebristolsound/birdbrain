@@ -19,7 +19,11 @@ import { getCaptureServerPort } from '@main/services/captureServer'
 import { getServerToken } from '@main/services/serverToken'
 import { getStorageRoot } from '@main/services/storage'
 import { resolveTrustedTime } from '@main/services/trustedTime'
-import { BatchCrossCaseError, type CaptureLifecycle } from '@main/services/captureLifecycle'
+import {
+  BatchCrossCaseError,
+  UnconfirmedExhibitIdError,
+  type CaptureLifecycle
+} from '@main/services/captureLifecycle'
 import { OperatorNameRequiredError } from '@main/services/operatorName'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
@@ -101,6 +105,9 @@ export function captureHandlers({
       } catch (err) {
         if (err instanceof OperatorNameRequiredError) {
           return { deleted: false, reason: 'operator_name_required' }
+        }
+        if (err instanceof UnconfirmedExhibitIdError) {
+          return { deleted: false, reason: 'unconfirmed_id' }
         }
         throw err
       }

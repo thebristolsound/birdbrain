@@ -46,7 +46,11 @@ vi.mock('motion/react', async () => {
 import { StorageConfig } from '@renderer/components/settings/StorageConfig'
 import { fakeBridge } from '../renderer/fakeBridge'
 
-const RESTART_NOTICE = /restart required/i
+const RESTART_NOTICE = /restart to use it/i
+// Nothing moves a Case folder when the setting changes (#2338), so the notice says so before the
+// restart. Reset can return to the folder that holds the Cases, so it names only files elsewhere.
+const NOTICE_TEXT =
+  'Restart to use it. Case files are not moved, so Birdbrain will not find those stored in another folder.'
 const FAILURE = /couldn't update the storage location/i
 
 // StorageConfig reads only storagePath (non-empty so Reset renders), but the
@@ -160,8 +164,20 @@ describe('StorageConfig failure surfacing', () => {
     fireEvent.click(screen.getByText('Browse...'))
 
     const notice = await screen.findByText(RESTART_NOTICE)
+    expect(notice.textContent).toBe(NOTICE_TEXT)
     // The notice has no icon, so its text carries the warning colour itself.
     expect(notice.className).toContain('text-warning-fg')
+    expect(screen.queryByText(FAILURE)).toBeNull()
+  })
+
+  it('shows the same notice after a successful Reset', async () => {
+    renderConfig()
+
+    fireEvent.click(screen.getByText('Reset'))
+
+    const notice = await screen.findByText(RESTART_NOTICE)
+    expect(onUpdate).toHaveBeenCalledWith({ storagePath: '' })
+    expect(notice.textContent).toBe(NOTICE_TEXT)
     expect(screen.queryByText(FAILURE)).toBeNull()
   })
 })

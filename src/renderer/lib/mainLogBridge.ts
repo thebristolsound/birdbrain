@@ -28,15 +28,19 @@ const SEEN_LIMIT = 200
 // query logs without one (queryClient.ts). A toast here would double the first
 // and contradict the second. The imported-path repair retries an unrepaired
 // row at every launch and the operator has no action to take on it, so the
-// replay would raise the same toast at every start. A failed Background Job
-// already shows in the capture activity feed through its `failed` event when a
-// window is open, and a job whose progress could not be recorded or shown goes
-// on and ends as it would have.
+// replay would raise the same toast at every start. The startup backfill's
+// unconfirmed-id warnings leave no action either, and the thumbnail one comes
+// back at every launch while no signed record confirms the Exhibit's id. A
+// failed Background Job already shows in the capture activity feed through its
+// `failed` event when a window is open, and a job whose progress could not be
+// recorded or shown goes on and ends as it would have.
 const LOG_ONLY: ReadonlySet<LogCode> = new Set<LogCode>([
   'ipc.request_refused',
   'ipc.request_threw',
   'exhibits.path_unrepaired',
   'staging.path_unrepaired',
+  'exhibits.renumber_unconfirmed_id',
+  'exhibits.thumbnail_unconfirmed_id',
   'backgroundRenderer.job_failed',
   'backgroundRenderer.job_phase_failed',
   'backgroundRenderer.job_view_failed'

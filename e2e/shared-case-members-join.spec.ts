@@ -182,7 +182,7 @@ test.describe('the Members screens invite and admit a second instance', () => {
     const card = joinerPage.getByTestId('join-case-card')
     const alert = card.getByRole('alert')
     await expect(alert).toContainText(`${OWNER_NAME} declined`, { timeout: 30000 })
-    await expect(alert).toContainText('Nothing was created on either machine.')
+    await expect(alert).toContainText('Nothing was created on either computer.')
     const cases = await joinerPage.evaluate(() => (window as unknown as Win).birdbrain.cases.list())
     expect(cases.map((c) => c.id)).not.toContain(caseId)
   })

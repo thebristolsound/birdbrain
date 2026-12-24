@@ -164,7 +164,9 @@ describe('the Members tab whole-tab states', () => {
       prefs: settings({ egress: { kind: 'proxy', proxyUrl: 'socks5://h:1', label: '' } })
     })
     expect(await screen.findByTestId('network-notice')).toBeTruthy()
-    expect(screen.getByText(/^Egress is set to Proxy\./)).toBeTruthy()
+    expect(
+      screen.getByText(/^Sync does not use the Egress: it connects from this computer directly\./)
+    ).toBeTruthy()
     cleanup()
     setup({})
     await screen.findByTestId('members-list')

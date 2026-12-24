@@ -130,9 +130,8 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
       <div>
         <h2 className="text-sm font-semibold text-text-primary">Personas</h2>
         <p className="mt-1 text-[11px] text-text-muted">
-          A persona is a signed-in browser identity, yours or a pseudonym. Cookie files are read,
-          loaded into the persona&rsquo;s browser session, and discarded; passwords are never
-          stored.
+          A Persona is a signed-in browser identity, yours or a pseudonym. Pasted URLs, Recaptures
+          and a launched browser can load under one; Captures from the extension cannot.
         </p>
       </div>
 
@@ -147,8 +146,8 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-warning-fg" />
           <div className="space-y-2">
             <p>
-              Imported cookies sit on disk unencrypted, readable by anything that can read this
-              user&rsquo;s files. This build of Birdbrain does not encrypt its cookie store.
+              Imported cookies are stored unencrypted on disk, readable by anything that can read
+              this user&rsquo;s files.
             </p>
             {storageKnown && !encryptionAvailable && (
               <label className="flex items-center gap-2">
@@ -200,7 +199,6 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
               persona={persona}
               nowMs={nowMs ?? tick}
               importBlocked={importBlocked}
-              storageKnown={storageKnown}
               fixedKey={fixedKey}
               profileLabels={profileLabels}
               importing={importCookies.isPending && importCookies.variables === persona.id}
@@ -222,7 +220,7 @@ export function PersonasSection({ nowMs }: { nowMs?: number } = {}) {
               value={newLabel}
               data-testid="persona-new-label"
               onChange={(e) => setNewLabel(e.target.value)}
-              placeholder="e.g. Research account"
+              placeholder="Research account"
               className="bg-surface"
             />
           </div>
@@ -276,7 +274,6 @@ interface PersonaRowProps {
   persona: Persona
   nowMs: number
   importBlocked: boolean
-  storageKnown: boolean
   fixedKey: boolean
   profileLabels: readonly string[]
   importing: boolean
@@ -290,7 +287,6 @@ function PersonaRow({
   persona,
   nowMs,
   importBlocked,
-  storageKnown,
   fixedKey,
   profileLabels,
   importing,
@@ -343,13 +339,6 @@ function PersonaRow({
           className={cn(
             status?.hint === 'expiring' && 'ring-2 ring-accent ring-offset-2 ring-offset-surface'
           )}
-          title={
-            !storageKnown
-              ? 'Checking whether import needs your acknowledgement'
-              : importBlocked
-                ? 'Acknowledge the warning above to import'
-                : 'Load a cookie file into this persona'
-          }
           onClick={onImport}
         >
           {importing ? (
@@ -864,8 +853,7 @@ export function DeletePersonaDialog({ open, onOpenChange, persona }: DeletePerso
         <DialogHeader>
           <DialogTitle>Delete &lsquo;{persona.label}&rsquo;?</DialogTitle>
           <DialogDescription>
-            Every cookie and any other browser data held for &lsquo;{persona.label}&rsquo; is
-            cleared from this machine, and the persona leaves every picker. Captures already made
+            Its cookies and other browser data are cleared from this machine. Captures already made
             with it keep its name. This cannot be undone.
           </DialogDescription>
         </DialogHeader>

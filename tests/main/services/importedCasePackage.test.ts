@@ -29,7 +29,7 @@ import {
   type CaptureLifecycle
 } from '@main/services/captureLifecycle'
 import { createSelectorLifecycle } from '@main/services/selectorLifecycle'
-import { generateReport } from '@main/services/export'
+import { generateReport, UnconfirmedSelection } from '@main/services/export'
 import { exportCaseArchive, importCaseArchive } from '@main/services/caseArchive'
 import { backfillCase, THUMBNAIL_DERIVATION } from '@main/services/exhibitBackfill'
 import { initSettings, updateSettings } from '@main/services/settings'
@@ -40,10 +40,15 @@ import {
   resetSigningKey,
   signEntryHash
 } from '@main/services/signingKey'
+import { KEY_COMPARISON } from '@main/services/verifyProcedure'
 import { readStoredZip } from '@main/services/zipRead'
 import { canonicalStringify } from '@shared/verify'
 import { verifyEvidencePackage } from '@shared/verify/evidencePackage'
-import { DEMO_CASE_ARCHIVE_FILENAME, DEMO_CASE_OPERATOR_NAME } from '@shared/constants'
+import {
+  DEMO_CASE_ARCHIVE_FILENAME,
+  DEMO_CASE_OPERATOR_NAME,
+  IMPORT_ID_MAP_FILENAME
+} from '@shared/constants'
 import { WORKING_COPY_MARKER_FILENAME } from '@shared/schemas'
 import {
   CAPTURE_PACKAGE_DIRECTORY,
@@ -440,6 +445,8 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
       `${entriesLabel(at, last)}: ${last - at + 1} signed entr(ies) verified under ` +
         `signing-public-key.pem (SHA-256 ${localFingerprint})`
     )
+    // The carried key belongs to another installation, so only the enclosed key is compared.
+    expect(output.split(KEY_COMPARISON)).toHaveLength(2)
 
     const certification = readFileSync(join(dir, PACKAGE_ROOT_FILES.certification), 'utf-8')
     const field = (label: string, fingerprint: string): string =>
@@ -1077,10 +1084,10 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
 
   // An archive from before id maps travelled holds no map and no thumbnail
   // only a map anchors, so it imports as it did: the package fails on the
-  // source's thumbnail and on the one the third installation backfills, and
-  // binds no derived file.
+  // source's thumbnail. Nothing confirms the row's rename, so the third
+  // installation's backfill signs no thumbnail for it (ADR-0059).
   it.skipIf(!RUNS)(
-    'still fails on both thumbnails for a version-11 archive of a renamed import archived again (#1017)',
+    'still fails on the source thumbnail for a version-11 archive of a renamed import archived again (#1017)',
     async () => {
       const { archive, original } = await backfilledArchive('Twice')
       const { newCaseId: renamedCaseId } = await importCaseArchive(archive)
@@ -1092,22 +1099,22 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
       expect(row.id).toBe(renamed.id)
       expect(listDerivedFilesForCase(newCaseId)).toEqual([])
       const backfill = await backfillCase(newCaseId, { toolVersion: '0.1.0' })
-      expect(backfill.thumbnailsAnchored).toBe(1)
+      expect(backfill.thumbnailsAnchored).toBe(0)
       const dir = await exportPackage(newCaseId, 'twice')
 
       const source = `${CAPTURE_PACKAGE_DIRECTORY}/${original.captureId}_thumb.jpg`
       const failures = verifyEvidencePackage(dir)
         .checks.filter((check) => check.status === 'fail')
         .map((check) => check.reason)
-      // The backfill's own thumbnail is signed under the row id, which the
-      // package does not name the Exhibit by, so it binds as no derived file.
       expect(failures).toEqual([
         expect.stringContaining(`${source} is missing from the package`),
-        expect.stringContaining(
-          `lists derived file \`thumbnail\` of exhibit ${original.captureId}, which the verified manifest does not anchor at that path`
-        ),
         expect.stringContaining(`omits derived file \`thumbnail\` of exhibit ${original.captureId}`)
       ])
+      expect(
+        chainLines(dir).filter(
+          (line) => line.type === 'derivation' && line.parentExhibitId === row.id
+        )
+      ).toEqual([])
       const run = runVerifyScript(dir)
       expect(run.status, run.output).toBe(1)
       expect(run.output).toContain(
@@ -1220,6 +1227,79 @@ describe('an Evidence Package exported from an imported Case (#1657)', () => {
     expect(entry.captureIds).toEqual([remapped.chainCaptureId])
     expect(existsSync(join(dir, exhibitEntryPath(dir, remapped.chainExhibitId)))).toBe(false)
   })
+
+  // ADR-0059, rule 3: a selection signs confirmed ids only. With the id map gone nothing confirms
+  // the renamed Capture's Chain Id, so both kinds of selection refuse and write nothing; a full
+  // export signs no list and still goes ahead.
+  it.skipIf(!RUNS)(
+    'refuses a selection from a renamed Case whose id map is gone, and writes nothing',
+    async () => {
+      const remapped = await remappedCase()
+      const caseDir = join(getStorageRoot(), remapped.caseId)
+      rmSync(join(caseDir, IMPORT_ID_MAP_FILENAME))
+      const before = readFileSync(join(caseDir, 'manifest.jsonl'))
+
+      for (const exportClass of ['evidence', 'working-copy'] as const) {
+        for (const captureIds of [[remapped.rowCaptureId], [remapped.rowExhibitId]]) {
+          const name = `unconfirmed-${exportClass}-${captureIds[0]}`
+          await expect(
+            exportPackage(remapped.caseId, name, { captureIds, exportClass })
+          ).rejects.toThrow(UnconfirmedSelection)
+          expect(existsSync(join(tempDir, `${name}.zip`))).toBe(false)
+        }
+      }
+      expect(readFileSync(join(caseDir, 'manifest.jsonl'))).toEqual(before)
+
+      const whole = await exportPackage(remapped.caseId, 'unconfirmed-whole')
+      const entry = JSON.parse(readFileSync(join(whole, PACKAGE_ROOT_FILES.exportEntry), 'utf-8'))
+      expect(entry.scope).toBeUndefined()
+      expect(entry.captureIds).toBeUndefined()
+    }
+  )
+
+  // ADR-0059, rule 6: on a Case whose local Manifest does not verify no rename is confirmed, so a
+  // selection of a renamed row refuses with its id map in place, and a row whose own id an entry
+  // acquired is signed as before.
+  it.skipIf(!RUNS)(
+    'refuses a renamed row and signs a native one in a selection from a Case whose Manifest does not verify',
+    async () => {
+      const remapped = await remappedCase()
+      const caseDir = join(getStorageRoot(), remapped.caseId)
+      const { capture: native } = await lifecycle.ingest({
+        caseId: remapped.caseId,
+        url: 'https://example.com/after-import',
+        title: 'After the import',
+        timestamp: '2026-09-03T10:00:00.000Z',
+        stream: Readable.from([
+          Buffer.from('<html><body>after the import</body></html>')
+        ]) as unknown as ReadableStream<Uint8Array>,
+        textContent: 'after the import',
+        headers: {},
+        browserVersion: '',
+        userAgent: '',
+        httpStatus: 200,
+        operatorId: 'op',
+        operatorName: 'Operator local',
+        toolVersion: '0.1.0'
+      })
+      writeChain(
+        caseDir,
+        chainLines(caseDir).map((line) =>
+          line.type === 'timestamp' ? { ...line, timestamp: '2026-09-09T00:00:00.000Z' } : line
+        )
+      )
+      expect(existsSync(join(caseDir, IMPORT_ID_MAP_FILENAME))).toBe(true)
+
+      await expect(
+        exportPackage(remapped.caseId, 'broken-renamed', { captureIds: [remapped.rowCaptureId] })
+      ).rejects.toThrow(UnconfirmedSelection)
+      const dir = await exportPackage(remapped.caseId, 'broken-native', {
+        captureIds: [native.id]
+      })
+      const entry = JSON.parse(readFileSync(join(dir, PACKAGE_ROOT_FILES.exportEntry), 'utf-8'))
+      expect(entry.captureIds).toEqual([native.id])
+    }
+  )
 
   it.skipIf(!RUNS)(
     'names the Exhibits of a renamed Case in a Working Copy as its package does',

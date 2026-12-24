@@ -418,7 +418,7 @@ describe('StatusGroup announcements and popover', () => {
 
     fireEvent.click(button)
     fireEvent.click(await screen.findByRole('button', { name: 'Capture log' }))
-    expect((await screen.findByRole('status')).textContent).toBe('HTTP OK, verified in 12ms')
+    expect((await screen.findByRole('status')).textContent).toBe('HTTP passed in 12ms')
   })
 
   // The event menu renders in a portal of its own: choosing one of its items leaves the status

@@ -5,7 +5,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
   DialogFooter,
   Label,
   Textarea
@@ -30,17 +29,18 @@ const DISCLOSURE_ITEMS: Array<{ name: string; detail: string }> = [
   {
     name: 'report.md',
     detail:
-      'your description below, when you made it, your app version, platform, and installation identifier, and the log entry ID of the error you are reporting, if any'
+      "your description, the date, app version, platform, installation ID, and the error's log entry ID if any"
   },
   {
     name: 'diagnostics.json',
     detail:
-      'app and system versions, performance stats, database size and schema version, how many cases, captures, and other records you have, and whether your signing key is encrypted and timestamping is on'
+      'versions, performance figures, database size and schema version, record counts, and whether the signing key is encrypted and timestamping is on'
   },
   { name: 'sessions.json', detail: 'a record of your last 20 app launches (for crash detection)' },
   {
     name: 'birdbrain.log',
-    detail: 'the diagnostic log, plus the previous log file if it has rotated'
+    detail:
+      "the app's log and the one before it, with ids, error codes and stack traces but no URLs, Case names or paths from your computer"
   }
 ]
 
@@ -88,9 +88,6 @@ export function ReportProblemDialog({
       <DialogContent onClose={() => onOpenChange(false)} className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Report a problem</DialogTitle>
-          <DialogDescription>
-            Describe what happened, then save a bundle to attach to your issue.
-          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
@@ -132,13 +129,12 @@ export function ReportProblemDialog({
               ))}
             </ul>
             <p className="mt-2">
-              No captures, no case database, and no settings file are included. Birdbrain saves this
-              file on your computer and never sends it anywhere. You attach it to the issue
-              yourself.
+              No captures, database or settings file. Saved on your computer and never sent: you
+              attach it yourself.
             </p>
             <p className="mt-2">
-              Your installation identifier is also recorded on every capture you take, so attaching
-              this file to a public issue links that issue to evidence you export.
+              Exports carry your installation ID and the Case and Capture ids in the log, so a
+              public issue with this file can be linked to them.
             </p>
           </div>
         </div>

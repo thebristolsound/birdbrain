@@ -9,9 +9,10 @@ interface UpdatesConfigProps {
   onUpdate: (partial: Partial<BirdbrainSettings>) => Promise<void>
 }
 
-const CHANNELS: [ReleaseChannel, string, string][] = [
-  ['stable', 'Stable', 'Only tagged, production releases.'],
-  ['beta', 'Beta', 'Early access — includes alpha/beta prereleases alongside stable.']
+const CHANNELS: [ReleaseChannel, string, string?][] = [
+  ['stable', 'Stable'],
+  // Not "alpha and beta": on a beta build electron-updater skips alpha releases.
+  ['beta', 'Beta', 'Also offers prereleases.']
 ]
 
 function StatusLine({
@@ -172,15 +173,15 @@ export function UpdatesConfig({ settings, onUpdate }: UpdatesConfigProps) {
                   />
                   <div>
                     <div className="text-sm text-text-secondary">{label}</div>
-                    <div className="text-xs text-text-muted">{desc}</div>
+                    {desc && <div className="text-xs text-text-muted">{desc}</div>}
                   </div>
                 </label>
               ))}
             </div>
             {settings.releaseChannel === 'beta' && (
               <p className="mt-1.5 text-xs text-text-muted">
-                Switching to Stable won&rsquo;t downgrade — you&rsquo;ll stay on your current build
-                until a newer stable release ships.
+                Switching to Stable keeps this version until a newer stable release, unless an
+                update download has started.
               </p>
             )}
           </div>
@@ -189,7 +190,8 @@ export function UpdatesConfig({ settings, onUpdate }: UpdatesConfigProps) {
             <div>
               <div className="text-sm text-text-primary">Check automatically</div>
               <div className="text-xs text-text-muted">
-                Check for new releases shortly after launch and periodically while running.
+                Checks GitHub shortly after launch and every four hours, and downloads any new
+                release this install can apply itself.
               </div>
             </div>
             <button

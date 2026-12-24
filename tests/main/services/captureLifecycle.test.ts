@@ -11,7 +11,7 @@ import {
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { initStorage, ensureCaseDir, getStorageRoot } from '@main/services/storage'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
@@ -22,7 +22,8 @@ import {
   initManifest,
   verifyManifestChain,
   appendManifestEntry,
-  getManifestHead
+  getManifestHead,
+  type ManifestImportEntry
 } from '@main/services/manifest'
 import * as manifestModule from '@main/services/manifest'
 import { createCaptureStore, StagedRestoreError } from '@main/services/captureStore'
@@ -30,6 +31,7 @@ import type { CaptureStore } from '@main/services/captureStore'
 import type { BatchDeleteOutcome } from '@shared/ipc'
 import type { Capture } from '@shared/types'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
+import { memberChainPath } from '../../../src/packages/evidence-package-layout/index'
 import { appendFutureEntry } from '../../helpers/futureManifestEntry'
 import {
   ENGINE_BOUND_TLS,
@@ -43,9 +45,13 @@ import {
   seedEngineCapture
 } from '../../helpers/captureEngineCapture'
 import { BoundTlsSchema, CaptureInventorySchema, ManifestEntrySchema } from '@shared/schemas'
+import { canonicalStringify } from '@shared/verify'
 import {
+  acquiredIds,
+  confirmedIdResolver,
   createCaptureLifecycle,
   BatchCrossCaseError,
+  UnconfirmedExhibitIdError,
   verifyCapture
 } from '@main/services/captureLifecycle'
 import type { AdmissionRequest } from '@main/services/captureLifecycle'
@@ -1470,18 +1476,6 @@ describe('createCaptureLifecycle.delete', () => {
     expect(verifyManifestChain(caseDir).valid).toBe(true)
   })
 
-  it('signs a renamed import under the row id when its id map fails its anchor', async () => {
-    const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
-    const { row, caseDir } = await renamedImport(lifecycle)
-    const mapPath = join(caseDir, IMPORT_ID_MAP_FILENAME)
-    writeFileSync(mapPath, readFileSync(mapPath, 'utf-8').replace('{', '{"edited":true,'))
-
-    expect(await lifecycle.delete(row.id)).toBe(true)
-
-    const lines = readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8').split('\n')
-    expect(JSON.parse(lines.filter(Boolean).at(-1)!)).toMatchObject({ captureId: row.id })
-  })
-
   function manifestLines(caseDir: string): Record<string, unknown>[] {
     return readFileSync(join(caseDir, 'manifest.jsonl'), 'utf-8')
       .split('\n')
@@ -1489,9 +1483,71 @@ describe('createCaptureLifecycle.delete', () => {
       .map((line) => JSON.parse(line))
   }
 
-  it('signs under the row id when the entry at its index is not a capture entry', async () => {
+  // ADR-0059, rule 2: no `deletion` entry names a Capture by an id no signed record confirms.
+  // The Capture stays, with its row, its files and the chain as they were.
+  async function expectRefused(
+    lifecycle: ReturnType<typeof createCaptureLifecycle>,
+    row: Capture,
+    caseDir: string
+  ): Promise<void> {
+    const before = readFileSync(join(caseDir, 'manifest.jsonl'))
+    await expect(lifecycle.delete(row.id)).rejects.toEqual(new UnconfirmedExhibitIdError(row.id))
+    expect(readFileSync(join(caseDir, 'manifest.jsonl'))).toEqual(before)
+    expect(getCapture(row.id)).toBeDefined()
+    expect(existsSync(join(getStorageRoot(), row.mhtmlPath!))).toBe(true)
+  }
+
+  it.each([
+    ['deleted', (path: string): void => rmSync(path)],
+    [
+      'edited so it no longer matches its anchor',
+      (path: string): void =>
+        writeFileSync(path, readFileSync(path, 'utf-8').replace('{', '{"edited":true,'))
+    ]
+  ])('refuses to delete a renamed import when its id map is %s', async (_label, damage) => {
     const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
     const { row, caseDir } = await renamedImport(lifecycle)
+    damage(join(caseDir, IMPORT_ID_MAP_FILENAME))
+
+    await expectRefused(lifecycle, row, caseDir)
+  })
+
+  // Only a `capture` or `exhibit` entry acquires an id: an earlier deletion naming the row id,
+  // as a build before this one signed, confirms nothing.
+  it('refuses when only an earlier deletion names the row id', async () => {
+    const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
+    const { row, caseDir } = await renamedImport(lifecycle)
+    rmSync(join(caseDir, IMPORT_ID_MAP_FILENAME))
+    appendManifestEntry(caseDir, {
+      type: 'deletion',
+      captureId: row.id,
+      caseId: row.caseId,
+      timestamp: '2026-04-06T12:00:00.000Z',
+      contentHash: row.hash,
+      operatorId: 'op-1',
+      operatorName: 'Test Operator',
+      toolVersion: '0.1.0'
+    })
+    expect(verifyManifestChain(caseDir).valid).toBe(true)
+
+    await expectRefused(lifecycle, row, caseDir)
+  })
+
+  // A member chain that fails while the local Manifest verifies does not bring rule 6 into play.
+  it('refuses when a member chain fails and the local Manifest verifies', async () => {
+    const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
+    const { row, caseDir } = await renamedImport(lifecycle)
+    rmSync(join(caseDir, IMPORT_ID_MAP_FILENAME))
+    writeFileSync(join(caseDir, memberChainPath(randomUUID())), '{"not":"an entry"}\n')
+    expect(verifyManifestChain(caseDir).valid).toBe(true)
+
+    await expectRefused(lifecycle, row, caseDir)
+  })
+
+  // The stored index is editable; the anchored id map, not the index, confirms the rename.
+  it('signs a renamed import under its confirmed id when its index lands on another entry', async () => {
+    const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
+    const { signed, row, caseDir } = await renamedImport(lifecycle)
     const importEntry = manifestLines(caseDir).find((entry) => entry.type === 'import')!
     getDb()
       .prepare('UPDATE captures SET manifest_index = ? WHERE id = ?')
@@ -1499,23 +1555,34 @@ describe('createCaptureLifecycle.delete', () => {
 
     expect(await lifecycle.delete(row.id)).toBe(true)
 
-    expect(manifestLines(caseDir).at(-1)).toMatchObject({ type: 'deletion', captureId: row.id })
+    expect(manifestLines(caseDir).at(-1)).toMatchObject({
+      type: 'deletion',
+      captureId: signed.id
+    })
   })
 
-  it('signs a renamed import under the row id when its chain does not verify', async () => {
-    const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
-    const { row, caseDir } = await renamedImport(lifecycle)
-    const path = join(caseDir, 'manifest.jsonl')
-    const tampered = manifestLines(caseDir).map((entry) =>
-      entry.type === 'capture' ? { ...entry, url: 'https://tampered.example' } : entry
-    )
-    writeFileSync(path, tampered.map((entry) => JSON.stringify(entry)).join('\n') + '\n')
-    expect(verifyManifestChain(caseDir).valid).toBe(false)
+  // ADR-0059, rule 6: a delete on a Case whose local Manifest does not verify signs the row id.
+  it.each([
+    ['present', (): void => {}],
+    ['deleted', (caseDir: string): void => rmSync(join(caseDir, IMPORT_ID_MAP_FILENAME))]
+  ])(
+    'signs a renamed import under the row id when its chain does not verify and its id map is %s',
+    async (_label, damage) => {
+      const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
+      const { row, caseDir } = await renamedImport(lifecycle)
+      damage(caseDir)
+      const path = join(caseDir, 'manifest.jsonl')
+      const tampered = manifestLines(caseDir).map((entry) =>
+        entry.type === 'capture' ? { ...entry, url: 'https://tampered.example' } : entry
+      )
+      writeFileSync(path, tampered.map((entry) => JSON.stringify(entry)).join('\n') + '\n')
+      expect(verifyManifestChain(caseDir).valid).toBe(false)
 
-    expect(await lifecycle.delete(row.id)).toBe(true)
+      expect(await lifecycle.delete(row.id)).toBe(true)
 
-    expect(manifestLines(caseDir).at(-1)).toMatchObject({ type: 'deletion', captureId: row.id })
-  })
+      expect(manifestLines(caseDir).at(-1)).toMatchObject({ type: 'deletion', captureId: row.id })
+    }
+  )
 
   it('verifies the chain once for a renamed delete', async () => {
     const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
@@ -1643,9 +1710,10 @@ describe('createCaptureLifecycle.deleteMany (#394)', () => {
     }
   })
 
-  // #1815: the id each `deletion` entry names comes from one verified read
-  // per batch, and a Case with no import id map reads no chain at all.
-  it('reads no chain for a native batch', async () => {
+  // #1815: the id each `deletion` entry names comes from one read per batch.
+  // A native row's own id is acquired by its own entry, read from the raw
+  // lines once, so a native batch verifies no chain.
+  it('verifies no chain for a native batch', async () => {
     const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
     const captures = await ingestN(lifecycle, 3)
     const chainReads = vi.spyOn(manifestModule, 'readCaseChains')
@@ -1658,7 +1726,42 @@ describe('createCaptureLifecycle.deleteMany (#394)', () => {
 
     expect(deletedIds).toEqual(captures.map(({ id }) => id))
     expect(chainReads).not.toHaveBeenCalled()
-    expect(wholeReads).not.toHaveBeenCalled()
+    expect(wholeReads).toHaveBeenCalledTimes(1)
+  })
+
+  // ADR-0059, rule 2: a batch refuses each renamed Capture no signed record confirms, as an
+  // outcome, and goes on to the rest.
+  it('refuses the renamed Captures of a batch whose id map is gone and deletes the others', async () => {
+    const lifecycle = createCaptureLifecycle({ selectorLifecycle: selectorStub })
+    await ingestN(lifecycle, 2)
+    const archive = join(tempDir, 'renamed.birdbrain')
+    await exportCaseArchive(caseId, archive)
+    const { newCaseId } = await importCaseArchive(archive)
+    const newDir = join(tempDir, 'captures', newCaseId)
+    rmSync(join(newDir, IMPORT_ID_MAP_FILENAME))
+    const renamed = listCaptures(newCaseId)
+    const { capture: native } = await lifecycle.ingest(
+      buildIngestParams(newCaseId, Buffer.from('native after the import'))
+    )
+    const ids = [...renamed.map(({ id }) => id), native.id]
+    const baseIndex = getManifestHead(newDir).nextIndex
+
+    const result = await lifecycle.deleteMany(newCaseId, ids)
+
+    expect(result.outcomes).toEqual([
+      ...renamed.map(({ id }) => ({ captureId: id, status: 'rejected', reason: 'unconfirmed_id' })),
+      { captureId: native.id, status: 'deleted' }
+    ])
+    expect(result.deletedIds).toEqual([native.id])
+    expect(result.failedIds).toEqual([])
+    expect(result.manifest).toEqual({ baseIndex, committedEntries: 1 })
+    const deletions = readFileSync(join(newDir, 'manifest.jsonl'), 'utf-8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.type === 'deletion')
+    expect(deletions.map(({ captureId }) => captureId)).toEqual([native.id])
+    for (const { id } of renamed) expect(getCapture(id)).toBeDefined()
   })
 
   it('verifies the chain once for a batch of renamed Captures', async () => {
@@ -3044,5 +3147,80 @@ describe('createCaptureLifecycle.verify', () => {
     expect(stored?.screenshotHash).toBeUndefined()
     expect(stored?.textHash).toBeUndefined()
     expect((await lifecycle.verify(capture.id)).status).toBe('verified')
+  })
+})
+
+// ADR-0059, rule 1, on a Case no import created: a row's own id is confirmed when a `capture` or
+// `exhibit` entry of any of the Case's chains acquired it, and by nothing else. The member and
+// lineage chains are read only when the local Manifest does not answer.
+describe('confirmedIdResolver', () => {
+  const row = { id: 'row', caseId: 'case' }
+  const custody = { entries: [], imports: [] }
+
+  it.each([
+    ['the local Manifest acquired it', ['row'], [], 'row'],
+    ['a member or lineage chain acquired it', [], ['row'], 'row'],
+    ['no chain acquired it', ['other'], ['another'], undefined]
+  ])('answers when %s', (_label, local, others, expected) => {
+    const confirmed = confirmedIdResolver('/nowhere', () => custody, {
+      local: new Set(local),
+      others: () => new Set(others)
+    })
+    expect(confirmed(row)).toBe(expected)
+  })
+
+  it('reads the other chains only when the local Manifest does not answer', () => {
+    const others = vi.fn(() => new Set<string>())
+    const confirmed = confirmedIdResolver('/nowhere', () => custody, {
+      local: new Set(['row']),
+      others
+    })
+    expect(confirmed(row)).toBe('row')
+    expect(others).not.toHaveBeenCalled()
+  })
+
+  it('confirms an acquired own id on a Case whose local Manifest does not verify', () => {
+    const confirmed = confirmedIdResolver('/nowhere', () => undefined, {
+      local: new Set(),
+      others: () => new Set(['row'])
+    })
+    expect(confirmed(row)).toBe('row')
+    expect(confirmed({ id: 'renamed', caseId: 'case' })).toBeUndefined()
+  })
+
+  // Rule 1 accepts the one Chain Id the anchored id map renames to a row. Two leave the row
+  // unconfirmed, whichever chains acquired them and whether or not one acquired the row's own id.
+  it('confirms one id the anchored map renames to the row, and none when it renames two', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bb-resolver-'))
+    try {
+      const map = { sourceCaseId: 'source', caseId: 'case', remapped: { a: 'row', b: 'row' } }
+      writeFileSync(join(dir, IMPORT_ID_MAP_FILENAME), canonicalStringify(map))
+      const idMapSha256 = createHash('sha256').update(canonicalStringify(map)).digest('hex')
+      // Only the fields `readAnchoredIdMap` reads of the import that anchored the map.
+      const imports = [{ caseId: 'case', idMapSha256 }] as unknown as ManifestImportEntry[]
+      const resolver = (local: string[], others: string[]) =>
+        confirmedIdResolver(dir, () => ({ entries: [], imports }), {
+          local: new Set(local),
+          others: () => new Set(others)
+        })
+
+      expect(resolver(['a'], [])(row)).toBe('a')
+      expect(resolver([], ['b'])(row)).toBe('b')
+      expect(resolver(['a'], ['b', 'row'])(row)).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('counts only capture and exhibit entries as acquiring an id', () => {
+    expect([
+      ...acquiredIds([
+        { type: 'capture', captureId: 'a' },
+        { type: 'exhibit', exhibitId: 'b' },
+        { type: 'deletion', captureId: 'c' },
+        { type: 'derivation', parentExhibitId: 'd' },
+        { type: 'renumber', assignments: [{ exhibitId: 'e' }] }
+      ])
+    ]).toEqual(['a', 'b'])
   })
 })

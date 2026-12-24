@@ -210,7 +210,10 @@ test.describe('Shared Case members flows', () => {
     await expect(alert).toBeVisible()
     await expect(join).toBeDisabled()
 
-    await alert.getByRole('button', { name: 'Close' }).click()
+    await alert.getByRole('button', { name: 'Paste another' }).click()
+    await expect(card.getByLabel('Invite')).toHaveValue('')
+
+    await card.getByRole('button', { name: 'Back' }).click()
     await expect(card).toBeHidden()
     await expect(page.getByTestId('case-start-step')).toBeVisible()
   })

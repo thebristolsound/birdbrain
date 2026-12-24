@@ -72,6 +72,10 @@ export const SIGNAL_COVERAGE_CAPTURES = 24
 // Only a semantics change on an existing selector rescans without this bound.
 export const RETRO_MAX_CAPTURES = 500
 
+// The one sentence for an action refused because no Operator name is saved (#2361, ruling 1). A
+// notice that opens another way replaces the leading "No " and keeps the rest.
+export const NO_OPERATOR_NAME = 'No Operator name. Set one in Settings → Operator.'
+
 // Audit manifest filename, written alongside captures in each case directory.
 export const MANIFEST_FILENAME = 'manifest.jsonl'
 

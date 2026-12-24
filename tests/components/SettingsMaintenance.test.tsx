@@ -431,6 +431,25 @@ describe('Egress setting', () => {
     return update
   }
 
+  // Shared Case sync uses neither the proxy nor Tor, and the text says so (ADR-0032 rule 1).
+  it('names what leaves through the Egress, and Shared Case sync as what does not', async () => {
+    mountEgress()
+    const text = (await screen.findByText(/leave through the Egress/)).textContent
+    expect(text).toBe(
+      'Background Captures, the launched browser, Wayback, timestamp requests, filter lists and ' +
+        'update checks leave through the Egress. Shared Case sync does not. If a proxy or Tor is ' +
+        'down, they fail rather than connect from this computer, and while either is chosen no ' +
+        'TLS Cert Chain is re-fetched.'
+    )
+    const group = screen.getByRole('radiogroup', { name: 'Egress' })
+    expect(group.textContent).toBe(
+      "DirectThis computer's own connection, through any VPN on it or its network." +
+        'ProxyA SOCKS5 or HTTP proxy that needs no login.' +
+        "TorYour own Tor. It hides this computer's IP address only: a background Capture still " +
+        'names Birdbrain to the site.'
+    )
+  })
+
   it('saves Tor on its Tor Browser preset, and Direct at once', async () => {
     const update = mountEgress()
     const group = await screen.findByRole('radiogroup', { name: 'Egress' })
@@ -478,7 +497,10 @@ describe('Egress setting', () => {
 
   it('says when the saved Egress could not be read, and checks no choice', async () => {
     mountEgress({ kind: 'unavailable' })
-    expect((await screen.findByRole('alert')).textContent).toContain('could not be read')
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The saved Egress could not be read. Until you choose one, Birdbrain starts none of these; ' +
+        'Shared Case sync still runs.'
+    )
     const group = screen.getByRole('radiogroup', { name: 'Egress' })
     for (const radio of within(group).getAllByRole('radio')) {
       expect(radio).toHaveProperty('checked', false)
@@ -489,7 +511,9 @@ describe('Egress setting', () => {
     const update = mountEgress()
     const group = await screen.findByRole('radiogroup', { name: 'Egress' })
     fireEvent.click(within(group).getByRole('radio', { name: /Proxy/ }))
-    expect(await screen.findByText(/The saved Egress stays in effect/)).toBeDefined()
+    expect(
+      await screen.findByText('The saved Egress stays until you enter an address.')
+    ).toBeDefined()
     expect(update).not.toHaveBeenCalled()
   })
 

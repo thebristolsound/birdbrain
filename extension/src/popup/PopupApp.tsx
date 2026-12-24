@@ -440,23 +440,27 @@ export function Popup(): React.JSX.Element {
     return stops === sessionStopsRef.current ? status : { ...status, sessionActive: false }
   }, [])
 
-  const checkStatus = useCallback(async (): Promise<void> => {
-    try {
-      const status = await readStatus()
-      setConnected(status.running)
-      if (status.theme) applyExtensionTheme(status.theme)
-      setSessionActive(status.sessionActive)
-      setActiveCase(status.activeCase)
-      if (status.running) {
-        setCases(await getCases())
-        await refreshPageStatus()
+  const checkStatus = useCallback(
+    async (tellBackground = false): Promise<void> => {
+      try {
+        const status = await readStatus()
+        setConnected(status.running)
+        if (status.theme) applyExtensionTheme(status.theme)
+        setSessionActive(status.sessionActive)
+        setActiveCase(status.activeCase)
+        if (status.running) {
+          setCases(await getCases())
+          if (tellBackground) await askBackground({ type: 'CASE_ACTIVATED' })
+          await refreshPageStatus()
+        }
+      } catch {
+        setConnected(false)
+      } finally {
+        setLoading(false)
       }
-    } catch {
-      setConnected(false)
-    } finally {
-      setLoading(false)
-    }
-  }, [readStatus, refreshPageStatus])
+    },
+    [readStatus, refreshPageStatus]
+  )
 
   useEffect(() => {
     checkStatus()
@@ -566,7 +570,11 @@ export function Popup(): React.JSX.Element {
   }
 
   // Stops this tab's Capture and leaves the Capture Session, and the browser it launched, open.
-  async function handleStopCapture(): Promise<void> {
+  // A click whose count is past one ends a double click begun on a control that was over this
+  // spot until the first click, a Case menu row or Retry connection, so it stops nothing (#2556).
+  // A first click counts one and a key press zero.
+  async function handleStopCapture({ detail }: React.MouseEvent): Promise<void> {
+    if (detail > 1) return
     const tab = await currentTab()
     const reply =
       tab?.id === undefined
@@ -715,7 +723,8 @@ export function Popup(): React.JSX.Element {
           </p>
           <button
             type="button"
-            onClick={checkStatus}
+            // A switch whose status read failed lands here without telling the background (#2516).
+            onClick={() => void checkStatus(true)}
             className="mt-[11px] h-7 w-full cursor-pointer rounded border-none bg-accent font-body text-xs font-semibold text-white hover:bg-accent-hover"
           >
             Retry connection

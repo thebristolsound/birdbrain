@@ -9,18 +9,19 @@ afterEach(cleanup)
 
 function setup(
   join = vi.fn(async () => ({ caseId: 'joined', caseName: 'Shared' })),
-  getSettings = vi.fn(async () => settings())
+  getSettings = vi.fn(async () => settings()),
+  readInvite = vi.fn(async () => ({
+    caseId: 'joined',
+    ownerName: 'Alex',
+    expiresAt: '2099-01-01T00:00:00Z'
+  }))
 ) {
   const onJoined = vi.fn()
   const onBack = vi.fn()
   fakeBridge({
     settings: { get: getSettings },
     sharing: {
-      readInvite: vi.fn(async () => ({
-        caseId: 'joined',
-        ownerName: 'Alex',
-        expiresAt: '2099-01-01T00:00:00Z'
-      })),
+      readInvite,
       join
     }
   })
@@ -59,7 +60,7 @@ describe('JoinCaseCard', () => {
       await screen.findByText('Alex')
       expect(await screen.findByTestId('network-notice')).toBeTruthy()
       expect(screen.getByTestId('network-notice').textContent).toContain(
-        'connections to members leave this computer directly'
+        'Sync does not use the Egress: it connects from this computer directly.'
       )
       expect(join).not.toHaveBeenCalled()
       fireEvent.click(screen.getByRole('button', { name: 'Join' }))
@@ -78,7 +79,11 @@ describe('JoinCaseCard', () => {
     ['invite-expired', 'This invite has expired', 'Paste another'],
     ['invite-reused', 'This invite was already used', 'Paste another'],
     ['owner-unreachable', 'Alex is not online', 'Try again'],
-    ['relay-unreachable', 'Cannot reach Alex or the relay', 'Retry'],
+    ['invite-unknown', 'This invite no longer works', 'Paste another'],
+    ['relay-unreachable', 'Cannot reach the relay', 'Retry'],
+    ['sharing-unavailable', 'Sharing is not available on this computer', 'Close'],
+    ['operator-name-required', 'No Operator name. Set one in Settings → Operator.', 'Close'],
+    ['join-interrupted', 'The connection to Alex closed before the join finished', 'Close'],
     ['declined', 'Alex declined', 'Close']
   ])('shows the %s refusal and its action', async (code, title, action) => {
     const { onJoined, onBack } = setup(vi.fn().mockRejectedValue(refusal(code)))
@@ -89,6 +94,21 @@ describe('JoinCaseCard', () => {
     if (action === 'Close') expect(onBack).toHaveBeenCalled()
     if (action === 'Paste another')
       expect((screen.getByLabelText('Invite') as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('says the invite also ends when the Owner quits', async () => {
+    setup()
+    fireEvent.change(screen.getByLabelText('Invite'), { target: { value: 'bbinvite1example' } })
+    expect(await screen.findByText('2099-01-01 00:00, or until Alex quits Birdbrain')).toBeTruthy()
+  })
+
+  it('names a text that is not an invite, without main’s decoder message', async () => {
+    setup(undefined, undefined, vi.fn().mockRejectedValue(refusal('invite-malformed', 'base32')))
+    fireEvent.change(screen.getByLabelText('Invite'), { target: { value: 'bbinvite1ex' } })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Not a complete Birdbrain invitePaste another')
+    // The refusal is one line: no empty second line under it.
+    expect(alert.querySelectorAll('p')).toHaveLength(1)
   })
 
   it('disables leaving and a second submission during approval', async () => {

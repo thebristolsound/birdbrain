@@ -71,6 +71,56 @@ second reviewer on the same head: run 37235446754 (2026-10-04) found #1721 with 
 pre-pass status posted 27 seconds before the run was created, and its pre-gate started the cycle
 anyway, because a pending status is not a claim.
 
+## The second-family review
+
+`merge-gate` passes only when a model from another provider than the author's has finished a review
+of the head commit, and Codex has no P0 or P1 finding open (ADR-0067). `Codex` below is the
+`chatgpt-codex-connector[bot]` GitHub app. The gate's reason says which part is missing.
+
+**Get the review.** Codex starts when a pull request opens ready or is marked ready, and usually
+takes one to four minutes. It does not read a draft. It usually reads a later push by itself. When
+the gate still says `Codex last read <older sha>` ten minutes after a push, says the review failed,
+or says Codex read it before its base branch changed, ask again. The hourly pre-gate does this once
+per commit for a pull request that Dispatch owns.
+
+- With the maintainer's `gh`, comment `@codex review` on the pull request. That comment is the one
+  exception to the `post-comment` shapes.
+- With the machine account's `agh`, which Codex does not answer, run `agh pr ready <n> --undo` and
+  then `agh pr ready <n>`.
+
+**Or run it locally.** When Codex is at its usage limit, or wrote the change, review the head with
+another provider's model (`sol-loop` for OpenAI) and post the result. Start the description
+with the provider: `openai`, `anthropic`, `google` or `xai`. Post `success` only when the review
+left no blocker open, and `failure` when it did:
+
+```shell
+gh api "repos/{owner}/{repo}/statuses/<head sha>" -f state=success \
+  -f context=review/second-family -f description='openai gpt-6.1-sol: no open blocker'
+```
+
+**Name the author.** The gate reads the author's provider from the description's attribution line.
+That line names the model that wrote the change, also when another model opened the pull request.
+The gate knows Claude, GPT, Gemini and Grok models. It holds a pull request whose line names any
+other model, and an agent-labelled one with no such line.
+
+**Clear each P0 and P1 thread.** Fix the finding or answer it, post the reply, then resolve the
+thread. Resolve no thread that has neither. List the open Codex threads, then resolve one by its
+`id`:
+
+```shell
+gh api graphql -F n=<n> -f query='query($n: Int!) {
+  repository(owner: "thebristolsound", name: "birdbrain") { pullRequest(number: $n) {
+    reviewThreads(first: 100) { nodes { id isResolved path
+      comments(first: 1) { nodes { author { login } body } } } } } } }' \
+  --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)'
+gh api graphql -f id=<thread id> -f query='mutation($id: ID!) {
+  resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }'
+```
+
+**Ask for a fresh verdict.** GitHub starts no workflow when a thread is resolved. The `merge` label
+and `merge.sh` ask by themselves. Otherwise run
+`gh workflow run merge-gate-status.yml -f sha=<head sha>`.
+
 ## The review fleet
 
 `.github/workflows/review-fleet.yml` reads every non-draft PR the maintainer or the machine

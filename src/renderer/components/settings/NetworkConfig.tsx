@@ -43,20 +43,12 @@ export function NetworkConfig() {
 }
 
 const EGRESS_CHOICES: Array<[KnownEgress['kind'], string, string]> = [
-  [
-    'direct',
-    'Direct',
-    "This device's own connection. A VPN on this device or its network still carries it."
-  ],
-  [
-    'proxy',
-    'Proxy',
-    "A SOCKS5 or HTTP proxy that needs no login, such as an SSH tunnel or a VPN client's local SOCKS port."
-  ],
+  ['direct', 'Direct', "This computer's own connection, through any VPN on it or its network."],
+  ['proxy', 'Proxy', 'A SOCKS5 or HTTP proxy that needs no login.'],
   [
     'tor',
     'Tor',
-    'Your own Tor Browser or Tor service. Tor hides this device’s IP address only: a background capture still names Birdbrain to the site.'
+    "Your own Tor. It hides this computer's IP address only: a background Capture still names Birdbrain to the site."
   ]
 ]
 
@@ -188,23 +180,22 @@ function EgressSettings({ stored }: { stored: EgressSetting }) {
       await saveRoute(next, proxyUrl, label)
       return
     }
-    setNote('Enter the proxy address. The saved Egress stays in effect until then.')
+    setNote('The saved Egress stays until you enter an address.')
   }
 
   return (
     <div>
       <div className="text-xs font-medium text-text-secondary">Egress</div>
       <p className="mt-1 text-[11px] text-text-muted">
-        Where these routes leave from: background captures, the Wayback pane, timestamp requests,
-        filter lists and update checks. While it is not Direct, each of these goes through the proxy
-        and fails when the proxy is down, with no fallback to this device&rsquo;s connection, and
-        the TLS certificate re-fetch after each capture does not run. PDF export of an older HTML
-        capture is not routed and can fetch that page&rsquo;s images directly.
+        Background Captures, the launched browser, Wayback, timestamp requests, filter lists and
+        update checks leave through the Egress. Shared Case sync does not. If a proxy or Tor is
+        down, they fail rather than connect from this computer, and while either is chosen no TLS
+        Cert Chain is re-fetched.
       </p>
       {stored.kind === 'unavailable' && (
         <p role="alert" className="mt-1 text-[11px] text-danger-fg">
-          The saved Egress could not be read, so Birdbrain sends nothing on these routes until you
-          choose one.
+          The saved Egress could not be read. Until you choose one, Birdbrain starts none of these;
+          Shared Case sync still runs.
         </p>
       )}
       <div className="mt-2 space-y-1" role="radiogroup" aria-label="Egress">
@@ -272,7 +263,7 @@ function EgressSettings({ stored }: { stored: EgressSetting }) {
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               onBlur={() => void saveRoute(kind, proxyUrl, label)}
-              placeholder="e.g. Frankfurt VPN"
+              placeholder="Frankfurt VPN"
               className="bg-surface"
             />
             <p className="mt-1 text-[11px] text-text-muted">

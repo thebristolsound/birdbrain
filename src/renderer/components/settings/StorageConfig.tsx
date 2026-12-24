@@ -85,7 +85,8 @@ export function StorageConfig({ settings, onUpdate }: StorageConfigProps) {
 
           {restartNeeded && (
             <div className="rounded bg-warning-surface border border-warning-line px-3 py-2 text-sm text-warning-fg">
-              Restart required for storage location change to take effect.
+              Restart to use it. Case files are not moved, so Birdbrain will not find those stored
+              in another folder.
             </div>
           )}
         </div>

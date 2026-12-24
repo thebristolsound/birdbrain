@@ -209,7 +209,12 @@ describe('DiagnosticsPanel storage folder action', () => {
     })
     renderPanel()
     expect(await screen.findByText('Unprotected')).toBeDefined()
-    expect(await screen.findByText(/was written to disk unprotected/)).toBeDefined()
+    expect(
+      screen.getByText(
+        'Stored unencrypted: no OS credential store was available when it was made. Anything ' +
+          'that can read this user’s files can sign with it.'
+      )
+    ).toBeDefined()
   })
 
   // #1169. The enabled state shows the state and no prose: three review rounds
@@ -238,15 +243,15 @@ describe('DiagnosticsPanel storage folder action', () => {
     })
     renderPanel()
     expect(await screen.findByText('Disabled')).toBeDefined()
-    const copy = await screen.findByText(/No capture is sent to a timestamp authority/)
-    expect(copy).toBeDefined()
-    // Scoped to captures made while the switch is off, the way the Settings copy
-    // is (#1169 review). Tokens obtained earlier still assert trusted time in the
-    // badge and in every export, so a flat claim over the installation's evidence
-    // would tell an operator their retained timestamps assert nothing.
-    expect(copy.textContent).toContain('captures made while it is off assert no trusted time')
-    expect(copy.textContent).toContain('timestamps already obtained are kept')
-    expect(copy.textContent).not.toMatch(/and no trusted time is asserted\./)
+    const copy = await screen.findByText(/Nothing is sent to the timestamp authority/)
+    // Scoped to new captures (#1169 review). Tokens obtained earlier still assert
+    // trusted time in the badge and in every export, so a flat claim over the
+    // installation's evidence would tell an operator their retained timestamps
+    // assert nothing.
+    expect(copy.textContent).toBe(
+      'Nothing is sent to the timestamp authority. New Captures stay unstamped until you turn it ' +
+        'on under Settings → Operator.'
+    )
   })
 
   // #363: the root is opened on its own main-derived channel. The generic
@@ -463,24 +468,26 @@ describe('DiagnosticsPanel unreconciled deletions', () => {
     expect(screen.getByText(/whether the capture.s files are still on disk/)).toBeDefined()
     expect(screen.getByText(/this check never reads them/)).toBeDefined()
 
-    // The recovery action, and why no automatic repair exists.
-    expect(screen.getByText(/delete the capture again from its case/)).toBeDefined()
-    expect(screen.getByText(/appends a fresh signed deletion entry/)).toBeDefined()
-    expect(screen.getByText(/holds the claim rather than the data/)).toBeDefined()
-    expect(screen.queryByText(/may need unarchiving/)).toBeNull()
+    // The recovery action, and what it leaves in the Manifest.
+    expect(
+      screen.getByText(
+        'To reconcile, delete the Capture again from its Case. That signs a new deletion entry ' +
+          'and removes the row; the first entry stays in the Manifest.'
+      )
+    ).toBeDefined()
+    expect(screen.queryByText(/is archived/)).toBeNull()
   })
 
-  // #670. The scan covers archived cases, and the case list leaves them out, so
-  // a finding in one says where the recovery may first have to start.
-  it('says an archived case may need unarchiving before the delete is re-run', async () => {
+  // #670. The scan covers archived cases and the case list leaves them out. A
+  // delete does not check for one, and the app has no unarchive control (#2118).
+  it('says why the Case list does not show an archived case, and asks for no unarchive', async () => {
     mount({ ...cleanReport, casesScanned: 1, findings: [{ ...finding, caseArchived: true }] })
 
     expect(await screen.findByText('cap-abc-123')).toBeDefined()
     expect(
-      screen.getByText(
-        'This case is archived; it may need unarchiving before the capture can be deleted again.'
-      )
+      screen.getByText('This Case is archived, so the Case list does not show it.')
     ).toBeDefined()
+    expect(screen.queryByText(/unarchiv/)).toBeNull()
   })
 
   it('shows the #580 reason on an entry that recorded one', async () => {
@@ -496,16 +503,33 @@ describe('DiagnosticsPanel unreconciled deletions', () => {
   it('reports a clean scan as none found, naming how many cases were verified', async () => {
     mount(cleanReport)
 
-    expect(await screen.findByText(/None found across 3 verified cases/)).toBeDefined()
-    expect(screen.getByText(/The scan reads archived cases as well as active ones/)).toBeDefined()
-    expect(screen.queryByText(/delete the capture again/)).toBeNull()
+    expect(
+      await screen.findByText(
+        'None found in 3 Cases whose Manifest chain verifies, archived ones included. Every ' +
+          'Capture those Manifests record as deleted is gone from the database.'
+      )
+    ).toBeDefined()
+    expect(screen.queryByText(/delete the Capture again/)).toBeNull()
+  })
+
+  it('reports a clean scan of one case in the singular', async () => {
+    mount({ ...cleanReport, casesScanned: 1 })
+
+    expect(
+      await screen.findByText(
+        'None found in 1 Case whose Manifest chain verifies, archived Cases included. Every ' +
+          'Capture its Manifest records as deleted is gone from the database.'
+      )
+    ).toBeDefined()
   })
 
   // An empty findings list over a scan that never ran would read as "clean".
   it('says the scan did not run rather than none found when unavailable', async () => {
     mount({ ...cleanReport, available: false, casesScanned: 0 })
 
-    expect(await screen.findByText(/Not run/)).toBeDefined()
+    expect(
+      await screen.findByText('Not run: the database or the signing key was not available.')
+    ).toBeDefined()
     expect(screen.queryByText(/None found/)).toBeNull()
   })
 
@@ -521,7 +545,7 @@ describe('DiagnosticsPanel unreconciled deletions', () => {
     expect(await screen.findByText('Not scanned')).toBeDefined()
     expect(screen.getByText('Broken Chain')).toBeDefined()
     expect(screen.getByText('Entry hash mismatch')).toBeDefined()
-    expect(screen.getByText(/Nothing is claimed about deletions in that case/)).toBeDefined()
+    expect(screen.getByText('Nothing is claimed about deletions in that Case.')).toBeDefined()
     // The clean bill has to be absent, the way it is for available: false. It
     // was not: the sentence keys only on findings.length, so the panel asserted
     // "every capture the manifests record as deleted is gone" across zero
@@ -539,9 +563,11 @@ describe('DiagnosticsPanel unreconciled deletions', () => {
       unscanned: [{ caseId: 'case-9', caseName: 'Missing Manifest', reason: 'manifest is missing' }]
     })
 
-    expect(await screen.findByText(/None found across 2 verified cases/)).toBeDefined()
-    expect(screen.getByText(/This says nothing about the cases listed below/)).toBeDefined()
-    expect(screen.getByText(/The scan reads archived cases as well as active ones/)).toBeDefined()
+    expect(
+      await screen.findByText(
+        'None found in 2 Cases whose Manifest chain verifies, archived ones included.'
+      )
+    ).toBeDefined()
     expect(screen.queryByText(/is gone from the database/)).toBeNull()
   })
 

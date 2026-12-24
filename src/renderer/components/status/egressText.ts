@@ -23,8 +23,9 @@ export function egressIndicatorText(egress: EgressSetting, vpnSeen: boolean | un
     case 'tor':
       return egress.label ? `Tor: ${egress.label}` : 'Tor'
     case 'unavailable':
-      // The saved Egress could not be read, so nothing goes out until one is chosen (#1695).
-      return 'Egress unknown · nothing sent'
+      // The saved Egress could not be read (#1695). Settings → Network says what that stops and
+      // what it does not, so the text here claims neither and sends the Operator there.
+      return 'Egress unknown · see Settings'
   }
 }
 

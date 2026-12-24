@@ -91,6 +91,13 @@ function report(width: number) {
   act(() => reportWidth(width))
 }
 
+// Radix replaces the strip's button with a new element in an effect after the strip first shows,
+// so each click takes the button from the document in the same step. An element that findByRole
+// returned can already be out of the document, where a click on it reaches nothing.
+function clickExpand() {
+  fireEvent.click(screen.getByRole('button', { name: 'Expand the Capture Session panel' }))
+}
+
 beforeEach(() => {
   reportWidth = stubResizeObserverWithWidth()
   useAppStore.setState({ sessionActive: true, dismissedLaunchNotice: null })
@@ -142,7 +149,8 @@ describe('CaptureSessionDock', () => {
   it('opens the panel over the screen from the strip, and closes it on Escape', async () => {
     mount()
     report(FITS - 1)
-    fireEvent.click(await screen.findByRole('button', { name: 'Expand the Capture Session panel' }))
+    await screen.findByTestId('capture-session-strip')
+    clickExpand()
     const overlay = await screen.findByRole('dialog', { name: 'Capture Session' })
     expect(within(overlay).getByRole('list', { name: 'Tabs' })).toBeTruthy()
     expect(screen.getByTestId('screen')).toBeTruthy()
@@ -155,14 +163,14 @@ describe('CaptureSessionDock', () => {
   it('closes the overlay when its control hands over, and when the rail comes to fit', async () => {
     mount()
     report(FITS - 1)
-    const expand = await screen.findByRole('button', { name: 'Expand the Capture Session panel' })
-    fireEvent.click(expand)
+    await screen.findByTestId('capture-session-strip')
+    clickExpand()
     const overlay = await screen.findByRole('dialog', { name: 'Capture Session' })
     fireEvent.click(within(overlay).getByRole('button', { name: 'Stop…' }))
     expect(screen.queryByRole('dialog', { name: 'Capture Session' })).toBeNull()
     act(() => useAppStore.getState().setStopConfirmOpen(false))
 
-    fireEvent.click(expand)
+    clickExpand()
     await screen.findByRole('dialog', { name: 'Capture Session' })
     report(FITS)
     expect(await screen.findByTestId('capture-session-rail')).toBeTruthy()

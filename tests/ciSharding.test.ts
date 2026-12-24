@@ -1231,10 +1231,14 @@ describe('the checks around the shard files', () => {
   )
 })
 
+type Range = { start: { line: number; column: number } }
 type FileCoverageData = {
   path: string
-  statementMap: Record<string, { start: { line: number; column: number } }>
+  statementMap: Record<string, Range>
+  branchMap: Record<string, { locations: Range[] }>
   s: Record<string, number>
+  f: Record<string, number>
+  b: Record<string, number[]>
   all?: boolean
 }
 type ReportedMap = {
@@ -1255,12 +1259,12 @@ describe('the shard-safe coverage provider', () => {
   const openProvider = async () =>
     (await shardSafeCoverage.getProvider()) as unknown as OpenProvider
 
+  const range = (line: number) => ({ start: { line, column: 0 }, end: { line, column: 9 } })
+
   // One file's coverage, with a statement on each of the given lines.
   const fileCoverage = (path: string, hits: number, lines: number[], all?: true) => ({
     path,
-    statementMap: Object.fromEntries(
-      lines.map((line, i) => [i, { start: { line, column: 0 }, end: { line, column: 9 } }])
-    ),
+    statementMap: Object.fromEntries(lines.map((line, i) => [i, range(line)])),
     fnMap: {},
     branchMap: {},
     s: Object.fromEntries(lines.map((_, i) => [i, hits])),
@@ -1268,6 +1272,17 @@ describe('the shard-safe coverage provider', () => {
     b: {},
     ...(all ? { all } : {})
   })
+
+  // The provider, set to hand back the map it would report from a merge.
+  const mergingProvider = async () => {
+    const provider = await openProvider()
+    provider.options = { include: undefined, excludeAfterRemap: false }
+    const reported: { coverageMap: ReportedMap; allTestsRun?: boolean }[] = []
+    provider.generateReports = async (coverageMap, allTestsRun) => {
+      reported.push({ coverageMap, allTestsRun })
+    }
+    return { provider, reported }
+  }
 
   it('is the v8 provider behind the stock worker hooks', async () => {
     expect(Object.keys(shardSafeCoverage).sort()).toEqual([
@@ -1290,12 +1305,7 @@ describe('the shard-safe coverage provider', () => {
   })
 
   it('merges shards so that real coverage replaces a placeholder, not adds to it', async () => {
-    const provider = await openProvider()
-    provider.options = { include: undefined, excludeAfterRemap: false }
-    const reported: { coverageMap: ReportedMap; allTestsRun?: boolean }[] = []
-    provider.generateReports = async (coverageMap, allTestsRun) => {
-      reported.push({ coverageMap, allTestsRun })
-    }
+    const { provider, reported } = await mergingProvider()
     const loaded = __filename
     const deleted = join(dir, 'deleted-since-the-shard-ran.ts')
 
@@ -1316,16 +1326,91 @@ describe('the shard-safe coverage provider', () => {
     expect(merged.s).toEqual({ 0: 4, 1: 4 })
     expect(merged.all).toBeUndefined()
   })
+
+  it('adds up the hits of shards that report a file the same way, entry by entry', async () => {
+    const { provider, reported } = await mergingProvider()
+    const loaded = __filename
+    // Two branches that start at one position, as the React Compiler emits for one source
+    // expression. Istanbul matches branches by that position, and would keep one of the two.
+    const compiled = (s: number[], f: number, b: number[][]) => ({
+      path: loaded,
+      statementMap: { 0: range(1), 1: range(2) },
+      fnMap: { 0: { name: 'Banner', decl: range(1), loc: range(1), line: 1 } },
+      branchMap: {
+        0: { type: 'cond-expr', line: 2, loc: range(2), locations: [range(2), range(3)] },
+        1: { type: 'cond-expr', line: 2, loc: range(2), locations: [range(2), range(4)] }
+      },
+      s: { 0: s[0], 1: s[1] },
+      f: { 0: f },
+      b: { 0: b[0], 1: b[1] }
+    })
+
+    await provider.mergeReports([
+      {
+        [loaded]: compiled([1, 0], 1, [
+          [1, 0],
+          [0, 1]
+        ])
+      },
+      {
+        [loaded]: compiled([2, 3], 2, [
+          [0, 2],
+          [3, 0]
+        ])
+      },
+      {
+        [loaded]: compiled([0, 4], 0, [
+          [5, 0],
+          [0, 0]
+        ])
+      }
+    ])
+
+    const merged = reported[0].coverageMap.fileCoverageFor(loaded).toJSON()
+    expect(Object.keys(merged.branchMap)).toEqual(['0', '1'])
+    expect(merged.s).toEqual({ 0: 3, 1: 7 })
+    expect(merged.f).toEqual({ 0: 3 })
+    expect(merged.b).toEqual({ 0: [6, 2], 1: [3, 1] })
+  })
+
+  it('leaves a file that two shards transformed differently to the merge one run uses', async () => {
+    const { provider, reported } = await mergingProvider()
+    const loaded = __filename
+
+    // Both reports number their statements 0 and 1, but they are not the same statements,
+    // so the hits of one must not be added to the other by number.
+    await provider.mergeReports([
+      { [loaded]: fileCoverage(loaded, 1, [1, 2]) },
+      { [loaded]: fileCoverage(loaded, 4, [10, 20]) }
+    ])
+
+    const merged = reported[0].coverageMap.fileCoverageFor(loaded).toJSON()
+    const hitsByLine = Object.entries(merged.statementMap).map(([id, statement]) => [
+      statement.start.line,
+      merged.s[id]
+    ])
+    expect(hitsByLine.sort(([a], [b]) => a - b)).toEqual([
+      [1, 1],
+      [2, 1],
+      [10, 4],
+      [20, 4]
+    ])
+  })
 })
 
 type Totals = { total: number; covered: number }
 type Summary = Record<string, Record<'lines' | 'statements' | 'functions' | 'branches', Totals>>
 
 describe('coverage merged from shards', () => {
+  // Two tests that between them meet both ways a merge of shards can miscount a file. Each
+  // loads a compiled component the other does not, and both load the extension banner.
   const TESTS = [
-    'tests/components/PersonasSection.test.tsx',
-    'tests/components/MhtmlViewer.test.tsx'
+    'tests/components/DashboardExtensionVersion.test.tsx',
+    'tests/components/TourEntryPoints.test.tsx'
   ]
+  const source = (path: string) => join(ROOT, 'src/renderer/components', path)
+  const LOADED_BY_ONE = [source('dashboard/Dashboard.tsx'), source('settings/About.tsx')]
+  const LOADED_BY_BOTH = source('dashboard/ExtensionBanner.tsx')
   const METRICS = ['lines', 'statements', 'functions', 'branches'] as const
 
   // The repository config with the thresholds off: two test files cannot meet them, and a
@@ -1383,7 +1468,7 @@ describe('coverage merged from shards', () => {
     JSON.parse(readFileSync(join(reports, 'coverage-summary.json'), 'utf8')) as Summary
 
   it(
-    'counts every file as one unsharded run does, across the jsdom and node transforms',
+    'counts every file as one unsharded run does, whether one shard loaded it, both or neither',
     { timeout: 120_000 },
     async () => {
       const config = writeConfig()
@@ -1430,11 +1515,19 @@ describe('coverage merged from shards', () => {
       ).toMatchObject({ ok: true })
       // A shard reports only the files its tests loaded, and neither test loads main-process
       // code. The merge is what adds the files no shard loaded.
-      for (const index of [1, 2]) {
-        const blob = readFileSync(join(blobs, `blob-${index}-2.json`), 'utf8')
+      const shardBlobs = [1, 2].map((index) =>
+        readFileSync(join(blobs, `blob-${index}-2.json`), 'utf8')
+      )
+      for (const blob of shardBlobs) {
         expect(blob).toContain('/src/renderer/components/')
         expect(blob).not.toContain('/src/main/')
       }
+      // Which shards report a file. The comparison below covers a file loaded by one shard
+      // and a file loaded by both only while the two tests still load these that way.
+      const shardsReporting = (file: string) =>
+        shardBlobs.flatMap((blob, i) => (blob.includes(JSON.stringify(file)) ? [i + 1] : []))
+      expect(LOADED_BY_ONE.map(shardsReporting).sort()).toEqual([[1], [2]])
+      expect(shardsReporting(LOADED_BY_BOTH)).toEqual([1, 2])
 
       const merge = await vitest(config, '1', `--merge-reports=${blobs}`, ...coverageTo('merged'))
       expect(merge).toMatch(/Test Files {2}2 passed \(2\)/)
@@ -1442,12 +1535,10 @@ describe('coverage merged from shards', () => {
       const unsharded = readSummary(reports('unsharded'))
       const merged = readSummary(reports('merged'))
       const files = Object.keys(unsharded)
-      // The two components were loaded by a jsdom test, most of the tree by none.
-      const component = join(ROOT, 'src/renderer/components/settings/PersonasSection.tsx')
-      expect(unsharded[component].functions.covered).toBeGreaterThan(0)
-      expect(
-        unsharded[join(ROOT, 'src/renderer/components/captures/MhtmlViewer.tsx')].functions.covered
-      ).toBeGreaterThan(0)
+      // The three components were loaded by a jsdom test, most of the tree by none.
+      for (const component of [...LOADED_BY_ONE, LOADED_BY_BOTH]) {
+        expect(unsharded[component].statements.covered, component).toBeGreaterThan(0)
+      }
       expect(files.length).toBeGreaterThan(500)
       expect(
         files.filter((file) => unsharded[file].statements.covered === 0).length
@@ -1471,13 +1562,25 @@ describe('coverage merged from shards', () => {
       // A file no test loaded is marked as a placeholder in both reports, and a loaded one
       // is not. The mark is what lets real coverage of a file replace its placeholder.
       const unloaded = join(ROOT, 'src/main/ipcHandlers.ts')
+      const readFinal = (name: string) =>
+        JSON.parse(readFileSync(join(reports(name), 'coverage-final.json'), 'utf8')) as Record<
+          string,
+          { all?: boolean; branchMap: Record<string, { locations: unknown[] }> }
+        >
       for (const name of ['unsharded', 'merged']) {
-        const final = JSON.parse(
-          readFileSync(join(reports(name), 'coverage-final.json'), 'utf8')
-        ) as Record<string, { all?: boolean }>
+        const final = readFinal(name)
         expect(final[unloaded].all, name).toBe(true)
-        expect(final[component].all, name).toBeUndefined()
+        for (const component of [...LOADED_BY_ONE, LOADED_BY_BOTH]) {
+          expect(final[component].all, name).toBeUndefined()
+        }
       }
+
+      // The banner still holds branches that start at one position, which is the case a
+      // merge by position miscounts. Without one, the comparison above no longer covers it.
+      const starts = Object.values(readFinal('unsharded')[LOADED_BY_BOTH].branchMap).map((branch) =>
+        JSON.stringify(branch.locations[0])
+      )
+      expect(new Set(starts).size).toBeLessThan(starts.length)
     }
   )
 })

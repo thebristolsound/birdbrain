@@ -15,12 +15,21 @@
 // once, against the files every shard loaded between them. Each such entry is also marked
 // `all`, which istanbul's merge reads as a placeholder that real coverage of the same file
 // replaces. The stock v8 provider never sets it; the istanbul provider does.
+//
+// A second defect sits in the merge of two shards that both loaded a file. Istanbul matches
+// the two reports' branches by the position of each branch's first arm. The compiler emits
+// several branches for one source expression, which all map back to that one position, so
+// the merge keeps one of them and drops the rest, and the file ends with fewer branches than
+// one run counts. Two shards that transformed a file the same way report the same branches
+// in the same order, so their hit counts are added entry by entry here and nothing is matched.
 import { existsSync } from 'node:fs'
 import v8CoverageModule from '@vitest/coverage-v8'
 import type { V8CoverageProvider } from '@vitest/coverage-v8/dist/provider.js'
 import type { CoverageProvider } from 'vitest/node'
 
 type CoverageMap = ReturnType<V8CoverageProvider['createCoverageMap']>
+type FileCoverage = ReturnType<CoverageMap['fileCoverageFor']>
+type FileCoverageData = FileCoverage['data']
 
 // The members the subclass below uses. The declaration file marks
 // getCoverageMapForUncoveredFiles private, which hides it from a subclass. The built class
@@ -35,6 +44,42 @@ interface OpenV8CoverageProvider extends Pick<V8CoverageProvider, InheritedMembe
 const markAsPlaceholders = (coverageMap: CoverageMap): CoverageMap => {
   for (const file of coverageMap.files()) coverageMap.fileCoverageFor(file).data.all = true
   return coverageMap
+}
+
+// Whether two reports of one file list the same statements, functions and branches in the
+// same order, which they do when both came from the same transform of the file. A
+// placeholder is left to istanbul's merge, which replaces it, and so is `bT`, which only the
+// istanbul provider writes.
+const sameLayout = (a: FileCoverageData, b: FileCoverageData): boolean =>
+  !a.all &&
+  !b.all &&
+  !a.bT &&
+  !b.bT &&
+  JSON.stringify([a.statementMap, a.fnMap, a.branchMap]) ===
+    JSON.stringify([b.statementMap, b.fnMap, b.branchMap])
+
+const addHits = (into: FileCoverageData, from: FileCoverageData): void => {
+  for (const id of Object.keys(into.s)) into.s[id] += from.s[id]
+  for (const id of Object.keys(into.f)) into.f[id] += from.f[id]
+  for (const id of Object.keys(into.b)) {
+    into.b[id] = into.b[id].map((hits, arm) => hits + from.b[id][arm])
+  }
+}
+
+// Adds one shard's coverage to the merged map. A file two shards transformed differently,
+// one under each project, still goes through istanbul's merge, as it does within one run.
+const mergeShard = (coverageMap: CoverageMap, shard: CoverageMap): void => {
+  const merged = new Set(coverageMap.files())
+  for (const file of shard.files()) {
+    const incoming = shard.fileCoverageFor(file)
+    if (!merged.has(file)) {
+      coverageMap.addFileCoverage(incoming)
+      continue
+    }
+    const existing = coverageMap.fileCoverageFor(file)
+    if (sameLayout(existing.data, incoming.data)) addHits(existing.data, incoming.data)
+    else existing.merge(incoming)
+  }
 }
 
 const createProvider = async (): Promise<CoverageProvider> => {
@@ -52,7 +97,11 @@ const createProvider = async (): Promise<CoverageProvider> => {
 
     override async mergeReports(coverageMaps: unknown[]): Promise<void> {
       const coverageMap = this.createCoverageMap()
-      for (const coverage of coverageMaps) coverageMap.merge(coverage as CoverageMap)
+      for (const coverage of coverageMaps) {
+        const shard = this.createCoverageMap()
+        shard.merge(coverage as CoverageMap)
+        mergeShard(coverageMap, shard)
+      }
       if (this.options.include != null) {
         coverageMap.merge(
           markAsPlaceholders(await super.getCoverageMapForUncoveredFiles(coverageMap.files()))

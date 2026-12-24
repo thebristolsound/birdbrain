@@ -64,6 +64,7 @@ const LAYER = [RECT, ARROW, REDACT, PIN]
 let editor: ReturnType<typeof useAnnotationEditor>
 let editable: boolean
 const onPinClick = vi.fn()
+const onReset = vi.fn()
 
 function Harness() {
   editor = useAnnotationEditor({
@@ -85,6 +86,7 @@ function Harness() {
       onMove={editor.moveSelected}
       onShapeChange={editor.updateShape}
       onPinClick={onPinClick}
+      onResetView={onReset}
       onDraftBegin={editor.beginDraft}
       onDraftExtend={editor.extendDraft}
       onDraftCommit={editor.commitDraft}
@@ -111,6 +113,7 @@ beforeEach(() => {
   editable = true
   under = null
   onPinClick.mockReset()
+  onReset.mockReset()
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
     this: HTMLCanvasElement
   ) {
@@ -1174,5 +1177,53 @@ describe('touch', () => {
     act(() => editor.select('p'))
     tap([1000, 1000], null)
     expect(editor.selectedIds).toEqual([])
+  })
+})
+
+describe('a double-click on empty space (#2584)', () => {
+  const doubleClick = (p: Point) => {
+    click(p, null)
+    press(p, null, { detail: 2 })
+    release(p, { detail: 2 })
+  }
+
+  it.each(['rect', 'arrow', 'highlight', 'label', 'draw', 'redact', 'pin'] as const)(
+    'never moves the view under the %s tool',
+    (tool) => {
+      pick(tool)
+      doubleClick([1000, 1000])
+      expect(onReset).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['select', 'hand'] as const)('resets the view under the %s tool', (tool) => {
+    pick(tool)
+    doubleClick([1000, 1000])
+    expect(onReset).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['redact', 'select', 'hand'] as const)(
+    'is not two quick drags in different places under the %s tool',
+    (tool) => {
+      pick(tool)
+      press([900, 900], null, { detail: 1 })
+      move([1000, 1000])
+      release([1000, 1000], { detail: 1 })
+      press([400, 1200], null, { detail: 1 })
+      move([500, 1300])
+      release([500, 1300], { detail: 1 })
+      expect(onReset).not.toHaveBeenCalled()
+    }
+  )
+
+  it('resets the view while reading, but not for two quick clicks in different places', () => {
+    editable = false
+    rerender(<Harness />)
+    click([900, 900], null, { detail: 1 })
+    click([400, 1200], null, { detail: 1 })
+    expect(onReset).not.toHaveBeenCalled()
+    // Konva pairs clicks, so the pair it hears as one double-click starts here.
+    doubleClick([900, 900])
+    expect(onReset).toHaveBeenCalledTimes(1)
   })
 })

@@ -810,14 +810,17 @@ export function AnnotationCanvas(props: Props) {
     (e: Konva.KonvaEventObject<MouseEvent>) => {
       const stage = e.target.getStage()
       if (!stage) return
+      // Konva counts any two clicks on one shape, or on empty space, within 400 ms, however far
+      // apart and even with a key press and a tool change between them. The platform's own count
+      // says it was one double-click.
+      if (e.evt.detail < 2) return
       if (!isEmpty(e.target, stage)) {
-        // Konva counts any two clicks on one shape within 400 ms, even with a key press and a
-        // tool change between them. The platform's own count says it was one double-click.
-        if (editable && tool === 'select' && e.evt.detail >= 2) {
-          reopenLabel(e.target)
-        }
+        if (editable && tool === 'select') reopenLabel(e.target)
         return
       }
+      // Two quick presses with a drawing tool draw. Moving the view under them would put the next
+      // shape, such as a Redaction, off what it is aimed at (#2584).
+      if (editable && tool !== 'select' && tool !== 'hand') return
       onResetView?.()
     },
     [onResetView, editable, tool, shapes, onSelect, onDraftBegin, members]

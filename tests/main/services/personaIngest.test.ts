@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Readable } from 'stream'
@@ -9,13 +9,14 @@ import { initStorage, ensureCaseDir } from '@main/services/storage'
 import {
   createCaptureLifecycle,
   ingestMhtmlCapture,
+  PersonaRowGoneError,
   type IngestParams,
   type IngestResult
 } from '@main/services/captureLifecycle'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase } from '@main/services/db/caseRepo'
 import { getCapture } from '@main/services/db/captureRepo'
-import { createPersona, updatePersona } from '@main/services/db/personaRepo'
+import { createPersona, softDeletePersona, updatePersona } from '@main/services/db/personaRepo'
 import { initManifest, verifyManifestChain } from '@main/services/manifest'
 import type { SelectorLifecycle } from '@main/services/selectorLifecycle'
 
@@ -24,7 +25,8 @@ vi.mock('@main/services/tlsCertChain', async (importOriginal) => {
   return { ...actual, fetchCertChain: vi.fn(async () => null) }
 })
 
-// No registry row has this id, so a label on the entry can only be the one the caller passed.
+// The registry row with this id has another label, so a label on the entry can only be the one the
+// caller passed.
 const PERSONA = { id: 'persona-row-id', label: 'Pseudonym A' }
 
 const selectorLifecycle = { runActiveSelectorsForCapture: vi.fn() } as unknown as SelectorLifecycle
@@ -56,6 +58,9 @@ describe.each(INGESTS)('the Persona on a capture entry, through %s', (_name, ing
     await initDatabase(':memory:')
     caseId = createCase({ name: 'Persona ingest' }).id
     ensureCaseDir(caseId)
+    getDb()
+      .prepare("INSERT INTO personas (id, label, notes, created_at) VALUES (?, ?, '', ?)")
+      .run(PERSONA.id, 'Label in the registry', '2026-11-01T00:00:00.000Z')
     caseDir = join(tempDir, 'captures', caseId)
     initManifest(caseDir)
   })
@@ -165,6 +170,25 @@ describe.each(INGESTS)('the Persona on a capture entry, through %s', (_name, ing
       personaLabel: 'Label at acquisition'
     })
     expect(verifyManifestChain(caseDir).valid).toBe(true)
+  })
+
+  it('stores a background Capture whose Persona is deleted, whose row still stands', async () => {
+    softDeletePersona(PERSONA.id)
+    const { capture } = await ingest(params({ persona: PERSONA }))
+    expect(getCapture(capture.id)).toMatchObject({ personaId: PERSONA.id })
+  })
+
+  it('refuses a background Capture whose Persona has no row, and writes nothing', async () => {
+    await ingest(params())
+    const before = manifestText()
+    getDb().prepare('DELETE FROM personas WHERE id = ?').run(PERSONA.id)
+    const refused = await ingest(
+      params({ persona: PERSONA, captureId: 'refused', textContent: 'extracted text' })
+    ).catch((err: unknown) => err)
+    expect(refused).toBeInstanceOf(PersonaRowGoneError)
+    expect(manifestText()).toBe(before)
+    expect(getCapture('refused')).toBeUndefined()
+    expect(readdirSync(caseDir).filter((name) => name.startsWith('refused'))).toEqual([])
   })
 
   it.each([

@@ -163,6 +163,9 @@ describe('the Capture row and signed entry each writer produces', () => {
   }
 
   async function ingestEveryShape(): Promise<void> {
+    getDb()
+      .prepare("INSERT INTO personas (id, label, notes, created_at) VALUES (?, ?, '', ?)")
+      .run('persona-row-id', 'Pseudonym A', NOW)
     await lifecycle.ingest(params(BARE, { extensionVersion: '1.4.0' }))
     await lifecycle.ingest(
       params(FULL, {

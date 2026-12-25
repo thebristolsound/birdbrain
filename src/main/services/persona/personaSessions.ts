@@ -56,7 +56,8 @@ function resolveSession(personaId: string, deps: PersonaSessionDeps): Session {
 
 // The session a background render under the Persona loads its page on. The
 // queue has read the Persona as live, runs one render on the session at a time,
-// and holds a delete until that render has ended (`withPersonaStopped`).
+// and holds a delete, or the clear after a restore, until that render has ended
+// (`withPersonaStopped`).
 export function openRenderSession(personaId: string, deps: PersonaSessionDeps = {}): Session {
   return resolveSession(personaId, deps)
 }
@@ -234,24 +235,31 @@ export function removeOrphanedPartitions(userDataPath: string, deps: OrphanSweep
   if (removed > 0) logger.info('persona', 'persona.orphan_partitions_cleared')
 }
 
-// After a snapshot restore the orphan's session may already be open, so its
-// storage is cleared through the session; the empty folder goes at the next
-// startup.
+// After a restore the orphan's session may already be open, so its storage is
+// cleared through the session; the empty folder goes at the next startup. A
+// render may still be running on it, so each clear is handed to `whileStopped`,
+// the queue's `withPersonaStopped`. Every orphan is handed over in the turn of
+// the call: one waiting behind another's clear would leave its render going.
 export async function clearOrphanedPartitions(
   userDataPath: string,
+  whileStopped: (personaId: string, clear: () => Promise<void>) => Promise<void>,
   deps: OrphanSweepDeps = {}
 ): Promise<void> {
   const orphans = findOrphans(userDataPath, deps)
   if (!orphans) return
   let cleared = 0
-  for (const id of orphans) {
-    try {
-      await serialised(id, () => resolveSession(id, deps).clearStorageData())
-      cleared += 1
-    } catch (err) {
-      logger.warn('persona', 'persona.orphan_partition_clear_failed', undefined, err)
-    }
-  }
+  await Promise.all(
+    orphans.map(async (id) => {
+      try {
+        await whileStopped(id, () =>
+          serialised(id, () => resolveSession(id, deps).clearStorageData())
+        )
+        cleared += 1
+      } catch (err) {
+        logger.warn('persona', 'persona.orphan_partition_clear_failed', undefined, err)
+      }
+    })
+  )
   if (cleared > 0) logger.info('persona', 'persona.orphan_partitions_cleared')
 }
 

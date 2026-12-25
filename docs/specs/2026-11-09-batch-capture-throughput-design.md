@@ -251,7 +251,8 @@ still rendering in any state, or not at all, so the pass first writes that job's
 `running` under its attempt's Capture id; the job then ends as it would have, and a resume does not
 render it a second time, unless the job ended while the restore had the database closed, when no row
 is written back. A job whose Case the restored copy lacks gets no row, and its ingest fails as it
-does after a Case delete.
+does after a Case delete. A job whose Persona the restored copy lacks is stopped and ends
+`cancelled`, as a Persona delete ends it, before the Persona's session is cleared.
 
 A restore can also start with no database open, after one that left the file unreadable. The
 session's jobs cannot be read then, so none of them is sent a `failed` event.

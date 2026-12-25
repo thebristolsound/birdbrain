@@ -277,12 +277,15 @@ describe('a restore that drops the Persona of a running job', () => {
 
   const jobOf = (id: string) => backgroundJobRepo.getJob(id)!
 
+  // `db:restore` also answers for a dialog the Operator cancelled.
+  type RestoreAnswer = DbRestoreResult | { restored: false }
+
   // Runs `restore` until its restored copy is open and the queue has been told, then a little
   // longer, so a clear that waits for nothing has run.
   async function untilRestored(
     service: RecaptureService,
-    restore: (service: RecaptureService) => Promise<DbRestoreResult>
-  ): Promise<{ restoring: Promise<DbRestoreResult> }> {
+    restore: (service: RecaptureService) => Promise<RestoreAnswer>
+  ): Promise<{ restoring: Promise<RestoreAnswer> }> {
     const finishRestore = vi.spyOn(service, 'finishRestore')
     const restoring = restore(service)
     await vi.waitFor(() => expect(finishRestore).toHaveBeenCalledTimes(1))

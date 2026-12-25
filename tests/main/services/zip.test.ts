@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'crypto'
 import {
+  fsyncSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   unlinkSync,
@@ -13,14 +15,21 @@ import {
 } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import { RENAME_ATTEMPTS, RENAME_RETRY_MS } from '@main/services/db/renameRetry'
 import { createStoredZip, writeStoredZip, type ZipEntrySource } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import { seededBytes } from '../../helpers/seededBytes'
 
-// writeSync writes as fs does, unless a test makes it take fewer bytes than it was handed.
+// These act as fs does, unless a test makes writeSync take fewer bytes than it was handed, or
+// makes the flush or the move fail.
 vi.mock('fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs')>()
-  return { ...actual, writeSync: vi.fn(actual.writeSync) }
+  return {
+    ...actual,
+    fsyncSync: vi.fn(actual.fsyncSync),
+    renameSync: vi.fn(actual.renameSync),
+    writeSync: vi.fn(actual.writeSync)
+  }
 })
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
@@ -60,6 +69,10 @@ function chunkedSource(bytes: Buffer, onPull: (handedOut: number) => void = () =
   } satisfies ZipEntrySource
 }
 
+function fsError(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${code}: refused by the test`), { code })
+}
+
 describe('stored zip', () => {
   let dir: string
 
@@ -71,6 +84,8 @@ describe('stored zip', () => {
   })
 
   afterEach(() => {
+    vi.mocked(fsyncSync).mockReset()
+    vi.mocked(renameSync).mockReset()
     vi.mocked(writeSync).mockReset()
     vi.useRealTimers()
     rmSync(dir, { recursive: true, force: true })
@@ -247,5 +262,80 @@ describe('stored zip', () => {
 
     expect(readFileSync(out).equals(createStoredZip(KNOWN_ENTRIES()))).toBe(true)
     expect(readdirSync(dir)).toEqual(['out.zip'])
+  })
+
+  it('flushes the package after its last byte is written and before it is moved', () => {
+    writeStoredZip(join(dir, 'out.zip'), KNOWN_ENTRIES())
+
+    const writes = vi.mocked(writeSync).mock
+    const flushes = vi.mocked(fsyncSync).mock
+    const moves = vi.mocked(renameSync).mock
+    expect(flushes.calls).toEqual([[writes.calls[0][0]]])
+    expect(flushes.invocationCallOrder[0]).toBeGreaterThan(Math.max(...writes.invocationCallOrder))
+    expect(flushes.invocationCallOrder[0]).toBeLessThan(moves.invocationCallOrder[0])
+  })
+
+  it('moves nothing and leaves no file when the flush fails', () => {
+    vi.mocked(fsyncSync).mockImplementation(() => {
+      throw fsError('EIO')
+    })
+
+    expect(() => writeStoredZip(join(dir, 'out.zip'), KNOWN_ENTRIES())).toThrow(fsError('EIO'))
+    expect(renameSync).not.toHaveBeenCalled()
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it.each(['EPERM', 'EBUSY', 'EACCES'])(
+    'writes the package when a move refused with %s is then allowed',
+    (code) => {
+      const out = join(dir, 'out.zip')
+      vi.mocked(renameSync).mockImplementationOnce(() => {
+        throw fsError(code)
+      })
+
+      expect(() => writeStoredZip(out, KNOWN_ENTRIES())).not.toThrow()
+      expect(readFileSync(out).equals(createStoredZip(KNOWN_ENTRIES()))).toBe(true)
+      expect(readdirSync(dir)).toEqual(['out.zip'])
+    }
+  )
+
+  it('gives up after a bounded number of refused moves and leaves no file', () => {
+    vi.mocked(renameSync).mockImplementation(() => {
+      throw fsError('EBUSY')
+    })
+
+    expect(() => writeStoredZip(join(dir, 'out.zip'), KNOWN_ENTRIES())).toThrow(fsError('EBUSY'))
+    expect(renameSync).toHaveBeenCalledTimes(RENAME_ATTEMPTS)
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('waits between attempts, so a file held for a moment is still moved', async () => {
+    const { renameSync: rename } = await vi.importActual<typeof import('fs')>('fs')
+    const out = join(dir, 'out.zip')
+    let heldUntil: number | undefined
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      heldUntil ??= performance.now() + RENAME_RETRY_MS
+      if (performance.now() < heldUntil) throw fsError('EBUSY')
+      rename(from, to)
+    })
+
+    expect(() => writeStoredZip(out, KNOWN_ENTRIES())).not.toThrow()
+    expect(readdirSync(dir)).toEqual(['out.zip'])
+  })
+
+  it.each([
+    { code: 'EPERM', attempts: RENAME_ATTEMPTS },
+    { code: 'ENOSPC', attempts: 1 }
+  ])('leaves an earlier export as it was when the move fails with $code', ({ code, attempts }) => {
+    const out = join(dir, 'out.zip')
+    writeFileSync(out, 'an earlier export')
+    vi.mocked(renameSync).mockImplementation(() => {
+      throw fsError(code)
+    })
+
+    expect(() => writeStoredZip(out, KNOWN_ENTRIES())).toThrow(fsError(code))
+    expect(renameSync).toHaveBeenCalledTimes(attempts)
+    expect(readdirSync(dir)).toEqual(['out.zip'])
+    expect(readFileSync(out, 'utf-8')).toBe('an earlier export')
   })
 })

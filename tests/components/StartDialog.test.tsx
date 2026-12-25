@@ -53,9 +53,11 @@ const PROXY: EgressSetting = {
   label: 'Harbor relay'
 }
 const DIRECT: EgressSetting = { kind: 'direct' }
-const NO_VPN_LINE =
-  'VPN not seen. Birdbrain sees this computer’s network path, not your browser’s. A VPN set up ' +
-  'only in your browser is not seen.'
+const VPN_CAVEAT =
+  'Birdbrain sees this computer’s network path, not your browser’s. A VPN set up only in your ' +
+  'browser is not seen.'
+// What the dialog says while a warning is due.
+const NO_VPN_LINE = `VPN not seen. ${VPN_CAVEAT}`
 const SUMMARY: LaunchedBrowserSummary = {
   family: 'chrome',
   label: 'Google Chrome',
@@ -182,6 +184,21 @@ function launchButton(name: RegExp | string = /^Launch/): HTMLButtonElement {
 
 function muteBox(body: HTMLElement): HTMLInputElement | null {
   return within(body).queryByRole('checkbox', { name: 'Do not warn on this network' })
+}
+
+// With no warning due, the words alone are in view and the caveat is behind their "i".
+function expectCaveatBehindTip(line: HTMLElement) {
+  expect(line.textContent).toBe('VPN not seeni')
+  expect(within(line).getByRole('img', { name: VPN_CAVEAT }).title).toBe(VPN_CAVEAT)
+}
+
+// The port mode checkbox, which Advanced hides until it is pressed.
+async function portModeBox(body: HTMLElement): Promise<HTMLInputElement> {
+  const advanced = await within(body).findByRole('button', { name: 'Advanced' })
+  if (advanced.getAttribute('aria-expanded') !== 'true') fireEvent.click(advanced)
+  return within(body).getByRole('checkbox', {
+    name: /Use a loopback port for this Capture Session/
+  }) as HTMLInputElement
 }
 
 function resetStore() {
@@ -423,6 +440,13 @@ describe('StartDialog: the Persona picker', () => {
   }
   const DOCK: Persona = { ...PIER, id: 'p-dock', label: 'Dock Watch' }
 
+  const LIMITS =
+    'A cookie with no expiry date may be gone once the launched browser closes. ' +
+    'Signing in by hand in a launched browser does not carry over to background Captures.'
+
+  const describedBy = (field: HTMLElement): string | null | undefined =>
+    document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent
+
   async function personaSelect(body: HTMLElement): Promise<HTMLSelectElement> {
     await within(body).findByRole('option', { name: 'Pier Clerk' })
     return within(body).getByRole('combobox', { name: 'Persona' }) as HTMLSelectElement
@@ -439,8 +463,8 @@ describe('StartDialog: the Persona picker', () => {
         .map((o) => o.textContent)
     ).toEqual(['None', 'Pier Clerk', 'Dock Watch'])
     expect(select.value).toBe('')
-    expect(body.textContent).toContain('ProfileNew profile, deleted on close')
-    expect(within(body).queryByTestId('launch-persona-limits')).toBeNull()
+    expect(describedBy(select)).toBe('New profile, deleted on close')
+    expect(within(body).queryByRole('img', { name: LIMITS })).toBeNull()
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(CHROME.executablePath, { connection: 'pipe' })
@@ -451,15 +475,14 @@ describe('StartDialog: the Persona picker', () => {
     const { launch } = mount({ personas: [PIER, DOCK] })
     open()
     const body = await dialog()
-    fireEvent.change(await personaSelect(body), { target: { value: DOCK.id } })
-    expect(body.textContent).toContain("ProfileDock Watch's profile, kept on close")
+    const select = await personaSelect(body)
+    fireEvent.change(select, { target: { value: DOCK.id } })
+    expect(describedBy(select)).toBe('Profile kept on close')
     expect(body.textContent).not.toContain('deleted on close')
-    // #1833, accepted answer 3: the Personas screen's two limits, as one line, where signing in by
-    // hand begins.
-    expect(within(body).getByTestId('launch-persona-limits').textContent).toBe(
-      'A cookie with no expiry date may be gone once the launched browser closes. ' +
-        'Signing in by hand in a launched browser does not carry over to background Captures.'
-    )
+    // #1833, accepted answer 3: the Personas screen's two limits, where signing in by hand begins.
+    // They are behind the "i" beside the label, and not in the form's text.
+    expect(within(body).getByRole('img', { name: LIMITS }).title).toBe(LIMITS)
+    expect(body.textContent).not.toContain('A cookie with no expiry date')
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
       expect(launch).toHaveBeenCalledWith(CHROME.executablePath, {
@@ -473,9 +496,10 @@ describe('StartDialog: the Persona picker', () => {
     const { launch } = mount({ egress: DIRECT, personas: [PIER, DOCK] })
     open()
     const body = await dialog()
-    fireEvent.change(await personaSelect(body), { target: { value: DOCK.id } })
-    fireEvent.click(within(body).getByRole('checkbox', { name: /Use a loopback port/ }))
-    expect(body.textContent).toContain("ProfileDock Watch's profile, kept on close")
+    const select = await personaSelect(body)
+    fireEvent.change(select, { target: { value: DOCK.id } })
+    fireEvent.click(await portModeBox(body))
+    expect(describedBy(select)).toBe('Profile kept on close')
     // The accounts the kept profile already holds are exposed, not only those signed in now.
     expect(within(body).getByTestId('launch-port-mode-warning').textContent).toContain(
       "That includes every account already signed in on a Persona's profile, not only the " +
@@ -556,7 +580,8 @@ describe('StartDialog (S2)', () => {
     expect(within(body).queryByRole('button', { name: 'Launch' })).toBeNull()
   })
 
-  // The copy cut of 2026-11-16: the dialog keeps the one consequence, in view, and holds no tip.
+  // The whole of what the form says with nothing to warn about: the choices, and one line on how
+  // long the profile lasts. What a site can tell is behind the "i" beside the title.
   it.each([
     [
       'joining a session through a Proxy',
@@ -566,7 +591,7 @@ describe('StartDialog (S2)', () => {
       'Launch and join'
     ],
     ['starting one on a Direct Egress', DIRECT, false, 'EgressDirect', 'Launch']
-  ])('says only what a site can tell and how long the profile lasts, %s', async (...row) => {
+  ])('says no more than the choices and how long the profile lasts, %s', async (...row) => {
     const [, egress, sessionActive, egressRow, button] = row
     mount({ egress })
     useAppStore.setState({ sessionActive })
@@ -574,25 +599,25 @@ describe('StartDialog (S2)', () => {
     const body = await dialog()
     await within(body).findByRole('option', { name: 'Brave' })
     await waitFor(() => expect(body.textContent).toContain(egressRow))
-    await waitFor(() => expect(body.textContent).toContain('OperatorA. Marsh'))
+    await waitFor(() => expect(body.textContent).toContain('Operator: A. Marsh'))
     expect(body.textContent).toBe(
-      'Launch a browser for Ferry Line' +
-        'Sites can tell that software drives this browser.' +
-        'BrowserGoogle ChromeBrave149.0.7827.55from its last launch' +
-        'PersonaNone' +
-        'ProfileNew profile, deleted on close' +
+      'Launch a browser for Ferry Linei' +
+        'BrowserGoogle ChromeBraveVersion at its last launch: 149.0.7827.55' +
+        'PersonaNoneNew profile, deleted on close' +
         egressRow +
-        'OperatorA. Marsh' +
-        // State 17's opt-in, off (ADR-0034, amended 2026-12-01).
-        'Use a loopback port for this Capture Session' +
-        'Use when a site refuses to sign you in over the default connection.' +
         // What the Capture Session captures without a click, nothing by default (#600).
         'Capture without a click' +
         'NothingEvery page that loadsPages a Selector matches' +
-        'Cancel' +
+        // Holds state 17's opt-in (ADR-0034, amended 2026-12-01).
+        'Advanced' +
+        'Operator: A. MarshCancel' +
         button
     )
-    expect(within(body).queryByRole('img')).toBeNull()
+    expect(
+      within(body)
+        .getAllByRole('img')
+        .map((tip) => tip.title)
+    ).toEqual(['Sites can tell that software drives this browser.'])
   })
 
   it('shows a Direct Egress with no label', async () => {
@@ -613,15 +638,16 @@ describe('StartDialog (S2)', () => {
     mount({ browsers: [CHROME, BRAVE, chosen] })
     open()
     const body = await dialog()
-    expect(await within(body).findByText('from its last launch')).toBeDefined()
-    expect(within(body).getByText('149.0.7827.55')).toBeDefined()
+    expect((await within(body).findByTitle('Version at its last launch')).textContent).toBe(
+      'Version at its last launch: 149.0.7827.55'
+    )
     expect(
       within(body).getByRole('option', { name: 'Brave Origin · /opt/brave-origin-bin/brave' })
     ).toBeDefined()
     fireEvent.change(within(body).getByRole('combobox', { name: 'Browser' }), {
       target: { value: BRAVE.executablePath }
     })
-    expect(within(body).getByText('not launched yet')).toBeDefined()
+    expect(within(body).queryByTitle('Version at its last launch')).toBeNull()
   })
 
   it('shows the one browser found as text, with its version, and launches it', async () => {
@@ -631,8 +657,9 @@ describe('StartDialog (S2)', () => {
     const only = await within(body).findByTestId('launch-browser-only')
     expect(only.textContent).toBe('Google Chrome')
     expect(within(body).queryByRole('combobox', { name: 'Browser' })).toBeNull()
-    expect(within(body).getByText('149.0.7827.55')).toBeDefined()
-    expect(within(body).getByText('from its last launch')).toBeDefined()
+    expect(within(body).getByTitle('Version at its last launch').textContent).toBe(
+      'Version at its last launch: 149.0.7827.55'
+    )
     await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
@@ -857,8 +884,7 @@ describe('StartDialog (S2)', () => {
     mount({ egress: DIRECT, vpnSeen: false })
     open()
     const body = await dialog()
-    const line = await within(body).findByTestId('launch-no-vpn')
-    expect(line.textContent).toBe(NO_VPN_LINE)
+    expectCaveatBehindTip(await within(body).findByTestId('launch-no-vpn'))
   })
 
   it('shows no such line while a VPN is seen, and asks nothing under a proxy', async () => {
@@ -1045,8 +1071,8 @@ describe('StartDialog (S2)', () => {
       expect(within(body).queryByRole('button', { name: 'Launch without VPN' })).toBeNull()
       expect(within(body).queryByRole('button', { name: 'Set up a proxy' })).toBeNull()
       expect(muteBox(body)).toBeNull()
-      // The line follows the VPN status, which has not changed.
-      expect(within(body).getByTestId('launch-no-vpn').textContent).toBe(NO_VPN_LINE)
+      // The words follow the VPN status, which has not changed.
+      expectCaveatBehindTip(within(body).getByTestId('launch-no-vpn'))
       fireEvent.click(launchButton('Launch'))
       await waitFor(() => expect(launch).toHaveBeenCalledTimes(2))
       expect(checkVpnWarning).toHaveBeenCalledTimes(3)
@@ -1241,7 +1267,7 @@ describe('StartDialog (S2)', () => {
       const { body, checkVpnWarning, answerVpnWarning, launch } = await unwarned({
         vpnSeen: false
       })
-      expect((await within(body).findByTestId('launch-no-vpn')).textContent).toBe(NO_VPN_LINE)
+      expectCaveatBehindTip(await within(body).findByTestId('launch-no-vpn'))
       expect(within(body).queryByRole('button', { name: 'Set up a proxy' })).toBeNull()
       expect(muteBox(body)).toBeNull()
       fireEvent.click(launchButton('Launch'))
@@ -1685,19 +1711,26 @@ describe('StartDialog (S2)', () => {
       const { launch } = mount({ browsers: [CHROME], egress: DIRECT })
       open()
       const body = await dialog()
-      const box = (await within(body).findByRole('checkbox', {
-        name: /Use a loopback port for this Capture Session/
-      })) as HTMLInputElement
+      const advanced = await within(body).findByRole('button', { name: 'Advanced' })
+      expect(advanced.getAttribute('aria-expanded')).toBe('false')
+      expect(within(body).queryByRole('checkbox')).toBeNull()
+      const box = await portModeBox(body)
+      expect(advanced.getAttribute('aria-expanded')).toBe('true')
       expect(box.checked).toBe(false)
       expect(box.disabled).toBe(false)
       expect(within(body).queryByTestId('launch-port-mode-warning')).toBeNull()
-      expect(body.textContent).toContain(SITES_CAN_TELL)
+      expect(within(body).getByRole('img', { name: SITES_CAN_TELL })).toBeDefined()
 
       fireEvent.click(box)
-      expect(body.textContent).not.toContain(SITES_CAN_TELL)
+      expect(within(body).queryByRole('img', { name: SITES_CAN_TELL })).toBeNull()
       const warning = within(body).getByTestId('launch-port-mode-warning')
       expect(warning.textContent).toBe('Port modei' + WARNING)
       expect(within(warning).getByRole('img').getAttribute('title')).not.toContain('which signal')
+
+      // Closing Advanced hides the box, never the warning about what it turned on.
+      fireEvent.click(advanced)
+      expect(within(body).queryByRole('checkbox')).toBeNull()
+      expect(within(body).getByTestId('launch-port-mode-warning')).toBe(warning)
 
       await waitFor(() => expect(launchButton('Launch').disabled).toBe(false))
       fireEvent.click(launchButton('Launch'))
@@ -1715,13 +1748,14 @@ describe('StartDialog (S2)', () => {
       useAppStore.setState({ sessionActive: true })
       open()
       const body = await dialog()
-      const box = (await within(body).findByRole('checkbox', {
-        name: /Use a loopback port/
-      })) as HTMLInputElement
+      // The warning is in view before Advanced is opened.
+      expect((await within(body).findByTestId('launch-port-mode-warning')).textContent).toContain(
+        WARNING
+      )
+      const box = await portModeBox(body)
       expect(box.checked).toBe(true)
       expect(box.disabled).toBe(true)
-      expect(within(body).getByTestId('launch-port-mode-warning').textContent).toContain(WARNING)
-      expect(body.textContent).not.toContain(SITES_CAN_TELL)
+      expect(within(body).queryByRole('img', { name: SITES_CAN_TELL })).toBeNull()
       await waitFor(() => expect(launchButton('Launch and join').disabled).toBe(false))
       fireEvent.click(launchButton('Launch and join'))
       await waitFor(() =>
@@ -1738,9 +1772,7 @@ describe('StartDialog (S2)', () => {
       useAppStore.setState({ sessionActive: true })
       open()
       const body = await dialog()
-      const box = (await within(body).findByRole('checkbox', {
-        name: /Use a loopback port/
-      })) as HTMLInputElement
+      const box = await portModeBox(body)
       expect(box.checked).toBe(false)
       expect(box.disabled).toBe(true)
       expect(within(body).queryByTestId('launch-port-mode-warning')).toBeNull()

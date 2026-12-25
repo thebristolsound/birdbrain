@@ -250,12 +250,14 @@ test.describe('Capture list row height', () => {
     // Each point is measured from the glyph, not from the target, so it does not move with
     // the target's size. Five pixels up and left of the star is past the two pixels of padding
     // the button had before, and three pixels up and left of the box is past the checkbox it
-    // was before. The star's click needs the full 24 pixels and the checkbox's needs at least
-    // 20; the test above holds both to 24.
-    const favorite = item.getByRole('button', { name: 'Favorite capture' })
+    // was before. The test above holds both targets to 24 pixels; this one shows that a
+    // click beside the glyph reaches them.
+    const favorite = item.getByRole('button', { name: 'Favorite capture', exact: true })
+    await expect(favorite).toBeVisible()
     await clickBesideGlyph(favorite, 'capture-favorite-glyph', 5)
     await expect(item.getByRole('button', { name: 'Unfavorite capture' })).toBeVisible()
     const checkbox = item.getByTestId('capture-select-checkbox')
+    await expect(checkbox).toHaveAttribute('aria-checked', 'false')
     await clickBesideGlyph(checkbox, 'capture-select-glyph', 3)
     await expect(checkbox).toHaveAttribute('aria-checked', 'true')
   })

@@ -12,6 +12,14 @@ import { createRequire } from 'module'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 
+// CI jobs that never load better-sqlite3 under Electron (lint, typecheck, build, the report
+// merges) set this, so their install skips this rebuild against Electron and the download of
+// Electron's headers. The package's own install script still builds it for Node.
+if (process.env.BIRDBRAIN_SKIP_NATIVE_REBUILD === '1') {
+  console.log('Skipping native rebuild (BIRDBRAIN_SKIP_NATIVE_REBUILD=1)')
+  process.exit(0)
+}
+
 const require = createRequire(import.meta.url)
 const sqlite3Dir = dirname(require.resolve('better-sqlite3/package.json'))
 const electronVersion = require('electron/package.json').version

@@ -1,0 +1,65 @@
+name: Set up apt mirrors
+description: >-
+  Points apt at the Ubuntu mirrors that answer over HTTPS and gives it retries and short acquire
+  timeouts, so a dark or stalled mirror cannot spend the time budget of the step that installs.
+
+runs:
+  using: composite
+  steps:
+    # Azure's Ubuntu mirror is first in the runner image's list. When it goes dark, apt burns most
+    # of a step's timeout failing over and has none left to install: the cap meant to stop a hang
+    # kills a run that was recovering (#620, and the same mirror behind #475 and #539).
+    #
+    # The mirror list is /etc/apt/apt-mirrors.txt, not sources.list: the image points its sources
+    # at `mirror+file:/etc/apt/apt-mirrors.txt`, so a rewrite of sources.list alone names no
+    # mirror and changes nothing. A CI run with only that rewrite still fetched from Azure
+    # throughout, seen in the e2e job log. The sources are rewritten as well for an image that
+    # names Azure there directly.
+    #
+    # The list is replaced, never emptied or deleted: an empty mirror list breaks apt outright.
+    # It is replaced only with mirrors that answered a probe over HTTPS. On 2026-11-11 the
+    # ubuntu-24.04 runners could not reach the Ubuntu hosts on port 80 for hours while HTTPS
+    # worked, so a swap to plain http timed out every apt step on main and on every open PR.
+    # When no probe answers, the stock list is the only one that might still work, so it stays.
+    #
+    # apt ships with no retries and no acquire timeout, so a mirror that accepts the connection
+    # and then stops sending blocks until something else kills the job. On 2026-08-15 that cost
+    # the e2e job 19m13s and read as a failing gate (#475). Retries are the fix; the timeouts are
+    # what make a retry reachable. The translation, DEP-11 and command-not-found indexes are
+    # downloads that no install in CI reads.
+    - name: Prefer mirrors that answer over HTTPS
+      shell: bash
+      run: |
+        codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+        live=()
+        for mirror in \
+          https://archive.ubuntu.com/ubuntu \
+          https://mirrors.edge.kernel.org/ubuntu \
+          https://mirror.math.princeton.edu/pub/ubuntu; do
+          if curl -fsI --max-time 4 "$mirror/dists/$codename/InRelease" > /dev/null; then
+            live+=("$mirror")
+          fi
+        done
+        if (( ${#live[@]} > 0 )); then
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            for i in "${!live[@]}"; do
+              printf '%s\tpriority:%s\n' "${live[i]}" "$((i + 1))"
+            done > "$RUNNER_TEMP/apt-mirrors.txt"
+            sudo cp "$RUNNER_TEMP/apt-mirrors.txt" /etc/apt/apt-mirrors.txt
+          fi
+          for sources in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            if [ -f "$sources" ]; then
+              sudo sed -i "s|http://azure.archive.ubuntu.com/ubuntu|${live[0]}|g" "$sources"
+            fi
+          done
+        else
+          echo '::warning::No Ubuntu mirror answered over HTTPS; apt keeps the runner mirror list.'
+        fi
+        sudo tee /etc/apt/apt.conf.d/80-birdbrain-ci > /dev/null <<'CONF'
+        Acquire::Retries "3";
+        Acquire::http::Timeout "5";
+        Acquire::https::Timeout "5";
+        Acquire::Languages "none";
+        Acquire::IndexTargets::deb::DEP-11::DefaultEnabled "false";
+        Acquire::IndexTargets::deb::CNF::DefaultEnabled "false";
+        CONF

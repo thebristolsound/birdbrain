@@ -3,6 +3,7 @@ import { resolve } from 'path'
 import react from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 import { reactCompilerBabel } from './scripts/react-compiler'
+import { WeightedShardSequencer } from './scripts/weighted-shard-sequencer'
 
 // Vitest's defaults are 5 s per test and 10 s per hook. Under the full suite with coverage,
 // tests that take about 100 ms alone have crossed both (evidencePackage, export),
@@ -10,6 +11,16 @@ import { reactCompilerBabel } from './scripts/react-compiler'
 // project: `extends: false` below means a root-level value would not reach them.
 const TEST_TIMEOUT_MS = 15_000
 const HOOK_TIMEOUT_MS = 30_000
+
+// A CI shard job runs one part of the suite and writes a blob for the merge job. Its coverage
+// is partial, so it writes no report and checks no threshold: the merge job does both over
+// the whole suite. The variable alone must not switch thresholds off, since a merge or an
+// unsharded run that inherited it would then pass with no gate. It counts only on a command
+// line that carries --shard and no --merge-reports.
+const hasFlag = (name: string) =>
+  process.argv.some((arg) => arg === name || arg.startsWith(`${name}=`))
+const isShardRun =
+  process.env.BIRDBRAIN_VITEST_SHARD === '1' && hasFlag('--shard') && !hasFlag('--merge-reports')
 
 export default defineConfig({
   plugins: [react()],
@@ -25,8 +36,13 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['tests/**/*.test.{ts,tsx}', 'src/packages/**/tests/**/*.test.{ts,mts,cts,tsx}'],
+    // Splits a --shard run by recorded duration. An unsharded run never calls it.
+    sequence: { sequencer: WeightedShardSequencer },
     coverage: {
-      provider: 'v8',
+      // The v8 provider, with the two changes that make coverage merged from shards equal
+      // coverage from one run. The module's header gives the defect.
+      provider: 'custom',
+      customProviderModule: './scripts/shard-v8-coverage-provider',
       // 'json' emits coverage-final.json (per-statement hit counts), which
       // scripts/diff-coverage.mjs needs to score only the lines a PR changed.
       reporter: ['text', 'html', 'json-summary', 'json'],
@@ -38,6 +54,7 @@ export default defineConfig({
         'src/renderer/**/*.{ts,tsx}',
         'src/packages/**/*.{ts,mts,cts}',
         'scripts/coverage-badge.mjs',
+        'scripts/ci/**/*.mjs',
         'scripts/slop-audit/**/*.mjs',
         'scripts/repo-health/**/*.mjs',
         'scripts/roadmap/**/*.mjs',
@@ -130,7 +147,9 @@ export default defineConfig({
           functions: 90,
           branches: 90
         }
-      }
+      },
+      // Last, so that it replaces the reporters and thresholds above on a shard run only.
+      ...(isShardRun ? { reporter: [], thresholds: undefined } : {})
     },
     // Since Vitest 5 an inline project extends the config that declares it by
     // default, which merges the root include/plugins into both projects and

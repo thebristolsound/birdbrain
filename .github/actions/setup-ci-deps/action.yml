@@ -1,0 +1,128 @@
+name: Set up CI dependencies
+description: >-
+  Installs pnpm, the pinned Node and the dependencies. Restores the pnpm store from the Actions
+  cache, and the Electron binary and node-gyp headers for the jobs that ask for them.
+
+inputs:
+  electron:
+    description: "'true' downloads the Electron binary. A job that never starts Electron skips it."
+    default: 'false'
+  native:
+    description: "'true' rebuilds better-sqlite3 for Electron. A job that never loads it there skips that."
+    default: 'false'
+  save-pnpm-store:
+    description: "'true' saves the pnpm store, off pull requests, when the restore missed."
+    default: 'false'
+  save-electron-cache:
+    description: "'true' saves the Electron binary and node-gyp headers, off pull requests, when the restore missed."
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    # No `cache: pnpm`: that saves the store from every job that misses. The steps below restore
+    # it everywhere and save it from the one job that asks.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+
+    - name: Resolve pnpm store and Electron version
+      id: meta
+      shell: bash
+      env:
+        NEED_ELECTRON_VERSION: ${{ inputs.electron == 'true' || inputs.native == 'true' }}
+      run: |
+        store="$(pnpm store path --silent)"
+        echo "store=$store" >> "$GITHUB_OUTPUT"
+        if [ "$NEED_ELECTRON_VERSION" != true ]; then exit 0; fi
+        # The Electron and node-gyp cache keys carry this version, so a lockfile that names no
+        # version or two stops the job: a key built on a guess would restore the wrong binary.
+        node <<'NODE' >> "$GITHUB_OUTPUT"
+        const { readFileSync } = require('node:fs')
+        const lock = readFileSync('pnpm-lock.yaml', 'utf8')
+        const keys = lock.matchAll(/^  '?electron@([^':(\s]+)'?:$/gm)
+        const versions = new Set([...keys].map(([, version]) => version))
+        if (versions.size !== 1) {
+          const found = [...versions].join(', ') || 'none'
+          console.error(`::error::Expected one electron version in pnpm-lock.yaml, found: ${found}`)
+          process.exit(1)
+        }
+        console.log(`electron_version=${[...versions][0]}`)
+        NODE
+
+    - name: Restore pnpm store
+      id: pnpm_cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.meta.outputs.store }}
+        key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}
+        restore-keys: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore Electron binary cache
+      id: electron_cache
+      if: inputs.electron == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/electron
+        key: electron-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.electron_version }}
+
+    - name: Restore node-gyp headers cache
+      id: node_gyp_cache
+      if: inputs.native == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/node-gyp
+        key: node-gyp-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.meta.outputs.electron_version }}
+
+    - name: Install dependencies
+      shell: bash
+      env:
+        WANT_ELECTRON: ${{ inputs.electron }}
+        WANT_NATIVE: ${{ inputs.native }}
+      run: |
+        # Electron's install script and scripts/ensure-electron.mjs skip the download on any
+        # non-empty value, '0' and 'false' included, so the variable is unset, never set to a
+        # "no", when the binary is wanted.
+        if [ "$WANT_ELECTRON" = true ]; then
+          unset ELECTRON_SKIP_BINARY_DOWNLOAD
+        else
+          export ELECTRON_SKIP_BINARY_DOWNLOAD=1
+        fi
+        if [ "$WANT_NATIVE" = true ]; then
+          unset BIRDBRAIN_SKIP_NATIVE_REBUILD
+        else
+          export BIRDBRAIN_SKIP_NATIVE_REBUILD=1
+        fi
+        pnpm install --frozen-lockfile
+
+    # None of the three saves runs on a pull request: GitHub scopes a cache saved there to that
+    # pull request, so each one would add to the cache quota what main and the other pull
+    # requests cannot restore. A push to main saves, and every pull request restores from it.
+    - name: Save Electron binary cache
+      if: >-
+        inputs.electron == 'true' && inputs.save-electron-cache == 'true' &&
+        github.event_name != 'pull_request' && steps.electron_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/electron
+        key: ${{ steps.electron_cache.outputs.cache-primary-key }}
+
+    - name: Save node-gyp headers cache
+      if: >-
+        inputs.native == 'true' && inputs.save-electron-cache == 'true' &&
+        github.event_name != 'pull_request' && steps.node_gyp_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/node-gyp
+        key: ${{ steps.node_gyp_cache.outputs.cache-primary-key }}
+
+    - name: Save pnpm store
+      if: >-
+        inputs.save-pnpm-store == 'true' && github.event_name != 'pull_request' &&
+        steps.pnpm_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.meta.outputs.store }}
+        key: ${{ steps.pnpm_cache.outputs.cache-primary-key }}

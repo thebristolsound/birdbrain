@@ -5,6 +5,11 @@ version: 2
 # updates are what keep them current — it rewrites the SHA and the trailing version
 # comment together.
 #
+# `/` reads .github/workflows/ and an action file at the root, nothing deeper. A composite
+# action under .github/actions/ pins its own actions, and Dependabot reads those only when the
+# action's directory is listed, so each one is named in `directories` below.
+# tests/ciWorkflowSharding.test.ts fails when one is left out.
+#
 # Known gap: Dependabot *vulnerability alerts* do not cover SHA-pinned actions, only
 # version-range ones. These weekly version PRs are therefore the only automated signal
 # for a compromised or patched action; an advisory affecting a pinned action will not
@@ -37,7 +42,10 @@ version: 2
 # before it is relied on again.
 updates:
   - package-ecosystem: github-actions
-    directory: '/'
+    directories:
+      - '/'
+      - '/.github/actions/setup-ci-deps'
+      - '/.github/actions/setup-apt-mirrors'
     schedule:
       interval: weekly
     commit-message:

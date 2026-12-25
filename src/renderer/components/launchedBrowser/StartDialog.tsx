@@ -386,7 +386,7 @@ export function StartDialog() {
           data-testid="launch-start-dialog"
         >
           <div className="flex items-center gap-1.5">
-            <DialogTitle className="min-w-0">
+            <DialogTitle className="min-w-0 break-words">
               {picking ? 'Launch a browser' : `Launch a browser for ${caseName}`}
             </DialogTitle>
             {!launching && !portMode.checked && <InfoTip text={AUTOMATION_TIP} />}

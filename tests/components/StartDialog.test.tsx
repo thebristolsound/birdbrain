@@ -684,6 +684,16 @@ describe('StartDialog (S2)', () => {
     await waitFor(() => expect(document.activeElement).toBe(launchButton('Launch')))
   })
 
+  // With nothing to choose and Launch held, the "i" beside the title is the first Tab stop.
+  it('puts the focus on the first control, not on the "i", while the launch is refused', async () => {
+    mount({ browsers: [CHROME], status: { state: 'open', browser: SUMMARY } })
+    open()
+    const body = await dialog()
+    await within(body).findByRole('status')
+    await within(body).findByTestId('launch-browser-only')
+    expect(document.activeElement).toBe(within(body).getByRole('combobox', { name: 'Persona' }))
+  })
+
   it('leaves the focus on the Case when it asks which Case and one browser was found', async () => {
     mount({ browsers: [CHROME], cases: [FERRY, HARBOR] })
     act(() => useAppStore.getState().openStartDialogPicker())

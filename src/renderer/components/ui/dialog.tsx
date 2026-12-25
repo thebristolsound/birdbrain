@@ -124,7 +124,10 @@ function useModalFocus(
     // and record no opener rather than a node inside the dialog.
     if (content.contains(active)) return
     openerRef.current = active
-    const firstInside = tabbables(content)[0] ?? content
+    // An "i" mark (InfoTip) is a Tab stop, never where a dialog lands: it holds a remark, not a
+    // control.
+    const firstInside =
+      tabbables(content).find((el) => el.getAttribute('role') !== 'img') ?? content
     firstInside.focus()
   }, [open, contentRef])
 

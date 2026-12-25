@@ -442,7 +442,7 @@ describe('ensureCaseFields', () => {
   })
 })
 
-describe('moving to fields/2', () => {
+describe('moving to a new extractor version', () => {
   const IMAGE_PAGE = mhtml(
     '<html><body><a href="https://Tollgate-Ledger.example.com/pay">' +
       '<img src="https://cdn.tollgate-ledger.example.com/pay.png" alt="Pay"></a></body></html>'
@@ -485,14 +485,35 @@ describe('moving to fields/2', () => {
 
     // The pass takes the newer Capture first; the older still answers from fields/1.
     expect(midway).toEqual([
-      [newer, 'fields/2'],
+      [newer, FIELD_EXTRACTOR_VERSION],
       [older, 'fields/1']
     ])
     for (const id of [older, newer]) {
-      expect(getExhibitSearchBuild(id)?.extractor).toBe('fields/2')
+      expect(getExhibitSearchBuild(id)?.extractor).toBe(FIELD_EXTRACTOR_VERSION)
       expect(fieldRows(id).filter((row) => row.field === 'image.src')).toHaveLength(1)
     }
     expectIndexInStep()
+  })
+
+  it('builds on Case open a Capture whose build failed under the version before', async () => {
+    const id = capture(caseId)
+    const store = storeOf(new Map([[`${id}.mhtml`, IMAGE_PAGE]]))
+    buildExhibitFields(id, {
+      readArtifact: () => {
+        throw new Error('the parser threw')
+      }
+    })
+    expect(await ensureCaseFields(caseId, store)).toEqual({ indexed: 0, noSource: 0, failed: 0 })
+    getDb()
+      .prepare("UPDATE exhibit_search_builds SET extractor = 'fields/2' WHERE exhibit_id = ?")
+      .run(id)
+
+    expect(await ensureCaseFields(caseId, store)).toEqual({ indexed: 1, noSource: 0, failed: 0 })
+    expect(getExhibitSearchBuild(id)).toMatchObject({
+      outcome: 'built',
+      extractor: FIELD_EXTRACTOR_VERSION
+    })
+    expect(fieldRows(id).filter((row) => row.field === 'link.href')).toHaveLength(1)
   })
 })
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import type { Capture } from '@shared/types'
 import { linksFromMhtml, readCaptureLinks } from '@main/services/captureLinks'
 import { CAPTURE_LINK_BUDGETS } from '@main/services/htmlParts'
+import { elementsSearched, SVG_SELECT_IN_TABLE } from '../../helpers/htmlParserInputs'
 
 // Known answers for the Links tab's parser (#1708 D12, D13).
 
@@ -400,6 +401,21 @@ describe('linksFromMhtml', () => {
         })
       ).toMatchObject({ skippedParts: { tooLarge: 0, overPartCount: 0, overTotalSize: 0 } })
     })
+  })
+
+  it('reads the links of a page with an SVG select in a table cell', () => {
+    const links = linksOf(`<a href="/before">Before</a>${SVG_SELECT_IN_TABLE}`)
+    expect(links.map(({ href, text }) => ({ href, text }))).toEqual([
+      { href: 'https://news.example/before', text: 'Before' }
+    ])
+  })
+
+  it('reads a link around 4,000 elements without searching them for each one', () => {
+    const body = `<a href="/wide">${'<br>'.repeat(4000)}<img src="/i.png" alt="Pay"></a>`
+    expect(linksOf(body).map(({ href, text }) => ({ href, text }))).toEqual([
+      { href: 'https://news.example/wide', text: 'Pay' }
+    ])
+    expect(elementsSearched(() => linksOf(body))).toBeLessThan(100_000)
   })
 
   it('answers no links for a buffer that is not an MHTML', () => {

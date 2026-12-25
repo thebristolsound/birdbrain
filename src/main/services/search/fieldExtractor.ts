@@ -23,8 +23,9 @@ import {
 // from the stored page, and identity-bearing mail headers from the Extracted Text file.
 // `fields/2` (docs/plans/2026-10-10-case-investigation-engine.md, E11) adds four headers,
 // image addresses, tracking codes and cryptocurrency addresses from the stored page, and
-// email and web addresses from the Extracted Text. Pure: the caller reads the files, and
-// nothing here touches the database.
+// email and web addresses from the Extracted Text. `fields/3` records the same kinds, read
+// with parse5 8: malformed or SVG markup can give other spans, and a page parse5 7 failed on
+// can build. Pure: the caller reads the files, and nothing here touches the database.
 //
 // Every field keeps the span it came from, so a hit can be opened and checked against
 // the stored bytes. `value` is that span exactly as stored; `norm` is the search form.
@@ -33,7 +34,7 @@ import {
 // anchor uses.
 
 /** Stored on each build row. A change to what is extracted, or how, takes a new version. */
-export const FIELD_EXTRACTOR_VERSION = 'fields/2'
+export const FIELD_EXTRACTOR_VERSION = 'fields/3'
 
 // A run of header lines is a header block only when one of these names is in it, so
 // a few `Label: value` lines in ordinary page text are not read as mail headers.

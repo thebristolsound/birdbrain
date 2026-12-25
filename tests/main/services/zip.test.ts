@@ -15,7 +15,7 @@ import {
 } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { RENAME_ATTEMPTS, RENAME_RETRY_MS } from '@main/services/db/renameRetry'
+import { RENAME_ATTEMPTS } from '@main/services/db/renameRetry'
 import { createStoredZip, writeStoredZip, type ZipEntrySource } from '@main/services/zip'
 import { readStoredZip } from '@main/services/zipRead'
 import { seededBytes } from '../../helpers/seededBytes'
@@ -314,7 +314,8 @@ describe('stored zip', () => {
     const out = join(dir, 'out.zip')
     let heldUntil: number | undefined
     vi.mocked(renameSync).mockImplementation((from, to) => {
-      heldUntil ??= performance.now() + RENAME_RETRY_MS
+      // Fixed, not taken from the retry constants, so a wait cut too short fails here.
+      heldUntil ??= performance.now() + 100
       if (performance.now() < heldUntil) throw fsError('EBUSY')
       rename(from, to)
     })

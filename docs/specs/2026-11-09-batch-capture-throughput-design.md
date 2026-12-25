@@ -217,7 +217,8 @@ queued -> running -> stored
 queued -> held                   (startup, for a job queued in an earlier session)
 held -> queued                   (Operator resumes the job's Batch)
 queued | held -> cancelled
-running -> cancelled             (Operator cancel before ingest starts)
+running -> cancelled             (Operator cancel or Persona delete before ingest starts, or a
+                                  restore whose copy lacks the job's Persona)
 failed | cancelled -> queued     (Operator retry)
 ```
 

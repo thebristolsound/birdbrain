@@ -308,6 +308,9 @@ describe('received evidence (#1811)', () => {
     await activate(A)
     const plain = await addCapture(CASE_ID, A, 1)
     const persona = { id: 'persona-alice', label: 'Research account' }
+    getDb()
+      .prepare("INSERT INTO personas (id, label, notes, created_at) VALUES (?, ?, '', ?)")
+      .run(persona.id, persona.label, TIME)
     const { capture } = await ingestMhtmlCapture(
       {
         caseId: CASE_ID,

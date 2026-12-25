@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures/electronApp'
 
 type Page = import('@playwright/test').Page
+type Locator = import('@playwright/test').Locator
 
 // A capture row with no matching Selector must stand as tall as one with a chip,
 // at every list width, so the detailed list reads as a grid of equal rows.
@@ -83,6 +84,23 @@ async function createSelectors(
 function layoutBox(el: Element) {
   const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = el as HTMLElement
   return { left: offsetLeft, top: offsetTop, width: offsetWidth, height: offsetHeight }
+}
+
+// Clicks `by` pixels up and left of the glyph inside `target`. A row slides in when the list
+// opens, about a pixel a frame, so a point read from the page and clicked afterwards can land
+// beside the target. The offset from target to glyph does not change as the row slides, and
+// `click` finds the target again when it presses, and refuses a point the target does not take.
+// Its limit is the one an assertion has: without one, a refusal ends as a bare test timeout.
+async function clickBesideGlyph(target: Locator, glyphId: string, by: number) {
+  const position = await target.evaluate(
+    (el, { glyphId, by }) => {
+      const box = el.getBoundingClientRect()
+      const glyph = el.querySelector(`[data-testid="${glyphId}"]`)!.getBoundingClientRect()
+      return { x: glyph.x - box.x - by, y: glyph.y - box.y - by }
+    },
+    { glyphId, by }
+  )
+  await target.click({ position, timeout: 5000 })
 }
 
 const LONG_LABEL = 'Consignment reference on the haulage desk manifest pages'
@@ -232,16 +250,16 @@ test.describe('Capture list row height', () => {
     // Each point is measured from the glyph, not from the target, so it does not move with
     // the target's size. Five pixels up and left of the star is past the two pixels of padding
     // the button had before, and three pixels up and left of the box is past the checkbox it
-    // was before, so only a 24 pixel target takes either click.
-    const star = await item.getByTestId('capture-favorite-glyph').boundingBox()
-    await page.mouse.click(star!.x - 5, star!.y - 5)
+    // was before. The test above holds both targets to 24 pixels; this one shows that a
+    // click beside the glyph reaches them.
+    const favorite = item.getByRole('button', { name: 'Favorite capture', exact: true })
+    await expect(favorite).toBeVisible()
+    await clickBesideGlyph(favorite, 'capture-favorite-glyph', 5)
     await expect(item.getByRole('button', { name: 'Unfavorite capture' })).toBeVisible()
-    const box = await item.getByTestId('capture-select-glyph').boundingBox()
-    await page.mouse.click(box!.x - 3, box!.y - 3)
-    await expect(item.getByTestId('capture-select-checkbox')).toHaveAttribute(
-      'aria-checked',
-      'true'
-    )
+    const checkbox = item.getByTestId('capture-select-checkbox')
+    await expect(checkbox).toHaveAttribute('aria-checked', 'false')
+    await clickBesideGlyph(checkbox, 'capture-select-glyph', 3)
+    await expect(checkbox).toHaveAttribute('aria-checked', 'true')
   })
 
   test('a row without selector chips matches the height of a row with them', async ({ page }) => {

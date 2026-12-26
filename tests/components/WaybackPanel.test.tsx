@@ -124,8 +124,12 @@ afterEach(() => {
 })
 
 describe('WaybackPanel', () => {
-  it('waits for the operator before disclosing the URL to archive.org', () => {
+  it('waits for the operator before disclosing the URL to archive.org', async () => {
     renderPanel()
+    await act(async () => {})
+    expect(wayback.list).toHaveBeenCalled()
+    expect(screen.queryByTestId('wayback-pinned')).toBeNull()
+    expect(screen.queryByTestId('wayback-pins-error')).toBeNull()
     expect(screen.getByTestId('wayback-lookup-btn')).toBeDefined()
     expect(screen.getByTestId('wayback-idle')).toBeDefined()
     expect(screen.getByTestId('wayback-summary').textContent).toBe('Not looked up yet')
@@ -522,6 +526,7 @@ describe('pinned references (#914)', () => {
     renderPanel()
 
     await screen.findByTestId('wayback-pinned')
+    expect(screen.queryByTestId('wayback-pins-error')).toBeNull()
     const [row] = pinnedRows()
     expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Pinned to case'])
     expect(row.textContent).toContain('Jan 2, 2025')
@@ -537,13 +542,6 @@ describe('pinned references (#914)', () => {
     expect(wayback.lookup).not.toHaveBeenCalled()
     expect(egress.checkVpnWarning).not.toHaveBeenCalled()
     expect(useAppStore.getState().waybackSelection).toBeNull()
-  })
-
-  it('shows no pinned section, and the opening state, with no pins', async () => {
-    renderPanel()
-    await waitFor(() => expect(wayback.list).toHaveBeenCalled())
-    expect(screen.queryByTestId('wayback-pinned')).toBeNull()
-    expect(screen.getByTestId('wayback-idle')).toBeDefined()
   })
 
   it('opens a pinned snapshot, and selects it from the keyboard, before any lookup', async () => {

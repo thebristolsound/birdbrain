@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { initDatabase, closeDatabase, getDb } from '@main/services/db/core'
 import { createCase, updateCase } from '@main/services/db/caseRepo'
 import { insertCapture, setCaptureVerification } from '@main/services/db/captureRepo'
@@ -35,6 +35,49 @@ function seedNote(caseId: string, title: string, updatedAt: string): string {
   const note = createNote({ caseId, title, body: `${title} body` })
   setNoteUpdatedAt(note.id, updatedAt)
   return note.id
+}
+
+interface PlanStep {
+  id: number
+  parent: number
+  detail: string
+}
+
+// The plan of the statement listRecentActivity prepares, read through the prepare call because
+// the SQL is not exported.
+function recentActivityPlan(limit: number): PlanStep[] {
+  const prepare = vi.spyOn(getDb(), 'prepare')
+  let sql: string | undefined
+  try {
+    listRecentActivity(limit)
+    sql = prepare.mock.calls.map(([text]) => text).find((text) => text.includes('UNION ALL'))
+  } finally {
+    prepare.mockRestore()
+  }
+  if (sql === undefined) throw new Error('listRecentActivity prepared no UNION ALL statement')
+  return getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all({ limit }) as PlanStep[]
+}
+
+// The steps a step sits inside, innermost first.
+function ancestors(plan: PlanStep[], step: PlanStep): string[] {
+  const parent = plan.find(({ id }) => id === step.parent)
+  return parent ? [parent.detail, ...ancestors(plan, parent)] : []
+}
+
+// What encloses the step that reads `alias` in one source of the union, from the step out to that
+// source. The notes source reads a `c` of its own for a pin's Capture title, so the side is part
+// of the match.
+function enclosing(plan: PlanStep[], side: 'LEFT' | 'RIGHT', alias: string): string[] {
+  const reads = new RegExp(`^(?:SCAN|SEARCH) ${alias}(?: |$)`)
+  const found = plan
+    .filter(({ detail }) => reads.test(detail))
+    .map((step) => ancestors(plan, step))
+    .filter((details) => details.includes(side))
+  if (found.length !== 1) {
+    const steps = plan.map(({ detail }) => detail).join('\n')
+    throw new Error(`${found.length} steps read ${alias} under ${side}, expected 1:\n${steps}`)
+  }
+  return found[0].slice(0, found[0].indexOf(side))
 }
 
 describe('activityRepo.listRecentActivity', () => {
@@ -148,6 +191,16 @@ describe('activityRepo.listRecentActivity', () => {
     expect(listRecentActivity(3).map((e) => e.title)).toEqual(['note-5', 'capture-5', 'note-4'])
     // The default limit is what the dashboard asks for.
     expect(listRecentActivity()).toHaveLength(10)
+  })
+
+  // A result cut to the limit looks the same whether or not each source was cut first, so this
+  // reads the plan: SQLite keeps a source as a subquery of its own only while it has its LIMIT.
+  it('bounds each source before the union', () => {
+    const plan = recentActivityPlan(3)
+    const boundedSubquery = expect.stringMatching(/^(?:CO-ROUTINE|MATERIALIZE)\b/)
+
+    expect(enclosing(plan, 'LEFT', 'c')).toContainEqual(boundedSubquery)
+    expect(enclosing(plan, 'RIGHT', 'n')).toContainEqual(boundedSubquery)
   })
 
   it('clamps a limit that arrives out of range rather than trusting it', () => {

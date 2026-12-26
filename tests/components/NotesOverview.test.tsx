@@ -423,6 +423,75 @@ describe('NotesOverview list column', () => {
   })
 })
 
+// jsdom has no layout, so these cases show which row is scrolled and when. Where the row lands
+// on screen is e2e/dashboard-activity.spec.ts's to check (#688).
+describe("scrolls the requested note's row into view", () => {
+  const scrolled: Element[] = []
+  const scrollIntoView = vi.fn(function (this: Element) {
+    scrolled.push(this)
+  })
+
+  beforeEach(() => {
+    scrolled.length = 0
+    // jsdom has no scrollIntoView to spy on.
+    Element.prototype.scrollIntoView = scrollIntoView
+    notes = [
+      makeNote('a', 'Newest', { createdAt: '2026-08-03T00:00:00Z' }),
+      makeNote('b', 'Middle', { createdAt: '2026-08-02T00:00:00Z' }),
+      makeNote('c', 'Oldest', { createdAt: '2026-08-01T00:00:00Z' })
+    ]
+  })
+
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+
+  it('on arrival with the note already requested, once the notes have loaded', async () => {
+    useAppStore.getState().setSelectedNoteId('c')
+    renderNotes()
+    expect(screen.getByText('Loading notes…')).toBeTruthy()
+    expect(scrolled).toEqual([])
+
+    const row = await screen.findByTestId('note-row-c')
+
+    expect(row.getAttribute('aria-current')).toBe('true')
+    expect(scrolled).toEqual([row])
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+  })
+
+  it('when another note is requested while Notes is open', async () => {
+    useAppStore.getState().setSelectedNoteId('a')
+    renderNotes()
+    const row = await screen.findByTestId('note-row-c')
+    scrolled.length = 0
+    scrollIntoView.mockClear()
+
+    act(() => useAppStore.getState().setSelectedNoteId('c'))
+
+    await waitFor(() => expect(row.getAttribute('aria-current')).toBe('true'))
+    expect(scrolled).toEqual([row])
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+  })
+
+  it('but not again when a save refetches the list and the selection stays', async () => {
+    useAppStore.getState().setSelectedNoteId('c')
+    renderNotes()
+    const row = await screen.findByTestId('note-row-c')
+    expect(scrolled).toEqual([row])
+    scrolled.length = 0
+    const reads = list.mock.calls.length
+
+    const title = screen.getByLabelText('Note title')
+    fireEvent.change(title, { target: { value: 'Renamed' } })
+    fireEvent.blur(title)
+
+    expect(await within(row).findByText('Renamed')).toBeTruthy()
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(reads))
+    expect(screen.getByTestId('note-row-c')).toBe(row)
+    expect(scrolled).toEqual([])
+  })
+})
+
 describe('NotesOverview density', () => {
   // The list gap was a literal, so the list measured the same on every step
   // (#1540).

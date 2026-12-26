@@ -27,7 +27,7 @@ overrides:
 
 patchedDependencies:
   domutils@4.1.2:
-    hash: 703b69221d9bbf90d2273505ea9aa7d710dae17bc3bb5281159232934d991cad
+    hash: ed7676801afd76019428b50c5497e53184c63420a712f274d04e20b26dc0331b
     path: patches/domutils@4.1.2.patch
   node-gyp@12.4.0:
     hash: 0ae11273bd2140b571dac986a8aaa59cd1f4dd20ea1caf92687efc65830f4a48
@@ -10262,14 +10262,14 @@ snapshots:
       css-what: 6.2.2
       domelementtype: 2.3.0
       domhandler: 5.0.3
-      domutils: 4.1.2(patch_hash=703b69221d9bbf90d2273505ea9aa7d710dae17bc3bb5281159232934d991cad)
+      domutils: 4.1.2(patch_hash=ed7676801afd76019428b50c5497e53184c63420a712f274d04e20b26dc0331b)
 
   cheerio@1.2.0:
     dependencies:
       cheerio-select: 2.1.0
       dom-serializer: 2.0.0
       domhandler: 5.0.3
-      domutils: 4.1.2(patch_hash=703b69221d9bbf90d2273505ea9aa7d710dae17bc3bb5281159232934d991cad)
+      domutils: 4.1.2(patch_hash=ed7676801afd76019428b50c5497e53184c63420a712f274d04e20b26dc0331b)
       encoding-sniffer: 0.2.1
       htmlparser2: 10.1.0
       parse5: 8.1.1
@@ -10408,7 +10408,7 @@ snapshots:
       boolbase: 1.0.0
       css-what: 6.2.2
       domhandler: 5.0.3
-      domutils: 4.1.2(patch_hash=703b69221d9bbf90d2273505ea9aa7d710dae17bc3bb5281159232934d991cad)
+      domutils: 4.1.2(patch_hash=ed7676801afd76019428b50c5497e53184c63420a712f274d04e20b26dc0331b)
       nth-check: 2.1.1
 
   css-tree@3.2.1:
@@ -10556,7 +10556,7 @@ snapshots:
     dependencies:
       domelementtype: 3.0.0
 
-  domutils@4.1.2(patch_hash=703b69221d9bbf90d2273505ea9aa7d710dae17bc3bb5281159232934d991cad):
+  domutils@4.1.2(patch_hash=ed7676801afd76019428b50c5497e53184c63420a712f274d04e20b26dc0331b):
     dependencies:
       dom-serializer: 3.2.0
       domelementtype: 3.0.0
@@ -11203,7 +11203,7 @@ snapshots:
     dependencies:
       domelementtype: 2.3.0
       domhandler: 5.0.3
-      domutils: 4.1.2(patch_hash=703b69221d9bbf90d2273505ea9aa7d710dae17bc3bb5281159232934d991cad)
+      domutils: 4.1.2(patch_hash=ed7676801afd76019428b50c5497e53184c63420a712f274d04e20b26dc0331b)
       entities: 7.0.1
 
   http-cache-semantics@4.3.0: {}

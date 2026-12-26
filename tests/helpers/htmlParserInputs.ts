@@ -4,7 +4,8 @@
 export const SVG_SELECT_IN_TABLE = '<table><td><svg><select><desc><table></table><td>x'
 
 /**
- * How many elements `run` looks through in linear array searches. domutils 3 and version 7 of
+ * At most how many elements `run` looks through with the array methods `includes`, `indexOf`
+ * and `lastIndexOf`; a search written another way is not counted. domutils 3 and version 7 of
  * the parse5 tree adapter searched a whole list again for each element in it, so the count
  * grew with the square of the list.
  * A count, unlike a time bound, gives the same answer on a loaded runner.

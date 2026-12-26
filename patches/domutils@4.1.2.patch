@@ -6,6 +6,6 @@ index 6ad123e0a01223041414bdc70c94fc6e0815e1c2..aa7077deadf3effc90df72c59315b0b3
  export * from "./querying.js";
  export * from "./stringify.js";
  export * from "./traversal.js";
-+// Removed in domutils 4; css-select 5 and cheerio 1.2 still read these from here.
++// Removed in domutils 4. css-select 5 and cheerio-select 2 still read isTag from here.
 +export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";
  //# sourceMappingURL=index.js.map

@@ -35,10 +35,10 @@ overrides:
   browserslist: ^4.28.7
   # The parser under cheerio 1.2.0, which reads every stored page: the releases that fix
   # GHSA-wp8c-jm64-5g84 (parse5), GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr (domutils).
-  # cheerio asks for the major before each, so these stop applying once it moves; remove them
-  # and the patch below then. All three are exact: the patch is for one domutils version, and
-  # another parser release can change what a stored page yields, which takes a new
-  # FIELD_EXTRACTOR_VERSION.
+  # cheerio and its own dependencies ask for the major before each. Remove an override once
+  # nothing in the lockfile asks for that major, and the patch below with the domutils one.
+  # All three are exact: the patch is for one domutils version, and another parser release can
+  # change what a stored page yields, which takes a new FIELD_EXTRACTOR_VERSION.
   parse5@7: 8.1.1
   parse5-htmlparser2-tree-adapter@7: 8.0.2
   domutils@3: 4.1.2
@@ -51,7 +51,7 @@ supportedArchitectures:
     - arm64
 
 patchedDependencies:
-  # Restores six exports domutils 4 dropped. Without them every cheerio query throws.
+  # Restores six exports domutils 4 dropped. Without isTag every cheerio query throws.
   domutils@4.1.2: patches/domutils@4.1.2.patch
   # Remove once node-gyp can download headers using tar 8.
   node-gyp@12.4.0: patches/node-gyp@12.4.0.patch

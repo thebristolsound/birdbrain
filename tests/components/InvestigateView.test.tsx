@@ -436,6 +436,7 @@ describe('InvestigateView, header', () => {
     const count = await screen.findByRole('button', { name: '2 not read' }, SLOW)
     fireEvent.click(count)
     const info = screen.getByRole('img', { name: NOT_READ_INFO })
+    fireEvent.keyDown(count, { key: 'Tab' })
     act(() => info.focus())
     expect(screen.getByRole('tooltip').textContent).toBe(NOT_READ_INFO)
 

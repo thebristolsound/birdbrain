@@ -44,12 +44,22 @@ function DialogHarness() {
   )
 }
 
+// jsdom only guesses at :focus-visible from the events it saw, so each test states it.
+let focusIsVisible = true
+const realMatches = Element.prototype.matches
+
 beforeEach(() => {
   stubResizeObserver()
+  focusIsVisible = true
+  vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector) {
+    if (selector !== ':focus-visible') return realMatches.call(this, selector)
+    return focusIsVisible && this === document.activeElement
+  })
 })
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -115,6 +125,38 @@ describe('InfoTip', () => {
     expect(screen.getByRole('tooltip')).toBeTruthy()
     fireEvent.scroll(container)
     expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('stays closed when a popover opened with the mouse lands its focus on the mark', async () => {
+    render(
+      <Popover>
+        <PopoverTrigger>Ferry log</PopoverTrigger>
+        <PopoverContent aria-label="Panel">
+          <InfoTip text={TEXT} />
+        </PopoverContent>
+      </Popover>
+    )
+    focusIsVisible = false
+    fireEvent.click(screen.getByRole('button', { name: 'Ferry log' }))
+    await screen.findByRole('dialog', { name: 'Panel' })
+    await waitFor(() => expect(document.activeElement).toBe(mark()))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    pressEscape()
+    expect(screen.queryByRole('dialog', { name: 'Panel' })).toBeNull()
+  })
+
+  it('keeps a click on its text from the row that holds the mark', () => {
+    const pick = vi.fn()
+    render(
+      <button type="button" onClick={pick}>
+        Ferry <InfoTip text={TEXT} />
+      </button>
+    )
+    focusMark()
+    fireEvent.click(screen.getByText(TEXT, { selector: '[data-selection-escape-guard]' }))
+    expect(pick).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button'))
+    expect(pick).toHaveBeenCalledOnce()
   })
 
   it('takes the first Escape in a dialog, and the second closes the dialog', async () => {

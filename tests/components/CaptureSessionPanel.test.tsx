@@ -420,6 +420,13 @@ describe('the Selectors a tab matches now (#2423)', () => {
       expect(within(matching).getByText('ferry\\.test')).toBeTruthy()
       expect(within(matching).queryByText('tuesday')).toBeNull()
       expect(within(matching).getByRole('img', { name: /This list saves nothing/ })).toBeTruthy()
+      // A title around a mark would show as a second tooltip over the mark's own.
+      for (const mark of within(list).getAllByRole('img')) {
+        expect(mark.closest('[title]')).toBeNull()
+      }
+      expect(within(matching).getByText('Tuesday sailings').title).toBe(
+        'https://ferry.test/routes/tue'
+      )
       expect(within(other).queryByText('matches now')).toBeNull()
       expect(other.textContent).toBe('Faresfrom first requestihttps://ferry.test/fares')
     }

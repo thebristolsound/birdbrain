@@ -452,13 +452,17 @@ function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable:
               const chosen = target?.targetId === tab.targetId
               const body = (
                 <>
+                  {/* The address is the title of these two texts, not of the row: Chromium would
+                      show it as a second tooltip over an "i" mark in the row. */}
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate font-semibold text-text-primary">
+                    <span title={tab.url} className="truncate font-semibold text-text-primary">
                       {tabTitle(tab)}
                     </span>
                     {status && <TabStatusLabel status={status} />}
                   </div>
-                  <div className="truncate font-mono text-[10px] text-text-muted">{tab.url}</div>
+                  <div title={tab.url} className="truncate font-mono text-[10px] text-text-muted">
+                    {tab.url}
+                  </div>
                   {matches && <MatchesNowLine matches={matches} />}
                   {tab.refusal === 'crashed' && (
                     <div className="text-danger-fg">Reload it in the browser, then capture.</div>
@@ -468,7 +472,6 @@ function TabList({ tabs, selectable }: { tabs: LaunchedBrowserTab[]; selectable:
               return (
                 <li
                   key={tab.targetId}
-                  title={tab.url}
                   className={cn(
                     'min-w-0 rounded border bg-card',
                     tab.refusal === 'private' || tab.refusal === 'not-http'

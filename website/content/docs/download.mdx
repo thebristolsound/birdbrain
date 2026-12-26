@@ -40,12 +40,16 @@ downloaded.
 
 ## Install on Ubuntu
 
-The AppImage needs the execute bit and FUSE 2 before it will run:
+Move the AppImage out of your downloads folder before the first run, and give it a name with no
+version number. A launcher entry that points at the file then keeps working after an update. The
+AppImage also needs the execute bit and FUSE 2 before it will run:
 
 ```bash
-chmod +x Birdbrain-<version>.AppImage
+mkdir -p ~/Applications
+mv ~/Downloads/Birdbrain-<version>.AppImage ~/Applications/Birdbrain.AppImage
+chmod +x ~/Applications/Birdbrain.AppImage
 sudo apt install libfuse2t64      # 22.04 and earlier: libfuse2
-./Birdbrain-<version>.AppImage
+~/Applications/Birdbrain.AppImage
 ```
 
 Ubuntu stopped installing FUSE 2 by default, and without it the app does not start. The error
@@ -53,8 +57,11 @@ reads like a broken download rather than a missing library. If you would rather 
 run the AppImage with `--appimage-extract-and-run` instead:
 
 ```bash
-./Birdbrain-<version>.AppImage --appimage-extract-and-run
+~/Applications/Birdbrain.AppImage --appimage-extract-and-run
 ```
+
+An AppImage does not add itself to the app menu. To add a launcher entry, follow
+[Add the AppImage to the app menu](/docs/tester-guide#add-the-appimage-to-the-app-menu).
 
 The `.deb` is the alternative:
 

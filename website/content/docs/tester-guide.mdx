@@ -43,13 +43,26 @@ it's installed, **Settings → About** shows the version you're running.
 
 ### Ubuntu
 
-The AppImage is the primary Linux build. It needs no install step, and updates replace it
-in place:
+The AppImage is the primary Linux build. It is a single file with no installer, so you choose
+where to keep it and add it to the app menu yourself.
+
+Before you run it for the first time, move the file from your downloads folder to
+`~/Applications`, where `~` stands for your home folder. A launcher entry, or anything else that
+points at the file, breaks if the file later moves out of the downloads folder.
+
+In the same step, rename the file to `Birdbrain.AppImage`, with no version number. An update
+keeps a name that has no version in it. It replaces a name that has one with the new version's
+filename, which breaks a launcher entry that points at the old name.
+
+Run these commands in a terminal. Replace `<version>` with the version in the filename you
+downloaded, and change `~/Downloads` if your browser saves files somewhere else:
 
 ```bash
-chmod +x Birdbrain-<version>.AppImage
+mkdir -p ~/Applications
+mv ~/Downloads/Birdbrain-<version>.AppImage ~/Applications/Birdbrain.AppImage
+chmod +x ~/Applications/Birdbrain.AppImage
 sudo apt install libfuse2t64
-./Birdbrain-<version>.AppImage
+~/Applications/Birdbrain.AppImage
 ```
 
 AppImages need FUSE 2, and Ubuntu stopped installing it by default. Without it the app
@@ -60,7 +73,7 @@ if `apt` cannot find one, use the other.
 If you would rather not install anything, this runs the same build without FUSE:
 
 ```bash
-./Birdbrain-<version>.AppImage --appimage-extract-and-run
+~/Applications/Birdbrain.AppImage --appimage-extract-and-run
 ```
 
 The alternative is the `.deb`:
@@ -72,6 +85,53 @@ sudo apt install ./birdbrain_<version>_amd64.deb
 Then launch **Birdbrain** from your app launcher, or run `birdbrain` in a terminal. The
 `.deb` gets best-effort support, and installing an update on it needs your system
 password. See [Updating](#updating).
+
+#### Add the AppImage to the app menu
+
+An AppImage does not add itself to the app menu. Once the file is at
+`~/Applications/Birdbrain.AppImage`, add a launcher entry in one of these two ways, not both:
+
+- **Use AppImageLauncher.** This separate program adds AppImages to the app menu and moves them
+  to a central folder, `~/Applications` by default. Follow the instructions on the
+  [AppImageLauncher project page](https://github.com/TheAssassin/AppImageLauncher). If you
+  skipped FUSE 2, write a `.desktop` file instead.
+- **Write a `.desktop` file.** This small text file tells the app menu what to start. The
+  commands below create it in `~/.local/share/applications`.
+
+To write the `.desktop` file, paste all of this into a terminal:
+
+```bash
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/birdbrain-appimage.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Birdbrain
+Exec=$HOME/Applications/Birdbrain.AppImage
+Terminal=false
+Categories=Utility;
+EOF
+```
+
+The `Exec=` line in the saved file must hold the full path of the AppImage, because `~` and
+`$HOME` do not work there. The command replaces `$HOME` with your home folder as it writes the
+file, so the saved line reads `Exec=/home/<user>/Applications/Birdbrain.AppImage`, with your
+username in place of `<user>`. If you create the file in a text editor instead, type the full
+path yourself.
+
+If you skipped FUSE 2, the launcher entry needs the same extra option as the terminal command.
+Before you run the commands above, replace their `Exec=` line with this one:
+
+```bash
+Exec=$HOME/Applications/Birdbrain.AppImage --appimage-extract-and-run
+```
+
+The entry is named **Birdbrain** and has a generic icon.
+
+<Warning>
+  Do not pin the open Birdbrain window to the dock or taskbar as a substitute for a launcher
+  entry. Birdbrain runs from a temporary folder that disappears when you quit, so a pin made from
+  the open window can stop working. Find **Birdbrain** in the app menu and pin that entry instead.
+</Warning>
 
 ### macOS
 

@@ -92,6 +92,32 @@ describe('DbUtilities export controls (#1537)', () => {
   })
 })
 
+describe('DbUtilities confirm labels (#1538)', () => {
+  it('confirms Purge Archived Cases with a button named Purge', () => {
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]) } })
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Purge' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Purge Archived Cases' })
+    expect(within(dialog).getByRole('button', { name: 'Purge' })).toBeDefined()
+    expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+
+  it('confirms Clean Orphans with a button named Clean', async () => {
+    const findOrphans = vi
+      .fn()
+      .mockResolvedValue({ dbOrphans: [], fileOrphans: ['case-1/orphan.html'] })
+    fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]), findOrphans } })
+    renderUtilities()
+    fireEvent.click(screen.getByRole('button', { name: 'Scan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Clean' }))
+
+    const dialog = screen.getByRole('dialog', { name: 'Clean Orphans' })
+    expect(within(dialog).getByRole('button', { name: 'Clean' })).toBeDefined()
+    expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+})
+
 describe('DbUtilities — database copies (#1740)', () => {
   it('shows the empty state when there is no copy of either kind', async () => {
     fakeBridge({ db: { snapshots: vi.fn().mockResolvedValue([]) } })

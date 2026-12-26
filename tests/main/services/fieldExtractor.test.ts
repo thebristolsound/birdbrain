@@ -1203,7 +1203,8 @@ describe('extractFields: inputs that once took seconds', () => {
   })
 })
 
-// Known answers for markup parse5 7 read wrongly or threw on (`fields/3`).
+// Known answers for markup parse5 7 read wrongly or threw on (`fields/3`), then for links
+// whose location this extractor did not find (`fields/4`).
 describe('extractFields: malformed and SVG markup', () => {
   it('records an address with no space after its closing quote', () => {
     const { fields } = fromPage('<a href="https://ledger.example.org/a"class="b">A</a>')

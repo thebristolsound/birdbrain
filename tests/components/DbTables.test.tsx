@@ -97,6 +97,133 @@ describe('DbTables row controls', () => {
   })
 })
 
+describe('DbTables row editor save failures (#1538)', () => {
+  const reason = 'NOT NULL constraint failed: cases.value'
+  const page0 = { rows: [{ id: '1', value: 'only-row' }], total: 1, columns }
+
+  async function openEditor(name: 'Create' | 'Edit row'): Promise<HTMLElement> {
+    fireEvent.click(screen.getByRole('button', { name }))
+    return screen.findByRole('dialog')
+  }
+
+  function submit(dialog: HTMLElement, value: string) {
+    fireEvent.change(within(dialog).getByLabelText(/^value/), { target: { value } })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^(Create|Save)$/ }))
+  }
+
+  // The closed editor stays in the DOM for its exit animation, about 600ms.
+  async function editorGone() {
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 3000 })
+  }
+
+  it('shows why a create failed inside the editor only, and keeps the typed value', async () => {
+    const createRow = vi.fn().mockRejectedValue(new Error(reason))
+    fakeBridge({ db: { tableRows: vi.fn().mockResolvedValue(page0), createRow } })
+    renderTables()
+    await screen.findByText('only-row')
+
+    const dialog = await openEditor('Create')
+    const id = (within(dialog).getByLabelText(/^id/) as HTMLInputElement).value
+    submit(dialog, 'typed')
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(reason)
+    expect(screen.getAllByText(reason)).toHaveLength(1)
+    expect(within(dialog).getByLabelText(/^value/)).toHaveProperty('value', 'typed')
+    expect(within(dialog).getByLabelText(/^id/)).toHaveProperty('value', id)
+    expect(createRow.mock.calls).toEqual([[{ table: 'cases', data: { id, value: 'typed' } }]])
+  })
+
+  it('shows why an edit failed inside the editor only, and keeps the typed value', async () => {
+    const updateRow = vi.fn().mockRejectedValue(new Error(reason))
+    fakeBridge({ db: { tableRows: vi.fn().mockResolvedValue(page0), updateRow } })
+    renderTables()
+    await screen.findByText('only-row')
+
+    const dialog = await openEditor('Edit row')
+    submit(dialog, 'typed')
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(reason)
+    expect(screen.getAllByText(reason)).toHaveLength(1)
+    expect(within(dialog).getByLabelText(/^value/)).toHaveProperty('value', 'typed')
+    expect(updateRow.mock.calls).toEqual([
+      [{ table: 'cases', pk: { id: '1' }, data: { value: 'typed' } }]
+    ])
+  })
+
+  it('drops the reason when the editor is closed and reopened', async () => {
+    const createRow = vi.fn().mockRejectedValue(new Error(reason))
+    fakeBridge({ db: { tableRows: vi.fn().mockResolvedValue(page0), createRow } })
+    renderTables()
+    await screen.findByText('only-row')
+
+    const dialog = await openEditor('Create')
+    submit(dialog, 'typed')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(reason)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await editorGone()
+    expect(screen.queryByText(reason)).toBeNull()
+
+    await openEditor('Create')
+    expect(screen.queryByText(reason)).toBeNull()
+  })
+
+  it('drops the reason after a retry that succeeds', async () => {
+    const createRow = vi.fn().mockRejectedValueOnce(new Error(reason)).mockResolvedValue({})
+    fakeBridge({ db: { tableRows: vi.fn().mockResolvedValue(page0), createRow } })
+    renderTables()
+    await screen.findByText('only-row')
+
+    const dialog = await openEditor('Create')
+    submit(dialog, 'typed')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(reason)
+
+    submit(dialog, 'typed again')
+    await editorGone()
+    expect(createRow).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(reason)).toBeNull()
+
+    await openEditor('Create')
+    expect(screen.queryByText(reason)).toBeNull()
+  })
+
+  it('shows the reason in the editor when a failed read has the same text', async () => {
+    const tableRows = vi.fn().mockResolvedValueOnce(page0).mockRejectedValue(new Error(reason))
+    const createRow = vi.fn().mockRejectedValue(new Error(reason))
+    fakeBridge({ db: { tableRows, createRow } })
+    const { client } = renderTables()
+    await screen.findByText('only-row')
+    await act(async () => {
+      await client.invalidateQueries()
+    })
+    expect(await screen.findByText(reason)).toBeDefined()
+
+    const dialog = await openEditor('Create')
+    submit(dialog, 'typed')
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(reason)
+  })
+
+  it('keeps a save that fails after its editor closed out of the next editor', async () => {
+    let fail: (err: Error) => void = () => {}
+    const createRow = vi.fn(() => new Promise((_resolve, reject) => (fail = reject)))
+    fakeBridge({ db: { tableRows: vi.fn().mockResolvedValue(page0), createRow } })
+    renderTables()
+    await screen.findByText('only-row')
+
+    const first = await openEditor('Create')
+    submit(first, 'typed')
+    await waitFor(() => expect(createRow).toHaveBeenCalled())
+    fireEvent.click(within(first).getByRole('button', { name: 'Cancel' }))
+    await editorGone()
+
+    const next = await openEditor('Edit row')
+    await act(async () => fail(new Error(reason)))
+    expect(within(next).queryByRole('alert')).toBeNull()
+    expect(within(next).getByLabelText(/^value/)).toHaveProperty('value', 'only-row')
+  })
+})
+
 describe('DbTables', () => {
   it('keeps the previous page of rows on screen while the next page is loading', async () => {
     // total: 51 with PAGE_SIZE 50 makes a second page reachable, so the Next
@@ -182,9 +309,8 @@ describe('DbTables', () => {
     fireEvent.click(screen.getByTitle('Delete'))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
 
-    // The banner is the only surface a row write has, so suppressing it behind
-    // the read error would make the failed delete produce no on-screen change
-    // at all. Both stay up.
+    // The banner is the only surface that gives a failed delete's reason, so
+    // suppressing it behind the read error would hide that reason. Both stay up.
     expect(await screen.findByText('FOREIGN KEY constraint failed')).toBeDefined()
     expect(screen.getByText('database disk image is malformed')).toBeDefined()
     expect(screen.getByText('only-row')).toBeDefined()

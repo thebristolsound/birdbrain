@@ -24,6 +24,7 @@ interface RowEditModalProps {
   table: string
   columns: ColumnInfo[]
   initialData?: Record<string, unknown>
+  error?: string
   onSave: (data: Record<string, unknown>) => void
   onClose: () => void
 }
@@ -34,11 +35,13 @@ export function RowEditModal({
   table,
   columns,
   initialData,
+  error,
   onSave,
   onClose
 }: RowEditModalProps) {
   const [formData, setFormData] = useState<Record<string, string>>({})
   const closeBtnRef = useRef<HTMLButtonElement>(null)
+  const footerRef = useRef<HTMLDivElement>(null)
   const idPrefix = useId()
 
   useEffect(() => {
@@ -59,6 +62,13 @@ export function RowEditModal({
   useEffect(() => {
     if (open) closeBtnRef.current?.focus()
   }, [open])
+
+  // The error sits just above the footer, so scrolling to the footer shows both. A submit with
+  // Enter from a field near the top would otherwise leave the error out of view.
+  useEffect(() => {
+    // jsdom has no layout, so it has no scrollIntoView either.
+    if (error) footerRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -128,7 +138,15 @@ export function RowEditModal({
               />
             </div>
           ))}
-          <DialogFooter className="pt-3">
+          {error && (
+            <div
+              role="alert"
+              className="rounded border border-danger-line bg-danger-surface px-3 py-2 text-xs text-danger-fg"
+            >
+              {error}
+            </div>
+          )}
+          <DialogFooter ref={footerRef} className="pt-3">
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>

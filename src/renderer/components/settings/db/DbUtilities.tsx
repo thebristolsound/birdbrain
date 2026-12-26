@@ -46,7 +46,9 @@ type RestoreCard = 'restore' | 'snapshots'
 // Restore from File confirms before the file picker opens.
 const CONFIRM_LABELS: Record<string, string> = {
   restore: 'Choose file...',
-  'restore-snapshot': 'Restore'
+  'restore-snapshot': 'Restore',
+  purge: 'Purge',
+  'orphans-clean': 'Clean'
 }
 
 function UtilCard({

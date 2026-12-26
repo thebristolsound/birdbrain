@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
+import * as cheerio from 'cheerio'
 import { extractHtmlFromMhtml, listHtmlPartsInMhtml } from '@main/services/mhtmlDecoder'
 import { linksFromMhtml } from '@main/services/captureLinks'
 import { CAPTURE_LINK_BUDGETS, type CaptureLinkBudgets } from '@main/services/htmlParts'
@@ -17,6 +18,7 @@ import {
   type FieldSources
 } from '@main/services/search/fieldExtractor'
 import { fieldLabel, HEADER_FIELDS } from '@shared/searchFields'
+import { elementsSearched, SVG_SELECT_IN_TABLE } from '../../helpers/htmlParserInputs'
 
 // Known answers for the Case search field extractor (docs/plans/2026-10-09-case-
 // retrieval-first-slice.md, D3 and D4, and docs/plans/2026-10-10-case-investigation-
@@ -312,7 +314,7 @@ describe('extractFields: links', () => {
   // The version names the default budgets as well as the rules. A change to the shared
   // budgets fails here, and whoever edits these values moves the version with them.
   it('pins the default budgets the extractor version was built with', () => {
-    expect(FIELD_EXTRACTOR_VERSION).toBe('fields/2')
+    expect(FIELD_EXTRACTOR_VERSION).toBe('fields/3')
     expect(CAPTURE_LINK_BUDGETS).toEqual({
       maxPartBytes: 8 * 1024 * 1024,
       maxParts: 64,
@@ -1171,8 +1173,53 @@ describe('extractFields: inputs that once took seconds', () => {
     expect(only(fields, 'id.tracking')).toHaveLength(CAPTURE_LINK_BUDGETS.maxRows)
     expect(truncated).toBe(true)
     expectSpansSliceBack(sources(20_000), fields)
-    expect(counted(() => extractFields(sources(20_000)))).toEqual(
-      counted(() => extractFields(sources(10_000)))
-    )
+    // parse5 slices once per run of text, however far the extractor reads, so its calls are
+    // taken off.
+    const own = (n: number): ReturnType<typeof counted> => {
+      const all = counted(() => extractFields(sources(n)))
+      const parse = counted(() =>
+        cheerio.load(String(sources(n).html), { sourceCodeLocationInfo: true })
+      )
+      return { has: all.has - parse.has, slice: all.slice - parse.slice }
+    }
+    expect(own(20_000)).toEqual(own(10_000))
+  })
+
+  it('reads a link around 4,000 elements without searching them for each one', () => {
+    const html = page(`<a href="/wide">${'<br>'.repeat(4000)}<img src="/i.png" alt="Pay"></a>`)
+    const sources: FieldSources = {
+      captureUrl: CAPTURE_URL,
+      mhtml: null,
+      html: Buffer.from(html),
+      text: null
+    }
+    const { fields } = extractFields(sources)
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/wide', norm: 'https://brindle-forum.example.org/wide' },
+      { field: 'link.alt', value: 'Pay', norm: 'Pay' },
+      { field: 'image.src', value: '/i.png', norm: 'https://brindle-forum.example.org/i.png' }
+    ])
+    expect(elementsSearched(() => extractFields(sources))).toBeLessThan(100_000)
+  })
+})
+
+// Known answers for markup parse5 7 read wrongly or threw on (`fields/3`).
+describe('extractFields: malformed and SVG markup', () => {
+  it('records an address with no space after its closing quote', () => {
+    const { fields } = fromPage('<a href="https://ledger.example.org/a"class="b">A</a>')
+    expect(pick(fields)).toEqual([
+      {
+        field: 'link.href',
+        value: 'https://ledger.example.org/a',
+        norm: 'https://ledger.example.org/a'
+      }
+    ])
+  })
+
+  it('reads the links of a page with an SVG select in a table cell', () => {
+    const { fields } = fromPage(`<a href="/before">B</a>${SVG_SELECT_IN_TABLE}`)
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/before', norm: 'https://brindle-forum.example.org/before' }
+    ])
   })
 })

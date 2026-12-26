@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import * as cheerio from 'cheerio'
 import { sanitizeHtml, MAX_HTML_BYTES } from '@main/services/extraction/sanitizer'
+import { SVG_SELECT_IN_TABLE } from '../../../helpers/htmlParserInputs'
+
+vi.mock('cheerio', { spy: true })
 
 describe('sanitizeHtml', () => {
   // (a) script content must not appear in text
@@ -84,5 +88,33 @@ describe('sanitizeHtml', () => {
     const snowmen = '☃'.repeat(MAX_HTML_BYTES) + '<p>SENTINEL_PAST_CAP</p>'
     const result = sanitizeHtml(snowmen)
     expect(result.text).not.toContain('SENTINEL_PAST_CAP')
+  })
+
+  // (l) a page the parser cannot read is an error, not an empty page
+  it('throws what the parser throws, and what a query on the parsed page throws', () => {
+    const fail = (): never => {
+      throw new TypeError('the page could not be read')
+    }
+    vi.mocked(cheerio.load).mockImplementationOnce(fail)
+    expect(() => sanitizeHtml('<p>x</p>')).toThrow('the page could not be read')
+    vi.mocked(cheerio.load).mockImplementationOnce(() => fail as unknown as cheerio.CheerioAPI)
+    expect(() => sanitizeHtml('<p>x</p>')).toThrow('the page could not be read')
+  })
+
+  // (m) markup parse5 7 threw on
+  it('reads a page with an SVG select in a table cell', () => {
+    expect(
+      sanitizeHtml(`<a href="https://ledger.example.org/a">Ledger</a>${SVG_SELECT_IN_TABLE}`)
+    ).toEqual({
+      text: 'Ledgerx',
+      attrs: { href: ['https://ledger.example.org/a'], src: [], action: [], mailto: [] }
+    })
+  })
+
+  // (n) nesting deep enough to overflow the stack in domutils 3
+  it('reads the text of 4,000 nested elements', () => {
+    expect(sanitizeHtml(`${'<div>'.repeat(4000)}wren@desk.example.net`).text).toBe(
+      'wren@desk.example.net'
+    )
   })
 })

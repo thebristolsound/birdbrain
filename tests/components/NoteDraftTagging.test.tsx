@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
+import type { Editor } from '@tiptap/react'
 import type { ReactNode } from 'react'
 import type { Note } from '@shared/types'
 
@@ -63,23 +64,23 @@ function stubBridge(): Stubs {
 }
 
 /**
- * jsdom has no selection model worth driving through ProseMirror, so the
- * native Selection is stubbed and the editor body's mouseup fired directly.
+ * Write `text` in the note and select it with a real DOM Range, then release
+ * the mouse. The editor reads the passage from its own document, so a stubbed
+ * Selection would read as empty.
  * What is under test here is the draft lifecycle the Tag action forces, not
  * the geometry — that has its own test.
  */
 function selectInEditor(text: string): void {
-  const body = document.querySelector('[data-tour="noteeditor"]') as HTMLElement
-  vi.spyOn(window, 'getSelection').mockReturnValue({
-    isCollapsed: false,
-    rangeCount: 1,
-    anchorNode: body,
-    focusNode: body,
-    removeAllRanges: vi.fn(),
-    toString: () => text,
-    getRangeAt: () => ({ getBoundingClientRect: () => ({ left: 0, bottom: 0 }) })
-  } as unknown as Selection)
-  fireEvent.mouseUp(body)
+  const { editor } = screen.getByTestId('add-note-body') as HTMLElement & { editor: Editor }
+  act(() => void editor.commands.insertContent(text))
+  const dom = editor.view.dom
+  expect(dom.textContent).toBe(text)
+  const range = document.createRange()
+  range.selectNodeContents(dom.querySelector('p')!)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  fireEvent.mouseUp(dom)
 }
 
 async function tagTheSelection(): Promise<void> {

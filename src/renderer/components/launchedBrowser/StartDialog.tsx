@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import { ChevronRight } from 'lucide-react'
 import type {
   KnownEgress,
   LaunchedBrowserLaunchOptions,
@@ -26,6 +27,8 @@ import { useAppStore } from '@renderer/stores/appStore'
 import { cn } from '@renderer/lib/utils'
 import { InfoTip } from '@renderer/components/launchedBrowser/InfoTip'
 import {
+  AUTOMATION_TIP,
+  LAST_VERSION_LABEL,
   NO_BROWSER_REFUSAL,
   CASES_UNREAD_REFUSAL,
   NO_CASE_REFUSAL,
@@ -37,7 +40,7 @@ import {
   PORT_MODE_WARNING,
   UNREADABLE_EGRESS_REFUSAL,
   busyRefusal,
-  egressKindName,
+  egressName,
   launchSteps,
   passiveControl,
   passiveRuleOf,
@@ -178,8 +181,8 @@ export function StartDialog() {
   const operatorName = settings?.operatorName?.trim() ?? ''
   // No operator name is saved, so the dialog asks for one and saves it on Launch.
   const askName = settings !== undefined && operatorName === ''
-  // The no-VPN line (`1b`), under a Direct Egress only: the indicator's words with the session
-  // warning's caveat, since Birdbrain sees this computer's route and not the browser's.
+  // The no-VPN words (`1b`), beside a Direct Egress only: the indicator's words, with the session
+  // warning's caveat behind them, since Birdbrain sees this computer's route and not the browser's.
   const direct = knownEgress?.kind === 'direct'
   const { data: vpn } = useQuery({ ...vpnStatusQueryOptions, enabled: open && direct })
   const noVpnSeen = direct && vpn?.vpnSeen === false
@@ -382,9 +385,12 @@ export function StartDialog() {
           className="max-w-[440px] rounded-md p-4 text-xs"
           data-testid="launch-start-dialog"
         >
-          <DialogTitle>
-            {picking ? 'Launch a browser' : `Launch a browser for ${caseName}`}
-          </DialogTitle>
+          <div className="flex items-center gap-1.5">
+            <DialogTitle className="min-w-0 break-words">
+              {picking ? 'Launch a browser' : `Launch a browser for ${caseName}`}
+            </DialogTitle>
+            {!launching && !portMode.checked && <InfoTip text={AUTOMATION_TIP} />}
+          </div>
           {launching ? (
             <LaunchChecklist
               browser={launching.browser}
@@ -402,11 +408,6 @@ export function StartDialog() {
             />
           ) : (
             <>
-              {!portMode.checked && (
-                <p className="mt-1 text-text-muted">
-                  Sites can tell that software drives this browser.
-                </p>
-              )}
               <dl className="mt-3 grid grid-cols-[96px_minmax(0,1fr)] items-start gap-x-3 gap-y-2">
                 {picking && (
                   <>
@@ -442,9 +443,12 @@ export function StartDialog() {
                 </dt>
                 <dd>
                   {browsers && browser ? (
-                    <>
+                    <div className="flex items-center gap-2">
                       {loneBrowser ? (
-                        <span data-testid="launch-browser-only" className="text-text-primary">
+                        <span
+                          data-testid="launch-browser-only"
+                          className="min-w-0 break-words text-text-primary"
+                        >
                           {optionText(browser)}
                         </span>
                       ) : (
@@ -453,7 +457,7 @@ export function StartDialog() {
                           autoFocus={!picking}
                           value={browser.executablePath}
                           onChange={(e) => setSelectedPath(e.target.value)}
-                          className="h-7 w-full rounded border border-input bg-surface px-2 text-xs text-text-primary"
+                          className="h-7 min-w-0 flex-1 rounded border border-input bg-surface px-2 text-xs text-text-primary"
                         >
                           {browsers.map((option) => (
                             <option key={option.executablePath} value={option.executablePath}>
@@ -462,15 +466,16 @@ export function StartDialog() {
                           ))}
                         </select>
                       )}
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-text-muted">
-                        {browser.lastVersion && (
-                          <span className="font-mono">{browser.lastVersion}</span>
-                        )}
-                        <span>
-                          {browser.lastVersion ? 'from its last launch' : 'not launched yet'}
+                      {browser.lastVersion && (
+                        <span
+                          title={LAST_VERSION_LABEL}
+                          className="shrink-0 font-mono text-[11px] text-text-muted"
+                        >
+                          <span className="sr-only">{LAST_VERSION_LABEL}: </span>
+                          {browser.lastVersion}
                         </span>
-                      </div>
-                    </>
+                      )}
+                    </div>
                   ) : (
                     browsers && <span className="block pt-1.5 text-text-faint">None found</span>
                   )}
@@ -482,6 +487,7 @@ export function StartDialog() {
                   <select
                     id="launch-persona-select"
                     value={persona?.id ?? ''}
+                    aria-describedby="launch-profile-note"
                     onChange={(e) => setPickedPersonaId(e.target.value)}
                     className="h-7 w-full rounded border border-input bg-surface px-2 text-xs text-text-primary"
                   >
@@ -492,45 +498,48 @@ export function StartDialog() {
                       </option>
                     ))}
                   </select>
-                  {persona && (
-                    <p
-                      data-testid="launch-persona-limits"
-                      className="mt-0.5 text-[11px] text-text-muted"
-                    >
-                      {PERSONA_LAUNCHED_LIMITS.join(' ')}
-                    </p>
-                  )}
-                </dd>
-                <dt className="text-text-muted">Profile</dt>
-                <dd className="text-text-secondary">
-                  {persona
-                    ? `${persona.label}'s profile, kept on close`
-                    : 'New profile, deleted on close'}
+                  <p
+                    id="launch-profile-note"
+                    className="mt-0.5 flex items-center gap-1.5 text-[11px] text-text-muted"
+                  >
+                    {persona ? 'Profile kept on close' : 'New profile, deleted on close'}
+                    {/* After the picker, so the next Tab from a pick reaches it. */}
+                    {persona && <InfoTip text={PERSONA_LAUNCHED_LIMITS.join(' ')} />}
+                  </p>
                 </dd>
                 <dt className="text-text-muted">Egress</dt>
                 <dd>
-                  {knownEgress ? (
-                    <EgressValue egress={knownEgress} />
-                  ) : (
-                    <span className="text-danger-fg">Not readable</span>
-                  )}
-                  {(noVpnSeen || dueWarning) && (
+                  <div className="flex flex-wrap items-center gap-x-2 text-text-primary">
+                    {knownEgress ? (
+                      egressName(knownEgress)
+                    ) : (
+                      <span className="text-danger-fg">Not readable</span>
+                    )}
+                    {/* With no warning due, the words ADR-0032 rule 2 prints here, and the caveat
+                        behind them. */}
+                    {noVpnSeen && !dueWarning && (
+                      <span
+                        data-testid="launch-no-vpn"
+                        className="inline-flex items-center gap-1.5 text-[11px] text-warning-fg"
+                      >
+                        VPN not seen
+                        <InfoTip text={VPN_SESSION_CAVEAT} />
+                      </span>
+                    )}
+                  </div>
+                  {/* A due warning is this dialog's to give (rule 3), so it is said in full. */}
+                  {dueWarning && (
                     <p className="mt-0.5 text-[11px]">
                       <span data-testid="launch-no-vpn" className="text-warning-fg">
                         VPN not seen. {VPN_SESSION_CAVEAT}
-                      </span>
-                      {dueWarning && (
-                        <>
-                          {' '}
-                          <Button
-                            variant="link"
-                            className="h-auto px-0 text-[11px] underline"
-                            onClick={setUpProxy}
-                          >
-                            Set up a proxy
-                          </Button>
-                        </>
-                      )}
+                      </span>{' '}
+                      <Button
+                        variant="link"
+                        className="h-auto px-0 text-[11px] underline"
+                        onClick={setUpProxy}
+                      >
+                        Set up a proxy
+                      </Button>
                     </p>
                   )}
                   {dueWarning?.canMute && (
@@ -544,16 +553,17 @@ export function StartDialog() {
                     </label>
                   )}
                 </dd>
-                <dt className={cn('text-text-muted', askName && 'pt-1.5')}>
-                  {askName ? (
-                    <label htmlFor="launch-operator-name">Operator Name</label>
-                  ) : (
-                    'Operator'
-                  )}
-                </dt>
-                <dd>
-                  {askName ? (
-                    <>
+                <PassiveOption
+                  choice={passiveMode.choice}
+                  disabled={passiveMode.joined}
+                  onChange={setPassiveChosen}
+                />
+                {askName && (
+                  <>
+                    <dt className="pt-1.5 text-text-muted">
+                      <label htmlFor="launch-operator-name">Operator Name</label>
+                    </dt>
+                    <dd>
                       <Input
                         ref={nameField}
                         id="launch-operator-name"
@@ -584,21 +594,14 @@ export function StartDialog() {
                           Every Capture carries an operator name.
                         </p>
                       )}
-                    </>
-                  ) : (
-                    <span className="text-text-primary">{operatorName}</span>
-                  )}
-                </dd>
+                    </dd>
+                  </>
+                )}
               </dl>
               <PortModeOption
                 checked={portMode.checked}
                 disabled={portMode.joined}
                 onChange={setPortChosen}
-              />
-              <PassiveOption
-                choice={passiveMode.choice}
-                disabled={passiveMode.joined}
-                onChange={setPassiveChosen}
               />
               {shownRefusal && (
                 <RefusalCard
@@ -607,6 +610,14 @@ export function StartDialog() {
                 />
               )}
               <div className="mt-3 flex items-center justify-end gap-2 border-t border-border pt-2.5">
+                {operatorName !== '' && (
+                  <span
+                    title={operatorName}
+                    className="min-w-0 flex-1 truncate text-[11px] text-text-muted"
+                  >
+                    Operator: {operatorName}
+                  </span>
+                )}
                 <Button variant="outline" className="shrink-0 whitespace-nowrap" onClick={dismiss}>
                   Cancel
                 </Button>
@@ -627,23 +638,17 @@ export function StartDialog() {
   )
 }
 
-// The version shows under the choice, with what it is from. A chosen executable names its path,
-// which tells it from a found browser of the same product.
+// The version shows beside the choice. A chosen executable names its path, which tells it from a
+// found browser of the same product.
 function optionText({ label, chosen, executablePath }: LaunchedBrowserOption): string {
   return chosen ? `${label} · ${executablePath}` : label
 }
 
-function EgressValue({ egress }: { egress: KnownEgress }) {
-  return (
-    <span>
-      <span className="font-semibold">{egressKindName(egress)}</span>
-      {egress.kind !== 'direct' && ` · ${egress.label}`}
-    </span>
-  )
-}
-
-// State 17 (`1t`): the opt-in, and while it is on, the takeover warning on the danger rule. A
-// launch that joins a running Capture Session shows the session's mode, disabled.
+// State 17 (`1t`): the opt-in, behind Advanced since it is for a site that refused a sign-in, and
+// while it is on, the takeover warning on the danger rule. The warning sits outside what Advanced
+// hides, so closing it leaves the warning in view. A launch that joins a running Capture Session
+// shows the session's mode, disabled. A button and not `<details>`: the dialog's Tab trap does not
+// know `<summary>`, and would walk into a closed one's contents.
 function PortModeOption({
   checked,
   disabled,
@@ -653,31 +658,41 @@ function PortModeOption({
   disabled: boolean
   onChange: (checked: boolean) => void
 }) {
+  const [expanded, setExpanded] = useState(false)
   return (
-    <div className="mt-3 flex flex-col gap-1.5 text-[11px] leading-[1.5]">
-      <label
-        className={cn(
-          'flex items-start gap-1.5 rounded border border-border bg-card px-2.5 py-[7px]',
-          disabled && 'opacity-70'
-        )}
+    <div className="mt-3 flex flex-col items-start gap-1.5 text-[11px] leading-[1.5]">
+      <Button
+        variant="link"
+        className="h-auto gap-1 px-0 text-[11px] text-text-muted"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
       >
-        <input
-          type="checkbox"
-          data-testid="launch-port-mode"
-          className="mt-0.5"
-          checked={checked}
-          disabled={disabled}
-          aria-describedby="launch-port-mode-hint"
-          onChange={(e) => onChange(e.target.checked)}
+        <ChevronRight
+          aria-hidden="true"
+          className={cn('h-3 w-3 transition-transform', expanded && 'rotate-90')}
         />
-        <span>
-          <span className="font-semibold text-text-primary">{PORT_MODE_LABEL}</span>
-          <br />
-          <span id="launch-port-mode-hint" className="text-text-muted">
-            {PORT_MODE_HINT}
+        Advanced
+      </Button>
+      {expanded && (
+        <label className={cn('flex items-start gap-1.5', disabled && 'opacity-70')}>
+          <input
+            type="checkbox"
+            data-testid="launch-port-mode"
+            className="mt-0.5"
+            checked={checked}
+            disabled={disabled}
+            aria-describedby="launch-port-mode-hint"
+            onChange={(e) => onChange(e.target.checked)}
+          />
+          <span>
+            <span className="text-text-primary">{PORT_MODE_LABEL}</span>
+            <br />
+            <span id="launch-port-mode-hint" className="text-text-muted">
+              {PORT_MODE_HINT}
+            </span>
           </span>
-        </span>
-      </label>
+        </label>
+      )}
       {checked && (
         <div
           role="note"
@@ -695,8 +710,8 @@ function PortModeOption({
   )
 }
 
-// What the Capture Session captures without a click (#600), built like the port mode option. A
-// launch that joins a running Capture Session shows the session's rule, disabled.
+// What the Capture Session captures without a click (#600), as a row of the form. A launch that
+// joins a running Capture Session shows the session's rule, disabled.
 function PassiveOption({
   choice,
   disabled,
@@ -707,35 +722,34 @@ function PassiveOption({
   onChange: (choice: PassiveChoice) => void
 }) {
   return (
-    <div
-      role="radiogroup"
-      aria-labelledby="launch-passive-label"
-      data-testid="launch-passive"
-      className={cn(
-        'mt-1.5 rounded border border-border bg-card px-2.5 py-[7px] text-[11px] leading-[1.5]',
-        disabled && 'opacity-70'
-      )}
-    >
-      <span id="launch-passive-label" className="font-semibold text-text-primary">
+    <>
+      <dt id="launch-passive-label" className="text-text-muted">
         {PASSIVE_LABEL}
-      </span>
-      <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
-        {PASSIVE_CHOICES.map(({ value, label }) => (
-          <label key={value} className="flex items-center gap-1.5 text-text-secondary">
-            <input
-              type="radio"
-              name="launch-passive"
-              data-testid={`launch-passive-${value}`}
-              value={value}
-              checked={choice === value}
-              disabled={disabled}
-              onChange={() => onChange(value)}
-            />
-            {label}
-          </label>
-        ))}
-      </div>
-    </div>
+      </dt>
+      <dd>
+        <div
+          role="radiogroup"
+          aria-labelledby="launch-passive-label"
+          data-testid="launch-passive"
+          className={cn('flex flex-col gap-0.5', disabled && 'opacity-70')}
+        >
+          {PASSIVE_CHOICES.map(({ value, label }) => (
+            <label key={value} className="flex items-center gap-1.5 text-text-primary">
+              <input
+                type="radio"
+                name="launch-passive"
+                data-testid={`launch-passive-${value}`}
+                value={value}
+                checked={choice === value}
+                disabled={disabled}
+                onChange={() => onChange(value)}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      </dd>
+    </>
   )
 }
 

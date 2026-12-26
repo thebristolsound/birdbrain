@@ -2,12 +2,9 @@
  * How a keyboard hint spells the platform's primary accelerator modifier
  * (#902).
  *
- * Display only. Where the app binds the chord, its handler already tests
- * `ctrlKey || metaKey`, so the same chord fires on every platform and only its
- * label moves — macOS names ⌘, everywhere else names Ctrl. The two Ctrl+N
- * hints (`onboarding/tourSteps.ts`, `dashboard/HeroSection.tsx`) are the
- * exception: nothing binds that chord on any platform (#911), so this renames
- * a hint that stays dead until it does.
+ * Display only. Each chord's handler already tests `ctrlKey || metaKey`, so the
+ * same chord fires on every platform and only its label moves — macOS names ⌘,
+ * everywhere else names Ctrl.
  *
  * The join differs with the label. macOS sets the glyph flush against the key
  * the way its own menus do (⌘K); a word-spelled modifier needs a visible

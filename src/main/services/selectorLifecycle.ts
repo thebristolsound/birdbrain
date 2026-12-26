@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as selectorRepo from '@main/services/db/selectorRepo'
 import { defaultCaptureStore } from '@main/services/captureStore'
@@ -24,7 +25,7 @@ export interface SelectorLifecycle {
   createSelector: (params: CreateSelectorParams) => Selector
   bulkCreateSelectors: (params: BulkCreateSelectorsParams) => Selector[]
   updateSelector: (params: UpdateSelectorParams) => Selector | undefined
-  rescanSelector: (id: string) => boolean
+  rescanSelector: (id: string) => string | null
   runActiveSelectorsForCapture: (captureId: string, caseId: string, textContent: string) => void
 }
 
@@ -42,13 +43,17 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
   const semanticsEdits = new Map<string, number>()
   const semanticsEditsOf = (selectorId: string): number => semanticsEdits.get(selectorId) ?? 0
 
+  // Returns the id of the pass it started, or null when there was nothing to
+  // match. Passes over one Selector can overlap, so the id is what tells their
+  // events apart (#1099).
   function scheduleRetroactiveMatch(
     selectors: Selector[],
     caseId: string,
     origin: MatchOrigin,
     options?: { unbounded?: boolean }
-  ): void {
-    if (selectors.length === 0) return
+  ): string | null {
+    if (selectors.length === 0) return null
+    const passId = randomUUID()
     const scheduledAt = new Map(selectors.map((s) => [s.id, semanticsEditsOf(s.id)]))
     const allCaptures = captureRepo.listCaptures(caseId)
     // create / bulk-create cap recent captures to keep the first pass snappy on
@@ -59,19 +64,23 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
     const selectorIds = selectors.map((s) => s.id)
 
     const emit = (status: SelectorRematchedStatus): void => {
-      deps.emitRematched({ selectorIds, caseId, status })
+      deps.emitRematched({ passId, selectorIds, caseId, status })
     }
 
     if (captures.length === 0) {
       setImmediate(() => emit('done'))
-      return
+      return passId
     }
 
     const processChunk = (index: number): void => {
       try {
         const current = selectors.filter((s) => semanticsEditsOf(s.id) === scheduledAt.get(s.id))
-        // Every Selector was edited since: the edits' own passes report for them.
-        if (current.length === 0) return
+        // Every Selector was edited since. The edits' own passes carry other ids,
+        // so this one reports that it stopped short.
+        if (current.length === 0) {
+          emit('error')
+          return
+        }
 
         const end = Math.min(index + RETRO_CHUNK_SIZE, captures.length)
         const captureTexts: Array<{ captureId: string; text: string }> = []
@@ -104,6 +113,7 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
     }
 
     setImmediate(() => processChunk(0))
+    return passId
   }
 
   return {
@@ -164,9 +174,8 @@ export function createSelectorLifecycle(deps: SelectorLifecycleDeps): SelectorLi
     // not check it either — create-time backfill already behaves this way.
     rescanSelector(id) {
       const selector = selectorRepo.getSelector(id)
-      if (!selector) return false
-      scheduleRetroactiveMatch([selector], selector.caseId, 'rescan', { unbounded: true })
-      return true
+      if (!selector) return null
+      return scheduleRetroactiveMatch([selector], selector.caseId, 'rescan', { unbounded: true })
     },
     runActiveSelectorsForCapture(captureId, caseId, textContent) {
       selectorRepo.matchSelectorsForCapture(captureId, caseId, textContent)

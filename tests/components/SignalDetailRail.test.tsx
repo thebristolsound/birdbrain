@@ -109,7 +109,7 @@ beforeEach(() => {
   useAppStore.getState().clearSelectorFilters()
   useAppStore.getState().clearTagFilters()
   rematched = []
-  rescan = vi.fn(async () => true)
+  rescan = vi.fn(async () => 'pass-1')
   fakeBridge({
     captures: { list: vi.fn(async () => captures), getContent: vi.fn(async () => null) },
     selectors: {
@@ -331,6 +331,28 @@ describe('SignalDetailRail actions', () => {
 describe('SignalDetailRail rescan (#829)', () => {
   const label = () => screen.getByTestId('signal-rescan').textContent
 
+  // React Query hands over the pass id on a timer after the invoke resolves. The
+  // first turn lets it queue that timer and the second runs after it.
+  const passIdDelivered = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+  const emit = (passId: string, status: SelectorRematchedEvent['status'], selectorId = 's1') =>
+    act(() => emitRematched({ passId, selectorIds: [selectorId], caseId: 'case-1', status }))
+
+  function deferRescan(): (passId: string | null) => void {
+    let settle: (passId: string | null) => void = () => {}
+    rescan.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve
+        })
+    )
+    return (passId) => settle(passId)
+  }
+
   it('offers the rescan for a selector and not for a tag', () => {
     renderRail(selectorSignal)
     expect(label()).toBe('Rescan all captures')
@@ -370,39 +392,115 @@ describe('SignalDetailRail rescan (#829)', () => {
     expect(label()).toBe('Rescanning…')
   })
 
-  it('reports completion when the rematched event names this selector', () => {
+  it('reports completion when the rematched event names this selector', async () => {
     renderRail(selectorSignal)
     fireEvent.click(screen.getByTestId('signal-rescan'))
 
-    act(() => emitRematched({ selectorIds: ['s1'], caseId: 'case-1', status: 'done' }))
+    emit('pass-1', 'done')
 
-    expect(label()).toBe('Rescan complete')
+    await waitFor(() => expect(label()).toBe('Rescan complete'))
   })
 
-  it('keeps waiting when the event is for a different selector', () => {
+  it('keeps waiting when the event is for a different selector', async () => {
     renderRail(selectorSignal)
     fireEvent.click(screen.getByTestId('signal-rescan'))
 
-    act(() => emitRematched({ selectorIds: ['s2'], caseId: 'case-1', status: 'done' }))
+    emit('pass-2', 'done', 's2')
+    await passIdDelivered()
 
     expect(label()).toBe('Rescanning…')
   })
 
+  // #1099. A create, an update or an earlier rescan can be walking the same
+  // selector, and its event says nothing about the pass this button started.
+  it('keeps waiting when another pass over the same selector finishes first', async () => {
+    rescan.mockResolvedValueOnce('pass-2')
+    renderRail(selectorSignal)
+    fireEvent.click(screen.getByTestId('signal-rescan'))
+    await passIdDelivered()
+
+    emit('pass-1', 'done')
+    expect(label()).toBe('Rescanning…')
+
+    emit('pass-2', 'done')
+    expect(label()).toBe('Rescan complete')
+  })
+
+  it('settles on an event that arrived before the pass id did', async () => {
+    const settleRescan = deferRescan()
+    renderRail(selectorSignal)
+    fireEvent.click(screen.getByTestId('signal-rescan'))
+    await waitFor(() => expect(rescan).toHaveBeenCalledWith('s1'))
+
+    // The two disagree, so the label shows which one the button took.
+    emit('pass-2', 'error')
+    emit('pass-1', 'done')
+    expect(label()).toBe('Rescanning…')
+    settleRescan('pass-2')
+
+    await waitFor(() => expect(label()).toBe('Rescan failed'))
+  })
+
+  it('does not settle on another pass that reported before the pass id arrived', async () => {
+    const settleRescan = deferRescan()
+    renderRail(selectorSignal)
+    fireEvent.click(screen.getByTestId('signal-rescan'))
+    await waitFor(() => expect(rescan).toHaveBeenCalledWith('s1'))
+
+    emit('pass-1', 'done')
+    settleRescan('pass-2')
+    await passIdDelivered()
+    expect(label()).toBe('Rescanning…')
+
+    emit('pass-2', 'done')
+    expect(label()).toBe('Rescan complete')
+  })
+
+  it('waits for the second pass when the operator leaves, returns and rescans', async () => {
+    rescan.mockResolvedValueOnce('pass-1').mockResolvedValueOnce('pass-2')
+    const { rerenderWith } = renderRail(selectorSignal)
+    fireEvent.click(screen.getByTestId('signal-rescan'))
+    await passIdDelivered()
+
+    act(() => rerenderWith({ ...selectorSignal, id: 's2', name: 'other', sub: 'other' }))
+    act(() => rerenderWith(selectorSignal))
+    expect(label()).toBe('Rescan all captures')
+    fireEvent.click(screen.getByTestId('signal-rescan'))
+    await passIdDelivered()
+
+    emit('pass-1', 'done')
+    expect(label()).toBe('Rescanning…')
+
+    emit('pass-2', 'done')
+    expect(label()).toBe('Rescan complete')
+  })
+
+  it('ignores the pass of a selector the operator has left', async () => {
+    const { rerenderWith } = renderRail(selectorSignal)
+    fireEvent.click(screen.getByTestId('signal-rescan'))
+    await passIdDelivered()
+
+    act(() => rerenderWith({ ...selectorSignal, id: 's2', name: 'other', sub: 'other' }))
+    emit('pass-1', 'done')
+
+    expect(label()).toBe('Rescan all captures')
+  })
+
   // A pass that failed part-way may still have written rows, so it is not
   // reported as a clean completion.
-  it('reports a failed pass rather than calling it done', () => {
+  it('reports a failed pass rather than calling it done', async () => {
     renderRail(selectorSignal)
     fireEvent.click(screen.getByTestId('signal-rescan'))
 
-    act(() => emitRematched({ selectorIds: ['s1'], caseId: 'case-1', status: 'error' }))
+    emit('pass-1', 'error')
 
-    expect(label()).toBe('Rescan failed')
+    await waitFor(() => expect(label()).toBe('Rescan failed'))
   })
 
-  // false means main found no such selector, so no event will ever arrive to
+  // null means main found no such selector, so no event will ever arrive to
   // clear the busy state.
   it('does not sit busy forever when no pass was scheduled', async () => {
-    rescan.mockResolvedValueOnce(false)
+    rescan.mockResolvedValueOnce(null)
     renderRail(selectorSignal)
 
     fireEvent.click(screen.getByTestId('signal-rescan'))
@@ -421,11 +519,11 @@ describe('SignalDetailRail rescan (#829)', () => {
 
   // The outcome belongs to the selector it ran for; carrying it across would
   // claim a pass that never touched the newly selected one.
-  it('clears the outcome when the selection moves to another selector', () => {
+  it('clears the outcome when the selection moves to another selector', async () => {
     const { rerenderWith } = renderRail(selectorSignal)
     fireEvent.click(screen.getByTestId('signal-rescan'))
-    act(() => emitRematched({ selectorIds: ['s1'], caseId: 'case-1', status: 'done' }))
-    expect(label()).toBe('Rescan complete')
+    emit('pass-1', 'done')
+    await waitFor(() => expect(label()).toBe('Rescan complete'))
 
     act(() => {
       rerenderWith({ ...selectorSignal, id: 's2', name: 'other', sub: 'other' })
@@ -438,13 +536,7 @@ describe('SignalDetailRail rescan (#829)', () => {
   // selector is on screen now — that would be a false claim about an
   // evidence-completeness action nobody asked for.
   it('does not paint a superseded run onto the selector now shown', async () => {
-    let settleFirst: (scheduled: boolean) => void = () => {}
-    rescan.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          settleFirst = resolve
-        })
-    )
+    const settleFirst = deferRescan()
     const { rerenderWith } = renderRail(selectorSignal)
     fireEvent.click(screen.getByTestId('signal-rescan'))
     // The deferred resolver exists only once React Query has called mutationFn;
@@ -459,7 +551,7 @@ describe('SignalDetailRail rescan (#829)', () => {
 
     // s1 comes back "no such selector" after the operator has moved on.
     await act(async () => {
-      settleFirst(false)
+      settleFirst(null)
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
@@ -470,7 +562,7 @@ describe('SignalDetailRail rescan (#829)', () => {
   it('ignores a rematched event when no rescan is outstanding', () => {
     renderRail(selectorSignal)
 
-    act(() => emitRematched({ selectorIds: ['s1'], caseId: 'case-1', status: 'done' }))
+    emit('pass-1', 'done')
 
     expect(label()).toBe('Rescan all captures')
   })

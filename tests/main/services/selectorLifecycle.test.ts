@@ -119,7 +119,9 @@ describe('selectorLifecycle', () => {
       const sel = lifecycle.createSelector({ caseId: c.id, pattern: 'alpha' })
       await waitFor(events, 1)
 
-      expect(events).toEqual([{ selectorIds: [sel.id], caseId: c.id, status: 'done' }])
+      expect(events).toEqual([
+        { passId: expect.any(String), selectorIds: [sel.id], caseId: c.id, status: 'done' }
+      ])
       const matched = getCapturesMatchingSelectors(c.id, [sel.id])
       expect(matched).toEqual([cap1.id])
     })
@@ -185,7 +187,9 @@ describe('selectorLifecycle', () => {
       const sel = lifecycle.createSelector({ caseId: c.id, pattern: 'alpha' })
       await waitFor(events, 1)
 
-      expect(events).toEqual([{ selectorIds: [sel.id], caseId: c.id, status: 'done' }])
+      expect(events).toEqual([
+        { passId: expect.any(String), selectorIds: [sel.id], caseId: c.id, status: 'done' }
+      ])
     })
   })
 
@@ -300,7 +304,13 @@ describe('selectorLifecycle', () => {
       expect(updated?.pattern).toBe('beta')
       await waitFor(events, 2)
 
-      expect(events[1]).toEqual({ selectorIds: [sel.id], caseId: c.id, status: 'done' })
+      expect(events[1]).toEqual({
+        passId: expect.any(String),
+        selectorIds: [sel.id],
+        caseId: c.id,
+        status: 'done'
+      })
+      expect(events[1].passId).not.toBe(events[0].passId)
       expect(getCapturesMatchingSelectors(c.id, [sel.id])).toEqual([cap2.id])
     })
 
@@ -426,8 +436,8 @@ describe('selectorLifecycle', () => {
   })
 
   describe('rescanSelector (#829)', () => {
-    it('returns false for an unknown selector id and schedules nothing', async () => {
-      expect(lifecycle.rescanSelector('does-not-exist')).toBe(false)
+    it('returns null for an unknown selector id and schedules nothing', async () => {
+      expect(lifecycle.rescanSelector('does-not-exist')).toBeNull()
 
       await new Promise<void>((r) => setImmediate(r))
       await new Promise<void>((r) => setImmediate(r))
@@ -470,10 +480,11 @@ describe('selectorLifecycle', () => {
       writeTxt(tempDir, c.id, after.id, 'alpha again, later')
       expect(getCapturesMatchingSelectors(c.id, [sel.id])).toEqual([before.id])
 
-      expect(lifecycle.rescanSelector(sel.id)).toBe(true)
+      const passId = lifecycle.rescanSelector(sel.id)
+      expect(passId).toEqual(expect.any(String))
       await waitFor(events, 2)
 
-      expect(events[1]).toEqual({ selectorIds: [sel.id], caseId: c.id, status: 'done' })
+      expect(events[1]).toEqual({ passId, selectorIds: [sel.id], caseId: c.id, status: 'done' })
       expect(getCapturesMatchingSelectors(c.id, [sel.id]).sort()).toEqual(
         [before.id, after.id].sort()
       )
@@ -558,7 +569,7 @@ describe('selectorLifecycle', () => {
       // Text arrives only now, so nothing could have matched before.
       writeTxt(tempDir, c.id, cap.id, 'alpha here')
 
-      expect(lifecycle.rescanSelector(sel.id)).toBe(true)
+      expect(lifecycle.rescanSelector(sel.id)).toEqual(expect.any(String))
       await waitFor(events, 2)
 
       expect(getCapturesMatchingSelectors(c.id, [sel.id])).toEqual([cap.id])
@@ -584,6 +595,67 @@ describe('selectorLifecycle', () => {
       await waitFor(events, 3)
 
       expect(getSelectorMatchCounts(c.id)[sel.id]).toBe(1)
+    })
+
+    // #1099: the create-time pass is capped, so it finishes first. Only the pass
+    // id tells its event from the one for the rescan the operator started.
+    it('reports its own pass id when a create-time pass finishes first', async () => {
+      const c = createCase({ name: 'C' })
+      for (let i = 0; i < RETRO_MAX_CAPTURES + 10; i++) {
+        insertCapture({
+          caseId: c.id,
+          url: `https://a${i}`,
+          title: `A${i}`,
+          hash: `h${i}`,
+          timestamp: new Date(2026, 0, 1, 0, 0, i).toISOString(),
+          textContent: 'alpha here'
+        })
+      }
+
+      const sel = lifecycle.createSelector({ caseId: c.id, pattern: 'alpha' })
+      const passId = lifecycle.rescanSelector(sel.id)
+      expect(passId).toEqual(expect.any(String))
+
+      await waitFor(events, 1)
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({ selectorIds: [sel.id], status: 'done' })
+      expect(events[0].passId).toEqual(expect.any(String))
+      expect(events[0].passId).not.toBe(passId)
+
+      await waitFor(events, 2)
+      expect(events[1]).toEqual({ passId, selectorIds: [sel.id], caseId: c.id, status: 'done' })
+    })
+
+    it('reports its pass id when the case has no captures', async () => {
+      const c = createCase({ name: 'C' })
+      const sel = lifecycle.createSelector({ caseId: c.id, pattern: 'alpha' })
+      const passId = lifecycle.rescanSelector(sel.id)
+      await waitFor(events, 2)
+
+      expect(passId).toEqual(expect.any(String))
+      expect(events[1].passId).toBe(passId)
+      expect(events[0].passId).not.toBe(passId)
+    })
+
+    it('reports its pass id when the pass fails', async () => {
+      const c = createCase({ name: 'C' })
+      insertCapture({
+        caseId: c.id,
+        url: 'https://a',
+        title: 'A',
+        hash: 'h1',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        textContent: 'alpha here'
+      })
+      const sel = lifecycle.createSelector({ caseId: c.id, pattern: 'alpha' })
+      await waitFor(events, 1)
+      getDb().exec('DROP TABLE selector_matches')
+
+      const passId = lifecycle.rescanSelector(sel.id)
+      await waitFor(events, 2)
+
+      expect(passId).toEqual(expect.any(String))
+      expect(events[1]).toEqual({ passId, selectorIds: [sel.id], caseId: c.id, status: 'error' })
     })
   })
 
@@ -776,10 +848,14 @@ describe('selectorLifecycle', () => {
         expect(written).toBeLessThan(CAPTURES)
 
         lifecycle.updateSelector({ id: sel.id, pattern: 'beta' })
-        await settle(1)
+        await settle(2)
 
         expect(origins(sel.id)).toEqual(Array(CAPTURES).fill('update'))
-        expect(events).toEqual([{ selectorIds: [sel.id], caseId: c.id, status: 'done' }])
+        expect(events).toEqual([
+          { passId: expect.any(String), selectorIds: [sel.id], caseId: c.id, status: 'error' },
+          { passId: expect.any(String), selectorIds: [sel.id], caseId: c.id, status: 'done' }
+        ])
+        expect(events[0].passId).not.toBe(events[1].passId)
       })
 
       it('stops a rescan, so every match is recorded as update', async () => {
@@ -789,13 +865,19 @@ describe('selectorLifecycle', () => {
         await waitFor(events, 1)
         expect(provenance(sel.id)).toEqual([])
 
-        lifecycle.rescanSelector(sel.id)
+        const passId = lifecycle.rescanSelector(sel.id)
         await tick()
         lifecycle.updateSelector({ id: sel.id, pattern: 'beta' })
-        await settle(2)
+        await settle(3)
 
         expect(origins(sel.id)).toEqual(Array(CAPTURES).fill('update'))
-        expect(events).toHaveLength(2)
+        // The stopped rescan reports itself (#1099), or its caller would wait forever.
+        expect(passId).toEqual(expect.any(String))
+        expect(events.slice(1)).toEqual([
+          { passId, selectorIds: [sel.id], caseId: c.id, status: 'error' },
+          { passId: expect.any(String), selectorIds: [sel.id], caseId: c.id, status: 'done' }
+        ])
+        expect(events[2].passId).not.toBe(passId)
       })
 
       it('leaves the other selectors of a bulk-create pass running', async () => {
@@ -816,8 +898,13 @@ describe('selectorLifecycle', () => {
         expect(origins(edited.id)).toEqual(Array(CAPTURES).fill('update'))
         expect(origins(untouched.id)).toEqual(Array(CAPTURES).fill('create'))
         expect(events).toEqual([
-          { selectorIds: [edited.id, untouched.id], caseId: c.id, status: 'done' },
-          { selectorIds: [edited.id], caseId: c.id, status: 'done' }
+          {
+            passId: expect.any(String),
+            selectorIds: [edited.id, untouched.id],
+            caseId: c.id,
+            status: 'done'
+          },
+          { passId: expect.any(String), selectorIds: [edited.id], caseId: c.id, status: 'done' }
         ])
       })
     })

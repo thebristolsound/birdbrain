@@ -100,7 +100,9 @@ export function createDiagnosticsService(deps: DiagnosticsServiceDeps = {}): Dia
     },
 
     recordSlowOp(kind, detail, ms) {
-      slowOps.push({ at: new Date(now()).toISOString(), kind, detail, ms: Math.round(ms) })
+      const roundedMs = Math.round(ms)
+      if (roundedMs < 1) return
+      slowOps.push({ at: new Date(now()).toISOString(), kind, detail, ms: roundedMs })
       if (slowOps.length > MAX_SLOW_OPS) slowOps = slowOps.slice(-MAX_SLOW_OPS)
     },
 

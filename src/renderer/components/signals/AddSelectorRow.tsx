@@ -4,10 +4,12 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent
 } from 'react'
 import { Plus } from 'lucide-react'
 import { parseSelectorInput } from '@renderer/components/signals/signalsModel'
+import { RadioGroup, RadioGroupItem } from '@renderer/components/ui'
 import { regexPatternError } from '@shared/selectorPattern'
 
 /** A pattern to load into the row, from a selector's Duplicate action. */
@@ -41,6 +43,8 @@ const MODE_CARDS = [
   }
 ] as const
 
+const modeValue = (regex: boolean) => (regex ? 'regex' : 'exact')
+
 // The inline add row. One line by default; focusing it opens the two match-mode
 // cards, because "is this exact text or a pattern?" is the only question a new
 // selector needs answered and it is easy to get wrong silently.
@@ -73,16 +77,22 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
       }
     }, [])
 
-    // A click elsewhere blurs the input on pointer-down. Folding the drawer
-    // then moves the list up under the pointer, and the click lands on
-    // whatever has moved there, or on nothing (#1755). So a blur from a press
-    // waits for the release and the click it produces before folding.
-    function handleBlur() {
+    // The row owns the drawer, so focus moving between the input, the chip and
+    // the cards keeps it open. A window that loses focus blurs the row too, but
+    // leaves the control inside it the active element.
+    //
+    // A click elsewhere takes focus on pointer-down. Folding the drawer then
+    // moves the list up under the pointer, and the click lands on whatever has
+    // moved there, or on nothing (#1755). So a blur from a press waits for the
+    // release and the click it produces before folding.
+    function handleBlur(event: FocusEvent<HTMLDivElement>) {
+      const row = event.currentTarget
+      if (row.contains(event.relatedTarget)) return
       const fold = () => {
-        if (document.activeElement !== inputRef.current) setDrawerOpen(false)
+        if (!row.contains(document.activeElement)) setDrawerOpen(false)
       }
       if (!pointerDownRef.current) {
-        setDrawerOpen(false)
+        fold()
         return
       }
       const settle = () => {
@@ -101,6 +111,11 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
       setRegexError(null)
       inputRef.current?.focus()
     }, [prefill])
+
+    function chooseMode(regex: boolean) {
+      setRegexMode(regex)
+      setRegexError(null)
+    }
 
     function handleKey(event: KeyboardEvent<HTMLInputElement>) {
       if (event.key === 'Escape') {
@@ -128,7 +143,10 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
     }
 
     return (
-      <div className="mb-1.5 flex flex-col rounded border border-dashed border-border-strong bg-surface px-[10px] py-[7px]">
+      <div
+        onBlur={handleBlur}
+        className="mb-1.5 flex flex-col rounded border border-dashed border-border-strong bg-surface px-[10px] py-[7px]"
+      >
         <div className="flex items-center gap-3">
           <span className="flex w-[30px] shrink-0 justify-center">
             <Plus className="h-3.5 w-3.5 text-text-faint" strokeWidth={2} />
@@ -142,7 +160,6 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
             }}
             onKeyDown={handleKey}
             onFocus={() => setDrawerOpen(true)}
-            onBlur={handleBlur}
             aria-label="Add selector"
             aria-invalid={regexError ? true : undefined}
             aria-describedby={regexError ? 'add-selector-error' : undefined}
@@ -184,23 +201,22 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
         )}
 
         {drawerOpen && (
-          <div
-            role="radiogroup"
+          <RadioGroup
             aria-label="Match mode"
+            value={modeValue(regexMode)}
+            onValueChange={(value) => chooseMode(value === modeValue(true))}
             className="match-mode-enter mt-2 flex gap-1.5 border-t border-dashed border-border pt-2"
           >
             {MODE_CARDS.map((card) => (
-              <button
+              <RadioGroupItem
                 key={card.badge}
-                type="button"
-                role="radio"
-                aria-checked={regexMode === card.regex}
-                // mouseDown with preventDefault, not click: a click would blur
-                // the input first, closing this drawer before the choice lands.
+                value={modeValue(card.regex)}
+                // Chosen on the press, and the press keeps focus in the input
+                // when it is there, so typing goes on. From another option the
+                // press has to move focus, or the tab stop stays behind.
                 onMouseDown={(event) => {
-                  event.preventDefault()
-                  setRegexMode(card.regex)
-                  setRegexError(null)
+                  if (document.activeElement === inputRef.current) event.preventDefault()
+                  chooseMode(card.regex)
                 }}
                 className={[
                   'flex min-w-0 flex-1 items-center gap-2 rounded px-[10px] py-1.5 text-left transition-colors',
@@ -220,9 +236,9 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
                   <span className="text-[11px] font-semibold text-text-primary">{card.title}</span>
                   <span className="truncate text-[10px] text-text-faint">{card.hint}</span>
                 </span>
-              </button>
+              </RadioGroupItem>
             ))}
-          </div>
+          </RadioGroup>
         )}
       </div>
     )

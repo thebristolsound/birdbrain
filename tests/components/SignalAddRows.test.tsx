@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { AddSelectorRow, type SelectorPrefill } from '@renderer/components/signals/AddSelectorRow'
 import { AddTagRow } from '@renderer/components/signals/AddTagRow'
 
@@ -9,11 +9,18 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const drawer = () => screen.queryByRole('radiogroup', { name: 'Match mode' })
+const option = (name: RegExp) => screen.getByRole('radio', { name })
+const focus = (element: HTMLElement) => act(() => element.focus())
+
 function renderSelectorRow(accept = true) {
   const onAdd = vi.fn(() => accept)
   const onFocusList = vi.fn()
   const row = (prefill: SelectorPrefill | null) => (
-    <AddSelectorRow onAdd={onAdd} onFocusList={onFocusList} prefill={prefill} />
+    <>
+      <AddSelectorRow onAdd={onAdd} onFocusList={onFocusList} prefill={prefill} />
+      <button type="button">Outside</button>
+    </>
   )
   const view = render(row(null))
   return {
@@ -95,8 +102,8 @@ describe('AddSelectorRow', () => {
     const { onAdd, input } = renderSelectorRow()
     fireEvent.focus(input)
 
-    // mouseDown, not click: the component preventDefaults it so the drawer
-    // survives the interaction. A click would blur first and close it.
+    // mouseDown alone: the choice lands on the press, and the component
+    // preventDefaults that press so focus stays in the input.
     fireEvent.mouseDown(screen.getByRole('radio', { name: /Regular expression/ }))
 
     expect(
@@ -105,6 +112,128 @@ describe('AddSelectorRow', () => {
     fireEvent.change(input, { target: { value: 'x' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onAdd).toHaveBeenCalledWith('x', true)
+  })
+
+  it('keeps focus in the input when a card is pressed from it', () => {
+    const { input } = renderSelectorRow()
+    focus(input)
+
+    // fireEvent returns false when the event's default was prevented.
+    expect(fireEvent.mouseDown(option(/Regular expression/))).toBe(false)
+    expect(document.activeElement).toBe(input)
+
+    // From an option, the press has to move focus along with the choice.
+    focus(option(/Regular expression/))
+    expect(fireEvent.mouseDown(option(/Exact text/))).toBe(true)
+    expect(option(/Exact text/).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('keeps the drawer open while focus moves inside the row and folds it when focus leaves', () => {
+    const { input } = renderSelectorRow()
+
+    focus(input)
+    expect(drawer()).toBeTruthy()
+    focus(screen.getByTestId('add-selector-mode'))
+    expect(drawer()).toBeTruthy()
+    focus(option(/Exact text/))
+    expect(drawer()).toBeTruthy()
+
+    focus(screen.getByRole('button', { name: 'Outside' }))
+    expect(drawer()).toBeNull()
+  })
+
+  it('selects a match mode with the arrow keys as one tab stop', async () => {
+    const { onAdd, input } = renderSelectorRow()
+    focus(input)
+    fireEvent.change(input, { target: { value: 'x' } })
+    focus(option(/Exact text/))
+
+    fireEvent.keyDown(option(/Exact text/), { key: 'ArrowRight' })
+    await waitFor(() =>
+      expect(option(/Regular expression/).getAttribute('aria-checked')).toBe('true')
+    )
+    fireEvent.keyUp(option(/Regular expression/), { key: 'ArrowRight' })
+
+    expect(document.activeElement).toBe(option(/Regular expression/))
+    expect(screen.getAllByRole('radio').filter((radio) => radio.tabIndex === 0)).toEqual([
+      option(/Regular expression/)
+    ])
+
+    focus(input)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onAdd).toHaveBeenCalledWith('x', true)
+  })
+
+  it('moves and selects with all four arrow keys, wrapping at both ends', async () => {
+    const { input } = renderSelectorRow()
+    focus(input)
+    focus(option(/Exact text/))
+
+    // Two options, so each key reaches the other one, and its second press wraps back.
+    for (const key of ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp']) {
+      for (const expected of [/Regular expression/, /Exact text/]) {
+        fireEvent.keyDown(document.activeElement as HTMLElement, { key })
+        await waitFor(() => expect(option(expected).getAttribute('aria-checked')).toBe('true'))
+        expect(document.activeElement).toBe(option(expected))
+        fireEvent.keyUp(option(expected), { key })
+      }
+    }
+  })
+
+  it('clears the invalid-pattern error when the arrow keys change the mode', async () => {
+    const { input } = renderSelectorRow()
+    fireEvent.click(screen.getByTestId('add-selector-mode'))
+    fireEvent.change(input, { target: { value: '(unclosed' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.getByRole('alert')).toBeTruthy()
+
+    focus(input)
+    focus(option(/Regular expression/))
+    fireEvent.keyDown(option(/Regular expression/), { key: 'ArrowRight' })
+    await waitFor(() => expect(option(/Exact text/).getAttribute('aria-checked')).toBe('true'))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  // The window losing focus blurs the option with no relatedTarget and leaves it
+  // the active element.
+  it('keeps the drawer when the window loses focus from an option', () => {
+    const { input } = renderSelectorRow()
+    focus(input)
+    const radio = option(/Exact text/)
+    focus(radio)
+
+    fireEvent.blur(radio)
+
+    expect(drawer()).toBeTruthy()
+    expect(document.activeElement).toBe(radio)
+  })
+
+  // Radix moves focus on these keys without selecting, which would leave the
+  // tab stop on an option that is not the chosen one.
+  it('ignores Home, End, Page Up and Page Down on an option', async () => {
+    const { input } = renderSelectorRow()
+    focus(input)
+    focus(option(/Exact text/))
+
+    for (const key of ['End', 'Home', 'PageDown', 'PageUp']) {
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key })
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+      expect(document.activeElement).toBe(option(/Exact text/))
+    }
+  })
+
+  it('tabs onto the selected option after a press on the option that had focus', () => {
+    const { input } = renderSelectorRow()
+    focus(input)
+    focus(option(/Exact text/))
+    fireEvent.mouseDown(option(/Exact text/))
+    focus(screen.getByTestId('add-selector-mode'))
+
+    // Tab reaches the group element first, and the group passes focus on.
+    focus(drawer() as HTMLElement)
+
+    expect(document.activeElement).toBe(option(/Exact text/))
   })
 
   // #1549: a refused pattern (a duplicate) stays in the field, so the operator
@@ -177,7 +306,6 @@ describe('AddSelectorRow', () => {
   it('keeps the drawer through a click elsewhere and folds it after the release', async () => {
     const { input } = renderSelectorRow()
     fireEvent.focus(input)
-    const drawer = () => screen.queryByRole('radiogroup', { name: 'Match mode' })
     expect(drawer()).toBeTruthy()
 
     fireEvent.pointerDown(document.body)

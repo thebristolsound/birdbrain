@@ -1,6 +1,12 @@
 import { Code } from 'lucide-react'
 import logoImg from '@renderer/assets/logo.png'
-import { Button } from '@renderer/components/ui'
+import { buttonVariants } from '@renderer/components/ui'
+import { cn } from '@renderer/lib/utils'
+
+const linkClass = cn(
+  buttonVariants({ variant: 'link', size: 'xs' }),
+  'gap-1 text-[11px] text-text-faint hover:text-accent no-underline'
+)
 
 export function DashboardFooter() {
   return (
@@ -10,28 +16,31 @@ export function DashboardFooter() {
 
         {/* Right: links */}
         <div className="flex items-center gap-6">
-          <Button
-            variant="link"
-            size="xs"
-            className="text-[11px] text-text-faint hover:text-accent no-underline"
+          <a
+            href="https://docs.birdbrain.cc"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
           >
             Documentation
-          </Button>
-          <Button
-            variant="link"
-            size="xs"
-            className="text-[11px] text-text-faint hover:text-accent no-underline"
+          </a>
+          <a
+            href="https://github.com/thebristolsound/birdbrain/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
           >
             Changelog
-          </Button>
-          <Button
-            variant="link"
-            size="xs"
-            className="gap-1 text-[11px] text-text-faint hover:text-accent no-underline"
+          </a>
+          <a
+            href="https://github.com/thebristolsound/birdbrain"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
           >
             <Code className="h-3.5 w-3.5" />
             GitHub
-          </Button>
+          </a>
         </div>
       </div>
     </footer>

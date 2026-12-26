@@ -120,6 +120,19 @@ describe('diagnostics service — slow-op log', () => {
     expect(snap.slowOps[1].ms).toBe(13)
   })
 
+  it('leaves out an op that rounds to 0 ms', () => {
+    const svc = makeService()
+    svc.recordSlowOp('field-index', 'https://a.example', 0)
+    svc.recordSlowOp('field-index', 'https://b.example', 0.4)
+    expect(svc.snapshot().slowOps).toEqual([])
+  })
+
+  it('records an op that rounds up to 1 ms', () => {
+    const svc = makeService()
+    svc.recordSlowOp('field-index', 'https://a.example', 0.5)
+    expect(svc.snapshot().slowOps.map((o) => o.ms)).toEqual([1])
+  })
+
   it('caps the ring buffer at 50 entries', () => {
     const svc = makeService()
     for (let i = 0; i < 60; i++) svc.recordSlowOp('op', `detail-${i}`, i)

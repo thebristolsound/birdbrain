@@ -190,6 +190,22 @@ test.describe('Case workspace navigation', () => {
     await expect(page.getByTestId('topbar-case-name')).toContainText('Sidebar Tour Case')
   })
 
+  // The unit tests mount the hook themselves; this is what proves the root layout mounts it (#911).
+  test('Ctrl+N opens the New Case start step from a Case and from the dashboard', async ({
+    page
+  }) => {
+    await createCase(page, 'Shortcut Case')
+    await expect(page.getByTestId('case-overview')).toBeVisible()
+    await page.keyboard.press('Control+n')
+    await expect(page.getByTestId('case-start-step')).toBeVisible()
+
+    await page.getByRole('button', { name: 'Home', exact: true }).click()
+    await expect(page.getByTestId('dashboard')).toBeVisible()
+    await expect(page.getByTestId('case-start-step')).toHaveCount(0)
+    await page.keyboard.press('Control+n')
+    await expect(page.getByTestId('case-start-step')).toBeVisible()
+  })
+
   test('a reload keeps the section and the case', async ({ page }) => {
     const caseId = await createCase(page, 'Reload Case')
     await page.getByRole('button', { name: 'Signals', exact: true }).click()

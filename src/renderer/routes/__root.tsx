@@ -31,6 +31,7 @@ import { DataExplorer } from '@renderer/components/dashboard/cases/DataExplorer'
 import { SettingsView, type SettingsSection } from '@renderer/components/settings/SettingsView'
 import { useSessionRestore } from '@renderer/hooks/useSessionRestore'
 import { useCommandPalette } from '@renderer/hooks/useCommandPalette'
+import { useNewCaseShortcut } from '@renderer/hooks/useNewCaseShortcut'
 import { CommandPalette } from '@renderer/components/layout/CommandPalette'
 import { OnboardingTour } from '@renderer/components/onboarding/OnboardingTour'
 import { ShareCoachMark } from '@renderer/components/onboarding/ShareCoachMark'
@@ -92,6 +93,7 @@ const rootRoute = createRootRoute({
   component: function RootLayout() {
     const { restoring } = useSessionRestore()
     useCommandPalette()
+    useNewCaseShortcut()
     useEffect(() => subscribeToMainLog(), [])
     const matchRoute = useMatchRoute()
 

@@ -67,7 +67,10 @@ export function Dashboard() {
 
       {importError && (
         <div className="px-8 pb-4">
-          <div className="max-w-3xl mx-auto rounded border border-danger-line bg-danger-surface px-3 py-2 text-sm text-danger-fg">
+          <div
+            role="alert"
+            className="max-w-3xl mx-auto rounded border border-danger-line bg-danger-surface px-3 py-2 text-sm text-danger-fg"
+          >
             {importError}
           </div>
         </div>

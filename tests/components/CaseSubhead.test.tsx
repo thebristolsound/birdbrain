@@ -67,4 +67,14 @@ describe('CaseSubhead case number (#399)', () => {
     expect(screen.getByText('No. REF-1')).toBeDefined()
     expect(updateMutateSpy).not.toHaveBeenCalled()
   })
+
+  it('names the case-number input for assistive technology (#850)', () => {
+    render(<CaseSubhead caseData={{ ...CASE, caseNumber: 'REF-1' }} />)
+
+    fireEvent.click(screen.getByTestId('case-subhead-number-btn'))
+    const input = screen.getByLabelText('Case number') as HTMLInputElement
+
+    expect(input).toBe(screen.getByTestId('case-subhead-number-input'))
+    expect(input.value).toBe('REF-1')
+  })
 })

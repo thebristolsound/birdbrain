@@ -16,8 +16,9 @@ interface Props {
 // forms and popups and governs no fetch at all. Shipped builds issued none of them —
 // measured 0, in both the dev `http://` and packaged `file://` shapes — but what
 // stopped them was src/renderer/index.html's CSP plus the srcdoc frame's own opaque
-// origin, two controls that name neither this viewer nor this guarantee and that
-// nothing tests. Remove the CSP from that harness and the same document issues nine.
+// origin, two controls that name neither this viewer nor this guarantee. Remove the CSP
+// from that harness and the same document issues nine. tests/rendererCsp.test.ts pins
+// that CSP now, but for the app's own pages rather than for this viewer.
 // The guest session's onBeforeRequest filter (hardenWebviewSessions in
 // src/main/index.ts) is the control now: it sits in the main process, so nothing the
 // renderer or the archived document does reaches past it, and webviewPolicy.ts states

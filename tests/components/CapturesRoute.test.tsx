@@ -96,13 +96,16 @@ vi.mock('@renderer/components/captures/CaptureDetailsPanel', () => ({
 }))
 vi.mock('@renderer/components/captures/CaptureDetailsRail', () => ({
   CaptureDetailsRail: ({
+    capture,
     onOpenExternal,
     onExpand
   }: {
+    capture: Capture
     onOpenExternal: () => void
     onExpand: () => void
   }) => (
     <>
+      <span>rail: {capture.title}</span>
       <button onClick={onOpenExternal}>rail: open externally</button>
       <button onClick={onExpand}>rail: expand</button>
     </>
@@ -111,6 +114,7 @@ vi.mock('@renderer/components/captures/CaptureDetailsRail', () => ({
 
 import { CapturesRoute } from '@renderer/routes/cases/$caseId/captures'
 import { useLayersStore } from '@renderer/components/captures/annotation/layersStore'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { useAppStore } from '@renderer/stores/appStore'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
@@ -205,7 +209,7 @@ function renderRoute() {
     hosted.view = view
     result.rerender(<CapturesRoute />)
   }
-  return { ...result, showSession }
+  return { ...result, client, showSession }
 }
 
 const NARROW_WIDTH = window.innerWidth
@@ -791,14 +795,15 @@ describe('CapturesRoute', () => {
   // #919. The viewer remembers its tab per capture, so moving between two captures that were both
   // left on Wayback keeps the panel on screen. The panel here is the real one.
   describe('Wayback panel', () => {
+    // The same page as the first, captured at another time.
     const second: Capture = {
       ...capture,
       id: 'cap2',
-      url: 'https://example.com/second',
       timestamp: '2024-03-10T12:00:00.000Z',
       createdAt: '2024-03-10T12:00:01.000Z'
     }
     const PENDING_HINT = 'Pick the end of the range'
+    let list: ReturnType<typeof vi.fn>
     let lookup: ReturnType<typeof vi.fn>
 
     // Eight daily snapshots ending two days after the capture: two pages, all inside 30 days.
@@ -818,9 +823,10 @@ describe('CapturesRoute', () => {
     }
 
     beforeEach(() => {
+      list = vi.fn(async () => [capture, second])
       lookup = vi.fn(async (id: string) => lookupResult(id === second.id ? second : capture))
       fakeBridge({
-        captures: { list: vi.fn(async () => [capture, second]), openExternal, deleteMany },
+        captures: { list, openExternal, deleteMany },
         settings: { get: vi.fn(async () => ({ detailsPanelCollapsed: false })) },
         wayback: { list: vi.fn(async () => []), lookup },
         egress: quietVpnWarning()
@@ -875,7 +881,7 @@ describe('CapturesRoute', () => {
       expect(calendar().getByText(PENDING_HINT)).toBeDefined()
     }
 
-    // Leaves the calendar open.
+    // Apply comes last: it puts a range picked earlier in force, and changes nothing without one.
     function expectFreshPanel(captureMonth: string) {
       expect(screen.getByTestId('wayback-panel')).toBeDefined()
       expect(filter().value).toBe('')
@@ -884,6 +890,8 @@ describe('CapturesRoute', () => {
       toggleCalendar()
       expect(calendar().getByText(captureMonth)).toBeDefined()
       expect(calendar().getByText('Range: all snapshots')).toBeDefined()
+      fireEvent.click(screen.getByTestId('wayback-calendar-apply'))
+      expect(isPressed(/^All time$/)).toBe(true)
     }
 
     it('gives the next capture a fresh Wayback panel (#919)', async () => {
@@ -892,6 +900,8 @@ describe('CapturesRoute', () => {
 
       select('cap2')
 
+      // Gone as soon as a lookup starts, which is before the VPN check lets the call out.
+      expect(screen.getByTestId('wayback-idle')).toBeDefined()
       expectFreshPanel('March 2024')
       expect(screen.getByTestId('wayback-summary').textContent).toBe('Not looked up yet')
       expect(lookup).toHaveBeenCalledTimes(1)
@@ -901,6 +911,32 @@ describe('CapturesRoute', () => {
       expect(lookup).toHaveBeenLastCalledWith('cap2')
       expect(rows()).toHaveLength(6)
       expect(previousPage().disabled).toBe(true)
+    })
+
+    // A duplicate has the address and the time of its source, so only the id tells them apart.
+    it('gives a duplicate of the capture a fresh Wayback panel', async () => {
+      list.mockResolvedValue([capture, duplicateOf])
+      renderRoute()
+      await dirtyPanel('June 2026')
+
+      select(duplicateOf.id)
+
+      expectFreshPanel('August 2026')
+    })
+
+    // The range is the only thing left behind here: the duplicate opens on the same month.
+    it('drops a date range that was picked but not applied', async () => {
+      list.mockResolvedValue([capture, duplicateOf])
+      renderRoute()
+      await screen.findByTestId('wayback-panel')
+      toggleCalendar()
+      fireEvent.click(calendar().getByLabelText('August 2026 5'))
+      fireEvent.click(calendar().getByLabelText('August 2026 9'))
+      toggleCalendar()
+
+      select(duplicateOf.id)
+
+      expectFreshPanel('August 2026')
     })
 
     it('does not bring back the filters left on a capture when returning to it', async () => {
@@ -942,10 +978,20 @@ describe('CapturesRoute', () => {
     })
 
     it('keeps the filters when the screen renders again with the same capture', async () => {
-      const { showSession } = renderRoute()
+      const { client, showSession } = renderRoute()
       await dirtyPanel('June 2026')
 
-      showSession(null)
+      // The row has to change: React Compiler reuses the panel element while the capture is the
+      // same object, and the panel would then survive any key. The rail shows the new row is in.
+      // A new capture arrives at the front, so a key of the list position or length fails too.
+      list.mockResolvedValue([{ ...second, id: 'cap3' }, { ...capture, title: 'Renamed' }, second])
+      act(() => void client.invalidateQueries({ queryKey: queryKeys.captures('case1') }))
+      await screen.findByText('rail: Renamed')
+
+      expectDirtyPanel('June 2026')
+
+      // A Capture Session opening beside the panel is not a change of capture either.
+      act(() => showSession(OPEN_SESSION))
 
       expectDirtyPanel('June 2026')
     })

@@ -86,6 +86,21 @@ describe('NewCaseWizard accessibility (#1537)', () => {
 })
 
 describe('NewCaseWizard', () => {
+  // The main pane clips what overflows it (#1539), so the form brings its own scroll area: the
+  // full pane, with the centred column inside it. `e2e/cases.spec.ts` checks the wheel.
+  it('scrolls the blank form in a full-height area around the centred column', () => {
+    render(<NewCaseWizard />)
+
+    const create = screen.getByTestId('case-create-btn')
+    const column = create.closest('.max-w-2xl')
+    const scroller = create.closest('.h-full.overflow-y-auto')
+    expect(column).not.toBeNull()
+    expect(scroller).not.toBeNull()
+    expect(scroller).not.toBe(column)
+    expect(scroller?.contains(column)).toBe(true)
+    expect(scroller?.contains(screen.getByTestId('case-name-input'))).toBe(true)
+  })
+
   // cn() runs twMerge, so a rounded-* at the call site replaces the primitive's own.
   // The screen notes ask for a 6px description textarea only (#425 N1; rounded-xl aliases
   // to 6px via the globals.css radius collapse), which is the whole reason the two fields

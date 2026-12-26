@@ -53,5 +53,8 @@ supportedArchitectures:
 patchedDependencies:
   # Restores six exports domutils 4 dropped. Without isTag every cheerio query throws.
   domutils@4.1.2: patches/domutils@4.1.2.patch
+  # Reads each label of a dotted name once, so a long one cannot stall a Capture's search
+  # build. Remove once ioc-extractor does the same.
+  ioc-extractor@8.2.1: patches/ioc-extractor@8.2.1.patch
   # Remove once node-gyp can download headers using tar 8.
   node-gyp@12.4.0: patches/node-gyp@12.4.0.patch

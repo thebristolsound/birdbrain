@@ -1,0 +1,30 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index d49a3bbd109e7c37d2a1a399a2d113150eea8f22..a57a0cc5bde8c868518a531fa8653ca303f4dddd 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -1756,7 +1756,9 @@ function unicodeToASCII(s) {
+ // src/aux/domain.ts
+ function buildDomainRegex(strict) {
+ 	const tld = strict ? toTriePattern(tlds) : nonStrictTld;
+-	const regex = `(?<![${labelLetters}])(?=[${labelLetters}.\\-]{1,252}\\.(${tld})\\b)((${idnPrefix}${zeroOrMoreLabel}|${oneOrMoreLabel})((?!.{0,63}--)${zeroOrMoreLabelWithHyphen}[${labelLetters}])?\\.)+(${tld})\\b`;
++	// The lookahead reads each label once. Without it a label that can be split in many ways is
++	// tried in every split, and the time grows with the product over all the labels.
++	const regex = `(?<![${labelLetters}])(?=[${labelLetters}.\\-]{1,252}\\.(${tld})\\b)(?:(?=(?<label>(?:${idnPrefix}${zeroOrMoreLabel}|${oneOrMoreLabel})(?:(?!.{0,63}--)${zeroOrMoreLabelWithHyphen}[${labelLetters}])?\\.))\\k<label>)+(${tld})\\b`;
+ 	return new RegExp(regex, "gi");
+ }
+ let strictDomainRegex;
+diff --git a/dist/index.mjs b/dist/index.mjs
+index fc51a05c083bfea86dd5261f1ef30d224b814826..9c4984f2212598ee73269d06784dd986b7127352 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -1731,7 +1731,9 @@ function unicodeToASCII(s) {
+ // src/aux/domain.ts
+ function buildDomainRegex(strict) {
+ 	const tld = strict ? toTriePattern(tlds) : nonStrictTld;
+-	const regex = `(?<![${labelLetters}])(?=[${labelLetters}.\\-]{1,252}\\.(${tld})\\b)((${idnPrefix}${zeroOrMoreLabel}|${oneOrMoreLabel})((?!.{0,63}--)${zeroOrMoreLabelWithHyphen}[${labelLetters}])?\\.)+(${tld})\\b`;
++	// The lookahead reads each label once. Without it a label that can be split in many ways is
++	// tried in every split, and the time grows with the product over all the labels.
++	const regex = `(?<![${labelLetters}])(?=[${labelLetters}.\\-]{1,252}\\.(${tld})\\b)(?:(?=(?<label>(?:${idnPrefix}${zeroOrMoreLabel}|${oneOrMoreLabel})(?:(?!.{0,63}--)${zeroOrMoreLabelWithHyphen}[${labelLetters}])?\\.))\\k<label>)+(${tld})\\b`;
+ 	return new RegExp(regex, "gi");
+ }
+ let strictDomainRegex;

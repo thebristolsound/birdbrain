@@ -444,13 +444,8 @@ describe('StartDialog: the Persona picker', () => {
     'A cookie with no expiry date may be gone once the launched browser closes. ' +
     'Signing in by hand in a launched browser does not carry over to background Captures.'
 
-  // What a screen reader reads after the field's name: each described node's name, else its text.
-  const describedBy = (field: HTMLElement): string =>
-    (field.getAttribute('aria-describedby') ?? '')
-      .split(' ')
-      .map((id) => document.getElementById(id))
-      .map((node) => node?.getAttribute('aria-label') ?? node?.textContent)
-      .join(' ')
+  const noteOf = (field: HTMLElement): HTMLElement =>
+    document.getElementById(field.getAttribute('aria-describedby') ?? '')!
 
   async function personaSelect(body: HTMLElement): Promise<HTMLSelectElement> {
     await within(body).findByRole('option', { name: 'Pier Clerk' })
@@ -468,7 +463,7 @@ describe('StartDialog: the Persona picker', () => {
         .map((o) => o.textContent)
     ).toEqual(['None', 'Pier Clerk', 'Dock Watch'])
     expect(select.value).toBe('')
-    expect(describedBy(select)).toBe('New profile, deleted on close')
+    expect(noteOf(select).textContent).toBe('New profile, deleted on close')
     expect(within(body).queryByRole('img', { name: LIMITS })).toBeNull()
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
@@ -482,11 +477,16 @@ describe('StartDialog: the Persona picker', () => {
     const body = await dialog()
     const select = await personaSelect(body)
     fireEvent.change(select, { target: { value: DOCK.id } })
-    expect(describedBy(select)).toBe(`Profile kept on close ${LIMITS}`)
+    expect(noteOf(select).textContent).toBe('Profile kept on closei')
     expect(body.textContent).not.toContain('deleted on close')
     // #1833, accepted answer 3: the Personas screen's two limits, where signing in by hand begins.
-    // They are behind the "i" beside the label, and not in the form's text.
-    expect(within(body).getByRole('img', { name: LIMITS }).title).toBe(LIMITS)
+    // They are behind the "i" in the picker's note, the next Tab stop after the picker, and not in
+    // the form's text.
+    const limits = within(noteOf(select)).getByRole('img', { name: LIMITS })
+    expect(limits.title).toBe(LIMITS)
+    select.focus()
+    fireEvent.keyDown(select, { key: 'Tab' })
+    expect(document.activeElement).toBe(limits)
     expect(body.textContent).not.toContain('A cookie with no expiry date')
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
@@ -504,7 +504,7 @@ describe('StartDialog: the Persona picker', () => {
     const select = await personaSelect(body)
     fireEvent.change(select, { target: { value: DOCK.id } })
     fireEvent.click(await portModeBox(body))
-    expect(describedBy(select)).toBe(`Profile kept on close ${LIMITS}`)
+    expect(noteOf(select).textContent).toBe('Profile kept on closei')
     // The accounts the kept profile already holds are exposed, not only those signed in now.
     expect(within(body).getByTestId('launch-port-mode-warning').textContent).toContain(
       "That includes every account already signed in on a Persona's profile, not only the " +

@@ -480,19 +480,14 @@ export function StartDialog() {
                     browsers && <span className="block pt-1.5 text-text-faint">None found</span>
                   )}
                 </dd>
-                <dt className="flex items-center gap-1.5 pt-1.5 text-text-muted">
+                <dt className="pt-1.5 text-text-muted">
                   <label htmlFor="launch-persona-select">Persona</label>
-                  {persona && (
-                    <InfoTip id="launch-persona-limits" text={PERSONA_LAUNCHED_LIMITS.join(' ')} />
-                  )}
                 </dt>
                 <dd>
                   <select
                     id="launch-persona-select"
                     value={persona?.id ?? ''}
-                    aria-describedby={
-                      persona ? 'launch-profile-note launch-persona-limits' : 'launch-profile-note'
-                    }
+                    aria-describedby="launch-profile-note"
                     onChange={(e) => setPickedPersonaId(e.target.value)}
                     className="h-7 w-full rounded border border-input bg-surface px-2 text-xs text-text-primary"
                   >
@@ -503,8 +498,13 @@ export function StartDialog() {
                       </option>
                     ))}
                   </select>
-                  <p id="launch-profile-note" className="mt-0.5 text-[11px] text-text-muted">
+                  <p
+                    id="launch-profile-note"
+                    className="mt-0.5 flex items-center gap-1.5 text-[11px] text-text-muted"
+                  >
                     {persona ? 'Profile kept on close' : 'New profile, deleted on close'}
+                    {/* After the picker, so the next Tab from a pick reaches it. */}
+                    {persona && <InfoTip text={PERSONA_LAUNCHED_LIMITS.join(' ')} />}
                   </p>
                 </dd>
                 <dt className="text-text-muted">Egress</dt>

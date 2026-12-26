@@ -94,6 +94,9 @@ function finishRun(runId: string, status: RunStatus) {
 // On a machine busy with other suites, one wait in this file ran past the one-second default.
 const SLOW = { timeout: 5000 }
 
+const NOT_READ_INFO =
+  "What they hold is unknown to this run. They can still hold a Subject's identifiers."
+
 const runButton = () => screen.getByRole('button', { name: 'Run' })
 
 beforeEach(() => {
@@ -407,10 +410,7 @@ describe('InvestigateView, header', () => {
     const breakdown = screen.getByRole('group', { name: 'Exhibits this run did not read' })
     expect(count.getAttribute('aria-controls')).toBe(breakdown.id)
     expect(within(breakdown).getByText('This run did not read these Exhibits')).toBeTruthy()
-    const info = within(breakdown).getByRole('img', {
-      name: "What they hold is unknown to this run. They can still hold a Subject's identifiers."
-    })
-    expect(info.getAttribute('title')).toBe(info.getAttribute('aria-label'))
+    expect(within(breakdown).getByRole('img', { name: NOT_READ_INFO })).toBeTruthy()
     expect(
       within(breakdown)
         .getAllByRole('listitem')
@@ -428,6 +428,25 @@ describe('InvestigateView, header', () => {
     fireEvent.click(count)
     fireEvent.click(count)
     expect(screen.queryByRole('group', { name: 'Exhibits this run did not read' })).toBeNull()
+  })
+
+  it('shows the not-read remark on focus, and Escape closes it before the breakdown', async () => {
+    install(investigationStubs(async () => FIXTURE_POPULATED_VIEW))
+    mount()
+    const count = await screen.findByRole('button', { name: '2 not read' }, SLOW)
+    fireEvent.click(count)
+    const info = screen.getByRole('img', { name: NOT_READ_INFO })
+    act(() => info.focus())
+    expect(screen.getByRole('tooltip').textContent).toBe(NOT_READ_INFO)
+
+    fireEvent.keyDown(info, { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(count.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(info)
+
+    fireEvent.keyDown(info, { key: 'Escape' })
+    expect(count.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(count)
   })
 
   it('opens a new run setup and cancels back to the results', async () => {

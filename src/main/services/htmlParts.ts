@@ -1,5 +1,6 @@
 import type { CheerioAPI } from 'cheerio'
 import type { CaptureLink, CaptureLinks } from '@shared/types'
+import { MAX_PAGE_NODES } from '@main/services/extraction/pageParser'
 import { listHtmlPartsInMhtml, mainHtmlPartIndex } from '@main/services/mhtmlDecoder'
 
 // Reading a stored page's HTML parts under fixed ceilings, and resolving the links in
@@ -18,17 +19,25 @@ export interface CaptureLinkBudgets {
    * more bytes than it stores, so the decoded total stays under the same ceiling.
    */
   maxTotalBytes: number
+  /** An HTML part that would parse to more nodes than this is skipped (pageParser.ts). */
+  maxPartNodes: number
   /** Rows after this many are not listed, and reading stops at the first one. */
   maxRows: number
+  /** Reading also stops at the first row that would take the rows' text past this many. */
+  maxRowChars: number
 }
 
-// These ceilings are applied before a part is decoded. MAX_HTML_BYTES is a different
+// These ceilings are applied before a part is decoded, except the node ceiling, which the
+// parser applies as it builds, and the two row ceilings. MAX_HTML_BYTES is a different
 // rule (the sanitizer truncates a document and still parses it), so it is not reused.
 export const CAPTURE_LINK_BUDGETS: CaptureLinkBudgets = {
   maxPartBytes: 8 * 1024 * 1024,
   maxParts: 64,
   maxTotalBytes: 32 * 1024 * 1024,
-  maxRows: 5000
+  maxPartNodes: MAX_PAGE_NODES,
+  maxRows: 5000,
+  // Twice maxTotalBytes, a fixed limit well above what an ordinary page's rows hold.
+  maxRowChars: 64 * 1024 * 1024
 }
 
 export function resolveUrl(value: string, base: string): string | null {
@@ -66,6 +75,18 @@ export interface HtmlPartsRead {
   parts: HtmlPartInput[]
   skippedParts: CaptureLinks['skippedParts']
   mainDocumentSkipped: boolean
+}
+
+/** The read with one of its parts counted as refused, for a part the parser gave up on. */
+export function refuseParsedPart(read: HtmlPartsRead, part: HtmlPartInput): HtmlPartsRead {
+  const parts = read.parts.filter((other) => other !== part)
+  return part.frame === 'main'
+    ? { ...read, parts, mainDocumentSkipped: true }
+    : {
+        ...read,
+        parts,
+        skippedParts: { ...read.skippedParts, tooLarge: read.skippedParts.tooLarge + 1 }
+      }
 }
 
 /**

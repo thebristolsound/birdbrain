@@ -1,9 +1,16 @@
 import { describe, it, expect, vi } from 'vitest'
 import * as cheerio from 'cheerio'
 import { sanitizeHtml, MAX_HTML_BYTES } from '@main/services/extraction/sanitizer'
-import { SVG_SELECT_IN_TABLE } from '../../../helpers/htmlParserInputs'
+import { pagePastNodeLimit, SVG_SELECT_IN_TABLE } from '../../../helpers/htmlParserInputs'
 
 vi.mock('cheerio', { spy: true })
+
+// The address is set on the parsed page: parsing tens of megabytes is slow under coverage.
+function pageOfLinks(count: number, href: string): cheerio.CheerioAPI {
+  const $ = cheerio.load('<a>1</a>'.repeat(count))
+  $('a').attr('href', href)
+  return $
+}
 
 describe('sanitizeHtml', () => {
   // (a) script content must not appear in text
@@ -99,6 +106,30 @@ describe('sanitizeHtml', () => {
     expect(() => sanitizeHtml('<p>x</p>')).toThrow('the page could not be read')
     vi.mocked(cheerio.load).mockImplementationOnce(() => fail as unknown as cheerio.CheerioAPI)
     expect(() => sanitizeHtml('<p>x</p>')).toThrow('the page could not be read')
+  })
+
+  it('throws for a page past the node limit, not an empty page', () => {
+    expect(() => sanitizeHtml(pagePastNodeLimit())).toThrow(
+      'The page builds more than one page may hold.'
+    )
+  })
+
+  it('reads addresses up to their text ceiling, and throws past it', () => {
+    const MB = 1024 * 1024
+    const holding = (chars: number) => pageOfLinks(1, 'x'.repeat(chars))
+    vi.mocked(cheerio.load).mockReturnValueOnce(holding(20 * MB))
+    expect(sanitizeHtml('').attrs.href[0]).toHaveLength(20 * MB)
+    vi.mocked(cheerio.load).mockReturnValueOnce(holding(20 * MB + 1))
+    expect(() => sanitizeHtml('')).toThrow('The page builds more than one page may hold.')
+  })
+
+  it('stops at the address that passes the ceiling, and decodes none after it', () => {
+    const page = pageOfLinks(6, `mailto:${'x'.repeat(7 * 1024 * 1024)}`)
+    vi.mocked(cheerio.load).mockReturnValueOnce(page)
+    const decode = vi.spyOn(globalThis, 'decodeURIComponent')
+    expect(() => sanitizeHtml('')).toThrow('The page builds more than one page may hold.')
+    expect(decode).toHaveBeenCalledTimes(3)
+    decode.mockRestore()
   })
 
   // (m) markup parse5 7 threw on

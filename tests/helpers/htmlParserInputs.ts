@@ -29,3 +29,6 @@ export function elementsSearched(run: () => unknown): number {
   }
   return searched
 }
+
+/** Ordinary markup that parses to more nodes than one page may hold (`MAX_PAGE_NODES`). */
+export const pagePastNodeLimit = (): string => '<br>x'.repeat(500_001)

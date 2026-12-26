@@ -680,8 +680,11 @@ describe('pinned references (#914)', () => {
 
     const controls = pinnedSection().getAllByLabelText('Unpin snapshot')
     expect(controls).toHaveLength(2)
+    fireEvent.click(controls[0])
+    await waitFor(() => expect(wayback.unpin).toHaveBeenCalledExactlyOnceWith('ref-a'))
     fireEvent.click(controls[1])
-    await waitFor(() => expect(wayback.unpin).toHaveBeenCalledExactlyOnceWith('ref-b'))
+    await waitFor(() => expect(wayback.unpin).toHaveBeenCalledTimes(2))
+    expect(wayback.unpin).toHaveBeenLastCalledWith('ref-b')
   })
 
   it('says so when the stored pins cannot be read', async () => {

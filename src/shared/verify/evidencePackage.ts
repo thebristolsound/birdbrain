@@ -122,6 +122,16 @@ export interface PackageVerifyResult {
    * and signature hold, and no check before it failed.
    */
   unsupported?: { reason: string }
+  /**
+   * Fifth outcome (#2614): every check passed and no entry in manifest.jsonl
+   * is signed. Writing such a chain needs no key, so anyone could have written
+   * it, and a caller must not render it as a plain PASS. `pass` stays true: a
+   * Case recorded before entries were signed has exactly this shape, so nothing
+   * here can tell the two apart and a failure would reject the genuine one.
+   * Not set when a verified export-entry.json binds the chain head, because
+   * that signature covers the whole chain.
+   */
+  noSignedEntry?: { reason: string }
 }
 
 function sha256File(path: string): string {
@@ -714,6 +724,8 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   let selectionIds: Set<string> | undefined
   // The signed statement of what the package contained when it was sealed.
   let signedPackageHash: string | undefined
+  // Whether that statement verified, so that its signature covers the chain.
+  let exportEntryVerified = false
   const exportEntryPath = join(dir, PACKAGE_ROOT_FILES.exportEntry)
   const exportEntryPresent = existsSync(exportEntryPath)
   if (exportEntryPresent) {
@@ -746,6 +758,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           : { pass: false, checks, unsupported: { reason } }
       } else {
         add('export entry', 'pass')
+        exportEntryVerified = true
         const { scope, captureIds } = validated.entry
         signedPackageHash = validated.entry.packageHash
         if (scope === 'selection' && captureIds !== undefined) {
@@ -829,11 +842,13 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   // What this does NOT claim: a v1 package sealed with an entry still PASSes
   // with that one file deleted, and since evidence.json is unsigned (see the
   // trust model above) a v2 package does too once schemaVersion is also
-  // rewritten to 1. Both residuals are unchanged from #836, not introduced
-  // here, and closing them needs an anchor the package's SIGNED material
-  // carries. What the gate does buy: the strip is loud for every package this
-  // build and later seal. An unreadable evidence.json gets no era row at all —
-  // the era is its statement to make, and its own FAIL above already stands.
+  // rewritten to 1. The same two edits hide entries cut from the end of the
+  // chain (#2614), which the SKIP below says. Both residuals are unchanged from
+  // #836, not introduced here, and closing them needs an anchor the package's
+  // SIGNED material carries. What the gate does buy: the strip is loud for
+  // every package this build and later seal. An unreadable evidence.json gets
+  // no era row at all — the era is its statement to make, and its own FAIL
+  // above already stands.
   if (evidence && !exportEntryPresent) {
     if (evidence.schemaVersion >= EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION) {
       add(
@@ -853,7 +868,8 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
           `one. Packages at version ${evidence.schemaVersion} were written both before export ` +
           'entries (#398) and after, so this verifier cannot tell which this package is: an ' +
           'old one, or one whose entry was removed. Its artifact index was not bound to a ' +
-          'signed statement of what was packaged'
+          'signed statement of what was packaged, and entries may have been removed from the ' +
+          'end of the chain'
       )
     }
   }
@@ -1555,6 +1571,17 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
   }
 
   const pass = !checks.some((c) => c.status === 'fail')
+  // Read from the version, not from the `signature` field: the schema allows
+  // that field on a version 1 entry, where the chain walk never checks it, so a
+  // forger could add a meaningless one. From version 2 up a chain that verified
+  // has checked every signature.
+  const holdsSignedEntry = entries.some(({ schemaVersion }) => schemaVersion >= 2)
+  if (pass && !holdsSignedEntry && !exportEntryVerified) {
+    const reason =
+      'no check failed, but no entry in manifest.jsonl is signed, so anyone could have ' +
+      'written the chain'
+    return { pass, checks, noSignedEntry: { reason } }
+  }
   return { pass, checks }
 }
 

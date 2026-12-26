@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { signEntryHash } from '@main/services/signingKey'
 import { canonicalStringify } from '@shared/verify'
+import { packageHash } from '@shared/verify/packageHash'
 import {
   PACKAGE_ROOT_FILES,
   TIMESTAMP_PACKAGE_DIRECTORY,
@@ -59,13 +60,17 @@ export function writeManifest(dir: string, text: string, indexVersion?: number):
     schemaVersion: number
     verificationMaterials: { manifestHeadIndex: unknown; manifestHeadHash: unknown }
     captures: Array<{ id: string }>
-    exhibits?: unknown[]
+    exhibits?: Array<{ id: string; derivedFiles: unknown[] }>
     artifacts: Array<{ path: string; sha256: string; sizeBytes: number }>
   }
   if (indexVersion !== undefined) evidence.schemaVersion = indexVersion
-  // The index owes the list whenever the chain holds an exhibit or a derived file.
+  // The index owes the list from version 2, and whenever the chain holds an
+  // exhibit or a derived file. A chain of captures alone anchors only its captures.
   if (!entries.some(({ type }) => type === 'exhibit' || type === 'derivation')) {
-    delete evidence.exhibits
+    if (evidence.schemaVersion < 2) delete evidence.exhibits
+    evidence.exhibits = evidence.exhibits
+      ?.filter(({ id }) => active.includes(id))
+      .map((row) => ({ ...row, derivedFiles: [] }))
   }
   evidence.verificationMaterials.manifestHeadIndex = head?.index ?? null
   evidence.verificationMaterials.manifestHeadHash = head?.entryHash ?? null
@@ -82,6 +87,23 @@ export function writeManifest(dir: string, text: string, indexVersion?: number):
 /** Removes the export entry, which no package from before index version 2 has to hold. */
 export function dropExportEntry(dir: string): void {
   rmSync(join(dir, PACKAGE_ROOT_FILES.exportEntry), { force: true })
+}
+
+/** Links the export entry to the manifest head as it now stands, and signs it again. */
+export function relinkExportEntry(dir: string): void {
+  const path = join(dir, PACKAGE_ROOT_FILES.exportEntry)
+  const body = JSON.parse(readFileSync(path, 'utf-8')) as Entry
+  const head = readEntries(dir).at(-1)!
+  const { artifacts } = JSON.parse(
+    readFileSync(join(dir, PACKAGE_ROOT_FILES.evidenceIndex), 'utf-8')
+  ) as { artifacts: Parameters<typeof packageHash>[0] }
+  delete body.entryHash
+  delete body.signature
+  body.index = (head.index as number) + 1
+  body.prevHash = head.entryHash
+  body.packageHash = packageHash(artifacts)
+  const entryHash = sha256(canonicalStringify(body))
+  writeFileSync(path, JSON.stringify({ ...body, entryHash, signature: signEntryHash(entryHash) }))
 }
 
 export function dropTimestamps(dir: string): void {

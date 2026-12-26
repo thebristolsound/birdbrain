@@ -223,8 +223,8 @@ describe('what the verification documents say a check proves', () => {
   // An entry at schemaVersion 2 or above owes a signature, so a missing one is no sign of age.
   it('excuses a missing signature only at schemaVersion 1', () => {
     expect(runbook).toContain(
-      'Skip an entry with no `signature` field only when its `schemaVersion` is 1 (see Trust ' +
-        'model). At 2 or above a missing signature fails the package, and so it does at any ' +
+      'Skip an entry with no `signature` field only when its `schemaVersion` is 1 and its ' +
+        '`type` is `capture` or `deletion` (see Trust model). At 2 or above a missing signature fails the package, and so it does at any ' +
         'other value or with no `schemaVersion` at all. `verify.sh` applies the same rule and ' +
         'names the entry.'
     )
@@ -236,6 +236,35 @@ describe('what the verification documents say a check proves', () => {
     for (const document of [runbook, VERIFY_SCRIPT]) {
       expect(document).not.toContain('pre-signing')
     }
+  })
+
+  // #2614: what a person checking by hand needs to reach the result verify.sh prints.
+  it('states the result of a chain with no signed entry and its exit status', () => {
+    expect(runbook).toContain(
+      'It exits 4 (`NO SIGNED ENTRY`) when nothing failed and no entry is signed, which is not ' +
+        'a plain `PASS` either (see Trust model).'
+    )
+    expect(runbook).toContain(
+      'So does one whose `type` is not `capture` or `deletion`: Birdbrain never wrote any other ' +
+        'type unsigned.'
+    )
+    expect(runbook).toContain(
+      'So when the command above prints `0 of` a number of entries, anyone could have written ' +
+        'the chain'
+    )
+    expect(runbook).toContain(
+      '`verify.sh` prints `NO SIGNED ENTRY`, `birdbrain-verify` prints `RESULT: NO SIGNED ' +
+        'ENTRY`, and both exit 4. The result does not apply when `export-entry.json` is present ' +
+        'and verifies as described below: its signature covers the `entryHash` of the last ' +
+        'entry, and so the whole chain.'
+    )
+  })
+
+  it('says that entries may be gone from the end of a chain with no export entry', () => {
+    expect(runbook).toContain(
+      'Entries may also have been removed from the end of the chain: with no export entry, a ' +
+        'chain cut short with its signatures kept can pass every step here.'
+    )
   })
 
   // #2604: the token a second exhibit with the same bytes was stamped with is never read.

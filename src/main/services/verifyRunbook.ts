@@ -10,6 +10,7 @@
 
 import { DIGICERT_TRUSTED_ROOT_G4_SHA256 } from '@main/services/tsaTrust'
 import { GITHUB_RELEASES_URL } from '@shared/constants'
+import { TYPES_WITH_AN_UNSIGNED_FORM } from '@shared/manifestEntryRules'
 import { EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION } from '@shared/schemas'
 import { SHARED_CASE_ENTRY_TYPES, SHARED_CASE_SCHEMA_VERSION } from '@shared/verify'
 import {
@@ -43,6 +44,14 @@ const ROOT = PACKAGE_ROOT_FILES
 // The entry types only a Shared Case writes, as code spans.
 const SHARED_CASE_TYPES = [...SHARED_CASE_ENTRY_TYPES].map((type) => `\`${type}\``).join(', ')
 const SHARED_CASE_TYPE_TEST = [...SHARED_CASE_ENTRY_TYPES]
+  .map((type) => `.type == "${type}"`)
+  .join(' or ')
+
+// The types an unsigned entry may have, as the prose names them and as the hand check tests them.
+const UNSIGNED_TYPES_PROSE = [...TYPES_WITH_AN_UNSIGNED_FORM]
+  .map((type) => `\`${type}\``)
+  .join(' or ')
+const UNSIGNED_TYPE_TEST = [...TYPES_WITH_AN_UNSIGNED_FORM]
   .map((type) => `.type == "${type}"`)
   .join(' or ')
 
@@ -112,7 +121,9 @@ non-zero naming the step that failed — 2 if
 a tool it needs is missing, and 3 (\`INCOMPLETE\`) if a check could not be run at
 all, which this package can cause by enclosing no root for a non-default
 timestamp authority, or, in a Shared Case package, by carrying a member chain
-with an entry from a newer schema than the script reads. A skipped check is never folded into its \`PASS\`. It is
+with an entry from a newer schema than the script reads. A skipped check is never folded into its \`PASS\`.
+It exits 4 (\`NO SIGNED ENTRY\`) when nothing failed and no entry is signed, which
+is not a plain \`PASS\` either (see Trust model). It is
 a convenience, not the authority: what makes this package checkable is that every
 step below can be run by hand, which is what the rest of this document is for.
 
@@ -154,14 +165,17 @@ additionally carry an RSA \`signature\` over that hash.
 itself, so a case that predates it can contain \`schemaVersion\` 1 entries with
 no \`signature\` field. They are legitimate, and they carry no signature of
 their own, so ${stepRef(2)} does not apply to them. An entry with no signature whose
-\`schemaVersion\` is any other value, or absent, fails the package. List the
-entries that carry no signature, and those of them that fail, with:
+\`schemaVersion\` is any other value, or absent, fails the package. So does one
+whose \`type\` is not ${UNSIGNED_TYPES_PROSE}: Birdbrain never wrote
+any other type unsigned. List the entries that carry no signature, and those of
+them that fail, with:
 
 \`\`\`sh
 jq -rn 'def unsigned: (.signature // "") == "";
   [inputs] as $all
   | [$all[] | select(unsigned)] as $unsigned
   | [$unsigned[] | .index as $n | select(.schemaVersion != 1
+      or (${UNSIGNED_TYPE_TEST} | not)
       or any($all[]; .index < $n and (unsigned | not)))] as $bad
   | ($unsigned[] | "unsigned: index \\(.index) \\(.type), schemaVersion \\(.schemaVersion)"),
     "\\(($all | length) - ($unsigned | length)) of \\($all | length) entries carry a signature",
@@ -173,6 +187,17 @@ jq -rn 'def unsigned: (.signature // "") == "";
 
 The command exits non-zero when an unsigned entry fails the package, and when
 \`${ROOT.manifest}\` holds no entries.
+
+**A chain in which no entry is signed.** Writing an unsigned entry needs no key.
+So when the command above prints \`0 of\` a number of entries, anyone could have
+written the chain, and the pages, URLs and times in it, and a match between
+\`${ROOT.signingPublicKey}\` and the Operator's key says nothing about it. A Case
+recorded before Birdbrain signed entries looks the same, and no check here tells
+the two apart. When nothing else fails, the result is neither a failure nor a
+plain PASS: \`${ROOT.verifyScript}\` prints \`NO SIGNED ENTRY\`, \`birdbrain-verify\`
+prints \`RESULT: NO SIGNED ENTRY\`, and both exit 4. The result does not apply
+when \`${ROOT.exportEntry}\` is present and verifies as described below: its
+signature covers the \`entryHash\` of the last entry, and so the whole chain.
 
 A chain may go v1 → v2 as the tool was upgraded. It must never go **back**: a
 \`schemaVersion\` 1 entry appearing after a signed one fails the package, because
@@ -244,7 +269,9 @@ and accept no statement of its scope. Birdbrain's verifier and
 
 Below ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} the version does not settle it. Packages that predate this file
 were written at that version, and so were packages sealed with one, so an
-absent entry is either an age or a removed file. Verify the package as enclosing
+absent entry is either an age or a removed file. Entries may also have been
+removed from the end of the chain: with no export entry, a chain cut short with
+its signatures kept can pass every step here. Verify the package as enclosing
 every active capture, with no signed statement of its scope, and do not read
 the version as dating it. The unsigned index cannot prove an era in either
 direction: a version edited downward from ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} reaches this same lenient
@@ -302,10 +329,11 @@ signed it: the \`sourcePublicKeyPem\` of the first \`import\` entry after it, or
 \`${ROOT.signingPublicKey}\` when no \`import\` entry follows it (see Trust
 model). The signature is over the **bare \`entryHash\` hex string** with **no
 trailing newline** — a stray newline makes verification fail spuriously.
-Skip an entry with no \`signature\` field only when its \`schemaVersion\` is 1 (see
-Trust model). At 2 or above a missing signature fails the package, and so it does
-at any other value or with no \`schemaVersion\` at all. \`${ROOT.verifyScript}\` applies the
-same rule and names the entry.
+Skip an entry with no \`signature\` field only when its \`schemaVersion\` is 1 and
+its \`type\` is ${UNSIGNED_TYPES_PROSE} (see Trust model). At 2 or above a
+missing signature fails the package, and so it does at any other value or with
+no \`schemaVersion\` at all. \`${ROOT.verifyScript}\` applies the same rule and names
+the entry.
 
 \`\`\`sh
 # Pick an entry (e.g. the first line):

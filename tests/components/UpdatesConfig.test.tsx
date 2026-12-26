@@ -56,9 +56,7 @@ describe('UpdatesConfig', () => {
     expect(screen.getByRole('radio', { name: 'Stable' })).toBeTruthy()
     expect(screen.getByText('Also offers prereleases.')).toBeTruthy()
     expect(
-      screen.getByText(
-        'Switching to Stable keeps this version until a newer stable release, unless an update download has started.'
-      )
+      screen.getByText('Switching to Stable keeps this version until a newer stable release.')
     ).toBeTruthy()
     expect(
       screen.getByText(

@@ -433,6 +433,335 @@ describe('updater service — download & install', () => {
   })
 })
 
+describe('updater service — leaving Beta (#2608)', () => {
+  const BETA = '2.0.0-beta.1'
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+
+  function deferred() {
+    let resolve: () => void = () => {}
+    let reject: (err: Error) => void = () => {}
+    const promise = new Promise<never[]>((res, rej) => {
+      resolve = () => res([])
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  // A started service on Beta, on an install that applies updates at quit unless
+  // `platform` says otherwise. `switchTo` changes the setting as an Operator does.
+  function onBeta(
+    opts: { platform?: NodeJS.Platform; autoCheck?: boolean } & Partial<UpdaterServiceDeps> = {}
+  ) {
+    const { platform = 'win32', autoCheck = true, ...overrides } = opts
+    setPlatform(platform)
+    let channel: ReleaseChannel = 'beta'
+    const { deps, emitted } = makeDeps({
+      getChannel: () => channel,
+      isAutoCheckEnabled: () => autoCheck,
+      ...overrides
+    })
+    const svc = createUpdaterService(deps)
+    svc.start()
+    const switchTo = (next: ReleaseChannel): void => {
+      channel = next
+      emitted.length = 0
+      svc.applySettingsChange({ releaseChannel: next })
+    }
+    return { svc, emitted, switchTo }
+  }
+
+  // A check that finds `version`, as electron-updater reports one.
+  const finds = (version: string) =>
+    vi.fn(async () => {
+      autoUpdater.emit('checking-for-update')
+      autoUpdater.emit('update-available', { version })
+      return {}
+    })
+
+  async function downloadBeta(): Promise<void> {
+    autoUpdater.emit('update-available', { version: BETA })
+    autoUpdater.emit('update-downloaded', { version: BETA })
+    await flush()
+  }
+
+  function expectNoPrerelease(emitted: UpdateStatus[]): void {
+    expect(emitted.filter((s) => s.availableVersion?.includes('-'))).toEqual([])
+  }
+
+  it('does not install a downloaded prerelease at quit, until the Operator is back on Beta', async () => {
+    const { svc, switchTo } = onBeta()
+    await downloadBeta()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+
+    switchTo('stable')
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    await flush()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+
+    autoUpdater.checkForUpdates = finds(BETA)
+    autoUpdater.downloadUpdate = vi.fn(async () => {
+      autoUpdater.emit('update-downloaded', { version: BETA })
+      return []
+    })
+    switchTo('beta')
+    await flush()
+    expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+    expect(svc.getStatus()).toMatchObject({ state: 'downloaded', availableVersion: BETA })
+  })
+
+  it('withdraws a downloaded prerelease even when the Stable check reports nothing', async () => {
+    const { svc, emitted, switchTo } = onBeta()
+    await downloadBeta()
+    switchTo('stable')
+    await flush()
+    expect(svc.getStatus().state).toBe('idle')
+    expectNoPrerelease(emitted)
+    svc.install()
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+  })
+
+  it('withdraws a found prerelease, with automatic checks off', async () => {
+    const { svc, emitted, switchTo } = onBeta({ autoCheck: false })
+    autoUpdater.emit('update-available', { version: BETA })
+    switchTo('stable')
+    await flush()
+    expect(svc.getStatus().state).toBe('idle')
+    expectNoPrerelease(emitted)
+    await svc.download()
+    expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+  })
+
+  it('ignores the progress and the end of a prerelease download running at the switch', () => {
+    const download = deferred()
+    autoUpdater.downloadUpdate = vi.fn(() => download.promise)
+    const { svc, emitted, switchTo } = onBeta()
+    autoUpdater.emit('update-available', { version: BETA })
+    autoUpdater.emit('download-progress', { percent: 10 })
+    expect(svc.getStatus()).toMatchObject({ state: 'downloading', availableVersion: BETA })
+
+    switchTo('stable')
+    autoUpdater.emit('download-progress', { percent: 50 })
+    autoUpdater.emit('update-downloaded', { version: BETA })
+    // No await before this: electron-updater reads the flag as soon as the event returns.
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    expect(svc.getStatus().state).toBe('idle')
+    expectNoPrerelease(emitted)
+  })
+
+  it('never starts a prerelease download that was waiting on the Egress at the switch', async () => {
+    let finish: () => void = () => {}
+    const setProxy = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)))
+    const { switchTo } = onBeta({
+      getEgress: () => ({ kind: 'proxy', proxyUrl: 'http://10.0.0.2:3128', label: '' }),
+      netSession: () => ({ setProxy }) as unknown as Electron.Session
+    })
+    autoUpdater.emit('update-available', { version: BETA })
+    switchTo('stable')
+    finish()
+    await flush()
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1)
+    expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+  })
+
+  it('ignores a prerelease found by a check running at the switch, then checks once more', async () => {
+    const check = deferred()
+    autoUpdater.checkForUpdates = vi.fn(async () => ({}))
+    autoUpdater.checkForUpdates.mockImplementationOnce(() => {
+      autoUpdater.emit('checking-for-update')
+      return check.promise
+    })
+    const { svc, emitted, switchTo } = onBeta()
+    const checking = svc.check()
+    switchTo('stable')
+    autoUpdater.emit('update-available', { version: BETA })
+    expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+    // Not left at "Checking for updates", which would keep the Check button off.
+    expect(svc.getStatus().state).toBe('idle')
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1)
+
+    check.resolve()
+    await checking
+    await flush()
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2)
+    expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+    expectNoPrerelease(emitted)
+  })
+
+  it.each([
+    { ends: 'finishes', autoCheck: true },
+    { ends: 'fails', autoCheck: true },
+    { ends: 'finishes', autoCheck: false },
+    { ends: 'fails', autoCheck: false }
+  ])(
+    'downloads the stable release once the prerelease download $ends (automatic checks: $autoCheck)',
+    async ({ ends, autoCheck }) => {
+      const download = deferred()
+      autoUpdater.downloadUpdate = vi.fn(async () => [])
+      autoUpdater.downloadUpdate.mockImplementationOnce(() => download.promise)
+      const { svc, switchTo } = onBeta({ autoCheck })
+      autoUpdater.emit('update-available', { version: BETA })
+      if (!autoCheck) void svc.download()
+      switchTo('stable')
+      autoUpdater.emit('update-available', { version: '2.0.0' })
+      autoUpdater.emit('download-progress', { percent: 50 })
+      expect(svc.getStatus()).toMatchObject({ state: 'available', availableVersion: '2.0.0' })
+      if (!autoCheck) await svc.download()
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+
+      if (ends === 'finishes') {
+        autoUpdater.emit('update-downloaded', { version: BETA })
+        download.resolve()
+      } else {
+        // electron-updater emits the error before the promise rejects.
+        autoUpdater.emit('error', new Error('connection reset'))
+        download.reject(new Error('connection reset'))
+      }
+      await flush()
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(2)
+      expect(svc.getStatus()).toMatchObject({ state: 'available', availableVersion: '2.0.0' })
+    }
+  )
+
+  it('keeps a click on the stable release through a check that runs when the prerelease ends', async () => {
+    const download = deferred()
+    autoUpdater.downloadUpdate = vi.fn(async () => [])
+    autoUpdater.downloadUpdate.mockImplementationOnce(() => download.promise)
+    const { svc, switchTo } = onBeta({ autoCheck: false })
+    autoUpdater.emit('update-available', { version: BETA })
+    void svc.download()
+    switchTo('stable')
+    autoUpdater.emit('update-available', { version: '2.0.0' })
+    await svc.download()
+    autoUpdater.emit('checking-for-update')
+    download.resolve()
+    await flush()
+    expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+    autoUpdater.emit('update-available', { version: '2.0.0' })
+    expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(2)
+  })
+
+  it('downloads again from the cache when Beta is back before the ignored download settles', async () => {
+    const download = deferred()
+    autoUpdater.downloadUpdate = vi.fn(async () => [])
+    autoUpdater.downloadUpdate.mockImplementationOnce(() => download.promise)
+    const { switchTo } = onBeta()
+    autoUpdater.emit('update-available', { version: BETA })
+    switchTo('stable')
+    autoUpdater.emit('update-downloaded', { version: BETA })
+    switchTo('beta')
+    autoUpdater.emit('update-available', { version: BETA })
+    expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+    download.resolve()
+    await flush()
+    expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the stable release on offer when nobody asked for its download', async () => {
+    const download = deferred()
+    autoUpdater.downloadUpdate = vi.fn(() => download.promise)
+    const { svc, switchTo } = onBeta({ autoCheck: false })
+    autoUpdater.emit('update-available', { version: BETA })
+    void svc.download()
+    switchTo('stable')
+    autoUpdater.emit('update-available', { version: '2.0.0' })
+    download.resolve()
+    await flush()
+    expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+    expect(svc.getStatus()).toMatchObject({ state: 'available', availableVersion: '2.0.0' })
+  })
+
+  it('reports a Stable check that fails while the prerelease is still downloading', async () => {
+    autoUpdater.downloadUpdate = vi.fn(() => deferred().promise)
+    const { svc, switchTo } = onBeta()
+    autoUpdater.emit('update-available', { version: BETA })
+    autoUpdater.checkForUpdates = vi.fn(async () => {
+      autoUpdater.emit('checking-for-update')
+      autoUpdater.emit('error', new Error('No published versions on GitHub'))
+      throw new Error('No published versions on GitHub')
+    })
+    switchTo('stable')
+    await flush()
+    expect(svc.getStatus()).toMatchObject({
+      state: 'error',
+      error: 'No published versions on GitHub'
+    })
+  })
+
+  it('installs at quit again only once the stable release has downloaded', async () => {
+    const { switchTo } = onBeta()
+    await downloadBeta()
+    switchTo('stable')
+    autoUpdater.emit('update-available', { version: '2.0.0' })
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    autoUpdater.emit('update-downloaded', { version: '2.0.0' })
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+  })
+
+  it('offers no prerelease that a check on Stable reports, and says the version is current', async () => {
+    const { svc, emitted, switchTo } = onBeta()
+    autoUpdater.checkForUpdates = finds(BETA)
+    switchTo('stable')
+    await flush()
+    expect(svc.getStatus().state).toBe('up-to-date')
+    expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+    expectNoPrerelease(emitted)
+  })
+
+  it('does not check twice when a settings reset passes an unchanged channel mid-check', async () => {
+    const check = deferred()
+    autoUpdater.checkForUpdates = vi.fn(() => check.promise)
+    const { svc, switchTo } = onBeta()
+    const checking = svc.check()
+    switchTo('beta')
+    check.resolve()
+    await checking
+    await flush()
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1)
+  })
+
+  it('still installs a stable release that had downloaded before the switch', async () => {
+    const { switchTo } = onBeta()
+    autoUpdater.emit('update-available', { version: '2.0.0' })
+    autoUpdater.emit('update-downloaded', { version: '2.0.0' })
+    switchTo('stable')
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+    await flush()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+  })
+
+  it.each([
+    { label: 'a deb install', platform: 'linux' as const, packageType: 'deb' },
+    { label: 'a notify-only build', platform: 'darwin' as const, packageType: null }
+  ])('never installs at quit on $label', async ({ platform, packageType }) => {
+    fsMock.packageType = packageType
+    const { switchTo } = onBeta({ platform })
+    const seen = [autoUpdater.autoInstallOnAppQuit]
+    await downloadBeta()
+    seen.push(autoUpdater.autoInstallOnAppQuit)
+    switchTo('stable')
+    seen.push(autoUpdater.autoInstallOnAppQuit)
+    autoUpdater.emit('update-downloaded', { version: '2.0.0' })
+    seen.push(autoUpdater.autoInstallOnAppQuit)
+    await flush()
+    switchTo('beta')
+    seen.push(autoUpdater.autoInstallOnAppQuit)
+    expect(seen).toEqual([false, false, false, false, false])
+  })
+
+  it('shows only the error when the Stable check rejects after the switch', async () => {
+    const { svc, switchTo } = onBeta()
+    await downloadBeta()
+    autoUpdater.checkForUpdates = vi.fn(async () => {
+      throw new Error('No published versions on GitHub')
+    })
+    switchTo('stable')
+    await flush()
+    expect(svc.getStatus().state).toBe('error')
+    expect(svc.getStatus().availableVersion).toBeUndefined()
+  })
+})
+
 describe('updater service — dispose', () => {
   it('detaches listeners and clears timers', () => {
     vi.useFakeTimers()

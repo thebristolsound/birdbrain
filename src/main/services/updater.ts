@@ -3,6 +3,7 @@ import { app, type Session } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { proxyConfigFor } from '@main/services/egress'
+import { isPrereleaseVersion } from '@main/services/settings'
 import type {
   BirdbrainSettings,
   EgressSetting,
@@ -101,6 +102,13 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+interface DownloadRun {
+  // Null while the download waits on the Egress.
+  version: string | null
+  // True from update-downloaded until downloadUpdate settles.
+  arrived: boolean
+}
+
 export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
   const currentVersion = app.getVersion()
   const linuxFormat = process.platform === 'linux' ? detectLinuxPackageFormat() : null
@@ -118,10 +126,20 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
   let intervalTimer: ReturnType<typeof setInterval> | null = null
   let listenersAttached = false
   let checkInProgress = false
-  let downloadInProgress = false
-  // The version last reported available, so progress transitions can carry it
-  // (electron-updater's progress events don't include version info).
-  let availableVersion: string | null = null
+  // The channel configure() last applied. `recheck` says it changed under a running
+  // check, whose answer may then be for the channel the Operator left.
+  let appliedChannel: ReleaseChannel | null = null
+  let recheck = false
+  // The downloads electron-updater holds, kept apart from `status`, which says only
+  // what is on offer: a prerelease can still be downloading, or lie downloaded, after
+  // the Operator has left Beta, while `status` already offers a stable release.
+  //
+  // The one download running, if any.
+  let running: DownloadRun | null = null
+  // The file a quit would install.
+  let downloadedVersion: string | null = null
+  // The version the Operator clicked Download for, until its download starts.
+  let requestedVersion: string | null = null
   // Update traffic follows the Egress and fails closed. The proxy goes on the
   // session at start and on every change of the setting, whether or not this build
   // can check, with no direct fallback. A session the Egress has been Direct on since
@@ -148,6 +166,22 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
     deps.emit(status)
   }
 
+  // A prerelease, while the Operator is on Stable. The version text decides, because
+  // the update events do not carry GitHub's own prerelease mark.
+  function isOffChannel(version: string | null | undefined): boolean {
+    return version != null && appliedChannel === 'stable' && isPrereleaseVersion(version)
+  }
+
+  // The only place that sets autoInstallOnAppQuit. electron-updater reads it twice:
+  // right after update-downloaded, to add its quit handler, and again at quit. A
+  // running off-channel download counts too, because electron-updater swaps the file
+  // the quit handler installs shortly before it emits update-downloaded.
+  function syncInstallOnQuit(): void {
+    const arriving = running && !running.arrived ? running.version : null
+    autoUpdater.autoInstallOnAppQuit =
+      installOnQuit && !isOffChannel(downloadedVersion) && !isOffChannel(arriving)
+  }
+
   function attachListeners(): void {
     if (listenersAttached) return
     listenersAttached = true
@@ -155,7 +189,13 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
     // We read only `version`/`percent`; typing the params minimally avoids
     // depending on electron-updater's non-re-exported UpdateInfo/ProgressInfo.
     autoUpdater.on('update-available', (info: { version: string }) => {
-      availableVersion = info.version
+      if (isOffChannel(info.version)) {
+        // Found by a check that began on Beta, or numbered as a prerelease on Stable.
+        if (status.state === 'checking' || status.state === 'available') {
+          transition(base(recheck ? 'idle' : 'up-to-date'))
+        }
+        return
+      }
       transition({
         ...base('available'),
         availableVersion: info.version,
@@ -164,40 +204,50 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
       // Auto-download when the platform can install in place AND the user has
       // background checking on — that's the "auto" in auto-update. With
       // auto-check off, downloading stays a deliberate click.
-      if (supportsAutoInstall && deps.isAutoCheckEnabled()) void download()
+      void startDownload()
     })
-    autoUpdater.on('update-not-available', () => {
-      availableVersion = null
-      transition(base('up-to-date'))
-    })
-    autoUpdater.on('download-progress', (progress: { percent: number }) =>
+    autoUpdater.on('update-not-available', () => transition(base('up-to-date')))
+    autoUpdater.on('download-progress', (progress: { percent: number }) => {
+      // Progress events carry no version, and a check may have found another one since.
+      const version = running?.version ?? status.availableVersion
+      if (isOffChannel(version)) return
       transition({
         ...base('downloading'),
-        availableVersion: availableVersion ?? undefined,
-        releaseNotesUrl: availableVersion ? releasePageUrl(availableVersion) : undefined,
+        availableVersion: version,
+        releaseNotesUrl: version ? releasePageUrl(version) : undefined,
         percent: progress.percent
       })
-    )
+    })
     autoUpdater.on('update-downloaded', (info: { version: string }) => {
-      availableVersion = info.version
+      if (running) running.arrived = true
+      downloadedVersion = info.version
+      // Before this listener returns: electron-updater adds its quit handler next.
+      syncInstallOnQuit()
+      if (isOffChannel(info.version)) return
       transition({
         ...base('downloaded'),
         availableVersion: info.version,
         releaseNotesUrl: releasePageUrl(info.version)
       })
     })
-    autoUpdater.on('error', (err) => transition({ ...base('error'), error: messageOf(err) }))
+    autoUpdater.on('error', (err) => {
+      // The failure of a download Stable no longer wants must not hide what is on
+      // offer. A check that fails meanwhile is still reported, by check() itself.
+      if (isOffChannel(running?.version)) return
+      transition({ ...base('error'), error: messageOf(err) })
+    })
   }
 
   function configure(): void {
     autoUpdater.autoDownload = false
-    autoUpdater.autoInstallOnAppQuit = installOnQuit
+    appliedChannel = deps.getChannel()
+    syncInstallOnQuit()
     // Channel selection rides on the GitHub prerelease flag. Set allowPrerelease
     // FIRST, then pin allowDowngrade false: electron-updater implicitly flips
     // allowDowngrade true whenever allowPrerelease is true, so the order matters.
     // `autoUpdater.channel` is intentionally never assigned — the GitHub provider
     // uses the prerelease flag, not named channel files.
-    autoUpdater.allowPrerelease = deps.getChannel() === 'beta'
+    autoUpdater.allowPrerelease = appliedChannel === 'beta'
     autoUpdater.allowDowngrade = false
   }
 
@@ -278,6 +328,8 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
     try {
       const ready = egressReady()
       if (ready !== true && !(await egressSettled(ready))) return status
+      // A channel change up to here is already in what this check asks for.
+      recheck = false
       await autoUpdater.checkForUpdates()
     } catch (err) {
       // electron-updater normally emits 'error' before rejecting, which already
@@ -290,29 +342,57 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
     } finally {
       checkInProgress = false
     }
-    return status
+    return recheck ? check() : status
   }
 
-  async function download(): Promise<void> {
+  // Whether the version on offer should download: the "auto" policy, or a click.
+  function isDownloadWanted(): boolean {
+    return (
+      status.state === 'available' &&
+      (deps.isAutoCheckEnabled() || requestedVersion === status.availableVersion)
+    )
+  }
+
+  async function startDownload(): Promise<void> {
     // Only from a known-available update, on a platform that can install it,
     // and never twice concurrently — auto-download and a manual click can race
     // before the first progress event moves the state off 'available'.
-    if (!canCheck || !supportsAutoInstall || status.state !== 'available') return
-    if (downloadInProgress) return
-    downloadInProgress = true
+    if (!canCheck || !supportsAutoInstall || running || !isDownloadWanted()) return
+    const run: DownloadRun = { version: null, arrived: false }
+    running = run
     try {
       const ready = egressReady()
       if (ready !== true && !(await egressSettled(ready))) return
+      // The wait can outlast the offer: a channel change withdraws a prerelease.
+      if (!isDownloadWanted()) return
+      run.version = status.availableVersion ?? null
+      requestedVersion = null
       await autoUpdater.downloadUpdate()
     } catch (err) {
       // Mirrors check(): 'error' usually fired already; synthesize one only if
       // the rejection arrived mid-download with no error event.
-      if (status.state === 'available' || status.state === 'downloading') {
+      if (
+        !isOffChannel(run.version) &&
+        (status.state === 'available' || status.state === 'downloading')
+      ) {
         transition({ ...base('error'), error: messageOf(err) })
       }
     } finally {
-      downloadInProgress = false
+      running = null
+      syncInstallOnQuit()
     }
+    // A release found while this download ran could not start then. The same version
+    // starts again only if its file arrived, so a download that ends with no event
+    // cannot loop.
+    if (run.arrived || run.version !== status.availableVersion) await startDownload()
+  }
+
+  async function download(): Promise<void> {
+    if (status.state !== 'available') return
+    // A click on the version already downloading asks for nothing more.
+    if (running && !running.arrived && running.version === status.availableVersion) return
+    requestedVersion = status.availableVersion ?? null
+    await startDownload()
   }
 
   function install(): void {
@@ -337,7 +417,12 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
 
   function applySettingsChange(partial: Partial<BirdbrainSettings>): void {
     if ('releaseChannel' in partial) {
+      // A settings reset passes the channel whether or not it changed.
+      if (checkInProgress && deps.getChannel() !== appliedChannel) recheck = true
       configure()
+      // Withdraw a prerelease now: the check below may fail, or not run at all.
+      if (isOffChannel(requestedVersion)) requestedVersion = null
+      if (isOffChannel(status.availableVersion)) transition(base('idle'))
       void check()
     }
     if ('autoCheckForUpdates' in partial) {

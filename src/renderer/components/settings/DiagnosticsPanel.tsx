@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Check, Copy, MessageSquareWarning, RefreshCw } from 'lucide-react'
 import type {
   DiagnosticsSnapshot,
   KeyProtectionState,
+  StorageProbeReport,
   UnreconciledDeletionReport
 } from '@shared/types'
 import {
@@ -21,6 +22,7 @@ import {
   diagnosticsQueryOptions,
   exportLogs,
   openStorageRoot,
+  storageProbeQueryOptions,
   unreconciledDeletionsQueryOptions
 } from '@renderer/lib/api/diagnostics'
 import { notify } from '@renderer/lib/notify'
@@ -232,6 +234,45 @@ function ManifestReconciliation({ report }: { report: UnreconciledDeletionReport
   )
 }
 
+// #1184. The query keeps its last answer while it refetches and after it fails, so both
+// states are read before the data: only a check that finished may say "Writable".
+function StorageFolderCheck({ probe }: { probe: UseQueryResult<StorageProbeReport> }) {
+  const { data, error, isFetching } = probe
+
+  if (isFetching) {
+    return <p className="mt-1 text-xs text-text-muted">Checking whether this folder is writable…</p>
+  }
+
+  if (error || !data) {
+    return (
+      <p className="mt-1 break-words text-xs text-warning-fg">
+        Could not check whether this folder is writable: {error?.message || 'no answer'}
+      </p>
+    )
+  }
+
+  return (
+    <>
+      {data.writable ? (
+        <p className="mt-1 text-xs text-text-muted">
+          Writable: Birdbrain wrote, read back and removed a small test file here.
+        </p>
+      ) : (
+        <p className="mt-1 break-words text-xs text-danger-fg">
+          Not writable: {data.error.message}
+        </p>
+      )}
+      {data.unusedConfiguredRoot !== null && (
+        <p className="mt-1 break-words text-xs text-warning-fg">
+          Birdbrain is using {data.storageRoot}, not {data.unusedConfiguredRoot}, the folder chosen
+          under Settings → Storage. It switches at the next start, if it can open or create that
+          folder.
+        </p>
+      )}
+    </>
+  )
+}
+
 export function DiagnosticsPanel() {
   const [copied, setCopied] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -257,6 +298,9 @@ export function DiagnosticsPanel() {
   const { data: reconciliation, refetch: refetchReconciliation } = useQuery(
     unreconciledDeletionsQueryOptions
   )
+  // Also its own query: it writes to the storage folder, so it runs on mount and on
+  // Refresh only, and its error text stays out of what handleCopy exports (#1184).
+  const storageProbe = useQuery(storageProbeQueryOptions)
 
   async function handleCopy() {
     if (!data) return
@@ -358,6 +402,7 @@ export function DiagnosticsPanel() {
                 onClick={() => {
                   void refetch()
                   void refetchReconciliation()
+                  void storageProbe.refetch()
                 }}
                 disabled={isFetching}
                 className="gap-1.5"
@@ -505,6 +550,7 @@ export function DiagnosticsPanel() {
               >
                 {snap.storage.storageRoot}
               </button>
+              <StorageFolderCheck probe={storageProbe} />
             </Section>
 
             <Section title="Unreconciled deletions">

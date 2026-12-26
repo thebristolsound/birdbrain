@@ -11,6 +11,7 @@ import type { UpdaterService } from '@main/services/updater'
 import type { VpnWarningService } from '@main/services/vpnWarning'
 import { diagnosticsService } from '@main/services/diagnostics'
 import { scanUnreconciledDeletions } from '@main/services/deletionReconciliation'
+import { probeLiveStorageRoot } from '@main/services/storageProbe'
 import { flushSync, getLogDir, getLogPath, logger, readRecentEntries } from '@main/services/logger'
 import { buildLogExport } from '@main/services/logExport'
 import { takeUncleanSession } from '@main/services/sessionLog'
@@ -48,6 +49,7 @@ type SystemChannel =
   | 'app:getVersion'
   | 'diagnostics:get'
   | 'diagnostics:unreconciledDeletions'
+  | 'diagnostics:probeStorageRoot'
   | 'diagnostics:log'
   | 'diagnostics:recent'
   | 'diagnostics:revealLog'
@@ -150,6 +152,8 @@ export function systemHandlers({
     // On demand only — see the channel's comment in shared/ipc.ts for why this is
     // not part of the polled snapshot (#622).
     'diagnostics:unreconciledDeletions': () => scanUnreconciledDeletions(),
+    // On demand only, like the scan above. The renderer supplies no path (#1184).
+    'diagnostics:probeStorageRoot': () => probeLiveStorageRoot(settings.getSettings().storagePath),
     // Renderer-side failures join the same durable log as main-process ones.
     // Everything crossing this boundary is untrusted: the renderer holds page
     // titles, case names and URLs, and a compile-time union does not survive an

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -159,6 +159,73 @@ describe('systemHandlers', () => {
     } as never)
     expect(report).toEqual({ path: join(outDir, 'export.zip') })
     expect(readFileSync(join(outDir, 'export.zip'), 'utf-8')).toBe('zip-report')
+  })
+
+  describe('diagnostics:probeStorageRoot', () => {
+    it('probes the live root, not the configured one, and leaves nothing behind', async () => {
+      const { handlers } = setup()
+      settings.getSettings.mockReturnValueOnce({ storagePath: `${outDir}/` })
+
+      expect(await handlers['diagnostics:probeStorageRoot'](caller)).toEqual({
+        storageRoot: outDir,
+        unusedConfiguredRoot: null,
+        writable: true
+      })
+      expect(readdirSync(outDir)).toEqual([])
+    })
+
+    it('reports a configured folder that is not the live one', async () => {
+      const { handlers } = setup()
+      const configured = join(outDir, 'chosen-later')
+      settings.getSettings.mockReturnValueOnce({ storagePath: configured })
+
+      expect(await handlers['diagnostics:probeStorageRoot'](caller)).toEqual({
+        storageRoot: outDir,
+        unusedConfiguredRoot: configured,
+        writable: true
+      })
+      expect(readdirSync(outDir)).toEqual([])
+    })
+
+    // Reset in the Storage tab saves an empty path, which stands for the default folder.
+    it('reports no mismatch for an empty configured path', async () => {
+      const { handlers } = setup()
+      settings.getSettings.mockReturnValueOnce({ storagePath: '' })
+
+      expect(await handlers['diagnostics:probeStorageRoot'](caller)).toMatchObject({
+        unusedConfiguredRoot: null
+      })
+    })
+
+    it('reports storage that is not initialized without throwing', async () => {
+      const { handlers } = setup()
+      settings.getSettings.mockReturnValueOnce({ storagePath: '/configured' })
+      getStorageRoot.mockImplementationOnce(() => {
+        throw new Error('Storage not initialized')
+      })
+
+      expect(await handlers['diagnostics:probeStorageRoot'](caller)).toEqual({
+        storageRoot: '',
+        unusedConfiguredRoot: null,
+        writable: false,
+        error: { name: 'StorageNotInitialized', message: 'Storage is not initialized.' }
+      })
+    })
+
+    // The bug-report bundle holds the log files, and the error can hold the storage path.
+    it('returns a failure to the caller and logs nothing', async () => {
+      const { handlers } = setup()
+      settings.getSettings.mockReturnValueOnce({ storagePath: '' })
+      getStorageRoot.mockReturnValueOnce(join(outDir, 'missing'))
+
+      expect(await handlers['diagnostics:probeStorageRoot'](caller)).toMatchObject({
+        writable: false,
+        error: { message: expect.stringContaining(join(outDir, 'missing')) }
+      })
+      expect(loggerMod.logger.info).not.toHaveBeenCalled()
+      expect(loggerMod.logger.warn).not.toHaveBeenCalled()
+      expect(loggerMod.logger.error).not.toHaveBeenCalled()
+    })
   })
 
   it('validates egress:checkVpnWarning and egress:answerVpnWarning payloads', () => {

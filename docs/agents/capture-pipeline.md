@@ -426,7 +426,9 @@ to the list without a refetch.
   stays until an operator deletes it; until then its sentinel capture verifies as missing,
   because a capture row's files are resolved against the configured storage root and the
   sandbox's files were never written there. Because the sandbox root is a temporary directory,
-  a green result does not prove the configured storage volume is writable.
+  a green result does not prove the configured storage volume is writable. The storage folder
+  check in Settings, Diagnostics (`src/main/services/storageProbe.ts`) tests that: it writes,
+  fsyncs, reads back and removes one small file in the storage root in use.
 - **Sandbox residue** (`isPipelineSelfTestResidue` in `src/main/services/pipelineSelfTest.ts`): the
   check teardown runs before it deletes the sandbox case. A case counts as residue only when all
   of these hold. Its row is as the self-test created it: the sandbox name, and no description,

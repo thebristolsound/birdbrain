@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { InvestigationView, NotReadCount, RunSummary } from '@shared/investigation'
 import { Button, SectionLabel } from '@renderer/components/ui'
+import { InfoTip } from '@renderer/components/launchedBrowser/InfoTip'
 import {
   counted,
   formatBasis,
@@ -29,7 +30,8 @@ function NotReadBreakdown({ notRead }: { notRead: NotReadCount[] }) {
     <span
       className="relative"
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && open) {
+        // The Escape that closes an open tooltip in here is already defaultPrevented.
+        if (e.key === 'Escape' && open && !e.defaultPrevented) {
           setOpen(false)
           buttonRef.current?.focus()
         }
@@ -57,15 +59,7 @@ function NotReadBreakdown({ notRead }: { notRead: NotReadCount[] }) {
             <span className="font-semibold text-text-primary">
               This run did not read these Exhibits
             </span>
-            <span
-              tabIndex={0}
-              role="img"
-              aria-label={NOT_READ_INFO}
-              title={NOT_READ_INFO}
-              className="inline-flex h-3.5 w-3.5 cursor-help items-center justify-center rounded-full border border-border-strong font-mono text-[10px] font-bold text-text-muted"
-            >
-              i
-            </span>
+            <InfoTip text={NOT_READ_INFO} />
           </div>
           <ul className="mt-1.5 flex flex-col gap-0.5">
             {notReadRows(notRead).map(({ key, text }) => (

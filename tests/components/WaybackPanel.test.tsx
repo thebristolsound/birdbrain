@@ -525,6 +525,19 @@ describe('pinned references (#914)', () => {
     expect(wayback.lookup).not.toHaveBeenCalled()
   })
 
+  it('does not mark a pinned row chosen on another Capture that pins the same snapshot', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    useAppStore.getState().setWaybackSelection({
+      captureId: 'cap2',
+      snapshotUrl: OLD_SNAPSHOT.snapshotUrl,
+      timestamp: OLD_SNAPSHOT.timestamp
+    })
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    expect(pinnedRows()[0].getAttribute('aria-current')).toBe('false')
+  })
+
   it('passes the VPN warning before a pinned row is selected for replay', async () => {
     const checkVpnWarning = vi.fn(async () => ({ caseId: 'case1', warn: true, canMute: true }))
     const answerVpnWarning = vi.fn(async () => undefined)

@@ -138,6 +138,10 @@ export function WaybackPanel({ capture, onClose }: Props) {
     })
   }, [snapshots, result?.closestIndex, capture.id, selection, setSelection])
 
+  // The selection outlives a change of Capture, and two Captures can pin one snapshot.
+  const isSelected = (url: string): boolean =>
+    selection?.captureId === capture.id && selection.snapshotUrl === url
+
   const open = (url: string): void => {
     openCaptureExternal(url).catch((cause) => {
       notify.error("Couldn't open the link in your browser", { cause })
@@ -431,7 +435,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
                 <SnapshotRow
                   key={ref.id}
                   row={row}
-                  isSelected={selection?.snapshotUrl === row.key}
+                  isSelected={isSelected(row.key)}
                   isPinned
                   onSelect={() => selectPinned(row.snapshot)}
                   onTogglePin={() => unpin.mutate(ref.id)}
@@ -470,7 +474,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
             <SnapshotRow
               key={row.key}
               row={row}
-              isSelected={selection?.snapshotUrl === row.key}
+              isSelected={isSelected(row.key)}
               isPinned={pinnedUrls.has(row.key)}
               onSelect={() => selectSnapshot(row.snapshot)}
               onTogglePin={() => togglePin(row.snapshot)}

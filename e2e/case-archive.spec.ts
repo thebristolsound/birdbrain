@@ -105,8 +105,15 @@ const LONG_FAILED_ARCHIVE: ArchiveInspectReport = {
   caseDescription: 'Investigation into shell companies and their nominee directors. '.repeat(20),
   verification: {
     ...FAILED_ARCHIVE.verification,
-    chainReason: 'entry 12 names a chain that is not present or did not verify; '.repeat(12)
+    chainReason: 'entry 12 names a chain that is not present or did not verify; '.repeat(40)
   }
+}
+
+// A manifest from a newer build, under a description that is taller than the report's own space.
+const TOO_NEW_ARCHIVE: ArchiveInspectReport = {
+  ...LONG_FAILED_ARCHIVE,
+  verification: { ...FAILED_ARCHIVE.verification, chainReason: undefined },
+  verifierTooOld: { reason: 'Manifest entry at index 3 has schemaVersion 99' }
 }
 
 // Main answers the archive picker with `report`, so no broken archive has to be built.
@@ -172,6 +179,8 @@ test.describe('Import dialog at the minimum window size', () => {
   }) => {
     const dialog = await openImportAtMinimumSize(electronApp, page, FAILED_ARCHIVE)
     await expectHeadingAndActionsInView(dialog)
+    await expect(dialog.getByText('Verification failed')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByRole('checkbox')).toBeInViewport({ ratio: 1 })
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
 
@@ -179,21 +188,35 @@ test.describe('Import dialog at the minimum window size', () => {
     await expectHeadingAndActionsInView(dialog)
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
 
-    // The report opens at its top, with the override below the fold.
-    await expect(dialog.getByText('Failed Archive Case')).toBeInViewport({ ratio: 1 })
+    // The report opens on the verdict, with the override below the fold.
+    const verdict = dialog.getByText('Verification failed')
+    await expect(verdict).toBeInViewport({ ratio: 1 })
     const override = dialog.getByRole('checkbox')
     const importCase = dialog.getByRole('button', { name: 'Import case' })
     await expect(override).not.toBeInViewport()
     await expect(importCase).toBeDisabled()
 
-    await dialog.getByText('Failed Archive Case').hover()
-    await page.mouse.wheel(0, 3000)
-    await expect(override).toBeInViewport({ ratio: 1 })
+    await verdict.hover()
+    await expect(async () => {
+      await page.mouse.wheel(0, 100)
+      await expect(override).toBeInViewport({ ratio: 1, timeout: 250 })
+    }).toPass({ timeout: 15_000 })
     await expectHeadingAndActionsInView(dialog)
 
     // Only after the wheel has shown it: a Playwright check scrolls its target into view.
     await override.check()
     await expect(importCase).toBeEnabled()
+  })
+
+  test('an archive from a newer build opens on the reason it cannot be imported', async ({
+    electronApp,
+    page
+  }) => {
+    const dialog = await openImportAtMinimumSize(electronApp, page, TOO_NEW_ARCHIVE)
+    await expectHeadingAndActionsInView(dialog)
+    await expect(dialog.getByText(/too old to read/)).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByText('Update Birdbrain to verify')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByRole('button', { name: 'Import case' })).toBeDisabled()
   })
 
   test('a running and then failed import shows without scrolling', async ({
@@ -234,6 +257,16 @@ test.describe('Import dialog at the minimum window size', () => {
       .poll(() => error.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
       .toBeLessThan(1)
     expect(await body.evaluate((el) => el.scrollTop)).toBe(0)
+
+    // The keyboard reads the rest of it too: the error is the Tab stop before Cancel.
+    await error.evaluate((el) => el.scrollTo(0, 0))
+    await dialog.getByRole('button', { name: 'Cancel' }).focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(error).toBeFocused()
+    await page.keyboard.press('End')
+    await expect
+      .poll(() => error.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(1)
   })
 })
 

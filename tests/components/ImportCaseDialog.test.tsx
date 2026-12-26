@@ -420,6 +420,27 @@ describe('ImportCaseDialog layout', () => {
     expect(scrollingAncestor(screen.getByText('Import case'))).toBeNull()
   })
 
+  // The archive supplies its own description, at any length, so nothing of the archive's may
+  // stand above the verdict.
+  it.each([
+    ['a failed archive', failing, 'Verification failed'],
+    [
+      'an archive from a newer build',
+      makeReport({
+        verification: failing.verification,
+        verifierTooOld: { reason: 'Manifest entry at index 3 has schemaVersion 99' }
+      }),
+      /too old to read/
+    ],
+    ['a passing archive', makeReport(), 'Archive checks passed']
+  ])("puts the verdict above the archive's own description for %s", (_name, report, verdict) => {
+    render(<ImportCaseDialog report={report} onClose={vi.fn()} />)
+
+    const body = screen.getByTestId('import-dialog-scroll')
+    expect(body.firstElementChild?.contains(screen.getByText(verdict))).toBe(true)
+    expect(body.firstElementChild?.contains(screen.getByText(report.caseDescription!))).toBe(false)
+  })
+
   it('shows the running progress outside the findings', () => {
     importIsPending = true
     render(<ImportCaseDialog report={failing} onClose={vi.fn()} />)

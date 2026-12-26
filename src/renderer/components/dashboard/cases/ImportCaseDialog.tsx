@@ -108,28 +108,8 @@ export function ImportCaseDialog({ report, onClose }: ImportCaseDialogProps) {
           {...(offersOverride ? {} : { role: 'group', tabIndex: 0, 'aria-labelledby': titleId })}
           className="min-h-0 flex-1 overflow-y-auto break-words px-6 pt-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
-          <div className="mb-4">
-            <p className="font-display text-base font-bold text-text-primary">{report.caseName}</p>
-            {report.caseDescription && (
-              <p className="mt-1 text-sm text-text-secondary">{report.caseDescription}</p>
-            )}
-            <p className="mt-2 text-xs text-text-muted">
-              Exported {new Date(report.exportedAt).toLocaleString()} by{' '}
-              {report.sourceOperatorName || 'Unknown operator'} (installation{' '}
-              {report.sourceInstallationId})
-            </p>
-          </div>
-
-          <div className="mb-4 grid grid-cols-3 gap-2 text-center">
-            <CountCell label="Captures" value={report.counts.captures} />
-            <CountCell label="Notes" value={report.counts.notes} />
-            <CountCell label="Tags" value={report.counts.tags} />
-            <CountCell label="Selectors" value={report.counts.selectors} />
-            <CountCell label="Annotations" value={report.counts.annotations} />
-            <CountCell label="Extracted data" value={report.counts.extractedData} />
-            <CountCell label="Archive refs" value={report.counts.archiveRefs} />
-          </div>
-
+          {/* First, so the verdict is in view on open however long the archive's own description
+              is. */}
           {verification.overallValid ? (
             <div
               data-testid="archive-checks-passed"
@@ -190,6 +170,28 @@ export function ImportCaseDialog({ report, onClose }: ImportCaseDialogProps) {
               </label>
             </div>
           )}
+
+          <div className="mb-4">
+            <p className="font-display text-base font-bold text-text-primary">{report.caseName}</p>
+            {report.caseDescription && (
+              <p className="mt-1 text-sm text-text-secondary">{report.caseDescription}</p>
+            )}
+            <p className="mt-2 text-xs text-text-muted">
+              Exported {new Date(report.exportedAt).toLocaleString()} by{' '}
+              {report.sourceOperatorName || 'Unknown operator'} (installation{' '}
+              {report.sourceInstallationId})
+            </p>
+          </div>
+
+          <div className="mb-4 grid grid-cols-3 gap-2 text-center">
+            <CountCell label="Captures" value={report.counts.captures} />
+            <CountCell label="Notes" value={report.counts.notes} />
+            <CountCell label="Tags" value={report.counts.tags} />
+            <CountCell label="Selectors" value={report.counts.selectors} />
+            <CountCell label="Annotations" value={report.counts.annotations} />
+            <CountCell label="Extracted data" value={report.counts.extractedData} />
+            <CountCell label="Archive refs" value={report.counts.archiveRefs} />
+          </div>
         </div>
 
         <div className="shrink-0 border-t border-border px-6 py-4">
@@ -201,7 +203,11 @@ export function ImportCaseDialog({ report, onClose }: ImportCaseDialogProps) {
           {importError && (
             <div
               data-testid="import-error"
-              className="mb-4 max-h-24 overflow-y-auto break-words rounded border border-danger-line bg-danger-surface px-3 py-2 text-sm text-danger-fg"
+              // A Tab stop, so the keyboard can scroll an error longer than the cap.
+              role="group"
+              aria-label="Import error"
+              tabIndex={0}
+              className="mb-4 max-h-24 overflow-y-auto break-words rounded border border-danger-line bg-danger-surface px-3 py-2 text-sm text-danger-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             >
               {importError}
             </div>

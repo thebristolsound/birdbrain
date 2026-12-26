@@ -155,6 +155,33 @@ describe('tagHandlers', () => {
     }
   })
 
+  it.each([
+    [null],
+    [undefined],
+    [{}],
+    [{ tagId: 't1' }],
+    [{ noteId: 'n1' }],
+    [{ noteId: 1, tagId: 't1' }],
+    [{ noteId: 'n1', tagId: 1 }]
+  ])('tags:removeFromNote rejects malformed payload %j without reaching the repo', (payload) => {
+    const { handlers } = setup()
+
+    expect(() => handlers['tags:removeFromNote'](caller, payload as never)).toThrow(
+      expect.objectContaining({ code: 'INVALID_NOTE_TAG_PAYLOAD' })
+    )
+    expect(tagRepo.removeTagFromNote).not.toHaveBeenCalled()
+  })
+
+  it('tags:removeFromNote passes both ids of a valid payload to the repo', () => {
+    const { handlers } = setup()
+
+    handlers['tags:removeFromNote'](caller, { noteId: 'n1', tagId: 't1' })
+    expect(tagRepo.removeTagFromNote).toHaveBeenCalledExactlyOnceWith({
+      noteId: 'n1',
+      tagId: 't1'
+    })
+  })
+
   it('enforces same-case ownership on batch tag channels and validates merge preconditions', () => {
     const { handlers } = setup()
     captureRepo.getCapturesByIds.mockReturnValueOnce([{ id: 'c1', caseId: 'case-1' } as Capture])

@@ -1,4 +1,9 @@
-import type { ApplyTagToNoteParams, CreateTagParams, MergeTagsParams } from '@shared/ipc'
+import type {
+  ApplyTagToNoteParams,
+  CreateTagParams,
+  MergeTagsParams,
+  NoteTagParams
+} from '@shared/ipc'
 import { seedingBrowsers } from '@shared/types'
 import * as settings from '@main/services/settings'
 import * as tagRepo from '@main/services/db/tagRepo'
@@ -114,7 +119,11 @@ export function tagHandlers({
       }
     },
     'tags:removeFromNote': (_, params) => {
-      tagRepo.removeTagFromNote(params)
+      const p = params as Partial<NoteTagParams> | null | undefined
+      if (!p || typeof p.noteId !== 'string' || typeof p.tagId !== 'string') {
+        throw new IpcFailure('Invalid note tag payload', 'INVALID_NOTE_TAG_PAYLOAD')
+      }
+      tagRepo.removeTagFromNote({ noteId: p.noteId, tagId: p.tagId })
     },
     'tags:getForNote': (_, noteId) => tagRepo.getTagsForNote(noteId),
     'tags:addToCaptures': (_, payload) => {

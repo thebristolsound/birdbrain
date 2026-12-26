@@ -97,7 +97,8 @@ function renderPanel() {
 async function renderWithResult() {
   renderPanel()
   fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
-  await screen.findAllByTestId('wayback-snapshot-row')
+  // Not the first row to appear: a stored pin has one before the lookup answers.
+  await screen.findByText(/snapshots? total/)
 }
 
 beforeEach(() => {

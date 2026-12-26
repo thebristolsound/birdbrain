@@ -29,6 +29,9 @@ patchedDependencies:
   domutils@4.1.2:
     hash: ed7676801afd76019428b50c5497e53184c63420a712f274d04e20b26dc0331b
     path: patches/domutils@4.1.2.patch
+  ioc-extractor@8.2.1:
+    hash: 4cf946277047f7a53e0cfd784ba621bd217a2ad1edecc6b8d3f4f9e24f4cd31d
+    path: patches/ioc-extractor@8.2.1.patch
   node-gyp@12.4.0:
     hash: 0ae11273bd2140b571dac986a8aaa59cd1f4dd20ea1caf92687efc65830f4a48
     path: patches/node-gyp@12.4.0.patch
@@ -114,7 +117,7 @@ importers:
         version: 5.0.5
       ioc-extractor:
         specifier: ^8.2.1
-        version: 8.2.1
+        version: 8.2.1(patch_hash=4cf946277047f7a53e0cfd784ba621bd217a2ad1edecc6b8d3f4f9e24f4cd31d)
       konva:
         specifier: ^10.14.0
         version: 10.14.0
@@ -11267,7 +11270,7 @@ snapshots:
 
   interpret@3.1.1: {}
 
-  ioc-extractor@8.2.1:
+  ioc-extractor@8.2.1(patch_hash=4cf946277047f7a53e0cfd784ba621bd217a2ad1edecc6b8d3f4f9e24f4cd31d):
     dependencies:
       get-stdin: 10.0.0
       punycode.js: 2.3.1

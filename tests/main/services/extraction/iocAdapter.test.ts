@@ -1,4 +1,7 @@
+import { createRequire } from 'module'
+import { runInNewContext } from 'vm'
 import { describe, it, expect } from 'vitest'
+import * as esm from 'ioc-extractor'
 import { extractIocs } from '@main/services/extraction/iocAdapter'
 
 const MIXED_IOC_TEXT =
@@ -169,6 +172,23 @@ describe('iocAdapter', () => {
       ['words joined by dots, with no known ending', 'app.view.onSave.handler', []]
     ])('reads %s', (_, text, expected) => {
       expect(valuesOf(text, 'Domain Reference')).toEqual(expected)
+    })
+
+    // The app loads the CommonJS build and these tests the ES module one, so both are read.
+    // Before patches/ioc-extractor@8.2.1.patch, each word multiplied the time by about ten.
+    it.each([
+      ['ES module', esm],
+      ['CommonJS', createRequire(import.meta.url)('ioc-extractor') as typeof esm]
+    ])('reads 24 dotted words with no known ending in the %s build', (_, build) => {
+      const words = `${'northgate.'.repeat(24)}.com`
+      const text = `${words} desk@${words} https://${words} then ledger.example.org`
+      // `timeout` stops a pattern that is still running, where the test's own limit cannot.
+      const { domains, emails } = runInNewContext(
+        'run()',
+        { run: () => build.extractIOC(text, { strict: true, refang: true }) },
+        { timeout: 4_000 }
+      ) as ReturnType<typeof esm.extractIOC>
+      expect({ domains, emails }).toEqual({ domains: ['ledger.example.org'], emails: [] })
     })
 
     it('reads the address up to the last known ending', () => {

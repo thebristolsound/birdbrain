@@ -35,10 +35,14 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
 
   const exclusions = policy?.exclusions ?? []
   const mode = policy?.mode ?? 'stack'
-  // The mode being saved, so a second choice made before the save returns is
-  // read against the first and not against the stored mode. The summary and the
-  // footer keep the stored mode, so they claim no mode that is not saved yet.
-  const chosenMode = savePolicy.isPending ? savePolicy.variables.mode : mode
+  // The policy this Case is saving, so a second change made before the save
+  // returns builds on the first and not on the stored policy. The card can stay
+  // mounted when the Case changes, and a save for another Case is not this one's.
+  // The summary and the footer keep the stored mode, so they claim no mode that
+  // is not saved yet.
+  const pending =
+    savePolicy.isPending && savePolicy.variables.caseId === caseId ? savePolicy.variables : null
+  const chosenMode = pending?.mode ?? mode
 
   useEffect(() => {
     setError(null)
@@ -47,7 +51,7 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
   function writePolicy(next: { exclusions?: string[]; mode?: AutoCaptureExclusionMode }) {
     savePolicy.mutate({
       caseId,
-      exclusions: next.exclusions ?? exclusions,
+      exclusions: next.exclusions ?? pending?.exclusions ?? exclusions,
       mode: next.mode ?? chosenMode
     })
   }

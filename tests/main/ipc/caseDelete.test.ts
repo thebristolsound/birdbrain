@@ -160,7 +160,7 @@ describe('cases:delete on disk', () => {
   })
 
   it('refuses an id that names no Case directory before any row goes', async () => {
-    // No route in the app makes such a row; written directly, it shows the order.
+    // Only the database tool in Settings can make such a row; written directly, it shows the order.
     getDb()
       .prepare(
         "INSERT INTO cases (id, name, type, created_at, updated_at) VALUES ('..', 'Odd', 'custom', '', '')"
@@ -192,8 +192,8 @@ describe('cases:delete on disk', () => {
         expect(err).toMatchObject({
           code: 'CASE_FILES_LEFT',
           message:
-            'The case was deleted, but its files were not fully removed. ' +
-            `Check this folder and delete what is left: ${caseDir}`
+            'The case was deleted, but its files were not fully removed (EACCES). ' +
+            `Some may be left in this folder: ${caseDir}`
         })
         expect(existsSync(join(caseDir, `${capture.id}.mhtml`))).toBe(true)
         expect(readFileSync(manifestPath, 'utf-8')).toBe(chain)
@@ -212,7 +212,10 @@ describe('cases:delete on disk', () => {
     writeFileSync(join(elsewhere, 'page.mhtml'), 'kept')
     symlinkSync(elsewhere, join(getStorageRoot(), id), 'junction')
 
-    await expect(deleteCase(id)).rejects.toMatchObject({ code: 'CASE_FILES_LEFT' })
+    await expect(deleteCase(id)).rejects.toMatchObject({
+      code: 'CASE_FILES_LEFT',
+      message: expect.stringContaining('(the folder is a symbolic link)')
+    })
     expect(getCase(id)).toBeUndefined()
     expect(readFileSync(join(elsewhere, 'page.mhtml'), 'utf-8')).toBe('kept')
   })

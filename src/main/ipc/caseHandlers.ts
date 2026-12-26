@@ -72,10 +72,12 @@ export function caseHandlers({
         endSessionOf(id)
         try {
           removeCaseDir(id)
-        } catch {
+        } catch (err) {
+          // The system's code where there is one, since its message repeats the path.
+          const { code, message } = err as NodeJS.ErrnoException
           throw new IpcFailure(
-            'The case was deleted, but its files were not fully removed. ' +
-              `Check this folder and delete what is left: ${caseDir}`,
+            `The case was deleted, but its files were not fully removed (${code ?? message}). ` +
+              `Some may be left in this folder: ${caseDir}`,
             'CASE_FILES_LEFT'
           )
         }

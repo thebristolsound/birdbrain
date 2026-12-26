@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -19,10 +20,15 @@ import {
   removeCaseDir
 } from '@main/services/storage'
 
-// Passes through, so one test can make the removal call return without removing anything.
+// Both pass through, so a test can make the removal call return without removing anything, or
+// answer for the mount table, which only root can change.
 vi.mock('fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs')>()
-  return { ...actual, rmSync: vi.fn(actual.rmSync) }
+  return {
+    ...actual,
+    rmSync: vi.fn(actual.rmSync),
+    readFileSync: vi.fn(actual.readFileSync)
+  }
 })
 
 describe('storage', () => {
@@ -134,9 +140,42 @@ describe('storage', () => {
       expect(readdirSync(target)).toEqual(['page.mhtml'])
     })
 
+    it('refuses a file where the Case directory should be', () => {
+      writeFileSync(join(root, 'case-3'), 'not a folder')
+      expect(() => removeCaseDir('case-3')).toThrow('a file in its place')
+      expect(readFileSync(join(root, 'case-3'), 'utf-8')).toBe('not a folder')
+    })
+
+    describe.skipIf(process.platform !== 'linux')('with something mounted in the root', () => {
+      const mountAt = (path: string): void => {
+        const point = join(realpathSync(tempDir), path).replaceAll(' ', '\\040')
+        vi.mocked(readFileSync).mockReturnValueOnce(
+          '22 1 0:21 / / rw - ext4 /dev/sda1 rw\n' +
+            `36 22 0:21 /case-2 ${point} rw,relatime - ext4 /dev/sda1 rw\n`
+        )
+      }
+
+      it.each([
+        ['on the directory', 'captures/case-1'],
+        ['inside it', 'captures/case-1/staging/my drive']
+      ])('refuses a mount %s and removes nothing', (_, path) => {
+        vi.mocked(rmSync).mockClear()
+        mountAt(path)
+        expect(() => removeCaseDir('case-1')).toThrow('is mounted there')
+        expect(rmSync).not.toHaveBeenCalled()
+        expect(readFileSync(join(root, 'case-1', 'page.mhtml'), 'utf-8')).toBe('page')
+      })
+
+      it('goes ahead with a mount on another Case whose id starts the same', () => {
+        mountAt('captures/case-10')
+        removeCaseDir('case-1')
+        expect(readdirSync(root)).toEqual(['case-2'])
+      })
+    })
+
     it('throws when the removal call returns with the directory still there', () => {
       vi.mocked(rmSync).mockImplementationOnce(() => undefined)
-      expect(() => removeCaseDir('case-1')).toThrow('was not deleted')
+      expect(() => removeCaseDir('case-1')).toThrow('still there')
     })
   })
 })

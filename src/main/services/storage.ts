@@ -1,5 +1,14 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync } from 'fs'
-import { join } from 'path'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync
+} from 'fs'
+import { join, sep } from 'path'
 
 // Owns the storage-root singleton and case-level directory concerns only.
 // Everything that knows capture artifact filenames lives in captureStore.ts.
@@ -39,17 +48,36 @@ export function deletableCaseDir(caseId: string): string {
   return join(getStorageRoot(), caseId)
 }
 
+// Whether anything is mounted on the directory or inside it. A bind mount reads as an ordinary
+// directory, on the same device, and a removal goes through it to files that live elsewhere.
+// Linux only; a mount table that cannot be read throws, and the removal is refused.
+function holdsMount(dir: string): boolean {
+  if (process.platform !== 'linux') return false
+  const real = realpathSync(dir)
+  return readFileSync('/proc/self/mountinfo', 'utf-8')
+    .split('\n')
+    .some((line) => {
+      // The fifth field, with spaces and backslashes written as octal escapes.
+      const point = (line.split(' ')[4] ?? '').replace(/\\([0-7]{3})/g, (_, octal: string) =>
+        String.fromCharCode(parseInt(octal, 8))
+      )
+      return point === real || point.startsWith(real + sep)
+    })
+}
+
 // Deletes the Case directory and everything in it. A missing directory is not an error; one
-// that is still there afterwards is. A directory that is itself a symbolic link is refused:
-// deleting the link would report success with the files still at its target. Links inside the
-// directory are deleted as links, and their targets stay.
+// that is still there afterwards is. A path that is itself a symbolic link is refused: deleting
+// the link would report success with the files still at its target. Links inside the directory
+// are deleted as links, and their targets stay. The operator reads the messages in the notice.
 export function removeCaseDir(caseId: string): void {
   const dir = deletableCaseDir(caseId)
   const found = lstatSync(dir, { throwIfNoEntry: false })
   if (!found) return
-  if (found.isSymbolicLink()) throw new Error('Case directory is a symbolic link')
+  if (found.isSymbolicLink()) throw new Error('the folder is a symbolic link')
+  if (!found.isDirectory()) throw new Error('there is a file in its place')
+  if (holdsMount(dir)) throw new Error('another folder or drive is mounted there')
   rmSync(dir, { recursive: true, force: true })
-  if (lstatSync(dir, { throwIfNoEntry: false })) throw new Error('Case directory was not deleted')
+  if (lstatSync(dir, { throwIfNoEntry: false })) throw new Error('the folder is still there')
 }
 
 // Every byte the Case directory holds, subdirectories included. The recursion

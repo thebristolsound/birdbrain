@@ -26,7 +26,7 @@ import {
   DeletedCapturesNotice,
   type DeletedCapturesState
 } from '@renderer/components/export/DeletedCapturesNotice'
-import { AnnotationChoices } from '@renderer/components/export/AnnotationChoices'
+import { AnnotationChoices, PagesLeftOut } from '@renderer/components/export/AnnotationChoices'
 import { captureCount } from '@renderer/components/export/captureCount'
 import { UndrawnPrompt, undrawnQuestion } from '@renderer/components/export/UndrawnPrompt'
 import { notify } from '@renderer/lib/notify'
@@ -232,6 +232,9 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
   const archive = useCaseExport(caseId)
 
   const workingCopy = selection.exportClass === 'working-copy'
+  // Read apart from the Screenshots choice, since the export leaves the pages out either way.
+  const leavesPagesOut =
+    workingCopy && selection.include.captures && !withoutAnnotations.has('redactions')
   const activePreset = detectPreset(selection)
   const scopedCount = selectedCaptureIds?.length
   // A Case Archive holds the whole Case, so a selection cannot be exported as one.
@@ -397,6 +400,7 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
               <UndrawnPrompt
                 captures={undrawn}
                 workingCopy={workingCopy}
+                pageArchives={selection.include.captures}
                 onCancel={() => setUndrawn(null)}
                 onContinue={() =>
                   startExport([
@@ -620,6 +624,11 @@ export function ExportDialog({ caseId, caseName, selectedCaptureIds, onClose }: 
                         onSwitch={switchAnnotations}
                         workingCopy={workingCopy}
                         sharedCase={caseData?.sharedAt !== undefined}
+                      />
+                    )}
+                    {leavesPagesOut && !preflightPending && (
+                      <PagesLeftOut
+                        count={preflightFailed ? null : preflight.annotations.pagesLeftOutCount}
                       />
                     )}
 

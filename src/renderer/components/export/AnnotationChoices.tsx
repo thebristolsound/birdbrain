@@ -17,8 +17,33 @@ const KINDS: ReadonlyArray<readonly [Exclude<AnnotationGroup, 'redactions'>, str
 const REDACTIONS_EVIDENCE =
   'Solid black in the report only. The Evidence Package keeps every original.'
 const REDACTIONS_WORKING_COPY =
-  'Solid black in the report and in the copied screenshots. The Case keeps every original.'
+  'Solid black in the copied screenshots. The Case keeps every original.'
 const EVERY_MEMBER = "Includes every member's annotations. Legends name each author."
+
+// Not approved yet (#2615). The count is of AnnotationSummary.pagesLeftOutCount, so what it calls a
+// Redaction can be an annotation or a layer that cannot be read.
+function pagesLeftOutLine(count: number | null): string {
+  if (count === null) {
+    return 'The saved page of each Capture with a Redaction is left out, because the page would show what the Redaction hides.'
+  }
+  return count === 1
+    ? 'The saved page of 1 Capture is left out, because the page would show what a Redaction hides.'
+    : `The saved pages of ${captureCount(count)} are left out, because the pages would show what a Redaction hides.`
+}
+
+/** The saved pages a Working Copy leaves out. `count` is null when it could not be read. */
+export function PagesLeftOut({ count }: { count: number | null }) {
+  if (count === 0) return null
+  return (
+    <p
+      className="mb-4 flex gap-1.5 text-xs text-text-secondary"
+      data-testid="export-pages-left-out"
+    >
+      <Info aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+      <span className="min-w-0">{pagesLeftOutLine(count)}</span>
+    </p>
+  )
+}
 
 interface AnnotationChoicesProps {
   // Absent while it is read, and when the read failed: the switches still work, without counts.

@@ -125,6 +125,7 @@ const EVIDENCE: ExportForm = { kind: 'evidence-package', screenshots: false }
 const WORKING_COPY: ExportForm = {
   kind: 'working-copy',
   pageArchives: false,
+  pagesHeldBack: new Set(),
   operatorScreenshots: new Map()
 }
 const REPORT: ExportForm = { kind: 'report' }
@@ -479,7 +480,7 @@ describe("a Capture's own files in a Working Copy", () => {
     expect(() =>
       decidePackageContents(
         input({
-          form: { kind: 'working-copy', pageArchives: true, operatorScreenshots: new Map() },
+          form: { ...WORKING_COPY, pageArchives: true },
           captures: [page],
           source: memorySource({}, ['cap-1.mhtml'])
         })
@@ -491,7 +492,7 @@ describe("a Capture's own files in a Working Copy", () => {
     const decide = (pageArchives: boolean) =>
       decidePackageContents(
         input({
-          form: { kind: 'working-copy', pageArchives, operatorScreenshots: new Map() },
+          form: { ...WORKING_COPY, pageArchives },
           captures: [page],
           entries: [anchored],
           source: memorySource(files)
@@ -506,6 +507,28 @@ describe("a Capture's own files in a Working Copy", () => {
     })
   })
 
+  // #2615: the page would show what a Redaction on the Capture hides.
+  it('holds back the page archive of a Capture named by its row id, without reading it', () => {
+    const source = memorySource({ 'row-1.mhtml': 'page', 'row-2.mhtml': 'second page' })
+    const contents = decidePackageContents(
+      input({
+        form: { ...WORKING_COPY, pageArchives: true, pagesHeldBack: new Set(['row-1']) },
+        captures: [capture('row-1', 'page'), capture('row-2', 'second page')],
+        chainNames: new Map([
+          ['row-1', { id: 'chain-1', path: null }],
+          ['row-2', { id: 'chain-2', path: null }]
+        ]),
+        entries: [captureEntry('chain-1'), captureEntry('chain-2')],
+        source
+      })
+    )
+
+    expect(contents.ofCapture('row-1').pageArchive).toBeNull()
+    expect(contents.ofCapture('row-2').pageArchive?.path).toBe('pages/chain-2.mhtml')
+    expect(contents.files.map(({ path }) => path)).toEqual(['pages/chain-2.mhtml'])
+    expect(source.asked).toEqual(['row-2.mhtml'])
+  })
+
   it("encloses the operator's copy of the screenshot under the Capture's chain id", () => {
     const source = memorySource(files)
     const contents = decidePackageContents(
@@ -513,6 +536,7 @@ describe("a Capture's own files in a Working Copy", () => {
         form: {
           kind: 'working-copy',
           pageArchives: false,
+          pagesHeldBack: new Set(),
           operatorScreenshots: new Map([['row-id', Buffer.from('annotated pixels')]])
         },
         captures: [capture('row-id', 'page')],
@@ -538,6 +562,7 @@ describe("a Capture's own files in a Working Copy", () => {
         form: {
           kind: 'working-copy',
           pageArchives: false,
+          pagesHeldBack: new Set(),
           operatorScreenshots: new Map([['cap-1', Buffer.alloc(0)]])
         },
         captures: [page]
@@ -564,6 +589,7 @@ describe("a Capture's own files in a Working Copy", () => {
         form: {
           kind: 'working-copy',
           pageArchives: true,
+          pagesHeldBack: new Set(),
           operatorScreenshots: new Map([['cap-1', Buffer.from('pixels')]])
         },
         captures: [page, second],

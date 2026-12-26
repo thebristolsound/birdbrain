@@ -8,8 +8,13 @@ export const undrawnQuestion = (count: number): string =>
   `Couldn't draw annotations on ${captureCount(count)}. Export without them?`
 
 // Not approved yet: what the approved question leaves to be said when a Redaction is among them.
-function redactionLine(count: number, workingCopy: boolean): string {
+function redactionLine(count: number, workingCopy: boolean, pageArchives: boolean): string {
   const where = workingCopy ? 'the Working Copy' : 'the report'
+  if (workingCopy && pageArchives) {
+    return count === 1
+      ? `1 Capture has a Redaction that cannot be drawn. Its image and its saved page would show what the Redaction hides, so both are left out of ${where}.`
+      : `${count} Captures have a Redaction that cannot be drawn. Their images and their saved pages would show what the Redactions hide, so they are left out of ${where}.`
+  }
   return count === 1
     ? `1 Capture has a Redaction that cannot be drawn. Its image would show what the Redaction hides, so it is left out of ${where}.`
     : `${count} Captures have a Redaction that cannot be drawn. Their images would show what the Redactions hide, so they are left out of ${where}.`
@@ -18,12 +23,20 @@ function redactionLine(count: number, workingCopy: boolean): string {
 interface UndrawnPromptProps {
   captures: UndrawnCapture[]
   workingCopy: boolean
+  // Whether the export includes the saved pages. An Evidence Package keeps every one.
+  pageArchives: boolean
   onCancel: () => void
   onContinue: () => void
 }
 
 /** Asks before an export goes on without annotations it cannot draw. Nothing is written yet. */
-export function UndrawnPrompt({ captures, workingCopy, onCancel, onContinue }: UndrawnPromptProps) {
+export function UndrawnPrompt({
+  captures,
+  workingCopy,
+  pageArchives,
+  onCancel,
+  onContinue
+}: UndrawnPromptProps) {
   const redacted = captures.filter(({ redaction }) => redaction).length
   return (
     <div className="flex min-h-0 flex-col" data-testid="export-undrawn">
@@ -39,7 +52,7 @@ export function UndrawnPrompt({ captures, workingCopy, onCancel, onContinue }: U
             <span className="mt-0.5 shrink-0">
               <RedactionIcon />
             </span>
-            {redactionLine(redacted, workingCopy)}
+            {redactionLine(redacted, workingCopy, pageArchives)}
           </p>
         )}
         <ul className="mb-4 overflow-hidden rounded-md border border-border">

@@ -1684,6 +1684,10 @@ export interface AnnotationSummary {
   captureCount: number
   groups: Record<AnnotationGroup, number>
   redactedCaptureCount: number
+  // The Captures whose saved page a Working Copy leaves out while Redactions are on (#2615). Unlike
+  // redactedCaptureCount, it counts a Capture with an annotation of an unknown kind or a layer that
+  // cannot be read, which could be a Redaction, and not one that has no page archive.
+  pagesLeftOutCount: number
   // The authors left out because their signatures do not verify.
   unverifiedAuthors: string[]
 }

@@ -211,6 +211,18 @@ export function planAnnotations(
 }
 
 /**
+ * Whether a Capture has a Redaction to print, or an annotation that cannot be drawn and could be
+ * one. False when Redactions are switched off.
+ */
+export function mayHoldRedaction(
+  authors: readonly AuthorAnnotations[],
+  without: ReadonlySet<AnnotationGroup>
+): boolean {
+  const { drawn, undrawn } = planAnnotations(authors, '', without)
+  return undrawn?.redaction === true || drawn.some(({ counts }) => counts.redact)
+}
+
+/**
  * Draws a Capture's annotations into its screenshot and describes them for its report.
  *
  * When some cannot be drawn and the Operator has not agreed to go without them, or agreed before a
@@ -262,9 +274,14 @@ export async function annotateScreenshot(
   }
 }
 
-/** What the export dialog says about the annotations on the Captures it would export (#2550). */
-export function summarizeAnnotations(captures: Iterable<AuthorAnnotations[]>): AnnotationSummary {
-  const summary: AnnotationSummary = {
+/**
+ * What the export dialog says about the annotations on the Captures it would export (#2550), but
+ * for the saved pages left out, whose count depends on the files the Case holds.
+ */
+export function summarizeAnnotations(
+  captures: Iterable<AuthorAnnotations[]>
+): Omit<AnnotationSummary, 'pagesLeftOutCount'> {
+  const summary: Omit<AnnotationSummary, 'pagesLeftOutCount'> = {
     captureCount: 0,
     groups: { boxes: 0, highlights: 0, labels: 0, strokes: 0, pins: 0, redactions: 0 },
     redactedCaptureCount: 0,

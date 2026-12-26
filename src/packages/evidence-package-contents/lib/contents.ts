@@ -35,9 +35,10 @@ import {
  *   anchored file, a non-Capture Exhibit's file, a Derived File an entry
  *   names), the decision throws and the export writes no package (#2225).
  * - A Working Copy is not a verifiable object (ADR-0010). It encloses the page
- *   archives when `pageArchives` is set, and for a screenshot the copy the
- *   operator works with, which `operatorScreenshots` supplies by Capture row
- *   id and which may have annotations burned in.
+ *   archives when `pageArchives` is set, except those of the Captures whose
+ *   row id is in `pagesHeldBack`, which are not read (#2615). For a screenshot
+ *   it encloses the copy the operator works with, which `operatorScreenshots`
+ *   supplies by Capture row id and which may have annotations burned in.
  * - A `report` is the standalone HTML document: it encloses nothing, and
  *   nothing is read for it.
  */
@@ -46,6 +47,7 @@ export type ExportForm =
   | {
       kind: 'working-copy'
       pageArchives: boolean
+      pagesHeldBack: ReadonlySet<string>
       operatorScreenshots: ReadonlyMap<string, Buffer>
     }
   | { kind: 'report' }
@@ -412,7 +414,10 @@ export function decidePackageContents(input: PackageContentsInput): PackageConte
   ): Pick<CaptureContents, 'pageArchive' | 'screenshot' | 'transactionRecord' | 'pdf'> => {
     const chainId = chainIdOf(capture.id)
     const entry = captureEntries.get(chainId)
-    const page = workingCopy.pageArchives ? source.captureFile(capture, 'mhtml') : null
+    const page =
+      workingCopy.pageArchives && !workingCopy.pagesHeldBack.has(capture.id)
+        ? source.captureFile(capture, 'mhtml')
+        : null
     const pageArchive = page
       ? {
           path: capturePagePath(chainId),

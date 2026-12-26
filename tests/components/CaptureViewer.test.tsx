@@ -52,12 +52,18 @@ const LEGACY_FILE_URL = 'file:///store/case1/cap1.html'
 let getContent: ReturnType<typeof vi.fn>
 let getHtmlUrl: ReturnType<typeof vi.fn>
 
-function renderViewer() {
+function renderViewer(before: ReactNode = null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  return render(<CaptureViewer />, { wrapper: Wrapper })
+  return render(
+    <>
+      {before}
+      <CaptureViewer />
+    </>,
+    { wrapper: Wrapper }
+  )
 }
 
 beforeEach(() => {
@@ -284,6 +290,33 @@ describe('CaptureViewer tabs', () => {
 
     fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' })
     expect(useAppStore.getState().activeViewerTab).toBe('wayback')
+  })
+
+  // #1222. The decoys have to come first: a document-wide index lands on them only then.
+  it('keeps arrow-key focus in the viewer when another tablist comes first', async () => {
+    renderViewer(
+      <div role="tablist" aria-label="Decoy">
+        {['Decoy 1', 'Decoy 2', 'Decoy 3', 'Decoy 4', 'Decoy 5'].map((name) => (
+          <button key={name} role="tab" aria-selected={false}>
+            {name}
+          </button>
+        ))}
+      </div>
+    )
+    await screen.findByRole('tab', { name: 'Screenshot' })
+    const press = async (from: string, key: string, to: string) => {
+      fireEvent.keyDown(screen.getByRole('tab', { name: from }), { key })
+      await waitFor(() => {
+        const target = screen.getByRole('tab', { name: to })
+        expect(document.activeElement).toBe(target)
+        expect(target.getAttribute('aria-selected')).toBe('true')
+      })
+    }
+
+    await press('Screenshot', 'ArrowRight', 'Page')
+    await press('Page', 'End', 'Wayback')
+    await press('Wayback', 'Home', 'Screenshot')
+    await press('Screenshot', 'ArrowLeft', 'Wayback')
   })
 
   it('shows the MHTML viewer on the Page tab', async () => {

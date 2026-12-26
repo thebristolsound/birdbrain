@@ -361,10 +361,12 @@ export function CaptureViewer() {
                     }
                     const nextTab = TABS[nextIndex]
                     setActiveTab(nextTab)
+                    // React clears currentTarget once the handler returns, so read it here
+                    const tablist = e.currentTarget.parentElement
                     // Focus the new button after state update
                     requestAnimationFrame(() => {
-                      const buttons = document.querySelectorAll('[role="tab"]')
-                      ;(buttons[nextIndex] as HTMLButtonElement)?.focus()
+                      const buttons = tablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                      buttons?.[nextIndex]?.focus()
                     })
                   }}
                   className={`flex items-center rounded-md px-1.5 py-1 text-[11px] transition-colors @xl/viewer:px-2.5 ${

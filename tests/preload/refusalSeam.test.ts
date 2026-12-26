@@ -25,7 +25,9 @@ vi.mock('electron', () => ({
   },
   ipcRenderer: {
     // ipcRenderer.invoke clones the handler's reply, and turns a handler's
-    // throw into a rejection that carries only a message.
+    // throw into a rejection that carries only a message: this text around the
+    // thrown error's toString() (Electron 45.8.2, UnwrapInvokeResult in
+    // electron_api_ipc_renderer.cc and ReplyWithError in electron_api_ipc_dispatch.cc).
     async invoke(channel: string, ...args: unknown[]) {
       const fn = electronStub.handlers.get(channel)
       if (!fn) throw new Error(`No handler registered for '${channel}'`)
@@ -143,8 +145,71 @@ describe('a refusal, from the handler to the renderer', () => {
 
     const thrown = await birdbrain.cases.list().catch((err: unknown) => err)
     expect(thrown).toBeInstanceOf(Error)
-    expect((thrown as Error).message).toContain('rows is not iterable')
+    expect((thrown as Error).message).toBe('rows is not iterable')
     expect(thrown).not.toHaveProperty('code')
+  })
+
+  it("shows a failed archive pick the app's own sentence and no code", async () => {
+    handle(IPC_CHANNELS.CASES_INSPECT_ARCHIVE, () => {
+      throw new Error('Not a valid Birdbrain archive: missing package.json')
+    })
+
+    const thrown = await birdbrain.cases.inspectArchive().catch((err: unknown) => err)
+    expect(thrown).toBeInstanceOf(Error)
+    expect((thrown as Error).message).toBe('Not a valid Birdbrain archive: missing package.json')
+    expect(thrown).not.toHaveProperty('code')
+  })
+
+  async function defectMessage(thrown: unknown): Promise<string> {
+    handle(IPC_CHANNELS.CASES_LIST, () => {
+      throw thrown
+    })
+    const received = await birdbrain.cases.list().catch((err: unknown) => err)
+    expect(received).toBeInstanceOf(Error)
+    return (received as Error).message
+  }
+
+  it('removes the class name and the code Node prints after it', async () => {
+    let nodeError: unknown
+    try {
+      Buffer.from(5 as unknown as string)
+    } catch (err) {
+      nodeError = err
+    }
+    expect(String(nodeError)).toMatch(/^TypeError \[ERR_INVALID_ARG_TYPE\]: /)
+
+    expect(await defectMessage(nodeError)).toBe((nodeError as Error).message)
+  })
+
+  it.each([
+    ['spans lines', 'Export failed:\nError: disk full\n  at page 2'],
+    ['starts with a word and a colon', 'Selector: a value is required'],
+    ['starts with a class name of its own', 'TypeError: is what the page logged'],
+    ['starts with a bracketed code', '[ERR_1]: is what the page logged'],
+    ["quotes another call's wrapper", "Error invoking remote method 'cases:get': Error: gone"]
+  ])('keeps every word of a message that %s', async (_, message) => {
+    expect(await defectMessage(new Error(message))).toBe(message)
+  })
+
+  it('cuts nothing after the wrapper when what was thrown prints no class name', async () => {
+    expect(await defectMessage('Selector: a value is required')).toBe(
+      'Selector: a value is required'
+    )
+  })
+
+  // A screen that shows its error only when the text is not empty would show nothing for ''.
+  it('leaves the class name of an error that has no message', async () => {
+    expect(await defectMessage(new AggregateError([]))).toBe('AggregateError')
+  })
+
+  it('leaves a rejection alone that names another channel', async () => {
+    const message = "Error invoking remote method 'cases:get': Error: gone"
+    const { ipcRenderer } = await import('electron')
+    const invoke = vi.spyOn(ipcRenderer, 'invoke').mockRejectedValueOnce(new Error(message))
+
+    const received = await birdbrain.cases.list().catch((err: unknown) => err)
+    expect(received).toMatchObject({ message })
+    invoke.mockRestore()
   })
 
   it('resolves with the data a handler returns', async () => {

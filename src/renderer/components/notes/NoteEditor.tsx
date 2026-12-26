@@ -1,8 +1,9 @@
-import { useRef } from 'react'
+import { useCallback, useRef } from 'react'
 import { EditorContent, type Editor } from '@tiptap/react'
 import { useNoteEditorState } from '@renderer/components/notes/useNoteEditor'
 import { NoteToolbar } from '@renderer/components/notes/NoteToolbar'
 import { useNoteSelection } from '@renderer/components/notes/selection/useNoteSelection'
+import { noteRangeText } from '@renderer/components/notes/selection/noteSelectionText'
 import {
   NoteSelectionOverlay,
   type NoteSelectionContext
@@ -35,7 +36,11 @@ export function NoteEditor({
   selectionActions
 }: NoteEditorProps) {
   const bodyRef = useRef<HTMLDivElement | null>(null)
-  const { selection, onSelectionEnd, openConfirm, dismiss } = useNoteSelection(bodyRef)
+  const readRange = useCallback(
+    (range: Range) => (editor ? noteRangeText(editor, range) : ''),
+    [editor]
+  )
+  const { selection, onSelectionEnd, openConfirm, dismiss } = useNoteSelection(bodyRef, readRange)
   const isEmpty = useNoteEditorState(editor, (editor) => editor.isEmpty, true)
 
   if (!editor) {

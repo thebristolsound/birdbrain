@@ -43,7 +43,7 @@ function clearNativeSelection(): void {
  * collapses the range (DOM `setStart`/`setEnd`), so a range wholly outside
  * the host comes back empty.
  */
-function clipToHost(range: Range, host: HTMLElement): Range {
+export function clipToHost(range: Range, host: HTMLElement): Range {
   const bounds = document.createRange()
   bounds.selectNodeContents(host)
   const clipped = range.cloneRange()
@@ -65,8 +65,15 @@ function clipToHost(range: Range, host: HTMLElement): Range {
  * selection that is too short or too long simply dismisses rather than
  * offering an action — see `isActionableSelection` for where the bounds come
  * from.
+ *
+ * `readRange` is for a host whose rendered text is not the text it stores: it
+ * turns the selected range, clipped to the host, into the passage. Without it
+ * the passage is what the page shows. Pass a stable function.
  */
-export function useNoteSelection(hostRef: RefObject<HTMLElement | null>): UseNoteSelection {
+export function useNoteSelection(
+  hostRef: RefObject<HTMLElement | null>,
+  readRange?: (range: Range) => string
+): UseNoteSelection {
   const [selection, setSelection] = useState<NoteSelectionState | null>(null)
 
   const dismiss = useCallback(() => {
@@ -100,7 +107,8 @@ export function useNoteSelection(hostRef: RefObject<HTMLElement | null>): UseNot
       // host is read; a selection that misses it entirely reads as empty.
       const crossesEdge = !host.contains(native.anchorNode) || !host.contains(native.focusNode)
       const range = crossesEdge ? clipToHost(native.getRangeAt(0), host) : native.getRangeAt(0)
-      const text = normalizeSelection(crossesEdge ? range.toString() : native.toString())
+      const rendered = () => (crossesEdge ? range.toString() : native.toString())
+      const text = normalizeSelection(readRange ? readRange(range) : rendered())
       if (!isActionableSelection(text)) {
         setSelection(null)
         return
@@ -116,7 +124,7 @@ export function useNoteSelection(hostRef: RefObject<HTMLElement | null>): UseNot
       })
       setSelection({ text, step: 'bar', mode: 'selector', ...position })
     },
-    [hostRef]
+    [hostRef, readRange]
   )
 
   const openConfirm = useCallback((mode: NoteSelectionMode) => {

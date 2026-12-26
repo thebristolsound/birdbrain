@@ -157,6 +157,24 @@ describe('useNoteSelection', () => {
     expect(result.current.selection).toMatchObject({ text: 'Registrant: meridian-trust.com' })
   })
 
+  it('takes the passage from the supplied reader, given the range clipped to the host', () => {
+    const outside = outsideParagraph('Case overview', 'after')
+    stubSelection({
+      text: 'meridian-trust.com overnight Case',
+      focusNode: outside,
+      range: rangeBetween([host.firstChild as Text, 19], [outside, 4])
+    })
+    const readRange = vi.fn((range: Range) => `stored:  ${range.toString()}`)
+    const { result } = renderHook(() => useNoteSelection({ current: host }, readRange))
+
+    act(() => result.current.onSelectionEnd({ target: host }))
+    expect(result.current.selection).toMatchObject({ text: 'stored: meridian-trust.com overnight' })
+
+    readRange.mockReturnValue('')
+    act(() => result.current.onSelectionEnd({ target: host }))
+    expect(result.current.selection).toBeNull()
+  })
+
   it('clears for a selection wholly outside the host, on either side of it', () => {
     const { result } = setup()
 

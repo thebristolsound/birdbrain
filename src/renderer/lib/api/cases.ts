@@ -4,6 +4,7 @@ import type { ArchiveInspectReport } from '@shared/types'
 import { RECENT_ACTIVITY_LIMIT } from '@shared/constants'
 import { queryKeys } from '@renderer/lib/api/keys'
 import { birdbrain } from '@renderer/lib/birdbrain'
+import { notify } from '@renderer/lib/notify'
 
 // Opens a file dialog and verifies the chosen archive without importing it;
 // null means the operator cancelled. Nothing is written, so there is nothing
@@ -79,6 +80,12 @@ export function useEnsureCaseSearchFieldsMutation() {
   })
 }
 
+// Main names the folder a delete left behind. Any other failure keeps the general sentence.
+function deleteFailure(err: unknown): string {
+  const named = err instanceof Error && 'code' in err && err.code === 'CASE_FILES_LEFT'
+  return named ? err.message : "Couldn't delete case."
+}
+
 export function useCasesMutations() {
   const queryClient = useQueryClient()
 
@@ -100,19 +107,20 @@ export function useCasesMutations() {
   const remove = useMutation({
     mutationFn: (id: string) => birdbrain.cases.delete(id),
     // The queue too: the Case's held background jobs go with it, and the status control reads
-    // the held count only on a capture event or while something is pending.
-    onSuccess: () =>
+    // the held count only on a capture event or while something is pending. On failure as well,
+    // since a delete that left files behind still removed the Case.
+    onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.cases }),
         queryClient.invalidateQueries({ queryKey: queryKeys.recaptureQueue })
       ]),
-    meta: { action: 'delete case' }
+    onError: (err) => notify.error(deleteFailure(err), { code: 'mutation.failed', cause: err }),
+    meta: { toast: false }
   })
 
   // The tour's "Delete demo case" ending (#405). Separate from `remove`
-  // because it also removes the case's artifacts from disk, which the ordinary
-  // delete deliberately does not; main refuses any case that is not flagged as
-  // the demonstration case.
+  // because it also drops the tags only the demo carries; main refuses any
+  // case that is not flagged as the demonstration case.
   const removeDemo = useMutation({
     // That refusal is a resolved `false`, not a rejection, so left as-is it
     // reaches onSuccess and a refused delete is indistinguishable from a

@@ -426,13 +426,13 @@ export interface CaptureLink {
 export interface CaptureLinks {
   links: CaptureLink[]
   /**
-   * The row ceiling was reached. Reading stopped at the first link past it, so later
-   * links are not listed and `occurrences` counts repeats up to that point only.
+   * A ceiling on the rows or their text was reached. Reading stopped at the first link past
+   * it, so later links are not listed and `occurrences` counts repeats up to that point only.
    */
   truncated: boolean
   /** Embedded-frame parts not read, by the ceiling that refused each one. */
   skippedParts: {
-    /** Larger, as stored, than one part may be. */
+    /** Larger than one part may be, as stored or once parsed. */
     tooLarge: number
     /** Past the number of parts read. */
     overPartCount: number

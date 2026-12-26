@@ -251,21 +251,21 @@ export function LinksTab({ capture, hit }: { capture: Capture; hit?: FieldHit })
       return (
         <EmptyState
           title="The page is too large to list its links"
-          detail="Its main document is over the size this tab reads. The Page tab still shows it."
+          detail="Its main document is larger or more complex than this tab reads. The Page tab has no such limit."
         />
       )
     }
     if (notices.length === 0) {
       return <EmptyState title="No links on this page" detail="The stored page holds no links." />
     }
-    // Frames were skipped, so "no links" would claim more than was read.
+    // Something was not read, so "no links" would claim more than was.
     return (
       <div data-testid="links-tab" className="flex h-full flex-col overflow-hidden">
         {noticeList}
         <div className="min-h-0 flex-1">
           <EmptyState
             title="No links in what was read"
-            detail="Some embedded frames were not read, so this page may hold links that are not listed."
+            detail="Part of this page was not read, so it may hold links that are not listed."
           />
         </div>
       </div>

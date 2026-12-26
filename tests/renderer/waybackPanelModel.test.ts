@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { WaybackSnapshot } from '@shared/types'
+import type { WaybackRef, WaybackSnapshot } from '@shared/types'
 import { formatSnapshotDelta, snapshotDeltaMs } from '@shared/wayback'
 import {
   blockedRequestsLabel,
@@ -14,6 +14,8 @@ import {
   monthGrid,
   monthLabel,
   nextMonth,
+  pinnedRow,
+  pinsOutsideResult,
   presetLabel,
   presetRange,
   previousMonth,
@@ -245,6 +247,46 @@ describe('buildWaybackList', () => {
   })
 })
 
+describe('pinned references (#914)', () => {
+  const ref = (id: string, { timestamp, ...stored }: WaybackSnapshot): WaybackRef => ({
+    id,
+    captureId: 'cap1',
+    snapshotTimestamp: timestamp,
+    ...stored,
+    checkedAt: '2026-06-16T12:00:00.000Z',
+    pinnedAt: '2026-06-16T12:01:00.000Z'
+  })
+  const old = snap('2026-06-13T12:00:00.000Z', {
+    snapshotUrl: 'https://web.archive.org/web/20260613120000/https://example.com/old',
+    statusCode: 301
+  })
+
+  it('picks the pins the lookup result does not hold, duplicates included', () => {
+    const pins = [ref('held', SNAPSHOTS[0]), ref('old-a', old), ref('old-b', old)]
+    expect(pinsOutsideResult(pins, SNAPSHOTS).map(({ id }) => id)).toEqual(['old-a', 'old-b'])
+    expect(pinsOutsideResult(pins, [])).toEqual(pins)
+    expect(pinsOutsideResult([], SNAPSHOTS)).toEqual([])
+  })
+
+  it('builds a row from the stored fields, with nothing where none is stored', () => {
+    expect(pinnedRow(ref('old', old), CAPTURE_AT)).toMatchObject({
+      key: old.snapshotUrl,
+      snapshot: { ...old },
+      date: 'Jun 13, 2026',
+      time: '12:00:00',
+      delta: '2d before capture',
+      isClosest: false,
+      band: 'redirect'
+    })
+    const bare = pinnedRow(
+      ref('bare', { ...old, statusCode: undefined, mimeType: undefined }),
+      CAPTURE_AT
+    )
+    expect(bare.band).toBeNull()
+    expect(bare.snapshot.mimeType).toBeUndefined()
+  })
+})
+
 describe('summary and footer lines', () => {
   it('states the pre-lookup, empty and populated cases distinctly', () => {
     expect(
@@ -307,6 +349,44 @@ describe('summary and footer lines', () => {
     })
     expect(line).toBe('Not looked up yet')
     expect(line).not.toMatch(/\d/)
+  })
+
+  it('says the lookup failed in the summary when there is no result to show', () => {
+    const input = { snapshots: [], closestIndex: null, captureTimestamp: CAPTURE_AT }
+    expect(summaryLine({ ...input, hasResult: false, hasFailed: true })).toBe('Lookup failed')
+    expect(
+      summaryLine({
+        ...input,
+        snapshots: SNAPSHOTS,
+        closestIndex: CLOSEST_INDEX,
+        hasResult: true,
+        hasFailed: true
+      })
+    ).toBe('14 snapshots · closest 0m after capture')
+  })
+
+  it('says the lookup failed in the footer, and keeps an earlier result', () => {
+    const now = Date.parse('2026-06-16T12:00:00.000Z')
+    expect(
+      footerLine({
+        totalCount: 0,
+        inRangeCount: 0,
+        checkedAt: null,
+        now,
+        hasResult: false,
+        hasFailed: true
+      })
+    ).toBe('Lookup failed')
+    expect(
+      footerLine({
+        totalCount: 14,
+        inRangeCount: 4,
+        checkedAt: '2026-06-16T11:58:00.000Z',
+        now,
+        hasResult: true,
+        hasFailed: true
+      })
+    ).toBe('14 snapshots total · 4 in range · checked 2 min ago')
   })
 
   it('reports zero snapshots with the lookup age once a lookup found none', () => {

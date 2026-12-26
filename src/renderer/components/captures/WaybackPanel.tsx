@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Calendar,
@@ -20,6 +20,7 @@ import {
 } from '@renderer/lib/api/wayback'
 import { openCaptureExternal } from '@renderer/lib/api/system'
 import { notify } from '@renderer/lib/notify'
+import { confirmContact } from '@renderer/lib/vpnWarning'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import { copyCaptureUrl } from '@renderer/components/captures/useCopyCaptureUrl'
 import { useAppStore } from '@renderer/stores/appStore'
@@ -29,9 +30,12 @@ import {
   DAY_OF_WEEK_NAMES,
   footerLine,
   formatRangeLabel,
+  lookupFailureText,
   monthGrid,
   monthLabel,
   nextMonth,
+  pinnedRow,
+  pinsOutsideResult,
   presetLabel,
   presetRange,
   previousMonth,
@@ -56,6 +60,9 @@ const BAND_CLASS: Record<StatusBand, string> = {
   redirect: 'text-warning-fg',
   error: 'text-danger-fg'
 }
+
+const LIST_HEADING_CLASS =
+  'border-b border-border px-3.5 py-1.5 text-[11px] font-semibold text-text-secondary'
 
 /**
  * The archive.org slide-out: lookup, filters, calendar range, presets and the
@@ -113,6 +120,14 @@ export function WaybackPanel({ capture, onClose }: Props) {
     return map
   }, [pins.data])
 
+  // A retry clears the query's error, and one stopped at the VPN warning ends with neither error
+  // nor result. The failure count outlasts both, so the panel keeps saying the lookup failed.
+  const hasFailed = lookup.isError || (!result && lookup.errorUpdateCount > 0)
+
+  // Result rows are hidden while a lookup runs, so until it ends no pin has a row among them.
+  const outsidePins = pinsOutsideResult(pins.data ?? [], lookup.isFetching ? [] : snapshots)
+  const pinsBesideResult = outsidePins.length > 0 && !!result && !lookup.isFetching
+
   // The compare pane opens on the closest snapshot as soon as one exists, so the
   // operator is never looking at an empty right-hand pane with a full list beside
   // it. A selection the operator made themselves is never overwritten.
@@ -128,18 +143,54 @@ export function WaybackPanel({ capture, onClose }: Props) {
     })
   }, [snapshots, result?.closestIndex, capture.id, selection, setSelection])
 
+  // The selection outlives a change of Capture, and two Captures can pin one snapshot.
+  const isSelected = (url: string): boolean =>
+    selection?.captureId === capture.id && selection.snapshotUrl === url
+
   const open = (url: string): void => {
     openCaptureExternal(url).catch((cause) => {
       notify.error("Couldn't open the link in your browser", { cause })
     })
   }
 
+  // The pinned row whose warning check is open, if any. A later choice, a change of Capture or
+  // closing the panel clears it, so an answer that comes after one of those selects nothing.
+  const asking = useRef<{ snapshotUrl: string } | null>(null)
+  useEffect(
+    () => () => {
+      asking.current = null
+    },
+    [capture.id]
+  )
+
   const selectSnapshot = (snapshot: WaybackSnapshot): void => {
+    asking.current = null
     setSelection({
       captureId: capture.id,
       snapshotUrl: snapshot.snapshotUrl,
       timestamp: snapshot.timestamp
     })
+  }
+
+  // Selecting loads the replay from archive.org. A pin can be chosen with no lookup made, so it
+  // passes the VPN warning a lookup would have passed (ADR-0032 rule 2).
+  const selectPinned = (snapshot: WaybackSnapshot): void => {
+    const { snapshotUrl } = snapshot
+    if (asking.current?.snapshotUrl === snapshotUrl) return
+    const asked = { snapshotUrl }
+    asking.current = asked
+    confirmContact({ captureId: capture.id }, 'site').then(
+      (go) => {
+        if (asking.current !== asked) return
+        asking.current = null
+        if (go) selectSnapshot(snapshot)
+      },
+      (cause: unknown) => {
+        if (asking.current !== asked) return
+        asking.current = null
+        notify.error("Couldn't complete the VPN check, so the snapshot was not loaded", { cause })
+      }
+    )
   }
 
   const togglePin = (snapshot: WaybackSnapshot): void => {
@@ -155,6 +206,9 @@ export function WaybackPanel({ capture, onClose }: Props) {
   const applyPreset = (id: WaybackPresetId): void => {
     setPreset(id)
     setCustomRange(null)
+    // Left set, a later Apply with no pick would bring the abandoned range back.
+    setPendingFromMs(null)
+    setPendingRange(null)
     setPage(0)
     setCalendarOpen(false)
   }
@@ -210,7 +264,8 @@ export function WaybackPanel({ capture, onClose }: Props) {
             snapshots,
             closestIndex: result?.closestIndex ?? null,
             captureTimestamp: capture.timestamp,
-            hasResult: !!result
+            hasResult: !!result,
+            hasFailed
           })}
         </span>
         <button
@@ -378,21 +433,52 @@ export function WaybackPanel({ capture, onClose }: Props) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {pins.isError && (
+          <div
+            data-testid="wayback-pins-error"
+            className="border-b border-border px-3.5 py-2 text-[11px] text-danger-fg"
+          >
+            Pinned snapshots could not be read.
+          </div>
+        )}
+        {outsidePins.length > 0 && (
+          <section data-testid="wayback-pinned" aria-labelledby="wayback-pinned-heading">
+            <h3 id="wayback-pinned-heading" className={LIST_HEADING_CLASS}>
+              {pinsBesideResult ? 'Pinned, not in the lookup results' : 'Pinned to case'}
+            </h3>
+            {outsidePins.map((ref) => {
+              const row = pinnedRow(ref, capture.timestamp)
+              return (
+                <SnapshotRow
+                  key={ref.id}
+                  row={row}
+                  isSelected={isSelected(row.key)}
+                  isPinned
+                  onSelect={() => selectPinned(row.snapshot)}
+                  onTogglePin={() => unpin.mutate(ref.id)}
+                  onOpen={() => open(row.key)}
+                />
+              )
+            })}
+          </section>
+        )}
         {lookup.isFetching && (
           <div data-testid="wayback-loading" className="p-7 text-center text-xs text-text-muted">
             Querying the Wayback Machine…
           </div>
         )}
-        {lookup.isError && !lookup.isFetching && (
+        {hasFailed && !lookup.isFetching && (
           <div data-testid="wayback-error" className="p-7 text-center text-xs text-danger-fg">
-            Lookup failed:{' '}
-            {lookup.error instanceof Error ? lookup.error.message : String(lookup.error)}
+            {lookupFailureText(lookup.error, !!result)}
           </div>
         )}
-        {!lookup.isFetching && !lookup.isError && !result && (
+        {!lookup.isFetching && !hasFailed && !result && (
           <div data-testid="wayback-idle" className="p-7 text-center text-xs text-text-faint">
             Look up this URL to see archive.org&apos;s snapshots of it.
           </div>
+        )}
+        {pinsBesideResult && (list.rows.length > 0 || !lookup.isError) && (
+          <h3 className={LIST_HEADING_CLASS}>Lookup results</h3>
         )}
         {!lookup.isFetching && !lookup.isError && result && list.rows.length === 0 && (
           <div data-testid="wayback-empty" className="p-7 text-center text-xs text-text-faint">
@@ -406,7 +492,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
             <SnapshotRow
               key={row.key}
               row={row}
-              isSelected={selection?.snapshotUrl === row.key}
+              isSelected={isSelected(row.key)}
               isPinned={pinnedUrls.has(row.key)}
               onSelect={() => selectSnapshot(row.snapshot)}
               onTogglePin={() => togglePin(row.snapshot)}
@@ -422,7 +508,8 @@ export function WaybackPanel({ capture, onClose }: Props) {
             inRangeCount: list.inRangeCount,
             checkedAt: result?.checkedAt ?? null,
             now: Date.now(),
-            hasResult: !!result
+            hasResult: !!result,
+            hasFailed
           })}
         </span>
         <div className="flex-1" />
@@ -487,6 +574,8 @@ function SnapshotRow({
         aria-current={isSelected}
         onClick={onSelect}
         onKeyDown={(e) => {
+          // A key press on a control inside the row bubbles here and belongs to that control.
+          if (e.target !== e.currentTarget) return
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             onSelect()

@@ -7,7 +7,7 @@
 // Filtering never re-queries archive.org: the lookup is the disclosure, and
 // narrowing a list the operator already has must not make a second one.
 
-import type { WaybackSnapshot } from '@shared/types'
+import type { WaybackRef, WaybackSnapshot } from '@shared/types'
 import { formatSnapshotDelta } from '@shared/wayback'
 
 /** Fixed width of the panel aside. The design gives it no resize handle. */
@@ -233,15 +233,9 @@ export function buildWaybackList({
   const closestPosition = closest ? inRange.indexOf(closest) : -1
 
   return {
-    rows: inRange.slice(start, start + SNAPSHOTS_PER_PAGE).map((snapshot) => ({
-      snapshot,
-      key: snapshot.snapshotUrl,
-      date: formatUtcDate(snapshot.timestamp),
-      time: formatUtcTime(snapshot.timestamp),
-      delta: formatSnapshotDelta(snapshot.timestamp, captureTimestamp),
-      isClosest: snapshot === closest,
-      band: statusBand(snapshot.statusCode)
-    })),
+    rows: inRange
+      .slice(start, start + SNAPSHOTS_PER_PAGE)
+      .map((snapshot) => rowView(snapshot, captureTimestamp, snapshot === closest)),
     page: clampedPage,
     pageCount,
     totalCount: snapshots.length,
@@ -250,16 +244,57 @@ export function buildWaybackList({
   }
 }
 
-const NOT_LOOKED_UP = 'Not looked up yet'
+function rowView(
+  snapshot: WaybackSnapshot,
+  captureTimestamp: string,
+  isClosest: boolean
+): WaybackRowView {
+  return {
+    snapshot,
+    key: snapshot.snapshotUrl,
+    date: formatUtcDate(snapshot.timestamp),
+    time: formatUtcTime(snapshot.timestamp),
+    delta: formatSnapshotDelta(snapshot.timestamp, captureTimestamp),
+    isClosest,
+    band: statusBand(snapshot.statusCode)
+  }
+}
 
-/** `12 snapshots · closest 2d 3h before capture`, or the state before a lookup. */
+/**
+ * The pins the shown lookup result does not hold, which the panel lists apart from it (#914).
+ * `snapshots` is the whole result, not the page or the filtered part, so a pin whose row a
+ * filter hides does not come back here. It is empty while no result is on screen.
+ */
+export function pinsOutsideResult(pins: WaybackRef[], snapshots: WaybackSnapshot[]): WaybackRef[] {
+  const shown = new Set(snapshots.map(({ snapshotUrl }) => snapshotUrl))
+  return pins.filter(({ snapshotUrl }) => !shown.has(snapshotUrl))
+}
+
+/**
+ * A stored pin as a list row. The row's key is the replay URL, which two pins can share, so a
+ * list of pins is keyed by reference id instead.
+ */
+export function pinnedRow(ref: WaybackRef, captureTimestamp: string): WaybackRowView {
+  const { snapshotTimestamp, snapshotUrl, originalUrl, digest, statusCode, mimeType } = ref
+  return rowView(
+    { timestamp: snapshotTimestamp, snapshotUrl, originalUrl, digest, statusCode, mimeType },
+    captureTimestamp,
+    false
+  )
+}
+
+const NOT_LOOKED_UP = 'Not looked up yet'
+const LOOKUP_FAILED = 'Lookup failed'
+
+/** `12 snapshots · closest 2d 3h before capture`, or why there is no result to count. */
 export function summaryLine(input: {
   snapshots: WaybackSnapshot[]
   closestIndex: number | null
   captureTimestamp: string
   hasResult: boolean
+  hasFailed?: boolean
 }): string {
-  if (!input.hasResult) return NOT_LOOKED_UP
+  if (!input.hasResult) return input.hasFailed ? LOOKUP_FAILED : NOT_LOOKED_UP
   const count = input.snapshots.length
   if (count === 0) return 'No snapshots found'
   const closest = input.closestIndex !== null ? input.snapshots[input.closestIndex] : undefined
@@ -268,22 +303,37 @@ export function summaryLine(input: {
   return delta ? `${count} ${plural} · closest ${delta}` : `${count} ${plural}`
 }
 
-/** `12 snapshots total · 4 in range · checked 2 min ago`, or the state before a lookup. */
+/** `12 snapshots total · 4 in range · checked 2 min ago`, or why there is no result to count. */
 export function footerLine(input: {
   totalCount: number
   inRangeCount: number
   checkedAt: string | null
   now: number
   hasResult: boolean
+  hasFailed?: boolean
 }): string {
-  // Before a lookup the counts are an empty list's, and "0 snapshots total" would read as
-  // archive.org holding nothing for a URL nobody has asked it about (#889).
-  if (!input.hasResult) return NOT_LOOKED_UP
+  // With no result the counts are an empty list's, and "0 snapshots total" would read as
+  // archive.org holding nothing for a URL it has given no answer about (#889).
+  if (!input.hasResult) return input.hasFailed ? LOOKUP_FAILED : NOT_LOOKED_UP
   const head = `${input.totalCount} snapshot${input.totalCount === 1 ? '' : 's'} total · ${
     input.inRangeCount
   } in range`
   const checked = input.checkedAt ? formatCheckedAgo(input.checkedAt, input.now) : null
   return checked ? `${head} · ${checked}` : head
+}
+
+/**
+ * The message for a lookup that failed. Main gives every failed request to archive.org the code
+ * WAYBACK_LOOKUP_FAILED, so any other error is Birdbrain's own, such as a VPN check that did not
+ * complete. No error at all means a retry was stopped at the VPN warning.
+ */
+export function lookupFailureText(error: Error | null, hasResult: boolean): string {
+  if (!error)
+    return 'The lookup failed, and the retry was stopped at the VPN warning. Look up again.'
+  const head = hasResult ? 'The latest lookup failed.' : 'The lookup failed.'
+  return (error as { code?: unknown }).code === 'WAYBACK_LOOKUP_FAILED'
+    ? `${head} The Wayback Machine could not be reached or answered with an error. Check the connection, then look up again.`
+    : `${head} Birdbrain could not make the request. Look up again.`
 }
 
 export function formatCheckedAgo(checkedAt: string, now: number): string | null {

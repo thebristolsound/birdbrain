@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Mock } from 'vitest'
-import { render, screen, waitFor, fireEvent, cleanup, within } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { WaybackPanel } from '@renderer/components/captures/WaybackPanel'
 import { useAppStore } from '@renderer/stores/appStore'
-import type { Capture, WaybackSnapshot } from '@shared/types'
+import { settleVpnWarning, useVpnWarningStore } from '@renderer/lib/vpnWarning'
+import type { Capture, WaybackRef, WaybackSnapshot } from '@shared/types'
 import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 
 // Hoisted: the mock factory runs while the panel's import graph is still
@@ -56,6 +57,27 @@ const LOOKUP_RESULT = {
   checkedAt: '2026-06-16T12:00:00.000Z'
 }
 
+// Older than every snapshot the lookup returns, so no result ever covers it.
+const OLD_SNAPSHOT = snap('2025-01-02T03:04:05.000Z', { statusCode: 301 })
+
+function pinned(id: string, snapshot: WaybackSnapshot): WaybackRef {
+  const { timestamp, ...stored } = snapshot
+  return {
+    id,
+    captureId: 'cap1',
+    snapshotTimestamp: timestamp,
+    ...stored,
+    checkedAt: LOOKUP_RESULT.checkedAt,
+    pinnedAt: '2026-06-16T12:01:00.000Z'
+  }
+}
+
+// What main's lookup handler rejects with once the bridge has rebuilt the Error.
+const archiveFailure = () =>
+  Object.assign(new Error('getaddrinfo ENOTFOUND web.archive.org'), {
+    code: 'WAYBACK_LOOKUP_FAILED'
+  })
+
 let wayback: Record<string, ReturnType<typeof vi.fn>>
 let onClose: Mock<() => void>
 
@@ -67,15 +89,17 @@ function withClient(client: QueryClient) {
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<WaybackPanel capture={capture} onClose={onClose} />, {
+  const view = render(<WaybackPanel capture={capture} onClose={onClose} />, {
     wrapper: withClient(client)
   })
+  return { ...view, client }
 }
 
 async function renderWithResult() {
   renderPanel()
   fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
-  await screen.findAllByTestId('wayback-snapshot-row')
+  // Not the first row to appear: a stored pin has one before the lookup answers.
+  await screen.findByText(/snapshots? total/)
 }
 
 beforeEach(() => {
@@ -102,8 +126,12 @@ afterEach(() => {
 })
 
 describe('WaybackPanel', () => {
-  it('waits for the operator before disclosing the URL to archive.org', () => {
-    renderPanel()
+  it('waits for the operator before disclosing the URL to archive.org', async () => {
+    const { client } = renderPanel()
+    expect(wayback.list).toHaveBeenCalled()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(screen.queryByTestId('wayback-pinned')).toBeNull()
+    expect(screen.queryByTestId('wayback-pins-error')).toBeNull()
     expect(screen.getByTestId('wayback-lookup-btn')).toBeDefined()
     expect(screen.getByTestId('wayback-idle')).toBeDefined()
     expect(screen.getByTestId('wayback-summary').textContent).toBe('Not looked up yet')
@@ -187,6 +215,24 @@ describe('WaybackPanel', () => {
     expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[2].snapshotUrl)
   })
 
+  it('leaves the selection alone when Enter or Space is pressed on a control inside the row', async () => {
+    await renderWithResult()
+    const before = useAppStore.getState().waybackSelection
+    expect(before?.snapshotUrl).toBe(CLOSEST.snapshotUrl)
+    const row = within(screen.getAllByTestId('wayback-snapshot-row')[0])
+
+    for (const control of [
+      row.getByLabelText('Pin snapshot'),
+      row.getByLabelText('Open snapshot')
+    ]) {
+      for (const key of ['Enter', ' ']) {
+        // False means the row called preventDefault, which stops the button's own activation.
+        expect(fireEvent.keyDown(control, { key })).toBe(true)
+        expect(useAppStore.getState().waybackSelection).toEqual(before)
+      }
+    }
+  })
+
   it('filters the list without querying archive.org again', async () => {
     wayback.lookup.mockResolvedValue({
       snapshots: [
@@ -224,6 +270,51 @@ describe('WaybackPanel', () => {
     expect(screen.queryAllByTestId('wayback-snapshot-row')).toHaveLength(0)
     expect(screen.getByTestId('wayback-empty').textContent).toContain('No snapshots in this range')
     expect(screen.getByTestId('wayback-footer').textContent).toContain('0 in range')
+  })
+
+  it('does not bring back an abandoned custom range when Apply follows a preset with no pick', async () => {
+    await renderWithResult()
+    const toggle = screen.getByTestId('wayback-calendar-toggle')
+
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByLabelText('June 2026 11'))
+    fireEvent.click(screen.getByLabelText('June 2026 12'))
+    fireEvent.click(screen.getByTestId('wayback-calendar-apply'))
+    expect(toggle.textContent).toBe('Jun 11, 2026 – Jun 12, 2026')
+    expect(screen.getByTestId('wayback-footer').textContent).toContain('2 in range')
+
+    fireEvent.click(screen.getByRole('button', { name: 'All time', pressed: false }))
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('wayback-calendar-apply'))
+
+    expect(toggle.textContent).toBe('All time')
+    expect(screen.getByTestId('wayback-footer').textContent).toContain('8 in range')
+    expect(screen.getByRole('button', { name: 'All time', pressed: true })).toBeDefined()
+    expect(screen.getAllByTestId('wayback-snapshot-row')).toHaveLength(6)
+  })
+
+  it('reopens the calendar with no leftover pick after a preset', async () => {
+    await renderWithResult()
+    const toggle = screen.getByTestId('wayback-calendar-toggle')
+    const highlighted = (label: string): boolean =>
+      /bg-accent/.test(screen.getByLabelText(label).className)
+
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByLabelText('June 2026 11'))
+    expect(highlighted('June 2026 11')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'All time', pressed: true }))
+    fireEvent.click(toggle)
+
+    const calendar = screen.getByTestId('wayback-calendar')
+    expect(calendar.textContent).not.toContain('Pick the end of the range')
+    expect(calendar.textContent).toContain('Range: all snapshots')
+    expect(highlighted('June 2026 11')).toBe(false)
+
+    fireEvent.click(screen.getByLabelText('June 2026 14'))
+    expect(calendar.textContent).toContain('Pick the end of the range')
+    fireEvent.click(screen.getByLabelText('June 2026 15'))
+    fireEvent.click(screen.getByTestId('wayback-calendar-apply'))
+    expect(toggle.textContent).toBe('Jun 14, 2026 – Jun 15, 2026')
   })
 
   it('jumps to the page holding the closest snapshot', async () => {
@@ -315,6 +406,76 @@ describe('WaybackPanel', () => {
     expect(await screen.findByTestId('wayback-error')).toBeDefined()
   })
 
+  it('says the lookup failed, with no raw error, when the first lookup fails', async () => {
+    wayback.lookup.mockRejectedValueOnce(archiveFailure())
+    renderPanel()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+
+    const error = await screen.findByTestId('wayback-error')
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('Lookup failed')
+    expect(screen.getByTestId('wayback-footer').textContent).toBe('Lookup failed')
+    expect(error.textContent).not.toContain('ENOTFOUND')
+    expect(error.textContent).toBe(
+      'The lookup failed. The Wayback Machine could not be reached or answered with an error. ' +
+        'Check the connection, then look up again.'
+    )
+  })
+
+  it('still says the lookup failed while a retry runs and after the retry is stopped', async () => {
+    const checkVpnWarning = vi.fn().mockResolvedValue({ caseId: 'case1', warn: false })
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+    wayback.lookup.mockRejectedValueOnce(archiveFailure())
+    renderPanel()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-error')
+
+    checkVpnWarning.mockResolvedValue({ caseId: 'case1', warn: true, canMute: true })
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    expect(screen.getByTestId('wayback-loading')).toBeDefined()
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('Lookup failed')
+    expect(screen.getByTestId('wayback-footer').textContent).toBe('Lookup failed')
+
+    await act(async () => settleVpnWarning('dismiss'))
+    const error = await screen.findByTestId('wayback-error')
+    expect(error.textContent).toBe(
+      'The lookup failed, and the retry was stopped at the VPN warning. Look up again.'
+    )
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('Lookup failed')
+    expect(screen.getByTestId('wayback-footer').textContent).toBe('Lookup failed')
+    expect(screen.queryByTestId('wayback-idle')).toBeNull()
+    expect(wayback.lookup).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not blame the Wayback Machine when the VPN check itself fails', async () => {
+    const checkVpnWarning = vi.fn().mockRejectedValue(new Error('no answer'))
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+    renderPanel()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+
+    const error = await screen.findByTestId('wayback-error')
+    expect(error.textContent).toBe(
+      'The lookup failed. Birdbrain could not make the request. Look up again.'
+    )
+    expect(wayback.lookup).not.toHaveBeenCalled()
+  })
+
+  it('keeps the earlier count and age when a repeat lookup fails', async () => {
+    await renderWithResult()
+    const summary = screen.getByTestId('wayback-summary').textContent
+    const footer = screen.getByTestId('wayback-footer').textContent
+    expect(footer).toMatch(/^8 snapshots total · 8 in range · checked /)
+
+    wayback.lookup.mockRejectedValueOnce(archiveFailure())
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+
+    const error = await screen.findByTestId('wayback-error')
+    expect(error.textContent).toMatch(/^The latest lookup failed\. /)
+    expect(error.textContent).not.toContain('ENOTFOUND')
+    expect(screen.getByTestId('wayback-summary').textContent).toBe(summary)
+    expect(screen.getByTestId('wayback-footer').textContent).toBe(footer)
+  })
+
   it('closes through the panel header', () => {
     renderPanel()
     fireEvent.click(screen.getByTestId('wayback-panel-close'))
@@ -354,4 +515,311 @@ it('copies and opens the snapshot archive URL from its context menu', async () =
   fireEvent.contextMenu(row)
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Open at archive.org' }))
   await waitFor(() => expect(openExternal).toHaveBeenCalledWith(SNAPSHOTS[0].snapshotUrl))
+})
+
+describe('pinned references (#914)', () => {
+  const pinnedSection = () => within(screen.getByTestId('wayback-pinned'))
+  const pinnedRows = () => pinnedSection().getAllByTestId('wayback-snapshot-row')
+
+  it('lists pinned references before any lookup, without contacting archive.org', async () => {
+    const egress = quietVpnWarning()
+    fakeBridge({ wayback, egress })
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    renderPanel()
+
+    await screen.findByTestId('wayback-pinned')
+    expect(screen.queryByTestId('wayback-pins-error')).toBeNull()
+    const [row] = pinnedRows()
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Pinned to case'])
+    expect(row.textContent).toContain('Jan 2, 2025')
+    expect(row.textContent).toContain('03:04:05 UTC')
+    expect(row.textContent).toContain('301')
+    expect(row.textContent).toContain('text/html')
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('Not looked up yet')
+    expect(screen.getByTestId('wayback-footer').textContent).toBe('Not looked up yet')
+
+    fireEvent.click(within(row).getByLabelText('Unpin snapshot'))
+    await waitFor(() => expect(wayback.unpin).toHaveBeenCalledExactlyOnceWith('ref-old'))
+    expect(wayback.pin).not.toHaveBeenCalled()
+    expect(wayback.lookup).not.toHaveBeenCalled()
+    expect(egress.checkVpnWarning).not.toHaveBeenCalled()
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+  })
+
+  it('opens a pinned snapshot, and selects it from the keyboard, before any lookup', async () => {
+    const openExternal = vi.fn().mockResolvedValue(undefined)
+    fakeBridge({ wayback, captures: { openExternal }, egress: quietVpnWarning() })
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+    const [row] = pinnedRows()
+
+    fireEvent.click(within(row).getByLabelText('Open snapshot'))
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith(OLD_SNAPSHOT.snapshotUrl))
+    expect(fireEvent.keyDown(within(row).getByLabelText('Unpin snapshot'), { key: ' ' })).toBe(true)
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+
+    fireEvent.keyDown(row, { key: 'Enter' })
+    await waitFor(() =>
+      expect(useAppStore.getState().waybackSelection).toEqual({
+        captureId: 'cap1',
+        snapshotUrl: OLD_SNAPSHOT.snapshotUrl,
+        timestamp: OLD_SNAPSHOT.timestamp
+      })
+    )
+    expect(wayback.lookup).not.toHaveBeenCalled()
+  })
+
+  it('does not mark a pinned row chosen on another Capture that pins the same snapshot', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    useAppStore.getState().setWaybackSelection({
+      captureId: 'cap2',
+      snapshotUrl: OLD_SNAPSHOT.snapshotUrl,
+      timestamp: OLD_SNAPSHOT.timestamp
+    })
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    expect(pinnedRows()[0].getAttribute('aria-current')).toBe('false')
+  })
+
+  it('passes the VPN warning before a pinned row is selected for replay', async () => {
+    const checkVpnWarning = vi.fn(async () => ({ caseId: 'case1', warn: true, canMute: true }))
+    const answerVpnWarning = vi.fn(async () => undefined)
+    fakeBridge({ wayback, egress: { checkVpnWarning, answerVpnWarning } })
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    expect(checkVpnWarning).toHaveBeenCalledExactlyOnceWith({ captureId: 'cap1' }, 'site')
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+    await act(async () => settleVpnWarning('dismiss'))
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    await act(async () => settleVpnWarning('continue'))
+    await waitFor(() =>
+      expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(OLD_SNAPSHOT.snapshotUrl)
+    )
+    expect(pinnedRows()[0].getAttribute('aria-current')).toBe('true')
+    expect(wayback.lookup).not.toHaveBeenCalled()
+  })
+
+  it('selects nothing and says so when the VPN check itself fails', async () => {
+    const cause = new Error('no answer')
+    fakeBridge({ wayback, egress: { checkVpnWarning: vi.fn().mockRejectedValue(cause) } })
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    fireEvent.click(pinnedRows()[0])
+
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledExactlyOnceWith(
+        "Couldn't complete the VPN check, so the snapshot was not loaded",
+        { cause }
+      )
+    )
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+  })
+
+  it('keeps a later choice when the check for an earlier pinned row answers after it', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    await renderWithResult()
+    await screen.findByTestId('wayback-pinned')
+    let answer: (value: unknown) => void = () => {}
+    const checkVpnWarning = vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(checkVpnWarning).toHaveBeenCalled())
+    fireEvent.click(screen.getAllByTestId('wayback-snapshot-row')[1])
+    await act(async () => answer({ caseId: 'case1', warn: false, canMute: false }))
+
+    expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[0].snapshotUrl)
+  })
+
+  it.each([
+    ['the panel closed', 'close'],
+    ['the Capture changed', 'change']
+  ])('drops a pinned choice whose check answers after %s', async (_, leave) => {
+    let answer: (value: unknown) => void = () => {}
+    const checkVpnWarning = vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    const { rerender, unmount } = renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(checkVpnWarning).toHaveBeenCalled())
+    if (leave === 'close') unmount()
+    else rerender(<WaybackPanel capture={{ ...capture, id: 'cap2' }} onClose={onClose} />)
+    await act(async () => answer({ caseId: 'case1', warn: false, canMute: false }))
+
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+  })
+
+  it('says nothing about a failed check for a pinned row the operator has moved on from', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    await renderWithResult()
+    await screen.findByTestId('wayback-pinned')
+    let fail: (cause: Error) => void = () => {}
+    const checkVpnWarning = vi.fn(() => new Promise((_, reject) => (fail = reject)))
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(checkVpnWarning).toHaveBeenCalled())
+    fireEvent.click(screen.getAllByTestId('wayback-snapshot-row')[1])
+    await act(async () => fail(new Error('no answer')))
+
+    expect(notifyError).not.toHaveBeenCalled()
+  })
+
+  it('asks once for two quick clicks on a pinned row, and again after a stop or a failure', async () => {
+    const warn = { caseId: 'case1', warn: true, canMute: true }
+    const checkVpnWarning = vi.fn().mockResolvedValue(warn)
+    const answerVpnWarning = vi.fn(async () => undefined)
+    fakeBridge({ wayback, egress: { checkVpnWarning, answerVpnWarning } })
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    fireEvent.click(pinnedRows()[0])
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    await act(async () => settleVpnWarning('dismiss'))
+    expect(useVpnWarningStore.getState().open).toBe(false)
+    expect(checkVpnWarning).toHaveBeenCalledTimes(1)
+
+    checkVpnWarning.mockRejectedValueOnce(new Error('no answer'))
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(notifyError).toHaveBeenCalledOnce())
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    await act(async () => settleVpnWarning('continue'))
+    await waitFor(() =>
+      expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(OLD_SNAPSHOT.snapshotUrl)
+    )
+  })
+
+  it('keeps a pin the lookup did not return visible and unpinnable', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    await renderWithResult()
+    await screen.findByText('closest')
+    expect(screen.getByTestId('wayback-summary').textContent).toBe(
+      '8 snapshots · closest 0m after capture'
+    )
+    expect(screen.getByTestId('wayback-footer').textContent).toContain(
+      '8 snapshots total · 8 in range'
+    )
+
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual([
+      'Pinned, not in the lookup results',
+      'Lookup results'
+    ])
+
+    fireEvent.click(screen.getByTestId('wayback-next-page'))
+    expect(pinnedRows()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '±30 days of capture' }))
+    expect(pinnedRows()).toHaveLength(1)
+    fireEvent.change(screen.getByLabelText('Filter snapshots'), { target: { value: 'no match' } })
+    expect(screen.getByTestId('wayback-empty')).toBeDefined()
+    expect(pinnedRows()).toHaveLength(1)
+
+    fireEvent.click(pinnedSection().getByLabelText('Unpin snapshot'))
+    await waitFor(() => expect(wayback.unpin).toHaveBeenCalledExactlyOnceWith('ref-old'))
+    expect(wayback.pin).not.toHaveBeenCalled()
+  })
+
+  it('puts no results heading over an empty list after a failed repeat lookup', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    wayback.lookup.mockResolvedValueOnce({
+      snapshots: [],
+      closestIndex: null,
+      checkedAt: LOOKUP_RESULT.checkedAt
+    })
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-empty')
+    expect(screen.getByRole('heading', { name: 'Lookup results' })).toBeDefined()
+
+    wayback.lookup.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-error')
+    expect(screen.queryByTestId('wayback-empty')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Lookup results' })).toBeNull()
+  })
+
+  it('shows a snapshot that is pinned and returned once', async () => {
+    wayback.list.mockResolvedValue([pinned('ref1', SNAPSHOTS[0])])
+    await renderWithResult()
+    await screen.findByText('closest')
+
+    expect(screen.getAllByTestId('wayback-snapshot-row')).toHaveLength(6)
+    expect(screen.getAllByLabelText('Unpin snapshot')).toHaveLength(1)
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(screen.queryByTestId('wayback-pinned')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('wayback-next-page'))
+    expect(screen.queryByLabelText('Unpin snapshot')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Filter snapshots'), { target: { value: 'no match' } })
+    expect(screen.queryByLabelText('Unpin snapshot')).toBeNull()
+    expect(screen.queryByTestId('wayback-pinned')).toBeNull()
+  })
+
+  it('shows every pin while a lookup runs and after one fails', async () => {
+    wayback.list.mockResolvedValue([pinned('ref1', SNAPSHOTS[0]), pinned('ref-old', OLD_SNAPSHOT)])
+    let failLookup: (cause: Error) => void = () => {}
+    const runningLookup = () =>
+      wayback.lookup.mockReturnValueOnce(new Promise((_, reject) => (failLookup = reject)))
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    runningLookup()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-loading')
+    expect(pinnedRows()).toHaveLength(2)
+    failLookup(new Error('offline'))
+    await screen.findByTestId('wayback-error')
+    expect(pinnedRows()).toHaveLength(2)
+
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByText('closest')
+    expect(pinnedRows()).toHaveLength(1)
+
+    runningLookup()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-loading')
+    expect(pinnedRows()).toHaveLength(2)
+    failLookup(new Error('offline'))
+    await screen.findByTestId('wayback-error')
+    expect(pinnedRows()).toHaveLength(1)
+    expect(screen.getAllByLabelText('Unpin snapshot')).toHaveLength(2)
+  })
+
+  it('gives two references to one snapshot an Unpin each', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-a', OLD_SNAPSHOT), pinned('ref-b', OLD_SNAPSHOT)])
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    const controls = pinnedSection().getAllByLabelText('Unpin snapshot')
+    expect(controls).toHaveLength(2)
+    fireEvent.click(controls[0])
+    await waitFor(() => expect(wayback.unpin).toHaveBeenCalledExactlyOnceWith('ref-a'))
+    fireEvent.click(controls[1])
+    await waitFor(() => expect(wayback.unpin).toHaveBeenCalledTimes(2))
+    expect(wayback.unpin).toHaveBeenLastCalledWith('ref-b')
+  })
+
+  it('says so when the stored pins cannot be read', async () => {
+    wayback.list.mockRejectedValue(new Error('database is locked'))
+    renderPanel()
+    const line = await screen.findByTestId('wayback-pins-error')
+    expect(line.textContent).toBe('Pinned snapshots could not be read.')
+  })
 })

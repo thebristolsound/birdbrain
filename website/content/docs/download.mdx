@@ -40,21 +40,41 @@ downloaded.
 
 ## Install on Ubuntu
 
-The AppImage needs the execute bit and FUSE 2 before it will run:
+Move the AppImage out of your downloads folder before the first run, and give it a name with no
+version number. A launcher entry that points at the file then keeps working after an update. The
+AppImage also needs the execute bit and FUSE 2 before it will run.
+
+If you want to check the download against `SHA256SUMS.txt` from the release, do that before you
+rename the file, because the check looks for the original filename. The release notes give the
+command.
+
+Run these commands in a terminal. If your browser saves files somewhere else, change `~/Downloads`
+to that folder:
 
 ```bash
-chmod +x Birdbrain-<version>.AppImage
+mkdir -p ~/Applications
+mv ~/Downloads/Birdbrain-<version>.AppImage ~/Applications/Birdbrain.AppImage
+chmod +x ~/Applications/Birdbrain.AppImage
 sudo apt install libfuse2t64      # 22.04 and earlier: libfuse2
-./Birdbrain-<version>.AppImage
+~/Applications/Birdbrain.AppImage
 ```
 
 Ubuntu stopped installing FUSE 2 by default, and without it the app does not start. The error
 reads like a broken download rather than a missing library. If you would rather not install it,
-run the AppImage with `--appimage-extract-and-run` instead:
+run only the first three commands above. If you already ran them, do not repeat them. Then run
+the AppImage with `--appimage-extract-and-run`:
 
 ```bash
-./Birdbrain-<version>.AppImage --appimage-extract-and-run
+~/Applications/Birdbrain.AppImage --appimage-extract-and-run
 ```
+
+Started this way, Birdbrain runs from a temporary folder. Before you start Birdbrain again, quit the
+open copy, because a second start removes the folder that the open copy runs from. Without FUSE 2,
+Birdbrain does not reopen after **Restart to update** installs an update, so start it again
+yourself.
+
+The AppImage does not add itself to the app menu. To add a launcher entry, follow
+[Add the AppImage to the app menu](/docs/tester-guide#add-the-appimage-to-the-app-menu).
 
 The `.deb` is the alternative:
 

@@ -43,13 +43,30 @@ it's installed, **Settings → About** shows the version you're running.
 
 ### Ubuntu
 
-The AppImage is the primary Linux build. It needs no install step, and updates replace it
-in place:
+The AppImage is the primary Linux build. It is a single file with no installer, so you choose
+where to keep it and add it to the app menu yourself.
+
+Before you run it for the first time, move the file from your downloads folder to
+`~/Applications`, where `~` stands for your home folder. A launcher entry, or anything else that
+points at the file, breaks if the file later moves out of the downloads folder.
+
+In the same step, rename the file to `Birdbrain.AppImage`, with no version number. An update
+keeps a name that has no version in it. It replaces a name that has one with the new version's
+filename, which breaks a launcher entry that points at the old name.
+
+If you want to check the download against `SHA256SUMS.txt` from the release, do that before you
+rename the file, because the check looks for the original filename. The release notes give the
+command.
+
+Run these commands in a terminal. Replace `<version>` with the version in the filename you
+downloaded. If your browser saves files somewhere else, change `~/Downloads` to that folder:
 
 ```bash
-chmod +x Birdbrain-<version>.AppImage
+mkdir -p ~/Applications
+mv ~/Downloads/Birdbrain-<version>.AppImage ~/Applications/Birdbrain.AppImage
+chmod +x ~/Applications/Birdbrain.AppImage
 sudo apt install libfuse2t64
-./Birdbrain-<version>.AppImage
+~/Applications/Birdbrain.AppImage
 ```
 
 AppImages need FUSE 2, and Ubuntu stopped installing it by default. Without it the app
@@ -57,11 +74,23 @@ does not start, and the error reads like a broken download rather than a missing
 library. On 22.04 and earlier the package is called `libfuse2` instead of `libfuse2t64`;
 if `apt` cannot find one, use the other.
 
-If you would rather not install anything, this runs the same build without FUSE:
+If you would rather not install anything, run only the first three commands above. If you already
+ran them, do not repeat them. Then start the same build without FUSE:
 
 ```bash
-./Birdbrain-<version>.AppImage --appimage-extract-and-run
+~/Applications/Birdbrain.AppImage --appimage-extract-and-run
 ```
+
+Started this way, Birdbrain runs from a temporary folder. Before you start Birdbrain again, quit the
+open copy, because a second start removes the folder that the open copy runs from. Without FUSE 2,
+Birdbrain does not reopen after **Restart to update** installs an update, so start it again
+yourself.
+
+Next, [add the AppImage to the app menu](/docs/tester-guide#add-the-appimage-to-the-app-menu).
+
+To update by hand later, quit Birdbrain, download the new AppImage, and run the `mv` and `chmod`
+commands again with the new version. If the old file is still at
+`~/Applications/Birdbrain.AppImage`, they replace it.
 
 The alternative is the `.deb`:
 
@@ -72,6 +101,71 @@ sudo apt install ./birdbrain_<version>_amd64.deb
 Then launch **Birdbrain** from your app launcher, or run `birdbrain` in a terminal. The
 `.deb` gets best-effort support, and installing an update on it needs your system
 password. See [Updating](#updating).
+
+#### Add the AppImage to the app menu
+
+The AppImage does not add itself to the app menu. Once the file is at
+`~/Applications/Birdbrain.AppImage`, add a launcher entry in one of these two ways, not both. If
+you skipped FUSE 2, use the second one:
+
+- **Use AppImageLauncher.** This separate program adds AppImages to the app menu and keeps them
+  in a central folder, `~/Applications` by default. It may rename the file, so start Birdbrain
+  from the app menu afterward, not with the terminal commands above. Follow the instructions on
+  the [AppImageLauncher project page](https://github.com/TheAssassin/AppImageLauncher).
+- **Write a `.desktop` file.** This small text file tells the app menu what to start. The
+  commands below create it in `~/.local/share/applications`.
+
+If you use AppImageLauncher, skip the two blocks below.
+
+If Birdbrain is still running in your terminal, quit it first. Then, to write the `.desktop` file,
+paste one of the two blocks below into a terminal.
+
+If FUSE 2 is installed, paste this block:
+
+```bash
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/birdbrain-appimage.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Birdbrain
+Exec=$HOME/Applications/Birdbrain.AppImage
+Terminal=false
+Categories=Utility;
+EOF
+```
+
+If you skipped FUSE 2, paste this block instead. Its `Exec=` line carries the same extra option as
+the terminal command, so the same limit applies: while Birdbrain is open, do not start it again from
+the app menu.
+
+```bash
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/birdbrain-appimage.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Birdbrain
+Exec=$HOME/Applications/Birdbrain.AppImage --appimage-extract-and-run
+Terminal=false
+Categories=Utility;
+EOF
+```
+
+Both blocks write the same file, so pasting the other one later replaces it.
+
+The `Exec=` line in the saved file must hold the full path of the AppImage, because `~` and
+`$HOME` do not work there. Each block replaces `$HOME` with your home folder as it writes the
+file, so the saved path reads `/home/<user>/Applications/Birdbrain.AppImage`, with your
+username in place of `<user>`. If you create the file in a text editor instead, type the full
+path yourself.
+
+Once the file is saved, open the app menu and start **Birdbrain** from there. An entry you write
+this way has a generic icon.
+
+<Warning>
+  Do not pin the open Birdbrain window to the dock or taskbar as a substitute for a launcher entry.
+  Birdbrain runs from a temporary folder that disappears when you quit, so a pin made from the open
+  window can stop working. Find **Birdbrain** in the app menu and pin that entry instead.
+</Warning>
 
 ### macOS
 

@@ -29,6 +29,7 @@ export function DbTables() {
     open: boolean
     mode: 'create' | 'edit'
     row?: Record<string, unknown>
+    error?: string
   }>({ open: false, mode: 'create' })
 
   const [deleteConfirm, setDeleteConfirm] = useState<{
@@ -67,6 +68,8 @@ export function DbTables() {
   }
 
   async function handleSave(rowData: Record<string, unknown>) {
+    const attempt = { ...editModal, error: undefined }
+    setEditModal(attempt)
     try {
       if (editModal.mode === 'create') {
         await createRow.mutateAsync({ table: selectedTable, data: rowData })
@@ -90,7 +93,9 @@ export function DbTables() {
       setEditModal({ open: false, mode: 'create' })
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Save failed')
+      const message = err instanceof Error ? err.message : 'Save failed'
+      // The editor may have been closed, or opened on another row, while the save ran.
+      setEditModal((current) => (current === attempt ? { ...attempt, error: message } : current))
     }
   }
 
@@ -106,9 +111,9 @@ export function DbTables() {
 
   // Both are shown rather than one outranking the other. A failed refetch keeps
   // the last good rows on screen, so both failures can be live at once: the read
-  // error explains why the rows are stale, and the write error is the only
-  // signal a row write emits — neither modal has an error surface of its own.
-  // Picking either as the winner silences the other.
+  // error explains why the rows are stale, and the write error is the only place
+  // a failed delete gives its reason. Picking either as the winner silences the
+  // other. A failed save gives its reason in the row editor instead.
   const readError = fetchError instanceof Error ? fetchError.message : null
   const writeError = error !== readError ? error : null
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1
@@ -270,6 +275,7 @@ export function DbTables() {
           table={selectedTable}
           columns={data.columns}
           initialData={editModal.row}
+          error={editModal.error}
           onSave={handleSave}
           onClose={() => setEditModal({ open: false, mode: 'create' })}
         />

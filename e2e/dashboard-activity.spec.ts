@@ -1,3 +1,4 @@
+import type { BirdbrainAPI } from '@shared/birdbrainApi'
 import { test, expect } from './fixtures/electronApp'
 import { seedTitledCapture } from './fixtures/seed'
 
@@ -113,5 +114,45 @@ test.describe('Dashboard recent activity', () => {
     const card = page.getByTestId(`note-row-${noteId}`)
     await expect(card).toBeVisible({ timeout: 10000 })
     await expect(card).toHaveAttribute('aria-current', 'true')
+  })
+
+  // The unit tests stub scrollIntoView; this checks where the real list puts the row (#688).
+  test('a note row scrolls that note into view in a long list', async ({ page }) => {
+    await openCaselessDashboard(page)
+    const caseId = await createCase(page, 'Long Notes E2E')
+    const noteId = await seedNote(page, caseId, 'First note')
+    for (let i = 2; i <= 30; i++) {
+      await seedNote(page, caseId, `Filler ${String(i).padStart(2, '0')}`)
+    }
+    // The feed orders notes by last edit and the Notes list by creation, so an edit to the first
+    // note puts it in the feed and leaves it at the bottom of the list.
+    await page.evaluate(async (id) => {
+      const bb = (window as unknown as { birdbrain: BirdbrainAPI }).birdbrain
+      await bb.notes.update({ id, title: 'Renamed first note' })
+    }, noteId)
+    await reloadToDashboard(page)
+
+    // By title, not position: two notes can share a millisecond.
+    await page.getByTestId('recent-activity-row').filter({ hasText: 'Renamed first note' }).click()
+
+    await page.waitForURL(/#\/cases\/.+\/notes/, { timeout: 10000 })
+    const list = page.getByTestId('notes-list')
+    const row = page.getByTestId(`note-row-${noteId}`)
+    await expect(row).toHaveAttribute('aria-current', 'true', { timeout: 10000 })
+    await expect(list.locator('[data-testid^="note-row-"]')).toHaveCount(30)
+
+    // A list that fits its box would pass the position check without a scroll.
+    const { content, box } = await list.evaluate((el) => ({
+      content: el.scrollHeight,
+      box: el.clientHeight
+    }))
+    expect(content).toBeGreaterThan(box)
+
+    await expect(async () => {
+      const listBox = (await list.boundingBox())!
+      const rowBox = (await row.boundingBox())!
+      expect(rowBox.y).toBeGreaterThanOrEqual(listBox.y - 1)
+      expect(rowBox.y + rowBox.height).toBeLessThanOrEqual(listBox.y + listBox.height + 1)
+    }).toPass({ timeout: 5000 })
   })
 })

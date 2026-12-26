@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { StickyNote } from 'lucide-react'
 import type { Note } from '@shared/types'
@@ -28,8 +28,16 @@ export function NoteListRow({
   // A save refetches the whole list; only the edited note's snippet needs reparsing.
   const snippet = useMemo(() => noteSnippet(note, resolve), [note, resolve])
   const captureLink = useNoteCaptureLink(note, resolve)
+  const rowRef = useRef<HTMLDivElement>(null)
+  // Every link to a note selects its row, which can sit below the fold of a long list (#688).
+  // Here and not in NotesOverview, so it also runs when the row mounts after the notes load.
+  useEffect(() => {
+    // jsdom has no layout, so it has no scrollIntoView either.
+    if (selected) rowRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [selected])
   return (
     <div
+      ref={rowRef}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {

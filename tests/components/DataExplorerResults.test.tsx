@@ -391,6 +391,25 @@ describe('DataExplorer results and tabs (#1150)', () => {
     expect(screen.queryByTestId('artifact-table')).toBeNull()
   })
 
+  it('shows unsigned entries as their own stretch with no key in the text or the title', async () => {
+    snapshotStub = {
+      ...SNAPSHOT,
+      signers: [
+        { fromIndex: 0, toIndex: 0, fingerprint: null, source: 'unsigned' },
+        { fromIndex: 1, toIndex: 1, fingerprint: 'ab'.repeat(32), source: 'local' }
+      ]
+    }
+    renderExplorer()
+    await select('manifest-ledger')
+    const view = within(await screen.findByTestId('manifest-ledger-view'))
+    const signers = view.getAllByTestId('ledger-signer')
+    expect(signers.map(text)).toEqual([
+      'seq 0–0: no signature',
+      'seq 1–1: abababababab (this installation)'
+    ])
+    expect(signers.map((el) => el.getAttribute('title'))).toEqual([null, 'ab'.repeat(32)])
+  })
+
   it('shows a too-old verdict as its own outcome and never as tampering', async () => {
     snapshotStub = {
       ...SNAPSHOT,

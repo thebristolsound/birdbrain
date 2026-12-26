@@ -129,6 +129,31 @@ describe('NewCaseWizard', () => {
     expect(description.className).not.toMatch(/\bbg-elevated\b/)
   })
 
+  it('creates the case with the description typed into the form', async () => {
+    render(<NewCaseWizard />)
+
+    fireEvent.change(screen.getByTestId('case-name-input'), { target: { value: 'Nightjar' } })
+    fireEvent.change(screen.getByTestId('case-description-input'), {
+      target: { value: ' Shell companies ' }
+    })
+    fireEvent.click(screen.getByTestId('case-create-btn'))
+
+    await waitFor(() =>
+      expect(createCase).toHaveBeenLastCalledWith({
+        name: 'Nightjar',
+        description: 'Shell companies',
+        type: 'custom'
+      })
+    )
+  })
+
+  it('goes back to the dashboard on Cancel', () => {
+    render(<NewCaseWizard />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(navigate).toHaveBeenLastCalledWith({ to: '/' })
+  })
+
   // Presets are picked by the operator during case creation, so the selectors
   // they produce are 'manual' (#395). Without this the wizard's rows would land
   // with no origin and read as legacy, which is the hole the column exists to

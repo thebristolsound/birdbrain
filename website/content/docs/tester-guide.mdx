@@ -55,7 +55,8 @@ keeps a name that has no version in it. It replaces a name that has one with the
 filename, which breaks a launcher entry that points at the old name.
 
 If you want to check the download against `SHA256SUMS.txt` from the release, do that before you
-rename the file, because the check looks for the original filename.
+rename the file, because the check looks for the original filename. The release notes give the
+command.
 
 Run these commands in a terminal. Replace `<version>` with the version in the filename you
 downloaded, and change `~/Downloads` if your browser saves files somewhere else:
@@ -73,8 +74,8 @@ does not start, and the error reads like a broken download rather than a missing
 library. On 22.04 and earlier the package is called `libfuse2` instead of `libfuse2t64`;
 if `apt` cannot find one, use the other.
 
-If you would rather not install anything, run only the first three commands above, then start the
-same build without FUSE:
+If you would rather not install anything, run only the first three commands above. If you already
+ran them, do not repeat them. Then start the same build without FUSE:
 
 ```bash
 ~/Applications/Birdbrain.AppImage --appimage-extract-and-run
@@ -83,7 +84,7 @@ same build without FUSE:
 Next, [add the AppImage to the app menu](/docs/tester-guide#add-the-appimage-to-the-app-menu).
 
 To update by hand later, download the new AppImage and run the `mv` and `chmod` commands again with
-the new version. They replace the file at `~/Applications/Birdbrain.AppImage`.
+the new version. If the old file is still at `~/Applications/Birdbrain.AppImage`, they replace it.
 
 The alternative is the `.deb`:
 
@@ -108,8 +109,10 @@ you skipped FUSE 2, use the second one:
 - **Write a `.desktop` file.** This small text file tells the app menu what to start. The
   commands below create it in `~/.local/share/applications`.
 
-If Birdbrain is still running in your terminal, quit it first or open a second terminal window.
-Then write the `.desktop` file by pasting one of the two blocks below into the terminal.
+If you use AppImageLauncher, skip the two blocks below.
+
+To write the `.desktop` file, paste one of the two blocks below into a terminal. If Birdbrain is
+still running in your terminal, quit it first or open a second terminal window.
 
 If FUSE 2 is installed, paste this block:
 
@@ -152,9 +155,9 @@ Once the file is saved, open the app menu and start **Birdbrain** from there. An
 this way has a generic icon.
 
 <Warning>
-  Do not pin the open Birdbrain window to the dock or taskbar as a substitute for a launcher
-  entry. Birdbrain runs from a temporary folder that disappears when you quit, so a pin made from
-  the open window can stop working. Find **Birdbrain** in the app menu and pin that entry instead.
+  Do not pin the open Birdbrain window to the dock or taskbar as a substitute for a launcher entry.
+  Birdbrain runs from a temporary folder that disappears when you quit, so a pin made from the open
+  window can stop working. Find **Birdbrain** in the app menu and pin that entry instead.
 </Warning>
 
 ### macOS

@@ -89,9 +89,10 @@ function withClient(client: QueryClient) {
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<WaybackPanel capture={capture} onClose={onClose} />, {
+  const view = render(<WaybackPanel capture={capture} onClose={onClose} />, {
     wrapper: withClient(client)
   })
+  return { ...view, client }
 }
 
 async function renderWithResult() {
@@ -126,9 +127,9 @@ afterEach(() => {
 
 describe('WaybackPanel', () => {
   it('waits for the operator before disclosing the URL to archive.org', async () => {
-    renderPanel()
-    await act(async () => {})
+    const { client } = renderPanel()
     expect(wayback.list).toHaveBeenCalled()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
     expect(screen.queryByTestId('wayback-pinned')).toBeNull()
     expect(screen.queryByTestId('wayback-pins-error')).toBeNull()
     expect(screen.getByTestId('wayback-lookup-btn')).toBeDefined()

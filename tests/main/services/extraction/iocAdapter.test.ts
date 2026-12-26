@@ -140,4 +140,41 @@ describe('iocAdapter', () => {
       }
     })
   })
+
+  // Known answers for the domain pattern ioc-extractor builds, which its email pattern shares.
+  describe('domains and email addresses', () => {
+    const valuesOf = (text: string, subcategory: string): string[] =>
+      extractIocs(text)
+        .filter((r) => r.subcategory === subcategory)
+        .map((r) => r.value)
+
+    it.each([
+      ['a name inside a sentence', 'See ledger.example.org.', ['ledger.example.org']],
+      ['the last known ending of a longer run', 'a.com.b.c', ['a.com']],
+      ['a two-part ending', 'desk.harrow.co.uk/pay', ['desk.harrow.co.uk']],
+      [
+        'hyphens inside a label',
+        'north-gate-ledger.example.net',
+        ['north-gate-ledger.example.net']
+      ],
+      ['a label that ends in a hyphen', 'north-.example.net', ['example.net']],
+      ['two hyphens in a row', 'north--gate.example.net', ['gate.example.net']],
+      ['two hyphens after the name', 'a-b.example.net --', ['b.example.net']],
+      ['an internationalized name', 'xn--e1afmkfd.xn--p1ai', ['xn--e1afmkfd.xn--p1ai']],
+      ['a label of 63 characters', `${'a'.repeat(63)}.com`, [`${'a'.repeat(63)}.com`]],
+      ['a label of 128 characters', `${'a'.repeat(128)}.com`, []],
+      ['an empty label before the ending', 'one.two..com', []],
+      ['upper case, kept as written', 'Ledger.EXAMPLE.Org', ['Ledger.EXAMPLE.Org']],
+      ['dots written in brackets', 'ledger[.]example[.]org', ['ledger.example.org']],
+      ['words joined by dots, with no known ending', 'app.view.onSave.handler', []]
+    ])('reads %s', (_, text, expected) => {
+      expect(valuesOf(text, 'Domain Reference')).toEqual(expected)
+    })
+
+    it('reads the address up to the last known ending', () => {
+      expect(
+        valuesOf('m.calloway+desk@mail.harrow-desk.co.uk, x@one..com', 'Email Address')
+      ).toEqual(['m.calloway+desk@mail.harrow-desk.co.uk'])
+    })
+  })
 })

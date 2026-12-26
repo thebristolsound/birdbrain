@@ -213,7 +213,8 @@ export function WaybackPanel({ capture, onClose }: Props) {
             snapshots,
             closestIndex: result?.closestIndex ?? null,
             captureTimestamp: capture.timestamp,
-            hasResult: !!result
+            hasResult: !!result,
+            hasFailed: lookup.isError
           })}
         </span>
         <button
@@ -388,8 +389,8 @@ export function WaybackPanel({ capture, onClose }: Props) {
         )}
         {lookup.isError && !lookup.isFetching && (
           <div data-testid="wayback-error" className="p-7 text-center text-xs text-danger-fg">
-            Lookup failed:{' '}
-            {lookup.error instanceof Error ? lookup.error.message : String(lookup.error)}
+            {result ? 'The latest lookup failed.' : 'The lookup failed.'} The Wayback Machine could
+            not be reached or answered with an error. Check the connection, then look up again.
           </div>
         )}
         {!lookup.isFetching && !lookup.isError && !result && (
@@ -425,7 +426,8 @@ export function WaybackPanel({ capture, onClose }: Props) {
             inRangeCount: list.inRangeCount,
             checkedAt: result?.checkedAt ?? null,
             now: Date.now(),
-            hasResult: !!result
+            hasResult: !!result,
+            hasFailed: lookup.isError
           })}
         </span>
         <div className="flex-1" />

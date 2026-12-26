@@ -251,15 +251,17 @@ export function buildWaybackList({
 }
 
 const NOT_LOOKED_UP = 'Not looked up yet'
+const LOOKUP_FAILED = 'Lookup failed'
 
-/** `12 snapshots · closest 2d 3h before capture`, or the state before a lookup. */
+/** `12 snapshots · closest 2d 3h before capture`, or why there is no result to count. */
 export function summaryLine(input: {
   snapshots: WaybackSnapshot[]
   closestIndex: number | null
   captureTimestamp: string
   hasResult: boolean
+  hasFailed?: boolean
 }): string {
-  if (!input.hasResult) return NOT_LOOKED_UP
+  if (!input.hasResult) return input.hasFailed ? LOOKUP_FAILED : NOT_LOOKED_UP
   const count = input.snapshots.length
   if (count === 0) return 'No snapshots found'
   const closest = input.closestIndex !== null ? input.snapshots[input.closestIndex] : undefined
@@ -268,17 +270,18 @@ export function summaryLine(input: {
   return delta ? `${count} ${plural} · closest ${delta}` : `${count} ${plural}`
 }
 
-/** `12 snapshots total · 4 in range · checked 2 min ago`, or the state before a lookup. */
+/** `12 snapshots total · 4 in range · checked 2 min ago`, or why there is no result to count. */
 export function footerLine(input: {
   totalCount: number
   inRangeCount: number
   checkedAt: string | null
   now: number
   hasResult: boolean
+  hasFailed?: boolean
 }): string {
-  // Before a lookup the counts are an empty list's, and "0 snapshots total" would read as
-  // archive.org holding nothing for a URL nobody has asked it about (#889).
-  if (!input.hasResult) return NOT_LOOKED_UP
+  // With no result the counts are an empty list's, and "0 snapshots total" would read as
+  // archive.org holding nothing for a URL it has given no answer about (#889).
+  if (!input.hasResult) return input.hasFailed ? LOOKUP_FAILED : NOT_LOOKED_UP
   const head = `${input.totalCount} snapshot${input.totalCount === 1 ? '' : 's'} total · ${
     input.inRangeCount
   } in range`

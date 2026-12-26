@@ -309,6 +309,44 @@ describe('summary and footer lines', () => {
     expect(line).not.toMatch(/\d/)
   })
 
+  it('says the lookup failed in the summary when there is no result to show', () => {
+    const input = { snapshots: [], closestIndex: null, captureTimestamp: CAPTURE_AT }
+    expect(summaryLine({ ...input, hasResult: false, hasFailed: true })).toBe('Lookup failed')
+    expect(
+      summaryLine({
+        ...input,
+        snapshots: SNAPSHOTS,
+        closestIndex: CLOSEST_INDEX,
+        hasResult: true,
+        hasFailed: true
+      })
+    ).toBe('14 snapshots · closest 0m after capture')
+  })
+
+  it('says the lookup failed in the footer, and keeps an earlier result', () => {
+    const now = Date.parse('2026-06-16T12:00:00.000Z')
+    expect(
+      footerLine({
+        totalCount: 0,
+        inRangeCount: 0,
+        checkedAt: null,
+        now,
+        hasResult: false,
+        hasFailed: true
+      })
+    ).toBe('Lookup failed')
+    expect(
+      footerLine({
+        totalCount: 14,
+        inRangeCount: 4,
+        checkedAt: '2026-06-16T11:58:00.000Z',
+        now,
+        hasResult: true,
+        hasFailed: true
+      })
+    ).toBe('14 snapshots total · 4 in range · checked 2 min ago')
+  })
+
   it('reports zero snapshots with the lookup age once a lookup found none', () => {
     expect(
       footerLine({

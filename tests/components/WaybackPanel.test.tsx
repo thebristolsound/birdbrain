@@ -378,6 +378,37 @@ describe('WaybackPanel', () => {
     expect(await screen.findByTestId('wayback-error')).toBeDefined()
   })
 
+  it('says the lookup failed, with no raw error, when the first lookup fails', async () => {
+    wayback.lookup.mockRejectedValueOnce(new Error('getaddrinfo ENOTFOUND web.archive.org'))
+    renderPanel()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+
+    const error = await screen.findByTestId('wayback-error')
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('Lookup failed')
+    expect(screen.getByTestId('wayback-footer').textContent).toBe('Lookup failed')
+    expect(error.textContent).not.toContain('ENOTFOUND')
+    expect(error.textContent).toBe(
+      'The lookup failed. The Wayback Machine could not be reached or answered with an error. ' +
+        'Check the connection, then look up again.'
+    )
+  })
+
+  it('keeps the earlier count and age when a repeat lookup fails', async () => {
+    await renderWithResult()
+    const summary = screen.getByTestId('wayback-summary').textContent
+    const footer = screen.getByTestId('wayback-footer').textContent
+    expect(footer).toMatch(/^8 snapshots total · 8 in range · checked /)
+
+    wayback.lookup.mockRejectedValueOnce(new Error('getaddrinfo ENOTFOUND web.archive.org'))
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+
+    const error = await screen.findByTestId('wayback-error')
+    expect(error.textContent).toMatch(/^The latest lookup failed\. /)
+    expect(error.textContent).not.toContain('ENOTFOUND')
+    expect(screen.getByTestId('wayback-summary').textContent).toBe(summary)
+    expect(screen.getByTestId('wayback-footer').textContent).toBe(footer)
+  })
+
   it('closes through the panel header', () => {
     renderPanel()
     fireEvent.click(screen.getByTestId('wayback-panel-close'))

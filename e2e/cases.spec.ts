@@ -17,6 +17,35 @@ async function waitForCaseLoaded(page: import('@playwright/test').Page, name: st
 }
 
 test.describe('Cases CRUD', () => {
+  // The smallest window the app allows is shorter than the form, so the form has to scroll.
+  test('Create Case is in reach of the mouse wheel at the minimum window size', async ({
+    electronApp,
+    page
+  }) => {
+    // The outer size, as the Operator sets it: a content size under the minimum is refused.
+    await electronApp.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setSize(900, 600)
+    )
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(900)
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(600)
+    await goToNewCase(page)
+    await page.fill('[data-testid="case-name-input"]', 'Small Window Case')
+
+    const create = page.getByTestId('case-create-btn')
+    await expect(create).not.toBeInViewport()
+
+    await page.getByTestId('case-name-input').hover()
+    await page.mouse.wheel(0, 1000)
+    await expect(create).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 })
+
+    // Only after the wheel has shown the button: a Playwright click scrolls its target into
+    // view, even in a container the Operator cannot scroll.
+    await create.click()
+    await waitForCaseLoaded(page, 'Small Window Case')
+    await expect(page).toHaveURL(/#\/cases\/.+\/overview/)
+  })
+
   test('can create a new case', async ({ page }) => {
     await goToNewCase(page)
 

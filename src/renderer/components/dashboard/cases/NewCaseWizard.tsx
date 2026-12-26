@@ -132,117 +132,122 @@ export function NewCaseWizard() {
     )
 
   return (
-    <div className="mx-auto max-w-2xl py-12 px-6">
-      {/* Progress indicator */}
-      {/* Decorative: every field is on screen at once and nothing ever advances
-          past the first pip, so announcing "step 1 of 3" would describe a
-          wizard that does not exist. The mock's labelled step buttons (#1537)
-          wait on real steps. */}
-      <div aria-hidden="true" className="mb-8 flex items-center justify-center gap-2">
-        <div className="h-2 w-8 rounded-full bg-accent" />
-        <div className="h-2 w-2 rounded-full bg-elevated" />
-        <div className="h-2 w-2 rounded-full bg-elevated" />
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-2xl py-12 px-6">
+        {/* Progress indicator */}
+        {/* Decorative: every field is on screen at once and nothing ever advances
+            past the first pip, so announcing "step 1 of 3" would describe a
+            wizard that does not exist. The mock's labelled step buttons (#1537)
+            wait on real steps. */}
+        <div aria-hidden="true" className="mb-8 flex items-center justify-center gap-2">
+          <div className="h-2 w-8 rounded-full bg-accent" />
+          <div className="h-2 w-2 rounded-full bg-elevated" />
+          <div className="h-2 w-2 rounded-full bg-elevated" />
+        </div>
+
+        {/* Card */}
+        <Card className="p-8">
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-subtle">
+              <FolderPlus className="h-5 w-5 text-accent" />
+            </div>
+            <h2 className="font-display text-lg font-bold text-text-primary">New Case</h2>
+          </div>
+
+          {/* Case Name */}
+          <div className="mb-4">
+            <Label htmlFor={nameId} className="mb-1.5 text-sm font-medium text-text-secondary">
+              Case Name
+            </Label>
+            <Input
+              id={nameId}
+              data-testid="case-name-input"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Phishing Campaign Analysis"
+              className="px-3 py-2 text-sm placeholder:text-text-muted"
+              autoFocus
+            />
+          </div>
+
+          {/* Description */}
+          <div className="mb-6">
+            <Label
+              htmlFor={descriptionId}
+              className="mb-1.5 text-sm font-medium text-text-secondary"
+            >
+              Description
+            </Label>
+            {/* Recessed fill, not the V1 note's bg-elevated (#563): the V2 handoff bundle
+                (prototype/design-handoff-2026-08, style_sync_patch/SCREEN_NOTES.md "New case
+                wizard") rules this textarea "6px, recessed fill", and HANDOFF.md defines
+                recessed as bg-canvas + border-border-strong — it "replaces the
+                elevated/surface/canvas mix". The primitive already bases on that; the call
+                site adds only the wizard's 14px density and rounded-xl, which the globals.css
+                radius collapse aliases to the ruled 6px. The name Input above keeps 4px. */}
+            <Textarea
+              id={descriptionId}
+              data-testid="case-description-input"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Brief description of this case..."
+              rows={3}
+              className="resize-none rounded-xl px-3 py-2 text-sm placeholder:text-text-muted"
+            />
+          </div>
+
+          {/* Initial Selectors */}
+          <div className="mb-8">
+            <span
+              id={selectorsLabelId}
+              className="mb-3 block text-sm font-medium text-text-secondary"
+            >
+              Initial Selectors
+            </span>
+            <div role="group" aria-labelledby={selectorsLabelId} className="flex flex-wrap gap-2">
+              {SELECTOR_PRESETS.map((preset) => {
+                const selected = selectedSelectors.includes(preset.id)
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleSelector(preset.id)}
+                    className={`rounded-lg border px-3 py-1.5 text-sm transition ${
+                      selected
+                        ? 'bg-accent-subtle border-accent/25 text-text-primary'
+                        : 'bg-elevated border-border-strong text-text-muted hover:border-accent/30 hover:text-text-secondary'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Footer */}
+          <div className="flex items-center justify-between border-t border-border pt-6">
+            <Button
+              variant="ghost"
+              onClick={() => navigate({ to: '/' })}
+              className="gap-2 rounded-xl"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Cancel
+            </Button>
+            <Button
+              data-testid="case-create-btn"
+              onClick={handleSubmit}
+              disabled={!name.trim() || submitting}
+              className="rounded-xl px-6 shadow-lg shadow-accent/20"
+            >
+              {submitting ? 'Creating...' : 'Create Case'}
+            </Button>
+          </div>
+        </Card>
       </div>
-
-      {/* Card */}
-      <Card className="p-8">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-subtle">
-            <FolderPlus className="h-5 w-5 text-accent" />
-          </div>
-          <h2 className="font-display text-lg font-bold text-text-primary">New Case</h2>
-        </div>
-
-        {/* Case Name */}
-        <div className="mb-4">
-          <Label htmlFor={nameId} className="mb-1.5 text-sm font-medium text-text-secondary">
-            Case Name
-          </Label>
-          <Input
-            id={nameId}
-            data-testid="case-name-input"
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Phishing Campaign Analysis"
-            className="px-3 py-2 text-sm placeholder:text-text-muted"
-            autoFocus
-          />
-        </div>
-
-        {/* Description */}
-        <div className="mb-6">
-          <Label htmlFor={descriptionId} className="mb-1.5 text-sm font-medium text-text-secondary">
-            Description
-          </Label>
-          {/* Recessed fill, not the V1 note's bg-elevated (#563): the V2 handoff bundle
-              (prototype/design-handoff-2026-08, style_sync_patch/SCREEN_NOTES.md "New case
-              wizard") rules this textarea "6px, recessed fill", and HANDOFF.md defines
-              recessed as bg-canvas + border-border-strong — it "replaces the
-              elevated/surface/canvas mix". The primitive already bases on that; the call
-              site adds only the wizard's 14px density and rounded-xl, which the globals.css
-              radius collapse aliases to the ruled 6px. The name Input above keeps 4px. */}
-          <Textarea
-            id={descriptionId}
-            data-testid="case-description-input"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Brief description of this case..."
-            rows={3}
-            className="resize-none rounded-xl px-3 py-2 text-sm placeholder:text-text-muted"
-          />
-        </div>
-
-        {/* Initial Selectors */}
-        <div className="mb-8">
-          <span
-            id={selectorsLabelId}
-            className="mb-3 block text-sm font-medium text-text-secondary"
-          >
-            Initial Selectors
-          </span>
-          <div role="group" aria-labelledby={selectorsLabelId} className="flex flex-wrap gap-2">
-            {SELECTOR_PRESETS.map((preset) => {
-              const selected = selectedSelectors.includes(preset.id)
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => toggleSelector(preset.id)}
-                  className={`rounded-lg border px-3 py-1.5 text-sm transition ${
-                    selected
-                      ? 'bg-accent-subtle border-accent/25 text-text-primary'
-                      : 'bg-elevated border-border-strong text-text-muted hover:border-accent/30 hover:text-text-secondary'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between border-t border-border pt-6">
-          <Button
-            variant="ghost"
-            onClick={() => navigate({ to: '/' })}
-            className="gap-2 rounded-xl"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Cancel
-          </Button>
-          <Button
-            data-testid="case-create-btn"
-            onClick={handleSubmit}
-            disabled={!name.trim() || submitting}
-            className="rounded-xl px-6 shadow-lg shadow-accent/20"
-          >
-            {submitting ? 'Creating...' : 'Create Case'}
-          </Button>
-        </div>
-      </Card>
     </div>
   )
 }

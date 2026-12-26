@@ -54,6 +54,9 @@ In the same step, rename the file to `Birdbrain.AppImage`, with no version numbe
 keeps a name that has no version in it. It replaces a name that has one with the new version's
 filename, which breaks a launcher entry that points at the old name.
 
+If you want to check the download against `SHA256SUMS.txt` from the release, do that before you
+rename the file, because the check looks for the original filename.
+
 Run these commands in a terminal. Replace `<version>` with the version in the filename you
 downloaded, and change `~/Downloads` if your browser saves files somewhere else:
 
@@ -70,11 +73,17 @@ does not start, and the error reads like a broken download rather than a missing
 library. On 22.04 and earlier the package is called `libfuse2` instead of `libfuse2t64`;
 if `apt` cannot find one, use the other.
 
-If you would rather not install anything, this runs the same build without FUSE:
+If you would rather not install anything, run only the first three commands above, then start the
+same build without FUSE:
 
 ```bash
 ~/Applications/Birdbrain.AppImage --appimage-extract-and-run
 ```
+
+Next, [add the AppImage to the app menu](/docs/tester-guide#add-the-appimage-to-the-app-menu).
+
+To update by hand later, download the new AppImage and run the `mv` and `chmod` commands again with
+the new version. They replace the file at `~/Applications/Birdbrain.AppImage`.
 
 The alternative is the `.deb`:
 
@@ -88,17 +97,21 @@ password. See [Updating](#updating).
 
 #### Add the AppImage to the app menu
 
-An AppImage does not add itself to the app menu. Once the file is at
-`~/Applications/Birdbrain.AppImage`, add a launcher entry in one of these two ways, not both:
+The AppImage does not add itself to the app menu. Once the file is at
+`~/Applications/Birdbrain.AppImage`, add a launcher entry in one of these two ways, not both. If
+you skipped FUSE 2, use the second one:
 
-- **Use AppImageLauncher.** This separate program adds AppImages to the app menu and moves them
-  to a central folder, `~/Applications` by default. Follow the instructions on the
-  [AppImageLauncher project page](https://github.com/TheAssassin/AppImageLauncher). If you
-  skipped FUSE 2, write a `.desktop` file instead.
+- **Use AppImageLauncher.** This separate program adds AppImages to the app menu and keeps them
+  in a central folder, `~/Applications` by default. It may rename the file, so start Birdbrain
+  from the app menu afterward, not with the terminal commands above. Follow the instructions on
+  the [AppImageLauncher project page](https://github.com/TheAssassin/AppImageLauncher).
 - **Write a `.desktop` file.** This small text file tells the app menu what to start. The
   commands below create it in `~/.local/share/applications`.
 
-To write the `.desktop` file, paste all of this into a terminal:
+If Birdbrain is still running in your terminal, quit it first or open a second terminal window.
+Then write the `.desktop` file by pasting one of the two blocks below into the terminal.
+
+If FUSE 2 is installed, paste this block:
 
 ```bash
 mkdir -p ~/.local/share/applications
@@ -112,20 +125,31 @@ Categories=Utility;
 EOF
 ```
 
+If you skipped FUSE 2, paste this block instead. Its `Exec=` line carries the same extra option as
+the terminal command:
+
+```bash
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/birdbrain-appimage.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Birdbrain
+Exec=$HOME/Applications/Birdbrain.AppImage --appimage-extract-and-run
+Terminal=false
+Categories=Utility;
+EOF
+```
+
+Both blocks write the same file, so pasting the other one later replaces it.
+
 The `Exec=` line in the saved file must hold the full path of the AppImage, because `~` and
-`$HOME` do not work there. The command replaces `$HOME` with your home folder as it writes the
-file, so the saved line reads `Exec=/home/<user>/Applications/Birdbrain.AppImage`, with your
+`$HOME` do not work there. Each block replaces `$HOME` with your home folder as it writes the
+file, so the saved path reads `/home/<user>/Applications/Birdbrain.AppImage`, with your
 username in place of `<user>`. If you create the file in a text editor instead, type the full
 path yourself.
 
-If you skipped FUSE 2, the launcher entry needs the same extra option as the terminal command.
-Before you run the commands above, replace their `Exec=` line with this one:
-
-```bash
-Exec=$HOME/Applications/Birdbrain.AppImage --appimage-extract-and-run
-```
-
-The entry is named **Birdbrain** and has a generic icon.
+Once the file is saved, open the app menu and start **Birdbrain** from there. An entry you write
+this way has a generic icon.
 
 <Warning>
   Do not pin the open Birdbrain window to the dock or taskbar as a substitute for a launcher

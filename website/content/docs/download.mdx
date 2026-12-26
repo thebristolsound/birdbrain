@@ -42,7 +42,12 @@ downloaded.
 
 Move the AppImage out of your downloads folder before the first run, and give it a name with no
 version number. A launcher entry that points at the file then keeps working after an update. The
-AppImage also needs the execute bit and FUSE 2 before it will run:
+AppImage also needs the execute bit and FUSE 2 before it will run.
+
+If you want to check the download against `SHA256SUMS.txt` from the release, do that before you
+rename the file, because the check looks for the original filename.
+
+Run these commands in a terminal. Change `~/Downloads` if your browser saves files somewhere else:
 
 ```bash
 mkdir -p ~/Applications
@@ -54,13 +59,13 @@ sudo apt install libfuse2t64      # 22.04 and earlier: libfuse2
 
 Ubuntu stopped installing FUSE 2 by default, and without it the app does not start. The error
 reads like a broken download rather than a missing library. If you would rather not install it,
-run the AppImage with `--appimage-extract-and-run` instead:
+run only the first three commands above, then run the AppImage with `--appimage-extract-and-run`:
 
 ```bash
 ~/Applications/Birdbrain.AppImage --appimage-extract-and-run
 ```
 
-An AppImage does not add itself to the app menu. To add a launcher entry, follow
+The AppImage does not add itself to the app menu. To add a launcher entry, follow
 [Add the AppImage to the app menu](/docs/tester-guide#add-the-appimage-to-the-app-menu).
 
 The `.deb` is the alternative:

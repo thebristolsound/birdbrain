@@ -361,10 +361,11 @@ describe('CaseOverview', () => {
   it('routes the capture-facing headers to the captures screen', async () => {
     renderOverview()
 
-    await waitFor(() => expect(screen.getByText('View all')).toBeTruthy())
-    fireEvent.click(screen.getByText('View all'))
-    fireEvent.click(screen.getByText('Open timeline'))
-    fireEvent.click(screen.getByText('All sources'))
+    await waitFor(() => expect(screen.getAllByText('All captures')).toHaveLength(3))
+    for (const label of ['View all', 'Open timeline', 'All sources']) {
+      expect(screen.queryByText(label)).toBeNull()
+    }
+    for (const button of screen.getAllByText('All captures')) fireEvent.click(button)
 
     expect(navigate).toHaveBeenCalledTimes(3)
     for (const call of navigate.mock.calls) {

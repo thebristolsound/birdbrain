@@ -209,7 +209,7 @@ export function CaseOverview() {
           <SectionCard
             icon={Camera}
             title="Recent captures"
-            action="View all"
+            action="All captures"
             onAction={goToCaptures}
           >
             <RecentCapturesStrip
@@ -221,7 +221,7 @@ export function CaseOverview() {
           <SectionCard
             icon={Activity}
             title="Capture activity"
-            action="Open timeline"
+            action="All captures"
             onAction={goToCaptures}
             className="flex-1"
           >
@@ -243,7 +243,7 @@ export function CaseOverview() {
           <SectionCard
             icon={Globe}
             title="Top sources"
-            action="All sources"
+            action="All captures"
             onAction={goToCaptures}
             className="flex-1"
           >

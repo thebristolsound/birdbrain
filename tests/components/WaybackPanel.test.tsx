@@ -187,6 +187,24 @@ describe('WaybackPanel', () => {
     expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[2].snapshotUrl)
   })
 
+  it('leaves the selection alone when Enter or Space is pressed on a control inside the row', async () => {
+    await renderWithResult()
+    const before = useAppStore.getState().waybackSelection
+    expect(before?.snapshotUrl).toBe(CLOSEST.snapshotUrl)
+    const row = within(screen.getAllByTestId('wayback-snapshot-row')[0])
+
+    for (const control of [
+      row.getByLabelText('Pin snapshot'),
+      row.getByLabelText('Open snapshot')
+    ]) {
+      for (const key of ['Enter', ' ']) {
+        // False means the row called preventDefault, which stops the button's own activation.
+        expect(fireEvent.keyDown(control, { key })).toBe(true)
+        expect(useAppStore.getState().waybackSelection).toEqual(before)
+      }
+    }
+  })
+
   it('filters the list without querying archive.org again', async () => {
     wayback.lookup.mockResolvedValue({
       snapshots: [

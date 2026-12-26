@@ -487,6 +487,8 @@ function SnapshotRow({
         aria-current={isSelected}
         onClick={onSelect}
         onKeyDown={(e) => {
+          // A key press on a control inside the row bubbles here and belongs to that control.
+          if (e.target !== e.currentTarget) return
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             onSelect()

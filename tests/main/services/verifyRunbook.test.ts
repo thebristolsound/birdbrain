@@ -224,11 +224,26 @@ describe('what the verification documents say a check proves', () => {
   it('excuses a missing signature only at schemaVersion 1', () => {
     expect(runbook).toContain(
       'Skip an entry with no `signature` field only when its `schemaVersion` is 1 (see Trust ' +
-        'model). At 2 or above a missing signature fails the package.'
+        'model). At 2 or above a missing signature fails the package, and so it does at any ' +
+        'other value or with no `schemaVersion` at all. `verify.sh` applies the same rule and ' +
+        'names the entry.'
     )
+    expect(runbook).toContain(
+      'An entry with no signature whose `schemaVersion` is any other value, or absent, fails ' +
+        'the package.'
+    )
+    expect(runbook).not.toContain('does not check this in')
     for (const document of [runbook, VERIFY_SCRIPT]) {
       expect(document).not.toContain('pre-signing')
     }
+  })
+
+  // #2604: the token a second exhibit with the same bytes was stamped with is never read.
+  it('says that only the first signed token over a shared Content Hash is checked', () => {
+    expect(runbook).toContain(
+      'When two exhibits share a Content Hash, this step checks only the first signed token over ' +
+        'that hash, by hand and in `verify.sh`: a second signed token over it is not verified.'
+    )
   })
 
   // No package encloses a verifier binary (#847).

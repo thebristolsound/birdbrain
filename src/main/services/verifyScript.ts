@@ -159,6 +159,15 @@ const JQ_NEWER_ENTRY = String.raw`.type as $t
     or (($t | type) == "string" and ([${jqStrings(MANIFEST_ENTRY_TYPES)}[] | select(. == $t)] | length) == 0)
   then "type \($t), schema version \(.schemaVersion)" else empty end`
 
+// Why an entry that carries no signature fails, or "allowed". The comparison
+// is numeric, as the Birdbrain verifier's is: + 0 drops the spelling jq 1.7 and
+// above keep, so 1.0 is version 1.
+const JQ_UNSIGNED_FORM = String.raw`if (.schemaVersion | type) != "number" or .schemaVersion + 0 != 1 then
+    "only an entry at schemaVersion 1 may be unsigned, and "
+    + (if has("schemaVersion") then "its schemaVersion is \(.schemaVersion | tojson)"
+      else "it states no schemaVersion" end)
+  else "allowed" end`
+
 // Whether a chain is part of a Shared Case at all (the package verifier's
 // isShared, over the manifest).
 const JQ_SHARED_SIGNAL = String.raw`any(inputs; . as $e
@@ -403,11 +412,11 @@ cc_key_for() {
 # Verifies chain file $1 under the key in file $2 by the rules the Birdbrain
 # verifier applies to every chain: index from 0, prevHash from the empty string,
 # each entryHash recomputed, and a signature on every entry at schema version 2
-# or above, with no unsigned entry after a signed one. $3 names the chain in a
-# finding. An entry from a newer schema than this script reads ends the check:
-# the entries before it and its own signature under $2 are verified, nothing
-# after it is read, and the result is INCOMPLETE, as it is for a file this
-# script cannot open. Returns 0 when the chain verifies, 1 after one FAIL, 3
+# or above, with no unsigned entry after a signed one and none unsigned_fault
+# faults. $3 names the chain in a finding. An entry from a newer schema than
+# this script reads ends the check: the entries before it and its own signature
+# under $2 are verified, nothing after it is read, and the result is
+# INCOMPLETE, as it is for a file this script cannot open. Returns 0 when the chain verifies, 1 after one FAIL, 3
 # after one INCOMPLETE; cc_count counts the entries verified. Its loops read a
 # last line no newline ends, as ${stepRef(2)} explains, and skip the lines
 # blank_line calls blank. On 0, file $4 holds the lines it verified, each as
@@ -478,6 +487,9 @@ check_chain() {
       fi
     elif [ "$cc_signed" -eq 1 ]; then
       fail "$cc_name: entry $cc_at: Schema version downgrade"
+      return 1
+    elif [ -n "$(unsigned_fault "$cc_line")" ]; then
+      fail "$cc_name: entry $cc_at: Invalid entry shape"
       return 1
     fi
     cc_prev=$(field "$cc_line" '.entryHash')
@@ -1103,6 +1115,18 @@ verify_line_signature() {
     -signature "$tmp/sig.bin" "$tmp/entryhash.txt" >/dev/null 2>&1
 }
 
+# Why entry $1, which carries no signature, fails, or nothing when it may be
+# unsigned. Output that is neither is a line jq did not read as one entry.
+unsigned_form_filter='${JQ_UNSIGNED_FORM}'
+unsigned_fault() {
+  uf_why=$(field "$1" "$unsigned_form_filter" 2>/dev/null)
+  case "$uf_why" in
+  allowed) ;;
+  'only '*) printf '%s' "$uf_why" ;;
+  *) printf 'it could not be read as one entry' ;;
+  esac
+}
+
 # Recomputes one manifest line's entryHash from its body - the recipe ${ROOT.verifyRunbook}
 # ${stepRef(3)} documents. Echoes the hex.
 recompute_entry_hash() {
@@ -1223,6 +1247,9 @@ else
       unsigned_count=$((unsigned_count + 1))
       if [ "$seen_signed" -eq 1 ]; then
         fail "entry $idx is unsigned but follows a signed entry: rewriting a signed entry as an unsigned one needs no private key, so the package fails"
+      else
+        why=$(unsigned_fault "$line")
+        [ -z "$why" ] || fail "entry $idx carries no signature: $why, so the package fails"
       fi
       continue
     fi

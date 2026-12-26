@@ -153,11 +153,26 @@ additionally carry an RSA \`signature\` over that hash.
 **Not every entry is signed.** Per-entry signing was added after the chain
 itself, so a case that predates it can contain \`schemaVersion\` 1 entries with
 no \`signature\` field. They are legitimate, and they carry no signature of
-their own, so ${stepRef(2)} does not apply to them. Identify them with:
+their own, so ${stepRef(2)} does not apply to them. An entry with no signature whose
+\`schemaVersion\` is any other value, or absent, fails the package. List the
+entries that carry no signature, and those of them that fail, with:
 
 \`\`\`sh
-jq -r 'select((.schemaVersion // 1) < 2) | "index \\(.index) \\(.type) — unsigned"' ${ROOT.manifest}
+jq -rn 'def unsigned: (.signature // "") == "";
+  [inputs] as $all
+  | [$all[] | select(unsigned)] as $unsigned
+  | [$unsigned[] | .index as $n | select(.schemaVersion != 1
+      or any($all[]; .index < $n and (unsigned | not)))] as $bad
+  | ($unsigned[] | "unsigned: index \\(.index) \\(.type), schemaVersion \\(.schemaVersion)"),
+    "\\(($all | length) - ($unsigned | length)) of \\($all | length) entries carry a signature",
+    ($bad[] | "UNSIGNED ENTRY FAILS: index \\(.index)"),
+    (if ($all | length) == 0 then error("the manifest holds no entries")
+     elif ($bad | length) > 0 then error("an unsigned entry fails the package")
+     else empty end)' ${ROOT.manifest}
 \`\`\`
+
+The command exits non-zero when an unsigned entry fails the package, and when
+\`${ROOT.manifest}\` holds no entries.
 
 A chain may go v1 → v2 as the tool was upgraded. It must never go **back**: a
 \`schemaVersion\` 1 entry appearing after a signed one fails the package, because
@@ -288,9 +303,9 @@ signed it: the \`sourcePublicKeyPem\` of the first \`import\` entry after it, or
 model). The signature is over the **bare \`entryHash\` hex string** with **no
 trailing newline** — a stray newline makes verification fail spuriously.
 Skip an entry with no \`signature\` field only when its \`schemaVersion\` is 1 (see
-Trust model). At 2 or above a missing signature fails the package.
-\`${ROOT.verifyScript}\` does not check this in \`${ROOT.manifest}\`: there it fails an entry
-for a missing signature only when a signed entry comes before it.
+Trust model). At 2 or above a missing signature fails the package, and so it does
+at any other value or with no \`schemaVersion\` at all. \`${ROOT.verifyScript}\` applies the
+same rule and names the entry.
 
 \`\`\`sh
 # Pick an entry (e.g. the first line):
@@ -520,6 +535,9 @@ and committed exhibits of every other kind alike, active, and inside the
 selection if one is declared — and look up each one's token by
 its \`contentHash\`: a signed token found that way with no enclosed file is a
 failure, not an absence of work, even when a deleted capture shares that hash.
+When two exhibits share a Content Hash, this step checks only the first signed
+token over that hash, by hand and in \`${ROOT.verifyScript}\`: a second signed token
+over it is not verified.
 A token no such capture leads you to is expected absent, as its page and
 screenshot are in ${stepRef(5)}. The \`.tst\` files are bare RFC 3161 tokens,
 each a \`TimeStampToken\`, not full \`TimeStampResp\` structures, so \`-token_in\`

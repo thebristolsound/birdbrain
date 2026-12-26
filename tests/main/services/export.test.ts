@@ -2134,20 +2134,21 @@ describe('export', () => {
 
       // Lift the jq filter out of the shipped document rather than restating it,
       // so the command under test is the one a reader is actually given.
-      const filter = runbook.match(/jq -r '([^']+)' manifest\.jsonl/)?.[1]
+      const filter = runbook.match(/jq -rn '(def unsigned:[^']+)' manifest\.jsonl/)?.[1]
       expect(filter).toBeDefined()
 
       const manifestPath = join(tempDir, 'runbook-manifest.jsonl')
       writeFileSync(manifestPath, entries.get('manifest.jsonl')!)
-      const found = execFileSync('jq', ['-r', filter!, manifestPath], { encoding: 'utf-8' })
+      const found = execFileSync('jq', ['-rn', filter!, manifestPath], { encoding: 'utf-8' })
         .trim()
         .split('\n')
-        .filter(Boolean)
 
-      // Exactly one line. A filter that over-matched — listing the signed entry
-      // too — would send a reader chasing a signature that is legitimately there.
-      expect(found).toHaveLength(1)
-      expect(found[0]).toBe('index 0 capture — unsigned')
+      // One entry listed, and none failed. A filter that over-matched — listing the
+      // signed entry too — would send a reader chasing a signature that is there.
+      expect(found).toEqual([
+        'unsigned: index 0 capture, schemaVersion 1',
+        '1 of 2 entries carry a signature'
+      ])
     }
   )
 

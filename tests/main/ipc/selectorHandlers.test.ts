@@ -37,7 +37,7 @@ describe('selectorHandlers', () => {
       createSelector: vi.fn((p) => ({ id: 's1', ...p })),
       bulkCreateSelectors: vi.fn(() => []),
       updateSelector: vi.fn((p) => p),
-      rescanSelector: vi.fn(() => true)
+      rescanSelector: vi.fn(() => 'pass-1')
     }
     const sessionService = {
       snapshot: vi.fn(() => ({

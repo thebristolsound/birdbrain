@@ -1972,17 +1972,18 @@ describe('ipcHandlers — selectors', () => {
     expectOk(await invoke(IPC_CHANNELS.SELECTORS_UPDATE, { id: regex.id, pattern: 'ab{2}' }))
   })
 
-  // #829. The channel answers once the pass is scheduled, so the boolean is the
-  // whole contract: true for a selector that exists, false for one that does not.
+  // The channel answers once the pass is scheduled (#829), with the id its
+  // completion event will carry (#1099), or null when the selector does not exist.
   it('schedules a rescan for a known selector and refuses an unknown id', async () => {
     const sel = expectOk<{ id: string }>(
       await invoke(IPC_CHANNELS.SELECTORS_CREATE, { caseId, pattern: 'rescan-me', isRegex: false })
     )
 
-    expect(expectOk<boolean>(await invoke(IPC_CHANNELS.SELECTORS_RESCAN, sel.id))).toBe(true)
-    expect(expectOk<boolean>(await invoke(IPC_CHANNELS.SELECTORS_RESCAN, 'no-such-selector'))).toBe(
-      false
-    )
+    const passId = expectOk<string | null>(await invoke(IPC_CHANNELS.SELECTORS_RESCAN, sel.id))
+    expect(passId).toEqual(expect.any(String))
+    expect(
+      expectOk<string | null>(await invoke(IPC_CHANNELS.SELECTORS_RESCAN, 'no-such-selector'))
+    ).toBeNull()
   })
 
   it('exports selector matches to csv, honouring the save dialog', async () => {

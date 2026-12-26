@@ -602,9 +602,14 @@ export type StoredImageRefusal =
 export type StoredImageResult =
   { status: 'read'; dataUrl: string } | { status: 'refused'; refusal: StoredImageRefusal }
 
+// 'error' covers a pass that threw and one that stopped because every selector it
+// was matching had its pattern or regex flag edited.
 export type SelectorRematchedStatus = 'done' | 'error'
 
 export interface SelectorRematchedEvent {
+  // Unique to the pass that emitted this. Several passes can cover one selector at
+  // once, so `selectorIds` does not say which of them finished.
+  passId: string
   selectorIds: string[]
   caseId: string
   status: SelectorRematchedStatus
@@ -1393,10 +1398,11 @@ export interface IpcInvokeContract {
   'selectors:get': { args: [id: string]; result: Selector | undefined }
   'selectors:create': { args: [params: CreateSelectorParams]; result: Selector }
   'selectors:update': { args: [params: UpdateSelectorParams]; result: Selector | undefined }
-  // true once the backfill pass is scheduled — not once it has finished. The
-  // pass completing is the `event:selector:rematched` push; false means the id
-  // was unknown, so no pass was scheduled and no event will ever arrive.
-  'selectors:rescan': { args: [id: string]; result: boolean }
+  // The id of the backfill pass once it is scheduled — not once it has finished.
+  // The pass ending is the `event:selector:rematched` push whose `passId` is this
+  // id; null means the selector id was unknown, so no pass was scheduled and no
+  // event will ever arrive.
+  'selectors:rescan': { args: [id: string]; result: string | null }
   'selectors:delete': { args: [id: string]; result: boolean }
   'selectors:listActive': { args: []; result: ActiveCaseSelectors[] }
   'selectors:matchCounts': { args: [caseId: string]; result: Record<string, number> }

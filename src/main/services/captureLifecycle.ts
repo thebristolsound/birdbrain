@@ -8,6 +8,7 @@ import {
 } from '@main/services/captureStore'
 import type { CaptureArtifactType, CaptureStore } from '@main/services/captureStore'
 import * as captureRepo from '@main/services/db/captureRepo'
+import * as personaRepo from '@main/services/db/personaRepo'
 import { getExhibit, listExhibits } from '@main/services/db/exhibitRepo'
 import { listDerivedFilesForExhibit } from '@main/services/db/derivedFileRepo'
 import { nextExhibitNumber } from '@main/services/exhibitNumbering'
@@ -142,8 +143,9 @@ export interface IngestParams {
   // source's verified entry (ADR-0040). The entry and the row then carry all three.
   linkSource?: LinkSource
   // The Persona the page loaded under (ADR-0030), schema 7. The entry signs the id and label
-  // as passed and the row mirrors them. Ingest never looks the label up, so renaming the
-  // Persona later leaves this Capture's label as it was. A Persona also turns on the strict
+  // as passed and the row mirrors them. Ingest never takes the label from the Persona's row, so
+  // renaming the Persona later leaves this Capture's label as it was, but a `background` Capture
+  // needs that row to exist (`PersonaRowGoneError`). A Persona also turns on the strict
   // parse described below, which refuses an empty id or label.
   persona?: Pick<Persona, 'id' | 'label'>
   // The capture engine's inventory and Scroll-to-load record (schema 6), passed
@@ -548,6 +550,16 @@ function carriesCaptureEngineField(params: IngestParams): boolean {
   )
 }
 
+// Thrown by the ingest of a `background` Capture whose Persona has no row, live or deleted: a
+// restore replaced the database after the job started, and the Capture would name a Persona the
+// restored copy lacks.
+export class PersonaRowGoneError extends Error {
+  constructor(personaId: string) {
+    super(`Persona ${personaId} has no row in the database`)
+    this.name = 'PersonaRowGoneError'
+  }
+}
+
 // End-to-end MHTML ingest:
 // 1. Stream-write + hash to disk (through the Capture Store)
 // 2. Inside withCaptureEntry's write-ahead seam: write sidecar files (.txt, .png) and insert the
@@ -682,6 +694,15 @@ export async function ingestMhtmlCapture(
         // Synchronous, so a throw truncates in the same turn: an async callback would
         // roll back a microtask later, after another appender could have appended.
         (manifestResult) => {
+          // Read in the turn that inserts the row, so no restore can land in between.
+          if (
+            params.method === 'background' &&
+            params.persona &&
+            personaRepo.getPersonaLabel(params.persona.id) === undefined
+          ) {
+            throw new PersonaRowGoneError(params.persona.id)
+          }
+
           // Write plain text content to disk for the viewer's Text tab
           if (params.textContent) {
             store.writeText(params.caseId, captureId, params.textContent)

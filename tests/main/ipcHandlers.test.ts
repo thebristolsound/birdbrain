@@ -3308,7 +3308,10 @@ describe('ipcHandlers — database admin', () => {
       await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: listed[0].fileName })
     )
     expect(restored.restored).toBe(true)
-    expect(clearOrphanedPartitions).toHaveBeenCalledWith(userDataPath)
+    expect(clearOrphanedPartitions).toHaveBeenCalledWith(
+      userDataPath,
+      recaptureService.withPersonaStopped
+    )
     // The restored copy's jobs go through the startup pass in this session, with the jobs read
     // before the restore closed the database.
     expect(recaptureService.finishRestore.mock.calls).toEqual([
@@ -3438,7 +3441,10 @@ describe('ipcHandlers — database admin', () => {
     const res = expectOk<DbRestoreResult>(await invoke(IPC_CHANNELS.DB_RESTORE))
 
     expect(res.restored).toBe(true)
-    expect(clearOrphanedPartitions).toHaveBeenCalledWith(userDataPath)
+    expect(clearOrphanedPartitions).toHaveBeenCalledWith(
+      userDataPath,
+      recaptureService.withPersonaStopped
+    )
     expect(copyPrepared).toEqual([true])
     expect(recaptureService.finishRestore.mock.calls).toEqual([[jobsBefore]])
     // Re-opened on the other side, and holding the backup rather than the

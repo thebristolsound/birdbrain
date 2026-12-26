@@ -93,7 +93,10 @@ export interface DbAdminPorts {
   dialog: SaveDialog & OpenDialog
   getUserDataPath: () => string
   quit: () => void
-  recaptureService: Pick<RecaptureService, 'beginRestore' | 'finishRestore' | 'restartQueue'>
+  recaptureService: Pick<
+    RecaptureService,
+    'beginRestore' | 'finishRestore' | 'restartQueue' | 'withPersonaStopped'
+  >
 }
 
 type DbAdminChannel =
@@ -200,7 +203,10 @@ export function dbAdminHandlers({
           // As for a snapshot restore below: the restored jobs go through the startup pass, and
           // an older file drops newer personas.
           recaptureService.finishRestore(jobsBefore)
-          await personaSessions.clearOrphanedPartitions(userDataPath)
+          await personaSessions.clearOrphanedPartitions(
+            userDataPath,
+            recaptureService.withPersonaStopped
+          )
           return { restored: true, savedCopy: outcome.savedCopy }
         case 'rejected':
           if (outcome.reason === 'in_use') throw new IpcFailure(DB_IN_USE_MESSAGE, 'DB_IN_USE')
@@ -296,8 +302,13 @@ export function dbAdminHandlers({
       else recaptureService.finishRestore(jobsBefore)
 
       // A snapshot older than a persona brings back a database without its row,
-      // leaving that persona's cookies where nothing else can clear them.
-      await personaSessions.clearOrphanedPartitions(userDataPath)
+      // leaving that persona's cookies where nothing else can clear them. A job
+      // still rendering under it is stopped first, and its end goes on the row
+      // that `finishRestore` wrote back.
+      await personaSessions.clearOrphanedPartitions(
+        userDataPath,
+        recaptureService.withPersonaStopped
+      )
 
       // Reported as a fixed message rather than the underlying one: the failures
       // here come from copyFileSync/rmSync and carry absolute paths, and

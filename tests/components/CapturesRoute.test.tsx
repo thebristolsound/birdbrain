@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { Capture, LaunchedBrowserSummary } from '@shared/types'
+import type { Capture, LaunchedBrowserSummary, WaybackLookupResult } from '@shared/types'
 import type { PanelView } from '@renderer/components/launchedBrowser/captureSessionPanelModel'
 
 // Hoisted: the factories run while the route's import graph is still loading,
@@ -112,7 +112,7 @@ vi.mock('@renderer/components/captures/CaptureDetailsRail', () => ({
 import { CapturesRoute } from '@renderer/routes/cases/$caseId/captures'
 import { useLayersStore } from '@renderer/components/captures/annotation/layersStore'
 import { useAppStore } from '@renderer/stores/appStore'
-import { fakeBridge } from '../renderer/fakeBridge'
+import { fakeBridge, quietVpnWarning } from '../renderer/fakeBridge'
 import { stubMatchMedia } from './matchMediaStub'
 import { stubResizeObserver, stubResizeObserverWithWidth } from './resizeObserverStub'
 import type { BatchDeleteResult } from '@shared/ipc'
@@ -785,6 +785,169 @@ describe('CapturesRoute', () => {
       expect(screen.queryByTestId('capture-details-overlay')).toBeNull()
       // The rail it was expanded from is still there to re-open it with.
       expect(screen.getByTestId('capture-details-aside').className).toContain('w-10')
+    })
+  })
+
+  // #919. The viewer remembers its tab per capture, so moving between two captures that were both
+  // left on Wayback keeps the panel on screen. The panel here is the real one.
+  describe('Wayback panel', () => {
+    const second: Capture = {
+      ...capture,
+      id: 'cap2',
+      url: 'https://example.com/second',
+      timestamp: '2024-03-10T12:00:00.000Z',
+      createdAt: '2024-03-10T12:00:01.000Z'
+    }
+    const PENDING_HINT = 'Pick the end of the range'
+    let lookup: ReturnType<typeof vi.fn>
+
+    // Eight daily snapshots ending two days after the capture: two pages, all inside 30 days.
+    function lookupResult({ url, timestamp }: Capture): WaybackLookupResult {
+      const snapshots = Array.from({ length: 8 }, (_, i) => {
+        const iso = new Date(Date.parse(timestamp) + (i - 5) * 86_400_000).toISOString()
+        const cdx = iso.replace(/\D/g, '').slice(0, 14)
+        return {
+          timestamp: iso,
+          snapshotUrl: `https://web.archive.org/web/${cdx}/${url}`,
+          originalUrl: url,
+          statusCode: 200,
+          mimeType: 'text/html'
+        }
+      })
+      return { snapshots, closestIndex: 5, checkedAt: '2026-08-02T12:00:00.000Z' }
+    }
+
+    beforeEach(() => {
+      lookup = vi.fn(async (id: string) => lookupResult(id === second.id ? second : capture))
+      fakeBridge({
+        captures: { list: vi.fn(async () => [capture, second]), openExternal, deleteMany },
+        settings: { get: vi.fn(async () => ({ detailsPanelCollapsed: false })) },
+        wayback: { list: vi.fn(async () => []), lookup },
+        egress: quietVpnWarning()
+      })
+      // Both captures, because one that was never viewed opens on Screenshot. That unmounts the
+      // panel, and its state would then be fresh with or without the key.
+      useAppStore.setState({
+        activeViewerTab: 'wayback',
+        viewerTabs: { cap1: 'wayback', cap2: 'wayback' }
+      })
+    })
+
+    afterEach(() => {
+      useAppStore.getState().setWaybackSelection(null)
+    })
+
+    const rows = () => screen.getAllByTestId('wayback-snapshot-row')
+    const filter = () => screen.getByLabelText<HTMLInputElement>('Filter snapshots')
+    const previousPage = () => screen.getByTestId<HTMLButtonElement>('wayback-prev-page')
+    // The calendar toggle can read "All time" too, but only a preset carries aria-pressed.
+    const isPressed = (name: RegExp) =>
+      screen.queryByRole('button', { name, pressed: true }) !== null
+    const calendar = () => within(screen.getByTestId('wayback-calendar'))
+    const toggleCalendar = () => fireEvent.click(screen.getByTestId('wayback-calendar-toggle'))
+    const select = (id: string) => act(() => useAppStore.getState().selectCapture(id))
+
+    async function lookUp() {
+      fireEvent.click(await screen.findByTestId('wayback-lookup-btn'))
+      await screen.findAllByTestId('wayback-snapshot-row')
+    }
+
+    // Typing and presets return to page one and a preset closes the calendar, hence the order.
+    // The calendar is left open, two months back, with the first day of a range picked.
+    async function dirtyPanel(pagedMonth: string) {
+      await lookUp()
+      fireEvent.change(filter(), { target: { value: 'text/html' } })
+      fireEvent.click(screen.getByRole('button', { name: /30 days of capture$/ }))
+      fireEvent.click(screen.getByTestId('wayback-next-page'))
+      toggleCalendar()
+      fireEvent.click(calendar().getByLabelText('Previous month'))
+      fireEvent.click(calendar().getByLabelText('Previous month'))
+      fireEvent.click(calendar().getByLabelText(`${pagedMonth} 5`))
+      expectDirtyPanel(pagedMonth)
+    }
+
+    function expectDirtyPanel(pagedMonth: string) {
+      expect(filter().value).toBe('text/html')
+      expect(isPressed(/30 days of capture$/)).toBe(true)
+      expect(rows()).toHaveLength(2)
+      expect(previousPage().disabled).toBe(false)
+      expect(calendar().getByText(pagedMonth)).toBeDefined()
+      expect(calendar().getByText(PENDING_HINT)).toBeDefined()
+    }
+
+    // Leaves the calendar open.
+    function expectFreshPanel(captureMonth: string) {
+      expect(screen.getByTestId('wayback-panel')).toBeDefined()
+      expect(filter().value).toBe('')
+      expect(isPressed(/^All time$/)).toBe(true)
+      expect(screen.queryByTestId('wayback-calendar')).toBeNull()
+      toggleCalendar()
+      expect(calendar().getByText(captureMonth)).toBeDefined()
+      expect(calendar().getByText('Range: all snapshots')).toBeDefined()
+    }
+
+    it('gives the next capture a fresh Wayback panel (#919)', async () => {
+      renderRoute()
+      await dirtyPanel('June 2026')
+
+      select('cap2')
+
+      expectFreshPanel('March 2024')
+      expect(screen.getByTestId('wayback-summary').textContent).toBe('Not looked up yet')
+      expect(lookup).toHaveBeenCalledTimes(1)
+
+      await lookUp()
+      expect(lookup).toHaveBeenCalledTimes(2)
+      expect(lookup).toHaveBeenLastCalledWith('cap2')
+      expect(rows()).toHaveLength(6)
+      expect(previousPage().disabled).toBe(true)
+    })
+
+    it('does not bring back the filters left on a capture when returning to it', async () => {
+      renderRoute()
+      await dirtyPanel('June 2026')
+      select('cap2')
+      await dirtyPanel('January 2024')
+      // A custom range on top of the preset, so that both have something to lose.
+      fireEvent.click(calendar().getByLabelText('January 2024 9'))
+      fireEvent.click(screen.getByTestId('wayback-calendar-apply'))
+      toggleCalendar()
+      expect(calendar().getByText(/^Range: .*2024/)).toBeDefined()
+
+      select('cap1')
+
+      expectFreshPanel('August 2026')
+      expect(lookup).toHaveBeenCalledTimes(2)
+    })
+
+    it('closes with a move to a capture that was left on another tab', async () => {
+      useAppStore.setState({ viewerTabs: { cap1: 'wayback', cap2: 'screenshot' } })
+      renderRoute()
+      await screen.findByTestId('wayback-panel')
+
+      select('cap2')
+
+      expect(screen.queryByTestId('wayback-panel')).toBeNull()
+    })
+
+    it('returns to the Screenshot tab from its close button after a move', async () => {
+      renderRoute()
+      await screen.findByTestId('wayback-panel')
+      select('cap2')
+
+      fireEvent.click(screen.getByTestId('wayback-panel-close'))
+
+      expect(useAppStore.getState().activeViewerTab).toBe('screenshot')
+      expect(screen.queryByTestId('wayback-panel')).toBeNull()
+    })
+
+    it('keeps the filters when the screen renders again with the same capture', async () => {
+      const { showSession } = renderRoute()
+      await dirtyPanel('June 2026')
+
+      showSession(null)
+
+      expectDirtyPanel('June 2026')
     })
   })
 

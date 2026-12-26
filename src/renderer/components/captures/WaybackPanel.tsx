@@ -148,12 +148,18 @@ export function WaybackPanel({ capture, onClose }: Props) {
     })
   }
 
-  // Numbers the operator's row choices, so a warning check that answers late cannot replace a
-  // choice made after it.
-  const choice = useRef(0)
+  // The pinned row whose warning check is open, if any. A later choice, a change of Capture or
+  // closing the panel clears it, so an answer that comes after one of those selects nothing.
+  const asking = useRef<{ snapshotUrl: string } | null>(null)
+  useEffect(
+    () => () => {
+      asking.current = null
+    },
+    [capture.id]
+  )
 
   const selectSnapshot = (snapshot: WaybackSnapshot): void => {
-    choice.current += 1
+    asking.current = null
     setSelection({
       captureId: capture.id,
       snapshotUrl: snapshot.snapshotUrl,
@@ -164,13 +170,19 @@ export function WaybackPanel({ capture, onClose }: Props) {
   // Selecting loads the replay from archive.org. A pin can be chosen with no lookup made, so it
   // passes the VPN warning a lookup would have passed (ADR-0032 rule 2).
   const selectPinned = (snapshot: WaybackSnapshot): void => {
-    choice.current += 1
-    const asked = choice.current
+    const { snapshotUrl } = snapshot
+    if (asking.current?.snapshotUrl === snapshotUrl) return
+    const asked = { snapshotUrl }
+    asking.current = asked
     confirmContact({ captureId: capture.id }, 'site').then(
       (go) => {
-        if (go && choice.current === asked) selectSnapshot(snapshot)
+        if (asking.current !== asked) return
+        asking.current = null
+        if (go) selectSnapshot(snapshot)
       },
       (cause: unknown) => {
+        if (asking.current !== asked) return
+        asking.current = null
         notify.error("Couldn't complete the VPN check, so the snapshot was not loaded", { cause })
       }
     )

@@ -597,6 +597,70 @@ describe('pinned references (#914)', () => {
     expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(SNAPSHOTS[0].snapshotUrl)
   })
 
+  it.each([
+    ['the panel closed', 'close'],
+    ['the Capture changed', 'change']
+  ])('drops a pinned choice whose check answers after %s', async (_, leave) => {
+    let answer: (value: unknown) => void = () => {}
+    const checkVpnWarning = vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    const { rerender, unmount } = renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(checkVpnWarning).toHaveBeenCalled())
+    if (leave === 'close') unmount()
+    else rerender(<WaybackPanel capture={{ ...capture, id: 'cap2' }} onClose={onClose} />)
+    await act(async () => answer({ caseId: 'case1', warn: false, canMute: false }))
+
+    expect(useAppStore.getState().waybackSelection).toBeNull()
+  })
+
+  it('says nothing about a failed check for a pinned row the operator has moved on from', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    await renderWithResult()
+    await screen.findByTestId('wayback-pinned')
+    let fail: (cause: Error) => void = () => {}
+    const checkVpnWarning = vi.fn(() => new Promise((_, reject) => (fail = reject)))
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(checkVpnWarning).toHaveBeenCalled())
+    fireEvent.click(screen.getAllByTestId('wayback-snapshot-row')[1])
+    await act(async () => fail(new Error('no answer')))
+
+    expect(notifyError).not.toHaveBeenCalled()
+  })
+
+  it('asks once for two quick clicks on a pinned row, and again after a stop or a failure', async () => {
+    const warn = { caseId: 'case1', warn: true, canMute: true }
+    const checkVpnWarning = vi.fn().mockResolvedValue(warn)
+    const answerVpnWarning = vi.fn(async () => undefined)
+    fakeBridge({ wayback, egress: { checkVpnWarning, answerVpnWarning } })
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+
+    fireEvent.click(pinnedRows()[0])
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    await act(async () => settleVpnWarning('dismiss'))
+    expect(useVpnWarningStore.getState().open).toBe(false)
+    expect(checkVpnWarning).toHaveBeenCalledTimes(1)
+
+    checkVpnWarning.mockRejectedValueOnce(new Error('no answer'))
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(notifyError).toHaveBeenCalledOnce())
+
+    fireEvent.click(pinnedRows()[0])
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    await act(async () => settleVpnWarning('continue'))
+    await waitFor(() =>
+      expect(useAppStore.getState().waybackSelection?.snapshotUrl).toBe(OLD_SNAPSHOT.snapshotUrl)
+    )
+  })
+
   it('keeps a pin the lookup did not return visible and unpinnable', async () => {
     wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
     await renderWithResult()

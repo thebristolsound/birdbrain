@@ -59,7 +59,7 @@ rename the file, because the check looks for the original filename. The release 
 command.
 
 Run these commands in a terminal. Replace `<version>` with the version in the filename you
-downloaded, and change `~/Downloads` if your browser saves files somewhere else:
+downloaded. If your browser saves files somewhere else, change `~/Downloads` to that folder:
 
 ```bash
 mkdir -p ~/Applications
@@ -81,10 +81,16 @@ ran them, do not repeat them. Then start the same build without FUSE:
 ~/Applications/Birdbrain.AppImage --appimage-extract-and-run
 ```
 
+Started this way, Birdbrain runs from a temporary folder. Before you start Birdbrain again, quit the
+open copy, because a second start removes the folder that the open copy runs from. Without FUSE 2,
+Birdbrain does not reopen after **Restart to update** installs an update, so start it again
+yourself.
+
 Next, [add the AppImage to the app menu](/docs/tester-guide#add-the-appimage-to-the-app-menu).
 
-To update by hand later, download the new AppImage and run the `mv` and `chmod` commands again with
-the new version. If the old file is still at `~/Applications/Birdbrain.AppImage`, they replace it.
+To update by hand later, quit Birdbrain, download the new AppImage, and run the `mv` and `chmod`
+commands again with the new version. If the old file is still at
+`~/Applications/Birdbrain.AppImage`, they replace it.
 
 The alternative is the `.deb`:
 
@@ -111,8 +117,8 @@ you skipped FUSE 2, use the second one:
 
 If you use AppImageLauncher, skip the two blocks below.
 
-To write the `.desktop` file, paste one of the two blocks below into a terminal. If Birdbrain is
-still running in your terminal, quit it first or open a second terminal window.
+If Birdbrain is still running in your terminal, quit it first. Then, to write the `.desktop` file,
+paste one of the two blocks below into a terminal.
 
 If FUSE 2 is installed, paste this block:
 
@@ -129,7 +135,8 @@ EOF
 ```
 
 If you skipped FUSE 2, paste this block instead. Its `Exec=` line carries the same extra option as
-the terminal command:
+the terminal command, so the same limit applies: while Birdbrain is open, do not start it again from
+the app menu.
 
 ```bash
 mkdir -p ~/.local/share/applications

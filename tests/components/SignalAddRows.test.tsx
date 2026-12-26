@@ -142,6 +142,52 @@ describe('AddSelectorRow', () => {
     expect(drawer()).toBeNull()
   })
 
+  it('opens the drawer from the input only', () => {
+    const { input } = renderSelectorRow()
+
+    focus(screen.getByTestId('add-selector-mode'))
+    expect(drawer()).toBeNull()
+
+    focus(input)
+    expect(drawer()).toBeTruthy()
+  })
+
+  it('keeps the drawer open after a click on the mode chip', async () => {
+    const { input } = renderSelectorRow()
+    focus(input)
+
+    const chip = screen.getByTestId('add-selector-mode')
+    fireEvent.pointerDown(chip)
+    focus(chip)
+    fireEvent.pointerUp(chip)
+    fireEvent.click(chip)
+    // The fold after a press waits one timer tick.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+
+    expect(drawer()).toBeTruthy()
+  })
+
+  it('takes no focus for a press between the cards', () => {
+    const { input } = renderSelectorRow()
+    focus(input)
+
+    // fireEvent returns false when the event's default, here moving focus, was prevented.
+    expect(fireEvent.mouseDown(drawer() as HTMLElement)).toBe(false)
+  })
+
+  it('clears the invalid-pattern error when a card is pressed', () => {
+    const { input } = renderSelectorRow()
+    fireEvent.click(screen.getByTestId('add-selector-mode'))
+    fireEvent.change(input, { target: { value: '(unclosed' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    focus(input)
+    expect(screen.getByRole('alert')).toBeTruthy()
+
+    fireEvent.mouseDown(option(/Exact text/))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('selects a match mode with the arrow keys as one tab stop', async () => {
     const { onAdd, input } = renderSelectorRow()
     focus(input)

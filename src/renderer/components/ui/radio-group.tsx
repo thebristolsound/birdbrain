@@ -9,8 +9,19 @@ const FOCUS_ONLY_KEYS = ['Home', 'End', 'PageUp', 'PageDown']
  * One choice out of a few, as one Tab stop whose arrow keys select. Name it with `aria-label` or
  * `aria-labelledby`.
  */
-function RadioGroup(props: ComponentProps<typeof RadioGroupPrimitive.Root>) {
-  return <RadioGroupPrimitive.Root data-slot="radio-group" {...props} />
+function RadioGroup({ onMouseDown, ...props }: ComponentProps<typeof RadioGroupPrimitive.Root>) {
+  return (
+    <RadioGroupPrimitive.Root
+      data-slot="radio-group"
+      onMouseDown={(event) => {
+        onMouseDown?.(event)
+        // A press beside the options would focus the group itself, which shows no focus ring and
+        // does not answer the arrow keys.
+        if (event.target === event.currentTarget) event.preventDefault()
+      }}
+      {...props}
+    />
+  )
 }
 
 function RadioGroupItem({

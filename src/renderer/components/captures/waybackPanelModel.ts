@@ -7,7 +7,7 @@
 // Filtering never re-queries archive.org: the lookup is the disclosure, and
 // narrowing a list the operator already has must not make a second one.
 
-import type { WaybackSnapshot } from '@shared/types'
+import type { WaybackRef, WaybackSnapshot } from '@shared/types'
 import { formatSnapshotDelta } from '@shared/wayback'
 
 /** Fixed width of the panel aside. The design gives it no resize handle. */
@@ -233,21 +233,54 @@ export function buildWaybackList({
   const closestPosition = closest ? inRange.indexOf(closest) : -1
 
   return {
-    rows: inRange.slice(start, start + SNAPSHOTS_PER_PAGE).map((snapshot) => ({
-      snapshot,
-      key: snapshot.snapshotUrl,
-      date: formatUtcDate(snapshot.timestamp),
-      time: formatUtcTime(snapshot.timestamp),
-      delta: formatSnapshotDelta(snapshot.timestamp, captureTimestamp),
-      isClosest: snapshot === closest,
-      band: statusBand(snapshot.statusCode)
-    })),
+    rows: inRange
+      .slice(start, start + SNAPSHOTS_PER_PAGE)
+      .map((snapshot) => rowView(snapshot, captureTimestamp, snapshot === closest)),
     page: clampedPage,
     pageCount,
     totalCount: snapshots.length,
     inRangeCount: inRange.length,
     closestPage: closestPosition < 0 ? null : Math.floor(closestPosition / SNAPSHOTS_PER_PAGE)
   }
+}
+
+function rowView(
+  snapshot: WaybackSnapshot,
+  captureTimestamp: string,
+  isClosest: boolean
+): WaybackRowView {
+  return {
+    snapshot,
+    key: snapshot.snapshotUrl,
+    date: formatUtcDate(snapshot.timestamp),
+    time: formatUtcTime(snapshot.timestamp),
+    delta: formatSnapshotDelta(snapshot.timestamp, captureTimestamp),
+    isClosest,
+    band: statusBand(snapshot.statusCode)
+  }
+}
+
+/**
+ * The pins the shown lookup result does not hold, which the panel lists apart from it (#914).
+ * `snapshots` is the whole result, not the page or the filtered part, so a pin whose row a
+ * filter hides does not come back here. It is empty while no result is on screen.
+ */
+export function pinsOutsideResult(pins: WaybackRef[], snapshots: WaybackSnapshot[]): WaybackRef[] {
+  const shown = new Set(snapshots.map(({ snapshotUrl }) => snapshotUrl))
+  return pins.filter(({ snapshotUrl }) => !shown.has(snapshotUrl))
+}
+
+/**
+ * A stored pin as a list row. The row's key is the replay URL, which two pins can share, so a
+ * list of pins is keyed by reference id instead.
+ */
+export function pinnedRow(ref: WaybackRef, captureTimestamp: string): WaybackRowView {
+  const { snapshotTimestamp, snapshotUrl, originalUrl, digest, statusCode, mimeType } = ref
+  return rowView(
+    { timestamp: snapshotTimestamp, snapshotUrl, originalUrl, digest, statusCode, mimeType },
+    captureTimestamp,
+    false
+  )
 }
 
 const NOT_LOOKED_UP = 'Not looked up yet'

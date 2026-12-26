@@ -648,7 +648,7 @@ function arrivedCaptures(caseId: string): (captureId: string) => boolean {
 function partlyHidden(
   annotated: ReadonlyArray<{ id: string; authors: readonly AuthorAnnotations[] }>,
   without: ReadonlySet<AnnotationGroup>,
-  drawn?: Pick<ExportData, 'annotations' | 'screenshots'>
+  drawn?: ExportData
 ): Set<string> {
   const hidden = annotated.filter(({ id, authors }) => {
     const printed = drawn?.annotations.get(id)

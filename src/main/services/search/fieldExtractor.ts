@@ -25,7 +25,9 @@ import {
 // image addresses, tracking codes and cryptocurrency addresses from the stored page, and
 // email and web addresses from the Extracted Text. `fields/3` records the same kinds, read
 // with parse5 8: malformed or SVG markup can give other spans, and some pages whose build
-// failed now build. Pure: the caller reads the files, and nothing here touches the database.
+// failed now build. `fields/4` records the same kinds from pages whose build failed on an SVG
+// link written with `xlink:href`, or on a link the parser copied. Pure: the caller reads the
+// files, and nothing here touches the database.
 //
 // Every field keeps the span it came from, so a hit can be opened and checked against
 // the stored bytes. `value` is that span exactly as stored; `norm` is the search form.
@@ -34,7 +36,7 @@ import {
 // anchor uses.
 
 /** Stored on each build row. A change to what is extracted, or how, takes a new version. */
-export const FIELD_EXTRACTOR_VERSION = 'fields/3'
+export const FIELD_EXTRACTOR_VERSION = 'fields/4'
 
 // A run of header lines is a header block only when one of these names is in it, so
 // a few `Label: value` lines in ordinary page text are not read as mail headers.
@@ -169,15 +171,24 @@ interface ParsedLocation {
   attrs?: Record<string, { startOffset: number; endOffset: number }>
 }
 
+// The attribute's name as the page writes it, which its location is kept under. An SVG or
+// MathML link's `xlink:href` reaches the element as `href`, with the prefix held apart.
+function writtenName(element: unknown, name: string): string {
+  const prefixes = (element as { 'x-attribsPrefix'?: Record<string, string> })['x-attribsPrefix']
+  const prefix = prefixes?.[name]
+  return prefix ? `${prefix}:${name}` : name
+}
+
 // The span of an attribute's value inside the attribute, quotes excluded. An
 // attribute written with no value has an empty span at its end. With no location
 // the field could not be checked, so that is an error, not a field left out.
 function attributeValueSpan(html: string, element: unknown, name: string): Span {
   const location = (element as { sourceCodeLocation?: ParsedLocation | null }).sourceCodeLocation
-  const attr = location?.attrs?.[name]
+  const written = writtenName(element, name)
+  const attr = location?.attrs?.[written]
   if (!attr) throw new Error(`The HTML parser gave no location for a ${name} attribute`)
   const raw = html.slice(attr.startOffset, attr.endOffset)
-  const equals = raw.indexOf('=', name.length)
+  const equals = raw.indexOf('=', written.length)
   if (equals === -1) return { start: attr.endOffset, end: attr.endOffset }
   let at = equals + 1
   while (at < raw.length && /[\t\n\f\r ]/.test(raw[at])) at += 1
@@ -215,7 +226,10 @@ function addLinkFields(
   $('a[href], area[href]').each((_, element) => {
     const node = $(element)
     const href = (node.attr('href') ?? '').trim()
-    if (!add(at('link.href', element, 'href', resolveUrl(href, base) ?? href))) {
+    // The parser copies a link whose markup crosses a block's, and gives the copy no location.
+    // The link it copied has the record; the images the copy holds are read below.
+    const copied = !element.sourceCodeLocation
+    if (!copied && !add(at('link.href', element, 'href', resolveUrl(href, base) ?? href))) {
       stopped = true
       return false
     }

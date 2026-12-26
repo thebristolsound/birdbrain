@@ -314,7 +314,7 @@ describe('extractFields: links', () => {
   // The version names the default budgets as well as the rules. A change to the shared
   // budgets fails here, and whoever edits these values moves the version with them.
   it('pins the default budgets the extractor version was built with', () => {
-    expect(FIELD_EXTRACTOR_VERSION).toBe('fields/3')
+    expect(FIELD_EXTRACTOR_VERSION).toBe('fields/4')
     expect(CAPTURE_LINK_BUDGETS).toEqual({
       maxPartBytes: 8 * 1024 * 1024,
       maxParts: 64,
@@ -1220,6 +1220,45 @@ describe('extractFields: malformed and SVG markup', () => {
     const { fields } = fromPage(`<a href="/before">B</a>${SVG_SELECT_IN_TABLE}`)
     expect(pick(fields)).toEqual([
       { field: 'link.href', value: '/before', norm: 'https://brindle-forum.example.org/before' }
+    ])
+  })
+
+  it('records an SVG link written with xlink:href, and the rest of its page', () => {
+    const { fields } = fromPage(
+      '<a href="/before">B</a><svg><a XLINK:href = "/drawn">D</a></svg>' +
+        '<math><a xlink:href="/sum">S</a></math><img src="/i.png">'
+    )
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/before', norm: 'https://brindle-forum.example.org/before' },
+      { field: 'link.href', value: '/drawn', norm: 'https://brindle-forum.example.org/drawn' },
+      { field: 'link.href', value: '/sum', norm: 'https://brindle-forum.example.org/sum' },
+      { field: 'image.src', value: '/i.png', norm: 'https://brindle-forum.example.org/i.png' }
+    ])
+  })
+
+  // Which of the two a browser follows is not decided here: the Links tab lists the last one.
+  it('takes the value and the search form from one attribute when a link has both', () => {
+    const { fields } = fromPage(
+      '<svg><a href="/plain" xlink:href="/x">1</a><a xlink:href="/x" href="/plain">2</a></svg>'
+    )
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/x', norm: 'https://brindle-forum.example.org/x' },
+      { field: 'link.href', value: '/plain', norm: 'https://brindle-forum.example.org/plain' }
+    ])
+  })
+
+  it('records a link the parser copied once, with the images the copy holds', () => {
+    const { fields } = fromPage(
+      '<a href="/outer">O<div><img src="/1.png" alt="One">' +
+        '<a href="/inner"><img src="/2.png" alt="Two">I</a></div>'
+    )
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/outer', norm: 'https://brindle-forum.example.org/outer' },
+      { field: 'link.alt', value: 'One', norm: 'One' },
+      { field: 'link.href', value: '/inner', norm: 'https://brindle-forum.example.org/inner' },
+      { field: 'link.alt', value: 'Two', norm: 'Two' },
+      { field: 'image.src', value: '/1.png', norm: 'https://brindle-forum.example.org/1.png' },
+      { field: 'image.src', value: '/2.png', norm: 'https://brindle-forum.example.org/2.png' }
     ])
   })
 })

@@ -418,6 +418,14 @@ describe('linksFromMhtml', () => {
     expect(elementsSearched(() => linksOf(body))).toBeLessThan(100_000)
   })
 
+  it('reads 4,000 runs of text misplaced in a table without searching them for each one', () => {
+    const body = `<table>${'x<br>'.repeat(4000)}<tr><td><a href="/after">After</a></table>`
+    expect(linksOf(body).map(({ href, text }) => ({ href, text }))).toEqual([
+      { href: 'https://news.example/after', text: 'After' }
+    ])
+    expect(elementsSearched(() => linksOf(body))).toBeLessThan(100_000)
+  })
+
   it('answers no links for a buffer that is not an MHTML', () => {
     expect(linksFromMhtml(Buffer.from('not mime'), CAPTURE_URL)).toEqual({
       links: [],

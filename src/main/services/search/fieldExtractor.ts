@@ -24,8 +24,8 @@ import {
 // `fields/2` (docs/plans/2026-10-10-case-investigation-engine.md, E11) adds four headers,
 // image addresses, tracking codes and cryptocurrency addresses from the stored page, and
 // email and web addresses from the Extracted Text. `fields/3` records the same kinds, read
-// with parse5 8: malformed or SVG markup can give other spans, and a page parse5 7 failed on
-// can build. Pure: the caller reads the files, and nothing here touches the database.
+// with parse5 8: malformed or SVG markup can give other spans, and some pages whose build
+// failed now build. Pure: the caller reads the files, and nothing here touches the database.
 //
 // Every field keeps the span it came from, so a hit can be opened and checked against
 // the stored bytes. `value` is that span exactly as stored; `norm` is the search form.

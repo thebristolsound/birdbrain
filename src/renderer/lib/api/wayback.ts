@@ -57,12 +57,14 @@ export const waybackCasePinsQueryOptions = (caseId: string) =>
 
 export function useWaybackMutations(captureId: string) {
   const queryClient = useQueryClient()
-  const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.waybackPins(captureId) })
-    // The export dialog reads the case-wide list, which a pin on any capture
-    // changes.
-    queryClient.invalidateQueries({ queryKey: ['wayback', 'casePins'] })
-  }
+  // Returned, so a pin or unpin that succeeds settles once the lists on screen are read again.
+  const invalidate = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.waybackPins(captureId) }),
+      // The export dialog reads the case-wide list, which a pin on any capture
+      // changes.
+      queryClient.invalidateQueries({ queryKey: ['wayback', 'casePins'] })
+    ])
 
   const pin = useMutation({
     mutationFn: (params: PinWaybackSnapshotParams) => birdbrain.wayback.pin(params),

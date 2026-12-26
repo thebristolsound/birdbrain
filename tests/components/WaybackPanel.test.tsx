@@ -823,3 +823,134 @@ describe('pinned references (#914)', () => {
     expect(line.textContent).toBe('Pinned snapshots could not be read.')
   })
 })
+
+describe('one request per activation until the pins list is current (#913)', () => {
+  function deferred<T>() {
+    let resolve: (value: T) => void = () => {}
+    let reject: (cause: Error) => void = () => {}
+    const promise = new Promise<T>((onResolve, onReject) => {
+      resolve = onResolve
+      reject = onReject
+    })
+    return { promise, resolve, reject }
+  }
+
+  const row = (index: number) => screen.getAllByTestId('wayback-snapshot-row')[index]
+  const pinControl = (index: number) => within(row(index)).getByLabelText('Pin snapshot')
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+  it('sends one pin for two clicks, and none until the refreshed list has loaded', async () => {
+    const pin = deferred<WaybackRef>()
+    const refreshed = deferred<WaybackRef[]>()
+    wayback.pin.mockReturnValue(pin.promise)
+    await renderWithResult()
+    await settle()
+    wayback.list.mockClear()
+    wayback.list.mockReturnValue(refreshed.promise)
+
+    fireEvent.click(pinControl(0))
+    fireEvent.click(pinControl(0))
+    await settle()
+    expect(wayback.pin).toHaveBeenCalledTimes(1)
+
+    pin.resolve(pinned('ref1', SNAPSHOTS[0]))
+    await waitFor(() => expect(wayback.list).toHaveBeenCalledTimes(1))
+    await settle()
+    fireEvent.click(pinControl(0))
+    await settle()
+    expect(wayback.pin).toHaveBeenCalledTimes(1)
+
+    refreshed.resolve([pinned('ref1', SNAPSHOTS[0])])
+    fireEvent.click(await within(row(0)).findByLabelText('Unpin snapshot'))
+    await waitFor(() => expect(wayback.unpin).toHaveBeenCalledExactlyOnceWith('ref1'))
+    expect(wayback.pin).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends one pin for a click and the "Pin to case" menu item', async () => {
+    wayback.pin.mockReturnValue(deferred<WaybackRef>().promise)
+    await renderWithResult()
+
+    fireEvent.click(pinControl(0))
+    fireEvent.contextMenu(row(0))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin to case' }))
+    await settle()
+
+    expect(wayback.pin).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends a pin of another snapshot while the first is pending, and frees both', async () => {
+    const first = deferred<WaybackRef>()
+    wayback.pin.mockReturnValueOnce(first.promise)
+    await renderWithResult()
+
+    fireEvent.click(pinControl(0))
+    fireEvent.click(pinControl(1))
+    await waitFor(() => expect(wayback.pin).toHaveBeenCalledTimes(2))
+    expect(wayback.pin.mock.calls.map(([params]) => params.snapshot)).toEqual([
+      SNAPSHOTS[0],
+      SNAPSHOTS[1]
+    ])
+
+    // The list is left empty, so a control that is free again sends another pin.
+    first.resolve(pinned('ref1', SNAPSHOTS[0]))
+    await settle()
+    fireEvent.click(pinControl(0))
+    fireEvent.click(pinControl(1))
+    await waitFor(() => expect(wayback.pin).toHaveBeenCalledTimes(4))
+  })
+
+  it.each([
+    ['a row in the lookup results', SNAPSHOTS[0], renderWithResult],
+    ['a row in the pinned section', OLD_SNAPSHOT, async () => void renderPanel()]
+  ])('sends one unpin for two clicks on %s', async (_, snapshot, open) => {
+    const unpin = deferred<boolean>()
+    const refreshed = deferred<WaybackRef[]>()
+    wayback.unpin.mockReturnValue(unpin.promise)
+    wayback.list.mockResolvedValue([pinned('ref1', snapshot)])
+    await open()
+    const control = await screen.findByLabelText('Unpin snapshot')
+    wayback.list.mockClear()
+    wayback.list.mockReturnValue(refreshed.promise)
+
+    fireEvent.click(control)
+    fireEvent.click(control)
+    await settle()
+    expect(wayback.unpin).toHaveBeenCalledExactlyOnceWith('ref1')
+
+    unpin.resolve(true)
+    await waitFor(() => expect(wayback.list).toHaveBeenCalledTimes(1))
+    await settle()
+    fireEvent.click(screen.getByLabelText('Unpin snapshot'))
+    await settle()
+    expect(wayback.unpin).toHaveBeenCalledTimes(1)
+
+    refreshed.resolve([])
+    await waitFor(() => expect(screen.queryByLabelText('Unpin snapshot')).toBeNull())
+  })
+
+  it('works again after a failed pin and a failed unpin, with no message of its own', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      wayback.pin.mockRejectedValue(new Error('database is locked'))
+      wayback.unpin.mockRejectedValue(new Error('database is locked'))
+      wayback.list.mockResolvedValue([pinned('ref1', SNAPSHOTS[1])])
+      await renderWithResult()
+      const unpinControl = await screen.findByLabelText('Unpin snapshot')
+
+      fireEvent.click(pinControl(0))
+      fireEvent.click(unpinControl)
+      await settle()
+      fireEvent.click(pinControl(0))
+      fireEvent.click(unpinControl)
+      await settle()
+
+      expect(wayback.pin).toHaveBeenCalledTimes(2)
+      expect(wayback.unpin).toHaveBeenCalledTimes(2)
+      expect(unhandled).not.toHaveBeenCalled()
+      expect(notifyError).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
+  })
+})

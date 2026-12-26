@@ -121,6 +121,7 @@ export const queryKeys = {
   vpnStatus: ['egress', 'vpnStatus'] as const,
   diagnostics: ['diagnostics'] as const,
   unreconciledDeletions: ['diagnostics', 'unreconciledDeletions'] as const,
+  storageProbe: ['diagnostics', 'storageProbe'] as const,
   dbStats: ['db', 'stats'] as const,
   dbSnapshots: ['db', 'snapshots'] as const,
   dbTableRows: (table: string, offset: number, limit: number) =>

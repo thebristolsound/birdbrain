@@ -26,6 +26,14 @@ export const unreconciledDeletionsQueryOptions = queryOptions({
   queryFn: () => birdbrain.diagnostics.unreconciledDeletions()
 })
 
+// Also never polled: it writes to the storage folder (#1184). staleTime 0 replaces the
+// app-wide 30 seconds, so reopening the panel checks again instead of showing the last answer.
+export const storageProbeQueryOptions = queryOptions({
+  queryKey: queryKeys.storageProbe,
+  queryFn: () => birdbrain.diagnostics.probeStorageRoot(),
+  staleTime: 0
+})
+
 export function logDiagnosticEvent(payload: RendererLogPayload): Promise<string> {
   return birdbrain.diagnostics.log(payload)
 }

@@ -1029,6 +1029,25 @@ export interface DiagnosticsSnapshot {
   }
 }
 
+// Whether the storage folder takes a write (#1184). Kept out of DiagnosticsSnapshot:
+// the error message can hold the absolute storage path, and the snapshot is what the
+// Copy report text and the bug-report bundle carry.
+export interface StorageProbeError {
+  name: string
+  message: string
+}
+
+// `writable: true` means a few bytes were written, fsynced, read back and removed.
+// It says nothing about how much space is left.
+export type StorageProbeResult = { writable: true } | { writable: false; error: StorageProbeError }
+
+export type StorageProbeReport = StorageProbeResult & {
+  // The folder that was tested, which is the one in use. Empty when storage is not initialized.
+  storageRoot: string
+  // The folder chosen in Settings, when it is set and is not the one in use.
+  unusedConfiguredRoot: string | null
+}
+
 // Manifest/database reconciliation (#622). A capture delete appends its signed
 // `deletion` entry BEFORE unlinking files and removing the row. If the process
 // dies in that window the chain is left valid and complete while the database

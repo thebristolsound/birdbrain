@@ -29,6 +29,7 @@ import type {
   DiagnosticsSnapshot,
   UndrawnCapture,
   UnreconciledDeletionReport,
+  StorageProbeReport,
   ExportOptions,
   ExportDialogPreflight,
   ExtractedDataCategory,
@@ -368,6 +369,9 @@ export const IPC_CHANNELS = {
   // 2s, and this scan reads and signature-verifies every case manifest on the
   // main process. On demand only (#622).
   DIAGNOSTICS_UNRECONCILED_DELETIONS: 'diagnostics:unreconciledDeletions',
+  // Also off the poll: it writes to and fsyncs the storage folder, which can be a
+  // slow or network volume (#1184).
+  DIAGNOSTICS_PROBE_STORAGE_ROOT: 'diagnostics:probeStorageRoot',
   LOG_ENTRY: 'event:logEntry',
 
   // Updates (update delivery)
@@ -1656,6 +1660,7 @@ export interface IpcInvokeContract {
     result: BugReportResult | null
   }
   'diagnostics:unreconciledDeletions': { args: []; result: UnreconciledDeletionReport }
+  'diagnostics:probeStorageRoot': { args: []; result: StorageProbeReport }
 
   'updates:getStatus': { args: []; result: UpdateStatus }
   'updates:check': { args: []; result: UpdateStatus }

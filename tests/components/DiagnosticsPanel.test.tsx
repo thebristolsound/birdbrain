@@ -3,7 +3,11 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { DiagnosticsSnapshot, UnreconciledDeletionReport } from '@shared/types'
+import type {
+  DiagnosticsSnapshot,
+  StorageProbeReport,
+  UnreconciledDeletionReport
+} from '@shared/types'
 
 // hoisted: the component is imported statically below, so the sonner mock has
 // to be in place before notify's own top-level import of it runs.
@@ -588,5 +592,168 @@ describe('DiagnosticsPanel unreconciled deletions', () => {
     expect(copied).not.toContain('cap-abc-123')
     expect(copied).not.toContain('Operation Kingfisher')
     expect(copied).not.toContain('A. Analyst')
+  })
+})
+
+// #1184. The self-test runs in a temporary folder, so this is the only place the
+// app says whether the storage folder takes a write.
+describe('DiagnosticsPanel storage folder check', () => {
+  const WRITABLE = 'Writable: Birdbrain wrote, read back and removed a small test file here.'
+  const CHECKING = 'Checking whether this folder is writable…'
+  const PROBE_ERROR = `EACCES: permission denied, open '${STORAGE_ROOT}/.birdbrain-write-test-1'`
+
+  const writable: StorageProbeReport = {
+    storageRoot: STORAGE_ROOT,
+    unusedConfiguredRoot: null,
+    writable: true
+  }
+  const notWritable: StorageProbeReport = {
+    storageRoot: STORAGE_ROOT,
+    unusedConfiguredRoot: null,
+    writable: false,
+    error: { name: 'Error', message: PROBE_ERROR }
+  }
+
+  let get: ReturnType<typeof vi.fn>
+
+  function mount(probeStorageRoot: ReturnType<typeof vi.fn>) {
+    fakeBridge({
+      diagnostics: {
+        get,
+        log,
+        unreconciledDeletions: vi.fn().mockResolvedValue(cleanReport),
+        probeStorageRoot
+      }
+    })
+    return renderPanel()
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    log = vi.fn().mockResolvedValue('cid-1')
+    get = vi.fn().mockResolvedValue(snapshot)
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('shows the storage folder as writable', async () => {
+    mount(vi.fn().mockResolvedValue(writable))
+
+    expect(await screen.findByText(WRITABLE)).toBeDefined()
+    expect(screen.queryByText(/Not writable/)).toBeNull()
+    expect(screen.queryByText(/the folder chosen under/)).toBeNull()
+  })
+
+  it('shows the error when the storage folder is not writable', async () => {
+    mount(vi.fn().mockResolvedValue(notWritable))
+
+    expect(await screen.findByText(`Not writable: ${PROBE_ERROR}`)).toBeDefined()
+    expect(screen.queryByText(WRITABLE)).toBeNull()
+  })
+
+  it('checks on Refresh and not on the poll', async () => {
+    const probe = vi.fn().mockResolvedValue(writable)
+    mount(probe)
+    await screen.findByText(WRITABLE)
+
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(1), { timeout: 5000 })
+    expect(probe).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByText('Refresh'))
+    await waitFor(() => expect(probe).toHaveBeenCalledTimes(2))
+  })
+
+  // The app's client keeps answers fresh for 30 seconds, so the test needs one that does too.
+  it('checks again when the panel is reopened within 30 seconds', async () => {
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce(writable)
+      .mockImplementation(() => new Promise(() => {}))
+    fakeBridge({
+      diagnostics: {
+        get,
+        log,
+        unreconciledDeletions: vi.fn().mockResolvedValue(cleanReport),
+        probeStorageRoot: probe
+      }
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 30_000 } }
+    })
+    const panel = (
+      <QueryClientProvider client={client}>
+        <DiagnosticsPanel />
+      </QueryClientProvider>
+    )
+    const first = render(panel)
+    await screen.findByText(WRITABLE)
+    first.unmount()
+
+    render(panel)
+    expect(await screen.findByText(CHECKING)).toBeDefined()
+    expect(screen.queryByText(WRITABLE)).toBeNull()
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not show a pending check as writable', async () => {
+    mount(vi.fn(() => new Promise(() => {})))
+
+    expect(await screen.findByText(CHECKING)).toBeDefined()
+    expect(screen.queryByText(WRITABLE)).toBeNull()
+  })
+
+  it('drops the earlier result while Refresh runs and after it rejects', async () => {
+    let reject: (err: Error) => void = () => {}
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce(writable)
+      .mockImplementationOnce(() => new Promise((_, r) => (reject = r)))
+    mount(probe)
+    await screen.findByText(WRITABLE)
+
+    fireEvent.click(screen.getByText('Refresh'))
+    expect(await screen.findByText(CHECKING)).toBeDefined()
+    expect(screen.queryByText(WRITABLE)).toBeNull()
+
+    reject(new Error('no answer'))
+    expect(
+      await screen.findByText('Could not check whether this folder is writable: no answer')
+    ).toBeDefined()
+    expect(screen.queryByText(WRITABLE)).toBeNull()
+    expect(toastFns.error).not.toHaveBeenCalled()
+  })
+
+  it('says when the configured folder is not the one in use', async () => {
+    mount(vi.fn().mockResolvedValue({ ...writable, unusedConfiguredRoot: '/mnt/evidence' }))
+
+    expect(
+      await screen.findByText(
+        `Birdbrain is using ${STORAGE_ROOT}, not /mnt/evidence, the folder chosen under ` +
+          'Settings → Storage. It switches at the next start, if it can open or create that folder.'
+      )
+    ).toBeDefined()
+    expect(screen.getByText(WRITABLE)).toBeDefined()
+  })
+
+  it.each([
+    ['a folder that is not writable', () => Promise.resolve(notWritable)],
+    ['a check that failed', () => Promise.reject(new Error(PROBE_ERROR))]
+  ])('keeps the error text out of the Copy report text for %s', async (_state, answer) => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true
+    })
+    mount(vi.fn(answer))
+    await screen.findByText(/EACCES: permission denied/)
+
+    fireEvent.click(screen.getByText('Copy report'))
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
+    const copied = writeText.mock.calls[0][0] as string
+    expect(copied).not.toContain('EACCES')
+    expect(copied).not.toContain(STORAGE_ROOT)
   })
 })

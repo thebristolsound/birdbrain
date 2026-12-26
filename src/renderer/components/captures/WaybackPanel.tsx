@@ -155,6 +155,9 @@ export function WaybackPanel({ capture, onClose }: Props) {
   const applyPreset = (id: WaybackPresetId): void => {
     setPreset(id)
     setCustomRange(null)
+    // Left set, a later Apply with no pick would bring the abandoned range back.
+    setPendingFromMs(null)
+    setPendingRange(null)
     setPage(0)
     setCalendarOpen(false)
   }

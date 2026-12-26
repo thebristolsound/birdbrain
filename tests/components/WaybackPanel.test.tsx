@@ -244,6 +244,51 @@ describe('WaybackPanel', () => {
     expect(screen.getByTestId('wayback-footer').textContent).toContain('0 in range')
   })
 
+  it('does not bring back an abandoned custom range when Apply follows a preset with no pick', async () => {
+    await renderWithResult()
+    const toggle = screen.getByTestId('wayback-calendar-toggle')
+
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByLabelText('June 2026 11'))
+    fireEvent.click(screen.getByLabelText('June 2026 12'))
+    fireEvent.click(screen.getByTestId('wayback-calendar-apply'))
+    expect(toggle.textContent).toBe('Jun 11, 2026 – Jun 12, 2026')
+    expect(screen.getByTestId('wayback-footer').textContent).toContain('2 in range')
+
+    fireEvent.click(screen.getByRole('button', { name: 'All time', pressed: false }))
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('wayback-calendar-apply'))
+
+    expect(toggle.textContent).toBe('All time')
+    expect(screen.getByTestId('wayback-footer').textContent).toContain('8 in range')
+    expect(screen.getByRole('button', { name: 'All time', pressed: true })).toBeDefined()
+    expect(screen.getAllByTestId('wayback-snapshot-row')).toHaveLength(6)
+  })
+
+  it('reopens the calendar with no leftover pick after a preset', async () => {
+    await renderWithResult()
+    const toggle = screen.getByTestId('wayback-calendar-toggle')
+    const highlighted = (label: string): boolean =>
+      /bg-accent/.test(screen.getByLabelText(label).className)
+
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByLabelText('June 2026 11'))
+    expect(highlighted('June 2026 11')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'All time', pressed: true }))
+    fireEvent.click(toggle)
+
+    const calendar = screen.getByTestId('wayback-calendar')
+    expect(calendar.textContent).not.toContain('Pick the end of the range')
+    expect(calendar.textContent).toContain('Range: all snapshots')
+    expect(highlighted('June 2026 11')).toBe(false)
+
+    fireEvent.click(screen.getByLabelText('June 2026 14'))
+    expect(calendar.textContent).toContain('Pick the end of the range')
+    fireEvent.click(screen.getByLabelText('June 2026 15'))
+    fireEvent.click(screen.getByTestId('wayback-calendar-apply'))
+    expect(toggle.textContent).toBe('Jun 14, 2026 – Jun 15, 2026')
+  })
+
   it('jumps to the page holding the closest snapshot', async () => {
     await renderWithResult()
 

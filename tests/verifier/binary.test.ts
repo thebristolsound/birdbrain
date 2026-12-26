@@ -19,6 +19,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { canonicalStringify } from '@shared/verify'
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
+import { forgeUnsignedCapture, makePreSigningPackage } from '../helpers/unsignedChain'
 import { buildSyntheticToken } from '../helpers/timestampFixtures'
 import { seedMixedKindCase, type MixedKindCase } from '../helpers/mixedKindCase'
 import { EGRESS_CAPTURE_ID, writeEgressPackage } from '../helpers/egressPackage'
@@ -626,6 +627,36 @@ describe.skipIf(!haveBinary)('built verifier binary', () => {
   // implementation (cli.ts calls verifyEvidencePackage), and this is the end of
   // that claim — a case-scoped package with its export entry deleted is a FAIL
   // here exactly as it is in tests/shared/verify/evidencePackage.test.ts.
+  // #2614: a chain no key was needed to write, and a genuine one from before
+  // signing, which looks the same.
+  for (const [name, make] of [
+    ['a package forged without a key', forgeUnsignedCapture],
+    ['a genuine package from before entries were signed', makePreSigningPackage]
+  ] as const) {
+    it(`exits 4 with its own RESULT line on ${name}`, () => {
+      const dir = mkdtempSync(join(tmpdir(), 'bb-binunsigned-'))
+      try {
+        cpSync(pkgDir, dir, { recursive: true })
+        make(dir)
+        const proc = spawnSync(binaryPath, [dir], { encoding: 'utf-8' })
+        expect(proc.status, proc.stdout + proc.stderr).toBe(4)
+        expect(proc.stdout).toContain(
+          'RESULT: NO SIGNED ENTRY — no check failed, but no entry in manifest.jsonl is signed, ' +
+            'so anyone could have written the chain.\n'
+        )
+        expect(proc.stdout).not.toContain('RESULT: PASS')
+        expect(proc.stdout).not.toMatch(/\[FAIL\]|tamper|alter/i)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  }
+
+  it('lists the exit status of a chain with no signed entry in --help', () => {
+    const proc = spawnSync(binaryPath, ['--help'], { encoding: 'utf-8' })
+    expect(proc.stdout).toContain('4 = no signed entry')
+  })
+
   it('exits 1 when a case-scoped package has had its export entry stripped', () => {
     const strippedDir = mkdtempSync(join(tmpdir(), 'bb-binstrip-'))
     for (const [name, bytes] of readStoredZipEntries(join(tempDir, 'evidence.zip'))) {

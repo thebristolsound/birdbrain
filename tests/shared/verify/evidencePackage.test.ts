@@ -27,6 +27,16 @@ import {
   EvidencePackageSchema
 } from '@shared/schemas'
 import { buildSyntheticToken } from '../../helpers/timestampFixtures'
+import {
+  chainText,
+  dropTimestamps,
+  firstFormCapture,
+  forgeUnsignedCapture,
+  makePreSigningPackage,
+  readEntries,
+  relinkExportEntry,
+  writeManifest
+} from '../../helpers/unsignedChain'
 import { seedMixedKindCase, type MixedKindCase } from '../../helpers/mixedKindCase'
 import {
   RECEIPT_MEMBER_ID,
@@ -964,6 +974,10 @@ describe('verifyEvidencePackage', () => {
       expect(eraCheck(result)?.status).toBe('skip')
       expect(eraCheck(result)?.reason).toContain('cannot tell which')
       expect(eraCheck(result)?.reason).toContain('not bound to a signed statement')
+      // #2614: with every signature kept, the last entries can still be gone.
+      expect(eraCheck(result)?.reason).toContain(
+        'entries may have been removed from the end of the chain'
+      )
     })
 
     // The residual, stated as a known answer rather than left to be discovered:
@@ -1024,6 +1038,76 @@ describe('verifyEvidencePackage', () => {
       expect(result.pass).toBe(false)
       expect(eraCheck(result)).toBeUndefined()
       expect(hasReason(result, 'evidence.json missing from package')).toBe(true)
+    })
+  })
+
+  // #2614. Only a `capture` or `deletion` entry at version 1 may be unsigned,
+  // so a chain of nothing else needs no key to write. A genuine Case from
+  // before signing looks exactly the same, so the two get the same outcome.
+  describe('a chain with no signed entry', () => {
+    const NO_SIGNED_ENTRY = {
+      reason:
+        'no check failed, but no entry in manifest.jsonl is signed, so anyone could have ' +
+        'written the chain'
+    }
+
+    const UNSIGNED_PACKAGES = [
+      { name: 'a forged package', make: forgeUnsignedCapture },
+      { name: 'a genuine package from before signing', make: makePreSigningPackage }
+    ]
+    for (const { name, make } of UNSIGNED_PACKAGES) {
+      it(`reports a chain with no signed entry as its own outcome: ${name}`, () => {
+        make(pkgDir)
+        const result = verifyEvidencePackage(pkgDir)
+        expect(result.checks.filter(({ status }) => status === 'fail')).toEqual([])
+        expect(result.pass).toBe(true)
+        expect(result.noSignedEntry).toEqual(NO_SIGNED_ENTRY)
+        expect(JSON.stringify(result)).not.toMatch(/tamper|alter/i)
+      })
+    }
+
+    // The schema admits the field at version 1, where nothing checks it.
+    it('does not read a signature field on a version 1 entry as a signature', () => {
+      const line = JSON.parse(chainText([firstFormCapture(pkgDir)])) as Record<string, unknown>
+      rmSync(join(pkgDir, 'export-entry.json'))
+      dropTimestamps(pkgDir)
+      writeManifest(pkgDir, `${JSON.stringify({ ...line, signature: 'bm90IGE=' })}\n`, 1)
+      const result = verifyEvidencePackage(pkgDir)
+      expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
+      expect(result.noSignedEntry).toEqual(NO_SIGNED_ENTRY)
+    })
+
+    it('is not the outcome when a verified export entry binds the chain head', () => {
+      dropTimestamps(pkgDir)
+      writeManifest(pkgDir, chainText([firstFormCapture(pkgDir)]))
+      relinkExportEntry(pkgDir)
+      const result = verifyEvidencePackage(pkgDir)
+      expect(result.checks.find((c) => c.name === 'export entry')).toEqual({
+        name: 'export entry',
+        status: 'pass'
+      })
+      expect(result.pass, JSON.stringify(result.checks, null, 2)).toBe(true)
+      expect(result.noSignedEntry).toBeUndefined()
+    })
+
+    it('is not the outcome when a later entry is signed, or when a check failed', () => {
+      expect(verifyEvidencePackage(pkgDir).noSignedEntry).toBeUndefined()
+
+      const bodies = readEntries(pkgDir)
+      bodies[0] = firstFormCapture(pkgDir)
+      const text = chainText(bodies, (body) => body !== bodies[0])
+      rmSync(join(pkgDir, 'export-entry.json'))
+      writeManifest(pkgDir, text, 1)
+      const mixed = verifyEvidencePackage(pkgDir)
+      expect(mixed.pass, JSON.stringify(mixed.checks, null, 2)).toBe(true)
+      expect(mixed.noSignedEntry).toBeUndefined()
+
+      dropTimestamps(pkgDir)
+      writeManifest(pkgDir, chainText([bodies[0]]), 1)
+      writeFileSync(join(pkgDir, 'pages', `${captureId}.mhtml`), 'substituted')
+      const failed = verifyEvidencePackage(pkgDir)
+      expect(failed.pass).toBe(false)
+      expect(failed.noSignedEntry).toBeUndefined()
     })
   })
 

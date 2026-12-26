@@ -56,3 +56,4 @@ export {
 export { Switch } from '@renderer/components/ui/switch'
 export { Skeleton } from '@renderer/components/ui/skeleton'
 export { AppToaster } from '@renderer/components/ui/toaster'
+export { Tooltip } from '@renderer/components/ui/tooltip'

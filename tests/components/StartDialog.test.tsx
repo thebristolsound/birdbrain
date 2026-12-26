@@ -16,6 +16,7 @@ import { useAppStore } from '@renderer/stores/appStore'
 import type { VpnWarningAnswer, VpnWarningCheck, VpnWarningTarget } from '@shared/ipc'
 import { useVpnWarningStore } from '@renderer/lib/vpnWarning'
 import { fakeBridge } from '../renderer/fakeBridge'
+import { stubResizeObserver } from './resizeObserverStub'
 
 const navigate = vi.hoisted(() => vi.fn())
 
@@ -189,7 +190,7 @@ function muteBox(body: HTMLElement): HTMLInputElement | null {
 // With no warning due, the words alone are in view and the caveat is behind their "i".
 function expectCaveatBehindTip(line: HTMLElement) {
   expect(line.textContent).toBe('VPN not seeni')
-  expect(within(line).getByRole('img', { name: VPN_CAVEAT }).title).toBe(VPN_CAVEAT)
+  expect(within(line).getByRole('img', { name: VPN_CAVEAT })).toBeDefined()
 }
 
 // The port mode checkbox, which Advanced hides until it is pressed.
@@ -209,6 +210,7 @@ beforeEach(() => {
   navigate.mockClear()
   resetStore()
   useVpnWarningStore.setState({ open: false, request: null, settle: null })
+  stubResizeObserver()
 })
 
 afterEach(() => {
@@ -483,10 +485,10 @@ describe('StartDialog: the Persona picker', () => {
     // They are behind the "i" in the picker's note, the next Tab stop after the picker, and not in
     // the form's text.
     const limits = within(noteOf(select)).getByRole('img', { name: LIMITS })
-    expect(limits.title).toBe(LIMITS)
     select.focus()
     fireEvent.keyDown(select, { key: 'Tab' })
     expect(document.activeElement).toBe(limits)
+    expect(screen.getByRole('tooltip').textContent).toBe(LIMITS)
     expect(body.textContent).not.toContain('A cookie with no expiry date')
     fireEvent.click(launchButton('Launch'))
     await waitFor(() =>
@@ -621,7 +623,7 @@ describe('StartDialog (S2)', () => {
     expect(
       within(body)
         .getAllByRole('img')
-        .map((tip) => tip.title)
+        .map((tip) => tip.getAttribute('aria-label'))
     ).toEqual(['Sites can tell that software drives this browser.'])
   })
 
@@ -1740,7 +1742,9 @@ describe('StartDialog (S2)', () => {
       expect(within(body).queryByRole('img', { name: SITES_CAN_TELL })).toBeNull()
       const warning = within(body).getByTestId('launch-port-mode-warning')
       expect(warning.textContent).toBe('Port modei' + WARNING)
-      expect(within(warning).getByRole('img').getAttribute('title')).not.toContain('which signal')
+      const remark = within(warning).getByRole('img').getAttribute('aria-label')
+      expect(remark).toContain('panel header shows ‘Port mode’')
+      expect(remark).not.toContain('which signal')
 
       // Closing Advanced hides the box, never the warning about what it turned on.
       fireEvent.click(advanced)

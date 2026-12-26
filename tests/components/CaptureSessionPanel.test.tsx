@@ -195,7 +195,7 @@ describe('the Capture Session panel while the browser is open', () => {
     const card = screen.getByText('An extension was added.')
     expect(screen.getByText('It could change how traffic leaves this browser.')).toBeTruthy()
     const tip = within(card.parentElement as HTMLElement).getByRole('img')
-    expect(tip.getAttribute('title')).toBe(
+    expect(tip.getAttribute('aria-label')).toBe(
       'Shown only while the Egress is not Direct. With the Egress on Proxy · Harbor relay, an ' +
         'extension can replace the proxy setting, and Birdbrain cannot check what it does. The ' +
         'Capture Session continues; the warning refuses nothing. Remove it in the browser if you ' +
@@ -420,6 +420,13 @@ describe('the Selectors a tab matches now (#2423)', () => {
       expect(within(matching).getByText('ferry\\.test')).toBeTruthy()
       expect(within(matching).queryByText('tuesday')).toBeNull()
       expect(within(matching).getByRole('img', { name: /This list saves nothing/ })).toBeTruthy()
+      // A title around a mark would show as a second tooltip over the mark's own.
+      for (const mark of within(list).getAllByRole('img')) {
+        expect(mark.closest('[title]')).toBeNull()
+      }
+      expect(within(matching).getByText('Tuesday sailings').title).toBe(
+        'https://ferry.test/routes/tue'
+      )
       expect(within(other).queryByText('matches now')).toBeNull()
       expect(other.textContent).toBe('Faresfrom first requestihttps://ferry.test/fares')
     }
@@ -512,7 +519,7 @@ describe('state 11 and the other notices', () => {
     const status = await screen.findByRole('status')
     expect(within(status).getByText('Browser closed: traffic went around the proxy')).toBeTruthy()
     expect(within(status).getByText('The Capture Session ended.')).toBeTruthy()
-    expect(within(status).getByRole('img').getAttribute('title')).toBe(notice.message)
+    expect(within(status).getByRole('img').getAttribute('aria-label')).toBe(notice.message)
     await waitFor(() => expect(screen.queryByText(/^Into /)).toBeNull())
     fireEvent.click(within(status).getByRole('button', { name: 'Dismiss' }))
     expect(useAppStore.getState().dismissedLaunchNotice).toEqual(notice)

@@ -65,7 +65,7 @@ describe('StopSessionDialog (1i)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Stop the Capture Session?' })
     expect(within(dialog).getByText('Launched Google Chrome will close.')).toBeTruthy()
     await waitFor(() =>
-      expect(within(dialog).getByRole('img').getAttribute('title')).toBe(
+      expect(within(dialog).getByRole('img').getAttribute('aria-label')).toBe(
         'The extension records into the same Capture Session in Ferry Line, so stopping ends ' +
           'it there too. Birdbrain deletes the throwaway browser profile.'
       )
@@ -78,7 +78,7 @@ describe('StopSessionDialog (1i)', () => {
     openConfirm()
     const dialog = await screen.findByRole('dialog', { name: 'Stop the Capture Session?' })
     await waitFor(() =>
-      expect(within(dialog).getByRole('img').getAttribute('title')).toBe(
+      expect(within(dialog).getByRole('img').getAttribute('aria-label')).toBe(
         'The extension records into the same Capture Session in Ferry Line, so stopping ends ' +
           'it there too.'
       )

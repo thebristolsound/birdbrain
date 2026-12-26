@@ -477,7 +477,9 @@ export function WaybackPanel({ capture, onClose }: Props) {
             Look up this URL to see archive.org&apos;s snapshots of it.
           </div>
         )}
-        {pinsBesideResult && <h3 className={LIST_HEADING_CLASS}>Lookup results</h3>}
+        {pinsBesideResult && (list.rows.length > 0 || !lookup.isError) && (
+          <h3 className={LIST_HEADING_CLASS}>Lookup results</h3>
+        )}
         {!lookup.isFetching && !lookup.isError && result && list.rows.length === 0 && (
           <div data-testid="wayback-empty" className="p-7 text-center text-xs text-text-faint">
             {snapshots.length === 0

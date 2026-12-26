@@ -735,6 +735,26 @@ describe('pinned references (#914)', () => {
     expect(wayback.pin).not.toHaveBeenCalled()
   })
 
+  it('puts no results heading over an empty list after a failed repeat lookup', async () => {
+    wayback.list.mockResolvedValue([pinned('ref-old', OLD_SNAPSHOT)])
+    wayback.lookup.mockResolvedValueOnce({
+      snapshots: [],
+      closestIndex: null,
+      checkedAt: LOOKUP_RESULT.checkedAt
+    })
+    renderPanel()
+    await screen.findByTestId('wayback-pinned')
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-empty')
+    expect(screen.getByRole('heading', { name: 'Lookup results' })).toBeDefined()
+
+    wayback.lookup.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-error')
+    expect(screen.queryByTestId('wayback-empty')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Lookup results' })).toBeNull()
+  })
+
   it('shows a snapshot that is pinned and returned once', async () => {
     wayback.list.mockResolvedValue([pinned('ref1', SNAPSHOTS[0])])
     await renderWithResult()

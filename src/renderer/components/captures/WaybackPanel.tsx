@@ -30,6 +30,7 @@ import {
   DAY_OF_WEEK_NAMES,
   footerLine,
   formatRangeLabel,
+  lookupFailureText,
   monthGrid,
   monthLabel,
   nextMonth,
@@ -118,6 +119,10 @@ export function WaybackPanel({ capture, onClose }: Props) {
     for (const ref of pins.data ?? []) map.set(ref.snapshotUrl, ref)
     return map
   }, [pins.data])
+
+  // A retry clears the query's error, and one stopped at the VPN warning ends with neither error
+  // nor result. The failure count outlasts both, so the panel keeps saying the lookup failed.
+  const hasFailed = lookup.isError || (!result && lookup.errorUpdateCount > 0)
 
   // Result rows are hidden while a lookup runs, so until it ends no pin has a row among them.
   const outsidePins = pinsOutsideResult(pins.data ?? [], lookup.isFetching ? [] : snapshots)
@@ -260,7 +265,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
             closestIndex: result?.closestIndex ?? null,
             captureTimestamp: capture.timestamp,
             hasResult: !!result,
-            hasFailed: lookup.isError
+            hasFailed
           })}
         </span>
         <button
@@ -462,13 +467,12 @@ export function WaybackPanel({ capture, onClose }: Props) {
             Querying the Wayback Machine…
           </div>
         )}
-        {lookup.isError && !lookup.isFetching && (
+        {hasFailed && !lookup.isFetching && (
           <div data-testid="wayback-error" className="p-7 text-center text-xs text-danger-fg">
-            {result ? 'The latest lookup failed.' : 'The lookup failed.'} The Wayback Machine could
-            not be reached or answered with an error. Check the connection, then look up again.
+            {lookupFailureText(lookup.error, !!result)}
           </div>
         )}
-        {!lookup.isFetching && !lookup.isError && !result && (
+        {!lookup.isFetching && !hasFailed && !result && (
           <div data-testid="wayback-idle" className="p-7 text-center text-xs text-text-faint">
             Look up this URL to see archive.org&apos;s snapshots of it.
           </div>
@@ -503,7 +507,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
             checkedAt: result?.checkedAt ?? null,
             now: Date.now(),
             hasResult: !!result,
-            hasFailed: lookup.isError
+            hasFailed
           })}
         </span>
         <div className="flex-1" />

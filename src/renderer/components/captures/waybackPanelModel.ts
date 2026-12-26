@@ -322,6 +322,20 @@ export function footerLine(input: {
   return checked ? `${head} · ${checked}` : head
 }
 
+/**
+ * The message for a lookup that failed. Main gives every failed request to archive.org the code
+ * WAYBACK_LOOKUP_FAILED, so any other error is Birdbrain's own, such as a VPN check that did not
+ * complete. No error at all means a retry was stopped at the VPN warning.
+ */
+export function lookupFailureText(error: Error | null, hasResult: boolean): string {
+  if (!error)
+    return 'The lookup failed, and the retry was stopped at the VPN warning. Look up again.'
+  const head = hasResult ? 'The latest lookup failed.' : 'The lookup failed.'
+  return (error as { code?: unknown }).code === 'WAYBACK_LOOKUP_FAILED'
+    ? `${head} The Wayback Machine could not be reached or answered with an error. Check the connection, then look up again.`
+    : `${head} Birdbrain could not make the request. Look up again.`
+}
+
 export function formatCheckedAgo(checkedAt: string, now: number): string | null {
   const ms = Date.parse(checkedAt)
   if (Number.isNaN(ms)) return null

@@ -72,6 +72,12 @@ function pinned(id: string, snapshot: WaybackSnapshot): WaybackRef {
   }
 }
 
+// What main's lookup handler rejects with once the bridge has rebuilt the Error.
+const archiveFailure = () =>
+  Object.assign(new Error('getaddrinfo ENOTFOUND web.archive.org'), {
+    code: 'WAYBACK_LOOKUP_FAILED'
+  })
+
 let wayback: Record<string, ReturnType<typeof vi.fn>>
 let onClose: Mock<() => void>
 
@@ -395,7 +401,7 @@ describe('WaybackPanel', () => {
   })
 
   it('says the lookup failed, with no raw error, when the first lookup fails', async () => {
-    wayback.lookup.mockRejectedValueOnce(new Error('getaddrinfo ENOTFOUND web.archive.org'))
+    wayback.lookup.mockRejectedValueOnce(archiveFailure())
     renderPanel()
     fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
 
@@ -409,13 +415,52 @@ describe('WaybackPanel', () => {
     )
   })
 
+  it('still says the lookup failed while a retry runs and after the retry is stopped', async () => {
+    const checkVpnWarning = vi.fn().mockResolvedValue({ caseId: 'case1', warn: false })
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+    wayback.lookup.mockRejectedValueOnce(archiveFailure())
+    renderPanel()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await screen.findByTestId('wayback-error')
+
+    checkVpnWarning.mockResolvedValue({ caseId: 'case1', warn: true, canMute: true })
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+    await waitFor(() => expect(useVpnWarningStore.getState().open).toBe(true))
+    expect(screen.getByTestId('wayback-loading')).toBeDefined()
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('Lookup failed')
+    expect(screen.getByTestId('wayback-footer').textContent).toBe('Lookup failed')
+
+    await act(async () => settleVpnWarning('dismiss'))
+    const error = await screen.findByTestId('wayback-error')
+    expect(error.textContent).toBe(
+      'The lookup failed, and the retry was stopped at the VPN warning. Look up again.'
+    )
+    expect(screen.getByTestId('wayback-summary').textContent).toBe('Lookup failed')
+    expect(screen.getByTestId('wayback-footer').textContent).toBe('Lookup failed')
+    expect(screen.queryByTestId('wayback-idle')).toBeNull()
+    expect(wayback.lookup).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not blame the Wayback Machine when the VPN check itself fails', async () => {
+    const checkVpnWarning = vi.fn().mockRejectedValue(new Error('no answer'))
+    fakeBridge({ wayback, egress: { checkVpnWarning } })
+    renderPanel()
+    fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
+
+    const error = await screen.findByTestId('wayback-error')
+    expect(error.textContent).toBe(
+      'The lookup failed. Birdbrain could not make the request. Look up again.'
+    )
+    expect(wayback.lookup).not.toHaveBeenCalled()
+  })
+
   it('keeps the earlier count and age when a repeat lookup fails', async () => {
     await renderWithResult()
     const summary = screen.getByTestId('wayback-summary').textContent
     const footer = screen.getByTestId('wayback-footer').textContent
     expect(footer).toMatch(/^8 snapshots total · 8 in range · checked /)
 
-    wayback.lookup.mockRejectedValueOnce(new Error('getaddrinfo ENOTFOUND web.archive.org'))
+    wayback.lookup.mockRejectedValueOnce(archiveFailure())
     fireEvent.click(screen.getByTestId('wayback-lookup-btn'))
 
     const error = await screen.findByTestId('wayback-error')

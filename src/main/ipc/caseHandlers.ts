@@ -12,7 +12,9 @@ import {
   importCaseArchive
 } from '@main/services/caseArchive'
 import { deleteDemoCase } from '@main/services/demoCase'
+import { withManifestSlot } from '@main/services/manifest'
 import type { SessionService } from '@main/services/session'
+import { deletableCaseDir, removeCaseDir } from '@main/services/storage'
 import { logger } from '@main/services/logger'
 import { ident } from '@main/services/logSafe'
 import { IpcFailure } from '@main/ipcWrap'
@@ -49,29 +51,40 @@ export function caseHandlers({
   sessionService,
   remember
 }: CasePorts): IpcHandlers<CaseChannel> {
+  // CaseWorkspace activates the Case the operator opens. Left alone after a delete, the
+  // session would stay active naming a row that no longer exists: recording would still read
+  // as on, and each automatic capture into it would fail on the captures.case_id foreign key.
+  const endSessionOf = (caseId: string): void => {
+    if (sessionService.snapshot().activeCaseId === caseId) sessionService.deactivateCase()
+  }
+
   return {
     'cases:list': () => caseRepo.listCases(),
     'cases:get': (_, id) => caseRepo.getCase(id),
     'cases:create': (_, params) => caseRepo.createCase(params),
     'cases:update': (_, params) => caseRepo.updateCase(params),
-    'cases:delete': (_, id) => {
-      const deleted = caseRepo.deleteCase(id)
-      // Clears the session for the same reason the demo delete below does.
-      if (deleted && sessionService.snapshot().activeCaseId === id) {
-        sessionService.deactivateCase()
-      }
-      return deleted
+    'cases:delete': async (_, id) => {
+      // Resolved first, so an id that names no Case directory is refused with its rows intact.
+      const caseDir = deletableCaseDir(id)
+      // On the manifest slot, so an ingest that holds it finishes and its files go too.
+      return withManifestSlot(caseDir, () => {
+        if (!caseRepo.deleteCase(id)) return false
+        endSessionOf(id)
+        try {
+          removeCaseDir(id)
+        } catch {
+          throw new IpcFailure(
+            'The case was deleted, but its files were not fully removed. ' +
+              `Check this folder and delete what is left: ${caseDir}`,
+            'CASE_FILES_LEFT'
+          )
+        }
+        return true
+      })
     },
     'cases:deleteDemo': (_, id) => {
       const deleted = deleteDemoCase(id)
-      // The tour's delete ending always removes the case the operator is looking
-      // at, and CaseWorkspace activated it on the way in. Left alone, the session
-      // would stay active naming a row that no longer exists: recording would
-      // still read as on, and each automatic capture into it would fail on the
-      // captures.case_id foreign key.
-      if (deleted && sessionService.snapshot().activeCaseId === id) {
-        sessionService.deactivateCase()
-      }
+      if (deleted) endSessionOf(id)
       return deleted
     },
     'cases:recentActivity': (_, limit) => activityRepo.listRecentActivity(limit),

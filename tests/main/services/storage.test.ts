@@ -1,8 +1,29 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'fs'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { initStorage, ensureCaseDir, getCaseStorageSize } from '@main/services/storage'
+import {
+  initStorage,
+  ensureCaseDir,
+  getCaseStorageSize,
+  removeCaseDir
+} from '@main/services/storage'
+
+// Passes through, so one test can make the removal call return without removing anything.
+vi.mock('fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs')>()
+  return { ...actual, rmSync: vi.fn(actual.rmSync) }
+})
 
 describe('storage', () => {
   let tempDir: string
@@ -34,5 +55,88 @@ describe('storage', () => {
 
   it('returns 0 for non-existent case directory', () => {
     expect(getCaseStorageSize('nonexistent')).toBe(0)
+  })
+
+  describe('removeCaseDir', () => {
+    let root: string
+
+    // The root sits one level down, so an id that climbs out has a file to hit.
+    beforeEach(() => {
+      root = join(tempDir, 'captures')
+      initStorage(root)
+      writeFileSync(join(tempDir, 'outside.txt'), 'outside')
+      mkdirSync(join(root, 'case-1', 'staging'), { recursive: true })
+      writeFileSync(join(root, 'case-1', 'page.mhtml'), 'page')
+      writeFileSync(join(root, 'case-1', 'staging', 'pooled.bin'), 'pooled')
+      mkdirSync(join(root, 'case-2'))
+      writeFileSync(join(root, 'case-2', 'manifest.jsonl'), '{}\n')
+    })
+
+    it('removes the directory with its subdirectories and leaves every other Case', () => {
+      removeCaseDir('case-1')
+      expect(readdirSync(root)).toEqual(['case-2'])
+      expect(readFileSync(join(root, 'case-2', 'manifest.jsonl'), 'utf-8')).toBe('{}\n')
+    })
+
+    it('does nothing for a directory that is not there', () => {
+      expect(() => removeCaseDir('case-3')).not.toThrow()
+      expect(readdirSync(root).sort()).toEqual(['case-1', 'case-2'])
+    })
+
+    it.each([
+      ['an empty id', () => ''],
+      ['the root itself', () => '.'],
+      ['the parent', () => '..'],
+      ['a sibling of the root', () => '../x'],
+      ['a file outside the root', () => '../outside.txt'],
+      ['a nested path', () => 'case-1/staging'],
+      ['a nested path with a backslash', () => 'case-1\\staging'],
+      ['a path back to a Case', () => 'case-2/../case-1'],
+      ['an absolute path', () => join(root, 'case-1')],
+      ['a Windows drive', () => 'C:'],
+      ['a trailing dot, which Windows drops', () => 'case-1.'],
+      ['a trailing space, which Windows drops', () => 'case-1 '],
+      ['a trailing line break', () => 'case-1\n']
+    ])('refuses %s and removes nothing', (_, id) => {
+      // On Linux these are ordinary names, so give the call something to find.
+      mkdirSync(join(root, 'case-1\\staging'), { recursive: true })
+      vi.mocked(rmSync).mockClear()
+
+      expect(() => removeCaseDir(id())).toThrow('does not name a directory in the storage root')
+
+      expect(rmSync).not.toHaveBeenCalled()
+      expect(readFileSync(join(root, 'case-1', 'page.mhtml'), 'utf-8')).toBe('page')
+      expect(existsSync(join(root, 'case-1', 'staging', 'pooled.bin'))).toBe(true)
+      expect(existsSync(join(root, 'case-1\\staging'))).toBe(true)
+      expect(existsSync(join(root, 'case-2', 'manifest.jsonl'))).toBe(true)
+      expect(existsSync(join(tempDir, 'outside.txt'))).toBe(true)
+    })
+
+    it('refuses a Case directory that is a link, leaving the link and its target', () => {
+      const target = join(tempDir, 'elsewhere')
+      mkdirSync(target)
+      writeFileSync(join(target, 'page.mhtml'), 'page')
+      symlinkSync(target, join(root, 'linked'), 'junction')
+
+      expect(() => removeCaseDir('linked')).toThrow('symbolic link')
+      expect(lstatSync(join(root, 'linked')).isSymbolicLink()).toBe(true)
+      expect(readdirSync(target)).toEqual(['page.mhtml'])
+    })
+
+    it('deletes a link inside the directory without following it', () => {
+      const target = join(tempDir, 'elsewhere')
+      mkdirSync(target)
+      writeFileSync(join(target, 'page.mhtml'), 'page')
+      symlinkSync(target, join(root, 'case-1', 'linked'), 'junction')
+
+      removeCaseDir('case-1')
+      expect(existsSync(join(root, 'case-1'))).toBe(false)
+      expect(readdirSync(target)).toEqual(['page.mhtml'])
+    })
+
+    it('throws when the removal call returns with the directory still there', () => {
+      vi.mocked(rmSync).mockImplementationOnce(() => undefined)
+      expect(() => removeCaseDir('case-1')).toThrow('was not deleted')
+    })
   })
 })

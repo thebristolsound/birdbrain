@@ -1,12 +1,12 @@
 import { app } from 'electron'
-import { existsSync, rmSync } from 'fs'
+import { existsSync } from 'fs'
 import { join } from 'path'
 import * as caseRepo from '@main/services/db/caseRepo'
 import * as tagRepo from '@main/services/db/tagRepo'
 import { importCaseArchive } from '@main/services/caseArchive'
 import { isPipelineSelfTestResidue } from '@main/services/pipelineSelfTest'
 import { getSettings, updateSettings } from '@main/services/settings'
-import { getStorageRoot } from '@main/services/storage'
+import { removeCaseDir } from '@main/services/storage'
 import { logger } from '@main/services/logger'
 import { DEMO_CASE_ARCHIVE_FILENAME, DEMO_CASE_OPERATOR_NAME } from '@shared/constants'
 
@@ -153,13 +153,12 @@ export async function seedDemoCaseIfNeeded(): Promise<DemoCaseSeedResult> {
 /**
  * Deletes a demonstration Case, artifacts included.
  *
- * `cases:delete` deliberately removes only the row and leaves the case
- * directory on disk — the right default for real evidence, and unchanged here.
- * A demonstration case is disposable, so the tour's ending leaves nothing
- * behind, which is why this is its own path rather than a flag on the ordinary
- * delete (#405, W19). "Nothing" covers the case row, the artifacts on disk and
- * the demo's own tags; what it never covers is anything the operator has since
- * attached their own evidence to.
+ * `cases:delete` removes a Case's rows and directory too, but leaves its tags,
+ * which are global. A demonstration case is disposable, so the tour's ending
+ * leaves nothing behind, which is why this is its own path rather than a flag
+ * on the ordinary delete (#405, W19). "Nothing" covers the case row, the
+ * artifacts on disk and the demo's own tags; what it never covers is anything
+ * the operator has since attached their own evidence to.
  *
  * Refuses any case whose `is_demo` is not set, so nothing an operator collected
  * can be routed through it — the tour offers this ending only on the seeded
@@ -180,12 +179,10 @@ export function deleteDemoCase(caseId: string): boolean {
   // tag itself sitting in every picker. Only ones nothing else carries go.
   tagRepo.deleteUnusedTags(tagIds)
 
-  // Rebuilt from the storage root and the id of a row that was just read back
-  // from the database, so it cannot be steered outside the root by a crafted
-  // argument. Best-effort: the row is already gone, and a directory that
-  // outlives it is an orphan the storage cleanup handles, not a failed delete.
+  // Best-effort: the row is already gone, so a directory that outlives it is
+  // logged and the delete still counts.
   try {
-    rmSync(join(getStorageRoot(), target.id), { recursive: true, force: true })
+    removeCaseDir(target.id)
   } catch (err) {
     logger.warn('demoCase', 'demoCase.artifact_cleanup_failed', undefined, err)
   }

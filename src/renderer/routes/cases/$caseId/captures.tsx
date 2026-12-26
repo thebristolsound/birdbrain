@@ -556,6 +556,7 @@ export function CapturesRoute() {
           bound to the Wayback tab rather than toggled on its own. */}
       {columns.waybackPanel && selectedCapture && (
         <WaybackPanel
+          key={selectedCapture.id}
           capture={selectedCapture}
           onClose={() => useAppStore.getState().setActiveViewerTab('screenshot')}
         />

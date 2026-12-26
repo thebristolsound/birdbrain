@@ -51,7 +51,11 @@ import {
   useSettingsMutations
 } from '@renderer/lib/api/settings'
 import { useRecaptureMutations } from '@renderer/lib/api/recapture'
+import { queryClient } from '@renderer/lib/queryClient'
+import { notify } from '@renderer/lib/notify'
 import { fakeBridge, quietVpnWarning } from '../fakeBridge'
+
+vi.mock('@renderer/lib/notify', () => ({ notify: { error: vi.fn() } }))
 
 // Build a fully-stubbed window.birdbrain whose every method records calls and
 // resolves to a sentinel value, so queryFns/mutationFns can be exercised.
@@ -314,6 +318,51 @@ describe('useCasesMutations', () => {
     expect(invalidatedKeys(invalidate)).toContainEqual(['cases'])
     // A Case's held background jobs go with it, so the status control's held count is read again.
     expect(invalidatedKeys(invalidate)).toContainEqual(['recaptureQueue'])
+  })
+
+  // On the app's own client, so a second toast from its global handler would be counted.
+  describe('when a delete fails', () => {
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children)
+
+    async function failWith(err: Error) {
+      vi.mocked(notify.error).mockClear()
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()
+      api.cases.delete.mockRejectedValue(err)
+      const { result } = renderHook(() => useCasesMutations(), { wrapper })
+      await act(async () => {
+        await expect(result.current.remove.mutateAsync('c1')).rejects.toBe(err)
+      })
+      const keys = invalidatedKeys(invalidate)
+      invalidate.mockRestore()
+      return keys
+    }
+
+    it('names the folder left behind and drops the deleted Case from the lists', async () => {
+      const message = 'The case was deleted, but its files were not fully removed: /captures/c1'
+      const err = Object.assign(new Error(message), { code: 'CASE_FILES_LEFT' })
+
+      const keys = await failWith(err)
+      expect(notify.error).toHaveBeenCalledExactlyOnceWith(message, {
+        code: 'mutation.failed',
+        cause: err
+      })
+      expect(keys).toContainEqual(['cases'])
+      expect(keys).toContainEqual(['recaptureQueue'])
+    })
+
+    it.each([
+      ['a refusal with another code', { code: 'SQLITE_BUSY' }],
+      ['an error with no code', {}]
+    ])('keeps the general sentence for %s', async (_, extra) => {
+      const err = Object.assign(new Error('Database is busy, please try again'), extra)
+
+      await failWith(err)
+      expect(notify.error).toHaveBeenCalledExactlyOnceWith("Couldn't delete case.", {
+        code: 'mutation.failed',
+        cause: err
+      })
+    })
   })
 
   // The tour's delete takes the demonstration Case's held background jobs with it too.

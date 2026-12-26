@@ -20,11 +20,16 @@ const archive = vi.hoisted(() => ({
 }))
 const deleteDemoCase = vi.hoisted(() => vi.fn())
 const ensureCaseFields = vi.hoisted(() => vi.fn())
+const storage = vi.hoisted(() => ({ deletableCaseDir: vi.fn(), removeCaseDir: vi.fn() }))
 vi.mock('@main/services/db/caseRepo', () => caseRepo)
 vi.mock('@main/services/db/activityRepo', () => ({ listRecentActivity }))
 vi.mock('@main/services/caseArchive', () => archive)
 vi.mock('@main/services/demoCase', () => ({ deleteDemoCase }))
 vi.mock('@main/services/search/fieldIndex', () => ({ ensureCaseFields }))
+vi.mock('@main/services/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@main/services/storage')>()),
+  ...storage
+}))
 
 const { caseHandlers } = await import('@main/ipc/caseHandlers')
 
@@ -55,6 +60,7 @@ describe('caseHandlers', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     ensureCaseFields.mockResolvedValue(undefined)
+    storage.deletableCaseDir.mockImplementation((id: string) => `/storage/${id}`)
   })
 
   describe('cases:exportArchive', () => {
@@ -221,23 +227,23 @@ describe('caseHandlers', () => {
   })
 
   describe('deleting a Case', () => {
-    it('ends the session when the deleted Case was the active one', () => {
+    it('ends the session when the deleted Case was the active one', async () => {
       const { sessionService, caller, handlers } = setup('case-1')
       caseRepo.deleteCase.mockReturnValue(true)
       deleteDemoCase.mockReturnValue(true)
 
-      expect(handlers['cases:delete'](caller, 'case-1')).toBe(true)
+      await expect(handlers['cases:delete'](caller, 'case-1')).resolves.toBe(true)
       expect(handlers['cases:deleteDemo'](caller, 'case-1')).toBe(true)
       expect(sessionService.deactivateCase).toHaveBeenCalledTimes(2)
     })
 
-    it('leaves the session alone for another Case, or when nothing was deleted', () => {
+    it('leaves the session alone for another Case, or when nothing was deleted', async () => {
       const { sessionService, caller, handlers } = setup('case-1')
       caseRepo.deleteCase.mockReturnValueOnce(true).mockReturnValueOnce(false)
       deleteDemoCase.mockReturnValue(false)
 
-      expect(handlers['cases:delete'](caller, 'case-9')).toBe(true)
-      expect(handlers['cases:delete'](caller, 'case-1')).toBe(false)
+      await expect(handlers['cases:delete'](caller, 'case-9')).resolves.toBe(true)
+      await expect(handlers['cases:delete'](caller, 'case-1')).resolves.toBe(false)
       expect(handlers['cases:deleteDemo'](caller, 'case-1')).toBe(false)
       expect(sessionService.deactivateCase).not.toHaveBeenCalled()
     })

@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { join, resolve } from 'path'
 import { tmpdir } from 'os'
 
@@ -29,6 +37,7 @@ import { listExhibits } from '@main/services/db/exhibitRepo'
 import { createNote } from '@main/services/db/noteRepo'
 import { addTagToCapture, createTag, listTags } from '@main/services/db/tagRepo'
 import { initStorage, ensureCaseDir, getStorageRoot } from '@main/services/storage'
+import { logger } from '@main/services/logger'
 import { initSettings, getSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { initSigningKey, resetSigningKey } from '@main/services/signingKey'
@@ -480,7 +489,6 @@ describe('demo case deletion', () => {
 
     expect(deleteDemoCase(c.id)).toBe(true)
     expect(getCase(c.id)).toBeUndefined()
-    // The whole point of the separate path: cases:delete leaves this behind.
     expect(existsSync(caseDir)).toBe(false)
   })
 
@@ -531,6 +539,26 @@ describe('demo case deletion', () => {
 
     expect(deleteDemoCase(c.id)).toBe(true)
     expect(existsSync(join(getStorageRoot(), c.id))).toBe(false)
+  })
+
+  it('counts as deleted, and logs, when the case directory cannot be removed', () => {
+    const c = createCase({ name: 'Demo' })
+    setCaseDemo(c.id, true)
+    const elsewhere = join(tempDir, 'elsewhere')
+    mkdirSync(elsewhere)
+    symlinkSync(elsewhere, join(getStorageRoot(), c.id), 'junction')
+    const warn = vi.spyOn(logger, 'warn')
+
+    expect(deleteDemoCase(c.id)).toBe(true)
+    expect(getCase(c.id)).toBeUndefined()
+    expect(existsSync(elsewhere)).toBe(true)
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      'demoCase',
+      'demoCase.artifact_cleanup_failed',
+      undefined,
+      expect.any(Error)
+    )
+    warn.mockRestore()
   })
 
   it('clears the flag again when asked', () => {

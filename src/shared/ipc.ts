@@ -1263,11 +1263,12 @@ export interface IpcInvokeContract {
   'cases:get': { args: [id: string]; result: Case | undefined }
   'cases:create': { args: [params: CreateCaseParams]; result: Case }
   'cases:update': { args: [params: UpdateCaseParams]; result: Case | undefined }
+  // Removes the Case's rows, then its directory (#816). Rejects with code
+  // CASE_FILES_LEFT, naming the directory, when the rows went and it did not.
   'cases:delete': { args: [id: string]; result: boolean }
-  // Removes the seeded demonstration case AND its artifacts (#405, W19).
-  // Separate from cases:delete, which leaves the case directory alone because
-  // that is the right default for real evidence. Refuses any case that is not
-  // flagged `is_demo`, returning false.
+  // Removes the seeded demonstration case and its artifacts (#405, W19).
+  // Separate from cases:delete because it also drops the tags only the demo
+  // carries. Refuses any case that is not flagged `is_demo`, returning false.
   'cases:deleteDemo': { args: [id: string]; result: boolean }
   'cases:exportArchive': { args: [caseId: string]; result: ArchiveExportResult }
   'cases:inspectArchive': { args: []; result: ArchiveInspectReport | null }

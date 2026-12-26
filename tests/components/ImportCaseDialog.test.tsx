@@ -373,6 +373,75 @@ describe('ImportCaseDialog', () => {
   })
 })
 
+// jsdom lays nothing out, so these read the structure: which element scrolls, and what sits
+// outside it (#1539). `e2e/case-archive.spec.ts` checks the rendered result at 900 by 600.
+describe('ImportCaseDialog layout', () => {
+  const failing = makeReport({
+    verification: {
+      overallValid: false,
+      chainValid: false,
+      chainReason: 'signature mismatch',
+      artifactCount: 42,
+      artifactFailureCount: 2,
+      captureCount: 42,
+      captureHashFailureCount: 1
+    }
+  })
+
+  beforeEach(() => {
+    importMutateSpy.mockReset()
+    importIsPending = false
+    fakeBridge({ onArchiveProgress: vi.fn(() => vi.fn()) })
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  function scrollingAncestor(el: HTMLElement): HTMLElement | null {
+    const dialog = screen.getByRole('dialog')
+    for (let node = el.parentElement; node && dialog.contains(node); node = node.parentElement) {
+      if (/(^|\s)overflow-(y-)?(auto|scroll)(\s|$)/.test(node.getAttribute('class') ?? '')) {
+        return node
+      }
+    }
+    return null
+  }
+
+  it('scrolls the findings and keeps the heading and both buttons outside them', () => {
+    render(<ImportCaseDialog report={failing} onClose={vi.fn()} />)
+
+    const body = scrollingAncestor(screen.getByText('Verification failed'))
+    expect(body).not.toBeNull()
+    expect(scrollingAncestor(screen.getByRole('checkbox'))).toBe(body)
+    expect(scrollingAncestor(screen.getByText('Investigation into shell companies'))).toBe(body)
+    expect(scrollingAncestor(screen.getByText('Import Case Archive'))).toBeNull()
+    expect(scrollingAncestor(screen.getByText('Cancel'))).toBeNull()
+    expect(scrollingAncestor(screen.getByText('Import case'))).toBeNull()
+  })
+
+  it('shows the running progress outside the findings', () => {
+    importIsPending = true
+    render(<ImportCaseDialog report={failing} onClose={vi.fn()} />)
+
+    expect(scrollingAncestor(screen.getByText('Verification failed'))).not.toBeNull()
+    expect(scrollingAncestor(screen.getByRole('progressbar'))).toBeNull()
+  })
+
+  it('shows an import error outside the findings, capped and scrolling on its own', async () => {
+    importMutateSpy.mockRejectedValueOnce(new Error('disk full'))
+    render(<ImportCaseDialog report={failing} onClose={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByText('Import case'))
+
+    const error = await screen.findByText('disk full')
+    expect(scrollingAncestor(error)).toBeNull()
+    expect(error.className).toMatch(/(^|\s)max-h-/)
+    expect(error.className).toMatch(/(^|\s)overflow-y-auto(\s|$)/)
+  })
+})
+
 // Focus, Tab and Escape only (#1536). The tamper override and the import call
 // are pinned above; these pin that the keyboard reaches neither by accident.
 describe('ImportCaseDialog keyboard', () => {
@@ -443,6 +512,21 @@ describe('ImportCaseDialog keyboard', () => {
     fireEvent.keyDown(checkbox, { key: 'Tab', shiftKey: true })
     expect(document.activeElement).toBe(cancel)
     expect(checkbox.checked).toBe(false)
+  })
+
+  // A report with no override holds no control, and the trap skips the browser's own Tab stop on
+  // a scrolling box, so without one here the keyboard could not scroll the report (#1539).
+  it('makes a report with no override a Tab stop, and lands on Cancel all the same', () => {
+    render(<ImportCaseDialog report={makeReport()} onClose={vi.fn()} />)
+    const importCase = screen.getByText('Import case')
+    expect(document.activeElement).toBe(screen.getByText('Cancel'))
+
+    importCase.focus()
+    fireEvent.keyDown(importCase, { key: 'Tab' })
+    const report = document.activeElement as HTMLElement
+    expect(report.contains(screen.getByTestId('archive-checks-passed'))).toBe(true)
+    fireEvent.keyDown(report, { key: 'Tab' })
+    expect(document.activeElement).toBe(screen.getByText('Cancel'))
   })
 
   it('hands focus back to the opener when the parent unmounts it', () => {

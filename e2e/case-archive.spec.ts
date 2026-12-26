@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { CAPTURE_SERVER_BASE_URL } from '@shared/constants'
+import type { ArchiveInspectReport } from '@shared/types'
 
 type Page = import('@playwright/test').Page
 type ElectronApplication = import('@playwright/test').ElectronApplication
@@ -69,6 +70,172 @@ async function stubOpenDialog(electronApp: ElectronApplication, filePath: string
     dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] })
   }, filePath)
 }
+
+const FAILED_ARCHIVE: ArchiveInspectReport = {
+  archivePath: '/e2e/failed.birdbrain',
+  schemaVersion: 12,
+  exportedAt: '2026-06-01T00:00:00.000Z',
+  toolVersion: '1.0.1',
+  caseName: 'Failed Archive Case',
+  caseDescription: 'Investigation into shell companies',
+  sourceInstallationId: '3f0c1f52-6f0e-4f59-9a36-0d2c5b1f7a11',
+  sourceOperatorName: 'E2E Test Operator',
+  counts: {
+    captures: 42,
+    notes: 3,
+    tags: 5,
+    selectors: 2,
+    annotations: 1,
+    extractedData: 7,
+    archiveRefs: 0
+  },
+  verification: {
+    overallValid: false,
+    chainValid: false,
+    chainReason: 'Chain link broken',
+    artifactCount: 42,
+    artifactFailureCount: 2,
+    captureCount: 42,
+    captureHashFailureCount: 1
+  }
+}
+
+const LONG_FAILED_ARCHIVE: ArchiveInspectReport = {
+  ...FAILED_ARCHIVE,
+  caseDescription: 'Investigation into shell companies and their nominee directors. '.repeat(20),
+  verification: {
+    ...FAILED_ARCHIVE.verification,
+    chainReason: 'entry 12 names a chain that is not present or did not verify; '.repeat(12)
+  }
+}
+
+// Main answers the archive picker with `report`, so no broken archive has to be built.
+async function standInForInspect(
+  app: ElectronApplication,
+  report: ArchiveInspectReport
+): Promise<void> {
+  await app.evaluate(({ ipcMain }, data) => {
+    ipcMain.removeHandler('cases:inspectArchive')
+    ipcMain.handle('cases:inspectArchive', () => ({ ok: true, data }))
+  }, report)
+}
+
+// An import that reports its progress, waits for `failImport`, then fails with `error`.
+async function standInForFailingImport(app: ElectronApplication, error: string): Promise<void> {
+  await app.evaluate(({ ipcMain }, message) => {
+    ipcMain.removeHandler('cases:importArchive')
+    ipcMain.handle('cases:importArchive', async (event) => {
+      event.sender.send('event:archiveProgress', { step: 'Writing captures', percent: 45 })
+      await new Promise<void>((resolve) => {
+        ;(globalThis as { e2eFailImport?: () => void }).e2eFailImport = resolve
+      })
+      return { ok: false, error: message }
+    })
+  }, error)
+}
+
+async function failImport(app: ElectronApplication): Promise<void> {
+  await app.evaluate(() => (globalThis as { e2eFailImport?: () => void }).e2eFailImport?.())
+}
+
+// The import dialog at the smallest window the app allows, opened from the dashboard.
+async function openImportAtMinimumSize(
+  app: ElectronApplication,
+  page: Page,
+  report: ArchiveInspectReport
+): Promise<import('@playwright/test').Locator> {
+  // The outer size, as the Operator sets it: a content size under the minimum is refused.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600))
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(900)
+  await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(600)
+  await standInForInspect(app, report)
+  await page.getByTestId('import-case-btn').click()
+  const dialog = page.getByRole('dialog', { name: 'Import Case Archive' })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+async function expectHeadingAndActionsInView(
+  dialog: import('@playwright/test').Locator
+): Promise<void> {
+  await expect(dialog.getByRole('heading', { name: 'Import Case Archive' })).toBeInViewport({
+    ratio: 1
+  })
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 })
+  await expect(dialog.getByRole('button', { name: /^Import/ })).toBeInViewport({ ratio: 1 })
+}
+
+test.describe('Import dialog at the minimum window size', () => {
+  test('a failed archive scrolls to its override and leaves the buttons in view', async ({
+    electronApp,
+    page
+  }) => {
+    const dialog = await openImportAtMinimumSize(electronApp, page, FAILED_ARCHIVE)
+    await expectHeadingAndActionsInView(dialog)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+
+    await openImportAtMinimumSize(electronApp, page, LONG_FAILED_ARCHIVE)
+    await expectHeadingAndActionsInView(dialog)
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+
+    // The report opens at its top, with the override below the fold.
+    await expect(dialog.getByText('Failed Archive Case')).toBeInViewport({ ratio: 1 })
+    const override = dialog.getByRole('checkbox')
+    const importCase = dialog.getByRole('button', { name: 'Import case' })
+    await expect(override).not.toBeInViewport()
+    await expect(importCase).toBeDisabled()
+
+    await dialog.getByText('Failed Archive Case').hover()
+    await page.mouse.wheel(0, 3000)
+    await expect(override).toBeInViewport({ ratio: 1 })
+    await expectHeadingAndActionsInView(dialog)
+
+    // Only after the wheel has shown it: a Playwright check scrolls its target into view.
+    await override.check()
+    await expect(importCase).toBeEnabled()
+  })
+
+  test('a running and then failed import shows without scrolling', async ({
+    electronApp,
+    page
+  }) => {
+    await standInForFailingImport(electronApp, 'The archive could not be read. '.repeat(60))
+    const dialog = await openImportAtMinimumSize(electronApp, page, LONG_FAILED_ARCHIVE)
+    await expectHeadingAndActionsInView(dialog)
+    const body = dialog.getByTestId('import-dialog-scroll')
+    await dialog.getByRole('checkbox').check()
+    await body.evaluate((el) => el.scrollTo(0, 0))
+
+    await dialog.getByRole('button', { name: 'Import case' }).click()
+    await expect(dialog.getByText('Writing captures')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByRole('progressbar')).toBeInViewport({ ratio: 1 })
+    await expectHeadingAndActionsInView(dialog)
+
+    await failImport(electronApp)
+    const error = dialog.getByTestId('import-error')
+    await expect(error).toBeInViewport({ ratio: 1 })
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(0)
+    await expectHeadingAndActionsInView(dialog)
+
+    // The toast that reports the same failure rests clear of the buttons.
+    const toast = page.locator('[data-sonner-toast][data-mounted="true"]')
+    await expect(toast).toContainText('import case archive')
+    await toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+    const buttons = await dialog.getByRole('button', { name: 'Import case' }).boundingBox()
+    const notice = await toast.boundingBox()
+    expect(buttons!.y + buttons!.height).toBeLessThanOrEqual(notice!.y)
+
+    // The error scrolls inside its own cap, so its last line is a wheel away.
+    expect(await error.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+    await error.hover()
+    await page.mouse.wheel(0, 3000)
+    await expect
+      .poll(() => error.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(1)
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(0)
+  })
+})
 
 test.describe('Case archive export/import round-trip', () => {
   test('exports a case to .birdbrain and imports it as a new case', async ({

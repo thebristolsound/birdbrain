@@ -211,7 +211,9 @@ export function summarizeVerdict(
 }
 
 export function describeSigner(segment: ManifestSignerSegment): string {
+  const range = `seq ${segment.fromIndex}–${segment.toIndex}`
+  if (segment.source === 'unsigned') return `${range}: no signature`
   const who = segment.source === 'local' ? 'this installation' : 'embedded import key'
   const fp = segment.fingerprint ? short(segment.fingerprint) : 'unreadable key'
-  return `seq ${segment.fromIndex}–${segment.toIndex}: ${fp} (${who})`
+  return `${range}: ${fp} (${who})`
 }

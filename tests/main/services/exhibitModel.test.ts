@@ -94,7 +94,7 @@ import { downgradeToVersion10 } from '../../helpers/archiveDerivedFiles'
 //      discriminator, each carrying whether its bytes are on disk (X16).
 //   4. SIGNERS. `manifest:snapshot` reports one fingerprint per signing
 //      segment, so an imported Case's two keys are never collapsed into one
-//      unspecified signer (X36).
+//      unspecified signer (X36), and entries nobody signed get no key (#2593).
 //
 // A failure in 1 or 2 means an Exhibit Number or a Derived File in an existing
 // Case would change or lose its anchoring — that is the finding, not the test.
@@ -163,6 +163,24 @@ function spkiFingerprint(pem: string): string {
   return createHash('sha256')
     .update(createPublicKey(pem).export({ type: 'spki', format: 'der' }))
     .digest('hex')
+}
+
+// Appends one hash-linked schema-1 line, the form entries took before Birdbrain
+// signed them. A `signature` in `body` stays out of the hash, as in verify-core.
+function appendUnsignedLine(caseDir: string, body: Record<string, unknown>): void {
+  const lines = manifestLines(caseDir)
+  const { signature, ...hashed } = body
+  const full = {
+    ...hashed,
+    schemaVersion: 1,
+    index: lines.length,
+    prevHash: (lines.at(-1)?.entryHash as string | undefined) ?? ''
+  }
+  const entryHash = createHash('sha256').update(canonicalStringify(full)).digest('hex')
+  appendFileSync(
+    join(caseDir, MANIFEST_FILENAME),
+    JSON.stringify({ ...full, entryHash, signature }) + '\n'
+  )
 }
 
 // Every ingest in this file goes through one helper so the required
@@ -1676,6 +1694,131 @@ describe('exhibit model', () => {
           source: 'local'
         }
       ])
+    })
+
+    it('gives unsigned entries their own segment on a verified chain (#2593)', async () => {
+      const operator = {
+        caseId,
+        operatorId: 'op-1',
+        operatorName: 'Test Operator',
+        toolVersion: TOOL_VERSION
+      }
+      appendUnsignedLine(caseDir, {
+        type: 'capture',
+        captureId: 'v1-capture',
+        url: 'https://example.com/v1',
+        timestamp: '2026-04-05T12:00:00.000Z',
+        contentHash: 'a'.repeat(64),
+        sizeBytes: 1,
+        ...operator
+      })
+      appendUnsignedLine(caseDir, {
+        type: 'deletion',
+        captureId: 'v1-capture',
+        timestamp: '2026-04-05T12:01:00.000Z',
+        contentHash: 'a'.repeat(64),
+        // verify-core never checks a v1 entry's signature, so carrying one must
+        // not earn it a key.
+        signature: 'never checked',
+        ...operator
+      })
+      for (const n of [2, 3]) {
+        await ingestInto(caseId, {
+          url: `https://example.com/signed-${n}`,
+          title: `Signed ${n}`,
+          timestamp: `2026-04-05T12:0${n}:00.000Z`
+        })
+      }
+
+      const snapshot = getManifestSnapshot(caseId)
+
+      expect(snapshot.chain).toEqual({ valid: true })
+      expect(
+        snapshot.entries.map((line) =>
+          line.parsed ? [line.entry.type, line.entry.schemaVersion > 1] : 'unparsed'
+        )
+      ).toEqual([
+        ['capture', false],
+        ['deletion', false],
+        ['capture', true],
+        ['capture', true]
+      ])
+      expect(snapshot.signers).toEqual([
+        { fromIndex: 0, toIndex: 1, fingerprint: null, source: 'unsigned' },
+        {
+          fromIndex: 2,
+          toIndex: 3,
+          fingerprint: spkiFingerprint(getPublicKeyPem()),
+          source: 'local'
+        }
+      ])
+    })
+
+    describe('signerSegments with unsigned entries (#2593)', () => {
+      const sourcePem = generateKeyPairSync('rsa', {
+        modulusLength: 2048,
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+      }).publicKey
+
+      // Only `type`, `schemaVersion` and `sourcePublicKeyPem` are read.
+      function chainOf(...kinds: Array<'v1' | 'signed' | 'import'>): ManifestSnapshotEntry[] {
+        return kinds.map((kind, index) => ({
+          index,
+          parsed: true,
+          entry: (kind === 'import'
+            ? { type: 'import', schemaVersion: 2, sourcePublicKeyPem: sourcePem }
+            : { type: 'capture', schemaVersion: kind === 'v1' ? 1 : 2 }) as unknown as ManifestEntry
+        }))
+      }
+      const unsigned = (fromIndex: number, toIndex: number) => ({
+        fromIndex,
+        toIndex,
+        fingerprint: null,
+        source: 'unsigned'
+      })
+      const embedded = (fromIndex: number, toIndex: number) => ({
+        fromIndex,
+        toIndex,
+        fingerprint: spkiFingerprint(sourcePem),
+        source: 'embedded'
+      })
+      const local = (fromIndex: number, toIndex: number) => ({
+        fromIndex,
+        toIndex,
+        fingerprint: spkiFingerprint(getPublicKeyPem()),
+        source: 'local'
+      })
+
+      it('gives the import key only the signed entries before its boundary', () => {
+        expect(
+          signerSegments(
+            chainOf('v1', 'v1', 'signed', 'signed', 'import', 'signed'),
+            getPublicKeyPem()
+          )
+        ).toEqual([unsigned(0, 1), embedded(2, 3), local(4, 5)])
+      })
+
+      it('reports no embedded segment when every entry before the import is unsigned', () => {
+        expect(signerSegments(chainOf('v1', 'v1', 'import', 'signed'), getPublicKeyPem())).toEqual([
+          unsigned(0, 1),
+          local(2, 3)
+        ])
+      })
+
+      // verify-core refuses this shape as a downgrade, so no verified chain holds
+      // it and only a direct call can cover it.
+      it('gives the local key none of the unsigned entries after the import', () => {
+        expect(
+          signerSegments(chainOf('signed', 'import', 'v1', 'v1', 'signed'), getPublicKeyPem())
+        ).toEqual([embedded(0, 0), local(1, 1), unsigned(2, 3), local(4, 4)])
+      })
+
+      it('reports one unsigned segment and no key for an all-unsigned chain', () => {
+        expect(signerSegments(chainOf('v1', 'v1', 'v1'), getPublicKeyPem())).toEqual([
+          unsigned(0, 2)
+        ])
+      })
     })
 
     it('reports no signer for an empty manifest and a null fingerprint for an unreadable key', () => {

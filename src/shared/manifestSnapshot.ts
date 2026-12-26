@@ -5,22 +5,25 @@ import type { ExhibitCitationRule } from '@shared/exhibitCitation'
 // it names `ManifestEntry`, and `schemas.ts` imports `types.ts` — putting it
 // there would close an import cycle `lint:boundaries` rejects.
 
-// One stretch of the chain verified under a single key. An imported Case is
-// multi-signer: entries before each `import` boundary verify under the key that
-// boundary embeds, and entries after the last boundary under the local key. A
-// single fingerprint would describe such a chain wrongly, which is why this is
-// a list and never one field.
+// One stretch of the chain verified under a single key, or one stretch of
+// schema-1 entries, on which no signature is checked. An imported Case is
+// multi-signer: signed entries before each `import` boundary verify under the
+// key that boundary embeds, and signed entries after the last boundary under
+// the local key. A single fingerprint would describe such a chain wrongly,
+// which is why this is a list and never one field.
 export interface ManifestSignerSegment {
-  // Inclusive 0-based entry range this key covers.
+  // Inclusive 0-based entry range this segment covers.
   fromIndex: number
   toIndex: number
   // SHA-256 of the key's DER SubjectPublicKeyInfo, lowercase hex. Null when the
   // key could not be parsed — reported rather than omitted, so a segment is
-  // never silently attributed to a signer it does not describe.
+  // never silently attributed to a signer it does not describe — and always
+  // null when `source` is 'unsigned', where there is no key to report.
   fingerprint: string | null
   // 'local' = this installation's signing key; 'embedded' = the key carried by
-  // the `import` entry that closes the segment.
-  source: 'local' | 'embedded'
+  // the `import` entry that closes the segment; 'unsigned' = schema-1 entries,
+  // written before Birdbrain signed entries.
+  source: 'local' | 'embedded' | 'unsigned'
 }
 
 // The chain verdict as the read path reports it. FOUR outcomes, not two:

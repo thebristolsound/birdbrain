@@ -169,13 +169,40 @@ function fingerprintPem(pem: string): string | null {
   }
 }
 
-// One signer segment per stretch of chain verified under one key (X36).
+// Cuts the schema-1 entries out of a stretch `signerSegments` gave one key. They
+// were written before Birdbrain signed entries and verify-core checks no
+// signature on them, so naming that key would state a signer nobody verified
+// (#2593). The schema version decides, not the `signature` field: a v1 entry
+// that carries one passes verify-core unchecked. A line that did not parse
+// keeps the stretch's key.
+function splitUnsigned(
+  entries: ManifestSnapshotEntry[],
+  stretch: ManifestSignerSegment
+): ManifestSignerSegment[] {
+  const parts: ManifestSignerSegment[] = []
+  for (let index = stretch.fromIndex; index <= stretch.toIndex; index++) {
+    const line = entries[index]
+    const unsigned = line.parsed && line.entry.schemaVersion === 1
+    const last = parts.at(-1)
+    if (last && (last.source === 'unsigned') === unsigned) {
+      last.toIndex = index
+    } else if (unsigned) {
+      parts.push({ fromIndex: index, toIndex: index, fingerprint: null, source: 'unsigned' })
+    } else {
+      parts.push({ ...stretch, fromIndex: index, toIndex: index })
+    }
+  }
+  return parts
+}
+
+// One signer segment per stretch of chain verified under one key (X36), and one
+// per stretch of entries that carry no verified signature (`splitUnsigned`).
 //
 // The segmentation mirrors verify-core's key rule exactly: an `import` entry's
 // embedded key covers everything strictly BEFORE it, and the entries after the
-// last boundary verify under the local key. A Case that arrived by archive
-// import therefore yields two segments, and a multi-hop A -> B -> C import
-// yields three. Reporting one unspecified signer for such a chain would
+// last boundary verify under the local key. A fully signed Case that arrived by
+// archive import therefore yields two segments, and a multi-hop A -> B -> C
+// import yields three. Reporting one unspecified signer for such a chain would
 // describe it wrongly, which is why this is never a single field.
 //
 // Call this ONLY on a chain that verified. The boundaries come out of `import`
@@ -220,7 +247,7 @@ export function signerSegments(
       source: 'local'
     })
   }
-  return segments
+  return segments.flatMap((segment) => splitUnsigned(entries, segment))
 }
 
 function parseEntries(raw: Record<string, unknown>[]): ManifestSnapshotEntry[] {

@@ -388,4 +388,10 @@ describe('describeSigner', () => {
       'seq 4–5: unreadable key (this installation)'
     )
   })
+
+  it('names no key for entries nobody signed', () => {
+    expect(
+      describeSigner({ fromIndex: 0, toIndex: 2, fingerprint: null, source: 'unsigned' })
+    ).toBe('seq 0–2: no signature')
+  })
 })

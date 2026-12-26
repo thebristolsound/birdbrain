@@ -482,13 +482,17 @@ export function StartDialog() {
                 </dd>
                 <dt className="flex items-center gap-1.5 pt-1.5 text-text-muted">
                   <label htmlFor="launch-persona-select">Persona</label>
-                  {persona && <InfoTip text={PERSONA_LAUNCHED_LIMITS.join(' ')} />}
+                  {persona && (
+                    <InfoTip id="launch-persona-limits" text={PERSONA_LAUNCHED_LIMITS.join(' ')} />
+                  )}
                 </dt>
                 <dd>
                   <select
                     id="launch-persona-select"
                     value={persona?.id ?? ''}
-                    aria-describedby="launch-profile-note"
+                    aria-describedby={
+                      persona ? 'launch-profile-note launch-persona-limits' : 'launch-profile-note'
+                    }
                     onChange={(e) => setPickedPersonaId(e.target.value)}
                     className="h-7 w-full rounded border border-input bg-surface px-2 text-xs text-text-primary"
                   >

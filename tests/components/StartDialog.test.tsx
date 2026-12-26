@@ -444,8 +444,13 @@ describe('StartDialog: the Persona picker', () => {
     'A cookie with no expiry date may be gone once the launched browser closes. ' +
     'Signing in by hand in a launched browser does not carry over to background Captures.'
 
-  const describedBy = (field: HTMLElement): string | null | undefined =>
-    document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent
+  // What a screen reader reads after the field's name: each described node's name, else its text.
+  const describedBy = (field: HTMLElement): string =>
+    (field.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id))
+      .map((node) => node?.getAttribute('aria-label') ?? node?.textContent)
+      .join(' ')
 
   async function personaSelect(body: HTMLElement): Promise<HTMLSelectElement> {
     await within(body).findByRole('option', { name: 'Pier Clerk' })
@@ -477,7 +482,7 @@ describe('StartDialog: the Persona picker', () => {
     const body = await dialog()
     const select = await personaSelect(body)
     fireEvent.change(select, { target: { value: DOCK.id } })
-    expect(describedBy(select)).toBe('Profile kept on close')
+    expect(describedBy(select)).toBe(`Profile kept on close ${LIMITS}`)
     expect(body.textContent).not.toContain('deleted on close')
     // #1833, accepted answer 3: the Personas screen's two limits, where signing in by hand begins.
     // They are behind the "i" beside the label, and not in the form's text.
@@ -499,7 +504,7 @@ describe('StartDialog: the Persona picker', () => {
     const select = await personaSelect(body)
     fireEvent.change(select, { target: { value: DOCK.id } })
     fireEvent.click(await portModeBox(body))
-    expect(describedBy(select)).toBe('Profile kept on close')
+    expect(describedBy(select)).toBe(`Profile kept on close ${LIMITS}`)
     // The accounts the kept profile already holds are exposed, not only those signed in now.
     expect(within(body).getByTestId('launch-port-mode-warning').textContent).toContain(
       "That includes every account already signed in on a Persona's profile, not only the " +

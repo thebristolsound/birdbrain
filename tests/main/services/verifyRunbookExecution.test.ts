@@ -34,6 +34,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import { KEY_COMPARISON } from '@main/services/verifyProcedure'
 import { buildVerifyRunbook } from '@main/services/verifyRunbook'
+import { VERIFY_SCRIPT } from '@main/services/verifyScript'
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { canonicalStringify } from '@shared/verify'
 import { PACKAGE_ROOT_FILES } from '../../../src/packages/evidence-package-layout/index'
@@ -78,6 +79,17 @@ import {
   RECEIPT_OWNER_ID,
   writeReceiptPackage
 } from '../../helpers/receiptPackage'
+import {
+  chainText,
+  dropExportEntry,
+  dropTimestamps,
+  firstFormCapture,
+  forgeUnsignedCapture,
+  makePreSigningPackage,
+  readEntries,
+  relinkExportEntry,
+  writeManifest
+} from '../../helpers/unsignedChain'
 import { getPublicKeyPem } from '@main/services/signingKey'
 import { CaptureInventorySchema, ScrollToLoadRecordSchema } from '@shared/schemas'
 
@@ -718,6 +730,58 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     (line: string): string =>
       line.replace(/"index":1(?=[,}])/, `"index":${literal}`)
 
+  /**
+   * #2604: a row for a package holding one unsigned capture entry whose
+   * schemaVersion is not 1. The chain holds no signature: a changed entry body
+   * moves its entryHash and would break every later signed entry.
+   */
+  const unsignedVersionRow = (label: string, schemaVersion: unknown, says: string) => ({
+    name: `an unsigned entry whose schemaVersion is ${label}`,
+    build: () => {
+      const dir = corruptedCopy(`unsigned-version-${label.replace(/\W+/g, '-')}`)
+      dropExportEntry(dir)
+      dropTimestamps(dir)
+      writeManifest(dir, chainText([{ ...firstFormCapture(dir), schemaVersion }]), 1)
+      return dir
+    },
+    binary: 'fail' as const,
+    script: 'fail' as const,
+    steps: [2],
+    says: [
+      'FAIL [step 2] entry 0 carries no signature: only an entry at schemaVersion 1 may be ' +
+        `unsigned, and ${says}`
+    ],
+    binaryFails: { name: 'manifest chain', reason: 'Invalid entry shape (at index 0)' }
+  })
+
+  /** What both verifiers and the runbook say of an unsigned entry of another type. */
+  const unsignedType = (index: number, type: string): string =>
+    `FAIL [step 2] entry ${index} carries no signature: only a capture or deletion entry may be ` +
+    `unsigned, and its type is "${type}"`
+
+  /** Every entry of `dir` in an unsigned form at version 1, which only a capture ever had. */
+  const everyEntryUnsigned = (dir: string): string =>
+    chainText(
+      readEntries(dir).map((entry) =>
+        entry.type === 'capture' ? firstFormCapture(dir) : { ...entry, schemaVersion: 1 }
+      )
+    )
+
+  const NO_SIGNED_ENTRY = {
+    binary: 'no signed entry' as const,
+    script: 'no signed entry' as const,
+    steps: [],
+    says: [
+      '   no entry in manifest.jsonl is signed\n',
+      'verify.sh: NO SIGNED ENTRY - nothing failed, but no entry in manifest.jsonl is signed, so ' +
+        'anyone could have written the chain.\n',
+      'verify.sh: NO SIGNED ENTRY - nothing failed, but no entry in manifest.jsonl is signed.\n' +
+        'Anyone could have written this chain'
+    ],
+    saysNot: ['PASS', 'FAIL', 'tamper', 'alter']
+  }
+  const CUT_SHORT = 'entries may have been removed from the end of the chain'
+
   const CONFORMANCE: ConformanceRow[] = [
     {
       name: 'the good package',
@@ -863,6 +927,178 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         '1 entr(ies) carry no signature, so step 2 does not cover them'
       ],
       saysNot: ['tampering']
+    },
+    {
+      // #2604. The entry's own hash holds, since it leaves the signature out,
+      // so the chain and the signed export entry still verify.
+      name: 'entry 0 at schemaVersion 2 with its signature removed',
+      build: () => {
+        const dir = corruptedCopy('unsigned-first-entry')
+        const bodies = readEntries(dir)
+        bodies[0] = { ...firstFormCapture(dir), schemaVersion: 2 }
+        dropExportEntry(dir)
+        writeManifest(
+          dir,
+          chainText(bodies, (body) => body !== bodies[0]),
+          1
+        )
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [2],
+      says: [
+        'FAIL [step 2] entry 0 carries no signature: only an entry at schemaVersion 1 may be ' +
+          'unsigned, and its schemaVersion is 2'
+      ],
+      binaryFails: { name: 'manifest chain', reason: 'Invalid signature (at index 0)' }
+    },
+    {
+      name: 'every signature removed at schemaVersion 2',
+      build: () => {
+        const dir = corruptedCopy('unsigned-throughout')
+        const bodies = [
+          firstFormCapture(dir),
+          ...readEntries(dir).filter(({ type }) => type === 'timestamp')
+        ].map((body) => ({ ...body, schemaVersion: 2 }))
+        expect(bodies).toHaveLength(2)
+        dropExportEntry(dir)
+        writeManifest(dir, chainText(bodies), 1)
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [2],
+      says: [0, 1].map(
+        (index) =>
+          `FAIL [step 2] entry ${index} carries no signature: only an entry at schemaVersion 1 ` +
+          'may be unsigned, and its schemaVersion is 2'
+      ),
+      binaryFails: { name: 'manifest chain', reason: 'Invalid signature (at index 0)' }
+    },
+    unsignedVersionRow('absent', undefined, 'it states no schemaVersion'),
+    unsignedVersionRow('a string', '1', 'its schemaVersion is "1"'),
+    unsignedVersionRow('0', 0, 'its schemaVersion is 0'),
+    unsignedVersionRow('fractional', 1.5, 'its schemaVersion is 1.5'),
+    {
+      // Control: a Case begun before entries were signed and continued after.
+      name: 'entries at schemaVersion 1 followed by signed ones',
+      build: () => {
+        const dir = corruptedCopy('signed-later')
+        const bodies = readEntries(dir)
+        bodies[0] = firstFormCapture(dir)
+        dropExportEntry(dir)
+        writeManifest(
+          dir,
+          chainText(bodies, (body) => body !== bodies[0]),
+          1
+        )
+        return dir
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: ['verify.sh: PASS', '1 entr(ies) carry no signature, so step 2 does not cover them'],
+      saysNot: ['FAIL', 'is signed']
+    },
+    // #2614's table: what someone without the signing key can do to a package.
+    {
+      name: 'only the capture entry, unsigned at version 1 with its page, URL and time replaced',
+      build: () => {
+        const dir = corruptedCopy('forged-unsigned-capture')
+        forgeUnsignedCapture(dir)
+        return dir
+      },
+      ...NO_SIGNED_ENTRY
+    },
+    {
+      name: 'that capture entry with the original page and its unsigned token entry kept',
+      build: () => {
+        const dir = corruptedCopy('forged-with-token')
+        const capture = { ...firstFormCapture(dir), url: 'https://forged.example/page' }
+        const [stamp] = readEntries(dir).filter(({ type }) => type === 'timestamp')
+        dropExportEntry(dir)
+        writeManifest(dir, chainText([capture, { ...stamp, schemaVersion: 1 }]), 1)
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [2],
+      says: [unsignedType(1, 'timestamp')],
+      binaryFails: { name: 'manifest chain', reason: 'Invalid entry shape (at index 1)' }
+    },
+    {
+      name: 'every entry rewritten unsigned at version 1 with the export entry removed',
+      build: () => {
+        const dir = corruptedCopy('rewritten-unsigned')
+        dropExportEntry(dir)
+        writeManifest(dir, everyEntryUnsigned(dir), 1)
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [2],
+      says: () =>
+        readEntries(packageDir).flatMap(({ type }, index) =>
+          type === 'capture' ? [] : [unsignedType(index, type as string)]
+        ),
+      binaryFails: { name: 'manifest chain', reason: 'Invalid entry shape (at index 1)' }
+    },
+    {
+      name: 'every entry rewritten unsigned at version 1 with the export entry kept',
+      build: () => {
+        const dir = corruptedCopy('rewritten-unsigned-entry-kept')
+        writeManifest(dir, everyEntryUnsigned(dir))
+        return dir
+      },
+      binary: 'fail',
+      script: 'fail',
+      steps: [2, 5],
+      binaryFails: { name: 'export entry', reason: 'prevHash does not match' }
+    },
+    {
+      // Every signature holds, so only the text can say what may be missing.
+      name: 'a signed chain with its last entry cut off and the export entry removed',
+      build: () => {
+        const dir = corruptedCopy('cut-short')
+        const lines = readFileSync(join(dir, 'manifest.jsonl'), 'utf-8').split('\n').filter(Boolean)
+        expect(JSON.parse(lines.pop()!)).toMatchObject({ type: 'timestamp' })
+        dropExportEntry(dir)
+        dropTimestamps(dir)
+        writeManifest(dir, `${lines.join('\n')}\n`, 1)
+        return dir
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: ['verify.sh: PASS', CUT_SHORT],
+      saysNot: ['FAIL']
+    },
+    {
+      // A forger can copy this shape, so it gets the forged package's result.
+      name: 'a genuine package from before entries were signed',
+      build: () => {
+        const dir = corruptedCopy('pre-signing')
+        makePreSigningPackage(dir)
+        return dir
+      },
+      ...NO_SIGNED_ENTRY
+    },
+    {
+      // The export entry's signature covers the last entryHash, and so the chain.
+      name: 'an unsigned chain that a signed export entry binds',
+      build: () => {
+        const dir = corruptedCopy('unsigned-but-sealed')
+        dropTimestamps(dir)
+        writeManifest(dir, chainText([firstFormCapture(dir)]))
+        relinkExportEntry(dir)
+        return dir
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      says: ['verify.sh: PASS', '   no entry in manifest.jsonl is signed\n'],
+      saysNot: ['FAIL', 'NO SIGNED ENTRY']
     },
     {
       // read drops a NUL byte, so steps 2 to 4 once verified the line, and jq
@@ -1374,6 +1610,108 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         }
       })
     }
+  })
+
+  // #2604: the runbook's own command applies the rule the script does.
+  describe("the runbook's command for unsigned entries", () => {
+    /** Runs the block the package encloses, which exits with the block's own status. */
+    const listUnsigned = (dir: string): { status: number; stdout: string } => {
+      const runbook = readFileSync(join(dir, PACKAGE_ROOT_FILES.verifyRunbook), 'utf-8')
+      const blocks = extractRunbookBlocks(runbook).filter(({ code }) =>
+        code.includes('def unsigned:')
+      )
+      expect(blocks).toHaveLength(1)
+      return runPlain(blocks, dir)
+    }
+
+    it.skipIf(!RUNS)('passes a signed chain and one that began unsigned at version 1', () => {
+      const count = readEntries(packageDir).length
+      expect(listUnsigned(packageDir)).toEqual({
+        status: 0,
+        stdout: `${count} of ${count} entries carry a signature\n`
+      })
+      const dir = corruptedCopy('by-hand-signed-later')
+      const bodies = readEntries(dir)
+      bodies[0] = firstFormCapture(dir)
+      writeManifest(
+        dir,
+        chainText(bodies, (body) => body !== bodies[0])
+      )
+      expect(listUnsigned(dir)).toEqual({
+        status: 0,
+        stdout:
+          'unsigned: index 0 capture, schemaVersion 1\n' +
+          `${count - 1} of ${count} entries carry a signature\n`
+      })
+    })
+
+    const FAILING = [
+      { name: 'at schemaVersion 2', version: 2, at: 0 },
+      { name: 'with no schemaVersion', version: undefined, at: 0 },
+      { name: 'whose schemaVersion is a string', version: '1', at: 0 },
+      { name: 'at schemaVersion 1 after a signed one', version: 1, at: 1 },
+      { name: 'of a type never written unsigned', version: 1, at: 0, type: 'timestamp' }
+    ]
+    for (const { name, version, at, type = 'capture' } of FAILING) {
+      it.skipIf(!RUNS)(`fails an unsigned entry ${name}`, () => {
+        const dir = corruptedCopy('by-hand-fails')
+        const bodies = readEntries(dir)
+        const altered = { ...firstFormCapture(dir), type, schemaVersion: version }
+        bodies.splice(at, 1, altered)
+        writeManifest(
+          dir,
+          chainText(bodies, (body) => body !== altered)
+        )
+        const run = listUnsigned(dir)
+        expect(run.stdout).toContain(`UNSIGNED ENTRY FAILS: index ${at}\n`)
+        expect(run.status).not.toBe(0)
+      })
+    }
+
+    it.skipIf(!RUNS)('counts no signature in a chain that holds none', () => {
+      const dir = corruptedCopy('by-hand-unsigned')
+      forgeUnsignedCapture(dir)
+      expect(listUnsigned(dir)).toEqual({
+        status: 0,
+        stdout: 'unsigned: index 0 capture, schemaVersion 1\n0 of 1 entries carry a signature\n'
+      })
+    })
+
+    it.skipIf(!RUNS)('fails a manifest that holds no entries', () => {
+      const dir = corruptedCopy('by-hand-empty')
+      writeFileSync(join(dir, 'manifest.jsonl'), '')
+      expect(listUnsigned(dir).status).not.toBe(0)
+    })
+  })
+
+  // #2614: INCOMPLETE comes first, and step 2 still says what the chain lacks.
+  // The Birdbrain verifier cannot open the package at all.
+  it.skipIf(!RUNS)('exits 3 on an unsigned chain beside a member chain it cannot read', () => {
+    const dir = corruptedCopy('unsigned-and-incomplete')
+    forgeUnsignedCapture(dir)
+    mkdirSync(join(dir, memberChainPath('unreadable')))
+    const { status, output } = runVerifyScript(dir)
+    expect(status, output).toBe(3)
+    expect(output).toContain('verify.sh: INCOMPLETE')
+    expect(output).toContain('   no entry in manifest.jsonl is signed\n')
+    expect(output).not.toContain('NO SIGNED ENTRY')
+  })
+
+  // The comparison is numeric, so 1.0 is version 1. Only step 2 is asserted:
+  // jq 1.7 and above keep the spelling when they recompute the entryHash, so
+  // step 3 fails a package Package Verification passes.
+  it.skipIf(!RUNS)('lets an unsigned entry spell schemaVersion 1 as 1.0', () => {
+    const dir = corruptedCopy('unsigned-version-float')
+    dropExportEntry(dir)
+    dropTimestamps(dir)
+    const text = chainText([firstFormCapture(dir)])
+    const respelled = text.replace('"schemaVersion":1,', '"schemaVersion":1.0,')
+    expect(respelled).not.toBe(text)
+    writeManifest(dir, respelled, 1)
+    expect(verifyEvidencePackage(dir).pass).toBe(true)
+    const { output } = runVerifyScript(dir)
+    expect(output).toContain('1 entr(ies) carry no signature')
+    expect(output).not.toContain('FAIL [step 2]')
   })
 
   // #1453: each of these blocks once printed its MISMATCH line and exited 0, so
@@ -2680,4 +3018,48 @@ describe('runbook block extraction', () => {
     expect(result.ok).toBe(false)
     expect(result.failedBlock).toContain('Step 2 — broken')
   })
+})
+
+// #2604: the rule for an unsigned entry, in a member's chain of a Shared Case.
+// The Owner's chain stops before its merge, so nothing signed names the
+// member's chain and its unsigned entries are all that is wrong with it.
+describe("an unsigned entry in a member's chain", () => {
+  let dir = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'bb-member-unsigned-'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const MEMBER_ENTRIES = [
+    { name: 'with no schemaVersion', body: { type: 'capture', schemaVersion: undefined } },
+    { name: 'of a type never written unsigned', body: { schemaVersion: 1 } }
+  ]
+  for (const { name, body } of MEMBER_ENTRIES) {
+    it.skipIf(!RUNS)(`fails ${name} in both verifiers`, () => {
+      writeReceiptPackage(dir, { withoutReceipt: true })
+      writeFileSync(join(dir, PACKAGE_ROOT_FILES.verifyScript), VERIFY_SCRIPT)
+      const owner = readEntries(dir)
+      const beforeMerge = owner.slice(
+        0,
+        owner.findIndex(({ type }) => type === 'merge')
+      )
+      expect(beforeMerge.map(({ type }) => type)).toContain('member-add')
+      writeFileSync(
+        join(dir, 'manifest.jsonl'),
+        beforeMerge.map((entry) => `${JSON.stringify(entry)}\n`).join('')
+      )
+      const chain = memberChainPath(RECEIPT_MEMBER_ID)
+      const [exhibit] = readFileSync(join(dir, chain), 'utf-8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+      writeFileSync(join(dir, chain), chainText([{ ...exhibit, ...body }]))
+
+      const { binaryFailures, scriptOutput } = checkConformance(dir)
+      expect(binaryFailures.find(({ name }) => name === 'shared case')?.reason).toContain(
+        'Invalid entry shape'
+      )
+      expect(scriptOutput).toMatch(/FAIL \[step 4a\] .*: entry 0: Invalid entry shape\n/)
+    })
+  }
 })

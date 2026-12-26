@@ -3,6 +3,7 @@ import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import {
   FIELD_RULES,
   MIN_READER_SCHEMA_VERSION,
+  TYPES_WITH_AN_UNSIGNED_FORM,
   carriedFieldCount,
   earliestSchemaVersion,
   minReaderSchemaVersion,
@@ -159,6 +160,14 @@ describe('Manifest Entry rules: the entry types', () => {
       'member-revoke': 4,
       exclude: 4
     })
+  })
+
+  // verify.sh and VERIFY.md print this list as the types that may be unsigned.
+  it('lists as unsigned exactly the types it reads from version 1', () => {
+    expect([...TYPES_WITH_AN_UNSIGNED_FORM]).toEqual(['capture', 'deletion'])
+    expect(TYPES.filter((type) => earliestSchemaVersion(type) === 1).sort()).toEqual(
+      [...TYPES_WITH_AN_UNSIGNED_FORM].sort()
+    )
   })
 
   it.each(TYPES)('%s: is never stamped below what the reader admits', (type) => {

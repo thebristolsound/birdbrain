@@ -67,11 +67,15 @@ binding) — run the documented \`openssl ts -verify\` (VERIFY.md) for canonical
 TSA authenticity. So binary-PASS is not the same as runbook-PASS.
 
 Exit codes: 0 = PASS, 1 = FAIL, 2 = not a verifiable object, 3 = verifier too
-old. Exit 2 is a Birdbrain Working Copy — a deliberately non-evidentiary export
-that self-identifies via WORKING-COPY.json and contains nothing to verify. Exit
-3 means the package's manifest, or its export entry, holds an entry written by a
-newer Birdbrain than this verifier was built for, so this build cannot read it.
-Neither is a PASS or a FAIL: no integrity claim is made either way.`
+old, 4 = no signed entry. Exit 2 is a Birdbrain Working Copy — a deliberately
+non-evidentiary export that self-identifies via WORKING-COPY.json and contains
+nothing to verify. Exit 3 means the package's manifest, or its export entry,
+holds an entry written by a newer Birdbrain than this verifier was built for, so
+this build cannot read it. Neither is a PASS or a FAIL: no integrity claim is
+made either way. Exit 4 means no check failed, but no entry in the package's
+manifest is signed, so anyone could have written it: a Case recorded before
+Birdbrain signed entries gives this result, and so does a package written
+without any key.`
 
 function runSelfCheck(): number {
   const actual = canonicalStringify(GOLDEN_BODY)
@@ -130,6 +134,19 @@ function printReport(dir: string, result: PackageVerifyResult): void {
     )
     return
   }
+  // Fifth outcome (#2614): nothing failed and nothing is signed. The verdict is
+  // not a PASS line, and it accuses nothing: a Case recorded before entries were
+  // signed reads exactly the same.
+  if (result.noSignedEntry) {
+    process.stdout.write(`RESULT: NO SIGNED ENTRY — ${result.noSignedEntry.reason}.\n`)
+    process.stdout.write(
+      '\nWriting this chain, and the pages, URLs and times in it, needs no key, so\n' +
+        'signing-public-key.pem says nothing about who wrote it. A Case recorded\n' +
+        'before Birdbrain signed entries gives this same result, and this verifier\n' +
+        'cannot tell the two apart.\n'
+    )
+    return
+  }
   // An Integrity Exception (X48) does not fail the package, and a PASS line
   // that left it out would read as a clean report.
   const exceptions = result.checks.filter((check) => check.status === 'exception').length
@@ -179,6 +196,9 @@ export function main(argv: string[]): number {
   // treated it as FAIL would record a tamper result produced by the verifier's
   // age (X25).
   if (result.unsupported) return 3
+  // 4, not 0, for a chain no key was needed to write (#2614): a script must not
+  // record it as the PASS a signed package gets.
+  if (result.noSignedEntry) return 4
   return result.pass ? 0 : 1
 }
 

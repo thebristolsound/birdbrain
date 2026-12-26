@@ -9,8 +9,8 @@ import { runVerifyScript } from './verifyScript'
 // can state both verdicts in one place and see a disagreement as a failure.
 // Callers gate on HAS_OPENSSL and HAS_JQ.
 
-export type BinaryVerdict = 'pass' | 'fail' | 'unsupported'
-export type ScriptVerdict = 'pass' | 'fail' | 'incomplete'
+export type BinaryVerdict = 'pass' | 'fail' | 'unsupported' | 'no signed entry'
+export type ScriptVerdict = 'pass' | 'fail' | 'incomplete' | 'no signed entry'
 
 export interface Conformance {
   binary: BinaryVerdict
@@ -25,11 +25,17 @@ export interface Conformance {
   scriptOutput: string
 }
 
-const SCRIPT_VERDICTS: Record<number, ScriptVerdict> = { 0: 'pass', 1: 'fail', 3: 'incomplete' }
+const SCRIPT_VERDICTS: Record<number, ScriptVerdict> = {
+  0: 'pass',
+  1: 'fail',
+  3: 'incomplete',
+  4: 'no signed entry'
+}
 const PRINTED_VERDICTS: Record<ScriptVerdict, string> = {
   pass: `${PACKAGE_ROOT_FILES.verifyScript}: PASS`,
   fail: `${PACKAGE_ROOT_FILES.verifyScript}: FAIL`,
-  incomplete: `${PACKAGE_ROOT_FILES.verifyScript}: INCOMPLETE`
+  incomplete: `${PACKAGE_ROOT_FILES.verifyScript}: INCOMPLETE`,
+  'no signed entry': `${PACKAGE_ROOT_FILES.verifyScript}: NO SIGNED ENTRY`
 }
 const FINDING = /^\s*(?:FAIL|INCOMPLETE) \[step (\d+[a-z]?)\]/gm
 
@@ -38,7 +44,13 @@ export function checkConformance(dir: string): Conformance {
   if (result.notVerifiable) {
     throw new Error(`not an Evidence Package: ${result.notVerifiable.reason}`)
   }
-  const binary: BinaryVerdict = result.unsupported ? 'unsupported' : result.pass ? 'pass' : 'fail'
+  const binary: BinaryVerdict = result.unsupported
+    ? 'unsupported'
+    : result.noSignedEntry
+      ? 'no signed entry'
+      : result.pass
+        ? 'pass'
+        : 'fail'
 
   const run = runVerifyScript(dir)
   const script = SCRIPT_VERDICTS[run.status]

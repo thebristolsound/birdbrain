@@ -15,8 +15,10 @@ import type { CaptureInventory, ScrollToLoadRecord } from '@shared/schemas'
 // `readerGate`, and tests/shared/manifestEntryRules.test.ts fails for a rule
 // without one.
 //
-// The shell verifier (verifyScript.ts) and the Verify Runbook do not read it,
-// on purpose: ADR-0004 has them check through a path independent of this code.
+// The shell verifier (verifyScript.ts) and the Verify Runbook take one list
+// from it, the types that have an unsigned form, so neither can admit a type
+// the reader refuses. They read nothing else here, on purpose: ADR-0004 has
+// them check through a path independent of this code.
 
 // The MINIMUM schema version a reader needs for each entry type this build
 // writes: not MANIFEST_SCHEMA_VERSION, which is the highest version this build
@@ -75,7 +77,10 @@ export type ManifestEntryType = keyof typeof MIN_READER_SCHEMA_VERSION
 // their unsigned schema-1 form, which this build never writes: a legacy chain
 // must keep verifying.
 const UNSIGNED_SCHEMA_VERSION = 1
-const TYPES_WITH_AN_UNSIGNED_FORM: ReadonlySet<ManifestEntryType> = new Set(['capture', 'deletion'])
+export const TYPES_WITH_AN_UNSIGNED_FORM: ReadonlySet<ManifestEntryType> = new Set([
+  'capture',
+  'deletion'
+])
 
 // The lowest `schemaVersion` the reader admits on an entry of this type: the
 // writer's minimum, except for the two types with an unsigned form.

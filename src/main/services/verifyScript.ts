@@ -26,6 +26,7 @@
 
 import { MANIFEST_SCHEMA_VERSION } from '@shared/constants'
 import { EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION, MANIFEST_ENTRY_TYPES } from '@shared/schemas'
+import { TYPES_WITH_AN_UNSIGNED_FORM } from '@shared/manifestEntryRules'
 import { SHARED_CASE_ENTRY_TYPES } from '@shared/verify'
 import {
   LINEAGE_DIRECTORY,
@@ -158,6 +159,17 @@ const JQ_NEWER_ENTRY = String.raw`.type as $t
       and .schemaVersion > ${MANIFEST_SCHEMA_VERSION})
     or (($t | type) == "string" and ([${jqStrings(MANIFEST_ENTRY_TYPES)}[] | select(. == $t)] | length) == 0)
   then "type \($t), schema version \(.schemaVersion)" else empty end`
+
+// Why an entry that carries no signature fails, or "allowed". The comparison
+// is numeric, as the Birdbrain verifier's is: + 0 drops the spelling jq 1.7 and
+// above keep, so 1.0 is version 1.
+const JQ_UNSIGNED_FORM = String.raw`if (.schemaVersion | type) != "number" or .schemaVersion + 0 != 1 then
+    "only an entry at schemaVersion 1 may be unsigned, and "
+    + (if has("schemaVersion") then "its schemaVersion is \(.schemaVersion | tojson)"
+      else "it states no schemaVersion" end)
+  elif (.type as $t | [${jqStrings(TYPES_WITH_AN_UNSIGNED_FORM)}[] | select(. == $t)] | length) == 0 then
+    "only a ${[...TYPES_WITH_AN_UNSIGNED_FORM].join(' or ')} entry may be unsigned, and its type is \(.type | tojson)"
+  else "allowed" end`
 
 // Whether a chain is part of a Shared Case at all (the package verifier's
 // isShared, over the manifest).
@@ -403,11 +415,11 @@ cc_key_for() {
 # Verifies chain file $1 under the key in file $2 by the rules the Birdbrain
 # verifier applies to every chain: index from 0, prevHash from the empty string,
 # each entryHash recomputed, and a signature on every entry at schema version 2
-# or above, with no unsigned entry after a signed one. $3 names the chain in a
-# finding. An entry from a newer schema than this script reads ends the check:
-# the entries before it and its own signature under $2 are verified, nothing
-# after it is read, and the result is INCOMPLETE, as it is for a file this
-# script cannot open. Returns 0 when the chain verifies, 1 after one FAIL, 3
+# or above, with no unsigned entry after a signed one and none unsigned_fault
+# faults. $3 names the chain in a finding. An entry from a newer schema than
+# this script reads ends the check: the entries before it and its own signature
+# under $2 are verified, nothing after it is read, and the result is
+# INCOMPLETE, as it is for a file this script cannot open. Returns 0 when the chain verifies, 1 after one FAIL, 3
 # after one INCOMPLETE; cc_count counts the entries verified. Its loops read a
 # last line no newline ends, as ${stepRef(2)} explains, and skip the lines
 # blank_line calls blank. On 0, file $4 holds the lines it verified, each as
@@ -478,6 +490,9 @@ check_chain() {
       fi
     elif [ "$cc_signed" -eq 1 ]; then
       fail "$cc_name: entry $cc_at: Schema version downgrade"
+      return 1
+    elif [ -n "$(unsigned_fault "$cc_line")" ]; then
+      fail "$cc_name: entry $cc_at: Invalid entry shape"
       return 1
     fi
     cc_prev=$(field "$cc_line" '.entryHash')
@@ -873,6 +888,9 @@ export const VERIFY_SCRIPT = `#!/bin/sh
 # could not run at all (a missing tool, or this is not an evidence package),
 # 3 INCOMPLETE - nothing failed, but a check could not be completed, so this is
 # not a pass either. A check that cannot run is never folded into exit 0.
+# 4 NO SIGNED ENTRY - every check passed, but no entry in ${ROOT.manifest} is
+# signed and no verified ${ROOT.exportEntry} covers the chain, so anyone could
+# have written it. The first that applies of 1, 3, 4 and 0 is the status.
 #
 # What exit 0 means: every signed entry verifies under the key ${stepRef(2)} resolves
 # for it - the enclosed public key, or, for an entry before an import entry,
@@ -1103,6 +1121,18 @@ verify_line_signature() {
     -signature "$tmp/sig.bin" "$tmp/entryhash.txt" >/dev/null 2>&1
 }
 
+# Why entry $1, which carries no signature, fails, or nothing when it may be
+# unsigned. Output that is neither is a line jq did not read as one entry.
+unsigned_form_filter='${JQ_UNSIGNED_FORM}'
+unsigned_fault() {
+  uf_why=$(field "$1" "$unsigned_form_filter" 2>/dev/null)
+  case "$uf_why" in
+  allowed) ;;
+  'only '*) printf '%s' "$uf_why" ;;
+  *) printf 'it could not be read as one entry' ;;
+  esac
+}
+
 # Recomputes one manifest line's entryHash from its body - the recipe ${ROOT.verifyRunbook}
 # ${stepRef(3)} documents. Echoes the hex.
 recompute_entry_hash() {
@@ -1197,6 +1227,9 @@ key_run_note() {
   note "$run_entries: $4 signed entr(ies) verified under $(key_name "$1") (SHA-256 $(sha256_of "$1"))"
 }
 
+# Whether the manifest holds entries and none carries a signature. Writing such
+# a chain needs no key, so it never ends in a plain PASS on its own.
+no_signed_entry=0
 if [ ! -f "$SIGNING_KEY_FILE" ]; then
   fail "$SIGNING_KEY_FILE is missing, so no signature can be checked"
 else
@@ -1223,6 +1256,9 @@ else
       unsigned_count=$((unsigned_count + 1))
       if [ "$seen_signed" -eq 1 ]; then
         fail "entry $idx is unsigned but follows a signed entry: rewriting a signed entry as an unsigned one needs no private key, so the package fails"
+      else
+        why=$(unsigned_fault "$line")
+        [ -z "$why" ] || fail "entry $idx carries no signature: $why, so the package fails"
       fi
       continue
     fi
@@ -1239,6 +1275,10 @@ else
   note "$signed_count signed entr(ies) verified"
   if [ "$unsigned_count" -gt 0 ]; then
     note "$unsigned_count entr(ies) carry no signature, so ${stepRef(2)} does not cover them"
+    if [ "$seen_signed" -eq 0 ]; then
+      no_signed_entry=1
+      note "no entry in $MANIFEST_FILE is signed"
+    fi
   fi
 fi
 
@@ -1345,7 +1385,7 @@ else
     fail "$EXPORT_ENTRY_FILE is missing: $EVIDENCE_INDEX_FILE states schema version \${era#sealed }, and Birdbrain seals every package at or above version ${EXPORT_ENTRY_REQUIRED_SCHEMA_VERSION} with a signed export entry, so either the file was removed or the index was changed"
     ;;
   'pre '*)
-    note "no $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE states schema version \${era#pre }. Packages at version \${era#pre } were written both before export entries and after, so this script cannot tell which this package is: an old one, or one whose entry was removed. Its scope is not signed"
+    note "no $EXPORT_ENTRY_FILE and $EVIDENCE_INDEX_FILE states schema version \${era#pre }. Packages at version \${era#pre } were written both before export entries and after, so this script cannot tell which this package is: an old one, or one whose entry was removed. Its scope is not signed, and entries may have been removed from the end of the chain"
     ;;
   *)
     fail "$EXPORT_ENTRY_FILE is missing and $EVIDENCE_INDEX_FILE states no readable schema version - absent, not a number, or not a positive whole number - so the era that would excuse the absence cannot be read, and the Birdbrain verifier rejects such an index outright"
@@ -1818,7 +1858,11 @@ while IFS=' ' read -r file_sha file_path; do
     fail "$file_path: these bytes are not the token of any signed timestamp entry, so nothing states what they attest"
 done <"$tmp/file-index.txt"
 
-# The verdict, above the detail the checks just wrote. Same three outcomes and
+# The signature of a verified ${ROOT.exportEntry} covers the last entryHash, and so
+# every entry before it: such a chain is signed as a whole.
+[ -z "$scope_kind" ] || no_signed_entry=0
+
+# The verdict, above the detail the checks just wrote. Same four outcomes and
 # the same counts as the block at the end of this script, which is unchanged: a
 # reader who scrolls to the bottom still finds the full statement of what a PASS
 # does and does not mean.
@@ -1826,6 +1870,8 @@ if [ "$fail_count" -gt 0 ]; then
   verdict_header="${ROOT.verifyScript}: FAIL - $fail_count check(s) failed, in step(s):$failed_steps"
 elif [ "$incomplete_count" -gt 0 ]; then
   verdict_header="${ROOT.verifyScript}: INCOMPLETE - $incomplete_count check(s) could not be run, in step(s):$incomplete_steps"
+elif [ "$no_signed_entry" -eq 1 ]; then
+  verdict_header="${ROOT.verifyScript}: NO SIGNED ENTRY - nothing failed, but no entry in $MANIFEST_FILE is signed, so anyone could have written the chain."
 else
   verdict_header="${ROOT.verifyScript}: PASS - every check succeeded."
 fi
@@ -1850,6 +1896,16 @@ if [ "$incomplete_count" -gt 0 ]; then
   printf 'This is not a pass. Read the INCOMPLETE lines above and run those checks by hand\\n'
   printf 'with the material they name; ${ROOT.verifyRunbook} gives the command for each step.\\n'
   exit 3
+fi
+
+if [ "$no_signed_entry" -eq 1 ]; then
+  printf '${ROOT.verifyScript}: NO SIGNED ENTRY - nothing failed, but no entry in ${ROOT.manifest} is signed.\\n'
+  printf 'Anyone could have written this chain, and the pages, URLs and times in it: that needs no\\n'
+  printf 'key, so ${ROOT.signingPublicKey} says nothing about who did. A Case recorded before\\n'
+  printf 'Birdbrain signed entries gives this same result, and no check here tells the two apart.\\n'
+  printf 'No check here binds ${ROOT.report}, ${ROOT.certification} or any ${ROOT.notes} beyond\\n'
+  printf 'the unsigned index.\\n'
+  exit 4
 fi
 
 printf '${ROOT.verifyScript}: PASS - every check above succeeded.\\n'

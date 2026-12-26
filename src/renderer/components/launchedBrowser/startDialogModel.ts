@@ -24,7 +24,7 @@ const EGRESS_KINDS: Readonly<Record<KnownEgress['kind'], string>> = {
   tor: 'Tor'
 }
 
-export function egressKindName({ kind }: KnownEgress): string {
+function egressKindName({ kind }: KnownEgress): string {
   return EGRESS_KINDS[kind]
 }
 
@@ -73,6 +73,13 @@ export function unavailableRefusal(
   if (status?.state !== 'none' || !status.launchUnavailable) return null
   return { title: 'Launch not available', detail: status.launchUnavailable }
 }
+
+// Behind the "i" beside the title, over the pipe: a site reads `navigator.webdriver` as true.
+export const AUTOMATION_TIP = 'Sites can tell that software drives this browser.'
+
+// What the version beside a browser is: the one it reported when it last launched, which an update
+// since can have changed.
+export const LAST_VERSION_LABEL = 'Version at its last launch'
 
 // Port mode's control and warning, drawn as state 17 (`1t`), with the hint and warning the
 // maintainer gave on 2026-12-01 (ADR-0034's amendment of that date). The tooltip drops the

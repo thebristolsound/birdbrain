@@ -304,7 +304,7 @@ describe('LinksTab', () => {
     ])
     const empty = screen.getByTestId('links-empty').textContent
     expect(empty).toContain('No links in what was read')
-    expect(empty).toContain('this page may hold links that are not listed')
+    expect(empty).toContain('Part of this page was not read')
     expect(empty).not.toContain('No links on this page')
   })
 
@@ -322,7 +322,9 @@ describe('LinksTab', () => {
         skippedParts: { tooLarge: 0, overPartCount: 0, overTotalSize: 0 }
       })
     )
-    expect((await screen.findByTestId('links-empty')).textContent).toContain('too large')
+    const empty = (await screen.findByTestId('links-empty')).textContent
+    expect(empty).toContain('too large')
+    expect(empty).toContain('larger or more complex than this tab reads')
   })
 
   it('lists the frames it could read with a notice when only the main document was skipped', async () => {

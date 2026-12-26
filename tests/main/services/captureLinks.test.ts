@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import type { Capture } from '@shared/types'
 import { linksFromMhtml, readCaptureLinks } from '@main/services/captureLinks'
 import { CAPTURE_LINK_BUDGETS } from '@main/services/htmlParts'
+import { elementsSearched, SVG_SELECT_IN_TABLE } from '../../helpers/htmlParserInputs'
 
 // Known answers for the Links tab's parser (#1708 D12, D13).
 
@@ -304,6 +305,51 @@ describe('linksFromMhtml', () => {
       ])
     })
 
+    it('stops at the first link that takes the rows past their text ceiling', () => {
+      const body = '<a href="/a">a</a><a href="/b">b</a><a href="/a">a</a>'
+      const read = (maxRowChars: number) =>
+        linksFromMhtml(mhtml([{ location: CAPTURE_URL, html: page(body) }]), CAPTURE_URL, {
+          ...CAPTURE_LINK_BUDGETS,
+          maxRowChars
+        })
+      // One row's text: its address as resolved and as written, its text, frame and page.
+      const row = JSON.stringify(['https://news.example/a', 'a', 'main', CAPTURE_URL]).length + 2
+      const all = read(2 * row)
+      expect(all.truncated).toBe(false)
+      expect(all.links.map(({ text, occurrences }) => [text, occurrences])).toEqual([
+        ['a', 2],
+        ['b', 1]
+      ])
+      const stopped = read(2 * row - 1)
+      expect(stopped.truncated).toBe(true)
+      expect(stopped.links.map(({ text, occurrences }) => [text, occurrences])).toEqual([['a', 1]])
+    })
+
+    it('counts each rel value a row keeps towards the text ceiling, once', () => {
+      const read = (body: string, maxRowChars: number) =>
+        linksFromMhtml(mhtml([{ location: CAPTURE_URL, html: page(body) }]), CAPTURE_URL, {
+          ...CAPTURE_LINK_BUDGETS,
+          maxRowChars
+        })
+      const row = JSON.stringify(['https://news.example/a', 'a', 'main', CAPTURE_URL]).length + 2
+      const fresh = '<a href="/a" rel="nofollow nofollow">a</a>'
+      expect(read(fresh, row + 8)).toMatchObject({
+        truncated: false,
+        links: [{ rel: ['nofollow'] }]
+      })
+      expect(read(fresh, row + 7)).toMatchObject({ truncated: true, links: [] })
+      // A repeat that adds a value past the ceiling is not merged in.
+      const repeat = `${fresh}${fresh}<a href="/a" rel="ugc">a</a>`
+      expect(read(repeat, row + 11)).toMatchObject({
+        truncated: false,
+        links: [{ rel: ['nofollow', 'ugc'], occurrences: 3 }]
+      })
+      expect(read(repeat, row + 10)).toMatchObject({
+        truncated: true,
+        links: [{ rel: ['nofollow'], occurrences: 2 }]
+      })
+    })
+
     it('skips an over-size subframe before decoding it, and counts it', () => {
       const buffer = mhtml(
         [
@@ -322,6 +368,44 @@ describe('linksFromMhtml', () => {
         truncated: false
       })
       expect(result.links.map((l) => l.href)).toEqual(['https://news.example/m'])
+    })
+
+    it('skips a part past the node ceiling, counts it, and lists the parts around it', () => {
+      const many = page(`<a href="/many">many</a>${'<p>x</p>'.repeat(20)}`)
+      const small = (name: string) => page(`<a href="/${name}">${name}</a>`)
+      const budgets = { ...CAPTURE_LINK_BUDGETS, maxPartNodes: 20 }
+      const skipped = linksFromMhtml(
+        mhtml(
+          [
+            { location: CAPTURE_URL, html: small('main') },
+            { location: 'https://news.example/many', html: many },
+            { location: 'https://news.example/after', html: small('after') }
+          ],
+          CAPTURE_URL
+        ),
+        CAPTURE_URL,
+        budgets
+      )
+      expect(skipped).toMatchObject({
+        skippedParts: { tooLarge: 1, overPartCount: 0, overTotalSize: 0 },
+        mainDocumentSkipped: false,
+        truncated: false
+      })
+      expect(skipped.links.map((l) => l.text)).toEqual(['main', 'after'])
+
+      const main = linksFromMhtml(
+        mhtml([
+          { location: CAPTURE_URL, html: many },
+          { location: 'https://news.example/after', html: small('after') }
+        ]),
+        CAPTURE_URL,
+        budgets
+      )
+      expect(main).toMatchObject({
+        skippedParts: { tooLarge: 0, overPartCount: 0, overTotalSize: 0 },
+        mainDocumentSkipped: true
+      })
+      expect(main.links.map((l) => l.text)).toEqual(['after'])
     })
 
     it('reports an over-size main document rather than an empty page', () => {
@@ -400,6 +484,29 @@ describe('linksFromMhtml', () => {
         })
       ).toMatchObject({ skippedParts: { tooLarge: 0, overPartCount: 0, overTotalSize: 0 } })
     })
+  })
+
+  it('reads the links of a page with an SVG select in a table cell', () => {
+    const links = linksOf(`<a href="/before">Before</a>${SVG_SELECT_IN_TABLE}`)
+    expect(links.map(({ href, text }) => ({ href, text }))).toEqual([
+      { href: 'https://news.example/before', text: 'Before' }
+    ])
+  })
+
+  it('reads a link around 4,000 elements without searching them for each one', () => {
+    const body = `<a href="/wide">${'<br>'.repeat(4000)}<img src="/i.png" alt="Pay"></a>`
+    expect(linksOf(body).map(({ href, text }) => ({ href, text }))).toEqual([
+      { href: 'https://news.example/wide', text: 'Pay' }
+    ])
+    expect(elementsSearched(() => linksOf(body))).toBeLessThan(100_000)
+  })
+
+  it('reads 4,000 runs of text misplaced in a table without searching them for each one', () => {
+    const body = `<table>${'x<br>'.repeat(4000)}<tr><td><a href="/after">After</a></table>`
+    expect(linksOf(body).map(({ href, text }) => ({ href, text }))).toEqual([
+      { href: 'https://news.example/after', text: 'After' }
+    ])
+    expect(elementsSearched(() => linksOf(body))).toBeLessThan(100_000)
   })
 
   it('answers no links for a buffer that is not an MHTML', () => {

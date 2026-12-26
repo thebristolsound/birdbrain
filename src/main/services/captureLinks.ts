@@ -1,13 +1,14 @@
 import { readFile } from 'fs/promises'
-import * as cheerio from 'cheerio'
 import type { Capture, CaptureLink, CaptureLinks } from '@shared/types'
+import { parseStoredPage } from '@main/services/extraction/pageParser'
 import {
   CAPTURE_LINK_BUDGETS,
   documentBase,
   readHtmlParts,
+  refuseParsedPart,
   resolveUrl,
   type CaptureLinkBudgets,
-  type HtmlPartInput
+  type HtmlPartsRead
 } from '@main/services/htmlParts'
 import { defaultCaptureStore, type CaptureStore } from '@main/services/captureStore'
 
@@ -65,14 +66,21 @@ function hostMismatch(href: string, text: string): boolean {
 }
 
 function collectLinks(
-  parts: HtmlPartInput[],
-  maxRows: number
-): { links: CaptureLink[]; truncated: boolean } {
+  opened: HtmlPartsRead,
+  { maxRows, maxRowChars, maxPartNodes }: CaptureLinkBudgets
+): CaptureLinks {
+  let read = opened
   const rows = new Map<string, CaptureLink>()
+  let chars = 0
   let truncated = false
-  for (const { html, documentUrl, frame } of parts) {
+  for (const part of opened.parts) {
     if (truncated) break
-    const $ = cheerio.load(html)
+    const $ = parseStoredPage(part.html, { maxNodes: maxPartNodes })
+    if (!$) {
+      read = refuseParsedPart(read, part)
+      continue
+    }
+    const { documentUrl, frame } = part
     const base = documentBase($, documentUrl)
     $('a[href], area[href]').each((_, element) => {
       const node = $(element)
@@ -93,23 +101,26 @@ function collectLinks(
       // text can be same-page in one embedded frame and external in another.
       const key = JSON.stringify([href, text, frame, documentUrl])
       const existing = rows.get(key)
-      if (existing) {
-        existing.occurrences += 1
-        for (const token of rel) if (!existing.rel.includes(token)) existing.rel.push(token)
-        return
-      }
-      if (rows.size >= maxRows) {
+      const newRel = [...new Set(rel)].filter((token) => !existing?.rel.includes(token))
+      for (const token of newRel) chars += token.length
+      if (!existing) chars += key.length + rawHref.length
+      if (chars > maxRowChars || (!existing && rows.size >= maxRows)) {
         // Stops this part and every later one: nothing past here can add a row, and
         // resolving the rest would hold the main process for no listed result.
         truncated = true
         return false
+      }
+      if (existing) {
+        existing.occurrences += 1
+        for (const token of newRel) existing.rel.push(token)
+        return
       }
       const kind = linkKind(href, resolvedHref !== null, documentUrl)
       rows.set(key, {
         href,
         rawHref,
         text,
-        rel: [...new Set(rel)],
+        rel: newRel,
         kind,
         frame,
         documentUrl,
@@ -118,7 +129,8 @@ function collectLinks(
       })
     })
   }
-  return { links: [...rows.values()], truncated }
+  const { skippedParts, mainDocumentSkipped } = read
+  return { links: [...rows.values()], truncated, skippedParts, mainDocumentSkipped }
 }
 
 /** The links in an MHTML, read under the shared part ceilings (htmlParts.ts). */
@@ -127,9 +139,7 @@ export function linksFromMhtml(
   captureUrl: string,
   budgets: CaptureLinkBudgets = CAPTURE_LINK_BUDGETS
 ): CaptureLinks {
-  const { parts, skippedParts, mainDocumentSkipped } = readHtmlParts(buffer, captureUrl, budgets)
-  const { links, truncated } = collectLinks(parts, budgets.maxRows)
-  return { links, truncated, skippedParts, mainDocumentSkipped }
+  return collectLinks(readHtmlParts(buffer, captureUrl, budgets), budgets)
 }
 
 /**

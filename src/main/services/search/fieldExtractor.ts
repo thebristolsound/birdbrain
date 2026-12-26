@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio'
+import type { CheerioAPI } from 'cheerio'
 import type { CaptureLinks } from '@shared/types'
 import { HEADER_FIELDS } from '@shared/searchFields'
 import {
@@ -7,11 +7,13 @@ import {
   type ExtractionRule
 } from '@main/services/dataExtractor'
 import { extractIocs } from '@main/services/extraction/iocAdapter'
+import { parseStoredPage } from '@main/services/extraction/pageParser'
 import { isValidEmail } from '@main/services/extraction/validators'
 import {
   CAPTURE_LINK_BUDGETS,
   documentBase,
   readHtmlParts,
+  refuseParsedPart,
   resolveUrl,
   type CaptureLinkBudgets,
   type HtmlPartInput,
@@ -23,8 +25,12 @@ import {
 // from the stored page, and identity-bearing mail headers from the Extracted Text file.
 // `fields/2` (docs/plans/2026-10-10-case-investigation-engine.md, E11) adds four headers,
 // image addresses, tracking codes and cryptocurrency addresses from the stored page, and
-// email and web addresses from the Extracted Text. Pure: the caller reads the files, and
-// nothing here touches the database.
+// email and web addresses from the Extracted Text. `fields/3` records the same kinds, read
+// with parse5 8: malformed or SVG markup can give other spans, and some pages whose build
+// failed now build. `fields/4` records the same kinds from pages whose build failed on an SVG
+// link written with `xlink:href`, or on a link the parser copied. `fields/5` skips a part past
+// the parser's node limit and counts it, and stops at a ceiling on the records' total text.
+// Pure: the caller reads the files, and nothing here touches the database.
 //
 // Every field keeps the span it came from, so a hit can be opened and checked against
 // the stored bytes. `value` is that span exactly as stored; `norm` is the search form.
@@ -33,7 +39,7 @@ import {
 // anchor uses.
 
 /** Stored on each build row. A change to what is extracted, or how, takes a new version. */
-export const FIELD_EXTRACTOR_VERSION = 'fields/2'
+export const FIELD_EXTRACTOR_VERSION = 'fields/5'
 
 // A run of header lines is a header block only when one of these names is in it, so
 // a few `Label: value` lines in ordinary page text are not read as mail headers.
@@ -78,7 +84,7 @@ export interface FieldExtraction {
   fields: ExtractedField[]
   skippedParts: CaptureLinks['skippedParts']
   mainDocumentSkipped: boolean
-  /** The row ceiling was reached, and fields past it were not extracted. */
+  /** A row ceiling was reached, and fields past it were not extracted. */
   truncated: boolean
 }
 
@@ -93,16 +99,20 @@ export function extractFields(
   sources: FieldSources,
   budgets: CaptureLinkBudgets = CAPTURE_LINK_BUDGETS
 ): FieldExtraction {
-  const { parts, skippedParts, mainDocumentSkipped } = htmlInputs(sources, budgets)
+  const opened = htmlInputs(sources, budgets)
+  let read = opened
   const fields: ExtractedField[] = []
+  let chars = 0
   let truncated = false
   // False at the first field past the ceiling, which stops reading, as the Links tab does.
   const add = (field: ExtractedField): boolean => {
-    if (fields.length >= budgets.maxRows) {
+    const size = field.value.length + field.norm.length
+    if (fields.length >= budgets.maxRows || chars + size > budgets.maxRowChars) {
       truncated = true
       return false
     }
     fields.push(field)
+    chars += size
     return true
   }
   // Every source below is lazy, so reading stops at the ceiling instead of building
@@ -115,26 +125,39 @@ export function extractFields(
   // reaches the row ceiling loses those later kinds first, and keeps its `fields/1`
   // records unless its headers alone reach the ceiling.
   if (sources.text !== null) addAll(headerFields(sources.text))
-  const images: ExtractedField[][] = []
-  let held = 0
-  for (const part of parts) {
-    if (truncated) break
-    // One past the room left after the part's links, so a dropped image still marks
-    // the extraction truncated.
-    const found = addLinkFields(
-      part,
-      add,
-      () => Math.max(budgets.maxRows - fields.length - held, 0) + 1
-    )
-    held += found.length
-    images.push(found)
+  const images = new Map<HtmlPartInput, ExtractedField[]>()
+  let heldRows = 0
+  let heldChars = 0
+  // Holds images up to one past the room left, so a dropped image still marks the
+  // extraction truncated. A later part's links do not wait for the images held, so the two
+  // together can reach twice a ceiling and one image more before those past it are dropped.
+  const hold = ({ value, norm }: ExtractedField): boolean => {
+    if (fields.length + heldRows > budgets.maxRows || chars + heldChars > budgets.maxRowChars) {
+      return false
+    }
+    heldRows += 1
+    heldChars += value.length + norm.length
+    return true
   }
-  for (const [index, part] of parts.entries()) {
+  for (const part of opened.parts) {
     if (truncated) break
-    addAll(images[index] ?? [])
+    const $ = parseStoredPage(part.html, {
+      sourceLocations: true,
+      maxNodes: budgets.maxPartNodes
+    })
+    if (!$) {
+      read = refuseParsedPart(read, part)
+      continue
+    }
+    images.set(part, addLinkFields($, part, add, hold))
+  }
+  for (const part of read.parts) {
+    if (truncated) break
+    addAll(images.get(part) ?? [])
     if (!truncated) addAll(partIdentifiers(part))
   }
   if (!truncated && sources.text !== null) addAll(textIdentifiers(sources.text))
+  const { skippedParts, mainDocumentSkipped } = read
   return { fields, skippedParts, mainDocumentSkipped, truncated }
 }
 
@@ -168,15 +191,24 @@ interface ParsedLocation {
   attrs?: Record<string, { startOffset: number; endOffset: number }>
 }
 
+// The attribute's name as the page writes it, which its location is kept under. An SVG or
+// MathML link's `xlink:href` reaches the element as `href`, with the prefix held apart.
+function writtenName(element: unknown, name: string): string {
+  const prefixes = (element as { 'x-attribsPrefix'?: Record<string, string> })['x-attribsPrefix']
+  const prefix = prefixes?.[name]
+  return prefix ? `${prefix}:${name}` : name
+}
+
 // The span of an attribute's value inside the attribute, quotes excluded. An
 // attribute written with no value has an empty span at its end. With no location
 // the field could not be checked, so that is an error, not a field left out.
 function attributeValueSpan(html: string, element: unknown, name: string): Span {
   const location = (element as { sourceCodeLocation?: ParsedLocation | null }).sourceCodeLocation
-  const attr = location?.attrs?.[name]
+  const written = writtenName(element, name)
+  const attr = location?.attrs?.[written]
   if (!attr) throw new Error(`The HTML parser gave no location for a ${name} attribute`)
   const raw = html.slice(attr.startOffset, attr.endOffset)
-  const equals = raw.indexOf('=', name.length)
+  const equals = raw.indexOf('=', written.length)
   if (equals === -1) return { start: attr.endOffset, end: attr.endOffset }
   let at = equals + 1
   while (at < raw.length && /[\t\n\f\r ]/.test(raw[at])) at += 1
@@ -189,14 +221,14 @@ function attributeValueSpan(html: string, element: unknown, name: string): Span 
 
 // One field per occurrence, since each has its own span. Anchor text is not
 // recorded: Extracted Text already holds it. Returns as many of the part's image
-// addresses as `imageRoom()` allows once the links are in, read from the same parse and
-// recorded after every part's links; none once the ceiling stopped the links.
+// addresses as `hold()` allows once the links are in, read from the same parse and
+// recorded after every part's links; none once a ceiling stopped the links.
 function addLinkFields(
+  $: CheerioAPI,
   { html, documentUrl, part }: HtmlPartInput,
   add: (field: ExtractedField) => boolean,
-  imageRoom: () => number
+  hold: (image: ExtractedField) => boolean
 ): ExtractedField[] {
-  const $ = cheerio.load(html, { sourceCodeLocationInfo: true })
   const base = documentBase($, documentUrl)
   const at = (field: string, element: unknown, attr: string, norm: string): ExtractedField => {
     const span = attributeValueSpan(html, element, attr)
@@ -214,7 +246,10 @@ function addLinkFields(
   $('a[href], area[href]').each((_, element) => {
     const node = $(element)
     const href = (node.attr('href') ?? '').trim()
-    if (!add(at('link.href', element, 'href', resolveUrl(href, base) ?? href))) {
+    // The parser copies a link whose markup crosses a block's, and gives the copy no location.
+    // The link it copied has the record; the images the copy holds are read below.
+    const copied = !element.sourceCodeLocation
+    if (!copied && !add(at('link.href', element, 'href', resolveUrl(href, base) ?? href))) {
       stopped = true
       return false
     }
@@ -229,13 +264,13 @@ function addLinkFields(
   })
   const images: ExtractedField[] = []
   if (stopped) return images
-  const room = imageRoom()
   for (const image of $('img[src]').toArray()) {
-    if (images.length >= room) break
     const src = ($(image).attr('src') ?? '').trim()
     // A `data:` source carries the image itself, with no host or target to record.
     if (src && !/^data:/i.test(src)) {
-      images.push(at('image.src', image, 'src', resolveUrl(src, base) ?? src))
+      const field = at('image.src', image, 'src', resolveUrl(src, base) ?? src)
+      if (!hold(field)) break
+      images.push(field)
     }
   }
   return images

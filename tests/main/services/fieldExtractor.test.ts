@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
+import * as cheerio from 'cheerio'
 import { extractHtmlFromMhtml, listHtmlPartsInMhtml } from '@main/services/mhtmlDecoder'
 import { linksFromMhtml } from '@main/services/captureLinks'
 import { CAPTURE_LINK_BUDGETS, type CaptureLinkBudgets } from '@main/services/htmlParts'
@@ -17,6 +18,7 @@ import {
   type FieldSources
 } from '@main/services/search/fieldExtractor'
 import { fieldLabel, HEADER_FIELDS } from '@shared/searchFields'
+import { elementsSearched, SVG_SELECT_IN_TABLE } from '../../helpers/htmlParserInputs'
 
 // Known answers for the Case search field extractor (docs/plans/2026-10-09-case-
 // retrieval-first-slice.md, D3 and D4, and docs/plans/2026-10-10-case-investigation-
@@ -312,13 +314,90 @@ describe('extractFields: links', () => {
   // The version names the default budgets as well as the rules. A change to the shared
   // budgets fails here, and whoever edits these values moves the version with them.
   it('pins the default budgets the extractor version was built with', () => {
-    expect(FIELD_EXTRACTOR_VERSION).toBe('fields/2')
+    expect(FIELD_EXTRACTOR_VERSION).toBe('fields/5')
     expect(CAPTURE_LINK_BUDGETS).toEqual({
       maxPartBytes: 8 * 1024 * 1024,
+      maxPartNodes: 1_000_000,
       maxParts: 64,
       maxTotalBytes: 32 * 1024 * 1024,
-      maxRows: 5000
+      maxRows: 5000,
+      maxRowChars: 64 * 1024 * 1024
     })
+  })
+
+  it('stops at the first record past the text ceiling, held images included', () => {
+    const stored = mhtml(
+      ['one', 'two'].map((name) => ({
+        location: `https://brindle-forum.example.org/${name}`,
+        html: page(`<a href="/${name}">s</a><img src="/${name}.png"><img src="/${name}.gif">`)
+      }))
+    )
+    const sources = { captureUrl: CAPTURE_URL, mhtml: stored, html: null, text: null }
+    const all = extract(sources)
+    expect(all.truncated).toBe(false)
+    expect(all.fields).toHaveLength(6)
+    const size = (count: number) =>
+      all.fields.slice(0, count).reduce((sum, f) => sum + f.value.length + f.norm.length, 0)
+    for (const count of [1, 2, 3, 4, 5, 6]) {
+      const at = (maxRowChars: number) => extract(sources, { ...CAPTURE_LINK_BUDGETS, maxRowChars })
+      expect(at(size(count))).toMatchObject({
+        fields: all.fields.slice(0, count),
+        truncated: count < 6
+      })
+      expect(at(size(count) - 1)).toMatchObject({
+        fields: all.fields.slice(0, count - 1),
+        truncated: true
+      })
+    }
+  })
+
+  it('marks the extraction truncated for one image past the row ceiling', () => {
+    const body = '<img src="/1.png"><img src="/2.png"><img src="/3.png">'
+    const stored = mhtml([{ location: CAPTURE_URL, html: page(body) }])
+    const read = (maxRows: number) =>
+      extractFields(
+        { captureUrl: CAPTURE_URL, mhtml: stored, html: null, text: null },
+        { ...CAPTURE_LINK_BUDGETS, maxRows }
+      )
+    expect(read(3)).toMatchObject({ truncated: false, fields: [{}, {}, {}] })
+    expect(read(2)).toMatchObject({
+      truncated: true,
+      fields: [{ value: '/1.png' }, { value: '/2.png' }]
+    })
+  })
+
+  it('stops reading images once those held pass the text ceiling', () => {
+    const stored = mhtml([
+      {
+        location: 'https://brindle-forum.example.org/',
+        html: page(Array.from({ length: 50 }, (_, i) => `<img src="/${10 + i}.png">`).join(''))
+      }
+    ])
+    const sources = { captureUrl: CAPTURE_URL, mhtml: stored, html: null, text: null }
+    const [first] = extract(sources).fields
+    let resolved = 0
+    const RealUrl = URL
+    vi.stubGlobal(
+      'URL',
+      class extends RealUrl {
+        constructor(value: string | URL, base?: string | URL) {
+          super(value, base)
+          if (String(value).endsWith('.png')) resolved += 1
+        }
+      }
+    )
+    try {
+      const { fields, truncated } = extractFields(sources, {
+        ...CAPTURE_LINK_BUDGETS,
+        maxRowChars: 3 * (first.value.length + first.norm.length)
+      })
+      expect(fields).toHaveLength(3)
+      expect(truncated).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    // Three fit, the fourth marks the extraction truncated, and the fifth is not held.
+    expect(resolved).toBe(5)
   })
 
   it('refuses the same parts as the Links tab under each lowered budget', () => {
@@ -382,6 +461,38 @@ describe('extractFields: links', () => {
       extract({ captureUrl: CAPTURE_URL, mhtml: null, html: legacy, text: null }, budgets)
     ).toMatchObject({ fields: [], mainDocumentSkipped: true })
     expect(decode).not.toHaveBeenCalled()
+  })
+
+  it('records nothing from a part past the node ceiling, and counts it as the Links tab does', () => {
+    const many = page(`<a href="/many">m</a>GTM-MANY77${'<p>x</p>'.repeat(20)}`)
+    const small = (name: string) => page(`<a href="/${name}">s</a><img src="/${name}.png">`)
+    const budgets = { ...CAPTURE_LINK_BUDGETS, maxPartNodes: 20 }
+    for (const pages of [
+      [small('one'), many, small('two')],
+      [many, small('one'), small('two')]
+    ]) {
+      const stored = mhtml(
+        pages.map((html, i) => ({ location: `https://brindle-forum.example.org/${i}`, html }))
+      )
+      const sources = { captureUrl: CAPTURE_URL, mhtml: stored, html: null, text: null }
+      const refused = extract(sources, budgets)
+      expect(refused.fields.map((f) => f.norm.replace(/^.*\//, ''))).toEqual([
+        'one',
+        'two',
+        'one.png',
+        'two.png'
+      ])
+      expect(refused.fields.map((f) => f.part)).toEqual(
+        [0, 1, 0, 1].map((n) => (pages[0] === many ? n + 1 : n * 2))
+      )
+      const links = linksFromMhtml(stored, CAPTURE_URL, budgets)
+      expect(refused.skippedParts).toEqual(links.skippedParts)
+      expect(refused.mainDocumentSkipped).toBe(links.mainDocumentSkipped)
+      expect(refused.mainDocumentSkipped).toBe(pages[0] === many)
+      expect(refused.skippedParts.tooLarge).toBe(pages[0] === many ? 0 : 1)
+      // With room for the part, its records are there.
+      expect(extract(sources).fields.map((f) => f.norm)).toContain('GTM-MANY77')
+    }
   })
 
   it('applies the part count and total size budgets to a legacy HTML Capture', () => {
@@ -1171,8 +1282,93 @@ describe('extractFields: inputs that once took seconds', () => {
     expect(only(fields, 'id.tracking')).toHaveLength(CAPTURE_LINK_BUDGETS.maxRows)
     expect(truncated).toBe(true)
     expectSpansSliceBack(sources(20_000), fields)
-    expect(counted(() => extractFields(sources(20_000)))).toEqual(
-      counted(() => extractFields(sources(10_000)))
+    // parse5 slices once per run of text, however far the extractor reads, so its calls are
+    // taken off.
+    const own = (n: number): ReturnType<typeof counted> => {
+      const all = counted(() => extractFields(sources(n)))
+      const parse = counted(() =>
+        cheerio.load(String(sources(n).html), { sourceCodeLocationInfo: true })
+      )
+      return { has: all.has - parse.has, slice: all.slice - parse.slice }
+    }
+    expect(own(20_000)).toEqual(own(10_000))
+  })
+
+  it('reads a link around 4,000 elements without searching them for each one', () => {
+    const html = page(`<a href="/wide">${'<br>'.repeat(4000)}<img src="/i.png" alt="Pay"></a>`)
+    const sources: FieldSources = {
+      captureUrl: CAPTURE_URL,
+      mhtml: null,
+      html: Buffer.from(html),
+      text: null
+    }
+    const { fields } = extractFields(sources)
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/wide', norm: 'https://brindle-forum.example.org/wide' },
+      { field: 'link.alt', value: 'Pay', norm: 'Pay' },
+      { field: 'image.src', value: '/i.png', norm: 'https://brindle-forum.example.org/i.png' }
+    ])
+    expect(elementsSearched(() => extractFields(sources))).toBeLessThan(100_000)
+  })
+})
+
+// Known answers for markup parse5 7 read wrongly or threw on (`fields/3`), then for links
+// whose location this extractor did not find (`fields/4`).
+describe('extractFields: malformed and SVG markup', () => {
+  it('records an address with no space after its closing quote', () => {
+    const { fields } = fromPage('<a href="https://ledger.example.org/a"class="b">A</a>')
+    expect(pick(fields)).toEqual([
+      {
+        field: 'link.href',
+        value: 'https://ledger.example.org/a',
+        norm: 'https://ledger.example.org/a'
+      }
+    ])
+  })
+
+  it('reads the links of a page with an SVG select in a table cell', () => {
+    const { fields } = fromPage(`<a href="/before">B</a>${SVG_SELECT_IN_TABLE}`)
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/before', norm: 'https://brindle-forum.example.org/before' }
+    ])
+  })
+
+  it('records an SVG link written with xlink:href, and the rest of its page', () => {
+    const { fields } = fromPage(
+      '<a href="/before">B</a><svg><a XLINK:href = "/drawn">D</a></svg>' +
+        '<math><a xlink:href="/sum">S</a></math><img src="/i.png">'
     )
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/before', norm: 'https://brindle-forum.example.org/before' },
+      { field: 'link.href', value: '/drawn', norm: 'https://brindle-forum.example.org/drawn' },
+      { field: 'link.href', value: '/sum', norm: 'https://brindle-forum.example.org/sum' },
+      { field: 'image.src', value: '/i.png', norm: 'https://brindle-forum.example.org/i.png' }
+    ])
+  })
+
+  // Which of the two a browser follows is not decided here: the Links tab lists the last one.
+  it('takes the value and the search form from one attribute when a link has both', () => {
+    const { fields } = fromPage(
+      '<svg><a href="/plain" xlink:href="/x">1</a><a xlink:href="/x" href="/plain">2</a></svg>'
+    )
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/x', norm: 'https://brindle-forum.example.org/x' },
+      { field: 'link.href', value: '/plain', norm: 'https://brindle-forum.example.org/plain' }
+    ])
+  })
+
+  it('records a link the parser copied once, with the images the copy holds', () => {
+    const { fields } = fromPage(
+      '<a href="/outer">O<div><img src="/1.png" alt="One">' +
+        '<a href="/inner"><img src="/2.png" alt="Two">I</a></div>'
+    )
+    expect(pick(fields)).toEqual([
+      { field: 'link.href', value: '/outer', norm: 'https://brindle-forum.example.org/outer' },
+      { field: 'link.alt', value: 'One', norm: 'One' },
+      { field: 'link.href', value: '/inner', norm: 'https://brindle-forum.example.org/inner' },
+      { field: 'link.alt', value: 'Two', norm: 'Two' },
+      { field: 'image.src', value: '/1.png', norm: 'https://brindle-forum.example.org/1.png' },
+      { field: 'image.src', value: '/2.png', norm: 'https://brindle-forum.example.org/2.png' }
+    ])
   })
 })

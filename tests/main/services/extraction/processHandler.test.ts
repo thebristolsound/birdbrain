@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import * as cheerio from 'cheerio'
 import type { Selector } from '@shared/types'
 import * as dataExtractor from '@main/services/dataExtractor'
 import * as fieldExtractor from '@main/services/search/fieldExtractor'
@@ -15,6 +16,9 @@ import {
   FIXTURE_KNOWN_ANSWERS,
   rowKeys
 } from '../../../helpers/extractionKnownAnswers'
+import { pagePastNodeLimit } from '../../../helpers/htmlParserInputs'
+
+vi.mock('cheerio', { spy: true })
 
 describe('handleExtractionMessage', () => {
   let dir: string
@@ -52,6 +56,42 @@ describe('handleExtractionMessage', () => {
       'Infrastructure|Email Address|wren@desk.example.net'
     ])
   })
+
+  it('reports the parser error for a page that cannot be read, not a page with no data', () => {
+    vi.mocked(cheerio.load).mockImplementationOnce(() => {
+      throw new TypeError('the parser threw')
+    })
+    expect(
+      handleExtractionMessage({
+        id: 2,
+        mhtmlPath: join(FIXTURE_DIR, 'cnn-pope-synthetic.mhtml'),
+        htmlPath: join(dir, 'absent.html')
+      })
+    ).toMatchObject({
+      id: 2,
+      ok: false,
+      error: { name: 'TypeError', code: null, message: 'the parser threw' }
+    })
+  })
+
+  it('answers for a page past the node limit: a failed extraction and a partial build', () => {
+    const htmlPath = join(dir, 'large.html')
+    writeFileSync(htmlPath, pagePastNodeLimit())
+    const reply = handleExtractionMessage({
+      id: 3,
+      mhtmlPath: join(dir, 'none.mhtml'),
+      htmlPath,
+      fieldUrl: 'https://desk.example.net/large'
+    })
+    expect(reply).toMatchObject({
+      id: 3,
+      ok: false,
+      error: { message: 'The page builds more than one page may hold.' },
+      fieldBuild: { ok: true, result: { fields: [], outcome: 'partial' } }
+    })
+    const build = reply.fieldBuild?.ok ? reply.fieldBuild.result.skippedJson : null
+    expect(JSON.parse(build ?? 'null')).toMatchObject({ mainDocumentSkipped: true })
+  }, 60_000)
 
   it('prefers the MHTML when both files exist', () => {
     const htmlPath = join(dir, 'legacy.html')

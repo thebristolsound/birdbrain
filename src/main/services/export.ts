@@ -2277,6 +2277,32 @@ export interface NotesSelectionScope {
 }
 
 /**
+ * A line that reads as the structure of `notes.md`: a rule, a heading underline, a heading, or one
+ * of the fact lines `buildNotesMarkdown` prints. A label added there belongs here too.
+ */
+const NOTE_STRUCTURE_LINE = new RegExp(
+  '^ {0,3}(?:' +
+    [
+      '([-*_])(?:[ \\t]*\\1){2,}[ \\t]*$',
+      '(?:=+|-+)[ \\t]*$',
+      '#{1,6}(?:[ \\t]|$)',
+      '[-*+][ \\t]+(?:Pin|Created|Updated|Attached to capture|Attached to image|Anchored to capture|Source URL):'
+    ].join('|') +
+    ')'
+)
+
+/**
+ * Puts one backslash before each line of a note's text that would read as the start of another
+ * note (#2189). Every other line keeps its bytes. Lines end at LF, CRLF or a lone CR only, so the
+ * `m` flag, which also breaks at U+2028 and U+2029, is not used.
+ */
+function escapeNoteStructure(text: string): string {
+  return text.replace(/[^\r\n]+/g, (line) =>
+    NOTE_STRUCTURE_LINE.test(line) ? line.replace(/^ */, '$&\\') : line
+  )
+}
+
+/**
  * Operator notes rendered as one Markdown document (#399). Notes are operator
  * work product: the header says so, and says what integrity cover the file has
  * (packageHash + the artifact index) and has not (the capture manifest chain).
@@ -2369,7 +2395,7 @@ export function buildNotesMarkdown(
       '',
       ...facts,
       '',
-      note.body.trim() || '_(no text)_'
+      escapeNoteStructure(note.body.trim()) || '_(no text)_'
     ].join('\n')
   })
   return head.join('\n') + sections.join('') + '\n'

@@ -30,7 +30,7 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
   const policyRead = useQuery(caseAutoCapturePolicyQueryOptions(caseId))
   const policy = policyRead.data
   const policyFailure = failedRead(['exclusions', policyRead])
-  const savePolicy = useCaseAutoCapturePolicyMutation(caseId)
+  const savePolicy = useCaseAutoCapturePolicyMutation()
 
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -38,14 +38,16 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
 
   const exclusions = policy?.exclusions ?? []
   const mode = policy?.mode ?? 'stack'
-  // The policy this Case is saving, so a second change made before the save
-  // returns builds on the first and not on the stored policy. The card can stay
-  // mounted when the Case changes, and a save for another Case is not this one's.
-  // The summary and the footer keep the stored mode, so they claim no mode that
-  // is not saved yet.
+  // The policy this Case is saving. Every write sends the whole policy, so a
+  // change of either half made before the save returns starts from this one and
+  // not from the policy last read, which would drop what is being saved. The card
+  // can stay mounted when the Case changes, and a save for another Case is not
+  // this one's. The chips, the summary and the footer keep the stored policy, so
+  // they claim nothing that is not saved yet.
   const pending =
     savePolicy.isPending && savePolicy.variables.caseId === caseId ? savePolicy.variables : null
   const chosenMode = pending?.mode ?? mode
+  const latestExclusions = pending?.exclusions ?? exclusions
 
   useEffect(() => {
     setError(null)
@@ -54,7 +56,7 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
   function writePolicy(next: { exclusions?: string[]; mode?: AutoCaptureExclusionMode }) {
     savePolicy.mutate({
       caseId,
-      exclusions: next.exclusions ?? pending?.exclusions ?? exclusions,
+      exclusions: next.exclusions ?? latestExclusions,
       mode: next.mode ?? chosenMode
     })
   }
@@ -63,7 +65,7 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
     if (event.key !== 'Enter') return
     const pattern = draft.trim()
     if (!pattern) return
-    if (exclusions.includes(pattern)) {
+    if (latestExclusions.includes(pattern)) {
       setError('That pattern is already excluded for this case.')
       return
     }
@@ -77,7 +79,7 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
     }
     setError(null)
     setDraft('')
-    writePolicy({ exclusions: [...exclusions, pattern] })
+    writePolicy({ exclusions: [...latestExclusions, pattern] })
   }
 
   return (
@@ -157,7 +159,7 @@ export function AutoCaptureCard({ caseId }: AutoCaptureCardProps) {
                   type="button"
                   aria-label={`Remove exclusion ${pattern}`}
                   onClick={() =>
-                    writePolicy({ exclusions: exclusions.filter((p) => p !== pattern) })
+                    writePolicy({ exclusions: latestExclusions.filter((p) => p !== pattern) })
                   }
                   className="flex h-3.5 w-3.5 items-center justify-center rounded-full text-text-faint hover:text-text-primary"
                 >

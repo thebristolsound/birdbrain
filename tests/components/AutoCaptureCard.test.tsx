@@ -65,6 +65,12 @@ async function openDisclosure() {
   fireEvent.click(summary)
 }
 
+async function addExclusion(pattern: string) {
+  const input = await screen.findByTestId('exclusion-input')
+  fireEvent.change(input, { target: { value: pattern } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -297,6 +303,80 @@ describe('AutoCaptureCard exclusion editing', () => {
     )
   })
 
+  // #683: a save replaces the stored list, so a list older than it drops an exclusion.
+  it('keeps an exclusion whose save was not followed by a successful re-read', async () => {
+    const { getAutoCapturePolicy, setAutoCapturePolicy } = renderStoredCard({
+      exclusions: ['a.com', 'b.com'],
+      mode: 'stack'
+    })
+    await openDisclosure()
+    await screen.findByLabelText('Remove exclusion b.com')
+    getAutoCapturePolicy.mockRejectedValue(new Error('database is locked'))
+
+    await addExclusion('c.com')
+    // The read on mount, then the one that fails after the save.
+    await waitFor(() => expect(getAutoCapturePolicy).toHaveBeenCalledTimes(2))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    await addExclusion('d.com')
+
+    await waitFor(() => expect(setAutoCapturePolicy).toHaveBeenCalledTimes(2))
+    expect(setAutoCapturePolicy).toHaveBeenLastCalledWith({
+      caseId: 'case-1',
+      exclusions: ['a.com', 'b.com', 'c.com', 'd.com'],
+      mode: 'stack'
+    })
+  })
+
+  it('builds an add, a remove and the duplicate check on the exclusion being saved', async () => {
+    const { setAutoCapturePolicy } = renderStoredCard(
+      { exclusions: ['a.com', 'b.com'], mode: 'stack' },
+      { hold: true }
+    )
+    await openDisclosure()
+    await screen.findByLabelText('Remove exclusion b.com')
+    const sent = () => setAutoCapturePolicy.mock.calls.map(([params]) => params.exclusions)
+
+    await addExclusion('c.com')
+    await waitFor(() => expect(sent()).toHaveLength(1))
+    await addExclusion('d.com')
+    await waitFor(() => expect(sent()).toHaveLength(2))
+    fireEvent.click(screen.getByLabelText('Remove exclusion a.com'))
+    await waitFor(() => expect(sent()).toHaveLength(3))
+    await addExclusion('d.com')
+
+    expect(screen.getByTestId('exclusion-error').textContent).toContain('already excluded')
+    expect(sent()).toEqual([
+      ['a.com', 'b.com', 'c.com'],
+      ['a.com', 'b.com', 'c.com', 'd.com'],
+      ['b.com', 'c.com', 'd.com']
+    ])
+  })
+
+  it('puts a save that returns after the Case changed under its own Case', async () => {
+    const { getAutoCapturePolicy, setAutoCapturePolicy, showCase } = renderCard({
+      exclusions: ['a.com'],
+      mode: 'stack'
+    })
+    let finish = () => {}
+    setAutoCapturePolicy.mockImplementation(
+      ({ exclusions, mode }) =>
+        new Promise((resolve) => (finish = () => resolve({ exclusions, mode })))
+    )
+    await openDisclosure()
+    await screen.findByLabelText('Remove exclusion a.com')
+    await addExclusion('b.com')
+    await waitFor(() => expect(setAutoCapturePolicy).toHaveBeenCalledTimes(1))
+
+    showCase('case-2')
+    await screen.findByLabelText('Remove exclusion a.com')
+    getAutoCapturePolicy.mockRejectedValue(new Error('database is locked'))
+    await act(async () => finish())
+
+    expect(screen.queryByLabelText('Remove exclusion b.com')).toBeNull()
+    showCase('case-1')
+    expect(await screen.findByLabelText('Remove exclusion b.com')).toBeTruthy()
+  })
+
   it('does not carry a mode being saved for one Case over to the next', async () => {
     const { setAutoCapturePolicy, showCase } = renderStoredCard(
       { exclusions: ['a.com'], mode: 'stack' },
@@ -394,12 +474,6 @@ describe('AutoCaptureCard before the exclusions are read (#683)', () => {
       fireEvent.keyDown(input, { key: 'Enter' })
     }
     for (const option of screen.queryAllByRole('radio')) fireEvent.click(option)
-  }
-
-  async function addExclusion(pattern: string) {
-    const input = await screen.findByTestId('exclusion-input')
-    fireEvent.change(input, { target: { value: pattern } })
-    fireEvent.keyDown(input, { key: 'Enter' })
   }
 
   it('writes nothing and claims no count while the read is held, then keeps every exclusion', async () => {

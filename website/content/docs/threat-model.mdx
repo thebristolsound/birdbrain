@@ -43,8 +43,9 @@ trusted timestamp for one with no token when timestamping is off for the
 installation. Resting the pointer on Timestamped shows the TSA identity when the
 token names one, and the stamped time. The section shows nothing for a capture in
 the `none` state, or for another member's capture in a Shared Case that has no
-token yet. It says that the trusted time could not be read when the manifest
-cannot answer, so a failed read does not look like an empty axis.
+token yet. It says that the trusted time could not be read when the manifest is
+missing, is empty, or does not list the capture. A capture whose timestamp entry
+alone is damaged reads as pending.
 
 ## What the manifest signature defends against, and what it does not
 

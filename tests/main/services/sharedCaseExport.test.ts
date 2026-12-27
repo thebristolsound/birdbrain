@@ -217,11 +217,12 @@ describe('Shared Case export, import and fork (#1511)', () => {
     chain: Chain,
     by: ReturnType<typeof operator>,
     author: { installationId: string; memberCode: string } | null,
-    exhibitNumber: number
+    exhibitNumber: number,
+    content?: string
   ): string {
     const exhibitId = `${by.operatorId}-doc-${exhibitNumber}`
     const path = `${caseId}/documents/${exhibitId}.pdf`
-    const bytes = Buffer.from(`%PDF statement ${exhibitId}`)
+    const bytes = Buffer.from(content ?? `%PDF statement ${exhibitId}`)
     const contentHash = createHash('sha256').update(bytes).digest('hex')
     const abs = join(getStorageRoot(), path)
     mkdirSync(dirname(abs), { recursive: true })
@@ -1533,6 +1534,146 @@ describe('Shared Case export, import and fork (#1511)', () => {
       `entries 0 to ${last}: ${owner.lines.length} signed entr(ies) verified under the key ` +
         `import entry ${last + 1} carries (SHA-256 ${fingerprint})`
     )
+  })
+
+  // #1517: each member stamps their own Exhibits, so two members who add the
+  // same bytes each sign a token over one Content Hash. The package encloses one
+  // token per hash, and a by-hand reading of either chain must not fail it.
+  describe.skipIf(!HAS_OPENSSL || !HAS_JQ)('the same bytes stamped by two members', () => {
+    const SHARED = '%PDF the same bytes from two members'
+    const MEMBER_ONLY = '%PDF bytes one member stamped'
+    const digest = (text: string): string => createHash('sha256').update(text).digest('hex')
+    let tsa: LocalTsa
+
+    beforeAll(() => {
+      tsa = createLocalTsa()
+      localRoot.pem = tsa.rootPem
+    })
+
+    afterAll(() => {
+      tsa?.dispose()
+      localRoot.pem = ''
+    })
+
+    /** Adds a document holding `content` to `chain`, and its author's own stamp over it. */
+    function stamped(
+      chain: Chain,
+      by: ReturnType<typeof operator>,
+      author: { installationId: string; memberCode: string } | null,
+      exhibitNumber: number,
+      content: string
+    ): { index: number; tokenSha: string } {
+      document(chain, by, author, exhibitNumber, content)
+      const token = tsa.issueToken(digest(content))
+      chain.append({
+        type: 'timestamp',
+        caseId,
+        captureContentHash: digest(content),
+        subject: 'content',
+        timestamp: TIME,
+        tsaToken: token.toString('base64'),
+        ...by,
+        schemaVersion: 4
+      })
+      return {
+        index: chain.lines.length - 1,
+        tokenSha: createHash('sha256').update(token).digest('hex')
+      }
+    }
+
+    /** The imprint block of a document, run by hand over `hash` in the package. */
+    function byHand(text: string, dir: string, hash: string) {
+      const blocks = extractRunbookBlocks(text).filter(({ code }) => code.includes('asn1parse'))
+      expect(blocks).toHaveLength(1)
+      const code = blocks[0].code.split('<contentHash>').join(hash)
+      const { status, stdout } = spawnSync('sh', ['-c', code], { cwd: dir, encoding: 'utf-8' })
+      return { status, lines: stdout.trim().split('\n') }
+    }
+
+    /**
+     * Follows both documents over `hash`. Each stamp of `stamps` must be printed
+     * under its chain's path, and one of their tokens must be the enclosed file.
+     */
+    function expectByHand(
+      { dir, zip }: { dir: string; zip: Map<string, Buffer> },
+      hash: string,
+      stamps: Array<{ path: string; index: number; tokenSha: string }>
+    ): void {
+      const page = readFileSync(
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        'utf-8'
+      )
+      expect(byHand(zip.get('VERIFY.md')!.toString('utf-8'), dir, hash)).toEqual({
+        status: 0,
+        lines: stamps.map(
+          ({ path, index, tokenSha }) =>
+            `${path} entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}`
+        )
+      })
+      expect(byHand(page, dir, hash)).toEqual({
+        status: 0,
+        lines: stamps.map(
+          ({ path, index, tokenSha }) =>
+            `${path} entry ${index}: imprint ${hash}, token SHA-256 ${tokenSha}`
+        )
+      })
+      const enclosed = [...zip]
+        .filter(([name]) => name.startsWith('timestamps/'))
+        .map(([, bytes]) => createHash('sha256').update(bytes).digest('hex'))
+      expect(stamps.filter(({ tokenSha }) => enclosed.includes(tokenSha))).toEqual([stamps[0]])
+    }
+
+    function expectBothPass(dir: string): void {
+      const { binary, script, scriptOutput } = checkConformance(dir)
+      expect({ binary, script }, scriptOutput).toEqual({ binary: 'pass', script: 'pass' })
+    }
+
+    it('passes both verifiers and the by-hand steps, although one token is enclosed', async () => {
+      let own = { index: 0, tokenSha: '' }
+      let theirs = { index: 0, tokenSha: '' }
+      ownerReplica(
+        (owner) => (own = stamped(owner, LOCAL(), null, 7, SHARED)),
+        (peer) => {
+          const author = { installationId: PEER_ID, memberCode: 'RP' }
+          theirs = stamped(peer, PEER, author, 7, SHARED)
+        }
+      )
+      expect(theirs.tokenSha).not.toBe(own.tokenSha)
+      const exported = await exportPackage()
+      expectBothPass(exported.dir)
+      expectByHand(exported, digest(SHARED), [
+        { path: 'manifest.jsonl', ...own },
+        { path: memberChainPath(PEER_ID), ...theirs }
+      ])
+    })
+
+    it("finds a member's tokens in the lineage chain of a forked Case", async () => {
+      let owners = { index: 0, tokenSha: '' }
+      let members = { index: 0, tokenSha: '' }
+      let membersOnly = { index: 0, tokenSha: '' }
+      memberReplica(
+        (owner) => {
+          const author = { installationId: PEER_ID, memberCode: 'CO' }
+          owners = stamped(owner, PEER, author, 7, SHARED)
+        },
+        (local) => {
+          members = stamped(local, LOCAL(), null, 7, SHARED)
+          membersOnly = stamped(local, LOCAL(), null, 8, MEMBER_ONLY)
+        }
+      )
+      const lineagePath = lineageChainPath(caseId, localId)
+      const out = join(tempDir, 'fork.birdbrain')
+      await exportCaseArchive(caseId, out)
+      deleteCase(caseId)
+      const { newCaseId } = await importCaseArchive(out)
+      const exported = await exportPackage(newCaseId)
+      expectBothPass(exported.dir)
+      expectByHand(exported, digest(SHARED), [
+        { path: 'manifest.jsonl', ...owners },
+        { path: lineagePath, ...members }
+      ])
+      expectByHand(exported, digest(MEMBER_ONLY), [{ path: lineagePath, ...membersOnly }])
+    })
   })
 
   // Receipt stamps (#1515, design decision 15): verify.sh and VERIFY.md check

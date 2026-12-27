@@ -1765,7 +1765,12 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       build: async () => {
         const { id, hash } = await ingestUnstamped()
         const token = bindingToken(hash)
-        const spaced = [`${hash}\n`, `${hash}\t`, ` ${hash}`, `${hash.slice(0, 8)} ${hash.slice(8)}`]
+        const spaced = [
+          `${hash}\n`,
+          `${hash}\t`,
+          ` ${hash}`,
+          `${hash.slice(0, 8)} ${hash.slice(8)}`
+        ]
         for (const named of [...spaced, `x\n${hash} ${token}`]) appendStamp(token, named)
         const dir = await exportPackage('spaced-hash')
         expect(existsSync(join(dir, 'timestamps', `${id}.tst`))).toBe(false)
@@ -1999,7 +2004,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       for (const shell of ['sh', 'bash'] as const) {
         expect(runBlock(dir, hash, shell)).toEqual({
           status: 0,
-          stdout: `entry ${index} attests ${hash}; its token has SHA-256 ${enclosed}\n`
+          stdout: `manifest.jsonl entry ${index} attests ${hash}; its token has SHA-256 ${enclosed}\n`
         })
         const FAILING = [
           [unattested, refusedHash, `NO TOKEN ATTESTS ${refusedHash}: 2 signed token(s) name it\n`],
@@ -2028,8 +2033,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         .stdout.trim()
         .split('\n')
       expect(listed).toEqual([
-        `entry ${index - 1}: imprint ${'f'.repeat(64)}, token SHA-256 ${sha256(refused)}`,
-        `entry ${index}: imprint ${hash}, token SHA-256 ${enclosed}`
+        `manifest.jsonl entry ${index - 1}: imprint ${'f'.repeat(64)}, token SHA-256 ${sha256(refused)}`,
+        `manifest.jsonl entry ${index}: imprint ${hash}, token SHA-256 ${enclosed}`
       ])
     }
   )

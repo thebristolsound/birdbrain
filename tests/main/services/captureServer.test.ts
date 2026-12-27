@@ -21,6 +21,7 @@ import { initSettings, updateSettings } from '@main/services/settings'
 import { initInstallationId, resetInstallationId } from '@main/services/installationId'
 import {
   CaptureServerBindError,
+  createApp,
   getCaptureServerPort,
   startCaptureServer,
   stopCaptureServer
@@ -1395,6 +1396,79 @@ describe('captureServer', () => {
     })
   })
 
+  describe('token guard coverage (#817)', () => {
+    // PROPFIND stands for a method nobody thought of: Node's HTTP parser accepts it and no route
+    // uses it, so it answers 401 only while the guard refuses by default.
+    it('answers 401 to PUT, DELETE, PATCH and PROPFIND on an existing route without a token', async () => {
+      const answers: Record<string, number> = {}
+      for (const method of ['PUT', 'DELETE', 'PATCH', 'PROPFIND']) {
+        answers[method] = (await fetch(`${baseUrl}/api/captures/lookup`, { method })).status
+      }
+      expect(answers).toEqual({ PUT: 401, DELETE: 401, PATCH: 401, PROPFIND: 401 })
+    })
+
+    // The table comes from the app itself, so a new write route is probed without editing this
+    // test. Hono runs middleware only for routes registered after it, so a write route registered
+    // above the guard answers something other than 401 here. Two kinds of route escape the probe:
+    // a write registered as a GET, and one whose constrained parameter does not match 'probe'.
+    it("every write route in the app's route table answers 401 without a token", async () => {
+      const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
+      const captureLifecycle = createCaptureLifecycle({ selectorLifecycle, sessionService })
+      const app = createApp({
+        selectorLifecycle,
+        captureLifecycle,
+        token: TEST_TOKEN,
+        sessionService
+      })
+      const readMethods = ['GET', 'HEAD', 'OPTIONS']
+      const isAppWide = ({ method, path }: { method: string; path: string }): boolean =>
+        method === 'ALL' && path === '/*'
+      // A catch-all handler (app.all('*')) looks the same in the table as middleware, which the
+      // probe skips. The count is the Host check, the body limit, CORS and the token guard.
+      expect(app.routes.filter(isAppWide), 'app-wide entries in the route table').toHaveLength(4)
+      // Hono lists each validator and handler of a route as its own entry, hence the Set.
+      const writeRoutes = new Set(
+        app.routes
+          .filter((route) => !isAppWide(route))
+          .filter(({ method }) => !readMethods.includes(method))
+          .map(({ method, path }) => `${method === 'ALL' ? 'PUT' : method} ${path}`)
+      )
+      expect(writeRoutes.size, 'write routes found in the route table').toBeGreaterThan(0)
+
+      const answers: Record<string, number> = {}
+      for (const route of writeRoutes) {
+        const [method, path] = route.split(' ')
+        const res = await app.request(path.replace(/:[^/]+/g, 'probe'), {
+          method,
+          headers: { Host: '127.0.0.1' }
+        })
+        answers[route] = res.status
+      }
+      expect(answers).toEqual(Object.fromEntries([...writeRoutes].map((route) => [route, 401])))
+    })
+
+    it('answers reads and an extension preflight without a token', async () => {
+      for (const path of ['/api/status', '/api/cases', '/api/selectors/active']) {
+        for (const method of ['GET', 'HEAD']) {
+          const res = await fetch(`${baseUrl}${path}`, { method })
+          expect(res.status, `${method} ${path}`).toBe(200)
+        }
+      }
+      const origin = 'chrome-extension://abcdef1234567890'
+      const preflight = await fetch(`${baseUrl}/api/captures`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: origin,
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'X-Birdbrain-Token'
+        }
+      })
+      expect(preflight.status).toBe(204)
+      expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(origin)
+      expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('X-Birdbrain-Token')
+    })
+  })
+
   describe('extension write endpoints (#392)', () => {
     const PAGE_URL = 'https://example.com/page'
 
@@ -1430,10 +1504,10 @@ describe('captureServer', () => {
       })
     }
 
-    // The token guard fires on POST only and Hono runs middleware only for
-    // routes registered after it, so this pins that every new route inherits
-    // the guard (R23) — a route registered above the app.use block would
-    // answer 200 here and nothing else would catch it.
+    // The token guard covers every method except GET, HEAD and OPTIONS, and Hono
+    // runs middleware only for routes registered after it. This pins that these
+    // routes inherit the guard (R23), for a missing token and a wrong one. The
+    // route-table test above covers every write route, for a missing token.
     it('answers 401 on every new route without a valid token', async () => {
       for (const path of ['/api/captures/lookup', '/api/tags/apply', '/api/notes']) {
         const missing = await fetch(`${baseUrl}${path}`, { method: 'POST' })

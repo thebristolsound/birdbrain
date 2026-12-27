@@ -1282,8 +1282,9 @@ export const LOG_CODES = [
   // How many requests a <webview> partition's allow-list refused since the partition's last
   // such line (#898): the partition and the count, at most once a minute per partition.
   'app.webview_requests_blocked',
-  // Birdbrain quit without a note change it could not save (#650): the Operator chose to, or a
-  // termination signal or the end of the session left nobody to ask.
+  // Birdbrain went on without a note change it could not save (#650), to quit, to close its window
+  // or to install an update: the Operator chose to, or nobody could be asked any more (a termination
+  // signal, the end of the session, or an installer that had started).
   'app.quit_note_lost',
   // Pre-migration snapshots (#413). The creation entry is the only durable
   // record that an upgrade was recoverable; the prune entry is the only place

@@ -847,7 +847,7 @@ describe('export', () => {
     expect(report).toContain('1 of the')
   })
 
-  it('loads pinned Wayback references per exported capture, and only those in scope', async () => {
+  it('reads the pinned Wayback references of a Case once, and reports only those in scope', async () => {
     const { capture: selected } = await ingest(
       caseId,
       '<html><body>Selected</body></html>',
@@ -878,7 +878,8 @@ describe('export', () => {
       })
     }
 
-    const listSpy = vi.spyOn(waybackRefRepo, 'listWaybackRefs')
+    const perCapture = vi.spyOn(waybackRefRepo, 'listWaybackRefs')
+    const perCase = vi.spyOn(waybackRefRepo, 'listWaybackRefsForCase')
     const outputPath = join(tempDir, 'wayback-scope.zip')
     await generateReport(
       caseId,
@@ -898,14 +899,75 @@ describe('export', () => {
       captureLifecycle
     )
 
-    // Read per capture from the repo, not inferred from the lookup or the URL.
-    expect(listSpy.mock.calls).toEqual([[selected.id]])
-    listSpy.mockRestore()
+    expect(perCase.mock.calls).toEqual([[caseId]])
+    expect(perCapture).not.toHaveBeenCalled()
+    perCapture.mockRestore()
+    perCase.mockRestore()
 
     const report = readStoredZipEntries(outputPath).get('report.html')!.toString('utf-8')
     expect(report).toContain('https://web.archive.org/web/20250101000000/')
     // The unselected capture's pin has no exhibit to hang off in this package.
     expect(report).not.toContain('20240202000000')
+  })
+
+  it('lists on each exhibit its own pins, oldest first and ties as pinned, from one read (#872)', async () => {
+    const { capture: first } = await ingest(caseId, '<html>First</html>', 'https://a.example/')
+    const { capture: second } = await ingest(caseId, '<html>Second</html>', 'https://b.example/')
+    const early = '2024-01-01T00:00:00.000Z'
+    const tied = '2025-01-01T00:00:00.000Z'
+    const late = '2026-01-01T00:00:00.000Z'
+    // Pinned out of time order and alternating between the Captures. The tied pins are not in the
+    // order of their URLs, so an order taken from the URL index would show.
+    for (const [capture, timestamp, name] of [
+      [first, tied, 'first-tied-z'],
+      [second, late, 'second-late'],
+      [first, late, 'first-late'],
+      [second, tied, 'second-tied-z'],
+      [first, tied, 'first-tied-a'],
+      [second, tied, 'second-tied-a'],
+      [first, early, 'first-early']
+    ] as const) {
+      createWaybackRef({
+        captureId: capture.id,
+        snapshot: {
+          timestamp,
+          snapshotUrl: `https://web.archive.org/web/${name}`,
+          originalUrl: capture.url
+        },
+        checkedAt: '2026-04-06T09:00:00.000Z'
+      })
+    }
+
+    const perCapture = vi.spyOn(waybackRefRepo, 'listWaybackRefs')
+    const perCase = vi.spyOn(waybackRefRepo, 'listWaybackRefsForCase')
+    const outputPath = join(tempDir, 'wayback-order.html')
+    await generateReport(
+      caseId,
+      {
+        format: 'html',
+        include: {
+          captures: true,
+          screenshots: false,
+          auditTrail: false,
+          notes: false,
+          annotations: 'none'
+        },
+        exportClass: 'evidence',
+        outputPath
+      },
+      captureLifecycle
+    )
+
+    const lists = [...readFileSync(outputPath, 'utf-8').matchAll(/<ul>(.*?)<\/ul>/gs)]
+      .map(([, list]) => [...list.matchAll(/web\.archive\.org\/web\/([\w-]+)/g)].map(([, n]) => n))
+      .filter((names) => names.length > 0)
+    expect(lists).toHaveLength(2)
+    expect(lists).toContainEqual(['first-early', 'first-tied-z', 'first-tied-a', 'first-late'])
+    expect(lists).toContainEqual(['second-tied-z', 'second-tied-a', 'second-late'])
+    expect(perCase.mock.calls).toEqual([[caseId]])
+    expect(perCapture).not.toHaveBeenCalled()
+    perCapture.mockRestore()
+    perCase.mockRestore()
   })
 
   it('states the selection scope in a standalone HTML export without package-only copy', async () => {

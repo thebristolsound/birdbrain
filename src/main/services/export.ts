@@ -119,7 +119,8 @@ import type {
   TrustedTime,
   UndrawnAgreement,
   UndrawnAnnotation,
-  UndrawnCapture
+  UndrawnCapture,
+  WaybackRef
 } from '@shared/types'
 
 // The report renderer owns this shape. Aliasing rather than restating it keeps
@@ -847,6 +848,14 @@ export function isPinNote(note: Note): boolean {
   return note.pin !== undefined && !note.pin.captureDeleted
 }
 
+// The pins of each of `captures`, in the order given: the report sorts them by snapshot time and
+// leaves pins of one time as they come. A pin on any other Capture is dropped.
+function groupWaybackRefs(captures: Capture[], refs: WaybackRef[]): Map<string, WaybackRef[]> {
+  const byCaptureId = new Map(captures.map(({ id }): [string, WaybackRef[]] => [id, []]))
+  for (const ref of refs) byCaptureId.get(ref.captureId)?.push(ref)
+  return byCaptureId
+}
+
 export async function generateReport(
   caseId: string,
   options: ExportOptions,
@@ -951,13 +960,14 @@ export async function generateReport(
     linkSourceByCaptureId: new Map(),
     unreconciledChainCaptureIds: [],
     tsaTrustAnchorBundled: getTsaTrustBundle(settings.tsaUrl).bundled,
-    // Pinned archive.org references, read per exported capture (#401). Scoped
-    // with the captures, so a pin on a capture outside the selection does not
-    // appear in a package that does not contain the exhibit it hangs off.
-    // Corroboration only: nothing is fetched from archive.org here, and no
-    // artefact is added to the package.
-    waybackRefsByCaptureId: new Map(
-      captures.map((capture) => [capture.id, waybackRefRepo.listWaybackRefs(capture.id)])
+    // Pinned archive.org references (#401), from one read of the whole Case
+    // (#872) scoped to the exported Captures, so a pin on a capture outside the
+    // selection does not appear in a package that does not contain the exhibit
+    // it hangs off. Corroboration only: nothing is fetched from archive.org
+    // here, and no artefact is added to the package.
+    waybackRefsByCaptureId: groupWaybackRefs(
+      captures,
+      waybackRefRepo.listWaybackRefsForCase(caseId)
     ),
     fileExhibits: [],
     exhibitNumberByCaptureId: new Map(

@@ -27,6 +27,7 @@ function fakeApp({ platform = 'linux' as 'linux' | 'darwin' } = {}) {
     pageGone: boolean
     signal: AbortSignal
     answer: (choice: UnsavedChoice) => void
+    fail: () => void
   }> = []
   const calls = { show: 0, focus: 0 }
 
@@ -71,8 +72,9 @@ function fakeApp({ platform = 'linux' as 'linux' | 'darwin' } = {}) {
     mainWindow: () => (state.destroyed ? null : win),
     requestSave: (_win, requestId) => void requests.push(requestId),
     ask: (_win, { quits, pageGone, signal }) =>
-      new Promise((resolve) => {
-        dialogs.push({ quits, pageGone, signal, answer: resolve })
+      new Promise((resolve, reject) => {
+        const fail = (): void => reject(new Error('No dialog'))
+        dialogs.push({ quits, pageGone, signal, answer: resolve, fail })
         signal.addEventListener('abort', () => resolve('stay'))
       }),
     closingQuits: platform !== 'darwin',
@@ -257,6 +259,11 @@ describe('a quit with an unsaved note', () => {
     expect(dialogs).toHaveLength(1)
   })
 
+  // Windows and systemd-logind end an app 5 seconds after they asked it to close.
+  it('gives the page less time than a session that ends gives the app', () => {
+    expect(SAVE_ANSWER_MS).toBeLessThan(5000)
+  })
+
   it('stops waiting for a page that has crashed, and says that the page is gone', async () => {
     const { app, dialogs, gate, settle, win } = withNote()
     app.quit()
@@ -264,6 +271,33 @@ describe('a quit with an unsaved note', () => {
     await settle()
     expect(dialogs).toHaveLength(1)
     expect(dialogs[0].pageGone).toBe(true)
+  })
+
+  it('takes a dialog that could not open as Stay, and a later quit works', async () => {
+    const { app, answer, dialogs, events, settle, state } = withNote()
+    app.quit()
+    await answer(false)
+    dialogs[0].fail()
+    await settle()
+    expect(events).toEqual([])
+    expect(state.destroyed).toBe(false)
+
+    app.quit()
+    await answer(true)
+    expect(events).toEqual(['torn down', 'closed'])
+  })
+
+  // A reload raises will-prevent-unload too, and must not drop the text.
+  it('lets the page refuse to unload until the quit is decided, and after Stay', async () => {
+    const { app, answer, dialogs, gate, settle, win } = withNote()
+    expect(gate.mayUnload(win)).toBe(false)
+    app.quit()
+    expect(gate.mayUnload(win)).toBe(false)
+    await answer(false)
+    expect(gate.mayUnload(win)).toBe(false)
+    dialogs[0].answer('stay')
+    await settle()
+    expect(gate.mayUnload(win)).toBe(false)
   })
 
   it('does not wait for the page of a reloaded window until it reports', () => {
@@ -342,6 +376,17 @@ describe('closing the window', () => {
     expect(events).toEqual(['change lost', 'closed'])
   })
 
+  it('asks once when the window is closed again meanwhile', async () => {
+    const { answer, dialogs, requests, win } = withNote()
+    win.close()
+    win.close()
+    expect(requests).toHaveLength(1)
+    await answer(false)
+    win.close()
+    expect(requests).toHaveLength(1)
+    expect(dialogs).toHaveLength(1)
+  })
+
   it('becomes a quit when one is asked for meanwhile', async () => {
     const { app, answer, events, win } = withNote({ platform: 'darwin' })
     win.close()
@@ -380,6 +425,14 @@ describe('a quit nobody can answer a dialog for', () => {
     await settle()
     expect(dialogs[0].signal.aborted).toBe(true)
     expect(events).toEqual(['change lost', 'torn down', 'closed'])
+  })
+
+  it('quits the app on macOS when only its window was closing', async () => {
+    const { answer, events, gate, win } = withNote({ platform: 'darwin' })
+    win.close()
+    gate.quitUnattended()
+    await answer(true)
+    expect(events).toEqual(['torn down', 'closed'])
   })
 
   it('saves without quitting when the session only may end', async () => {
@@ -453,6 +506,27 @@ describe('an update install', () => {
     await fake.settle()
     expect(fake.requests).toHaveLength(1)
     expect(fake.events).toEqual(['change lost', 'installer', 'destroyed', 'torn down'])
+  })
+
+  it('does not start over a quit that is still being decided', async () => {
+    const fake = withNote()
+    const install = installer(fake)
+    fake.app.quit()
+    fake.gate.beforeInstall(install)
+    expect(fake.requests).toHaveLength(1)
+    await fake.answer(true)
+    expect(install).not.toHaveBeenCalled()
+    expect(fake.events).toEqual(['torn down', 'closed'])
+  })
+
+  it('gives way to a signal, which quits without the installer', async () => {
+    const fake = withNote()
+    const install = installer(fake)
+    fake.gate.beforeInstall(install)
+    fake.gate.quitUnattended()
+    await fake.answer(true)
+    expect(install).not.toHaveBeenCalled()
+    expect(fake.events).toEqual(['torn down', 'closed'])
   })
 
   it('asks again at the next quit when the installer did not start', async () => {

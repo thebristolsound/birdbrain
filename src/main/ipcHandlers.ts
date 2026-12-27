@@ -1,4 +1,5 @@
 import { app, clipboard, dialog, shell } from 'electron'
+import type { DeepLinkTarget } from '@shared/ipc'
 import type { LaunchedBrowserLeftover } from '@shared/types'
 import { registerFakeInvestigationHandlers } from '@main/services/investigation/fakeEngine'
 import type { CaptureLifecycle } from '@main/services/captureLifecycle'
@@ -60,6 +61,9 @@ export function registerIpcHandlers(deps: {
   // The VPN check behind the indicator and the warning (ADR-0032). Optional so tests can
   // pass a stub; the default reads this computer's routing table.
   vpnWarning?: VpnWarningService
+  // The deep link the main window opens on (#650). Optional so tests can register the handlers
+  // without one.
+  takeDeepLink?: () => DeepLinkTarget | null
 }): void {
   const {
     selectorLifecycle,
@@ -112,6 +116,7 @@ export function registerIpcHandlers(deps: {
       dialog,
       shell,
       getVersion: () => app.getVersion(),
+      takeDeepLink: deps.takeDeepLink ?? (() => null),
       updaterService,
       vpnWarning,
       onOperatorNameSet: deps.onOperatorNameSet

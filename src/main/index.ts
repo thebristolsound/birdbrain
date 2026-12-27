@@ -397,9 +397,9 @@ function createWindow(): BrowserWindow {
     if (overlay) win.setTitleBarOverlay(overlay)
   })
 
-  // Flush a deep link that arrived before the renderer was listening.
-  win.webContents.on('did-finish-load', () => {
-    mainWindowFocus.rendererLoaded(win)
+  // A reload starts a renderer that has to ask for its deep link again.
+  win.webContents.on('did-navigate', () => {
+    mainWindowFocus.rendererReplaced(win)
   })
 
   // Nothing attaches as a guest without a partition this app recognises and a `src`
@@ -653,7 +653,7 @@ function dispatchDeepLink(url: string | null): void {
   if (!url) return
   const target = parseDeepLink(url)
   mainWindowFocus.focusOrCreate(url)
-  if (target) mainWindowFocus.navigateWhenLoaded(target)
+  if (target) mainWindowFocus.navigateWhenReady(target)
 }
 
 function registerProtocolClient(): void {
@@ -1099,6 +1099,7 @@ if (!gotSingleInstanceLock) {
       // Register IPC handlers
       registerIpcHandlers({
         vpnWarning,
+        takeDeepLink: mainWindowFocus.takeTarget,
         selectorLifecycle,
         captureLifecycle,
         recaptureService,

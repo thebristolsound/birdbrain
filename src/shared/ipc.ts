@@ -360,6 +360,7 @@ export const IPC_CHANNELS = {
 
   // App
   APP_GET_VERSION: 'app:getVersion',
+  APP_TAKE_DEEP_LINK: 'app:takeDeepLink',
 
   // Diagnostics
   DIAGNOSTICS_GET: 'diagnostics:get',
@@ -1666,6 +1667,9 @@ export interface IpcInvokeContract {
   }
 
   'app:getVersion': { args: []; result: string }
+  // The deep link that came in before the main window could follow one, given once. From this call
+  // on, main sends that window each new one as event:deepLinkNavigate.
+  'app:takeDeepLink': { args: []; result: DeepLinkTarget | null }
   'diagnostics:get': { args: []; result: DiagnosticsSnapshot }
   'diagnostics:log': { args: [payload: RendererLogPayload]; result: string }
   'diagnostics:recent': { args: [limit: number]; result: LogEntry[] }

@@ -83,10 +83,12 @@ describe('systemHandlers', () => {
       check: vi.fn(() => ({ show: false as const })),
       answer: vi.fn()
     }
+    const takeDeepLink = vi.fn(() => 'settings' as const)
     const handlers = systemHandlers({
       dialog: { showSaveDialog, showOpenDialog },
       shell: { openPath, showItemInFolder },
       getVersion: () => '1.2.3',
+      takeDeepLink,
       updaterService: updaterService as never,
       vpnWarning: vpnWarning as never,
       onOperatorNameSet
@@ -118,6 +120,11 @@ describe('systemHandlers', () => {
     const { handlers } = setup()
     expect(diagnosticsService.start).toHaveBeenCalledTimes(1)
     expect(handlers['app:getVersion'](caller)).toBe('1.2.3')
+  })
+
+  it('gives the waiting deep link to the window that asks for it', () => {
+    const { handlers } = setup()
+    expect(handlers['app:takeDeepLink'](caller)).toBe('settings')
   })
 
   it('updates settings, reconfigures updater, and runs onOperatorNameSet when name becomes set', async () => {

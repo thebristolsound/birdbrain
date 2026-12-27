@@ -9,9 +9,9 @@ import {
 } from '@main/focusOrCreateWindow'
 
 // Stands in for a BrowserWindow. `calls` records what the helper did to it, in order.
-function fakeWindow({ minimized = false, loading = false } = {}) {
+function fakeWindow({ minimized = false } = {}) {
   const calls: string[] = []
-  const state = { destroyed: false, minimized, loading }
+  const state = { destroyed: false, minimized }
   const onShow: Array<() => void> = []
   const win: FocusableWindow = {
     isDestroyed: () => state.destroyed,
@@ -29,8 +29,7 @@ function fakeWindow({ minimized = false, loading = false } = {}) {
     once(_event, listener) {
       onShow.push(listener)
       return win
-    },
-    webContents: { isLoading: () => state.loading }
+    }
   }
   return {
     win,
@@ -68,7 +67,7 @@ function fakeApp(
     quitBeganAt: () => app.quitBeganAt,
     now: () => app.now,
     create: () => {
-      const next = fakeWindow({ loading: true })
+      const next = fakeWindow()
       created.push(next)
       app.main = next
       return next.win
@@ -233,71 +232,63 @@ describe('restartOptions', () => {
   })
 })
 
-describe('navigateWhenLoaded', () => {
-  it('sends a deep link at once to a main window that has loaded', () => {
+describe('navigateWhenReady', () => {
+  it('sends a deep link at once to a main window whose renderer has asked', () => {
     const main = fakeWindow()
     const { focus, navigate } = fakeApp({ main })
-    focus.rendererLoaded(main.win)
+    expect(focus.takeTarget()).toBeNull()
 
-    focus.navigateWhenLoaded('case-1')
+    focus.navigateWhenReady('case-1')
 
     expect(navigate.mock.calls).toEqual([[main.win, 'case-1']])
   })
 
-  it('holds a deep link into a windowless app until the new window loads, then sends it once', () => {
+  it('holds a deep link into a windowless app until the new window asks, then gives it once', () => {
     const { focus, created, navigate } = fakeApp()
 
     // The order of a second launch: its own focus, then the deep link's.
     focus.focusOrCreate()
     focus.focusOrCreate()
-    focus.navigateWhenLoaded('case-1')
+    focus.navigateWhenReady('case-1')
 
     expect(created).toHaveLength(1)
     expect(created[0].calls).toEqual([])
-    expect(navigate).not.toHaveBeenCalled()
 
-    created[0].state.loading = false
-    focus.rendererLoaded(created[0].win)
-    focus.rendererLoaded(created[0].win)
-
-    expect(navigate.mock.calls).toEqual([[created[0].win, 'case-1']])
-  })
-
-  // isLoading() alone would answer false for a window whose load has not begun.
-  it('holds a deep link for a window that has never finished a load', () => {
-    const main = fakeWindow({ loading: false })
-    const { focus, navigate } = fakeApp({ main })
-
-    focus.navigateWhenLoaded('case-1')
-
+    expect(focus.takeTarget()).toBe('case-1')
+    expect(focus.takeTarget()).toBeNull()
     expect(navigate).not.toHaveBeenCalled()
   })
 
-  it('holds a deep link while a loaded window reloads', () => {
+  it('gives the last of several deep links that arrive before the window asks', () => {
+    const { focus } = fakeApp({ main: fakeWindow() })
+
+    focus.navigateWhenReady('case-1')
+    focus.navigateWhenReady('case-2')
+
+    expect(focus.takeTarget()).toBe('case-2')
+  })
+
+  it('holds a deep link for a reloaded window until its new renderer asks', () => {
     const main = fakeWindow()
     const { focus, navigate } = fakeApp({ main })
-    focus.rendererLoaded(main.win)
-    main.state.loading = true
+    focus.takeTarget()
+    focus.rendererReplaced(main.win)
 
-    focus.navigateWhenLoaded('case-1')
+    focus.navigateWhenReady('case-1')
+
     expect(navigate).not.toHaveBeenCalled()
-
-    focus.rendererLoaded(main.win)
-    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(focus.takeTarget()).toBe('case-1')
   })
 
   it('keeps a deep link that arrives during startup for the cold-start window', () => {
-    const { app, focus, created, navigate } = fakeApp({ startupFinished: false })
+    const { app, focus, created } = fakeApp({ startupFinished: false })
 
     focus.focusOrCreate()
-    focus.navigateWhenLoaded('case-1')
+    focus.navigateWhenReady('case-1')
     expect(created).toHaveLength(0)
 
-    const main = fakeWindow()
-    app.main = main
-    focus.rendererLoaded(main.win)
-
-    expect(navigate.mock.calls).toEqual([[main.win, 'case-1']])
+    app.main = fakeWindow()
+    expect(focus.takeTarget()).toBe('case-1')
   })
 })
 
@@ -321,7 +312,7 @@ describe('the main window wiring in index.ts', () => {
     expect(block("app.on('open-url'", '\n  })')).toContain('dispatchDeepLink(url)')
     const deepLink = block('function dispatchDeepLink(', '\n}')
     expect(deepLink).toContain('mainWindowFocus.focusOrCreate(url)')
-    expect(deepLink).toContain('mainWindowFocus.navigateWhenLoaded(target)')
+    expect(deepLink).toContain('mainWindowFocus.navigateWhenReady(target)')
     expect(block("app.on('activate'", '\n      })')).toContain('mainWindowFocus.focusOrCreate()')
   })
 
@@ -346,8 +337,17 @@ describe('the main window wiring in index.ts', () => {
   it('leaves the reveal of a new main window to revealWhenReady', () => {
     const create = block('function createWindow(', '\n}')
     expect(create).toContain('revealWhenReady(win)')
-    expect(create).toContain('mainWindowFocus.rendererLoaded(win)')
     expect(create).not.toContain('win.show()')
+  })
+
+  // The renderer's side is in tests/renderer/hooks/useSessionRestore.test.ts.
+  it('gives a held deep link to the renderer that asks, and asks again after a reload', () => {
+    expect(block("  win.webContents.on('did-navigate'", '\n  })')).toContain(
+      'mainWindowFocus.rendererReplaced(win)'
+    )
+    expect(block('      registerIpcHandlers({', '\n      })')).toContain(
+      'takeDeepLink: mainWindowFocus.takeTarget'
+    )
   })
 
   it('counts startup as finished only after the main window is open', () => {

@@ -15,7 +15,6 @@ export interface FocusableWindow {
   show(): void
   focus(): void
   once(event: 'show', listener: () => void): unknown
-  webContents: { isLoading(): boolean }
 }
 
 // How long a quit may take before a launch treats the copy as stuck in it.
@@ -40,11 +39,14 @@ export interface MainWindowFocusDeps<W extends FocusableWindow, T> {
 export interface MainWindowFocus<W extends FocusableWindow, T> {
   // `deepLink` is the birdbrain:// URL the launch carried, if any.
   focusOrCreate(deepLink?: string | null): void
-  // Sends the target to the main window, or holds it until that window's renderer has loaded.
+  // Sends the target to the main window, or holds it until that window's renderer asks for it.
   // The last target wins.
-  navigateWhenLoaded(target: T): void
-  // Called on each did-finish-load of a main window.
-  rendererLoaded(win: W): void
+  navigateWhenReady(target: T): void
+  // The main window's renderer asks for the held target, once it has restored its start route. A
+  // target sent before that is lost: the renderer opens the start route over it.
+  takeTarget(): T | null
+  // The window has a new document, whose renderer has not asked yet.
+  rendererReplaced(win: W): void
 }
 
 // What app.relaunch() needs to start this copy again on `deepLink`: every argument it was started
@@ -67,7 +69,8 @@ export function createMainWindowFocus<W extends FocusableWindow, T>(
 ): MainWindowFocus<W, T> {
   // A window opened here that has not been shown yet. show() on it would show an unpainted window.
   let unrevealed: W | null = null
-  const loaded = new WeakSet<W>()
+  // Windows whose renderer has asked for its target, and so follows one that is sent.
+  const ready = new WeakSet<W>()
   let pendingNavigate: T | null = null
   let restarted = false
 
@@ -108,18 +111,22 @@ export function createMainWindowFocus<W extends FocusableWindow, T>(
       open.focus()
     },
 
-    navigateWhenLoaded(target) {
+    navigateWhenReady(target) {
       const win = liveMainWindow()
-      if (win && loaded.has(win) && !win.webContents.isLoading()) deps.navigate(win, target)
+      if (win && ready.has(win)) deps.navigate(win, target)
       else pendingNavigate = target
     },
 
-    rendererLoaded(win) {
-      loaded.add(win)
-      if (pendingNavigate === null) return
+    takeTarget() {
+      const win = liveMainWindow()
+      if (win) ready.add(win)
       const target = pendingNavigate
       pendingNavigate = null
-      deps.navigate(win, target)
+      return target
+    },
+
+    rendererReplaced(win) {
+      ready.delete(win)
     }
   }
 }

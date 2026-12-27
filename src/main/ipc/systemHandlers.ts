@@ -1,5 +1,5 @@
 import { existsSync, writeFileSync } from 'fs'
-import type { VpnWarningOccasion } from '@shared/ipc'
+import type { DeepLinkTarget, VpnWarningOccasion } from '@shared/ipc'
 import type { BirdbrainSettings } from '@shared/types'
 import * as captureRepo from '@main/services/db/captureRepo'
 import * as settings from '@main/services/settings'
@@ -30,6 +30,7 @@ export interface SystemPorts {
   dialog: SaveDialog & OpenDialog
   shell: OpenPath & ShowItemInFolder
   getVersion: () => string
+  takeDeepLink: () => DeepLinkTarget | null
   updaterService: Pick<
     UpdaterService,
     'applySettingsChange' | 'getStatus' | 'check' | 'download' | 'install'
@@ -47,6 +48,7 @@ type SystemChannel =
   | 'extension:path'
   | 'extension:openFolder'
   | 'app:getVersion'
+  | 'app:takeDeepLink'
   | 'diagnostics:get'
   | 'diagnostics:unreconciledDeletions'
   | 'diagnostics:probeStorageRoot'
@@ -69,6 +71,7 @@ export function systemHandlers({
   dialog,
   shell,
   getVersion,
+  takeDeepLink,
   updaterService,
   vpnWarning,
   onOperatorNameSet
@@ -147,6 +150,7 @@ export function systemHandlers({
 
     // App
     'app:getVersion': () => getVersion(),
+    'app:takeDeepLink': () => takeDeepLink(),
 
     'diagnostics:get': () => diagnosticsService.snapshot(),
     // On demand only — see the channel's comment in shared/ipc.ts for why this is

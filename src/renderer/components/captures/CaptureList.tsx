@@ -514,11 +514,12 @@ export function CaptureList({
             typed in the list search: nothing is being hidden, and the narrowed
             copy would both say so falsely and displace the onboarding state. With the
             favorites unread, their filter cannot say that nothing matches. */}
-        {displayedCaptures.length === 0 && (!favoritesOnly || favoritesRead.data) && (
-          <CaptureListEmptyState
-            onClearNarrowing={isNarrowed && captures.length > 0 ? clearNarrowing : undefined}
-          />
-        )}
+        {displayedCaptures.length === 0 &&
+          (!favoritesOnly || favoritesRead.data || captures.length === 0) && (
+            <CaptureListEmptyState
+              onClearNarrowing={isNarrowed && captures.length > 0 ? clearNarrowing : undefined}
+            />
+          )}
       </div>
 
       <ListColumnFooter>

@@ -152,6 +152,20 @@ describe('CaptureList when the favorites read fails', () => {
     expect(screen.queryByText('Unrelated notice')).toBeNull()
   })
 
+  it('keeps the first-run guidance under the favorites filter in a Case with no captures', async () => {
+    list.mockResolvedValue([])
+    listFavorites.mockImplementation(locked)
+    renderList()
+    await screen.findByTestId('read-failed')
+    expect(screen.getByTestId('capture-list-empty-state')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Favorites only' }))
+
+    expect(await screen.findByTestId('capture-list-narrowing')).toBeTruthy()
+    expect(screen.getByTestId('capture-list-empty-state')).toBeTruthy()
+  })
+
   it('offers no favorite toggle in the row menu', async () => {
     listFavorites.mockImplementation(locked)
     renderList()

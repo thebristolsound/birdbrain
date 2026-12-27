@@ -141,6 +141,7 @@ export const IPC_CHANNELS = {
   CAPTURES_GET_LINKS: 'captures:getLinks',
   CAPTURES_LIST_MHTML_PARTS: 'captures:listMhtmlParts',
   CAPTURES_GET_METHOD_FACTS: 'captures:getMethodFacts',
+  CAPTURES_TRUSTED_TIME: 'captures:trustedTime',
   CAPTURES_DELETE_MANY: 'captures:deleteMany',
   CAPTURES_DUPLICATE: 'captures:duplicate',
   CAPTURES_SET_FAVORITE_MANY: 'captures:setFavoriteMany',
@@ -1327,6 +1328,10 @@ export interface IpcInvokeContract {
   'captures:getLinks': { args: [captureId: string]; result: CaptureLinks | null }
   'captures:listMhtmlParts': { args: [captureId: string]; result: MhtmlPartsListing | null }
   'captures:getMethodFacts': { args: [captureId: string]; result: CaptureMethodRead | null }
+  'captures:trustedTime': {
+    args: [captureId: string]
+    result: Pick<HashVerification, 'trustedTime' | 'tsaName' | 'stampedAt'> | null
+  }
   'captures:testPipeline': { args: []; result: SelfTestResult }
   'captures:testHttp': { args: []; result: SelfTestResult }
   'captures:deleteMany': { args: [payload: CaptureBatchPayload]; result: BatchDeleteResult }

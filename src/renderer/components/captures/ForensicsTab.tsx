@@ -1,6 +1,9 @@
 import { useEffect, useId, useState } from 'react'
+import { Clock, Stamp } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import type { Capture } from '@shared/types'
-import { useVerifyCapture } from '@renderer/lib/api/captures'
+import { captureTrustedTimeQueryOptions, useVerifyCapture } from '@renderer/lib/api/captures'
+import { settingsQueryOptions } from '@renderer/lib/api/settings'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
 import { formatUtcTimestamp } from '@renderer/components/captures/waybackPanelModel'
 
@@ -51,6 +54,7 @@ export function ForensicsTab({ capture, caseId }: Props) {
               <span data-testid="forensics-chain-status-label">{provenance.label}</span>
             </div>
           </div>
+          <TrustedTime captureId={capture.id} />
         </Section>
       )}
 
@@ -106,6 +110,77 @@ export function ForensicsTab({ capture, caseId }: Props) {
           )}
         </Section>
       )}
+    </div>
+  )
+}
+
+// The trusted-time axis (#120), beside the chain status so the two read independently. It comes
+// from the manifest and never from the Capture row, whose copy is rebuildable and can disagree.
+// 'none' draws nothing: a Capture that was never eligible needs no placeholder.
+function TrustedTime({ captureId }: { captureId: string }) {
+  const { data, isError, isFetching } = useQuery(captureTrustedTimeQueryOptions(captureId))
+  const { data: settings } = useQuery(settingsQueryOptions)
+
+  if (isFetching) return null
+  // Said rather than left blank, so a failed read does not look like 'none'.
+  if (isError || !data) {
+    return (
+      <TrustedTimeRow>
+        <span className="text-text-muted">Trusted time could not be read.</span>
+      </TrustedTimeRow>
+    )
+  }
+  if (data.trustedTime === 'rfc3161') {
+    const detail = [data.tsaName, data.stampedAt && formatUtcTimestamp(data.stampedAt)]
+      .filter(Boolean)
+      .join(' — ')
+    return (
+      <TrustedTimeRow>
+        <span
+          title={detail || 'RFC 3161 trusted timestamp'}
+          className="flex items-center gap-1 rounded-lg bg-success-surface px-2 py-1 text-[11px] text-success-fg"
+        >
+          <Stamp className="h-3 w-3" />
+          Timestamped
+        </span>
+      </TrustedTimeRow>
+    )
+  }
+  if (data.trustedTime === 'pending') {
+    // With timestamping declined (#1169) a Capture with no token is the operator's own decision,
+    // so it is neutral rather than amber. The titles state only what holds either way: the
+    // manifest records tokens, not requests. Settings not yet loaded read as on, the default.
+    const timestampingEnabled = settings?.tsaEnabled ?? true
+    return (
+      <TrustedTimeRow>
+        {timestampingEnabled ? (
+          <span
+            title="No trusted timestamp token is recorded for this capture yet"
+            className="flex items-center gap-1 rounded-lg bg-warning-surface px-2 py-1 text-[11px] text-warning-fg"
+          >
+            <Clock className="h-3 w-3" />
+            Timestamp pending
+          </span>
+        ) : (
+          <span
+            title="Trusted timestamping is off for this installation; no token is recorded for this capture"
+            className="flex items-center gap-1 rounded-lg bg-surface px-2 py-1 text-[11px] text-text-muted"
+          >
+            <Stamp className="h-3 w-3" />
+            No trusted timestamp
+          </span>
+        )}
+      </TrustedTimeRow>
+    )
+  }
+  return null
+}
+
+function TrustedTimeRow({ children }: { children: React.ReactNode }) {
+  return (
+    <div data-testid="forensics-trusted-time">
+      <div className="text-text-faint">Trusted time</div>
+      <div className="flex">{children}</div>
     </div>
   )
 }

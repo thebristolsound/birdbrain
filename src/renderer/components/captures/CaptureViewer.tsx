@@ -513,7 +513,7 @@ export function CaptureViewer() {
  * from a live one. Both hold for every format, which is why the copy does not
  * vary — a pre-v11 capture has no page.mhtml and the banner must not name one.
  *
- * Deliberately no more than that. Integrity is `ProvenanceBadge`'s to state and
+ * Deliberately no more than that. Integrity is the details panel's to state and
  * the viewer's security posture is the viewer's, so neither can drift out of
  * step with this bar by being restated here.
  */

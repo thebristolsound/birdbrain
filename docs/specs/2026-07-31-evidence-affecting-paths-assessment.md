@@ -453,8 +453,7 @@ independent of the Operator who holds it.
 
 | Path | Tier | Why |
 |---|---|---|
-| `src/renderer/components/captures/ForensicsTab.tsx` | blocking | Hash chain / chain status / headers display |
-| `src/renderer/components/captures/ProvenanceBadge.tsx` | blocking | Integrity + trusted-time status rendering |
+| `src/renderer/components/captures/ForensicsTab.tsx` | blocking | Hash chain / chain status / trusted time / headers display |
 | `src/renderer/components/captures/getProvenanceColor.ts` | blocking | Status-to-meaning mapping |
 | `src/renderer/components/captures/MhtmlViewer.tsx` | blocking | Evidence rendering invariants (JS disabled, navigation blocked) |
 | `src/renderer/components/captures/LinksTab.tsx` | blocking | Shows the links a stored page holds, marks a link whose visible text names another host, and hands the chosen row's address to Capture link, which signs it as the new Capture's `linkHref` (ADR-0040) and prints it in the report. Added 2026-11-09 (#1728) |

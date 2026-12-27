@@ -91,8 +91,10 @@ describe.each(['capture', 'exhibit'] as const)('method facts after %s verificati
         captures: {
           list: vi.fn(async () => [{ ...CAPTURE, lastVerifiedStatus: status }]),
           getMethodFacts,
+          trustedTime: vi.fn(async () => ({ trustedTime: 'none' })),
           verify
         },
+        settings: { get: vi.fn(async () => ({ tsaEnabled: true })) },
         exhibits: {
           verify: vi.fn(async () => ({
             exhibitId: 'ex-1',

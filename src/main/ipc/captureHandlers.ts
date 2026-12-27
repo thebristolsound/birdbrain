@@ -82,6 +82,7 @@ type CaptureChannel =
   | 'captures:getLinks'
   | 'captures:listMhtmlParts'
   | 'captures:getMethodFacts'
+  | 'captures:trustedTime'
   | 'captures:verify'
   | 'annotations:get'
   | 'annotations:save'
@@ -321,6 +322,18 @@ export function captureHandlers({
     'captures:listMhtmlParts': (_, captureId) => readMhtmlParts(captureRepo.getCapture(captureId)),
 
     'captures:getMethodFacts': (_, captureId) => readCaptureMethodFacts(captureId),
+
+    // The trusted-time axis for the Chain of custody section (#457): from the manifest and
+    // never written to the mirror, as on the PDF cover above.
+    'captures:trustedTime': (_, captureId) => {
+      const capture = captureRepo.getCapture(captureId)
+      if (!capture) return null
+      return resolveTrustedTime(
+        join(getStorageRoot(), capture.caseId),
+        capture.hash,
+        exhibitRepo.getExhibit(capture.id)?.authorInstallationId
+      )
+    },
 
     'captures:verify': (_, captureId) => captureLifecycle.verify(captureId),
 

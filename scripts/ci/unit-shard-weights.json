@@ -151,7 +151,6 @@
   "tests/components/PinShape.test.tsx": 0.191,
   "tests/components/PinsTab.test.tsx": 0.824,
   "tests/components/Popover.test.tsx": 0.394,
-  "tests/components/ProvenanceBadge.test.tsx": 0.184,
   "tests/components/ReadOnlyToast.test.tsx": 0.203,
   "tests/components/RecaptureWithPersonaDialog.test.tsx": 0.936,
   "tests/components/RecentActivityFeed.test.tsx": 0.162,

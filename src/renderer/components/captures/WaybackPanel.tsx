@@ -43,7 +43,7 @@ import {
   rangeFromDays,
   summaryLine,
   WAYBACK_DISCLOSURE_HINT,
-  WAYBACK_PANEL_WIDTH_PX,
+  WAYBACK_PANEL_WIDTH,
   WAYBACK_PRESET_IDS,
   type StatusBand,
   type WaybackPresetId,
@@ -283,7 +283,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
   return (
     <aside
       data-testid="wayback-panel"
-      style={{ width: WAYBACK_PANEL_WIDTH_PX, minWidth: WAYBACK_PANEL_WIDTH_PX }}
+      style={{ width: WAYBACK_PANEL_WIDTH }}
       className="flex shrink-0 flex-col overflow-hidden border-l border-border bg-surface"
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3.5 py-3">

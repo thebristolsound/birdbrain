@@ -9,9 +9,22 @@
 
 import type { WaybackRef, WaybackSnapshot } from '@shared/types'
 import { formatSnapshotDelta } from '@shared/wayback'
+import { RAIL_WIDTH_PX } from '@renderer/components/captures/captureColumns'
 
-/** Fixed width of the panel aside. The design gives it no resize handle. */
+/** The panel aside's width wherever the window has room. The design gives it no resize handle. */
 export const WAYBACK_PANEL_WIDTH_PX = 436
+
+/** The narrowest the panel gets, which is its width in the 900px minimum window (#920). */
+export const WAYBACK_PANEL_MIN_WIDTH_PX = 340
+
+// What the viewer keeps while the panel is under its full width. Its toolbar measured 381px at
+// "1 / 2" with the tabs down to their icons, so this leaves room for a longer count.
+const VIEWER_BESIDE_PANEL_PX = 448
+
+/** The panel's CSS width, a share of the Captures screen beside the viewer and the 40px strip. */
+export const WAYBACK_PANEL_WIDTH = `clamp(${WAYBACK_PANEL_MIN_WIDTH_PX}px, calc(100% - ${
+  VIEWER_BESIDE_PANEL_PX + RAIL_WIDTH_PX
+}px), ${WAYBACK_PANEL_WIDTH_PX}px)`
 
 export const SNAPSHOTS_PER_PAGE = 6
 

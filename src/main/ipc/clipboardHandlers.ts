@@ -9,8 +9,8 @@ export interface ClipboardPort {
 // The longest URL Chromium loads, so any page that could be captured fits.
 export const MAX_CLIPBOARD_TEXT_CHARS = 2 * 1024 * 1024
 
-// For the renderer's one copy that starts in a page viewer (#915). `navigator.clipboard` refuses
-// a document without the focus, and there the viewer's guest holds it.
+// For the copy keys pressed in a page viewer (#915). `navigator.clipboard` refuses a document
+// without the focus, and there the viewer's guest holds it.
 export function clipboardHandlers(clipboard: ClipboardPort): IpcHandlers<'clipboard:writeText'> {
   return {
     'clipboard:writeText': async (_, text) => {

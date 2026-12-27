@@ -49,7 +49,21 @@ function rowY(name: RowName, frame: 'main' | 'sub'): number {
   return frame === 'main' ? top : FRAME_TOP + top
 }
 
-function linksDocument(sentinel: string, fileTarget: string, frame: 'main' | 'sub'): string {
+// A frame in a closed shadow root, between the links and the iframe. Its host can take focus
+// itself, so the page's own document shows neither the frame nor what is selected in it.
+const CLOSED_ROOT = { x: 100, y: 262, text: 'text in a closed root' }
+const CLOSED_ROOT_HTML =
+  '<div tabindex="0" style="position:absolute;left:10px;top:230px;width:300px;height:64px">' +
+  '<template shadowrootmode="closed">' +
+  `<iframe srcdoc="${CLOSED_ROOT.text}" style="width:300px;height:64px;border:0"></iframe>` +
+  '</template></div>'
+
+function linksDocument(
+  sentinel: string,
+  fileTarget: string,
+  frame: 'main' | 'sub',
+  extra = ''
+): string {
   const at = (name: RowName) =>
     `position:absolute;left:10px;top:${ROWS.indexOf(name) * ROW.gap + 10}px;` +
     `width:300px;height:${ROW.height}px;margin:0;display:block`
@@ -69,12 +83,13 @@ function linksDocument(sentinel: string, fileTarget: string, frame: 'main' | 'su
     `<a href="#far-${frame}" style="${at('fragment')}">${frame} fragment</a>` +
     `<a href="https://example.test/${frame}" style="${at('public')}">${frame} public</a>` +
     `<div id="far-${frame}" style="position:absolute;top:2600px">far</div>` +
+    extra +
     iframe +
     '</body></html>'
   )
 }
 
-function linksMhtml(sentinel: string, fileTarget: string): string {
+function linksMhtml(sentinel: string, fileTarget: string, extra: string): string {
   const part = (id: string, location: string, html: string) => [
     '------BOUNDARY',
     'Content-Type: text/html',
@@ -95,7 +110,7 @@ function linksMhtml(sentinel: string, fileTarget: string): string {
     ...part(
       'frame-main@mhtml.blink',
       `${sentinel}/page.html`,
-      linksDocument(sentinel, fileTarget, 'main')
+      linksDocument(sentinel, fileTarget, 'main', extra)
     ),
     ...part(
       'frame-sub@mhtml.blink',
@@ -272,12 +287,14 @@ interface Target {
   title: string
 }
 
-// `targets` are further Captures in the Case, each of a page the fixture links to.
+// `targets` are further Captures in the Case, each of a page the fixture links to. `extra` is HTML
+// added to the stored page's main document.
 async function openLinksCapture(
   page: Page,
   sentinel: Sentinel,
   fileTarget: string,
-  targets: Target[] = []
+  targets: Target[] = [],
+  extra = ''
 ) {
   await page.setViewportSize({ width: 1200, height: 800 })
   await page.evaluate(() => {
@@ -294,7 +311,7 @@ async function openLinksCapture(
   await seedCapture(
     page,
     caseId,
-    linksMhtml(sentinel.origin, fileTarget),
+    linksMhtml(sentinel.origin, fileTarget, extra),
     `${sentinel.origin}/page.html`
   )
   await page.evaluate((id) => {
@@ -886,7 +903,7 @@ test.describe('stored-page viewer links', () => {
   }) => {
     test.setTimeout(120000)
     await recordGuestEvents(electronApp)
-    await openLinksCapture(page, sentinel, fileTarget)
+    await openLinksCapture(page, sentinel, fileTarget, [], CLOSED_ROOT_HTML)
     await waitForGuestLoad(electronApp)
     const viewer = (await page.getByTestId('mhtml-viewer').boundingBox())!
     // Longer than a click takes to reach the guest, or the read of its selection to answer.
@@ -936,6 +953,18 @@ test.describe('stored-page viewer links', () => {
     await pressCopy()
     await settle()
     expect(await copied()).toBe('from before')
+    await expect(notice).toHaveCount(0)
+
+    // Text selected in the frame of the closed shadow root. Only the DevTools protocol shows that
+    // the focused element has one.
+    await click('main')
+    await page.mouse.click(viewer.x + CLOSED_ROOT.x, viewer.y + CLOSED_ROOT.y)
+    await settle()
+    await pressKey('A')
+    await pressCopy()
+    await expect.poll(copied).toBe(CLOSED_ROOT.text)
+    await settle()
+    expect(await copied()).toBe(CLOSED_ROOT.text)
     await expect(notice).toHaveCount(0)
 
     await click('main')

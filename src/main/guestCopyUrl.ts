@@ -35,10 +35,13 @@ export interface CopyUrlGuest {
   on(event: 'before-input-event', listener: (event: unknown, input: GuestKey) => void): unknown
 }
 
-// True only when a copy in the guest's main document would copy nothing. A focused frame hides
-// its own selection from this document, so it counts as one. `isCollapsed` is true for a
-// selection inside a shadow tree, which is why the text is read as well. A focused element that
-// cannot itself take focus holds a closed shadow tree, where the field with the focus is unknown.
+// An answer that takes longer is dropped, so the URL cannot replace something copied since.
+const MAX_ANSWER_MS = 1000
+
+// False when a copy in the guest's main document would copy something. Otherwise the element with
+// the focus, or true when there is none. A focused frame hides its own selection from this
+// document, so it counts as one. `isCollapsed` is true for a selection inside a shadow tree,
+// which is why the text is read as well.
 export const NOTHING_SELECTED = `(() => {
   const selection = getSelection()
   if (selection && (!selection.isCollapsed || String(selection) !== '')) return false
@@ -46,10 +49,17 @@ export const NOTHING_SELECTED = `(() => {
   while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement
   if (!focused) return true
   if (focused.isContentEditable) return false
-  if (focused === document.body) return true
-  if (focused.tabIndex < 0 && !focused.hasAttribute('tabindex')) return false
-  return !focused.matches('input, textarea, iframe, frame, object, embed')
+  return focused.matches('input, textarea, iframe, frame, object, embed') ? false : focused
 })()`
+
+// A page cannot see a closed shadow root, which may hold the field or frame that has the focus.
+// The DevTools protocol can, and `DOM.describeNode` needs no domain enabled.
+async function hasClosedRoot(dbg: GuestDebugger, objectId: string): Promise<boolean> {
+  const { node } = (await dbg.sendCommand('DOM.describeNode', { objectId })) as {
+    node: { shadowRoots?: { shadowRootType?: string }[] }
+  }
+  return node.shadowRoots?.some((root) => root.shadowRootType === 'closed') ?? false
+}
 
 // Scripting is off in the evidence viewers, which also blocks `executeJavaScript`; evaluation
 // over the DevTools protocol is exempt (see pdfExport.ts). The Wayback guest runs the page's own
@@ -66,10 +76,10 @@ async function nothingSelected(dbg: GuestDebugger): Promise<boolean> {
     })) as { executionContextId: number }
     const { result } = (await dbg.sendCommand('Runtime.evaluate', {
       expression: NOTHING_SELECTED,
-      contextId: executionContextId,
-      returnByValue: true
-    })) as { result: { value?: unknown } }
-    return result.value === true
+      contextId: executionContextId
+    })) as { result: { value?: unknown; objectId?: string } }
+    if (result.objectId === undefined) return result.value === true
+    return !(await hasClosedRoot(dbg, result.objectId))
   } finally {
     dbg.detach()
   }
@@ -77,7 +87,8 @@ async function nothingSelected(dbg: GuestDebugger): Promise<boolean> {
 
 /**
  * Sends `event:guestCopyUrl` to the guest's host when the copy keys go down in the guest with
- * nothing selected there. A selection that cannot be read counts as one, and sends nothing.
+ * nothing selected there. A selection that cannot be read, or not within a second, counts as one
+ * and sends nothing.
  */
 export function forwardGuestCopyUrl(guest: CopyUrlGuest): void {
   let reading = false
@@ -87,11 +98,13 @@ export function forwardGuestCopyUrl(guest: CopyUrlGuest): void {
     // The debugger takes one session at a time, and the read in flight answers for both presses.
     if (reading) return
     reading = true
+    const pressedAt = performance.now()
     void nothingSelected(guest.debugger)
       .catch(() => false)
       .then((nothing) => {
         reading = false
-        if (!nothing || guest.isDestroyed()) return
+        if (!nothing || performance.now() - pressedAt > MAX_ANSWER_MS) return
+        if (guest.isDestroyed()) return
         const host = guest.hostWebContents
         if (!host || host.isDestroyed()) return
         sendEvent(host, IPC_CHANNELS.GUEST_COPY_URL, { guestWebContentsId: guest.id })

@@ -8,15 +8,24 @@ import { IPC_CHANNELS } from '@shared/ipc'
 // runs in a jsdom document below, and in a real guest in e2e/mhtml-link-interactivity.spec.ts.
 const EMPTY = async () => ({ result: { type: 'boolean', value: true } })
 const SELECTED = async () => ({ result: { type: 'boolean', value: false } })
+// The answer that names the focused element, which the forwarder then has described.
+const FOCUSED = async () => ({ result: { type: 'object', subtype: 'node', objectId: 'focused' } })
 
 interface Setup {
-  evaluate?: () => Promise<unknown>
+  evaluate?: (expression: string) => Promise<unknown>
+  // The kinds of shadow root the focused element has, in the DevTools protocol's words.
+  shadowRoots?: string[]
   attach?: () => void
   hosted?: boolean
 }
 
 // Stands in for a webview's WebContents, its debugger and the window that holds it.
-function fakeGuest({ evaluate = EMPTY, attach = () => {}, hosted = true }: Setup = {}) {
+function fakeGuest({
+  evaluate = EMPTY,
+  shadowRoots,
+  attach = () => {},
+  hosted = true
+}: Setup = {}) {
   const host = {
     isDestroyed: vi.fn(() => false),
     send: vi.fn<(channel: string, ...args: unknown[]) => void>()
@@ -24,10 +33,14 @@ function fakeGuest({ evaluate = EMPTY, attach = () => {}, hosted = true }: Setup
   const dbg = {
     attach: vi.fn(attach),
     detach: vi.fn(),
-    sendCommand: vi.fn<CopyUrlGuest['debugger']['sendCommand']>(async (method) => {
+    sendCommand: vi.fn<CopyUrlGuest['debugger']['sendCommand']>(async (method, params) => {
       if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main-frame' } } }
       if (method === 'Page.createIsolatedWorld') return { executionContextId: 42 }
-      return evaluate()
+      if (method === 'DOM.describeNode') {
+        expect(params).toEqual({ objectId: 'focused' })
+        return { node: { shadowRoots: shadowRoots?.map((type) => ({ shadowRootType: type })) } }
+      }
+      return evaluate((params as { expression: string }).expression)
     })
   }
   const isDestroyed = vi.fn(() => false)
@@ -88,12 +101,12 @@ describe('forwardGuestCopyUrl', () => {
     )
     expect(dbg.sendCommand).toHaveBeenCalledWith(
       'Runtime.evaluate',
-      expect.objectContaining({ contextId: 42 })
+      expect.objectContaining({ contextId: 42, expression: NOTHING_SELECTED })
     )
   })
 
   it.each([
-    ['a selection, an editable focus or a focused frame', SELECTED],
+    ['an answer that something is selected', SELECTED],
     ['an evaluate error', async () => ({ result: { type: 'object' }, exceptionDetails: {} })],
     ['a refused command', async () => Promise.reject(new Error('target closed'))]
   ])('sends nothing for %s, and leaves the key alone', async (_, evaluate) => {
@@ -101,6 +114,56 @@ describe('forwardGuestCopyUrl', () => {
     expect(await press()).toBe(0)
     expect(host.send).not.toHaveBeenCalled()
     expect(dbg.detach).toHaveBeenCalledOnce()
+  })
+
+  // A closed root hides a field or a frame that has the focus, and what is selected in it. The
+  // expression runs in a page whose host can take focus itself, so nothing else gives it away.
+  it.each([
+    ['nothing', 'a closed shadow root', ['closed'], 0],
+    ['the event', 'no shadow root', undefined, 1],
+    ['the event', "the browser's own shadow root", ['user-agent'], 1]
+  ])('sends %s with the focus on an element with %s', async (_, __, shadowRoots, sent) => {
+    const { window } = new JSDOM('<body><div tabindex="0"></div></body>', {
+      runScripts: 'outside-only'
+    })
+    const element = window.document.body.firstElementChild
+    if (shadowRoots?.includes('closed')) {
+      const root = element.attachShadow({ mode: 'closed' })
+      root.innerHTML = '<input>'
+      root.firstElementChild.focus()
+    } else element.focus()
+    expect(window.document.activeElement).toBe(element)
+    const { host, dbg, press } = fakeGuest({
+      evaluate: async (expression) => {
+        const value = window.eval(expression)
+        return value === element ? FOCUSED() : { result: { type: typeof value, value } }
+      },
+      shadowRoots
+    })
+    await press()
+    expect(host.send).toHaveBeenCalledTimes(sent)
+    expect(dbg.detach).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['sends the event for an answer after one second', 1000, 1],
+    ['sends nothing for an answer that takes longer', 1001, 0]
+  ])('%s', async (_, elapsed, sent) => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    try {
+      let answer: (value: unknown) => void = () => {}
+      const { host, dbg, press } = fakeGuest({
+        evaluate: () => new Promise((resolve) => (answer = resolve))
+      })
+      await press()
+      vi.advanceTimersByTime(elapsed)
+      answer(await EMPTY())
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(dbg.detach).toHaveBeenCalledOnce()
+      expect(host.send).toHaveBeenCalledTimes(sent)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('sends nothing when the debugger is taken, and leaves that session attached', async () => {
@@ -160,6 +223,7 @@ describe('forwardGuestCopyUrl', () => {
 // What the cases below use of a jsdom document.
 interface PageElement {
   focus(): void
+  remove(): void
   attachShadow(init: { mode: string }): {
     innerHTML: string
     firstElementChild: PageElement
@@ -168,15 +232,21 @@ interface PageElement {
 }
 interface PageDocument {
   activeElement: PageElement | null
+  body: PageElement & { replaceChildren(element: PageElement): void }
+  createElement(tag: string): PageElement & { tabIndex: number }
   getSelection(): { selectAllChildren(element: PageElement): void }
 }
 type Arrange = (document: PageDocument, element: PageElement) => void
 
 describe('NOTHING_SELECTED', () => {
+  function open(body: string) {
+    const { window } = new JSDOM(`<body>${body}</body>`, { runScripts: 'outside-only' })
+    return { window, document: window.document as PageDocument }
+  }
   // Evaluates the expression in a document that `arrange` has put in one state.
   function evaluate(body: string, arrange: Arrange = () => {}) {
-    const { window } = new JSDOM(`<body>${body}</body>`, { runScripts: 'outside-only' })
-    arrange(window.document, window.document.body.firstElementChild)
+    const { window, document } = open(body)
+    arrange(document, window.document.body.firstElementChild)
     return window.eval(NOTHING_SELECTED)
   }
   const focus: Arrange = (document, element) => {
@@ -186,18 +256,40 @@ describe('NOTHING_SELECTED', () => {
   }
   const select: Arrange = (document, element) => document.getSelection().selectAllChildren(element)
 
-  it('is true with nothing selected and the focus on the body', () => {
-    expect(evaluate('<p>text</p>')).toBe(true)
+  // A body can hold a closed shadow root too, so it is named like any other element.
+  it('is the body with nothing selected and the focus there', () => {
+    const { window, document } = open('<p>text</p>')
+    expect(window.eval(NOTHING_SELECTED)).toBe(document.body)
   })
 
-  it('is true with the focus on a link', () => {
-    expect(evaluate('<a href="https://example.com/">link</a>', focus)).toBe(true)
+  it.each(['<a href="https://example.com/">link</a>', '<main tabindex="-1"></main>'])(
+    'is the focused element with the focus on %s',
+    (body) => {
+      const { window, document } = open(body)
+      focus(document, window.document.body.firstElementChild)
+      expect(window.eval(NOTHING_SELECTED)).toBe(document.activeElement)
+    }
+  )
+
+  it('is true in a document where nothing can have the focus', () => {
+    const value = evaluate('', (document) => {
+      document.body.remove()
+      expect(document.activeElement).toBeNull()
+    })
+    expect(value).toBe(true)
   })
 
-  it.each(['<input>', '<textarea></textarea>', '<iframe tabindex="0"></iframe>'])(
-    'is false with the focus on %s',
-    (element) => {
-      expect(evaluate(element, focus)).toBe(false)
+  it.each(['input', 'textarea', 'iframe', 'frame', 'object', 'embed'])(
+    'is false with the focus on an element of type %s',
+    (tag) => {
+      const value = evaluate('', (document) => {
+        // The parser drops a frame that is outside a frameset.
+        const element = document.createElement(tag)
+        element.tabIndex = 0
+        document.body.replaceChildren(element)
+        focus(document, element)
+      })
+      expect(value).toBe(false)
     }
   )
 
@@ -210,27 +302,29 @@ describe('NOTHING_SELECTED', () => {
     expect(value).toBe(false)
   })
 
-  // The open root's host can take focus itself, so only the walk into the tree finds the field.
-  // A closed root hides the field, and its host cannot take focus, which is what gives it away.
-  it.each(['open', 'closed'])(
-    'is false with a field focused in a shadow root that is %s',
-    (mode) => {
-      const host = mode === 'open' ? '<div tabindex="0"></div>' : '<div></div>'
-      const value = evaluate(host, (document, element) => {
-        const root = element.attachShadow({ mode })
-        root.innerHTML = '<input>'
-        root.firstElementChild.focus()
-        expect(root.activeElement).toBe(root.firstElementChild)
-        expect(document.activeElement).toBe(element)
-      })
-      expect(value).toBe(false)
-    }
-  )
+  // The host can take focus itself, so only the walk into the tree finds the field.
+  it('is false with a field focused in an open shadow root', () => {
+    const value = evaluate('<div tabindex="0"></div>', (document, element) => {
+      const root = element.attachShadow({ mode: 'open' })
+      root.innerHTML = '<input>'
+      root.firstElementChild.focus()
+      expect(root.activeElement).toBe(root.firstElementChild)
+      expect(document.activeElement).toBe(element)
+    })
+    expect(value).toBe(false)
+  })
 
   it.each([
     ['text', '<p>text</p>'],
     ['an image alone', '<p><img alt=""></p>']
   ])('is false with %s selected', (_, body) => {
     expect(evaluate(body, select)).toBe(false)
+  })
+
+  // Chromium reports a selection inside a shadow tree this way, which jsdom does not.
+  it('is false with a selection that reads as collapsed and has text', () => {
+    const { window } = open('<p>text</p>')
+    window.getSelection = () => ({ isCollapsed: true, toString: () => 'text' })
+    expect(window.eval(NOTHING_SELECTED)).toBe(false)
   })
 })

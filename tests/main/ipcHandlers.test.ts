@@ -37,6 +37,7 @@ const openExternal = vi.fn()
 const openPath = vi.fn()
 const showItemInFolder = vi.fn()
 const quitApp = vi.fn()
+const writeText = vi.fn()
 
 let userDataPath = ''
 
@@ -65,6 +66,7 @@ vi.mock('electron', () => ({
     openPath: (...args: unknown[]) => openPath(...args),
     showItemInFolder: (...args: unknown[]) => showItemInFolder(...args)
   },
+  clipboard: { writeText: (...args: unknown[]) => writeText(...args) },
   nativeImage: {
     createFromBuffer: () => ({
       isEmpty: () => true,
@@ -4972,5 +4974,12 @@ describe('ipcHandlers — the VPN warning (ADR-0032)', () => {
 describe('ipcHandlers — app version wiring', () => {
   it('wires app:getVersion through Electron app.getVersion', async () => {
     expect(expectOk(await invoke(IPC_CHANNELS.APP_GET_VERSION))).toBe('1.2.3')
+  })
+})
+
+describe('ipcHandlers — clipboard wiring', () => {
+  it('writes the text it is given through Electron', async () => {
+    expectOk(await invoke(IPC_CHANNELS.CLIPBOARD_WRITE_TEXT, 'https://example.com/page'))
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('https://example.com/page')
   })
 })

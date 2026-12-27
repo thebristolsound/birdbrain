@@ -193,6 +193,19 @@ describe('CaptureDetailsPanel actions menu', () => {
     expect(toggleFavorite).not.toHaveBeenCalled()
   })
 
+  it('names no state and no failure on Star while the favorites are being read', async () => {
+    ;(window.birdbrain.captures as unknown as Record<string, unknown>).listFavorites = vi.fn(
+      () => new Promise(() => {})
+    )
+    renderPanel()
+    fireEvent.click(await screen.findByTestId('capture-details-actions-btn'))
+
+    const star = screen.getByTestId('capture-details-star-btn')
+    expect(star.textContent).toBe('Favorites')
+    fireEvent.click(star)
+    expect(toggleFavorite).not.toHaveBeenCalled()
+  })
+
   it('offers Copy URL with its accelerator, and closes the menu on use', async () => {
     renderPanel()
 

@@ -17,8 +17,8 @@ interface CaptureContextMenuOptions {
   /** Selected rows the current filter shows, in display order. */
   visibleSelectedIds: string[]
   favorites: Set<string>
-  /** Whether `favorites` was read. Until then no toggle is offered. */
-  favoritesRead: boolean
+  /** Set until `favorites` is read. Until then no toggle is offered. */
+  favoritesUnread: CaptureMenuTarget['favoritesUnread']
   onToggleFavorite: (captureId: string) => void
   /** Opens the route's delete confirmation for these ids. */
   onDeleteSelection: (ids: string[]) => void
@@ -49,7 +49,7 @@ export function useCaptureContextMenu({
   caseId,
   visibleSelectedIds,
   favorites,
-  favoritesRead,
+  favoritesUnread,
   onToggleFavorite,
   onDeleteSelection,
   onOpenExternal,
@@ -87,7 +87,7 @@ export function useCaptureContextMenu({
         inSelection,
         isFavorite: favorites.has(capture.id),
         allFavorite,
-        favoritesRead,
+        favoritesUnread,
         tags: (tags ?? []).map((tag) => ({ id: tag.id, name: tag.name, color: tag.color ?? null })),
         tagsUnread: tags ? undefined : tagsFailed ? 'failed' : 'reading',
         actions: {
@@ -153,7 +153,7 @@ export function useCaptureContextMenu({
     [
       visibleSelectedIds,
       favorites,
-      favoritesRead,
+      favoritesUnread,
       tags,
       tagsFailed,
       selectCapture,

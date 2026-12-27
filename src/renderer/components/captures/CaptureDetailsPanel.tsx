@@ -58,6 +58,7 @@ import { TagBadge } from '@renderer/components/tags/TagBadge'
 import { TagEditorPopover } from '@renderer/components/captures/TagEditorPopover'
 import { useCaptureTagEditor } from '@renderer/components/captures/useCaptureTagEditor'
 import { useInlineNoteEditor } from '@renderer/components/captures/useInlineNoteEditor'
+import { UNREAD_FAVORITES_LABEL } from '@renderer/components/contextmenu/entityMenu'
 import { NoteEditor } from '@renderer/components/notes/NoteEditor'
 import { useNoteEditor } from '@renderer/components/notes/useNoteEditor'
 import { getProvenanceColor } from '@renderer/components/captures/getProvenanceColor'
@@ -118,7 +119,7 @@ export function CaptureDetailsPanel({
   const notesRead = useQuery(notesQueryOptions(caseId))
   const notesFailure = failedRead(['notes', notesRead])
   const { create: createNote, update: updateNote } = useNotesMutations(caseId)
-  const { favorites, favoritesRead, toggleFavorite } = useFavorites(caseId)
+  const { favorites, favoritesUnread, toggleFavorite } = useFavorites(caseId)
   const { tags, captureTagsRead, captureTagsFailure } = useCaptureTagEditor(capture.id)
   const verify = useVerifyCapture(capture.id, caseId)
   const { enqueue } = useRecaptureMutations(caseId)
@@ -375,7 +376,7 @@ export function CaptureDetailsPanel({
               <MenuContent>
                 <MenuItem
                   data-testid="capture-details-star-btn"
-                  disabled={!favoritesRead.data}
+                  disabled={!!favoritesUnread}
                   onSelect={() => toggleFavorite(capture.id)}
                 >
                   <Star
@@ -383,7 +384,11 @@ export function CaptureDetailsPanel({
                       isFavorite ? 'fill-amber-400 text-amber-600' : 'text-text-muted'
                     }`}
                   />
-                  {!favoritesRead.data ? 'Favorites not read' : isFavorite ? 'Unstar' : 'Star'}
+                  {favoritesUnread
+                    ? UNREAD_FAVORITES_LABEL[favoritesUnread]
+                    : isFavorite
+                      ? 'Unstar'
+                      : 'Star'}
                 </MenuItem>
                 <MenuItem onSelect={onOpenExternal}>
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 text-text-muted" />

@@ -47,6 +47,8 @@ interface CaptureItemProps {
   // Sticky mode: once any row is checked, every row's checkbox stays visible.
   showCheckbox?: boolean
   matchingSelectors?: Selector[]
+  // The matches are still being read: the row holds a blank chip and not an empty line (#683).
+  selectorsReading?: boolean
   // The Selectors the list is filtered by. A row names the one it matches, so
   // the filter's effect shows on the row.
   filterSelectorIds?: string[]
@@ -65,6 +67,7 @@ export function CaptureItem({
   onToggleMultiSelect,
   showCheckbox = false,
   matchingSelectors = [],
+  selectorsReading = false,
   filterSelectorIds = [],
   sharing
 }: CaptureItemProps) {
@@ -352,6 +355,7 @@ export function CaptureItem({
             invisible strut takes its height from the same box as a real chip. */}
         <div
           data-testid="capture-item-chip-line"
+          aria-busy={selectorsReading}
           className="mt-1.5 flex min-w-0 gap-1 overflow-hidden whitespace-nowrap"
         >
           {exclusion}
@@ -383,7 +387,10 @@ export function CaptureItem({
             <span
               aria-hidden="true"
               data-testid="capture-item-chip-strut"
-              className={`invisible ${CHIP_CLASS}`}
+              // The blank chip fades in after 300ms, so a read of ordinary speed shows none.
+              className={`${
+                selectorsReading ? 'animate-[map-fade_150ms_300ms_backwards]' : 'invisible'
+              } ${CHIP_CLASS}`}
             >
               {'\u00a0'}
             </span>

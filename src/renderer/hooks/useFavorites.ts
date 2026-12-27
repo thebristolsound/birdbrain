@@ -11,6 +11,11 @@ export function useFavorites(caseId: string) {
   // is offered, because its click toggles what is stored (#683).
   const favoritesRead = useQuery(captureFavoritesQueryOptions(caseId))
   const { data: favoriteIds = NO_FAVORITE_IDS, isLoading } = favoritesRead
+  const favoritesUnread: 'reading' | 'failed' | undefined = favoritesRead.data
+    ? undefined
+    : favoritesRead.isError
+      ? 'failed'
+      : 'reading'
   const { toggleFavorite: toggleFavoriteMutation } = useCapturesMutations(caseId)
 
   const favorites = useMemo(() => new Set(favoriteIds), [favoriteIds])
@@ -19,5 +24,5 @@ export function useFavorites(caseId: string) {
     await toggleFavoriteMutation.mutateAsync(captureId)
   }
 
-  return { favorites, favoritesRead, toggleFavorite, isLoading }
+  return { favorites, favoritesRead, favoritesUnread, toggleFavorite, isLoading }
 }

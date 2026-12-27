@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
@@ -104,7 +104,7 @@ describe('CaptureSelectionBar', () => {
 
   it('favorites the selection when not everything is already favorited', async () => {
     renderBar()
-    fireEvent.click(screen.getByTitle('Favorite selection'))
+    fireEvent.click(await screen.findByTitle('Favorite selection'))
     await waitFor(() => expect(setFavoriteMany).toHaveBeenCalledOnce())
     expect(setFavoriteMany).toHaveBeenCalledWith({
       caseId: 'case1',
@@ -117,16 +117,37 @@ describe('CaptureSelectionBar', () => {
   it('unfavorites when the whole selection is already favorited', async () => {
     listFavorites.mockResolvedValue(SELECTED)
     renderBar()
-    // Wait for the favorites query to land before acting on it.
-    await waitFor(() => expect(listFavorites).toHaveBeenCalled())
-    await new Promise((r) => setTimeout(r, 0))
-    fireEvent.click(screen.getByTitle('Favorite selection'))
+    fireEvent.click(await screen.findByTitle('Favorite selection'))
     await waitFor(() => expect(setFavoriteMany).toHaveBeenCalledOnce())
     expect(setFavoriteMany).toHaveBeenCalledWith({
       caseId: 'case1',
       captureIds: SELECTED,
       favorite: false
     })
+  })
+
+  // #683: read as an empty list, these favorites would be sent 'favorite' again.
+  it.each([
+    ['are still being read', () => new Promise<never>(() => {})],
+    [
+      'could not be read',
+      async () => {
+        throw new Error('database is locked')
+      }
+    ]
+  ])('sends no favorite while the favorites %s', async (_state, read) => {
+    listFavorites.mockImplementation(read)
+    renderBar()
+    await waitFor(() => expect(listFavorites).toHaveBeenCalled())
+    // The failed read has to reach the button, not only the bridge.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    const button = document.querySelector('.lucide-star')!.closest('button')!
+    fireEvent.click(button)
+    await act(async () => {})
+    expect(setFavoriteMany).not.toHaveBeenCalled()
+    expect(button.disabled).toBe(true)
+    expect(button.title).toBe('Favorites not read')
   })
 
   // The picker itself is covered by BatchTagPopover.test.tsx; here only the

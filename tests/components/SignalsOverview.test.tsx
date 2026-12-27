@@ -1134,6 +1134,18 @@ describe('SignalsOverview when a read fails (#683)', () => {
     expect(screen.getAllByText(/The selectors could not be read/)).toHaveLength(2)
   })
 
+  it('clears the refusal with the text on Escape', async () => {
+    install({ selectors: { list: locked() } })
+    renderScreen()
+    await failed('selectors')
+    const input = addSelector('acme')
+    expect(screen.getByTestId('add-selector-error').textContent).toContain('could not be read')
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(input.value).toBe('')
+    expect(screen.queryByTestId('add-selector-error')).toBeNull()
+  })
+
   it('keeps the Selectors with an unknown count when the match counts fail', async () => {
     install({ selectors: { matchCounts: locked() } })
     renderScreen()

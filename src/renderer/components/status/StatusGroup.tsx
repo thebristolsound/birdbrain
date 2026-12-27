@@ -105,7 +105,7 @@ export function StatusGroup() {
     sessionActive,
     pending,
     held,
-    queueReadFailed: !!queueFailure
+    queueUnread: queueFailure ? 'failed' : queue ? undefined : 'reading'
   })
   const [extension, egressSignal, health] = model.signals
 
@@ -217,6 +217,11 @@ export function StatusGroup() {
         <Row icon={Activity} signal={health} />
         {queueFailure && (
           <ReadFailed {...queueFailure} compact className="border-t border-border px-2.5 py-2" />
+        )}
+        {queueRead.isPending && (
+          <div className="border-t border-border px-2.5 py-2 text-[11px] text-text-muted">
+            Reading background captures…
+          </div>
         )}
         {model.held && heldBatches.length > 0 && (
           <div data-testid="recapture-held" className="border-t border-border px-2.5 py-2">

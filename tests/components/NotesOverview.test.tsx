@@ -723,6 +723,39 @@ describe('pin notes in Notes', () => {
     expect(screen.queryByTestId('note-show-on-screenshot')).toBeNull()
   })
 
+  // #683: without who and when, the notice reads as if nobody had recorded them.
+  it('says when who deleted the Capture could not be read, and names them after a Retry', async () => {
+    deletions = [
+      { captureId: 'cap-1', operatorName: 'J. Lind', timestamp: '2026-12-13T09:00:00.000Z' }
+    ]
+    vi.mocked(window.birdbrain.notes.captureDeletions).mockRejectedValueOnce(
+      new Error('database is locked')
+    )
+    notes = [pinNote('pin-a', { captureDeleted: true, captureTitle: null })]
+    renderNotes()
+    const failure = await screen.findByTestId('read-failed')
+    expect(failure.textContent).toContain(
+      'Failed to load who deleted the Capture and when: database is locked'
+    )
+
+    fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('note-deleted-capture-notice').textContent).toContain('J. Lind')
+    )
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('does not mention an unread deletion list over a note with no deleted Capture', async () => {
+    const read = vi.mocked(window.birdbrain.notes.captureDeletions)
+    read.mockRejectedValue(new Error('database is locked'))
+    notes = [makeNote('n1', 'Crew roster lead')]
+    renderNotes()
+    await screen.findByLabelText('Note title')
+    await waitFor(() => expect(read).toHaveBeenCalled())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
   it('says so over a note that mentions a pin note whose Capture was deleted', async () => {
     deletions = [
       { captureId: 'cap-1', operatorName: 'J. Lind', timestamp: '2026-12-13T09:00:00.000Z' }

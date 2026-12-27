@@ -86,7 +86,7 @@ export function CaptureList({
   const filteredCaptureIds = useAppStore((s) => s.filteredCaptureIds)
   const activeSelectorFilters = useAppStore((s) => s.activeSelectorFilters)
   const tagFilteredCaptureIds = useAppStore((s) => s.tagFilteredCaptureIds)
-  const { favorites, favoritesRead, toggleFavorite } = useFavorites(caseId)
+  const { favorites, favoritesRead, favoritesUnread, toggleFavorite } = useFavorites(caseId)
   // Rows carry relative times; one interval here keeps every row current
   // instead of each owning its own.
   const nowTick = useTimeTick(60_000)
@@ -98,8 +98,10 @@ export function CaptureList({
   })
   const matchingSelectorsMap = useMemo(() => {
     const map = new Map<string, Selector[]>()
+    // A row missing from the map is one whose read has not answered.
     captures.forEach((cap, i) => {
-      map.set(cap.id, matchingSelectorsResults[i]?.data ?? [])
+      const read = matchingSelectorsResults[i]
+      if (read && !read.isPending) map.set(cap.id, read.data ?? [])
     })
     return map
   }, [captures, matchingSelectorsResults])
@@ -198,7 +200,7 @@ export function CaptureList({
     caseId,
     visibleSelectedIds,
     favorites,
-    favoritesRead: !!favoritesRead.data,
+    favoritesUnread,
     // The rejection is already reported by the mutation cache's onError; the
     // catch is only so a failed toggle is not also an unhandled rejection.
     onToggleFavorite: (id) => void toggleFavorite(id).catch(() => undefined),
@@ -501,6 +503,7 @@ export function CaptureList({
                   isFavorite={favorites.has(cap.id)}
                   onToggleFavorite={favoritesRead.data && (() => toggleFavorite(cap.id))}
                   matchingSelectors={matchingSelectorsMap.get(cap.id)}
+                  selectorsReading={!matchingSelectorsMap.has(cap.id)}
                   filterSelectorIds={activeSelectorFilters}
                 />
               </EntityContextMenu>

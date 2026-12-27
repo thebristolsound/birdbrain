@@ -36,7 +36,7 @@ export function BulkImportDrawer({
   )
 
   async function handleImport() {
-    if (unreadReason || parsed.unique.length === 0) return
+    if (parsed.unique.length === 0) return
     setSubmitting(true)
     try {
       await bulkCreate.mutateAsync({

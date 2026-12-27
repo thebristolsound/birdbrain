@@ -165,6 +165,20 @@ describe('CaptureList when the favorites read fails', () => {
     await act(async () => {})
     expect(toggleFavorite).not.toHaveBeenCalled()
   })
+
+  // A read in progress is not a failure, and a loud label would flash on every open.
+  it('names no state and no failure in the row menu while the favorites are being read', async () => {
+    listFavorites.mockImplementation(() => new Promise(() => {}))
+    renderList()
+    fireEvent.contextMenu((await screen.findAllByTestId('capture-item'))[0])
+    await screen.findByRole('menu')
+
+    const item = screen.getByTestId('context-menu-item-capture-favorite')
+    expect(item.textContent).toBe('Favorites')
+    fireEvent.click(item)
+    await act(async () => {})
+    expect(toggleFavorite).not.toHaveBeenCalled()
+  })
 })
 
 describe('CaptureList when a selector-match read fails', () => {
@@ -179,6 +193,33 @@ describe('CaptureList when a selector-match read fails', () => {
     fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
     expect((await screen.findByTestId('capture-item-selector-name')).textContent).toBe('acme')
     expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+})
+
+describe('CaptureList while the selector matches are being read', () => {
+  it('holds a blank chip in each row until its read answers', async () => {
+    let answer = () => {}
+    getMatchingSelectors.mockImplementation((id: string) =>
+      id === 'cap-a'
+        ? new Promise<Selector[]>((resolve) => (answer = () => resolve([])))
+        : Promise.resolve([])
+    )
+    renderList()
+    await screen.findByText('Acme quarterly')
+    const line = (title: string) =>
+      within(
+        screen.getByText(title).closest<HTMLElement>('[data-testid="capture-item"]')!
+      ).getByTestId('capture-item-chip-line')
+
+    // The other row has no match, and says nothing of one.
+    await waitFor(() => expect(line('Unrelated notice').getAttribute('aria-busy')).toBe('false'))
+    const strut = () => within(line('Acme quarterly')).getByTestId('capture-item-chip-strut')
+    expect(line('Acme quarterly').getAttribute('aria-busy')).toBe('true')
+    expect(strut().className).not.toContain('invisible')
+
+    await act(async () => answer())
+    await waitFor(() => expect(line('Acme quarterly').getAttribute('aria-busy')).toBe('false'))
+    expect(strut().className).toContain('invisible')
   })
 })
 

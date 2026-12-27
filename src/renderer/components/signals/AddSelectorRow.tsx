@@ -130,6 +130,7 @@ export const AddSelectorRow = forwardRef<HTMLInputElement, AddSelectorRowProps>(
       if (event.key === 'Escape') {
         setValue('')
         setRegexError(null)
+        setRefused(false)
         return
       }
       if (event.key === 'ArrowDown') {

@@ -266,10 +266,13 @@ for chain in manifest.jsonl manifest.*.jsonl lineage/*/manifest.*.jsonl; do
   done <"$list"
 done
 rm -f "$list" "$token" "$parsed"
-if [ "$failed" = 0 ] && [ "$named" = 0 ]; then
-  echo "no signed token names $hash"; failed=1
-elif [ "$attested" = 0 ]; then
-  echo "NO TOKEN ATTESTS $hash"; failed=1
+if [ "$failed" = 0 ] && [ "$attested" = 0 ]; then
+  failed=1
+  if [ "$named" = 0 ]; then
+    echo "no signed token names $hash"
+  else
+    echo "NO TOKEN ATTESTS $hash"
+  fi
 fi
 [ "$failed" = 0 ]
 ```

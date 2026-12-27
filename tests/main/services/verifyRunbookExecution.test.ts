@@ -2263,7 +2263,7 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
         for (const target of [missing, empty]) {
           expect(runOver(block, target, hash, shell)).toEqual({
             status: 1,
-            stdout: `${NO_CHAIN}NO TOKEN ATTESTS ${hash}\n`
+            stdout: NO_CHAIN
           })
         }
         expect(runOver(block, unreadable, hash, shell)).toEqual({

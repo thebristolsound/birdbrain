@@ -486,6 +486,30 @@ describe("a quit with text in a Capture's note", () => {
     expect(notesSaved.mock.calls).toEqual([[2, true]])
   })
 
+  it('writes text typed before the quit while its note was being created', async () => {
+    let finish!: () => void
+    const onCreate = vi.fn(
+      ({ bodyDoc }: { bodyDoc: string }) =>
+        new Promise<Note>((resolve) => {
+          finish = () => resolve({ ...note('made', '', '2026-01-02T00:00:00Z'), bodyDoc })
+        })
+    )
+    const onUpdate = vi.fn(async ({ bodyDoc }: { bodyDoc: string }) => ({
+      ...note('made', '', '2026-01-03T00:00:00Z'),
+      bodyDoc
+    }))
+    const { result } = renderHook(() =>
+      useInlineNoteEditor({ notes: [], captureId: 'cap-1', captureTitle, onCreate, onUpdate })
+    )
+    act(() => result.current.change(() => doc('one')))
+    act(() => void result.current.flush())
+    act(() => result.current.change(() => doc('one two')))
+    await act(async () => ask({ requestId: 4 }))
+    await act(async () => finish())
+    expect(onUpdate.mock.calls).toEqual([[{ id: 'made', bodyDoc: doc('one two') }]])
+    expect(notesSaved.mock.calls).toEqual([[4, true]])
+  })
+
   it('says the text is not stored when the write fails', async () => {
     const onCreate = vi.fn(async () => Promise.reject(new Error('Disk full')))
     const { result } = renderHook(() =>

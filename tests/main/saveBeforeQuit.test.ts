@@ -172,13 +172,12 @@ describe('a quit with an unsaved note', () => {
     expect(events).toEqual(['torn down', 'closed'])
   })
 
-  it('does not close a window over text typed after the answer', async () => {
-    const { app, answer, events, state } = withNote()
+  it('closes the window even when text was typed after the answer', async () => {
+    const { app, events, gate, requests, settle, state } = withNote()
     app.quit()
-    state.unsaved = true
-    await answer(true)
-    state.unsaved = true
-    expect(events).not.toContain('refused to unload')
+    gate.answerSave(requests[0], true)
+    await settle()
+    expect(events).toEqual(['torn down', 'closed'])
     expect(state.exited).toBe(true)
   })
 

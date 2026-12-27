@@ -7,6 +7,7 @@ import {
   globalShortcut,
   ipcMain,
   nativeTheme,
+  powerMonitor,
   safeStorage,
   shell,
   session as electronSession,
@@ -390,6 +391,10 @@ function createWindow(): BrowserWindow {
   win.on('close', (event) => {
     if (!saveBeforeQuit.closeRequested(win)) event.preventDefault()
   })
+  // Windows only, where a session that ends sends no before-quit. The first event asks whether the
+  // session may end, and another program can still refuse.
+  win.on('query-session-end', () => saveBeforeQuit.saveNow())
+  win.on('session-end', () => saveBeforeQuit.quitUnattended())
 
   win.on('closed', () => {
     appWindows.delete(win)
@@ -867,6 +872,21 @@ if (!gotSingleInstanceLock) {
   app
     .whenReady()
     .then(async () => {
+      // Electron's own handlers for these quit too, but before-quit cannot tell such a quit from
+      // the menu's, whose dialog somebody is there to answer. Set here because Electron sets its
+      // own later than this file loads. Once each, as Electron's are: a second signal ends the
+      // process.
+      for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+        process.once(name, () => saveBeforeQuit.quitUnattended())
+      }
+      // Linux and macOS. Prevented, the system gives the app a few seconds to exit by itself.
+      // Electron's types leave the event out.
+      const onShutdown = (event: Electron.Event): void => {
+        event.preventDefault()
+        saveBeforeQuit.quitUnattended()
+      }
+      powerMonitor.on('shutdown', onShutdown as () => void)
+
       // Initialize database
       const userDataPath = process.env.BIRDBRAIN_USER_DATA || app.getPath('userData')
 

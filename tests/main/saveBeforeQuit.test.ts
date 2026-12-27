@@ -487,4 +487,16 @@ describe('src/main/index.ts', () => {
     expect(ask).toContain('cancelId: 1')
     expect(ask).toContain("return response === 0 ? 'lose' : 'stay'")
   })
+
+  it('takes a signal and the end of the session as quits nobody can answer', () => {
+    const ready = boot.indexOf('.whenReady()')
+    const signals = boot.indexOf("for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {")
+    expect(signals).toBeGreaterThan(ready)
+    expect(boot).toContain('process.once(name, () => saveBeforeQuit.quitUnattended())')
+    expect(boot).toContain("win.on('query-session-end', () => saveBeforeQuit.saveNow())")
+    expect(boot).toContain("win.on('session-end', () => saveBeforeQuit.quitUnattended())")
+    const shutdown = block('const onShutdown =', "\n      powerMonitor.on('shutdown'")
+    expect(shutdown).toContain('event.preventDefault()')
+    expect(shutdown).toContain('saveBeforeQuit.quitUnattended()')
+  })
 })

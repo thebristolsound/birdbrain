@@ -289,7 +289,7 @@ describe('case-wide pinned refs', () => {
  * that has to make the declared `statusCode?: number` true for everything
  * downstream of it, the report included.
  */
-describe('untrusted status_code', () => {
+describe('untrusted status_code and snapshot_timestamp', () => {
   const HOSTILE = '"><script>alert(1)</script>'
 
   // The import of the Case the Capture is in: one naming a Capture of another Case is refused.
@@ -300,13 +300,18 @@ describe('untrusted status_code', () => {
     getText: () => ''
   })
 
-  function importRef(caseId: string, captureId: string, statusCode: unknown) {
+  function importRef(
+    caseId: string,
+    captureId: string,
+    statusCode: unknown,
+    snapshotTimestamp = snapshot.timestamp
+  ) {
     importWaybackRefRows(
       [
         {
           id: 'imported-ref',
           capture_id: captureId,
-          snapshot_timestamp: snapshot.timestamp,
+          snapshot_timestamp: snapshotTimestamp,
           snapshot_url: snapshot.snapshotUrl,
           original_url: snapshot.originalUrl,
           digest: null,
@@ -346,5 +351,19 @@ describe('untrusted status_code', () => {
     importRef(c.id, cap.id, 404)
 
     expect(listWaybackRefs(cap.id)[0].statusCode).toBe(404)
+  })
+
+  // Unlike status_code, the timestamp is required and has no neutral value to fall back to, so
+  // the stored text reaches the consumer, which has to show it as unreadable (#870).
+  it.each(['not-a-date', ''])('hands on the snapshot_timestamp "%s" as stored', (text) => {
+    const c = createCase({ name: 'Imported' })
+    const cap = makeCapture(c.id)
+    importRef(c.id, cap.id, 200, text)
+
+    expect(getDb().prepare('SELECT snapshot_timestamp FROM capture_archive_refs').all()).toEqual([
+      { snapshot_timestamp: text }
+    ])
+    expect(listWaybackRefs(cap.id).map((ref) => ref.snapshotTimestamp)).toEqual([text])
+    expect(listWaybackRefsForCase(c.id).map((ref) => ref.snapshotTimestamp)).toEqual([text])
   })
 })

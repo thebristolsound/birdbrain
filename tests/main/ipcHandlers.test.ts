@@ -113,7 +113,7 @@ const importCookies = vi.fn()
 const clearPersona = vi.fn()
 const getPersonaStorageState = vi.fn()
 const describePersona = vi.fn()
-const clearOrphanedPartitions = vi.fn()
+const stopJobsOfMissingPersonas = vi.fn()
 vi.mock('@main/services/persona/personaSessions', async (importActual) => {
   const actual = await importActual<typeof import('@main/services/persona/personaSessions')>()
   return {
@@ -122,7 +122,7 @@ vi.mock('@main/services/persona/personaSessions', async (importActual) => {
     clearPersona: (...a: unknown[]) => clearPersona(...a),
     getPersonaStorageState: (...a: unknown[]) => getPersonaStorageState(...a),
     describePersona: (...a: unknown[]) => describePersona(...a),
-    clearOrphanedPartitions: (...a: unknown[]) => clearOrphanedPartitions(...a)
+    stopJobsOfMissingPersonas: (...a: unknown[]) => stopJobsOfMissingPersonas(...a)
   }
 })
 
@@ -3311,7 +3311,7 @@ describe('ipcHandlers — database admin', () => {
       await invoke(IPC_CHANNELS.DB_RESTORE_SNAPSHOT, { fileName: listed[0].fileName })
     )
     expect(restored.restored).toBe(true)
-    expect(clearOrphanedPartitions).toHaveBeenCalledWith(
+    expect(stopJobsOfMissingPersonas).toHaveBeenCalledWith(
       userDataPath,
       recaptureService.withPersonaStopped
     )
@@ -3444,7 +3444,7 @@ describe('ipcHandlers — database admin', () => {
     const res = expectOk<DbRestoreResult>(await invoke(IPC_CHANNELS.DB_RESTORE))
 
     expect(res.restored).toBe(true)
-    expect(clearOrphanedPartitions).toHaveBeenCalledWith(
+    expect(stopJobsOfMissingPersonas).toHaveBeenCalledWith(
       userDataPath,
       recaptureService.withPersonaStopped
     )
@@ -3501,7 +3501,7 @@ describe('ipcHandlers — database admin', () => {
     expect(res.code).toBe('DB_RESTORE_REJECTED')
     expect(res.error).toBe('The chosen file is not a Birdbrain database. Nothing was changed.')
     expect(expectOk(await invoke(IPC_CHANNELS.CASES_GET, kept.id))).toMatchObject({ name: 'Kept' })
-    expect(clearOrphanedPartitions).not.toHaveBeenCalled()
+    expect(stopJobsOfMissingPersonas).not.toHaveBeenCalled()
   })
 
   it('refuses a file that is not a database and leaves the live file a database', async () => {
@@ -3610,7 +3610,7 @@ describe('ipcHandlers — database admin', () => {
       expect(res).toMatchObject({ ok: false, code: 'DB_RESTORE_REJECTED' })
       expect(res.error).toMatch(/ Nothing was changed\.$/)
       expect(res.error).not.toMatch(/[/\\]/)
-      expect(clearOrphanedPartitions).not.toHaveBeenCalled()
+      expect(stopJobsOfMissingPersonas).not.toHaveBeenCalled()
     }
   )
 
@@ -3694,7 +3694,7 @@ describe('ipcHandlers — database admin', () => {
       expect(res).toMatchObject({ ok: false, code })
       expect(res.error).toBe(says)
       expect(res.error).not.toContain(userDataPath)
-      expect(clearOrphanedPartitions).not.toHaveBeenCalled()
+      expect(stopJobsOfMissingPersonas).not.toHaveBeenCalled()
       expect(recaptureService.finishRestore).not.toHaveBeenCalled()
       expect(recaptureService.restartQueue).toHaveBeenCalledTimes(restarts)
     }

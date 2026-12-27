@@ -201,9 +201,9 @@ export function dbAdminHandlers({
       switch (outcome.status) {
         case 'restored':
           // As for a snapshot restore below: the restored jobs go through the startup pass, and
-          // an older file drops newer personas.
+          // a job under a Persona the file lacks is stopped. The Persona's sign-in stays.
           recaptureService.finishRestore(jobsBefore)
-          await personaSessions.clearOrphanedPartitions(
+          await personaSessions.stopJobsOfMissingPersonas(
             userDataPath,
             recaptureService.withPersonaStopped
           )
@@ -301,11 +301,11 @@ export function dbAdminHandlers({
       if (restoreErr) recaptureService.restartQueue()
       else recaptureService.finishRestore(jobsBefore)
 
-      // A snapshot older than a persona brings back a database without its row,
-      // leaving that persona's cookies where nothing else can clear them. A job
-      // still rendering under it is stopped first, and its end goes on the row
-      // that `finishRestore` wrote back.
-      await personaSessions.clearOrphanedPartitions(
+      // A snapshot older than a Persona brings back a database without its row.
+      // A job still rendering under it is stopped, and its end goes on the row
+      // that `finishRestore` wrote back. The Persona's sign-in stays where it
+      // is, because a later restore can bring the row back (#1628).
+      await personaSessions.stopJobsOfMissingPersonas(
         userDataPath,
         recaptureService.withPersonaStopped
       )

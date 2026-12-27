@@ -264,8 +264,8 @@ export function seedingBrowsers<B extends Pick<LaunchedBrowserOption, 'family' |
 }
 
 // A launched browser still running from before Birdbrain last quit (state 13), which Birdbrain
-// cannot reconnect to. `profile` is the browser profile it holds: a throwaway one, or the folder
-// of a Persona that has no row.
+// cannot reconnect to. `profile` is the browser profile it holds: a throwaway one, or a Persona's.
+// The startup sweep reports `session` alone.
 export interface LaunchedBrowserLeftover {
   label: string
   profile: 'session' | 'persona'
@@ -1412,11 +1412,11 @@ export const LOG_CODES = [
   // A pooled file that could not be unlinked on discard; the row is kept so
   // the bytes stay declared.
   'staging.discard_failed',
-  // A persona session folder whose persona is not in the database, as after
-  // restoring a snapshot that predates it (#1497). Cleared because nothing
-  // else can reach those cookies; skipped when the database and the session
-  // folders live in different places, where absence proves nothing.
-  'persona.orphan_partitions_cleared',
+  // After a restore, the background jobs under each persona the restored
+  // database lacks are stopped (#2409). The first line is a failure to look for
+  // those personas or to stop their jobs. The second is a restore that did not
+  // look, because the database and the session folders live in different places,
+  // where absence proves nothing. Neither one touches a persona's sign-in.
   'persona.orphan_partition_clear_failed',
   'persona.orphan_sweep_skipped',
   // A Case search field build (docs/plans/2026-10-09-case-retrieval-first-slice.md,

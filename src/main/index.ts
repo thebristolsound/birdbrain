@@ -17,7 +17,6 @@ import { availableParallelism } from 'os'
 import { join, resolve } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { initDatabase, closeDatabase } from '@main/services/db/core'
-import { removeOrphanedPartitions } from '@main/services/persona/personaSessions'
 import { PreMigrationSnapshotError } from '@main/services/db/dbSnapshots'
 import {
   createUnreadableDatabaseRecovery,
@@ -811,14 +810,9 @@ if (!gotSingleInstanceLock) {
       // Awaited: initDatabase takes the pre-migration snapshot (#413) before it
       // migrates, and the snapshot is an async online backup.
       await initDatabase(dbPath)
-      // Before anything opens a persona session, so an orphan's folder can go.
-      removeOrphanedPartitions(userDataPath)
       // Before any launch, so every throwaway browser profile found is an earlier run's. One a
       // browser still holds stays, and the check it returns backs state 13.
-      const checkLeftoverBrowsers = sweepLaunchedBrowsersAtStartup(
-        userDataPath,
-        app.getPath('sessionData')
-      )
+      const checkLeftoverBrowsers = sweepLaunchedBrowsersAtStartup(app.getPath('sessionData'))
       initSettings(userDataPath)
       initInstallationId(userDataPath)
       // Splitting this into a second entry is the cost of initialising the

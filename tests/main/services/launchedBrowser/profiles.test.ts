@@ -218,7 +218,7 @@ describe('processAlive', () => {
 })
 
 describe('sweepLaunchedBrowserProfiles', () => {
-  it('removes leftover session folders and the folders of Personas with no row', () => {
+  it('removes leftover session folders and keeps every Persona folder', () => {
     const live = createPersona({ label: 'Live' }).id
     const deleted = createPersona({ label: 'Deleted' }).id
     softDeletePersona(deleted)
@@ -229,39 +229,31 @@ describe('sweepLaunchedBrowserProfiles', () => {
     profileFolder('persona-gone', 'chromium')
     mkdirSync(join(root(), 'notes'))
 
-    const result = sweepLaunchedBrowserProfiles(userData, userData, lockDeps)
+    const result = sweepLaunchedBrowserProfiles(userData, lockDeps)
 
     expect(result).toEqual({
-      removed: ['persona-gone', 'session-old', 'session-older'],
+      removed: ['session-old', 'session-older'],
       inUse: [],
-      failed: [],
-      personaFoldersSwept: true
+      failed: []
     })
     expect(readdirSync(root()).sort()).toEqual(
-      ['notes', `persona-${deleted}`, `persona-${live}`].sort()
+      ['notes', `persona-${deleted}`, `persona-${live}`, 'persona-gone'].sort()
     )
+  })
+
+  it('keeps a Persona folder when the database holds no Persona', () => {
+    profileFolder('persona-gone', 'chrome')
+    const result = sweepLaunchedBrowserProfiles(userData, lockDeps)
+    expect(result).toMatchObject({ removed: [], inUse: [], failed: [] })
+    expect(readdirSync(root())).toEqual(['persona-gone'])
   })
 
   it('keeps the folder of a browser that is still running', () => {
     profileFolder('session-running', 'chrome', `${HOST}-${LIVE_PID}`)
     profileFolder('persona-gone', 'edge', `${HOST}-${LIVE_PID}`)
-    const result = sweepLaunchedBrowserProfiles(userData, userData, lockDeps)
-    expect(result).toMatchObject({ removed: [], inUse: ['persona-gone', 'session-running'] })
+    const result = sweepLaunchedBrowserProfiles(userData, lockDeps)
+    expect(result).toMatchObject({ removed: [], inUse: ['session-running'] })
     expect(readdirSync(root()).sort()).toEqual(['persona-gone', 'session-running'])
-  })
-
-  it('sweeps no Persona folder when the database is not beside the session folders', () => {
-    profileFolder('persona-gone', 'chrome')
-    profileFolder('session-old', 'chrome')
-    const elsewhere = join(userData, 'elsewhere')
-    const result = sweepLaunchedBrowserProfiles(elsewhere, userData, lockDeps)
-    expect(result).toEqual({
-      removed: ['session-old'],
-      inUse: [],
-      failed: [],
-      personaFoldersSwept: false
-    })
-    expect(readdirSync(root())).toEqual(['persona-gone'])
   })
 
   it('reports a folder it could not remove and goes on to the next', () => {
@@ -272,7 +264,7 @@ describe('sweepLaunchedBrowserProfiles', () => {
       if (path.endsWith('session-a')) throw failure
       rmSync(path, { recursive: true, force: true })
     })
-    const result = sweepLaunchedBrowserProfiles(userData, userData, { ...lockDeps, remove })
+    const result = sweepLaunchedBrowserProfiles(userData, { ...lockDeps, remove })
     expect(result).toMatchObject({
       removed: ['session-b'],
       failed: [{ name: 'session-a', error: failure }]
@@ -280,17 +272,16 @@ describe('sweepLaunchedBrowserProfiles', () => {
   })
 
   it('does nothing when there is no launched-browsers folder', () => {
-    expect(sweepLaunchedBrowserProfiles(userData, userData, lockDeps)).toEqual({
+    expect(sweepLaunchedBrowserProfiles(userData, lockDeps)).toEqual({
       removed: [],
       inUse: [],
-      failed: [],
-      personaFoldersSwept: true
+      failed: []
     })
   })
 
   it('reports a launched-browsers folder it cannot list', () => {
     writeFileSync(root(), 'not a folder')
-    const result = sweepLaunchedBrowserProfiles(userData, userData, lockDeps)
+    const result = sweepLaunchedBrowserProfiles(userData, lockDeps)
     expect(result).toMatchObject({ removed: [], failed: [{ name: 'launched-browsers' }] })
   })
 })
@@ -311,28 +302,37 @@ describe('sweepLaunchedBrowsersAtStartup', () => {
     log.warn.mockClear()
   })
 
-  it('removes the leftovers, logs what it did, and names each browser still running', () => {
+  it('removes the leftovers, logs what it did, and names a browser still on a session profile', () => {
     profileFolder('session-old', 'chrome', `${HOST}-999`)
     profileFolder('session-running', 'chrome', `${HOST}-${LIVE_PID}`)
     profileFolder('persona-gone', 'edge', `${HOST}-${LIVE_PID}`)
 
-    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, userData, deps())
+    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, deps())
 
     expect(readdirSync(root()).sort()).toEqual(['persona-gone', 'session-running'])
     expect(log.info).toHaveBeenCalledWith('launchedBrowser', 'launchedBrowser.profiles_swept', {
       count: 1
     })
     expect(log.warn).toHaveBeenCalledWith('launchedBrowser', 'launchedBrowser.leftover_running', {
-      count: 2
+      count: 1
     })
-    expect(checkLeftovers()).toEqual([
-      { label: 'Microsoft Edge', profile: 'persona' },
-      { label: 'Google Chrome', profile: 'session' }
-    ])
+    expect(checkLeftovers()).toEqual([{ label: 'Google Chrome', profile: 'session' }])
+  })
+
+  it('never names or removes a Persona folder, even after the browser holding it closes', () => {
+    profileFolder('persona-gone', 'edge', `${HOST}-${LIVE_PID}`)
+    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, deps())
+    const named = checkLeftovers()
+
+    alive.delete(LIVE_PID)
+    expect(checkLeftovers()).toEqual([])
+    expect(readdirSync(root())).toEqual(['persona-gone'])
+    expect(named).toEqual([])
+    expect(log.warn).not.toHaveBeenCalled()
   })
 
   it('logs nothing and names no browser when nothing was left', () => {
-    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, userData, deps())
+    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, deps())
     expect(checkLeftovers()).toEqual([])
     expect(log.info).not.toHaveBeenCalled()
     expect(log.warn).not.toHaveBeenCalled()
@@ -344,7 +344,7 @@ describe('sweepLaunchedBrowsersAtStartup', () => {
     const remove = () => {
       throw failure
     }
-    sweepLaunchedBrowsersAtStartup(userData, userData, { ...deps(), remove })
+    sweepLaunchedBrowsersAtStartup(userData, { ...deps(), remove })
     expect(log.warn).toHaveBeenCalledWith(
       'launchedBrowser',
       'launchedBrowser.profile_sweep_failed',
@@ -355,7 +355,7 @@ describe('sweepLaunchedBrowsersAtStartup', () => {
 
   it('removes the folder of a browser that has closed since, and stops naming it', () => {
     profileFolder('session-running', 'chrome', `${HOST}-${LIVE_PID}`)
-    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, userData, deps())
+    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, deps())
     expect(checkLeftovers()).toEqual([{ label: 'Google Chrome', profile: 'session' }])
 
     alive.delete(LIVE_PID)
@@ -366,7 +366,7 @@ describe('sweepLaunchedBrowsersAtStartup', () => {
 
   it('rechecks only the folders it kept at startup, never a browser launched since', () => {
     profileFolder('session-old', 'chrome', `${HOST}-${LIVE_PID}`)
-    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, userData, deps())
+    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, deps())
     profileFolder('session-new', 'brave', `${HOST}-${LIVE_PID}`)
     expect(checkLeftovers()).toEqual([{ label: 'Google Chrome', profile: 'session' }])
   })
@@ -374,7 +374,7 @@ describe('sweepLaunchedBrowsersAtStartup', () => {
   it('drops a kept folder that has gone, and logs one it cannot read', () => {
     profileFolder('session-gone', 'chrome', `${HOST}-${LIVE_PID}`)
     profileFolder('session-file', 'chrome', `${HOST}-${LIVE_PID}`)
-    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, userData, deps())
+    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, deps())
     rmSync(join(root(), 'session-gone'), { recursive: true })
     rmSync(join(root(), 'session-file'), { recursive: true })
     writeFileSync(join(root(), 'session-file'), 'not a folder')
@@ -392,7 +392,7 @@ describe('sweepLaunchedBrowsersAtStartup', () => {
 
   it('names a product folder it does not know by its folder name', () => {
     profileFolder('session-running', 'opera', `${HOST}-${LIVE_PID}`)
-    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, userData, deps())
+    const checkLeftovers = sweepLaunchedBrowsersAtStartup(userData, deps())
     expect(checkLeftovers()).toEqual([{ label: 'opera', profile: 'session' }])
   })
 })

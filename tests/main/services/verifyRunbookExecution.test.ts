@@ -736,7 +736,10 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       saysNot: [
         'belong only to deleted or out-of-scope captures',
         'not the token of any signed timestamp entry',
-        'no enclosed file holds those bytes'
+        'no enclosed file holds those bytes',
+        // What a shell says of a length that is no number, in dash and in bash.
+        'arithmetic expression',
+        'syntax error'
       ],
       binaryFails: { name: kind, reason: binaryReason }
     }
@@ -1784,6 +1787,24 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       (hash) => {
         const token = tsa!.issueToken(hash)
         return Buffer.from(token).fill(0, 1000).toString('base64')
+      },
+      () => {}
+    ),
+    // asn1parse prints this one's imprint before it reaches the cut, because the
+    // values around the imprint state no length. So the failed read has to decide.
+    noBindingTokenRow(
+      'an exhibit whose only signed token has indefinite lengths and is cut short',
+      (hash) => {
+        const token = tsa!.issueToken(hash)
+        // SEQUENCE { OID, [0] { SEQUENCE { ..., each opened by a tag and a 3-byte length.
+        const opened = [token.subarray(0, 2), token.subarray(15, 17), token.subarray(19, 21)]
+        expect(opened.map((tag) => tag.toString('hex'))).toEqual(['3082', 'a082', '3082'])
+        return Buffer.concat([
+          Buffer.from('3080', 'hex'),
+          token.subarray(4, 15),
+          Buffer.from('a0803080', 'hex'),
+          token.subarray(23, 1000)
+        ]).toString('base64')
       },
       () => {}
     ),

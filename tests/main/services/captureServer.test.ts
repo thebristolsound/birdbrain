@@ -1397,17 +1397,20 @@ describe('captureServer', () => {
   })
 
   describe('token guard coverage (#817)', () => {
-    it('answers 401 to a PUT or DELETE on an existing route without a token', async () => {
+    // PROPFIND stands for a method nobody thought of: Node's HTTP parser accepts it and no route
+    // uses it, so it answers 401 only while the guard refuses by default.
+    it('answers 401 to PUT, DELETE, PATCH and PROPFIND on an existing route without a token', async () => {
       const answers: Record<string, number> = {}
-      for (const method of ['PUT', 'DELETE']) {
+      for (const method of ['PUT', 'DELETE', 'PATCH', 'PROPFIND']) {
         answers[method] = (await fetch(`${baseUrl}/api/captures/lookup`, { method })).status
       }
-      expect(answers).toEqual({ PUT: 401, DELETE: 401 })
+      expect(answers).toEqual({ PUT: 401, DELETE: 401, PATCH: 401, PROPFIND: 401 })
     })
 
-    // The table comes from the app itself, so a new write route is covered the day it is added.
-    // Hono runs middleware only for routes registered after it, so a write route registered
-    // above the guard answers something other than 401 here.
+    // The table comes from the app itself, so a new write route is probed without editing this
+    // test. Hono runs middleware only for routes registered after it, so a write route registered
+    // above the guard answers something other than 401 here. Two kinds of route escape the probe:
+    // a write registered as a GET, and one whose constrained parameter does not match 'probe'.
     it("every write route in the app's route table answers 401 without a token", async () => {
       const selectorLifecycle = createSelectorLifecycle({ emitRematched: () => {} })
       const captureLifecycle = createCaptureLifecycle({ selectorLifecycle, sessionService })
@@ -1418,10 +1421,15 @@ describe('captureServer', () => {
         sessionService
       })
       const readMethods = ['GET', 'HEAD', 'OPTIONS']
+      const isAppWide = ({ method, path }: { method: string; path: string }): boolean =>
+        method === 'ALL' && path === '/*'
+      // A catch-all handler (app.all('*')) looks the same in the table as middleware, which the
+      // probe skips. The count is the Host check, the body limit, CORS and the token guard.
+      expect(app.routes.filter(isAppWide), 'app-wide entries in the route table').toHaveLength(4)
       // Hono lists each validator and handler of a route as its own entry, hence the Set.
       const writeRoutes = new Set(
         app.routes
-          .filter(({ method, path }) => !(method === 'ALL' && path === '/*'))
+          .filter((route) => !isAppWide(route))
           .filter(({ method }) => !readMethods.includes(method))
           .map(({ method, path }) => `${method === 'ALL' ? 'PUT' : method} ${path}`)
       )

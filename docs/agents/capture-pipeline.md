@@ -504,7 +504,7 @@ the same active-case discipline as selector creation: the request's `caseId` mus
 server's active case.
 
 - `POST /api/captures/lookup` — whether the case already holds a capture of a URL (canonicalized
-  comparison). A read carried as a POST on purpose: the token guard fires on POST only, and a GET
+  comparison). A read carried as a POST on purpose: the token guard lets a GET through, and a GET
   would answer any local process without a token.
 - `POST /api/tags/apply` and `POST /api/notes` — apply a tag or create a note against the capture
   of a URL, *auto-capturing first* when the case holds none (the request carries an MHTML payload

@@ -1681,7 +1681,7 @@ describe('Shared Case export, import and fork (#1511)', () => {
     /** A package over bytes both members stamped, and the path of the one token it encloses. */
     async function bothStamped() {
       let own = { index: 0, tokenSha: '' }
-      let theirs = { index: 0, tokenSha: '', token: Buffer.alloc(0) }
+      let theirs: ReturnType<typeof stamped> = { index: 0, tokenSha: '', token: Buffer.alloc(0) }
       ownerReplica(
         (owner) => (own = stamped(owner, LOCAL(), null, 7, SHARED)),
         (peer) => {

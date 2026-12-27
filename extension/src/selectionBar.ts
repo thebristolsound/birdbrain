@@ -578,6 +578,17 @@ function holdInput(input: HTMLInputElement, selection: Selection): void {
   collapseInInput(selection, backward)
 }
 
+// Chromium 154 draws the selection in a disabled or read-only control while the focus is on an
+// element around the control, the page body included, and 159 still does in a disabled one.
+function drawsUnfocused(control: TextField): boolean {
+  // The control's own property misses a disabled fieldset around it.
+  if (!control.readOnly && !control.matches(':disabled')) return false
+  const active = focusedElement()
+  let node: Node | null = control
+  while (node && node !== active) node = node instanceof ShadowRoot ? node.host : node.parentNode
+  return active === null || node !== null
+}
+
 function holdSelection(): void {
   const field = focusedTextField()
   // Collapsing the field leaves it focused; removeAllRanges would also drop its selection.
@@ -594,11 +605,23 @@ function holdSelection(): void {
     holdInput(active, selection)
     return
   }
-  // A text control the operator left for a button or a link keeps the document's selection, and
-  // in the Chromium probe drew neither its caret nor its selected text. Nothing is in the frame
-  // to take out, and emptying it would fire the page's selectionchange before the frame.
+  // A text control the operator left keeps the document's selection. One that can be edited draws
+  // neither its caret nor its selected text then, so nothing of it is in the frame, and emptying
+  // the selection would fire the page's selectionchange before the frame.
   const at = nodeAtPoint(selection, range)
-  if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) return
+  if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) {
+    const holdsText = selection.toString() !== ''
+    if (holdsText && drawsUnfocused(at)) {
+      // Not held: the range spans the whole control, so release would select that, not the word.
+      heldSelection = null
+      selection.removeAllRanges()
+    }
+    // A drag across the control in a web component, which is drawn, is a range without text. In
+    // the page itself such a drag is not collapsed, so a range without text there is taken for a
+    // selection in a control the page has hidden, which is not drawn.
+    const inComponent = at.getRootNode() instanceof ShadowRoot
+    if (holdsText || selection.type !== 'Range' || !inComponent) return
+  }
   // A caret paints no highlight, and clearing it would fire the page's selectionchange on every
   // capture taken after a click. Only the composed range can tell a caret from a shadow-crossing
   // selection, which getRangeAt reports as collapsed, so without it both are cleared.

@@ -2313,10 +2313,14 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
           scriptSteps: [6]
         })
         expect(scriptOutput).toContain(row.says)
-        for (const document of [
-          join(dir, PACKAGE_ROOT_FILES.verifyRunbook),
-          join(process.cwd(), 'website/content/docs/threat-model.mdx')
-        ]) {
+        const page = join(process.cwd(), 'website/content/docs/threat-model.mdx')
+        if (withoutRoot) {
+          // followByHand says "incomplete" by its own code, so the page has to say it as well.
+          expect(readFileSync(page, 'utf-8').replace(/\s+/g, ' ')).toContain(
+            'Until you do, this check is incomplete, not failed.'
+          )
+        }
+        for (const document of [join(dir, PACKAGE_ROOT_FILES.verifyRunbook), page]) {
           const { verdict, taken } = followByHand(readFileSync(document, 'utf-8'), dir, hash)
           expect({ verdict, taken }, document).toEqual({
             verdict: row.byHand,

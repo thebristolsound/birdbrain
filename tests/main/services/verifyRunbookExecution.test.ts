@@ -1757,6 +1757,25 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
       },
       () => {}
     ),
+    {
+      // The package verifier and the packager compare the hash an entry names
+      // exactly, so none of these names the capture. The last one would start a
+      // record of its own if its line break reached the script's list.
+      name: 'binding tokens whose entries name the hash with white space in it',
+      build: async () => {
+        const { id, hash } = await ingestUnstamped()
+        const token = bindingToken(hash)
+        const spaced = [`${hash}\n`, `${hash}\t`, ` ${hash}`, `${hash.slice(0, 8)} ${hash.slice(8)}`]
+        for (const named of [...spaced, `x\n${hash} ${token}`]) appendStamp(token, named)
+        const dir = await exportPackage('spaced-hash')
+        expect(existsSync(join(dir, 'timestamps', `${id}.tst`))).toBe(false)
+        return dir
+      },
+      binary: 'pass',
+      script: 'pass',
+      steps: [],
+      saysNot: ['FAIL']
+    },
     lastByteRow('00'),
     lastByteRow('20'),
     // #853 on the shell surface. The binary FAILs a v2 package whose export entry

@@ -1642,11 +1642,14 @@ ${openStep(6)}
 # filter must agree, or the runbook would present a receipt as a capture's
 # timestamp and contradict the binary (#1518 review).
 signed_token_filter='${VERIFY_RECIPES.signedTokenFilter}'
-# Whitespace comes out of both fields: the base64 reading ignores it, and a line
-# break left in would start a record no entry signed.
-jq -r "$signed_token_filter"' | [.captureContentHash, .tsaToken]
-  | map(split(" ") | join("") | split("\\t") | join("") | split("\\r") | join("") | split("\\n") | join(""))
-  | "\\(.[0]) \\(.[1])"' "$case_entries" >"$tmp/signed-tokens.txt"
+# White space comes out of the token, because the base64 reading ignores it and a
+# line break left in would start a record no entry signed. A hash is compared as
+# it is written, so one that holds white space names no exhibit: it becomes "-",
+# and its token still counts for the reverse pass below.
+jq -r "$signed_token_filter"' | [
+    (.captureContentHash | tostring | if . == "" or any(explode[]; . <= 32) then "-" else . end),
+    (.tsaToken | [explode[] | select(. > 32)] | implode)
+  ] | "\\(.[0]) \\(.[1])"' "$case_entries" >"$tmp/signed-tokens.txt"
 
 ${VERIFY_RECIPES.tokenImprint}
 

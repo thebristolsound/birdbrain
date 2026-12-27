@@ -2226,6 +2226,36 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
     }
   )
 
+  // A chain `find` did not list is a chain nobody read, so neither a token found in the
+  // Owner's chain nor "no signed token names" is an answer over the package.
+  it.skipIf(!RUNS)('both imprint blocks fail when find cannot list the chains', async () => {
+    const { dir, hash, index, tokenSha } = await refusedThenTwoBinding('find-fails')
+    const unnamed = committedHash()
+    for (const [path, found] of [
+      [
+        join(dir, PACKAGE_ROOT_FILES.verifyRunbook),
+        `entry ${index} attests ${hash}; its token has SHA-256 ${tokenSha}\n`
+      ],
+      [
+        join(process.cwd(), 'website/content/docs/threat-model.mdx'),
+        `entry ${index}: imprint ${hash}, token SHA-256 ${tokenSha}\n`
+      ]
+    ]) {
+      const block = imprintBlock(readFileSync(path, 'utf-8'))
+      const failing = { ...block, code: `find() { return 1; }\n${block.code}` }
+      for (const shell of ['sh', 'bash'] as const) {
+        const read = runOver(failing, dir, hash, shell)
+        expect(read.status, path).toBe(1)
+        expect(read.stdout).toMatch(/^CHAINS NOT LISTED: find failed\n/)
+        expect(read.stdout).toContain(`manifest.jsonl ${found}`)
+        expect(runOver(failing, dir, unnamed, shell), path).toEqual({
+          status: 1,
+          stdout: 'CHAINS NOT LISTED: find failed\n'
+        })
+      }
+    }
+  })
+
   // Shapes an export can produce, or that differ from one only in their token, each
   // through both programs and the timestamp step of both documents.
   describe('a token that does not attest the hash ahead of the one that does', () => {

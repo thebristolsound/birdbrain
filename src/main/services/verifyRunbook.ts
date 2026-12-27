@@ -1,6 +1,6 @@
 // The by-hand verification runbook (#122 §10), shipped INSIDE every evidence
 // package via buildEvidenceZip. It reproduces the full integrity claim using
-// only stock tools (sha256sum, openssl, jq) plus a documented canonicalization
+// only stock tools (sha256sum, openssl, jq, find) plus a documented canonicalization
 // recipe — zero Birdbrain code.
 //
 // CANONICAL TSA CHECK LIVES HERE: the programmatic verifier (and the standalone
@@ -97,7 +97,7 @@ export function buildVerifyRunbook(
   return `# Verifying this evidence package by hand
 
 You can check this package **without running Birdbrain**, using \`sha256sum\`,
-\`openssl\` and \`jq\`. The checks show whether the files match the Manifest,
+\`openssl\`, \`jq\` and \`find\`. The checks show whether the files match the Manifest,
 whether each signed entry verifies under the key that applies to it, and whether
 a time-stamping authority (TSA) signed each token ${stepRef(6)} requires, once you have
 confirmed that authority's root by ${stepRef('6a')}. ${sentenceStart(stepRef(6))} requires the token of each
@@ -584,7 +584,8 @@ attested=0
 [ -e ${ROOT.manifest} ] || { echo "CHAIN MISSING OR EMPTY: ${ROOT.manifest}"; failed=1; }
 # find lists the chains, because some shells stop at a file pattern that matches nothing.
 { echo ${ROOT.manifest}
-  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains"
+  find . -path './${memberChainPath('*')}' -o -path './${lineageChainPath('*', '*')}'; } >"$chains" ||
+  { echo "CHAINS NOT LISTED: find failed"; failed=1; }
 while IFS= read -r chain; do
   chain=\${chain#./}
   [ -e "$chain" ] || continue
@@ -632,6 +633,8 @@ A content hash with signed tokens of which none has that hash as its imprint is
 a failure too, and the block prints \`NO TOKEN ATTESTS\`. When it prints \`no signed
 token names\`, the package makes no trusted-time claim for that exhibit, which is
 not a failure of the package, although the block still exits non-zero.
+When it prints \`CHAINS NOT LISTED\`, \`find\` did not read the whole package, so a
+chain can be missing from the result: correct that and run the block again.
 When two exhibits share a Content Hash, this step checks only the first signed
 token whose imprint is that hash, by hand and in \`${ROOT.verifyScript}\`: a later one
 is not verified. In a Shared Case that one is the enclosed token, and another

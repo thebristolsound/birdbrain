@@ -1417,6 +1417,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'GET_PAGE_STATUS' && typeof message.tabId === 'number') {
     chrome.tabs.get(message.tabId, async (tab) => {
+      // Set when the tab has closed; reading it stops Chrome logging the unchecked-error warning.
+      void chrome.runtime.lastError
       const status = pageStatusForTab(message.tabId, tab?.url)
       const caseId = activeCaseId
       if (caseId && status.url && status.rulesLoaded && !status.blocked && !status.capturing) {
@@ -1536,6 +1538,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true
     }
     chrome.tabs.get(message.tabId, (tab) => {
+      // Read for the same reason as in GET_PAGE_STATUS above.
+      void chrome.runtime.lastError
       // The URL is re-read here rather than taken from the popup: the tab may
       // have navigated between the popup rendering its Capture button and the
       // click, and the ignore rules must be applied to the page that is there

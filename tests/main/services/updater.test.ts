@@ -74,6 +74,18 @@ function makeDeps(overrides: Partial<UpdaterServiceDeps> = {}): {
   return { deps, emitted }
 }
 
+const flush = () => new Promise((resolve) => setImmediate(resolve))
+
+function deferred() {
+  let resolve: () => void = () => {}
+  let reject: (err: Error) => void = () => {}
+  const promise = new Promise<never[]>((res, rej) => {
+    resolve = () => res([])
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
 beforeEach(() => {
   autoUpdater.removeAllListeners()
   autoUpdater.checkForUpdates = vi.fn(async () => ({}))
@@ -435,17 +447,6 @@ describe('updater service — download & install', () => {
 
 describe('updater service — leaving Beta (#2608)', () => {
   const BETA = '2.0.0-beta.1'
-  const flush = () => new Promise((resolve) => setImmediate(resolve))
-
-  function deferred() {
-    let resolve: () => void = () => {}
-    let reject: (err: Error) => void = () => {}
-    const promise = new Promise<never[]>((res, rej) => {
-      resolve = () => res([])
-      reject = rej
-    })
-    return { promise, resolve, reject }
-  }
 
   // A started service on Beta, on an install that applies updates at quit unless
   // `platform` says otherwise. `switchTo` changes the setting as an Operator does.
@@ -759,6 +760,99 @@ describe('updater service — leaving Beta (#2608)', () => {
     await flush()
     expect(svc.getStatus().state).toBe('error')
     expect(svc.getStatus().availableVersion).toBeUndefined()
+  })
+})
+
+describe('updater service — a download over a downloaded update (#2680)', () => {
+  // An AppImage with `first` downloaded, whose next download stays open.
+  async function downloadedOnce(first = '2.0.0', overrides: Partial<UpdaterServiceDeps> = {}) {
+    process.env.APPIMAGE = '/tmp/app.AppImage'
+    const { deps } = makeDeps(overrides)
+    const svc = createUpdaterService(deps)
+    svc.start()
+    autoUpdater.downloadUpdate = vi.fn(async () => {
+      autoUpdater.emit('update-downloaded', { version: first })
+      return []
+    })
+    autoUpdater.emit('update-available', { version: first })
+    await flush()
+
+    const second = deferred()
+    const flagAtStart: Array<boolean | undefined> = []
+    autoUpdater.downloadUpdate = vi.fn(() => {
+      flagAtStart.push(autoUpdater.autoInstallOnAppQuit)
+      return second.promise
+    })
+    return { svc, second, flagAtStart }
+  }
+
+  it('installs a downloaded update at quit when no other download follows', async () => {
+    const { svc } = await downloadedOnce()
+    expect(svc.getStatus().state).toBe('downloaded')
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+  })
+
+  it('installs nothing at quit while a newer version downloads', async () => {
+    const { svc, flagAtStart } = await downloadedOnce()
+    autoUpdater.emit('update-available', { version: '2.1.0' })
+    // Off before electron-updater is called, since the call empties its cache.
+    expect(flagAtStart).toEqual([false])
+    autoUpdater.emit('download-progress', { percent: 50 })
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    svc.applySettingsChange({ releaseChannel: 'stable' })
+    await flush()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    svc.install()
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+  })
+
+  it('installs nothing at quit after that download failed, until a later one finishes', async () => {
+    const { svc, second } = await downloadedOnce()
+    autoUpdater.emit('update-available', { version: '2.1.0' })
+    autoUpdater.emit('error', new Error('connection reset'))
+    second.reject(new Error('connection reset'))
+    await flush()
+    expect(svc.getStatus().state).toBe('error')
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+    svc.applySettingsChange({ releaseChannel: 'stable' })
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
+
+    autoUpdater.downloadUpdate = vi.fn(async () => {
+      autoUpdater.emit('update-downloaded', { version: '2.1.0' })
+      return []
+    })
+    autoUpdater.emit('update-available', { version: '2.1.0' })
+    await flush()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+  })
+
+  it('installs the newer version at quit once it has downloaded', async () => {
+    const { second } = await downloadedOnce()
+    autoUpdater.emit('update-available', { version: '2.1.0' })
+    autoUpdater.emit('update-downloaded', { version: '2.1.0' })
+    // No await before this: electron-updater reads the flag as soon as the event returns.
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+    second.resolve()
+    await flush()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+  })
+
+  it('keeps the downloaded update for quit while the next download waits on the Egress', async () => {
+    let egress: EgressSetting = { kind: 'direct' }
+    let refuse: (err: Error) => void = () => {}
+    const setProxy = vi.fn(() => new Promise<void>((_, reject) => (refuse = reject)))
+    const { svc } = await downloadedOnce('2.0.0', {
+      getEgress: () => egress,
+      netSession: () => ({ setProxy }) as unknown as Electron.Session
+    })
+    egress = { kind: 'proxy', proxyUrl: 'http://10.0.0.2:3128', label: '' }
+    svc.applySettingsChange({ egress })
+    autoUpdater.emit('update-available', { version: '2.1.0' })
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
+    refuse(new Error('bad proxy rules'))
+    await flush()
+    expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(true)
   })
 })
 

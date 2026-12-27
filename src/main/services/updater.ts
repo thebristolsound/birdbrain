@@ -136,8 +136,11 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
   //
   // The one download running, if any.
   let running: DownloadRun | null = null
-  // The file a quit would install.
+  // The file a quit would install, unless `fileDropped`.
   let downloadedVersion: string | null = null
+  // True from the start of a download until one finishes. electron-updater empties its
+  // cache for the new file, so a download that fails leaves nothing to install either.
+  let fileDropped = false
   // The version the Operator clicked Download for, until its download starts.
   let requestedVersion: string | null = null
   // Update traffic follows the Egress and fails closed. The proxy goes on the
@@ -173,13 +176,12 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
   }
 
   // The only place that sets autoInstallOnAppQuit. electron-updater reads it twice:
-  // right after update-downloaded, to add its quit handler, and again at quit. A
-  // running off-channel download counts too, because electron-updater swaps the file
-  // the quit handler installs shortly before it emits update-downloaded.
+  // right after update-downloaded, to add its quit handler, and again at quit. It
+  // must be off while no downloaded file is in the cache: the AppImage install deletes
+  // the running app before it moves that file into place (#2680).
   function syncInstallOnQuit(): void {
-    const arriving = running && !running.arrived ? running.version : null
     autoUpdater.autoInstallOnAppQuit =
-      installOnQuit && !isOffChannel(downloadedVersion) && !isOffChannel(arriving)
+      installOnQuit && !fileDropped && !isOffChannel(downloadedVersion)
   }
 
   function attachListeners(): void {
@@ -221,6 +223,7 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
     autoUpdater.on('update-downloaded', (info: { version: string }) => {
       if (running) running.arrived = true
       downloadedVersion = info.version
+      fileDropped = false
       // Before this listener returns: electron-updater adds its quit handler next.
       syncInstallOnQuit()
       if (isOffChannel(info.version)) return
@@ -367,6 +370,8 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
       if (!isDownloadWanted()) return
       run.version = status.availableVersion ?? null
       requestedVersion = null
+      fileDropped = true
+      syncInstallOnQuit()
       await autoUpdater.downloadUpdate()
     } catch (err) {
       // Mirrors check(): 'error' usually fired already; synthesize one only if
@@ -379,7 +384,6 @@ export function createUpdaterService(deps: UpdaterServiceDeps): UpdaterService {
       }
     } finally {
       running = null
-      syncInstallOnQuit()
     }
     // A release found while this download ran could not start then. The same version
     // starts again only if its file arrived, so a download that ends with no event

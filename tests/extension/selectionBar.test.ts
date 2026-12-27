@@ -1414,7 +1414,8 @@ describe("the operator's selection stays out of the frames (#993)", () => {
     let spannedEnd: [Node, number] | null
     // The input's own caret or selection, as offsets into its value.
     let inner: { anchor: number; focus: number }
-    // Whether the selection was dragged across the control instead of made in it.
+    // Whether the selection reads as a range without text: dragged across the control instead of
+    // made in it, or made in a control the page has hidden since.
     let across = false
     // Every move and extend the extension asked for, inside the input or not.
     let moves: string[] = []
@@ -1799,8 +1800,8 @@ describe("the operator's selection stays out of the frames (#993)", () => {
 
     // After the operator leaves a text control for a button, a checkbox, a link or an area that
     // takes no selection, Chromium still reports the control's caret or selection as above, and
-    // draws neither while the control can be edited. Clearing it fired the page's selectionchange before
-    // the frame, and release selected the control as a node.
+    // draws neither while the control can be edited. Clearing it fired the page's selectionchange
+    // before the frame, and release selected the control as a node.
     describe('once the control has lost the focus', () => {
       const CONTROLS = {
         text: '<input type="text" value="search terms here">',
@@ -1908,6 +1909,18 @@ describe("the operator's selection stays out of the frames (#993)", () => {
         Reflect.deleteProperty(Selection.prototype, 'getComposedRanges')
         await expectLeftAlone(leftControl('text', 'a button', 'the page', 2, 6))
         await expectLeftAlone(leftControl('email', 'a checkbox', 'the page', 3, 3))
+      })
+
+      // A hidden control renders no text, so its selection is expected to read as a range without
+      // any, like a drag across a control in a web component. Not a state seen in a browser.
+      it('leaves a selection in a control the page has hidden since alone', async () => {
+        const control = leftControl('text', 'a button', 'the page', 2, 6)
+        control.hidden = true
+        across = true
+        expect(window.getSelection()!.type).toBe('Range')
+        expect(window.getSelection()!.toString()).toBe('')
+
+        await expectLeftAlone(control)
       })
 
       // There the document reports only the point before the web component, which reads the
@@ -2033,6 +2046,35 @@ describe("the operator's selection stays out of the frames (#993)", () => {
           }
         )
 
+        it('leaves it alone with the focus on a button in the same web component', async () => {
+          const control = lockedControl(
+            'disabled',
+            'text',
+            'document.body',
+            2,
+            6,
+            'a web component'
+          )
+          const button = document.createElement('button')
+          const root = control.getRootNode() as ShadowRoot
+          root.append(button)
+          button.focus()
+          expect(document.activeElement).toBe(root.host)
+          expect(root.activeElement).toBe(button)
+
+          await expectLeftAlone(control)
+        })
+
+        it('takes the selection out where the page has no focused element at all', () => {
+          lockedControl('disabled', 'text', 'document.body', 2, 6)
+          const activeElement = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(null)
+          try {
+            expectEmptiedForGood()
+          } finally {
+            activeElement.mockRestore()
+          }
+        })
+
         it('takes the selection out with the focus on a dialog around the web component', () => {
           lockedControl('disabled', 'text', 'document.body', 2, 6, 'a web component')
           const dialog = document.createElement('div')
@@ -2071,26 +2113,36 @@ describe("the operator's selection stays out of the frames (#993)", () => {
           ])
         )
 
+        function expectDragHeldAndPutBack(anchor: number, focus: number): void {
+          across = true
+          const [wrapper, offset] = spanned
+
+          dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+          expect(window.getSelection()!.rangeCount).toBe(0)
+          dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+          // jsdom selects nothing in a shadow tree, so the call is read instead.
+          const set = vi.spyOn(Selection.prototype, 'setBaseAndExtent')
+          try {
+            dispatch({ type: 'RELEASE_CAPTURE_UI' })
+            expect(set.mock.calls).toEqual([[wrapper, offset + anchor, wrapper, offset + focus]])
+          } finally {
+            set.mockRestore()
+          }
+        }
+
         it.each(drags)(
           'takes the drag across the %s control, with the focus on %s, out %s and puts it back',
           (kind, target, _direction, anchor, focus) => {
             leftControl(kind, target, 'a web component', anchor, focus)
-            across = true
-            const [wrapper, offset] = spanned
-
-            dispatch({ type: 'PREPARE_FOR_CAPTURE' })
-            expect(window.getSelection()!.rangeCount).toBe(0)
-            dispatch({ type: 'PREPARE_FOR_CAPTURE' })
-            // jsdom selects nothing in a shadow tree, so the call is read instead.
-            const set = vi.spyOn(Selection.prototype, 'setBaseAndExtent')
-            try {
-              dispatch({ type: 'RELEASE_CAPTURE_UI' })
-              expect(set.mock.calls).toEqual([[wrapper, offset + anchor, wrapper, offset + focus]])
-            } finally {
-              set.mockRestore()
-            }
+            expectDragHeldAndPutBack(anchor, focus)
           }
         )
+
+        it('takes the drag across a disabled control out and puts it back', () => {
+          const control = leftControl('text', 'document.body', 'a web component', 0, 1)
+          control.disabled = true
+          expectDragHeldAndPutBack(0, 1)
+        })
       })
     })
   })

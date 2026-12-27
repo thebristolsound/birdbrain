@@ -616,8 +616,11 @@ function holdSelection(): void {
       heldSelection = null
       selection.removeAllRanges()
     }
-    // A drag across the control in a web component, which is drawn, is a range without text.
-    if (holdsText || selection.type !== 'Range') return
+    // A drag across the control in a web component, which is drawn, is a range without text. In
+    // the page itself such a drag is not collapsed, so a range without text there is taken for a
+    // selection in a control the page has hidden, which is not drawn.
+    const inComponent = at.getRootNode() instanceof ShadowRoot
+    if (holdsText || selection.type !== 'Range' || !inComponent) return
   }
   // A caret paints no highlight, and clearing it would fire the page's selectionchange on every
   // capture taken after a click. Only the composed range can tell a caret from a shadow-crossing

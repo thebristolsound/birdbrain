@@ -365,7 +365,10 @@ describe('the main window wiring in index.ts', () => {
   function block(opening: string, closing: string): string {
     expect(boot.split(opening)).toHaveLength(2)
     const start = boot.indexOf(opening)
-    return boot.slice(start, boot.indexOf(closing, start))
+    const end = boot.indexOf(closing, start)
+    // Without this, a closing text that is gone would hand back most of the file.
+    expect(end).toBeGreaterThan(start)
+    return boot.slice(start, end)
   }
 
   it('sends a second launch, a deep link and the dock click through the helper', () => {

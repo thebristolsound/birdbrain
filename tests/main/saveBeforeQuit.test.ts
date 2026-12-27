@@ -477,7 +477,10 @@ describe('src/main/index.ts', () => {
   function block(opening: string, closing: string): string {
     expect(boot.split(opening)).toHaveLength(2)
     const start = boot.indexOf(opening)
-    return boot.slice(start, boot.indexOf(closing, start))
+    const end = boot.indexOf(closing, start)
+    // Without this, a closing text that is gone would hand back most of the file.
+    expect(end).toBeGreaterThan(start)
+    return boot.slice(start, end)
   }
 
   it('runs no quit step before the save step has decided', () => {
@@ -497,6 +500,32 @@ describe('src/main/index.ts', () => {
     expect(quit).toContain('setTimeout(destroyWindowsLeftOpen, QUIT_CLOSE_MS)')
   })
 
+  it('destroys every window that a quit leaves open for 2 seconds', () => {
+    expect(boot).toContain('const QUIT_CLOSE_MS = 2000\n')
+    expect(block('function destroyWindowsLeftOpen(', '\n}')).toBe(
+      'function destroyWindowsLeftOpen(): void {\n' +
+        '  for (const contents of electronWebContents.getAllWebContents()) {\n' +
+        '    BrowserWindow.fromWebContents(contents)?.destroy()\n' +
+        '  }'
+    )
+  })
+
+  it('asks the page to save, and hears its reports, its answers and its end', () => {
+    const gate = block('const saveBeforeQuit = createSaveBeforeQuit', '\n})')
+    expect(gate).toContain('sendEvent(win.webContents, IPC_CHANNELS.SAVE_NOTES, { requestId })')
+    expect(gate).toContain('ask: askAboutUnsavedNote,')
+    expect(gate).toContain("closingQuits: process.platform !== 'darwin',")
+    expect(block('      registerIpcHandlers({', '\n      })')).toContain(
+      '\n        noteSaves: saveBeforeQuit,'
+    )
+    expect(block("  win.webContents.on('did-navigate'", '\n  })')).toContain(
+      '\n    saveBeforeQuit.rendererReplaced(win)'
+    )
+    expect(boot).toContain(
+      "\n  win.webContents.on('render-process-gone', () => saveBeforeQuit.rendererReplaced(win))\n"
+    )
+  })
+
   it('asks before the main window closes, and unloads a page that the quit has released', () => {
     expect(block("  win.on('close', (event) => {\n    if (!save", '\n  })')).toContain(
       'if (!saveBeforeQuit.closeRequested(win)) event.preventDefault()'
@@ -504,6 +533,11 @@ describe('src/main/index.ts', () => {
     expect(block("  contents.on('will-prevent-unload'", '\n  })')).toContain(
       'if (saveBeforeQuit.mayUnload(BrowserWindow.fromWebContents(contents))) event.preventDefault()'
     )
+    // Below it, the handler would be set for the guests and not for the window's own page.
+    const created = block("app.on('web-contents-created'", '\n})')
+    const guestsOnly = created.indexOf("if (contents.getType() !== 'webview') return")
+    expect(guestsOnly).toBeGreaterThan(-1)
+    expect(created.indexOf("contents.on('will-prevent-unload'")).toBeLessThan(guestsOnly)
   })
 
   it('offers to lose the change or stay, with Stay as the default and for Escape', () => {
@@ -514,6 +548,9 @@ describe('src/main/index.ts', () => {
     expect(ask).toContain('defaultId: 1')
     expect(ask).toContain('cancelId: 1')
     expect(ask).toContain("return response === 0 ? 'lose' : 'stay'")
+    expect(ask).toContain("\n    message: 'This note has changes that could not be saved',")
+    // Without it a signal could not take the dialog away.
+    expect(ask).toContain('\n    signal\n  })')
   })
 
   it('says that the note keeps the text only while its page is there', () => {
@@ -534,6 +571,7 @@ describe('src/main/index.ts', () => {
     const shutdown = block('const onShutdown =', "\n      powerMonitor.on('shutdown'")
     expect(shutdown).toContain('event.preventDefault()')
     expect(shutdown).toContain('saveBeforeQuit.quitUnattended()')
+    expect(boot).toContain("\n      powerMonitor.on('shutdown', onShutdown as () => void)\n")
   })
 
   it('saves before an update installs', () => {

@@ -465,6 +465,21 @@ describe('report citation invariants', () => {
       expect(report).toContain('Birdbrain did not')
     })
 
+    it('lists a snapshot pinned twice once (#913)', async () => {
+      const { capture } = await ingest('<html>d</html>', 'https://example.com/d', 'D', await png())
+      pinSnapshot(capture.id, '20250101120000', 'https://example.com/d')
+      pinSnapshot(capture.id, '20250101120000', 'https://example.com/d')
+      const entries = await exportZip(FULL, 'wayback-repeated')
+      const report = entries.get('report.html')!.toString('utf-8')
+
+      expect(report).toContain('The operator pinned 1 archive.org snapshot of this URL')
+      const item = '<li><span class="mono">2025-01-01T12:00:00Z</span>'
+      expect(report.split(item)).toHaveLength(2)
+      expect(
+        report.split('https://web.archive.org/web/20250101120000/https://example.com/d')
+      ).toHaveLength(2)
+    })
+
     it('renders a reference whose CDX row carried no status or content type', async () => {
       const { capture } = await ingest('<html>q</html>', 'https://example.com/q', 'Q', await png())
       pinSnapshot(capture.id, '20250101120000', 'https://example.com/q', {})

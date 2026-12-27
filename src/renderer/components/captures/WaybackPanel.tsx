@@ -193,14 +193,33 @@ export function WaybackPanel({ capture, onClose }: Props) {
     )
   }
 
+  // The pins and unpins under way, by snapshot URL and by reference id. Until one settles, the
+  // pins list on screen can still show the state before it, so a repeat activation sends nothing
+  // (#913). A ref, because two clicks can come before the panel renders again.
+  const underWay = useRef(new Set<string>())
+  const sendOnce = (key: string, send: () => Promise<unknown>): void => {
+    if (underWay.current.has(key)) return
+    underWay.current.add(key)
+    const release = (): void => {
+      underWay.current.delete(key)
+    }
+    // A failure is the mutation cache's to report.
+    send().then(release, release)
+  }
+
+  const unpinRef = (refId: string): void => sendOnce(refId, () => unpin.mutateAsync(refId))
+
   const togglePin = (snapshot: WaybackSnapshot): void => {
     const existing = refByUrl.get(snapshot.snapshotUrl)
     if (existing) {
-      unpin.mutate(existing.id)
+      unpinRef(existing.id)
       return
     }
     if (!result) return
-    pin.mutate({ captureId: capture.id, snapshot, checkedAt: result.checkedAt })
+    const { checkedAt } = result
+    sendOnce(snapshot.snapshotUrl, () =>
+      pin.mutateAsync({ captureId: capture.id, snapshot, checkedAt })
+    )
   }
 
   const applyPreset = (id: WaybackPresetId): void => {
@@ -455,7 +474,7 @@ export function WaybackPanel({ capture, onClose }: Props) {
                   isSelected={isSelected(row.key)}
                   isPinned
                   onSelect={() => selectPinned(row.snapshot)}
-                  onTogglePin={() => unpin.mutate(ref.id)}
+                  onTogglePin={() => unpinRef(ref.id)}
                   onOpen={() => open(row.key)}
                 />
               )

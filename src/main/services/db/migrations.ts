@@ -2076,4 +2076,27 @@ export function runMigrations(db: Database.Database): void {
       db.pragma('user_version = 49')
     })()
   }
+
+  if (version < 50) {
+    db.transaction(() => {
+      // One pinned Wayback reference per snapshot of a Capture (#913). An earlier release stored
+      // one per activation of Pin, and the report listed each. Of a repeated pair this keeps the
+      // earliest pin, or the lowest rowid when they were pinned at one time, and deletes the rest.
+      // A pin is corroboration outside the Capture hash chain (v21), so no Manifest Entry changes.
+      //
+      // IF NOT EXISTS, because a restored copy marked one version back runs this block again.
+      db.exec(`
+        DELETE FROM capture_archive_refs WHERE EXISTS (
+          SELECT 1 FROM capture_archive_refs AS kept
+           WHERE kept.capture_id = capture_archive_refs.capture_id
+             AND kept.snapshot_url = capture_archive_refs.snapshot_url
+             AND (kept.pinned_at, kept.rowid)
+               < (capture_archive_refs.pinned_at, capture_archive_refs.rowid)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_archive_refs_capture_snapshot
+          ON capture_archive_refs(capture_id, snapshot_url);
+      `)
+      db.pragma('user_version = 50')
+    })()
+  }
 }

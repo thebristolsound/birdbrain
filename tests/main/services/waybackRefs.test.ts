@@ -88,6 +88,158 @@ describe('archive refs CRUD', () => {
   })
 })
 
+describe('one reference per snapshot of a Capture (#913)', () => {
+  const AT = '2026-06-30T00:00:00.000Z'
+  const LATER = '2026-07-01T00:00:00.000Z'
+  const other: WaybackSnapshot = {
+    ...snapshot,
+    timestamp: '2021-02-01T00:00:00.000Z',
+    snapshotUrl: 'https://web.archive.org/web/20210201000000/https://example.com/'
+  }
+  const importCtx = (newCaseId: string): ImportCtx => ({
+    newCaseId,
+    mapId: (id) => id,
+    mapTag: (id) => id,
+    getText: () => ''
+  })
+  const archivedRow = (id: string, captureId: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    capture_id: captureId,
+    snapshot_timestamp: snapshot.timestamp,
+    snapshot_url: snapshot.snapshotUrl,
+    original_url: snapshot.originalUrl,
+    digest: `digest-${id}`,
+    status_code: 200,
+    mime_type: 'text/html',
+    checked_at: `checked-${id}`,
+    pinned_at: AT,
+    ...extra
+  })
+  const stored = () => getDb().prepare('SELECT * FROM capture_archive_refs ORDER BY rowid').all()
+
+  it('keeps one row when a snapshot is pinned twice, and returns the first reference', () => {
+    const cap = makeCapture(createCase({ name: 'Case' }).id)
+    const first = createWaybackRef({ captureId: cap.id, snapshot, checkedAt: AT })
+    // Back-dated, so a second pin that restamped the row would show.
+    getDb().prepare('UPDATE capture_archive_refs SET pinned_at = ?').run(AT)
+    const before = stored()
+
+    const second = createWaybackRef({
+      captureId: cap.id,
+      snapshot: { ...snapshot, digest: 'OTHER', statusCode: 301 },
+      checkedAt: LATER
+    })
+
+    expect(second).toEqual({ ...first, pinnedAt: AT })
+    expect(stored()).toEqual(before)
+    expect(before).toHaveLength(1)
+  })
+
+  it('keeps one snapshot on two Captures, and two snapshots on one Capture, apart', () => {
+    const c = createCase({ name: 'Case' })
+    const cap = makeCapture(c.id)
+    const second = makeCapture(c.id)
+    const refs = [
+      createWaybackRef({ captureId: cap.id, snapshot, checkedAt: AT }),
+      createWaybackRef({ captureId: second.id, snapshot, checkedAt: AT }),
+      createWaybackRef({ captureId: cap.id, snapshot: other, checkedAt: AT })
+    ]
+
+    expect(new Set(refs.map(({ id }) => id)).size).toBe(3)
+    expect(refs.map(({ captureId, snapshotUrl }) => [captureId, snapshotUrl])).toEqual([
+      [cap.id, snapshot.snapshotUrl],
+      [second.id, snapshot.snapshotUrl],
+      [cap.id, other.snapshotUrl]
+    ])
+    expect(stored()).toHaveLength(3)
+  })
+
+  it('still refuses a pin with a required value missing', () => {
+    const cap = makeCapture(createCase({ name: 'Case' }).id)
+    createWaybackRef({ captureId: cap.id, snapshot, checkedAt: AT })
+    expect(() =>
+      createWaybackRef({
+        captureId: cap.id,
+        snapshot,
+        checkedAt: null as unknown as string
+      })
+    ).toThrow(/NOT NULL/)
+  })
+
+  it.each([
+    ['the later pin first', ['late', 'early']],
+    ['the earlier pin first', ['early', 'late']]
+  ])('imports the earliest of a repeated reference, %s', (_, order) => {
+    const c = createCase({ name: 'Imported' })
+    const cap = makeCapture(c.id)
+    const rows: Record<string, Record<string, unknown>> = {
+      early: archivedRow('early', cap.id, { pinned_at: AT }),
+      late: archivedRow('late', cap.id, { pinned_at: LATER })
+    }
+
+    importWaybackRefRows(
+      order.map((id) => rows[id]),
+      importCtx(c.id)
+    )
+
+    expect(stored()).toEqual([rows.early])
+  })
+
+  it('imports the first archived row when repeats have one pinned_at', () => {
+    const c = createCase({ name: 'Imported' })
+    const cap = makeCapture(c.id)
+    const rows = ['b', 'a', 'c'].map((id) => archivedRow(id, cap.id))
+
+    importWaybackRefRows(rows, importCtx(c.id))
+
+    expect(stored()).toEqual([rows[0]])
+  })
+
+  it('refuses a row that names a Capture of another Case, though a repeat of it is held', () => {
+    const elsewhere = makeCapture(createCase({ name: 'Elsewhere' }).id)
+    createWaybackRef({ captureId: elsewhere.id, snapshot, checkedAt: AT })
+    const c = createCase({ name: 'Imported' })
+    const cap = makeCapture(c.id)
+
+    expect(() =>
+      importWaybackRefRows(
+        [archivedRow('own', cap.id), archivedRow('foreign', elsewhere.id, { pinned_at: LATER })],
+        importCtx(c.id)
+      )
+    ).toThrow(`names Capture ${elsewhere.id}, which the archive does not carry`)
+  })
+
+  it('still refuses a repeated id that names another snapshot', () => {
+    const c = createCase({ name: 'Imported' })
+    const cap = makeCapture(c.id)
+    expect(() =>
+      importWaybackRefRows(
+        [archivedRow('one', cap.id), archivedRow('one', cap.id, { snapshot_url: 'https://other' })],
+        importCtx(c.id)
+      )
+    ).toThrow(/UNIQUE constraint failed: capture_archive_refs\.id/)
+  })
+
+  it.each(['pinned_at', 'snapshot_url', 'checked_at'])(
+    'still refuses a repeated row whose %s is missing',
+    (column) => {
+      const c = createCase({ name: 'Imported' })
+      const cap = makeCapture(c.id)
+      const broken: Record<string, unknown> = archivedRow('broken', cap.id)
+      delete broken[column]
+      for (const rows of [
+        [archivedRow('kept', cap.id), broken],
+        [broken, archivedRow('kept', cap.id)]
+      ]) {
+        getDb().prepare('DELETE FROM capture_archive_refs').run()
+        expect(() => importWaybackRefRows(rows, importCtx(c.id))).toThrow(
+          `NOT NULL constraint failed: capture_archive_refs.${column}`
+        )
+      }
+    }
+  )
+})
+
 describe('case-wide pinned refs', () => {
   it('reads every pin in a case with the capture time it corroborates', () => {
     const target = createCase({ name: 'Case' })

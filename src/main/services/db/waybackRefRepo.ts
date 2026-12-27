@@ -2,7 +2,8 @@
 //
 // Name mapping: this module reads and writes the SQLite table
 // `capture_archive_refs` (index `idx_archive_refs_capture`), created in
-// migration v21 under the domain's older "archive" name. The table keeps that
+// migration v21 under the domain's older "archive" name, and the unique index
+// `idx_archive_refs_capture_snapshot` that v50 added. The table keeps that
 // name — renaming it would be a migration for zero user value — so "archive"
 // in a SQL string here means this Wayback table, not the .birdbrain case
 // archive and not the `archived` soft-delete flag.
@@ -12,22 +13,27 @@ import type { CaseWaybackRef, WaybackRef, WaybackSnapshot } from '@shared/types'
 import { getDb, type ImportCtx } from '@main/services/db/core'
 import { importedRowCheck } from '@main/services/db/workingRowRepo'
 
+// Pinning a snapshot again keeps the reference already stored. The conflict target is named so
+// that a repeated `id` still throws.
+const KEEP_STORED_REF = 'ON CONFLICT(capture_id, snapshot_url) DO NOTHING'
+
+/** Pins a snapshot to a Capture. For one already pinned there, returns the stored reference. */
 export function createWaybackRef(params: {
   captureId: string
   snapshot: WaybackSnapshot
   checkedAt: string
 }): WaybackRef {
-  const id = uuid()
   const now = new Date().toISOString()
   const { snapshot } = params
   getDb()
     .prepare(
       `INSERT INTO capture_archive_refs
          (id, capture_id, snapshot_timestamp, snapshot_url, original_url, digest, status_code, mime_type, checked_at, pinned_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ${KEEP_STORED_REF}`
     )
     .run(
-      id,
+      uuid(),
       params.captureId,
       snapshot.timestamp,
       snapshot.snapshotUrl,
@@ -38,13 +44,10 @@ export function createWaybackRef(params: {
       params.checkedAt,
       now
     )
-  return getWaybackRef(id)!
-}
-
-export function getWaybackRef(id: string): WaybackRef | undefined {
-  const row = getDb().prepare('SELECT * FROM capture_archive_refs WHERE id = ?').get(id) as
-    Record<string, unknown> | undefined
-  return row ? rowToWaybackRef(row) : undefined
+  const row = getDb()
+    .prepare('SELECT * FROM capture_archive_refs WHERE capture_id = ? AND snapshot_url = ?')
+    .get(params.captureId, snapshot.snapshotUrl) as Record<string, unknown>
+  return rowToWaybackRef(row)
 }
 
 export function listWaybackRefs(captureId: string): WaybackRef[] {
@@ -123,13 +126,27 @@ export function collectWaybackRefsForCase(caseId: string): Record<string, unknow
     .all(caseId) as Record<string, unknown>[]
 }
 
+// Orders archived rows by `pinned_at`, by code unit rather than locale. A row without one compares
+// equal here and is refused by its insert.
+function byPinnedAt(a: Record<string, unknown>, b: Record<string, unknown>): number {
+  const [first, second] = [a.pinned_at as string, b.pinned_at as string]
+  if (first < second) return -1
+  return first > second ? 1 : 0
+}
+
+/**
+ * An earlier release could archive one snapshot of a Capture several times (#913). The earliest
+ * pin is stored; of repeats pinned at one time, the first in the archive. A dropped row still
+ * goes through the Case check and the insert, so a bad one refuses the archive.
+ */
 export function importWaybackRefRows(rows: Record<string, unknown>[], ctx: ImportCtx): void {
   const insert = getDb().prepare(
     `INSERT INTO capture_archive_refs (id, capture_id, snapshot_timestamp, snapshot_url, original_url, digest, status_code, mime_type, checked_at, pinned_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ${KEEP_STORED_REF}`
   )
   const inCase = importedRowCheck('captures', ctx, 'An archived Wayback reference')
-  for (const ar of rows) {
+  for (const ar of [...rows].sort(byPinnedAt)) {
     const captureId = ctx.mapId(ar.capture_id as string)
     inCase(captureId, 'Capture')
     insert.run(

@@ -2297,7 +2297,8 @@ describe('the shipped runbook and verify.sh, executed against a real evidence pa
             localRoot.pem = ''
             updateSettings({ tsaUrl: 'https://tsa.example/timestamp' })
           }
-          dir = await exportPackage(name.replace(/\W+/g, '-'))
+          // The other stamped capture stays out: with no root it is INCOMPLETE by itself.
+          dir = await exportPackage(name.replace(/\W+/g, '-'), { captureIds: [id] })
         } finally {
           localRoot.pem = bundled
         }

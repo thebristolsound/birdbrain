@@ -1,0 +1,205 @@
+// @vitest-environment jsdom
+// #683: a read the captures list draws from is never shown as empty when it failed.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { Capture, Selector, Tag } from '@shared/types'
+
+vi.mock('@renderer/components/captures/CaptureMenu', () => ({ CaptureMenu: () => null }))
+
+import { CaptureList } from '@renderer/components/captures/CaptureList'
+import { queryKeys } from '@renderer/lib/api/keys'
+import { useAppStore } from '@renderer/stores/appStore'
+import { fakeBridge } from '../renderer/fakeBridge'
+import { stubMatchMedia } from './matchMediaStub'
+
+const capture = (id: string, title: string): Capture => ({
+  id,
+  caseId: 'case1',
+  url: `https://example.com/${id}`,
+  title,
+  hash: `hash-${id}`,
+  timestamp: '2026-08-01T12:00:00.000Z',
+  createdAt: '2026-08-01T12:00:00.000Z',
+  format: 'mhtml',
+  method: 'extension'
+})
+const CAPTURES = [capture('cap-a', 'Acme quarterly'), capture('cap-b', 'Unrelated notice')]
+const TAGS: Tag[] = [{ id: 't1', name: 'evidence', color: '#22c55e' }]
+const ACME: Selector = {
+  id: 's1',
+  caseId: 'case1',
+  pattern: 'acme',
+  isRegex: false,
+  enabled: true,
+  createdAt: '2026-08-01T00:00:00.000Z'
+}
+
+const locked = async (): Promise<never> => {
+  throw new Error('database is locked')
+}
+
+let list: ReturnType<typeof vi.fn>
+let listFavorites: ReturnType<typeof vi.fn>
+let getMatchingSelectors: ReturnType<typeof vi.fn>
+let listTags: ReturnType<typeof vi.fn>
+let toggleFavorite: ReturnType<typeof vi.fn>
+
+function renderList() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <CaptureList
+        caseId="case1"
+        view="detailed"
+        onChangeView={vi.fn()}
+        onCollapse={vi.fn()}
+        onDeleteSelection={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onQuoteIntoNote={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  return client
+}
+
+beforeEach(() => {
+  stubMatchMedia()
+  list = vi.fn(async () => CAPTURES)
+  listFavorites = vi.fn(async () => ['cap-a'])
+  getMatchingSelectors = vi.fn(async (id: string) => (id === 'cap-a' ? [ACME] : []))
+  listTags = vi.fn(async () => TAGS)
+  toggleFavorite = vi.fn(async () => true)
+  fakeBridge({
+    captures: {
+      list,
+      listFavorites,
+      getMatchingSelectors,
+      toggleFavorite,
+      getThumbnail: vi.fn(async () => null)
+    },
+    tags: { list: listTags, usageCountsForCase: vi.fn(async () => ({ t1: 1 })) }
+  })
+  useAppStore.setState({
+    selectedCaptureId: null,
+    selectedCaptureIds: new Set(),
+    selectionAnchorId: null,
+    filteredCaptureIds: null,
+    activeSelectorFilters: [],
+    activeTagFilters: [],
+    tagFilteredCaptureIds: null
+  })
+})
+
+afterEach(cleanup)
+
+describe('CaptureList when the captures read fails', () => {
+  it('shows the failure with a Retry when no rows were read', async () => {
+    list.mockImplementationOnce(locked)
+    renderList()
+
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      'Failed to load captures: database is locked'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Acme quarterly')).toBeTruthy()
+  })
+
+  it('keeps the rows it has when a later read fails', async () => {
+    const client = renderList()
+    await screen.findByText('Acme quarterly')
+
+    list.mockImplementation(locked)
+    await act(() => client.refetchQueries({ queryKey: queryKeys.captures('case1') }))
+    await waitFor(() =>
+      expect(client.getQueryState(queryKeys.captures('case1'))?.status).toBe('error')
+    )
+    // Wait for React to draw the error state, not only for the cache to hold it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    expect(screen.getByText('Acme quarterly')).toBeTruthy()
+    expect(screen.queryByText(/Failed to load captures/)).toBeNull()
+  })
+})
+
+describe('CaptureList when the favorites read fails', () => {
+  it('shows the failure and no star, and draws the stars after a Retry', async () => {
+    listFavorites.mockImplementationOnce(locked)
+    renderList()
+
+    const notice = await screen.findByTestId('read-failed')
+    expect(notice.textContent).toContain('Failed to load favorites: database is locked')
+    // An empty star is a claim, and its click could remove a stored favorite.
+    expect(screen.queryByRole('button', { name: 'Favorite capture' })).toBeNull()
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: 'Unfavorite capture' })).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('does not say that nothing matches the favorites filter', async () => {
+    listFavorites.mockImplementationOnce(locked)
+    renderList()
+    const notice = await screen.findByTestId('read-failed')
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Favorites only' }))
+
+    await waitFor(() => expect(screen.queryByText('Unrelated notice')).toBeNull())
+    expect(screen.queryByTestId('capture-list-narrowed-empty')).toBeNull()
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Acme quarterly')).toBeTruthy()
+    expect(screen.queryByText('Unrelated notice')).toBeNull()
+  })
+
+  it('offers no favorite toggle in the row menu', async () => {
+    listFavorites.mockImplementation(locked)
+    renderList()
+    await screen.findByTestId('read-failed')
+    fireEvent.contextMenu(screen.getAllByTestId('capture-item')[0])
+    await screen.findByRole('menu')
+
+    const item = screen.getByTestId('context-menu-item-capture-favorite')
+    expect(item.textContent).toBe('Favorites not read')
+    fireEvent.click(item)
+    await act(async () => {})
+    expect(toggleFavorite).not.toHaveBeenCalled()
+  })
+})
+
+describe('CaptureList when a selector-match read fails', () => {
+  it('says so above the rows, and draws the badge after a Retry', async () => {
+    getMatchingSelectors.mockImplementationOnce(locked)
+    renderList()
+
+    const notice = await screen.findByTestId('read-failed')
+    expect(notice.textContent).toContain('Failed to load matching selectors: database is locked')
+    expect(screen.getByText('Acme quarterly')).toBeTruthy()
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    expect((await screen.findByTestId('capture-item-selector-name')).textContent).toBe('acme')
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+})
+
+describe('the row menu’s tags', () => {
+  async function openTagSubmenu() {
+    fireEvent.contextMenu((await screen.findAllByTestId('capture-item'))[0])
+    await screen.findByRole('menu')
+    fireEvent.keyDown(screen.getByTestId('context-menu-item-capture-add-tag'), { key: 'Enter' })
+    return screen.findByRole('menu', { name: 'Add tag' })
+  }
+
+  it.each([
+    ['could not be read', locked, 'Failed to load tags — retry on Signals'],
+    ['are still being read', () => new Promise<never>(() => {}), 'Reading tags…'],
+    ['are none', async () => [], 'No tags yet — add one on Signals']
+  ])('when the tags %s', async (_state, read, copy) => {
+    listTags.mockImplementation(read)
+    renderList()
+    await screen.findByText('Acme quarterly')
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    expect((await openTagSubmenu()).textContent).toBe(copy)
+  })
+})

@@ -22,7 +22,7 @@ function countTitle(count: number | undefined, noun: string, failed: boolean): s
 export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenExternal }: Props) {
   const tagsRead = useQuery(tagsForCaptureQueryOptions(capture.id))
   const notesRead = useQuery(notesQueryOptions(caseId))
-  const { favorites, toggleFavorite } = useFavorites(caseId)
+  const { favorites, favoritesRead, toggleFavorite } = useFavorites(caseId)
   const isFavorite = favorites.has(capture.id)
   // A pin's Note shows on its pin, in the Annotations section, not here (#2540).
   const noteCount = notesRead.data?.filter((n) => n.captureId === capture.id && !n.pin).length
@@ -46,8 +46,17 @@ export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenEx
       </button>
       <button
         onClick={() => toggleFavorite(capture.id)}
-        title={isFavorite ? 'Unfavorite' : 'Favorite'}
-        className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-elevated"
+        disabled={!favoritesRead.data}
+        title={
+          favoritesRead.data
+            ? isFavorite
+              ? 'Unfavorite'
+              : 'Favorite'
+            : favoritesRead.isError
+              ? 'Failed to load favorites'
+              : 'Loading favorites'
+        }
+        className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-elevated disabled:opacity-50"
       >
         <Star
           className={`h-3.5 w-3.5 ${

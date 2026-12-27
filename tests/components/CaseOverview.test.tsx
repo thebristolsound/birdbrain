@@ -478,6 +478,20 @@ describe('CaseOverview when a read fails (#683)', () => {
     )
   })
 
+  it('calls no mentioned capture missing on the map while the captures are being read', async () => {
+    let answer = () => {}
+    ;(window.birdbrain.captures as unknown as Record<string, unknown>).list = vi.fn(
+      () => new Promise((resolve) => (answer = () => resolve(CAPTURES)))
+    )
+    renderOverview()
+
+    expect(await screen.findByTitle('(reading capture…)')).toBeTruthy()
+    expect(screen.queryByTitle('(missing capture)')).toBeNull()
+
+    answer()
+    expect(await screen.findByTitle('Alpha')).toBeTruthy()
+  })
+
   it('shows the failure, not an endless skeleton, when the Case read fails', async () => {
     const get = vi.fn(async () => CASE).mockRejectedValueOnce(new Error('database is locked'))
     ;(window.birdbrain.cases as unknown as Record<string, unknown>).get = get

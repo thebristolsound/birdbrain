@@ -767,3 +767,33 @@ describe('StatusGroup held background captures', () => {
     expect(screen.queryByTestId('recapture-held-indicator')).toBeNull()
   })
 })
+
+// #683: an unread queue is not an empty one.
+describe('StatusGroup when the background-capture queue cannot be read', () => {
+  it('says so in its name and in the popover, with a Retry', async () => {
+    const queueStatus = vi.fn(async (): Promise<RecaptureQueueStatus> => ({
+      ...idleQueue,
+      pending: 2,
+      queued: 2
+    }))
+    queueStatus.mockRejectedValueOnce(new Error('database is locked'))
+    renderWith({ kind: 'direct' }, true, queueStatus)
+    const button = await screen.findByTestId('status-group')
+    await waitFor(() =>
+      expect(button.getAttribute('aria-label')).toContain('Background captures not read.')
+    )
+
+    fireEvent.click(button)
+    const notice = await screen.findByTestId('read-failed')
+    expect(notice.textContent).toContain('Failed to load background captures: database is locked')
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(button.getAttribute('aria-label')).toContain(
+        '2 background captures queued or running.'
+      )
+    )
+    expect(button.getAttribute('aria-label')).not.toContain('not read')
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+})

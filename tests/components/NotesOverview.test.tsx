@@ -15,6 +15,7 @@ vi.mock('@renderer/lib/notify', () => ({
 import { NotesOverview } from '@renderer/components/notes/NotesOverview'
 import { usePinFocusStore } from '@renderer/components/captures/annotation/pinFocusStore'
 import { NOTE_COMPOSER_EVENT, openNoteComposer } from '@renderer/components/onboarding/tourEffects'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../renderer/fakeBridge'
 import { stubResizeObserver } from './resizeObserverStub'
 
@@ -360,6 +361,31 @@ describe('Notes workspace', () => {
     await screen.findByText('Failed to search notes.')
     fireEvent.click(screen.getByText('Retry search'))
     await screen.findByText('No notes match')
+  })
+})
+
+// #683: React Query keeps the rows of an earlier read when a later one fails.
+describe('NotesOverview when a later read fails', () => {
+  it('keeps the rows and the open editor', async () => {
+    notes = [makeNote('a', 'Zulu')]
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <NotesOverview />
+      </QueryClientProvider>
+    )
+    const title = await screen.findByLabelText('Note title')
+    fireEvent.change(title, { target: { value: 'Zulu, unsaved' } })
+
+    list.mockRejectedValue(new Error('Read error'))
+    await act(() => client.refetchQueries({ queryKey: queryKeys.notes('case-1') }))
+    expect(client.getQueryState(queryKeys.notes('case-1'))?.status).toBe('error')
+    // Wait for React to draw the error state, not only for the cache to hold it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+
+    expect(screen.getByTestId('note-row-a')).toBeTruthy()
+    expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Zulu, unsaved')
+    expect(screen.queryByText(/Failed to load notes/)).toBeNull()
   })
 })
 

@@ -7,9 +7,10 @@ import { captureFavoritesQueryOptions, useCapturesMutations } from '@renderer/li
 const NO_FAVORITE_IDS: string[] = []
 
 export function useFavorites(caseId: string) {
-  const { data: favoriteIds = NO_FAVORITE_IDS, isLoading } = useQuery(
-    captureFavoritesQueryOptions(caseId)
-  )
+  // Handed to the caller: until it holds data, no star says a Capture is not a favorite, and none
+  // is offered, because its click toggles what is stored (#683).
+  const favoritesRead = useQuery(captureFavoritesQueryOptions(caseId))
+  const { data: favoriteIds = NO_FAVORITE_IDS, isLoading } = favoritesRead
   const { toggleFavorite: toggleFavoriteMutation } = useCapturesMutations(caseId)
 
   const favorites = useMemo(() => new Set(favoriteIds), [favoriteIds])
@@ -18,5 +19,5 @@ export function useFavorites(caseId: string) {
     await toggleFavoriteMutation.mutateAsync(captureId)
   }
 
-  return { favorites, toggleFavorite, isLoading }
+  return { favorites, favoritesRead, toggleFavorite, isLoading }
 }

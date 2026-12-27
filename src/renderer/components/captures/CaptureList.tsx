@@ -7,7 +7,7 @@ import {
   captureMatchingSelectorsQueryOptions
 } from '@renderer/lib/api/captures'
 import { tagsQueryOptions, tagUsageCountsForCaseQueryOptions } from '@renderer/lib/api/tags'
-import { Button, ReadFailed, Skeleton, failedRead } from '@renderer/components/ui'
+import { ReadFailed, Skeleton, failedRead } from '@renderer/components/ui'
 import { presets, STAGGER_INTERVAL, STAGGER_VISIBLE_CAP } from '@renderer/lib/motion'
 import { useAppStore } from '@renderer/stores/appStore'
 import { useFavorites } from '@renderer/hooks/useFavorites'
@@ -75,13 +75,9 @@ export function CaptureList({
   onOpenExternal,
   onQuoteIntoNote
 }: CaptureListProps) {
-  const {
-    data: captures = [],
-    isLoading,
-    isError,
-    error,
-    refetch
-  } = useQuery(capturesQueryOptions(caseId))
+  const capturesRead = useQuery(capturesQueryOptions(caseId))
+  const { data: captures = [], isLoading } = capturesRead
+  const capturesFailure = failedRead(['captures', capturesRead])
   const sharing = useCaptureSharing(
     caseId,
     captures.some((capture) => capture.exhibitCitation?.includes('-'))
@@ -90,7 +86,7 @@ export function CaptureList({
   const filteredCaptureIds = useAppStore((s) => s.filteredCaptureIds)
   const activeSelectorFilters = useAppStore((s) => s.activeSelectorFilters)
   const tagFilteredCaptureIds = useAppStore((s) => s.tagFilteredCaptureIds)
-  const { favorites, toggleFavorite } = useFavorites(caseId)
+  const { favorites, favoritesRead, toggleFavorite } = useFavorites(caseId)
   // Rows carry relative times; one interval here keeps every row current
   // instead of each owning its own.
   const nowTick = useTimeTick(60_000)
@@ -107,6 +103,12 @@ export function CaptureList({
     })
     return map
   }, [captures, matchingSelectorsResults])
+
+  // These cost a row its star or its Selector badge and not the row, so they show above the rows.
+  const rowsFailure = failedRead(
+    ['favorites', favoritesRead],
+    ...matchingSelectorsResults.map((read) => ['matching selectors', read] as const)
+  )
 
   // Sort & filter state
   const {
@@ -196,6 +198,7 @@ export function CaptureList({
     caseId,
     visibleSelectedIds,
     favorites,
+    favoritesRead: !!favoritesRead.data,
     // The rejection is already reported by the mutation cache's onError; the
     // catch is only so a failed toggle is not also an unhandled rejection.
     onToggleFavorite: (id) => void toggleFavorite(id).catch(() => undefined),
@@ -226,15 +229,10 @@ export function CaptureList({
     )
   }
 
-  if (isError) {
+  if (capturesFailure) {
     return (
-      <aside className="flex h-full flex-1 flex-col items-center justify-center gap-2 bg-surface p-4 text-center min-w-0">
-        <div className="text-xs text-danger-fg">
-          Failed to load captures: {error instanceof Error ? error.message : 'Unknown error'}
-        </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()}>
-          Retry
-        </Button>
+      <aside className="flex h-full flex-1 flex-col items-center justify-center bg-surface min-w-0">
+        <ReadFailed {...capturesFailure} />
       </aside>
     )
   }
@@ -469,6 +467,8 @@ export function CaptureList({
         />
       )}
 
+      {rowsFailure && <ReadFailed {...rowsFailure} compact className="px-3 py-1.5" />}
+
       {/* Scrollable capture list */}
       <div className="flex flex-1 flex-col gap-[var(--d-listgap)] overflow-y-auto px-2 pb-[18px] pt-[var(--d-listgap)]">
         <AnimatePresence mode="popLayout" initial={firstPaintRef.current}>
@@ -499,7 +499,7 @@ export function CaptureList({
                   onClick={(e) => handleRowClick(cap.id, e)}
                   onToggleMultiSelect={(e) => handleCheckboxClick(cap.id, e)}
                   isFavorite={favorites.has(cap.id)}
-                  onToggleFavorite={() => toggleFavorite(cap.id)}
+                  onToggleFavorite={favoritesRead.data && (() => toggleFavorite(cap.id))}
                   matchingSelectors={matchingSelectorsMap.get(cap.id)}
                   filterSelectorIds={activeSelectorFilters}
                 />
@@ -509,8 +509,9 @@ export function CaptureList({
         </AnimatePresence>
         {/* A case with no captures at all gets the first-run guidance whatever is
             typed in the list search: nothing is being hidden, and the narrowed
-            copy would both say so falsely and displace the onboarding state. */}
-        {displayedCaptures.length === 0 && (
+            copy would both say so falsely and displace the onboarding state. With the
+            favorites unread, their filter cannot say that nothing matches. */}
+        {displayedCaptures.length === 0 && (!favoritesOnly || favoritesRead.data) && (
           <CaptureListEmptyState
             onClearNarrowing={isNarrowed && captures.length > 0 ? clearNarrowing : undefined}
           />

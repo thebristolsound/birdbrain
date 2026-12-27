@@ -118,7 +118,7 @@ export function CaptureDetailsPanel({
   const notesRead = useQuery(notesQueryOptions(caseId))
   const notesFailure = failedRead(['notes', notesRead])
   const { create: createNote, update: updateNote } = useNotesMutations(caseId)
-  const { favorites, toggleFavorite } = useFavorites(caseId)
+  const { favorites, favoritesRead, toggleFavorite } = useFavorites(caseId)
   const { tags, captureTagsRead, captureTagsFailure } = useCaptureTagEditor(capture.id)
   const verify = useVerifyCapture(capture.id, caseId)
   const { enqueue } = useRecaptureMutations(caseId)
@@ -375,6 +375,7 @@ export function CaptureDetailsPanel({
               <MenuContent>
                 <MenuItem
                   data-testid="capture-details-star-btn"
+                  disabled={!favoritesRead.data}
                   onSelect={() => toggleFavorite(capture.id)}
                 >
                   <Star
@@ -382,7 +383,7 @@ export function CaptureDetailsPanel({
                       isFavorite ? 'fill-amber-400 text-amber-600' : 'text-text-muted'
                     }`}
                   />
-                  {isFavorite ? 'Unstar' : 'Star'}
+                  {!favoritesRead.data ? 'Favorites not read' : isFavorite ? 'Unstar' : 'Star'}
                 </MenuItem>
                 <MenuItem onSelect={onOpenExternal}>
                   <ExternalLink className="h-3.5 w-3.5 shrink-0 text-text-muted" />

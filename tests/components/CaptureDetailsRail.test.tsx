@@ -19,11 +19,15 @@ const capture: Capture = {
   method: 'extension'
 }
 
-function renderRail(getForCapture: () => Promise<unknown>, list: () => Promise<unknown>) {
+function renderRail(
+  getForCapture: () => Promise<unknown>,
+  list: () => Promise<unknown>,
+  listFavorites: () => Promise<unknown> = async () => []
+) {
   fakeBridge({
     tags: { getForCapture: vi.fn(getForCapture) },
     notes: { list: vi.fn(list) },
-    captures: { listFavorites: vi.fn(async () => []) }
+    captures: { listFavorites: vi.fn(listFavorites) }
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -58,6 +62,18 @@ describe('CaptureDetailsRail', () => {
     expect(screen.getByTitle('Failed to load notes')).toBeTruthy()
     expect(screen.queryByTitle('0 tags')).toBeNull()
     expect(screen.queryByTitle('0 notes')).toBeNull()
+  })
+
+  it('offers no star to set while the favorites are unread', async () => {
+    renderRail(
+      async () => [],
+      async () => [],
+      locked
+    )
+
+    const star = await screen.findByTitle('Failed to load favorites')
+    expect(star).toHaveProperty('disabled', true)
+    expect(screen.queryByTitle('Favorite')).toBeNull()
   })
 
   it('counts 0 after a read that returned none', async () => {

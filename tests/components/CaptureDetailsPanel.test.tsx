@@ -167,12 +167,30 @@ describe('CaptureDetailsPanel actions menu', () => {
 
   it('stars the Capture from Star, and closes the menu on use', async () => {
     renderPanel()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
     fireEvent.click(await screen.findByTestId('capture-details-actions-btn'))
 
     fireEvent.click(screen.getByTestId('capture-details-star-btn'))
 
     await waitFor(() => expect(toggleFavorite).toHaveBeenCalledWith('cap1'))
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  // #683: the item toggles what is stored, so it waits until that is known.
+  it('offers no Star when the favorites cannot be read', async () => {
+    ;(window.birdbrain.captures as unknown as Record<string, unknown>).listFavorites = vi.fn(
+      async () => {
+        throw new Error('database is locked')
+      }
+    )
+    renderPanel()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    fireEvent.click(await screen.findByTestId('capture-details-actions-btn'))
+
+    const star = screen.getByTestId('capture-details-star-btn')
+    expect(star.textContent).toBe('Favorites not read')
+    fireEvent.click(star)
+    expect(toggleFavorite).not.toHaveBeenCalled()
   })
 
   it('offers Copy URL with its accelerator, and closes the menu on use', async () => {
@@ -267,6 +285,8 @@ describe('CaptureDetailsPanel actions menu', () => {
 describe('CaptureDetailsPanel actions menu from the keyboard', () => {
   it('opens on its first item, walks to the last with End, and skips a disabled item', async () => {
     renderPanel({ isDuplicating: true })
+    // Star is disabled until the favorites are read, and focus would pass over it.
+    await waitFor(() => expect(client.isFetching()).toBe(0))
     const trigger = await screen.findByTestId('capture-details-actions-btn')
     // A title alone is a tooltip; the name has to be the trigger's own (#938).
     expect(trigger.getAttribute('aria-label')).toBe('Capture actions')

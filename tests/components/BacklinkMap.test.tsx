@@ -67,6 +67,13 @@ describe('BacklinkMap', () => {
     expect(screen.getByTitle('A very long note title that will not fit')).toBeTruthy()
   })
 
+  it('does not call a mentioned capture missing while the captures are being read', () => {
+    renderMap({ labels: { ...LABELS, capture: null } })
+
+    expect(screen.queryByTitle('(missing capture)')).toBeNull()
+    expect(screen.getByTitle('(reading capture…)')).toBeTruthy()
+  })
+
   it('focuses a node on click and offers a way back out', () => {
     renderMap()
     const [first] = screen.getAllByTestId('overview-map-node')

@@ -30,9 +30,10 @@ export interface MapNoteInput {
  * Display names for mention targets, resolved by the caller against the cached
  * `captures:list` / `selectors:list` / `tags:list` queries rather than in SQL
  * (maintainer ruling 2026-08-21). A target absent from its map is one the case
- * no longer holds — a dangling reference, drawn rather than dropped.
+ * no longer holds — a dangling reference, drawn rather than dropped. A null map
+ * is a list not read yet, which says nothing about what the case holds (#683).
  */
-export type BacklinkMapLabels = Partial<Record<MentionTargetType, Record<string, string>>>
+export type BacklinkMapLabels = Partial<Record<MentionTargetType, Record<string, string> | null>>
 
 export interface BacklinkMapInput {
   notes: MapNoteInput[]
@@ -159,6 +160,7 @@ function labelFor(
   targetType: MentionTargetType,
   targetId: string
 ): string {
+  if (labels[targetType] === null) return `(reading ${targetType}…)`
   return labels[targetType]?.[targetId] || `(missing ${targetType})`
 }
 

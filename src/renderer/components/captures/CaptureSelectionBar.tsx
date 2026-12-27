@@ -152,10 +152,11 @@ export function CaptureSelectionBar({
       </div>
       <button
         // Unread favorites cannot say whether the click favorites or unfavorites (#683).
+        // aria-disabled rather than disabled, so Tab reaches the reason in the title.
+        aria-disabled={!favoriteIds}
         onClick={favoriteIds && (() => handleFavorite(favoriteIds))}
-        disabled={!favoriteIds}
         title={favoriteIds ? 'Favorite selection' : UNREAD_FAVORITES_LABEL.failed}
-        className={`${ICON_BTN} text-text-secondary disabled:opacity-50`}
+        className={`${ICON_BTN} text-text-secondary aria-disabled:opacity-50`}
       >
         <Star className="h-[13px] w-[13px]" strokeWidth={1.9} />
       </button>

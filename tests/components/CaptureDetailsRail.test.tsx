@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #683: the collapsed rail counts only what was read.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Capture } from '@shared/types'
 import { CaptureDetailsRail } from '@renderer/components/captures/CaptureDetailsRail'
@@ -19,15 +19,18 @@ const capture: Capture = {
   method: 'extension'
 }
 
+let toggleFavorite: ReturnType<typeof vi.fn>
+
 function renderRail(
   getForCapture: () => Promise<unknown>,
   list: () => Promise<unknown>,
   listFavorites: () => Promise<unknown> = async () => []
 ) {
+  toggleFavorite = vi.fn(async () => true)
   fakeBridge({
     tags: { getForCapture: vi.fn(getForCapture) },
     notes: { list: vi.fn(list) },
-    captures: { listFavorites: vi.fn(listFavorites) }
+    captures: { listFavorites: vi.fn(listFavorites), toggleFavorite }
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -72,8 +75,26 @@ describe('CaptureDetailsRail', () => {
     )
 
     const star = await screen.findByTitle('Failed to load favorites')
-    expect(star).toHaveProperty('disabled', true)
+    // Reachable with Tab, so the reason in the title is too.
+    expect(star.getAttribute('aria-disabled')).toBe('true')
+    expect(star).toHaveProperty('disabled', false)
+    expect(star.tabIndex).toBe(0)
     expect(screen.queryByTitle('Favorite')).toBeNull()
+    fireEvent.click(star)
+    await act(async () => {})
+    expect(toggleFavorite).not.toHaveBeenCalled()
+  })
+
+  it('sets the star once the favorites are read', async () => {
+    renderRail(
+      async () => [],
+      async () => []
+    )
+
+    const star = await screen.findByTitle('Favorite')
+    expect(star.getAttribute('aria-disabled')).toBe('false')
+    fireEvent.click(star)
+    await waitFor(() => expect(toggleFavorite).toHaveBeenCalledWith('cap1'))
   })
 
   it('counts 0 after a read that returned none', async () => {

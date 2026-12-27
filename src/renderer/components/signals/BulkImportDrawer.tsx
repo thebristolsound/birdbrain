@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { Selector } from '@shared/types'
 import { useSelectorsMutations } from '@renderer/lib/api/selectors'
 import { parseBulkPatterns } from '@renderer/components/signals/signalsModel'
@@ -29,6 +29,7 @@ export function BulkImportDrawer({
   const [isRegex, setIsRegex] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const { bulkCreate } = useSelectorsMutations(caseId)
+  const unreadReasonId = useId()
 
   const parsed = useMemo(
     () => parseBulkPatterns(text, existingSelectors, isRegex),
@@ -80,7 +81,11 @@ export function BulkImportDrawer({
 
       <div className="mt-2 flex items-center justify-between gap-2">
         {unreadReason ? (
-          <span data-testid="bulk-add-unread" className="text-[10px] text-danger-fg">
+          <span
+            id={unreadReasonId}
+            data-testid="bulk-add-unread"
+            className="text-[10px] text-danger-fg"
+          >
             {unreadReason}
           </span>
         ) : (
@@ -109,6 +114,7 @@ export function BulkImportDrawer({
             data-testid="bulk-add-submit"
             onClick={handleImport}
             disabled={!!unreadReason || parsed.unique.length === 0 || submitting}
+            aria-describedby={unreadReason ? unreadReasonId : undefined}
             className="h-7 rounded bg-accent-fill px-[11px] text-xs font-medium text-white disabled:opacity-50"
           >
             {submitting ? 'Importing…' : 'Import'}

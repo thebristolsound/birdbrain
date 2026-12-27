@@ -102,6 +102,7 @@ describe('BulkImportDrawer', () => {
     expect(screen.getByTestId('bulk-add-new-count').textContent).toBe('0')
     expect(screen.getByTestId('bulk-add-dup-count').textContent).toBe('1')
     expect(screen.getByTestId('bulk-add-submit')).toHaveProperty('disabled', true)
+    expect(screen.getByTestId('bulk-add-submit').hasAttribute('aria-describedby')).toBe(false)
   })
 
   // #683: with the Case's selectors unread, a duplicate would count as new.
@@ -116,7 +117,8 @@ describe('BulkImportDrawer', () => {
 
     expect(bulkCreate).not.toHaveBeenCalled()
     expect(screen.getByTestId('bulk-add-submit')).toHaveProperty('disabled', true)
-    expect(screen.getByText('Not read yet.')).toBeTruthy()
+    const describedBy = screen.getByTestId('bulk-add-submit').getAttribute('aria-describedby')
+    expect(document.getElementById(describedBy ?? '')?.textContent).toBe('Not read yet.')
     expect(screen.queryByTestId('bulk-add-new-count')).toBeNull()
   })
 

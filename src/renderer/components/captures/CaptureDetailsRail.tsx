@@ -45,8 +45,11 @@ export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenEx
         <ChevronLeft className="h-4 w-4" />
       </button>
       <button
-        onClick={() => toggleFavorite(capture.id)}
-        disabled={!favoritesRead.data}
+        // aria-disabled rather than disabled, so Tab reaches the reason in the title.
+        aria-disabled={!favoritesRead.data}
+        onClick={() => {
+          if (favoritesRead.data) toggleFavorite(capture.id)
+        }}
         title={
           favoritesRead.data
             ? isFavorite
@@ -56,7 +59,7 @@ export function CaptureDetailsRail({ capture, caseId, forced, onExpand, onOpenEx
               ? 'Failed to load favorites'
               : 'Loading favorites'
         }
-        className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-elevated disabled:opacity-50"
+        className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-elevated aria-disabled:opacity-50"
       >
         <Star
           className={`h-3.5 w-3.5 ${

@@ -146,7 +146,10 @@ describe('CaptureSelectionBar', () => {
     fireEvent.click(button)
     await act(async () => {})
     expect(setFavoriteMany).not.toHaveBeenCalled()
-    expect(button.disabled).toBe(true)
+    // Reachable with Tab, so the reason in the title is too.
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    expect(button.disabled).toBe(false)
+    expect(button.tabIndex).toBe(0)
     expect(button.title).toBe('Favorites not read')
   })
 

@@ -1390,7 +1390,7 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       month: '2026-11',
       week: '2026-W46'
     }
-    const STUBBED = ['toString', 'collapseToStart', 'collapseToEnd', 'modify'] as const
+    const STUBBED = ['toString', 'type', 'collapseToStart', 'collapseToEnd', 'modify'] as const
     const LEFT_THE_INPUT = 'collapsed on the point the document reports, outside the input'
     // Every call that changes the document's selection. Each fires the page's selectionchange in
     // Chromium, a collapse onto the same point included, which jsdom lets pass in silence.
@@ -1414,6 +1414,8 @@ describe("the operator's selection stays out of the frames (#993)", () => {
     let spannedEnd: [Node, number] | null
     // The input's own caret or selection, as offsets into its value.
     let inner: { anchor: number; focus: number }
+    // Whether the selection was dragged across the control instead of made in it.
+    let across = false
     // Every move and extend the extension asked for, inside the input or not.
     let moves: string[] = []
 
@@ -1436,6 +1438,7 @@ describe("the operator's selection stays out of the frames (#993)", () => {
       point = root instanceof ShadowRoot ? before(root.host) : spanned
       window.getSelection()!.collapse(...point)
       inner = { anchor, focus }
+      across = false
       moves = []
     }
 
@@ -1474,8 +1477,17 @@ describe("the operator's selection stays out of the frames (#993)", () => {
           configurable: true,
           value(this: Selection) {
             if (!inside(this)) return real('toString', this, [])
+            if (across) return ''
             const { anchor, focus } = inner
             return input.value.slice(Math.min(anchor, focus), Math.max(anchor, focus))
+          }
+        },
+        type: {
+          configurable: true,
+          get(this: Selection) {
+            if (this.rangeCount === 0) return 'None'
+            if (!inside(this)) return this.isCollapsed ? 'Caret' : 'Range'
+            return inner.anchor === inner.focus ? 'Caret' : 'Range'
           }
         },
         direction: {
@@ -1787,7 +1799,7 @@ describe("the operator's selection stays out of the frames (#993)", () => {
 
     // After the operator leaves a text control for a button, a checkbox, a link or an area that
     // takes no selection, Chromium still reports the control's caret or selection as above, and
-    // in this round's probe drew neither. Clearing it fired the page's selectionchange before
+    // draws neither while the control can be edited. Clearing it fired the page's selectionchange before
     // the frame, and release selected the control as a node.
     describe('once the control has lost the focus', () => {
       const CONTROLS = {
@@ -1957,6 +1969,128 @@ describe("the operator's selection stays out of the frames (#993)", () => {
         dispatch({ type: 'RELEASE_CAPTURE_UI' })
 
         expect(selectionEnds()).toEqual([...spanned, spanned[0], spanned[1] + 1])
+      })
+
+      // Chromium draws a selection in a control that cannot be edited while the focus is on an
+      // element around it, the page body included: a disabled one in 154 and 159, a read-only
+      // one in 154.
+      describe('and cannot be edited', () => {
+        const LOCKED = {
+          disabled: (control: Control) => control.setAttribute('disabled', ''),
+          'read-only': (control: Control) => control.setAttribute('readonly', ''),
+          'fieldset-disabled': (control: Control) => {
+            const fieldset = document.createElement('fieldset')
+            control.replaceWith(fieldset)
+            fieldset.append(control)
+            fieldset.disabled = true
+          }
+        }
+        type Lock = keyof typeof LOCKED
+
+        function lockedControl(
+          lock: Lock,
+          kind: Kind,
+          target: Target,
+          anchor: number,
+          focus: number,
+          where: 'the page' | 'a web component' = 'the page'
+        ): Control {
+          const control = leftControl(kind, target, where, anchor, focus)
+          LOCKED[lock](control)
+          reportIn(control, anchor, focus)
+          return control
+        }
+
+        function expectEmptiedForGood(): void {
+          expect(window.getSelection()!.toString()).not.toBe('')
+          dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+          expect(window.getSelection()!.rangeCount).toBe(0)
+          dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+          expect(window.getSelection()!.rangeCount).toBe(0)
+          dispatch({ type: 'RELEASE_CAPTURE_UI' })
+          // The word cannot be put back, and the held range would select the whole control.
+          expect(window.getSelection()!.rangeCount).toBe(0)
+          expect(moves).toEqual([])
+        }
+
+        const locks = Object.keys(LOCKED) as Lock[]
+        const kinds: Kind[] = ['text', 'email', 'textarea']
+        const cases = locks.flatMap((lock) => kinds.map((kind): [Lock, Kind] => [lock, kind]))
+
+        it.each(cases)('takes a selection in a %s %s control out of every frame', (lock, kind) => {
+          lockedControl(lock, kind, 'document.body', 2, 6)
+          expectEmptiedForGood()
+        })
+
+        it.each(cases)('leaves a caret in a %s %s control alone', async (lock, kind) => {
+          await expectLeftAlone(lockedControl(lock, kind, 'document.body', 3, 3))
+        })
+
+        it.each(cases)(
+          'leaves a %s %s control alone with the focus on a button, where it draws nothing',
+          async (lock, kind) => {
+            await expectLeftAlone(lockedControl(lock, kind, 'a button', 2, 6))
+          }
+        )
+
+        it('takes the selection out with the focus on a dialog around the web component', () => {
+          lockedControl('disabled', 'text', 'document.body', 2, 6, 'a web component')
+          const dialog = document.createElement('div')
+          dialog.tabIndex = -1
+          const host = document.getElementById('host')!
+          host.replaceWith(dialog)
+          dialog.append(host)
+          dialog.focus()
+          reportIn(input, 2, 6)
+          expect(document.activeElement).toBe(dialog)
+
+          expectEmptiedForGood()
+        })
+
+        it('does not put back an older page selection over the one it took out', () => {
+          const control = lockedControl('disabled', 'text', 'document.body', 2, 6)
+          const text = document.querySelector('p')!.firstChild!
+          window.getSelection()!.setBaseAndExtent(text, 0, text, 6)
+
+          dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+          reportIn(control, 2, 6)
+          dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+          dispatch({ type: 'RELEASE_CAPTURE_UI' })
+
+          expect(window.getSelection()!.rangeCount).toBe(0)
+        })
+      })
+
+      // Chromium draws this one wherever the focus is. Only the selection's type tells it from a
+      // caret in the control: neither has any text.
+      describe('and a drag in a web component ran across it', () => {
+        const drags = (['text', 'email'] as Kind[]).flatMap((kind) =>
+          (['document.body', 'a button'] as Target[]).flatMap((target) => [
+            [kind, target, 'forward', 0, 1] as const,
+            [kind, target, 'backward', 1, 0] as const
+          ])
+        )
+
+        it.each(drags)(
+          'takes the drag across the %s control, with the focus on %s, out %s and puts it back',
+          (kind, target, _direction, anchor, focus) => {
+            leftControl(kind, target, 'a web component', anchor, focus)
+            across = true
+            const [wrapper, offset] = spanned
+
+            dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+            expect(window.getSelection()!.rangeCount).toBe(0)
+            dispatch({ type: 'PREPARE_FOR_CAPTURE' })
+            // jsdom selects nothing in a shadow tree, so the call is read instead.
+            const set = vi.spyOn(Selection.prototype, 'setBaseAndExtent')
+            try {
+              dispatch({ type: 'RELEASE_CAPTURE_UI' })
+              expect(set.mock.calls).toEqual([[wrapper, offset + anchor, wrapper, offset + focus]])
+            } finally {
+              set.mockRestore()
+            }
+          }
+        )
       })
     })
   })

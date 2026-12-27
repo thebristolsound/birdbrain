@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 
@@ -13,6 +13,7 @@ vi.mock('@renderer/lib/notify', () => ({
 }))
 
 import { IndicatorsView } from '@renderer/components/data/IndicatorsView'
+import { queryKeys } from '@renderer/lib/api/keys'
 import { fakeBridge } from '../renderer/fakeBridge'
 
 const SOURCE_URL = 'https://example.com/dump/1'
@@ -27,7 +28,7 @@ function renderExplorer() {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
   }
-  return render(<Harness />, { wrapper: Wrapper })
+  return { ...render(<Harness />, { wrapper: Wrapper }), client }
 }
 
 // The rail owns the selection on the Data screen; this stands in for it.
@@ -232,5 +233,239 @@ describe('IndicatorsView', () => {
     renderExplorer()
     expect(await screen.findByText('No data extracted yet')).toBeTruthy()
     expect(screen.getByText('No extracted data yet')).toBeTruthy()
+  })
+})
+
+describe('IndicatorsView when a read fails (#683)', () => {
+  const EMPTY_COPY = [
+    'No extracted data yet',
+    'No data extracted yet',
+    'No subcategories',
+    'No items found.',
+    /No indicators match/
+  ]
+
+  function expectNoEmptyCopy() {
+    for (const copy of EMPTY_COPY) expect(screen.queryByText(copy)).toBeNull()
+  }
+
+  /** Fails one read of the seeded bridge once; the next call works. */
+  function failOnce(method: 'categories' | 'subcategories' | 'items' | 'count' | 'search') {
+    vi.mocked(window.birdbrain.extractedData[method]).mockRejectedValueOnce(
+      new Error('database is locked')
+    )
+  }
+
+  async function failureThenRetry(what: string) {
+    expect((await screen.findByTestId('read-failed')).textContent).toContain(
+      `Failed to load ${what}: database is locked`
+    )
+    expectNoEmptyCopy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByTestId('read-failed')).toBeNull())
+  }
+
+  it('shows a failed categories read, and the view after a Retry', async () => {
+    failOnce('categories')
+    renderExplorer()
+
+    await failureThenRetry('indicator categories')
+    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+  })
+
+  it('shows a failed count read in the header, and the count after a Retry', async () => {
+    failOnce('count')
+    renderExplorer()
+
+    await failureThenRetry('the indicator count')
+    expect(await screen.findByText('1 indicator extracted')).toBeTruthy()
+  })
+
+  it('shows a failed subcategories read, and its rows after a Retry', async () => {
+    failOnce('subcategories')
+    renderExplorer()
+    await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
+
+    await failureThenRetry('subcategories')
+    expect(await screen.findByText('personal')).toBeTruthy()
+  })
+
+  it('shows a failed items read, and its rows after a Retry', async () => {
+    failOnce('items')
+    renderExplorer()
+    await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
+    fireEvent.click(await screen.findByText('personal'))
+
+    await failureThenRetry('items')
+    expect(await screen.findByText('someone@example.com')).toBeTruthy()
+  })
+
+  it('shows a failed search read, and its results after a Retry', async () => {
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValue([
+      {
+        category: 'emails',
+        subcategory: 'personal',
+        value: 'found@example.com',
+        pageCount: 1,
+        sourceUrls: []
+      }
+    ])
+    failOnce('search')
+    renderExplorer()
+    fireEvent.change(await screen.findByPlaceholderText('Search indicators...'), {
+      target: { value: 'found' }
+    })
+
+    await failureThenRetry('the search results')
+    expect(await screen.findByText('found@example.com')).toBeTruthy()
+  })
+
+  it('keeps the results of an earlier search when a repeat of it fails', async () => {
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce([
+      {
+        category: 'emails',
+        subcategory: 'personal',
+        value: 'found@example.com',
+        pageCount: 1,
+        sourceUrls: []
+      }
+    ])
+    const { client } = renderExplorer()
+    const input = await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.change(input, { target: { value: 'found' } })
+    await screen.findByText('found@example.com')
+    fireEvent.change(input, { target: { value: '' } })
+    await waitFor(() => expect(screen.queryByText('found@example.com')).toBeNull())
+
+    failOnce('search')
+    fireEvent.change(input, { target: { value: 'found' } })
+
+    await waitFor(() =>
+      expect(client.getQueryState(queryKeys.extractedDataSearch('case1', 'found'))?.status).toBe(
+        'error'
+      )
+    )
+    // Query results reach the screen on a later tick, so wait for one before looking.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(window.birdbrain.extractedData.search).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('found@example.com')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+    expectNoEmptyCopy()
+  })
+
+  it('keeps the results of an earlier search on screen while a repeat of it is in flight', async () => {
+    vi.mocked(window.birdbrain.extractedData.search).mockResolvedValueOnce([
+      {
+        category: 'emails',
+        subcategory: 'personal',
+        value: 'found@example.com',
+        pageCount: 1,
+        sourceUrls: []
+      }
+    ])
+    const { client } = renderExplorer()
+    const input = await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.change(input, { target: { value: 'found' } })
+    await screen.findByText('found@example.com')
+    fireEvent.change(input, { target: { value: '' } })
+    await waitFor(() => expect(screen.queryByText('found@example.com')).toBeNull())
+
+    vi.mocked(window.birdbrain.extractedData.search).mockReturnValue(new Promise(() => {}))
+    fireEvent.change(input, { target: { value: 'found' } })
+
+    await waitFor(() => expect(window.birdbrain.extractedData.search).toHaveBeenCalledTimes(2))
+    // Query results reach the screen on a later tick, so wait for one before looking.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(client.getQueryState(queryKeys.extractedDataSearch('case1', 'found'))?.fetchStatus).toBe(
+      'fetching'
+    )
+    expect(screen.getByText('found@example.com')).toBeTruthy()
+    expect(screen.queryByText('Searching…')).toBeNull()
+  })
+
+  it('says a category has no subcategories only once they are read as none', async () => {
+    let answer!: (rows: { subcategory: string; count: number }[]) => void
+    vi.mocked(window.birdbrain.extractedData.subcategories).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    renderExplorer()
+    fireEvent.click(await screen.findByText('Rail pick'))
+
+    expect(await screen.findByText('Loading…')).toBeTruthy()
+    expect(screen.queryByText('No subcategories')).toBeNull()
+
+    await act(async () => answer([]))
+    expect(await screen.findByText('No subcategories')).toBeTruthy()
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('says a subcategory has no items, and counts none as unique, only once they are read as none', async () => {
+    let answer!: (rows: { value: string; pageCount: number; sourceUrls: string[] }[]) => void
+    vi.mocked(window.birdbrain.extractedData.items).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    renderExplorer()
+    fireEvent.click(await screen.findByText('Rail pick'))
+    fireEvent.click(await screen.findByText('personal'))
+
+    expect(await screen.findByText('Loading…')).toBeTruthy()
+    expect(screen.queryByText('No items found.')).toBeNull()
+    expect(screen.queryByText(/unique/)).toBeNull()
+
+    await act(async () => answer([]))
+    expect(await screen.findByText('No items found.')).toBeTruthy()
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(screen.queryByText(/unique/)).toBeNull()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('does not say nothing was extracted while the count is still being read', async () => {
+    vi.mocked(window.birdbrain.extractedData.count).mockReturnValue(new Promise(() => {}))
+    renderExplorer()
+
+    expect(await screen.findByText('Select a category in the Indicators tree')).toBeTruthy()
+    expectNoEmptyCopy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
+  })
+
+  it('keeps the count and the rows when every refetch fails', async () => {
+    const { client } = renderExplorer()
+    await screen.findByPlaceholderText('Search indicators...')
+    fireEvent.click(screen.getByRole('button', { name: 'Rail pick' }))
+    fireEvent.click(await screen.findByText('personal'))
+    await screen.findByText('someone@example.com')
+
+    for (const method of ['categories', 'subcategories', 'items', 'count'] as const) {
+      failOnce(method)
+    }
+    // Query results reach the screen on a later tick, so wait for one before looking.
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['extractedData'], type: 'active' })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    for (const key of [
+      queryKeys.extractedDataCategories('case1'),
+      queryKeys.extractedDataSubcategories('case1', 'emails'),
+      queryKeys.extractedDataItems('case1', 'emails', 'personal'),
+      queryKeys.extractedDataCount('case1')
+    ]) {
+      expect(client.getQueryState(key)?.status).toBe('error')
+    }
+    expect(screen.getByText('someone@example.com')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /personal/ })).toBeTruthy()
+    expect(screen.getByText('1 indicator extracted')).toBeTruthy()
+    expect(screen.queryByTestId('read-failed')).toBeNull()
   })
 })

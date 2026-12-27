@@ -12,7 +12,7 @@ import {
   type RestoreNotice
 } from '@renderer/components/settings/db/DatabaseCopies'
 import type { OrphanReport } from '@shared/ipc'
-import { Button } from '@renderer/components/ui'
+import { Button, failedRead } from '@renderer/components/ui'
 import { dbSnapshotsQueryOptions, useDbAdminMutations } from '@renderer/lib/api/db'
 import { birdbrain } from '@renderer/lib/birdbrain'
 import { copyDate } from '@renderer/lib/databaseCopies'
@@ -100,7 +100,8 @@ export function DbUtilities() {
     restoreSnapshot,
     exportTable: exportTableMutation
   } = useDbAdminMutations()
-  const { data: snapshots = [] } = useQuery(dbSnapshotsQueryOptions)
+  const snapshotsRead = useQuery(dbSnapshotsQueryOptions)
+  const snapshots = snapshotsRead.data
   const [loading, setLoading] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, UtilityResult>>({})
   // One at a time: a later restore can prune the copy an earlier result would undo to.
@@ -295,7 +296,7 @@ export function DbUtilities() {
   async function handleRestoreCopy(fileName: string, card: RestoreCard, loadingKey: string) {
     setLoading(loadingKey)
     setRestoreNotice(null)
-    const createdAt = snapshots.find((snapshot) => snapshot.fileName === fileName)?.createdAt
+    const createdAt = snapshots?.find((snapshot) => snapshot.fileName === fileName)?.createdAt
     try {
       const { savedCopy } = await restoreSnapshot.mutateAsync(fileName)
       setRestoreNotice({
@@ -460,6 +461,7 @@ export function DbUtilities() {
 
       <DatabaseCopiesCard
         snapshots={snapshots}
+        failure={failedRead(['database copies', snapshotsRead])}
         now={now}
         restoring={loading?.startsWith('copy:') ? loading.slice('copy:'.length) : null}
         disabled={loading !== null}

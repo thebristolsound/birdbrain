@@ -231,6 +231,31 @@ describe('buildDataTree', () => {
     expect(closed.map((n) => n.key)).not.toContain('keyword:s1')
   })
 
+  it('reports a keyword whose matches were not read as null rather than 0 (#683)', () => {
+    const nodes = buildDataTree({
+      rows: INVENTORY,
+      expanded: new Set(['results', 'keyword-hits']),
+      results: { ...RESULTS, keywordHits: null },
+      keywordHits: [{ selectorId: 's1', label: 'proton.me', count: null }]
+    })
+    expect(nodes.find((n) => n.key === 'keyword-hits')?.count).toBeNull()
+    expect(nodes.find((n) => n.key === 'keyword:s1')?.count).toBeNull()
+  })
+
+  it('marks a category whose subcategories failed to load only while it is open (#683)', () => {
+    const emails = indicatorCategoryKey('emails')
+    const failure = { what: 'subcategories', error: new Error('locked'), onRetry: () => {} }
+    const failureWith = (expanded: string[]) =>
+      buildDataTree({
+        rows: INVENTORY,
+        expanded: new Set(expanded),
+        results: RESULTS,
+        indicators: [{ category: 'emails', count: 1, failure }]
+      }).find((n) => n.key === emails)?.failure
+    expect(failureWith(['indicators', emails])).toBe(failure)
+    expect(failureWith(['indicators'])).toBeUndefined()
+  })
+
   it('hides a collapsed subtree', () => {
     const nodes = buildDataTree({ rows: INVENTORY, expanded: new Set(), results: RESULTS })
     expect(nodes.map((n) => n.key)).toEqual([

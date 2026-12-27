@@ -121,6 +121,25 @@ it('stays put on ArrowRight when an open parent has no visible child yet', () =>
   expect(document.activeElement).toBe(captures)
 })
 
+it('steps over the failed-read notice of an open node on ArrowDown (#683)', () => {
+  const failure = {
+    what: 'subcategories',
+    error: new Error('database is locked'),
+    onRetry: vi.fn()
+  }
+  const failed = nodes.map((n) =>
+    n.key === 'kind:capture' ? { ...n, expanded: true, failure } : n
+  )
+  render(<DataTree nodes={failed} selected="staging" onSelect={vi.fn()} onToggle={vi.fn()} />)
+  // The notice is a tree item between the two nodes.
+  expect(screen.getAllByRole('treeitem')[2].contains(screen.getByTestId('read-failed'))).toBe(true)
+
+  const captures = selectButton('kind:capture')
+  captures.focus()
+  fireEvent.keyDown(captures, { key: 'ArrowDown' })
+  expect(document.activeElement).toBe(selectButton('staging'))
+})
+
 it('falls back to the first node as the Tab stop when nothing is selected', () => {
   render(
     <DataTree nodes={nodes} selected="exhibit:missing" onSelect={vi.fn()} onToggle={vi.fn()} />

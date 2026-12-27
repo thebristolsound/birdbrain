@@ -1,5 +1,6 @@
 import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
+import { ReadFailed } from '@renderer/components/ui'
 import { cn } from '@renderer/lib/utils'
 import { EntityContextMenu } from '@renderer/components/contextmenu/EntityContextMenu'
 import type { EntityMenuTarget } from '@renderer/components/contextmenu/entityMenu'
@@ -103,8 +104,8 @@ export function DataTree({
       {nodes.map((node) => {
         const isSelected = node.key === selected
         const Twist = node.expanded ? ChevronDown : ChevronRight
-        return (
-          <MaybeMenu key={node.key} target={menuTargetFor?.(node) ?? null}>
+        const row = (
+          <MaybeMenu target={menuTargetFor?.(node) ?? null}>
             <div
               data-testid={`data-tree-node-${node.key}`}
               className="flex items-center gap-0.5"
@@ -172,6 +173,23 @@ export function DataTree({
               </button>
             </div>
           </MaybeMenu>
+        )
+        return (
+          <Fragment key={node.key}>
+            {row}
+            {/* A tree owns only tree items, so the notice is one. It has no select
+                button, so the arrow keys pass over it and Tab reaches its Retry. */}
+            {node.failure && (
+              <div
+                role="treeitem"
+                aria-selected={false}
+                aria-level={node.depth + 2}
+                style={{ paddingLeft: 27 + (node.depth + 1) * 13 }}
+              >
+                <ReadFailed {...node.failure} compact className="py-1 pr-[7px]" />
+              </div>
+            )}
+          </Fragment>
         )
       })}
     </div>

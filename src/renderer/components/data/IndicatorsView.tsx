@@ -1,7 +1,7 @@
 import { useState, useEffect, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Database, ChevronRight, RefreshCw, ExternalLink, Search, Crosshair } from 'lucide-react'
-import { Button, Badge, ScrollArea, Input } from '@renderer/components/ui'
+import { Button, Badge, ScrollArea, Input, ReadFailed, failedRead } from '@renderer/components/ui'
 import { cn } from '@renderer/lib/utils'
 import { CreateSelectorPopover } from '@renderer/components/selectors/CreateSelectorPopover'
 import {
@@ -46,22 +46,30 @@ export function IndicatorsView({
     setDebouncedQuery('')
   }, [selectedCategory, selectedSubcategory, railPicks])
 
-  const { data: searchResults = [], isFetching: searching } = useQuery(
-    extractedDataSearchQueryOptions(caseId, debouncedQuery)
-  )
+  // Each result stays undefined until it is read, so the empty text shows only for a
+  // read that returned no rows (#683).
+  const searchRead = useQuery(extractedDataSearchQueryOptions(caseId, debouncedQuery))
+  const searchResults = searchRead.data
+  const searchFailure = failedRead(['the search results', searchRead])
 
   const isSearching = debouncedQuery.length > 0
 
-  const { data: categories = [], isLoading: loadingCategories } = useQuery(
-    extractedDataCategoriesQueryOptions(caseId)
-  )
-  const { data: subcategories = [], isLoading: loadingSubcategories } = useQuery(
+  const categoriesRead = useQuery(extractedDataCategoriesQueryOptions(caseId))
+  const subcategoriesRead = useQuery(
     extractedDataSubcategoriesQueryOptions(caseId, selectedCategory ?? '')
   )
-  const { data: items = [], isLoading: loadingItems } = useQuery(
+  const itemsRead = useQuery(
     extractedDataItemsQueryOptions(caseId, selectedCategory ?? '', selectedSubcategory ?? '')
   )
-  const { data: totalCount = 0 } = useQuery(extractedDataCountQueryOptions(caseId))
+  const countRead = useQuery(extractedDataCountQueryOptions(caseId))
+  const categories = categoriesRead.data
+  const subcategories = subcategoriesRead.data
+  const items = itemsRead.data
+  const totalCount = countRead.data
+  const categoriesFailure = failedRead(['indicator categories', categoriesRead])
+  const subcategoriesFailure = failedRead(['subcategories', subcategoriesRead])
+  const itemsFailure = failedRead(['items', itemsRead])
+  const countFailure = failedRead(['the indicator count', countRead])
   const { reprocess } = useExtractedDataMutations(caseId)
 
   async function handleReprocess() {
@@ -81,7 +89,7 @@ export function IndicatorsView({
     })
   }
 
-  if (loadingCategories) {
+  if (!categories && !categoriesFailure) {
     return (
       <div className="flex h-full items-center justify-center text-text-muted">
         Loading extracted data...
@@ -93,13 +101,19 @@ export function IndicatorsView({
     <div className="flex h-full flex-col">
       {/* Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-border bg-canvas px-6 py-3">
-        <div className="flex items-center gap-2">
-          <Database size={16} className="text-text-muted" />
-          <span className="text-sm text-text-muted">
-            {totalCount === 0
-              ? 'No extracted data yet'
-              : `${totalCount.toLocaleString()} indicator${totalCount !== 1 ? 's' : ''} extracted`}
-          </span>
+        <div className="flex min-w-0 items-center gap-2">
+          <Database size={16} className="shrink-0 text-text-muted" />
+          {countFailure ? (
+            <ReadFailed {...countFailure} compact />
+          ) : (
+            totalCount !== undefined && (
+              <span className="text-sm text-text-muted">
+                {totalCount === 0
+                  ? 'No extracted data yet'
+                  : `${totalCount.toLocaleString()} indicator${totalCount !== 1 ? 's' : ''} extracted`}
+              </span>
+            )
+          )}
         </div>
         <div className="relative mx-4 max-w-xs flex-1">
           <Search
@@ -128,7 +142,9 @@ export function IndicatorsView({
 
       {isSearching ? (
         <div className="min-h-0 flex-1">
-          {searching && searchResults.length === 0 ? (
+          {searchFailure ? (
+            <ReadFailed {...searchFailure} className="h-full" />
+          ) : !searchResults || (searchRead.isFetching && searchResults.length === 0) ? (
             <div className="flex h-full items-center justify-center text-sm text-text-muted">
               Searching…
             </div>
@@ -201,7 +217,9 @@ export function IndicatorsView({
             </ScrollArea>
           )}
         </div>
-      ) : categories.length === 0 ? (
+      ) : categoriesFailure ? (
+        <ReadFailed {...categoriesFailure} className="flex-1" />
+      ) : categories?.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-6">
           <div className="max-w-md rounded-lg border border-border bg-surface p-8 text-center">
             <Database size={32} className="mx-auto mb-3 text-text-faint" />
@@ -215,7 +233,9 @@ export function IndicatorsView({
       ) : (
         <div className="flex min-h-0 flex-1 divide-x divide-border">
           <Column title={selectedCategory} className="w-64 shrink-0">
-            {loadingSubcategories ? (
+            {subcategoriesFailure ? (
+              <ReadFailed {...subcategoriesFailure} />
+            ) : !subcategories ? (
               <EmptyState>Loading…</EmptyState>
             ) : subcategories.length === 0 ? (
               <EmptyState>No subcategories</EmptyState>
@@ -239,7 +259,7 @@ export function IndicatorsView({
           <Column
             title={selectedSubcategory ?? 'Items'}
             subtitle={
-              selectedSubcategory && !loadingItems && items.length > 0
+              selectedSubcategory && items && items.length > 0
                 ? `${items.length.toLocaleString()} unique`
                 : undefined
             }
@@ -247,7 +267,9 @@ export function IndicatorsView({
           >
             {!selectedSubcategory ? (
               <EmptyState>Select a subcategory</EmptyState>
-            ) : loadingItems ? (
+            ) : itemsFailure ? (
+              <ReadFailed {...itemsFailure} />
+            ) : !items ? (
               <EmptyState>Loading…</EmptyState>
             ) : items.length === 0 ? (
               <EmptyState>No items found.</EmptyState>

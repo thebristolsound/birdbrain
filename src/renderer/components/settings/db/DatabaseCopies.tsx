@@ -7,7 +7,9 @@ import {
   DialogDescription,
   DialogFooter,
   DialogTitle,
-  SectionLabel
+  ReadFailed,
+  SectionLabel,
+  type ReadFailure
 } from '@renderer/components/ui'
 import { copyAge, copyDate, copySize, copyTooltip } from '@renderer/lib/databaseCopies'
 import type { DbSnapshot } from '@shared/ipc'
@@ -148,13 +150,17 @@ function CopyRow({
 
 export function DatabaseCopiesCard({
   snapshots,
+  failure,
   now,
   restoring,
   disabled,
   onRestore,
   children
 }: {
-  snapshots: DbSnapshot[]
+  // Undefined until the list has been read.
+  snapshots: DbSnapshot[] | undefined
+  // The failed read behind a list that holds nothing (#683).
+  failure: ReadFailure | null
   now: number
   // The file name of the copy being restored, if any.
   restoring: string | null
@@ -163,12 +169,13 @@ export function DatabaseCopiesCard({
   // The result of the latest restore started here.
   children?: ReactNode
 }) {
+  const listed = snapshots ?? []
   const groups = [
     {
       label: 'Before your latest restore',
-      copies: snapshots.filter(({ kind }) => kind === 'before-restore')
+      copies: listed.filter(({ kind }) => kind === 'before-restore')
     },
-    { label: 'Before updates', copies: snapshots.filter(({ kind }) => kind === 'pre-migration') }
+    { label: 'Before updates', copies: listed.filter(({ kind }) => kind === 'pre-migration') }
   ].filter(({ copies }) => copies.length > 0)
 
   return (
@@ -176,12 +183,13 @@ export function DatabaseCopiesCard({
       <div className="px-4 pt-4 pb-2.5">
         <div className="mb-1 text-sm font-semibold text-text-primary">Database copies</div>
         <p className="text-xs text-text-muted">
-          {snapshots.length === 0
+          {snapshots?.length === 0
             ? 'No copies yet. Birdbrain makes one before each update and before each restore.'
             : 'Birdbrain keeps a copy before each update, up to three, and one before your ' +
               'latest restore.'}
         </p>
       </div>
+      {failure && <ReadFailed {...failure} compact className="px-4 pb-4" />}
       {groups.map(({ label, copies }, index) => (
         <div key={label}>
           <div className={`px-4 pb-1.5 ${index > 0 ? 'border-t border-border pt-2.5' : ''}`}>
@@ -199,7 +207,7 @@ export function DatabaseCopiesCard({
           ))}
         </div>
       ))}
-      {snapshots.length > 0 && (
+      {listed.length > 0 && (
         <div className="border-t border-border px-4 pt-2 pb-3 text-[11px] text-text-faint">
           File names and schema versions show on hover.
         </div>

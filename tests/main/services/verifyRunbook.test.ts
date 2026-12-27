@@ -268,10 +268,17 @@ describe('what the verification documents say a check proves', () => {
   })
 
   // #2604: the token a second exhibit with the same bytes was stamped with is never read.
-  it('says that only the first signed token over a shared Content Hash is checked', () => {
+  // #1517: the first token whose imprint is the hash, not the first that names it.
+  it('says that only the first token whose imprint is a shared Content Hash is checked', () => {
     expect(runbook).toContain(
-      'When two exhibits share a Content Hash, this step checks only the first signed token over ' +
-        'that hash, by hand and in `verify.sh`: a second signed token over it is not verified.'
+      'When two exhibits share a Content Hash, this step checks only the first signed token ' +
+        'whose imprint is that hash, by hand and in `verify.sh`: a later one is not verified.'
+    )
+  })
+
+  it('fails a hash whose signed tokens all attest something else', () => {
+    expect(runbook).toContain(
+      'A content hash with signed tokens of which none has that hash as its imprint is a failure'
     )
   })
 

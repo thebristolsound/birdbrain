@@ -11,7 +11,7 @@ import {
 } from '@shared/schemas'
 import type { ManifestEntry } from '@shared/schemas'
 import { parseTimestampToken } from '@shared/verify/timestampToken'
-import { receiptStampsFromEntries } from '@shared/verify/trustedTime'
+import { receiptStampsFromEntries, stampFor } from '@shared/verify/trustedTime'
 import type { TrustedTimeResult } from '@shared/verify/trustedTime'
 import {
   describeUnsupportedEntry,
@@ -971,9 +971,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
     // from the same verified entries (#161) and surfaced in the check reason.
     const tsName = `capture ${cap.captureId} timestamp`
     const axis = trustedTimes.get(cap.contentHash)
-    const tsEntry = timestampEntries.find(
-      (t) => t.captureContentHash === cap.contentHash && typeof t.tsaToken === 'string'
-    )
+    const tsEntry = tokenEntryFor(timestampEntries, cap.contentHash)
     if (!tsEntry || typeof tsEntry.tsaToken !== 'string') {
       // No trusted token to byte-bind. Report the axis: an eligible v2 capture
       // is 'pending'; a legacy/grandfathered one is 'none'. Either way not a
@@ -1075,9 +1073,7 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
     // disagreeing about what a package must contain.
     const tsName = `exhibit ${exhibit.exhibitId} timestamp`
     const axis = trustedTimes.get(exhibit.contentHash)
-    const tsEntry = timestampEntries.find(
-      (t) => t.captureContentHash === exhibit.contentHash && typeof t.tsaToken === 'string'
-    )
+    const tsEntry = tokenEntryFor(timestampEntries, exhibit.contentHash)
     if (!tsEntry || typeof tsEntry.tsaToken !== 'string') {
       if (untrustedTokenHashes.has(exhibit.contentHash)) {
         add(
@@ -1583,6 +1579,24 @@ export function verifyEvidencePackage(dir: string): PackageVerifyResult {
     return { pass, checks, noSignedEntry: { reason } }
   }
   return { pass, checks }
+}
+
+type TimestampEntry = Extract<ManifestEntry, { type: 'timestamp' }>
+
+// The entry whose token an Exhibit is checked by: the first that attests its
+// Content Hash, which is the one the packager encloses (#1517). An entry can
+// name a hash its token does not attest. When none attests it, the first string
+// token stands, so the checks below fail it and say why.
+function tokenEntryFor(
+  timestampEntries: readonly TimestampEntry[],
+  contentHash: string
+): TimestampEntry | undefined {
+  return (
+    timestampEntries.find((entry) => stampFor(entry, contentHash)) ??
+    timestampEntries.find(
+      (entry) => entry.captureContentHash === contentHash && typeof entry.tsaToken === 'string'
+    )
+  )
 }
 
 // Locates a capture's `.tst` file. The file NAME carries no security weight —

@@ -561,15 +561,68 @@ so a \`.tst\` deleted from the package is visible there and invisible in a
 directory listing. Walk the exhibits ${stepRef(5)} still requires present — captures
 and committed exhibits of every other kind alike, active, and inside the
 selection if one is declared — and look up each one's token by
-its \`contentHash\`: a signed token found that way with no enclosed file is a
+its \`contentHash\`. An entry can name a hash that its token does not attest, so
+read each token's own message imprint, in manifest order, and use the first
+token whose imprint is that hash. This block does that for one \`contentHash\`.
+In a Shared Case package, an exhibit that another member recorded has its tokens
+in that member's chain, so set \`chain\` to \`${memberChainPath('{installationId}')}\`:
+
+\`\`\`sh
+${VERIFY_RECIPES.tokenImprint}
+hash=<contentHash>
+chain=${ROOT.manifest}
+list=$(mktemp)
+token=$(mktemp)
+parsed=$(mktemp)
+failed=0
+named=0
+found=''
+if [ ! -e "$chain" ]; then
+  echo "CHAIN MISSING OR EMPTY: $chain"; failed=1
+elif ! jq -c --arg h "$hash" '${VERIFY_RECIPES.signedTokenFilter}
+  | select(.captureContentHash == $h)' "$chain" >"$list"; then
+  echo "CHAIN UNREADABLE: $chain"; failed=1
+elif ! jq -en 'any(inputs; type == "object")' "$chain" >/dev/null; then
+  echo "CHAIN MISSING OR EMPTY: $chain"; failed=1
+fi
+while [ "$failed" = 0 ] && [ -z "$found" ] && IFS= read -r stamp; do
+  named=$((named + 1))
+  # A token that does not decode or parse is passed over, like one that attests something else.
+  printf '%s' "$stamp" | jq -r '.tsaToken' | tr -d ' \\t\\r\\n' |
+    openssl base64 -d -A >"$token" 2>/dev/null || : >"$token"
+  if imprint=$(token_imprint "$token" "$parsed") && [ "$imprint" = "$hash" ]; then
+    found=$(printf '%s' "$stamp" | jq -r '.index')
+    echo "entry $found attests $hash; its token has SHA-256 $(sha256sum "$token" | cut -d' ' -f1)"
+  fi
+done <"$list"
+if [ "$failed" = 0 ] && [ -z "$found" ]; then
+  failed=1
+  if [ "$named" = 0 ]; then
+    echo "no signed token names $hash"
+  else
+    echo "NO TOKEN ATTESTS $hash: $named signed token(s) name it"
+  fi
+fi
+rm -f "$list" "$token" "$parsed"
+[ "$failed" = 0 ]
+\`\`\`
+
+The enclosed file is the one with the SHA-256 the block prints
+(\`sha256sum ${timestampTokenPath('*')}\`): no enclosed file with those bytes is a
 failure, not an absence of work, even when a deleted capture shares that hash.
+A content hash with signed tokens of which none has that hash as its imprint is
+a failure too, and the block prints \`NO TOKEN ATTESTS\`. When it prints \`no signed
+token names\`, the package makes no trusted-time claim for that exhibit, which is
+not a failure of the package, although the block still exits non-zero.
 When two exhibits share a Content Hash, this step checks only the first signed
-token over that hash, by hand and in \`${ROOT.verifyScript}\`: a second signed token
-over it is not verified.
-A token no such capture leads you to is expected absent, as its page and
-screenshot are in ${stepRef(5)}. The \`.tst\` files are bare RFC 3161 tokens,
-each a \`TimeStampToken\`, not full \`TimeStampResp\` structures, so \`-token_in\`
-is required — without it OpenSSL reports an ASN.1 error, not a verdict.
+token whose imprint is that hash, by hand and in \`${ROOT.verifyScript}\`: a later one
+is not verified.
+A token the block passes over, or that no such exhibit leads you to, is expected
+absent, as a deleted capture's page and screenshot are in ${stepRef(5)}.
+
+The \`.tst\` files are bare RFC 3161 tokens, each a \`TimeStampToken\`, not full
+\`TimeStampResp\` structures, so \`-token_in\` is required — without it OpenSSL
+reports an ASN.1 error, not a verdict.
 
 \`\`\`sh
 openssl ts -verify -digest <contentHash> -in ${timestampTokenPath('<token>')} -token_in \\
